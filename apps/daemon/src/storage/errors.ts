@@ -27,3 +27,15 @@ export const storageErrors = {
   invalid: (message: string) => new StorageError("INVALID_REQUEST", message, 400),
   os: (message: string) => new StorageError("STORAGE_ERROR", message, 400)
 };
+
+/** Decimal units, one decimal place: "401.2 GB". */
+export function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit++;
+  }
+  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}

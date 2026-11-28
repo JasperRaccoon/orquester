@@ -30,6 +30,13 @@ export interface StorageTreeMutations {
    * in any scan is a no-op.
    */
   applyDelete(path: string): Promise<void>;
+  /**
+   * A delete of `path` stopped partway (a recursive rm removes what it can around
+   * an entry it may not touch): drop from every saved scan each entry at or under
+   * `path` that `exists` says is gone, persist, and publish storage.changed.
+   * Resolves to the bytes the saved scan recorded for the gone entries.
+   */
+  applyPartialDelete(path: string, exists: (path: string) => Promise<boolean>): Promise<number>;
   /** `from` was renamed to `to` (same parent): rename the node and every path under it, persist, publish. */
   applyRename(from: string, to: string): Promise<void>;
 }

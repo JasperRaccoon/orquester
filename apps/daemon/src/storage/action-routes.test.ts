@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,7 +11,7 @@ import yauzl from "yauzl";
 import { storageRoutes } from "@orquester/api";
 
 import { resolveZipTool } from "../zip.ts";
-import { registerStorageActionRoutes } from "./action-routes.ts";
+import { registerStorageActionRoutes, type RootRemoval } from "./action-routes.ts";
 import { createStorageGuard } from "./guard.ts";
 
 interface Harness {
@@ -25,7 +25,10 @@ interface Harness {
   closedWhileExisting: boolean[];
 }
 
-async function harness(t: test.TestContext, options: { supported?: boolean } = {}): Promise<Harness> {
+async function harness(
+  t: test.TestContext,
+  options: { supported?: boolean; removeAsRoot?: (path: string) => Promise<RootRemoval> } = {}
+): Promise<Harness> {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-storage-routes-")));
   const appdir = join(root, "var", "lib", "orquester");
   const workspaces = join(appdir, "workspaces");
@@ -58,13 +61,21 @@ async function harness(t: test.TestContext, options: { supported?: boolean } = {
     tree: {
       sizeOf: (path) => (calls.push(`sizeOf ${path}`), 4096),
       applyDelete: async (path) => void calls.push(`applyDelete ${path}`),
+      // Reports which of the fixture's entries under `path` it was told are gone.
+      applyPartialDelete: async (path, exists) => {
+        const gone: string[] = [];
+        for (const entry of ["b.bin", "nested", "nested/a.txt"]) if (!(await exists(join(path, entry)))) gone.push(entry);
+        calls.push(`applyPartialDelete ${path} gone=${gone.join(",")}`);
+        return gone.length > 0 ? 4 : 0;
+      },
       applyRename: async (from, to) => void calls.push(`applyRename ${from} ${to}`)
     },
     closeTreeUsers: async (canonicalPath, rawPath) => {
       calls.push(`closeTreeUsers ${canonicalPath} ${rawPath}`);
       closedWhileExisting.push(existsSync(canonicalPath));
     },
-    notifyWorkspacesChanged: async (dir) => void calls.push(`notify ${dir}`)
+    notifyWorkspacesChanged: async (dir) => void calls.push(`notify ${dir}`),
+    removeAsRoot: options.removeAsRoot ?? (async (path) => (calls.push(`removeAsRoot ${path}`), { ok: false, reason: "unavailable" }))
   });
   t.after(async () => {
     await app.close();
@@ -97,6 +108,45 @@ test("delete outside the workspaces root needs the typed name, then frees the sc
   // A project symlinked out here roots its sessions here: they are closed first. No workspace notice.
   assert.deepEqual(h.calls, [`sizeOf ${target}`, `closeTreeUsers ${target} ${target}`, `applyDelete ${target}`]);
   assert.deepEqual(h.closedWhileExisting, [true]);
+});
+
+test("a delete that stops partway keeps the saved scan in step with what it removed and says why", async (t) => {
+  const h = await harness(t);
+  const target = join(h.root, "data", "foo");
+  // The service user can't remove entries of a read-only folder, as with a root-owned one.
+  await chmod(join(target, "nested"), 0o555);
+  // Restored before the harness's cleanup removes the tree.
+  const res = await del(h, { path: target, confirm: "foo" }).finally(() => chmod(join(target, "nested"), 0o755));
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.json().code, "STORAGE_ERROR");
+  assert.match(res.json().message, /^Deleted 4 B, then stopped: permission denied removing .*nested\/a\.txt\./);
+  assert.equal(existsSync(join(target, "b.bin")), false);
+  assert.ok(existsSync(join(target, "nested", "a.txt")));
+  assert.deepEqual(h.calls, [
+    `sizeOf ${target}`,
+    `closeTreeUsers ${target} ${target}`,
+    `removeAsRoot ${target}`,
+    `applyPartialDelete ${target} gone=b.bin`
+  ]);
+});
+
+test("a delete the service user lacks permission for is finished as root where the host allows it", async (t) => {
+  const h = await harness(t, {
+    // Stands in for `sudo rm -rf`: root is not stopped by the folder's mode.
+    removeAsRoot: async (path) => {
+      await chmod(join(path, "nested"), 0o755);
+      await rm(path, { recursive: true });
+      return { ok: true };
+    }
+  });
+  const target = join(h.root, "data", "foo");
+  await chmod(join(target, "nested"), 0o555);
+
+  const res = await del(h, { path: target, confirm: "foo" });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.json(), { ok: true, freedBytes: 4096 });
+  assert.equal(existsSync(target), false);
+  assert.deepEqual(h.calls, [`sizeOf ${target}`, `closeTreeUsers ${target} ${target}`, `applyDelete ${target}`]);
 });
 
 test("delete inside the workspaces root closes what is rooted there first, then notifies", async (t) => {

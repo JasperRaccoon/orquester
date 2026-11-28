@@ -335,6 +335,24 @@ test("deletes and renames update the saved tree, its file and its watchers; one 
   assert.equal(again.service.sizeOf("/var/lib/blob"), 50003968);
 });
 
+test("a delete that stopped partway drops only the entries gone from disk", async (t) => {
+  const h = await harness(t);
+  const nextRun = h.nextRun();
+  await h.service.startScan("/");
+  let finished = h.nextEvent(idle);
+  (await nextRun).resolve(await parsed("/"));
+  await finished;
+
+  // rm removed /var/lib/blob, then stopped at /var/log.txt: /var and /var/lib are still there.
+  finished = h.nextEvent(() => true);
+  const freed = await h.service.applyPartialDelete("/var", async (path) => path !== "/var/lib/blob");
+  await finished;
+  assert.equal(freed, 50003968);
+  assert.equal(h.service.sizeOf("/var/lib/blob"), 0);
+  assert.equal(h.service.sizeOf("/var/log.txt"), 9003008);
+  assert.equal(h.service.sizeOf("/var"), 4096 * 2 + 9003008);
+});
+
 test("a delete made mid-scan, before the used space is read, leaves used and unaccounted as the disk reports them", async (t) => {
   // The disk's used space, read once gdu is done, no longer holds /var/lib/blob.
   const usedAfter = SCANNED - 50003968 + 5 * GB;

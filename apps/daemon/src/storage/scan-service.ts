@@ -13,11 +13,11 @@ import {
 } from "@orquester/api";
 import { storageScansDir } from "@orquester/config";
 
-import { storageErrors } from "./errors.ts";
+import { formatBytes, storageErrors } from "./errors.ts";
 import { parseGduExport, type ParsedScan } from "./export-parser.ts";
 import { GduProbe, killLeftoverScan, runGduExport, ScanCancelledError, type GduScanner } from "./gdu.ts";
 import { EXPORT_SUFFIX, loadSavedScans, SCAN_PID_FILE, writeSavedScan } from "./store.ts";
-import { findNode, removeFromScan, renameInScan, segmentsBelow, subtree, type SavedScan } from "./tree.ts";
+import { childPath, findNode, removeFromScan, renameInScan, segmentsBelow, subtree, type SavedScan, type ScanNode } from "./tree.ts";
 import type { StorageGuardPort, StorageTreeMutations } from "./types.ts";
 import { listVolumes, volumeSpace, type VolumeInfo, type VolumeSpace } from "./volumes.ts";
 
@@ -70,17 +70,6 @@ interface RunningScan {
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function formatBytes(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000;
-    unit++;
-  }
-  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
 }
 
 /** The real scanner: gdu exports to a temp file in the scans dir, which is parsed and always removed. */
@@ -431,6 +420,30 @@ export class StorageScanService implements StorageTreeMutations {
 
   applyDelete(path: string): Promise<void> {
     return this.mutate((scan) => removeFromScan(scan, path));
+  }
+
+  async applyPartialDelete(path: string, exists: (path: string) => Promise<boolean>): Promise<number> {
+    await this.ready;
+    let found: ScanNode | undefined;
+    for (const scan of this.scans.values()) {
+      found = findNode(scan, path)?.node;
+      if (found) break;
+    }
+    if (!found) return 0;
+    // Only the chains leading to what could not be removed survive a recursive rm, so
+    // the walk descends into the few entries still there and stops at each gone one.
+    const gone: Array<{ path: string; size: number }> = [];
+    const walk = async (node: ScanNode, nodePath: string): Promise<void> => {
+      if (!(await exists(nodePath))) {
+        gone.push({ path: nodePath, size: node.size });
+        return;
+      }
+      for (const child of node.children ?? []) await walk(child, childPath(nodePath, child.name));
+    };
+    await walk(found, path);
+    if (gone.length === 0) return 0;
+    await this.mutate((scan) => gone.reduce((changed, entry) => removeFromScan(scan, entry.path) || changed, false));
+    return gone.reduce((sum, entry) => sum + entry.size, 0);
   }
 
   applyRename(from: string, to: string): Promise<void> {

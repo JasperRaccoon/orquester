@@ -1,11 +1,13 @@
 // The Storage view's guarded actions (design §4): delete, rename and download any
 // scanned path on the host the service user may touch, outside the /api/fs
-// sandbox. Every request is re-judged by the guard against the real filesystem
-// (a symlinked parent is judged where it points), then mirrors its /api/fs
+// sandbox; a delete it lacks permission for is finished as root where the host
+// gives it passwordless sudo. Every request is re-judged by the guard against the
+// real filesystem (a symlinked parent is judged where it points), then mirrors its /api/fs
 // sibling: DELETE /api/fs's side effects (closing what is rooted in the tree on
 // every delete, the workspaces notice inside the workspaces root), rename's
 // no-overwrite rule, download's streaming and zip.
 
+import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { lstat, open, readlink, rename, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -22,6 +24,7 @@ import {
 
 import { sendFileDownload, sendFolderZip } from "../download";
 import { fsPathFromQuery } from "../fs-path-query";
+import { formatBytes } from "./errors";
 import type { StorageGuard } from "./guard";
 import type { StorageTreeMutations } from "./types";
 
@@ -34,10 +37,16 @@ export interface StorageActionRouteDeps {
   notifyWorkspacesChanged(parentDir: string): Promise<void>;
   /** False off Linux: every route answers 501. */
   supported: boolean;
+  /** Finishes a delete the service user lacks permission for; defaults to {@link sudoRemove}. */
+  removeAsRoot?: (path: string) => Promise<RootRemoval>;
 }
+
+/** "unavailable": the service user can't run the removal as root without a password. */
+export type RootRemoval = { ok: true } | { ok: false; reason: "unavailable" } | { ok: false; reason: "failed"; message: string };
 
 export function registerStorageActionRoutes(app: FastifyInstance, deps: StorageActionRouteDeps): void {
   const { guard, tree } = deps;
+  const removeAsRoot = deps.removeAsRoot ?? sudoRemove;
 
   app.post(storageRoutes.delete, async (request, reply): Promise<StorageDeleteResponse | void> => {
     if (!deps.supported) return unsupported(reply);
@@ -62,7 +71,26 @@ export function registerStorageActionRoutes(app: FastifyInstance, deps: StorageA
       await deps.closeTreeUsers(target, resolve(path));
       // `force: false`: a path that vanished meanwhile is an error, not a silent no-op.
       // A final symlink is removed itself, never followed (the guard judged the link).
-      await rm(target, { recursive: true, force: false });
+      try {
+        await rm(target, { recursive: true, force: false });
+      } catch (error) {
+        // An entry the service user may not remove (a root container's output, say)
+        // is removed as root when the host allows it.
+        const asRoot = isPermissionError(error) ? await removeAsRoot(target) : null;
+        if (!asRoot?.ok) {
+          // A recursive rm removes everything it can around an entry it may not touch,
+          // so part of the tree may already be gone: let the saved scan follow that part.
+          let freed = 0;
+          await keepTreeInStep(request.log, async () => {
+            freed = await tree.applyPartialDelete(target, stillExists);
+          });
+          const message =
+            asRoot?.reason === "failed"
+              ? `${deletedPrefix(freed)}removing it as root failed: ${asRoot.message}`
+              : await partialDeleteMessage(error, freed);
+          return fail(reply, 400, "STORAGE_ERROR", message);
+        }
+      }
       if (inWorkspaces) await deps.notifyWorkspacesChanged(dirname(target));
       await keepTreeInStep(request.log, () => tree.applyDelete(target));
       return { ok: true, freedBytes };
@@ -180,6 +208,76 @@ async function keepTreeInStep(log: { warn(obj: unknown, msg: string): void }, up
   } catch (error) {
     log.warn({ err: error }, "storage: the saved scan could not follow an action");
   }
+}
+
+/** Gone means ENOENT/ENOTDIR; any other lstat error (an unreadable parent) counts as still there. */
+async function stillExists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code !== "ENOENT" && code !== "ENOTDIR";
+  }
+}
+
+function isPermissionError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "EACCES" || code === "EPERM";
+}
+
+/**
+ * `rm -rf` of `path` through `sudo -n`, when the service user's sudoers rules allow
+ * exactly that command. `--one-file-system` keeps it off anything mounted inside the
+ * tree, and it runs in the daemon's mount namespace, so what systemd mounts read-only
+ * for the service stays read-only to it. The guard has already judged `path`.
+ */
+async function sudoRemove(path: string): Promise<RootRemoval> {
+  if (process.getuid?.() === 0) return { ok: false, reason: "unavailable" };
+  const command = ["rm", "-rf", "--one-file-system", "--", path];
+  if ((await run("sudo", ["-n", "-l", ...command])).code !== 0) return { ok: false, reason: "unavailable" };
+  const result = await run("sudo", ["-n", ...command]);
+  if (result.code === 0) return { ok: true };
+  const lines = result.stderr.trim().split("\n").filter(Boolean);
+  const more = lines.length > 1 ? ` (and ${lines.length - 1} more)` : "";
+  return { ok: false, reason: "failed", message: `${lines[0] ?? `rm exited with ${result.code}`}${more}` };
+}
+
+/** Runs `command` without a shell; stderr is kept up to its first 16 KB. */
+function run(command: string, args: string[]): Promise<{ code: number; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, LC_ALL: "C" } });
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderr.length < 16_384) stderr += chunk.toString("utf8");
+    });
+    child.on("error", (error) => resolve({ code: -1, stderr: error.message }));
+    child.on("close", (code) => resolve({ code: code ?? -1, stderr }));
+  });
+}
+
+function deletedPrefix(freedBytes: number): string {
+  return freedBytes > 0 ? `Deleted ${formatBytes(freedBytes)}, then stopped: ` : "";
+}
+
+/**
+ * Why a delete stopped, and what it removed first. Removing an entry needs write access
+ * to the directory holding it, so a permission error names that directory's owner when
+ * it isn't the service user (a root container's build output, say).
+ */
+async function partialDeleteMessage(error: unknown, freedBytes: number): Promise<string> {
+  const err = error as NodeJS.ErrnoException;
+  const done = deletedPrefix(freedBytes);
+  if (isPermissionError(err) && typeof err.path === "string") {
+    const holder = dirname(err.path);
+    const stats = await lstat(holder).catch(() => null);
+    const why =
+      stats && stats.uid !== process.getuid?.()
+        ? ` ${holder} belongs to ${stats.uid === 0 ? "root" : `user id ${stats.uid}`}, so the Orquester service user can't remove entries in it, and it has no passwordless sudo to do so as root.`
+        : "";
+    return `${done}permission denied removing ${err.path}.${why} The rest is still on disk.`;
+  }
+  return `${done}${err instanceof Error ? err.message : "Cannot delete entry."}`;
 }
 
 function fail(reply: FastifyReply, status: number, code: StorageErrorCode, message: string): FastifyReply {
