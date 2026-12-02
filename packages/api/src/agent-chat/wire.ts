@@ -824,7 +824,8 @@ export interface InterruptCommandBody extends AgentChatCommandBase {
    * `false` when the interrupt is Orquester's own housekeeping rather than a stop — usage-limit
    * recovery clearing a parked turn before it resumes (`agent-chat/limit-recovery.ts`): the chats
    * this one delegated keep running (`agent-chat/delegates.ts`). SOCKET-TRUSTED and stripped from
-   * remote bodies like `cause`; the host ignores it.
+   * remote bodies like `cause`. The host writes no failure row when it finds no live session:
+   * nothing left to stop is what the housekeeping wanted.
    */
   cascade?: false;
 }
