@@ -7,7 +7,9 @@
 
 export const selfUpdateRoutes = {
   /** GET: {@link SelfUpdateStatusResponse}. POST: start an update — 202 {@link SelfUpdateStartResponse}, 409 when busy or unavailable. */
-  status: "/api/self-update"
+  status: "/api/self-update",
+  /** POST: compare with the branch head on GitHub now (the hourly check, early) — {@link SelfUpdateStatusResponse} after it. */
+  check: "/api/self-update/check"
 } as const;
 
 export type SelfUpdateRunState = "running" | "succeeded" | "failed" | "reverted";

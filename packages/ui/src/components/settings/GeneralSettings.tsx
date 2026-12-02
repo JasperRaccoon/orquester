@@ -337,6 +337,9 @@ const UpdatesRow: React.FC<{ connectionId: string }> = ({ connectionId }) => {
   const [missing, setMissing] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  /** Why the last "Check now" failed; shown over an older successful check. */
+  const [checkError, setCheckError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!api || !connected) return;
@@ -358,6 +361,22 @@ const UpdatesRow: React.FC<{ connectionId: string }> = ({ connectionId }) => {
       });
     return () => controller.abort();
   }, [api, connected, connectionId]);
+
+  const checkNow = async () => {
+    if (!api) return;
+    setChecking(true);
+    setCheckError(null);
+    try {
+      const next = await api.checkSelfUpdate();
+      setStatus(next);
+      setLoadError(null);
+      setCheckError(next.error);
+    } catch (err) {
+      setCheckError(errorText(err));
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const start = async (from: string) => {
     if (!api) return;
@@ -390,6 +409,10 @@ const UpdatesRow: React.FC<{ connectionId: string }> = ({ connectionId }) => {
     description = "Updating… The server restarts and this page reloads when it's done.";
   } else if (stalled) {
     description = "Waiting for the server's updater to take the request… This page reloads when the update is done.";
+  } else if (checking) {
+    description = "Checking for updates…";
+  } else if (checkError) {
+    description = `Couldn't check for updates: ${checkError}`;
   } else if (!status) {
     description = loadError ? `Couldn't check for updates: ${loadError}` : "Checking for updates…";
   } else if (status.error && !status.checkedAt) {
@@ -431,12 +454,16 @@ const UpdatesRow: React.FC<{ connectionId: string }> = ({ connectionId }) => {
             Updating
           </Badge>
         ) : (
-          canStart &&
-          from && (
-            <Button size="sm" variant="outline" disabled={starting} onClick={() => void start(from)}>
-              {starting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Update
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="ghost" disabled={checking || starting} onClick={() => void checkNow()}>
+              {checking ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Check now
             </Button>
-          )
+            {canStart && from && (
+              <Button size="sm" variant="outline" disabled={starting || checking} onClick={() => void start(from)}>
+                {starting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Update
+              </Button>
+            )}
+          </div>
         )}
       </SettingRow>
       {(outcome || startError) && (

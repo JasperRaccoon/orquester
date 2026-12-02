@@ -556,6 +556,11 @@ export class ApiClient {
     return this.send("GET", selfUpdateRoutes.status, { signal });
   }
 
+  /** Check GitHub for a newer version now (instead of waiting for the hourly check); the status after it. */
+  checkSelfUpdate(): Promise<SelfUpdateStatusResponse> {
+    return this.send("POST", selfUpdateRoutes.check);
+  }
+
   /** Ask the host updater to update and restart the server; a 409 `SELF_UPDATE_BUSY` / `SELF_UPDATE_UNAVAILABLE` throws. */
   startSelfUpdate(): Promise<SelfUpdateStartResponse> {
     return this.send("POST", selfUpdateRoutes.status);

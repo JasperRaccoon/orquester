@@ -8,7 +8,8 @@ export interface SelfUpdateRoutesDeps {
 
 /**
  * `/api/self-update` (spec 2026-11-13). Both transports, behind the same bearer hook as every
- * `/api` route. GET reports the update check and the host updater's last run; POST asks the host
+ * `/api` route. GET reports the update check and the host updater's last run; POST `check` runs the
+ * check now and answers the status after it; POST asks the host
  * updater to run — 202 `{ started, requestedAt }`, or 409 {@link SelfUpdateRefusal} when a run is going
  * or pending (with when it began, to follow it) or this install has no updater.
  */
@@ -16,6 +17,11 @@ export function registerSelfUpdateRoutes(app: FastifyInstance, deps: SelfUpdateR
   const { service } = deps;
 
   app.get(selfUpdateRoutes.status, async (): Promise<SelfUpdateStatusResponse> => service.status());
+
+  app.post(selfUpdateRoutes.check, async (): Promise<SelfUpdateStatusResponse> => {
+    await service.check();
+    return service.status();
+  });
 
   app.post(selfUpdateRoutes.status, async (_request, reply) => {
     const result = await service.requestUpdate();

@@ -10,7 +10,7 @@ import { SelfUpdateService } from "./service.ts";
 
 const RUNNING = "a".repeat(40);
 
-async function harness(t: TestContext, options: { canUpdate: boolean }) {
+async function harness(t: TestContext, options: { canUpdate: boolean; fetch?: typeof fetch }) {
   const dir = await mkdtemp(join(tmpdir(), "orq-self-update-routes-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await mkdir(join(dir, ".git"));
@@ -21,9 +21,11 @@ async function harness(t: TestContext, options: { canUpdate: boolean }) {
     commit: RUNNING,
     requestPath,
     statusPath: options.canUpdate ? join(dir, "status.json") : null,
-    fetch: (async () => {
-      throw new Error("no network in route tests");
-    }) as typeof fetch
+    fetch:
+      options.fetch ??
+      ((async () => {
+        throw new Error("no network in route tests");
+      }) as typeof fetch)
   });
   const app = Fastify();
   registerSelfUpdateRoutes(app, { service });
@@ -47,6 +49,21 @@ test("GET answers the update status", async (t) => {
     run: null,
     requestStalled: false
   });
+});
+
+test("POST check compares with GitHub now and answers the status after it", async (t) => {
+  let fetched = 0;
+  const fetch = (async () => {
+    fetched += 1;
+    return new Response(JSON.stringify({ status: "behind", behind_by: 2, ahead_by: 0, base_commit: { sha: "b".repeat(40) } }));
+  }) as typeof globalThis.fetch;
+  const { app } = await harness(t, { canUpdate: true, fetch });
+  const response = await app.inject({ method: "POST", url: selfUpdateRoutes.check });
+  assert.equal(response.statusCode, 200, response.body);
+  const status = response.json() as SelfUpdateStatusResponse;
+  assert.equal(fetched, 1);
+  assert.equal(status.behindBy, 2);
+  assert.equal(typeof status.checkedAt, "string");
 });
 
 test("POST starts one update; a second answers 409 busy", async (t) => {
