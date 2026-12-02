@@ -2,9 +2,10 @@
  * "Pair over SSH" (tailnet machines spec §4.2 items 1–5, §4.9, §4.10): the {@link MachinePairingPort}
  * the machines registry calls from its owner-only `pair-ssh` route.
  *
- * 1. **Where and as whom.** The machine's `~/.ssh/config` alias, else its MagicDNS name, else its
- *    first tailnet IP; the owner's user, port and identity file overrides on top (the request's
- *    win over the saved ones). With no alias, the daemon user's `~/.ssh/id_ed25519` is offered
+ * 1. **Where and as whom.** The machine's `~/.ssh/config` alias — the owner's, else the first
+ *    literal `Host` in the daemon user's `~/.ssh/config` that `ssh -G` resolves to the machine's
+ *    MagicDNS name or a tailnet IP — else its MagicDNS name, else its first tailnet IP; the
+ *    owner's user, port and identity file overrides on top (the request's win over the saved ones). With no alias, the daemon user's `~/.ssh/id_ed25519` is offered
  *    first. A user must be known: given, or set by `~/.ssh/config` for that host (`ssh -G`);
  *    otherwise the owner is asked for one rather than guessing this server's own user name.
  * 2. **Host key.** A first `ssh` with `StrictHostKeyChecking=yes` against the daemon user's own
@@ -165,7 +166,7 @@ export function createMachinePairing(deps: MachinePairingDeps): MachinePairingPo
     if (target.boxId !== null) {
       return failed(problemOf(target, "pair-bootstrap-failed", `${target.name} is paired already.`, `Remove ${target.name} first to pair it again.`));
     }
-    const alias = request.sshAlias ?? target.ssh.sshAlias ?? null;
+    const alias = request.sshAlias ?? target.ssh.sshAlias ?? (await configAliasFor(target));
     const user = request.user ?? target.ssh.user ?? null;
     const port = request.port ?? target.ssh.port ?? null;
     const identity = request.identityFile ?? target.ssh.identityFile ?? null;
@@ -228,6 +229,20 @@ export function createMachinePairing(deps: MachinePairingDeps): MachinePairingPo
       resolved.hostname !== null &&
       ((target.dnsName !== null && resolved.hostname === target.dnsName.toLowerCase().replace(/\.$/, "")) || target.tailnetIps.includes(resolved.hostname));
     return { machineId: target.machineId, name, destination: address, overrides, tailnetDirect, context };
+  }
+
+  /** The first literal `Host` in `~/.ssh/config` that `ssh -G` resolves to the machine's tailnet name or IP. */
+  async function configAliasFor(target: MachineTarget): Promise<string | null> {
+    const wanted = new Set<string>(target.tailnetIps);
+    if (target.dnsName) wanted.add(target.dnsName.toLowerCase().replace(/\.$/, ""));
+    if (wanted.size === 0) return null;
+    const text = await readFile(join(home, ".ssh", "config"), "utf8").catch(() => "");
+    for (const name of literalHosts(text)) {
+      const config = await run(ssh, ["-G", "--", name], { timeoutMs: CONFIG_TIMEOUT_MS });
+      const hostname = config.code === 0 ? parseSshConfig(config.stdout).hostname : null;
+      if (hostname !== null && wanted.has(hostname)) return name;
+    }
+    return null;
   }
 
   function sshArgs(p: Plan, hostKeys: string[], command: string): string[] {
@@ -413,6 +428,19 @@ async function readable(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** The `Host` names of an ssh config that are single hosts (no `*`, `?` or `!` patterns), in file order. */
+function literalHosts(text: string): string[] {
+  const names: string[] = [];
+  for (const line of text.split("\n")) {
+    const match = /^\s*Host\s+(.+?)\s*$/i.exec(line.replace(/#.*$/, ""));
+    if (!match) continue;
+    for (const name of match[1]!.split(/\s+/)) {
+      if (ALIAS_PATTERN.test(name) && !names.includes(name)) names.push(name);
+    }
+  }
+  return names;
 }
 
 /** `ssh -G`'s answer: only the fields pairing reads. `proxied` when a ProxyJump or ProxyCommand is set. */

@@ -19,6 +19,7 @@ import {
   type MachineOs,
   type MachineProblem,
   type MachineResponse,
+  type MachineSshOverrides,
   type MachinesResponse,
   type MachineState,
   type MachineSummary,
@@ -71,6 +72,15 @@ function readProblem(value: unknown): MachineProblem | null {
   };
 }
 
+function readSshOverrides(value: Record<string, unknown>): MachineSshOverrides {
+  return {
+    ...(str(value.user) ? { user: value.user } : {}),
+    ...(typeof value.port === "number" && Number.isInteger(value.port) ? { port: value.port } : {}),
+    ...(str(value.identityFile) ? { identityFile: value.identityFile } : {}),
+    ...(str(value.sshAlias) ? { sshAlias: value.sshAlias } : {})
+  };
+}
+
 const problemsOf = (value: unknown): MachineProblem[] => (Array.isArray(value) ? value.flatMap((entry) => readProblem(entry) ?? []) : []);
 
 /** One machine, or null when its id, state, visibility or capabilities cannot be read. */
@@ -96,6 +106,7 @@ export function sanitizeMachine(value: unknown): MachineSummary | null {
     boxId: strOrNull(value.boxId),
     ...(value.self === true ? { self: true } : {}),
     ...(str(value.sshAlias) ? { sshAlias: value.sshAlias } : {}),
+    ...(isRecord(value.sshOverrides) ? { sshOverrides: readSshOverrides(value.sshOverrides) } : {}),
     wake: { canWake: wake.canWake === true, ...(str(wake.via) ? { via: wake.via } : {}) },
     sudo: typeof sudo.passwordless === "boolean" ? { passwordless: sudo.passwordless } : {},
     problems: problemsOf(value.problems)

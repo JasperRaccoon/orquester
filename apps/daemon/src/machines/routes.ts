@@ -279,9 +279,10 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
       if (byoKindOfMachineOs(machine.os) === null) throw new MachineRouteError(409, "MACHINE_UNSUPPORTED", `${machine.name} runs an OS Orquester can't pair (Linux, macOS and Windows can be).`);
       if (machine.boxId !== null && machine.state !== "pairing") throw new MachineRouteError(409, "MACHINE_ALREADY_PAIRED", `${machine.name} is paired already.`);
       const pairRequest = parsePairRequest(request.body);
-      // The overrides given are saved on the machine (spec §4.2.1), whatever the outcome.
-      const overrides = parseSshOverrides(request.body ?? {}, false);
-      if (Object.keys(overrides).length > 0) await registry.updatePolicy(machine.id, { ssh: overrides });
+      // The overrides given replace the saved ones (spec §4.2.1), whatever the outcome: a field left
+      // blank means this server's SSH setup, so a value saved by an earlier attempt is cleared.
+      const overrides = { user: null, port: null, identityFile: null, alias: null, ...parseSshOverrides(request.body ?? {}, false) };
+      await registry.updatePolicy(machine.id, { ssh: overrides });
       if (!boxes.pairingEnabled()) {
         return failed({
           code: "pair-bootstrap-failed",

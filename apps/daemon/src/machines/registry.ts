@@ -661,6 +661,13 @@ export class MachineRegistry implements MachineAccessPort {
       sshAlias = this.deps.boxes.summary(machine.box.id)?.sshAlias;
     }
     const sudo = probe?.sudo ?? (link ? { passwordless: link.elevated } : {});
+    const saved = viewer.kind === "owner" ? machine.stored?.ssh : undefined;
+    const sshOverrides = {
+      ...(saved?.user !== undefined ? { user: saved.user } : {}),
+      ...(saved?.port !== undefined ? { port: saved.port } : {}),
+      ...(saved?.identityFile !== undefined ? { identityFile: saved.identityFile } : {}),
+      ...(saved?.alias !== undefined ? { sshAlias: saved.alias } : {})
+    };
     return {
       id: machine.id,
       name,
@@ -676,6 +683,7 @@ export class MachineRegistry implements MachineAccessPort {
       boxId: machine.box?.id ?? null,
       ...(machine.self ? { self: true } : {}),
       ...(sshAlias !== undefined ? { sshAlias } : {}),
+      ...(Object.keys(sshOverrides).length > 0 ? { sshOverrides } : {}),
       wake: { canWake: wake.canWake, ...(wake.via !== undefined ? { via: wake.via } : {}) },
       sudo: { ...sudo },
       problems

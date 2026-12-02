@@ -156,6 +156,8 @@ export interface MachineSummary {
   self?: boolean;
   /** The `orq-<name>` alias the caller may `ssh` to right now; absent when none (spec §4.3.7). */
   sshAlias?: string;
+  /** The owner's saved "Pair over SSH" settings (owner only; absent when none are saved). */
+  sshOverrides?: MachineSshOverrides;
   wake: MachineWakeInfo;
   sudo: MachineSudoInfo;
   /** Probe, pairing and reachability problems, each with its fix; empty when none. */
@@ -293,7 +295,8 @@ export interface UpdateMachineRequest {
  * `POST machineRoutes.pairSsh(id)` (owner only, spec §4.2.1–4.2.4). The first call omits
  * `acceptHostKeyFingerprint`. An unknown host key reached straight over the tailnet is trusted
  * (Tailscale authenticated the peer); one reached any other way answers `confirm-host-key`, and the
- * owner's second call passes the shown fingerprint. The overrides given here are saved on the machine.
+ * owner's second call passes the shown fingerprint. The overrides given here replace the saved
+ * ones: a field left out clears its saved value (blank means this server's SSH setup).
  */
 export interface PairMachineOverSshRequest {
   user?: string;

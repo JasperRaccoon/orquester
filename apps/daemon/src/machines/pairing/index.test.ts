@@ -28,6 +28,8 @@ interface FakeMachine {
   configUser: string;
   /** The rest of `ssh -G`'s answer: where ssh really connects, and any proxy. Default: straight to {@link ADDRESS}. */
   configRoute?: string;
+  /** `ssh -G <alias>`'s whole answer per `~/.ssh/config` alias. */
+  aliases?: Record<string, string>;
   bootstrap: (input: string) => SshRunResult;
   /** Win32-OpenSSH with cmd.exe as the login shell, instead of a POSIX machine. */
   windows?: boolean;
@@ -52,6 +54,7 @@ function fakeSsh(machine: FakeMachine, key: { blob: string }) {
     const file_ = options_.get("UserKnownHostsFile")?.replace(/^"|"$/g, "") ?? null;
     const knownHosts = file_ ? await readFile(file_, "utf8").catch(() => "") : null;
     calls.push({ args: [...args], input: options.input, knownHosts });
+    if (args[0] === "-G" && machine.aliases?.[args.at(-1)!]) return ok(machine.aliases[args.at(-1)!]!);
     if (args[0] === "-G") return ok(`host ${ADDRESS}\nuser ${machine.configUser}\n${machine.configRoute ?? `hostname ${ADDRESS}`}\nport 22\n`);
     const line = `${ADDRESS} ${KEY_TYPE} ${key.blob}`;
     const strict = options_.get("StrictHostKeyChecking");
@@ -143,7 +146,7 @@ async function setup(t: test.TestContext, machine: Partial<FakeMachine>, options
     now: () => Date.parse("2026-11-22T12:00:00.000Z"),
     logger: { warn: () => undefined }
   });
-  return { pairing, ssh, key, added, removed, events, temp };
+  return { pairing, ssh, key, added, removed, events, temp, home: join(dir, "home") };
 }
 
 test("a tailnet peer's unknown host key is pinned without asking: Tailscale already authenticated the machine", async (t) => {
@@ -238,6 +241,24 @@ test("with no user given or configured, the owner is asked for one instead of th
   // ~/.ssh/config naming a user for that host is the owner's choice.
   const configured = await setup(t, { known: "same", configUser: "jasper" });
   assert.equal((await configured.pairing.pairOverSsh({ ...TARGET, ssh: {} }, {})).status, "pairing");
+});
+
+test("with no alias given, the ~/.ssh/config Host that reaches the machine's tailnet IP is used, with its user", async (t) => {
+  const { pairing, ssh, home } = await setup(t, {
+    known: "same",
+    configUser: "orquester",
+    aliases: {
+      other: "host other\nuser root\nhostname 10.0.0.5\nport 22\n",
+      minipc: `host minipc\nuser user\nhostname ${ADDRESS}\nport 22\n`
+    }
+  });
+  await mkdir(join(home, ".ssh"), { recursive: true });
+  await writeFile(join(home, ".ssh", "config"), `Host other\n  HostName 10.0.0.5\n\nHost *.example\n  User nobody\n\n# Mini PC\nHost minipc\n  HostName ${ADDRESS}\n  User user\n`);
+  const result = await pairing.pairOverSsh({ ...TARGET, ssh: {} }, {});
+  assert.equal(result.status, "pairing");
+  const bootstrap = ssh.calls.find((call) => call.args.at(-1) === "sh -s")!;
+  assert.equal(bootstrap.args.at(-2), "minipc");
+  assert.ok(!bootstrap.args.includes("-l"), "the alias's own user, not a guessed one");
 });
 
 const MINI_PC: MachineTarget = {

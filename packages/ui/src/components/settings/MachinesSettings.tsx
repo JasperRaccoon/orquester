@@ -19,8 +19,8 @@ import {
   connectionView,
   wakeResultView,
   wakeSenderName,
-  EMPTY_PAIR_FORM,
   machineStateView,
+  pairFormOf,
   pairRequestOf,
   showsRootWarning,
   VISIBILITY_OPTIONS,
@@ -322,7 +322,7 @@ type PairStep = { kind: "form"; problem?: MachineProblem } | { kind: "confirm"; 
  */
 const PairOverSshDialog: React.FC<{ machine: MachineSummary; onClose: () => void }> = ({ machine, onClose }) => {
   const api = useAppStore((s) => s.api);
-  const [form, setForm] = useState<PairForm>(EMPTY_PAIR_FORM);
+  const [form, setForm] = useState<PairForm>(() => pairFormOf(machine.sshOverrides));
   const [step, setStep] = useState<PairStep>({ kind: "form" });
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<{ error: string; field: keyof PairForm } | null>(null);

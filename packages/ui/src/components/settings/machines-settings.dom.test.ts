@@ -152,6 +152,14 @@ describe("MachinesSettings", () => {
     assert.ok(doc().body.textContent?.includes("Add this server's key to ~/.ssh/authorized_keys for mapacho."));
   });
 
+  it("Pair over SSH opens with the settings saved for the machine, still editable", async () => {
+    await show([{ ...mac, sshOverrides: { user: "usuario", port: 2222 } }]);
+    await click(byLabel(`Pair ${mac.name} over SSH`)!);
+    assert.equal(doc().querySelector<HTMLInputElement>("#pair-user")!.value, "usuario");
+    assert.equal(doc().querySelector<HTMLInputElement>("#pair-port")!.value, "2222");
+    assert.equal(doc().querySelector<HTMLInputElement>("#pair-sshAlias")!.value, "");
+  });
+
   it("a visibility choice and a capability switch each send only that change", async () => {
     await show();
     const free = [...byLabel(`Who may use ${mac.name}`)!.querySelectorAll('[role="radio"]')].find((radio) => radio.textContent === "Free use")!;

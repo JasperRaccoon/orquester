@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import Fastify from "fastify";
-import { machineRoutes, type MachinesResponse, type PairMachineOverSshResponse, type WakeMachineResponse } from "@orquester/api";
+import { machineRoutes, type MachineResponse, type MachinesResponse, type PairMachineOverSshResponse, type WakeMachineResponse } from "@orquester/api";
 import { PRINCIPAL_TOKEN_HEADER } from "@orquester/api/agent-chat";
 import { machinesStorePath } from "@orquester/config";
 
@@ -74,6 +74,19 @@ async function harness(t: test.TestContext) {
   };
   return { app, registry, removed, restarted, asAgent };
 }
+
+test("a pairing's settings replace the saved ones, so a wrong user from an earlier attempt is not reused; only the owner sees them", async (t) => {
+  const { app, asAgent } = await harness(t);
+  const saved = async () => ((await app.inject({ method: "GET", url: machineRoutes.machine(MAC) })).json() as MachineResponse).machine.sshOverrides;
+  await app.inject({ method: "POST", url: machineRoutes.pairSsh(MAC), payload: { user: "usuario", port: 2222 } });
+  assert.deepEqual(await saved(), { user: "usuario", port: 2222 });
+  await app.inject({ method: "PATCH", url: machineRoutes.machine(MAC), payload: { visibility: "free", capabilities: { commands: true } } });
+  const asSeenByAgent = await asAgent("GET", machineRoutes.machine(MAC));
+  assert.equal(asSeenByAgent.statusCode, 200);
+  assert.equal((asSeenByAgent.json() as MachineResponse).machine.sshOverrides, undefined, "agents never see them");
+  await app.inject({ method: "POST", url: machineRoutes.pairSsh(MAC), payload: { port: 2222 } });
+  assert.deepEqual(await saved(), { port: 2222 }, "the user left blank is cleared");
+});
 
 test("only the owner restarts a paired machine; an agent's restart never reaches it", async (t) => {
   const { app, restarted, asAgent } = await harness(t);

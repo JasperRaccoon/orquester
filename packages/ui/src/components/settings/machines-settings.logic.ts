@@ -4,7 +4,7 @@
  * decides and enforces every policy; these only choose what to show and what to send.
  */
 
-import type { MachineCapability, MachineState, MachineSummary, MachineVisibility, PairMachineOverSshRequest, WakeMachineResponse } from "@orquester/api";
+import type { MachineCapability, MachineSshOverrides, MachineState, MachineSummary, MachineVisibility, PairMachineOverSshRequest, WakeMachineResponse } from "@orquester/api";
 
 import { relativeTime } from "../../lib/relative-time";
 import type { Tone } from "./primitives";
@@ -92,7 +92,15 @@ export interface PairForm {
   sshAlias: string;
 }
 
-export const EMPTY_PAIR_FORM: PairForm = { user: "", port: "", identityFile: "", sshAlias: "" };
+/** The form as last saved for the machine: what the owner entered before, still editable (blank: this server's SSH setup). */
+export function pairFormOf(saved: MachineSshOverrides | undefined): PairForm {
+  return {
+    user: saved?.user ?? "",
+    port: saved?.port != null ? String(saved.port) : "",
+    identityFile: saved?.identityFile ?? "",
+    sshAlias: saved?.sshAlias ?? ""
+  };
+}
 
 const SSH_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
 
