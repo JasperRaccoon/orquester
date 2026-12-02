@@ -10,10 +10,12 @@
  * 2. **Host key.** A first `ssh` with `StrictHostKeyChecking=yes` against the daemon user's own
  *    known_hosts: a known, matching key goes straight on; a changed one blocks pairing. An unknown
  *    one is fetched by an `ssh` run with every authentication method off that writes it into a
- *    throwaway known_hosts, and answered as `confirm-host-key`. The confirming call fetches it again
- *    and, if it is the confirmed fingerprint, pins exactly that key in a throwaway known_hosts for
- *    the rest of the run (strict checking). Nothing is ever trusted on first use, and the daemon
- *    user's own known_hosts is never written.
+ *    throwaway known_hosts. When `ssh` connects directly (no proxy) to the machine's own MagicDNS
+ *    name or tailnet IP, Tailscale's WireGuard session has already authenticated that node, so the
+ *    offered key is pinned without asking. Otherwise it is answered as `confirm-host-key`, and the
+ *    confirming call fetches it again and goes on only if it is the confirmed fingerprint. Either
+ *    way exactly that key is pinned in a throwaway known_hosts for the rest of the run (strict
+ *    checking), and the daemon user's own known_hosts is never written.
  * 3. **The bootstrap.** A `pairing` BYO record and its unattended pairing script (`byo.addForSsh`)
  *    with the daemon URL filled in: the daemon's tailnet HTTPS URL for a tailnet peer while
  *    `tailscale serve` routes to it, else the configured route. The script, which carries the
@@ -132,6 +134,8 @@ interface Plan {
   destination: string;
   /** `-p`, `-l`, `-i`, as overridden. */
   overrides: string[];
+  /** `ssh` connects straight to the machine's tailnet name or IP: Tailscale vouches for the peer. */
+  tailnetDirect: boolean;
   context: SshFailureContext;
 }
 
@@ -219,7 +223,11 @@ export function createMachinePairing(deps: MachinePairingDeps): MachinePairingPo
       }
       context.user = resolved.user;
     }
-    return { machineId: target.machineId, name, destination: address, overrides, context };
+    const tailnetDirect =
+      !resolved.proxied &&
+      resolved.hostname !== null &&
+      ((target.dnsName !== null && resolved.hostname === target.dnsName.toLowerCase().replace(/\.$/, "")) || target.tailnetIps.includes(resolved.hostname));
+    return { machineId: target.machineId, name, destination: address, overrides, tailnetDirect, context };
   }
 
   function sshArgs(p: Plan, hostKeys: string[], command: string): string[] {
@@ -279,7 +287,7 @@ export function createMachinePairing(deps: MachinePairingDeps): MachinePairingPo
             classifySshFailure(result, p.context) ?? problemOf(target, "ssh-unreachable", `The Orquester server couldn't read the SSH host key of ${target.name}.`, "Check that its SSH server is running, then pair again.")
           );
         }
-        const accepted = request.acceptHostKeyFingerprint?.trim();
+        const accepted = request.acceptHostKeyFingerprint?.trim() || (p.tailnetDirect ? key.fingerprint : undefined);
         if (!accepted) return { status: "confirm-host-key", hostKey: { keyType: key.keyType, fingerprint: key.fingerprint, host: p.destination } };
         const pinned = keys.filter((candidate) => candidate.fingerprint === accepted);
         if (pinned.length === 0) {
@@ -407,16 +415,20 @@ async function readable(path: string): Promise<boolean> {
   }
 }
 
-/** `ssh -G`'s answer: only the fields pairing reads. */
-function parseSshConfig(text: string): { user: string | null; port: number | null } {
+/** `ssh -G`'s answer: only the fields pairing reads. `proxied` when a ProxyJump or ProxyCommand is set. */
+function parseSshConfig(text: string): { user: string | null; port: number | null; hostname: string | null; proxied: boolean } {
   let user: string | null = null;
   let port: number | null = null;
+  let hostname: string | null = null;
+  let proxied = false;
   for (const line of text.split("\n")) {
     const [key, value] = line.trim().split(/\s+/, 2);
     if (key === "user" && value && USER_PATTERN.test(value)) user = value;
     if (key === "port" && value && /^\d{1,5}$/.test(value)) port = Number(value);
+    if (key === "hostname" && value) hostname = value.toLowerCase().replace(/\.$/, "");
+    if ((key === "proxyjump" || key === "proxycommand") && value && value !== "none") proxied = true;
   }
-  return { user, port };
+  return { user, port, hostname, proxied };
 }
 
 /** A thrown error's user-facing message: `BoxError`s are written for the owner; anything else is generic. */

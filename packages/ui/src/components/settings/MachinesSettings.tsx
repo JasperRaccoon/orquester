@@ -276,11 +276,12 @@ const MachineCard: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = (
   );
 };
 
-type PairStep = { kind: "form" } | { kind: "confirm"; hostKey: MachineSshHostKey } | { kind: "pairing" } | { kind: "failed"; problem: MachineProblem };
+type PairStep = { kind: "form"; problem?: MachineProblem } | { kind: "confirm"; hostKey: MachineSshHostKey } | { kind: "pairing" };
 
 /**
- * Pair over SSH: the connection overrides (blank: this server's SSH setup), then the host key to
- * confirm when the server does not know it, then the bootstrap's progress or its named problem.
+ * Pair over SSH: the connection overrides (blank: this server's SSH setup), then — only when the
+ * machine is not reached straight over the tailnet — the host key to confirm, then the bootstrap's
+ * progress. A failure goes back to the form with its named problem, so the fix is one edit away.
  * The machine turns Ready live once its orq-agent connects.
  */
 const PairOverSshDialog: React.FC<{ machine: MachineSummary; onClose: () => void }> = ({ machine, onClose }) => {
@@ -304,9 +305,9 @@ const PairOverSshDialog: React.FC<{ machine: MachineSummary; onClose: () => void
       const answer = await pairMachineOverSsh(api, machine.id, { ...parsed.request, ...(acceptHostKeyFingerprint ? { acceptHostKeyFingerprint } : {}) });
       if (answer.status === "confirm-host-key") setStep({ kind: "confirm", hostKey: answer.hostKey });
       else if (answer.status === "pairing") setStep({ kind: "pairing" });
-      else setStep({ kind: "failed", problem: answer.problem });
+      else setStep({ kind: "form", problem: answer.problem });
     } catch (err) {
-      setStep({ kind: "failed", problem: { code: "pair-bootstrap-failed", machineId: machine.id, message: boxesErrorText(err, "Pairing could not start.") } });
+      setStep({ kind: "form", problem: { code: "pair-bootstrap-failed", machineId: machine.id, message: boxesErrorText(err, "Pairing could not start.") } });
     } finally {
       setBusy(false);
     }
@@ -326,7 +327,7 @@ const PairOverSshDialog: React.FC<{ machine: MachineSummary; onClose: () => void
   );
 
   return (
-    <Modal open onClose={onClose} className="max-w-xl">
+    <Modal open onClose={onClose} className="max-w-xl flex-col">
       <div className="flex items-start justify-between gap-3 border-b border-neutral-800 px-5 py-4">
         <div className="min-w-0">
           <h3 className="text-base font-semibold text-neutral-100">Pair {machine.name} over SSH</h3>
@@ -337,6 +338,7 @@ const PairOverSshDialog: React.FC<{ machine: MachineSummary; onClose: () => void
       <div className="space-y-4 px-5 py-4">
         {step.kind === "form" && (
           <>
+            {step.problem && <ProblemNotice problem={step.problem} tone="danger" />}
             <p className="text-xs text-neutral-400">Leave a field blank to use this server's SSH setup (its ~/.ssh/config and ~/.ssh/id_ed25519). What you enter is kept for this machine.</p>
             {machine.os === "windows" && (
               <p className="text-xs text-neutral-400">
@@ -391,7 +393,6 @@ const PairOverSshDialog: React.FC<{ machine: MachineSummary; onClose: () => void
             ))}
           </div>
         )}
-        {step.kind === "failed" && <ProblemNotice problem={step.problem} tone="danger" />}
       </div>
       <div className="flex justify-end gap-2 border-t border-neutral-800 px-5 py-3">
         {step.kind === "form" && (
@@ -400,7 +401,7 @@ const PairOverSshDialog: React.FC<{ machine: MachineSummary; onClose: () => void
               Cancel
             </Button>
             <Button size="sm" disabled={busy} onClick={() => void submit()}>
-              {busy ? <Loader2 size={12} className="animate-spin" /> : <Terminal size={12} />} Connect
+              {busy ? <Loader2 size={12} className="animate-spin" /> : <Terminal size={12} />} {step.problem ? "Retry" : "Connect"}
             </Button>
           </>
         )}
@@ -411,16 +412,6 @@ const PairOverSshDialog: React.FC<{ machine: MachineSummary; onClose: () => void
             </Button>
             <Button size="sm" disabled={busy} onClick={() => void submit(step.hostKey.fingerprint)}>
               {busy ? <Loader2 size={12} className="animate-spin" /> : <KeyRound size={12} />} Trust this key and pair
-            </Button>
-          </>
-        )}
-        {step.kind === "failed" && (
-          <>
-            <Button size="sm" variant="ghost" onClick={onClose}>
-              Close
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setStep({ kind: "form" })}>
-              Change and retry
             </Button>
           </>
         )}

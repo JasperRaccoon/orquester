@@ -26,6 +26,8 @@ interface FakeMachine {
   known: "unknown" | "same" | "changed";
   /** `ssh -G`'s `user` (the daemon user's name when nothing in ~/.ssh/config sets one). */
   configUser: string;
+  /** The rest of `ssh -G`'s answer: where ssh really connects, and any proxy. Default: straight to {@link ADDRESS}. */
+  configRoute?: string;
   bootstrap: (input: string) => SshRunResult;
   /** Win32-OpenSSH with cmd.exe as the login shell, instead of a POSIX machine. */
   windows?: boolean;
@@ -50,7 +52,7 @@ function fakeSsh(machine: FakeMachine, key: { blob: string }) {
     const file_ = options_.get("UserKnownHostsFile")?.replace(/^"|"$/g, "") ?? null;
     const knownHosts = file_ ? await readFile(file_, "utf8").catch(() => "") : null;
     calls.push({ args: [...args], input: options.input, knownHosts });
-    if (args[0] === "-G") return ok(`host ${ADDRESS}\nuser ${machine.configUser}\nhostname ${ADDRESS}\nport 22\n`);
+    if (args[0] === "-G") return ok(`host ${ADDRESS}\nuser ${machine.configUser}\n${machine.configRoute ?? `hostname ${ADDRESS}`}\nport 22\n`);
     const line = `${ADDRESS} ${KEY_TYPE} ${key.blob}`;
     const strict = options_.get("StrictHostKeyChecking");
     if (strict === "accept-new") {
@@ -144,9 +146,29 @@ async function setup(t: test.TestContext, machine: Partial<FakeMachine>, options
   return { pairing, ssh, key, added, removed, events, temp };
 }
 
-test("an unknown host key is shown for confirmation first; the confirmed key alone is pinned, and the bootstrap's secret goes over stdin only", async (t) => {
+test("a tailnet peer's unknown host key is pinned without asking: Tailscale already authenticated the machine", async (t) => {
+  const { pairing, ssh, key, added } = await setup(t, {});
+  const result = await pairing.pairOverSsh(TARGET, {});
+  assert.equal(result.status, "pairing");
+  assert.equal(added.length, 1);
+  const bootstrap = ssh.calls.find((call) => call.args.at(-1) === "sh -s")!;
+  assert.equal(bootstrap.knownHosts, `${ADDRESS} ${KEY_TYPE} ${key.blob}\n`, "exactly the offered key is trusted");
+});
+
+test("an unknown host key reached through a proxy is shown for confirmation, even at a tailnet address", async (t) => {
+  const { pairing, added } = await setup(t, { configRoute: `hostname ${ADDRESS}\nproxyjump bastion.example.com` });
+  const result = await pairing.pairOverSsh(TARGET, {});
+  assert.equal(result.status, "confirm-host-key");
+  assert.equal(added.length, 0);
+});
+
+test("an unknown host key off the tailnet is shown for confirmation first; the confirmed key alone is pinned, and the bootstrap's secret goes over stdin only", async (t) => {
   const probes = ["orq-probe: sudo=no", "orq-probe: linger=off", "orq-probe: oom.tailscaled=missing", "orq-probe: oom.sshd=ok", "orq-probe: oom.orq-agent=missing"].join("\n");
-  const { pairing, ssh, key, added, events, temp } = await setup(t, { bootstrap: () => ({ code: 0, stdout: "", stderr: `${probes}\n`, timedOut: false }) }, { serving: true });
+  const { pairing, ssh, key, added, events, temp } = await setup(
+    t,
+    { configRoute: "hostname jasper.lan", bootstrap: () => ({ code: 0, stdout: "", stderr: `${probes}\n`, timedOut: false }) },
+    { serving: true }
+  );
 
   const first = await pairing.pairOverSsh(TARGET, {});
   assert.deepEqual(first, { status: "confirm-host-key", hostKey: { keyType: KEY_TYPE, fingerprint: key.fingerprint, host: ADDRESS } });

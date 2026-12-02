@@ -288,8 +288,9 @@ export interface UpdateMachineRequest {
 
 /**
  * `POST machineRoutes.pairSsh(id)` (owner only, spec §4.2.1–4.2.4). The first call omits
- * `acceptHostKeyFingerprint`; an unknown host key answers `confirm-host-key`, and the owner's
- * second call passes the shown fingerprint. The overrides given here are saved on the machine.
+ * `acceptHostKeyFingerprint`. An unknown host key reached straight over the tailnet is trusted
+ * (Tailscale authenticated the peer); one reached any other way answers `confirm-host-key`, and the
+ * owner's second call passes the shown fingerprint. The overrides given here are saved on the machine.
  */
 export interface PairMachineOverSshRequest {
   user?: string;
