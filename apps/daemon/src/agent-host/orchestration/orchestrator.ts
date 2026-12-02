@@ -3266,7 +3266,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   const interruptEffect = async (
     runtime: ThreadRuntime,
-    turnId: string | undefined
+    turnId: string | undefined,
+    housekeeping = false
   ): Promise<void> => {
     // Goals §5.7: a goal set going again a moment ago — a held goal this host
     // released, or the user's own `/goal resume` — reads `paused` until the
@@ -3314,6 +3315,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       return;
     }
     if (!live) {
+      // Orquester's own interrupt (`cascade: false`) found nothing left to
+      // stop — the busy switch's second one, after the first ended the
+      // session: its job is done, not failed.
+      if (housekeeping) return;
       // Against a thread with no bound session, or one already stopped, the
       // host appends an activity rather than answering an HTTP error (§6.2).
       await appendActivity(runtime, {
@@ -4100,7 +4105,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         }
         return {
           events,
-          effect: () => interruptEffect(runtime, turnId)
+          effect: () => interruptEffect(runtime, turnId, body.cascade === false)
         };
       }
 

@@ -863,6 +863,17 @@ describe("orchestrator — interrupt (§4.1, §6.2)", () => {
     assert.equal(failures.length, 1);
     await host.stop();
   });
+
+  it("writes no failure for Orquester's own interrupt when no session is bound", async () => {
+    // The busy account switch's second interrupt lands after the first one ended the session:
+    // with nothing left to stop, it did its job and the timeline shows no error.
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    await host.orchestrator.command(threadId, "interrupt", { commandId: cmd(), cascade: false });
+    await host.settle();
+    assert.ok(!activityEvents(host).some((row) => row.activityKind === "provider.turn.interrupt.failed"));
+    await host.stop();
+  });
 });
 
 describe("orchestrator — compaction (§3.4)", () => {
