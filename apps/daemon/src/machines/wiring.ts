@@ -25,6 +25,7 @@ import { MachineRegistry, type MachineBoxSource } from "./registry.ts";
 import { registerMachineRoutes, wakeApprovedForAgent } from "./routes.ts";
 import { MachinePolicyStore } from "./store.ts";
 import { createTailnetReader } from "./tailscale-peers.ts";
+import { restartMachine } from "./restart.ts";
 import { createLocalWakeSender, MachineWake, type LocalWakeSender } from "./wake.ts";
 
 export interface DaemonMachinesDeps {
@@ -161,6 +162,7 @@ export function createDaemonMachines(deps: DaemonMachinesDeps): DaemonMachines {
           byoBoxIds: () => service.registry.list().filter((record) => record.provider === "byo").map((record) => record.id),
           pairingEnabled: () => service.enabled()
         },
+        restart: (machine) => restartMachine(machine, machine.boxId ? (hub.get(machine.boxId) ?? null) : null),
         logger
       });
     },

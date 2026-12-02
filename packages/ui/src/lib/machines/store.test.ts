@@ -30,7 +30,8 @@ function api(list: () => Promise<unknown>): MachinesApi {
     updateMachine: async () => ({ machine: jasper }),
     removeMachine: async () => ({ uninstalled: true, problems: [] }),
     pairMachineOverSsh: async () => ({ status: "pairing", machine: jasper }),
-    wakeMachine: async () => ({ sent: false, via: null })
+    wakeMachine: async () => ({ sent: false, via: null }),
+    restartMachine: async () => ({ restarting: true })
   };
 }
 

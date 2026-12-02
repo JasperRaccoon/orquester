@@ -25,6 +25,7 @@ import {
   type PairMachineOverSshRequest,
   type PairMachineOverSshResponse,
   type RemoveMachineResponse,
+  type RestartMachineResponse,
   type UpdateMachineRequest,
   type WakeMachineResponse
 } from "@orquester/api";
@@ -37,6 +38,7 @@ export interface MachinesApi {
   removeMachine(id: string): Promise<RemoveMachineResponse>;
   pairMachineOverSsh(id: string, req: PairMachineOverSshRequest): Promise<PairMachineOverSshResponse>;
   wakeMachine(id: string): Promise<WakeMachineResponse>;
+  restartMachine(id: string): Promise<RestartMachineResponse>;
 }
 
 export interface MachinesState {
@@ -202,6 +204,13 @@ export async function wakeMachine(api: MachinesApi, id: string): Promise<WakeMac
   if (!isRecord(answer)) return { sent: false, via: null };
   const problem = readProblem(answer.problem);
   return { sent: answer.sent === true, via: strOrNull(answer.via), ...(problem ? { problem } : {}) };
+}
+
+export async function restartMachine(api: MachinesApi, id: string): Promise<RestartMachineResponse> {
+  const answer: unknown = await api.restartMachine(id);
+  if (!isRecord(answer)) return { restarting: false };
+  const problem = readProblem(answer.problem);
+  return { restarting: answer.restarting === true, ...(problem ? { problem } : {}) };
 }
 
 // ---------------------------------------------------------------------------

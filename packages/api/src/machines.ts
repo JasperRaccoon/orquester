@@ -211,6 +211,8 @@ export type MachineProblemCode =
   | "wake-unavailable"
   /** The pairing bootstrap ran over SSH but failed; the message carries its last meaningful line (never secrets). */
   | "pair-bootstrap-failed"
+  /** The restart command on a paired machine failed; the message carries its last line. */
+  | "restart-failed"
   /** A `tailscale serve` change on the daemon host failed for another reason; the message carries Tailscale's line. */
   | "tailscale-serve-failed";
 
@@ -235,6 +237,7 @@ export const MACHINE_PROBLEM_CODES: readonly MachineProblemCode[] = [
   "serve-port-taken",
   "wake-unavailable",
   "pair-bootstrap-failed",
+  "restart-failed",
   "tailscale-serve-failed"
 ];
 
@@ -355,6 +358,17 @@ export interface WakeMachineResponse {
   problem?: MachineProblem;
 }
 
+/**
+ * `POST machineRoutes.restart(id)` (owner only): `orq-agent` ran the OS's restart command
+ * (Administrator on Windows, root or `sudo -n` elsewhere). The machine then drops off and comes
+ * back Ready on its own; `restarting` is not "it is back". Not paired, not connected or no
+ * passwordless elevation answers `restarting: false` with the problem and its fix.
+ */
+export interface RestartMachineResponse {
+  restarting: boolean;
+  problem?: MachineProblem;
+}
+
 // ---------------------------------------------------------------------------
 // Routes, events, errors
 // ---------------------------------------------------------------------------
@@ -364,7 +378,7 @@ const machinePath = (id: string): string => `/api/machines/${encodeURIComponent(
 /**
  * Both transports. An agent principal (`list_machines`, `wake_machine` through `DaemonApi`) gets only
  * machines visible to its chat (never Hidden, capability-filtered) and may only wake; a person gets
- * every machine. Pairing, policy changes and removal are owner-only (403 `MACHINE_OWNER_ONLY`). A
+ * every machine. Pairing, policy changes, restart and removal are owner-only (403 `MACHINE_OWNER_ONLY`). A
  * machine hidden from the caller answers 404 `MACHINE_NOT_FOUND`, exactly like an unknown id.
  */
 export const machineRoutes = {
@@ -375,7 +389,9 @@ export const machineRoutes = {
   /** `POST` {@link PairMachineOverSshRequest} → {@link PairMachineOverSshResponse}. */
   pairSsh: (id: string): string => `${machinePath(id)}/pair-ssh`,
   /** `POST` (no body) → {@link WakeMachineResponse}. */
-  wake: (id: string): string => `${machinePath(id)}/wake`
+  wake: (id: string): string => `${machinePath(id)}/wake`,
+  /** `POST` (no body), owner only → {@link RestartMachineResponse}. */
+  restart: (id: string): string => `${machinePath(id)}/restart`
 } as const;
 
 /** The `/events` channel machine changes go out on. */

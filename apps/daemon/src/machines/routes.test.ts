@@ -25,6 +25,7 @@ async function harness(t: test.TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "orq-machine-routes-"));
   const records = [boxRecord("byo-jasper", { provider: "byo", purpose: "machine", machineName: "jasper", state: "ready" })];
   const removed: string[] = [];
+  const restarted: string[] = [];
   const boxes: MachineBoxSource = {
     byoRecords: () => records,
     connection: (boxId) => (boxId === "byo-jasper" ? { connected: true, hostname: "jasper", os: "linux", elevated: true } : null),
@@ -55,6 +56,10 @@ async function harness(t: test.TestContext) {
       byoBoxIds: () => records.map((record) => record.id),
       pairingEnabled: () => true
     },
+    restart: async (machine) => {
+      restarted.push(machine.id);
+      return { restarting: true };
+    },
     logger: { error: () => undefined }
   });
   t.after(async () => {
@@ -67,8 +72,19 @@ async function harness(t: test.TestContext) {
     const minted = mintPrincipalToken({ kind: "agent", threadId: "chat-1", projectPath: "" });
     return app.inject({ method, url, headers: { [PRINCIPAL_TOKEN_HEADER]: minted.token }, ...(payload !== undefined ? { payload: payload as object } : {}) }).finally(() => minted.release());
   };
-  return { app, registry, removed, asAgent };
+  return { app, registry, removed, restarted, asAgent };
 }
+
+test("only the owner restarts a paired machine; an agent's restart never reaches it", async (t) => {
+  const { app, restarted, asAgent } = await harness(t);
+  const refused = await asAgent("POST", machineRoutes.restart(JASPER));
+  assert.equal(refused.statusCode, 403);
+  assert.equal(refused.json().code, "MACHINE_OWNER_ONLY");
+  assert.deepEqual(restarted, []);
+  const owner = await app.inject({ method: "POST", url: machineRoutes.restart(JASPER) });
+  assert.deepEqual(owner.json(), { restarting: true });
+  assert.deepEqual(restarted, [JASPER]);
+});
 
 test("agents see only machines they may use: Hidden ones answer 404 like an unknown id, and only the owner changes a machine", async (t) => {
   const { app, asAgent } = await harness(t);

@@ -30,6 +30,7 @@ import {
   type PairMachineOverSshRequest,
   type PairMachineOverSshResponse,
   type RemoveMachineResponse,
+  type RestartMachineResponse,
   type WakeMachineResponse
 } from "@orquester/api";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
@@ -50,6 +51,8 @@ export interface MachineRemoval {
 export interface MachineRoutesDeps {
   registry: MachineRegistry;
   boxes: MachineRemoval;
+  /** Restart a paired machine through its `orq-agent` (`restart.ts`); absent: restart is unavailable. */
+  restart?: (machine: MachineSummary) => Promise<RestartMachineResponse>;
   logger?: Pick<Console, "error">;
 }
 
@@ -311,6 +314,21 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
         registry.endPairing(machine.id);
         void registry.refresh();
       }
+    })
+  );
+
+  app.post(
+    "/api/machines/:id/restart",
+    handle(async (request: IdRequest): Promise<RestartMachineResponse> => {
+      const machine = ownerMachine(request, "restarts a machine");
+      if (machine.self) throw new MachineRouteError(409, "MACHINE_UNSUPPORTED", "This is the machine Orquester runs on; restart it from its own console.");
+      if (machine.boxId === null || !deps.restart) {
+        return {
+          restarting: false,
+          problem: { code: "restart-failed", machineId: machine.id, message: `${machine.name} isn't paired, so Orquester can't restart it.`, fix: `Pair ${machine.name}, or restart it by hand.` }
+        };
+      }
+      return deps.restart(machine);
     })
   );
 

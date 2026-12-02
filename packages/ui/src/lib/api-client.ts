@@ -143,6 +143,7 @@ import {
   type PairMachineOverSshResponse,
   type RemoveMachineResponse,
   type UpdateMachineRequest,
+  type RestartMachineResponse,
   type WakeMachineResponse
 } from "@orquester/api";
 import { selfUpdateRoutes, type SelfUpdateStartResponse, type SelfUpdateStatusResponse } from "@orquester/api";
@@ -1143,6 +1144,10 @@ export class ApiClient {
 
   wakeMachine(id: string): Promise<WakeMachineResponse> {
     return this.send("POST", machineRoutes.wake(id));
+  }
+
+  restartMachine(id: string): Promise<RestartMachineResponse> {
+    return this.send("POST", machineRoutes.restart(id));
   }
 
   // --- Devices (`deviceRoutes`; answers are validated by `lib/devices/store.ts`) ---

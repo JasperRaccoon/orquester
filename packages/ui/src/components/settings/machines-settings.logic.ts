@@ -6,6 +6,7 @@
 
 import type { MachineCapability, MachineState, MachineSummary, MachineVisibility, PairMachineOverSshRequest, WakeMachineResponse } from "@orquester/api";
 
+import { relativeTime } from "../../lib/relative-time";
 import type { Tone } from "./primitives";
 
 export const VISIBILITY_OPTIONS: readonly { value: MachineVisibility; label: string; explanation: string }[] = [
@@ -60,6 +61,18 @@ export function wakeResultView(
   }
   if (!result.problem) return { sent: false, text: "Nothing could send the wake." };
   return { sent: false, text: result.problem.fix ? `${result.problem.message} Fix: ${result.problem.fix}` : result.problem.message };
+}
+
+/** Tailscale's own line for a machine: Connected, or when it was last seen. */
+export function connectionView(machine: Pick<MachineSummary, "self" | "online" | "lastSeenAt">): { connected: boolean; label: string } {
+  if (machine.self || machine.online) return { connected: true, label: "Connected" };
+  const ago = machine.lastSeenAt ? relativeTime(machine.lastSeenAt) : "";
+  return { connected: false, label: ago ? `Last seen ${ago}` : "Offline" };
+}
+
+/** Restart is offered on a paired machine whose orq-agent is connected (never the server itself). */
+export function canRestart(machine: Pick<MachineSummary, "self" | "boxId" | "state">): boolean {
+  return machine.self !== true && machine.boxId !== null && machine.state === "ready";
 }
 
 /** Remove unpairs a paired machine (never the server itself). */

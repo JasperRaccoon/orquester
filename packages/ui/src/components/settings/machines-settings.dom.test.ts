@@ -104,6 +104,10 @@ describe("MachinesSettings", () => {
       wakeMachine: async (id: string) => {
         calls.push(["wake", id, null]);
         return wakeAnswer;
+      },
+      restartMachine: async (id: string) => {
+        calls.push(["restart", id, null]);
+        return { restarting: true };
       }
     };
     useAppStore.setState({ api: api as never, connectionStatus: "connected", plugins: [vmsPlugin] } as never);
@@ -157,6 +161,22 @@ describe("MachinesSettings", () => {
       ["update", mac.id, { visibility: "free" }],
       ["update", mac.id, { capabilities: { commands: true } }]
     ]);
+  });
+
+  it("each machine says Connected or when it was last seen; Restart, on a connected paired machine, restarts only after the confirmation", async () => {
+    const minipc: MachineSummary = { ...mac, id: "ts:nMINIPC", name: "minipc", os: "windows", state: "ready", boxId: "byo-minipc", visibility: "free" };
+    const lastSeenAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
+    const jasper: MachineSummary = { ...mac, id: "ts:nJASPER", name: "jasper", os: "linux", state: "asleep", online: false, lastSeenAt, boxId: "byo-jasper", visibility: "ask" };
+    await show([minipc, jasper]);
+    assert.match(byLabel("minipc")!.textContent ?? "", /Connected/);
+    assert.match(byLabel("jasper")!.textContent ?? "", /Last seen 3h ago/);
+    assert.equal(byLabel("Restart jasper"), null, "an asleep machine has no Restart");
+    await click(byLabel("Restart minipc")!);
+    assert.deepEqual(calls, [], "nothing restarts before the confirmation");
+    const confirm = [...doc().querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === "Restart")!;
+    await click(confirm);
+    assert.deepEqual(calls, [["restart", "ts:nMINIPC", null]]);
+    assert.match(byLabel("minipc")!.textContent ?? "", /minipc is restarting/);
   });
 
   it("Wake shows on an asleep machine that has a sender, and says which machine sent it", async () => {

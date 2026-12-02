@@ -35,7 +35,7 @@ const STDOUT_MAX = 1024 * 1024;
 
 /** Run a command in the box to completion. Resolves with its exit status; rejects only when it could not start or was aborted. */
 export async function runBoxCommand(
-  connection: BoxConnection,
+  connection: Pick<BoxConnection, "exec">,
   spec: BoxCommandSpec,
   options: { signal: AbortSignal; onLine?: (line: string) => void }
 ): Promise<BoxCommandResult> {

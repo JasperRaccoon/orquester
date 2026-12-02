@@ -85,6 +85,7 @@ import {
   type PairMachineOverSshResponse,
   type RemoveMachineResponse,
   type UpdateMachineRequest,
+  type RestartMachineResponse,
   type WakeMachineResponse
 } from "./machines.ts";
 export * from "./agent-chat/index.ts";
@@ -2312,6 +2313,7 @@ export interface OrquesterApi {
   /** Owner only; call again with `acceptHostKeyFingerprint` after a `confirm-host-key` answer. */
   pairMachineOverSsh(id: string, request: PairMachineOverSshRequest): Promise<PairMachineOverSshResponse>;
   wakeMachine(id: string): Promise<WakeMachineResponse>;
+  restartMachine(id: string): Promise<RestartMachineResponse>;
 }
 
 export interface HttpApiClientOptions {
@@ -2406,6 +2408,10 @@ export class HttpOrquesterApiClient implements OrquesterApi {
 
   wakeMachine(id: string): Promise<WakeMachineResponse> {
     return this.post(machineRoutes.wake(id));
+  }
+
+  restartMachine(id: string): Promise<RestartMachineResponse> {
+    return this.post(machineRoutes.restart(id));
   }
 
   daemonConfig(): Promise<DaemonConfig> {

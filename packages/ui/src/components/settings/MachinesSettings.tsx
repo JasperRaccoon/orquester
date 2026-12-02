@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { KeyRound, Loader2, Network, Power, ShieldAlert, Terminal, Trash2 } from "lucide-react";
+import { KeyRound, Loader2, Network, Power, RotateCw, ShieldAlert, Terminal, Trash2 } from "lucide-react";
 import { EPHEMERAL_VMS_PLUGIN_ID, MACHINE_OS_LABELS, type MachineProblem, type MachineSshHostKey, type MachineSummary, type MachineVisibility } from "@orquester/api";
 
 import { boxesErrorText } from "../../lib/boxes/errors";
-import { loadMachines, pairMachineOverSsh, removeMachine, updateMachine, useMachinesState, wakeMachine } from "../../lib/machines/store";
+import { useNow } from "../../lib/boxes/hooks";
+import { cn } from "../../lib/cn";
+import { loadMachines, pairMachineOverSsh, removeMachine, restartMachine, updateMachine, useMachinesState, wakeMachine } from "../../lib/machines/store";
 import { isGlobalPluginEnabled } from "../../lib/plugins-state";
 import { useAppStore } from "../../store/app";
 import { Button, ConfirmDialog, Input, Modal, ModalCloseButton, Switch } from "../ui";
@@ -12,7 +14,9 @@ import {
   CAPABILITY_OPTIONS,
   canPairOverSsh,
   canRemove,
+  canRestart,
   canWake,
+  connectionView,
   wakeResultView,
   wakeSenderName,
   EMPTY_PAIR_FORM,
@@ -127,6 +131,10 @@ const MachineCard: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = (
   const [notice, setNotice] = useState<string | null>(null);
   const [pairing, setPairing] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [confirmRestart, setConfirmRestart] = useState(false);
+  // Re-reads "Last seen …" each minute.
+  useNow(60_000);
+  const connection = connectionView(machine);
   const state = machineStateView(machine);
   const visibility = VISIBILITY_OPTIONS.find((option) => option.value === machine.visibility)!;
   const tailnetName = machine.dnsName ?? machine.hostname;
@@ -156,6 +164,10 @@ const MachineCard: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = (
           <p className="truncate text-xs text-neutral-500" title={tailnetName ?? undefined}>
             {MACHINE_OS_LABELS[machine.os]}
             {tailnetName ? ` · ${tailnetName}` : " · not on the tailnet"}
+          </p>
+          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-neutral-400" title={!connection.connected && machine.lastSeenAt ? new Date(machine.lastSeenAt).toLocaleString() : undefined}>
+            <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", connection.connected ? "bg-ok" : "bg-neutral-600")} />
+            {connection.label}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -192,6 +204,11 @@ const MachineCard: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = (
               onClick={() => setPairing(true)}
             >
               <Terminal size={12} /> Pair over SSH
+            </Button>
+          )}
+          {canRestart(machine) && (
+            <Button size="sm" variant="outline" disabled={busy !== null} aria-label={`Restart ${machine.name}`} onClick={() => setConfirmRestart(true)}>
+              {busy === "restart" ? <Loader2 size={12} className="animate-spin" /> : <RotateCw size={12} />} Restart
             </Button>
           )}
           {canRemove(machine) && (
@@ -249,6 +266,25 @@ const MachineCard: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = (
       </div>
 
       {pairing && <PairOverSshDialog machine={machine} onClose={() => setPairing(false)} />}
+      <ConfirmDialog
+        open={confirmRestart}
+        title={`Restart ${machine.name}?`}
+        message={`${machine.name} restarts now: programs open on it close, and chats, shells and emulators running there stop. It comes back Ready on its own once it has started.`}
+        confirmLabel="Restart"
+        onCancel={() => setConfirmRestart(false)}
+        onConfirm={() => {
+          setConfirmRestart(false);
+          void run(
+            "restart",
+            async () => {
+              const result = await restartMachine(api!, machine.id);
+              if (result.restarting) setNotice(`${machine.name} is restarting. It shows Ready again once it is back.`);
+              else setError(result.problem ? `${result.problem.message}${result.problem.fix ? ` Fix: ${result.problem.fix}` : ""}` : "Could not restart the machine.");
+            },
+            "Could not restart the machine."
+          );
+        }}
+      />
       <ConfirmDialog
         open={confirmRemove}
         title={`Remove ${machine.name}?`}
