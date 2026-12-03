@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { composeOrquesterInstructions } from "./instructions.ts";
+import { KNOWLEDGE_GRAPHS_LINE_MAX_BYTES, composeOrquesterInstructions } from "./instructions.ts";
 
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 const knowledge = (names: string[]): string => composeOrquesterInstructions({ workflowOwned: false, knowledgeCollections: names }).split("\n").at(-1)!;
@@ -64,4 +64,31 @@ test("the worst case with the knowledge line — workflow-owned, many collection
     assert.ok(bytes(worst) <= 2_304, `${bytes(worst)} bytes`);
     assert.match(worst, /\nKnowledge:/);
   }
+});
+
+test("a chat that searches several knowledge graphs is told each by name with its collections, within its own cap; one graph reads as it always did", () => {
+  const graphsLine = (graphs: { name: string; collections: string[] }[]): string =>
+    composeOrquesterInstructions({ workflowOwned: false, knowledgeCollections: graphs.flatMap((graph) => graph.collections), knowledgeGraphs: graphs }).split("\n").at(-1)!;
+
+  const line = graphsLine([
+    { name: "Main", collections: ["SEO", "Ads"] },
+    { name: "Legal", collections: ["Contracts"] }
+  ]);
+  assert.equal(line, "Knowledge graphs: Main (SEO, Ads); Legal (Contracts). Search the one that covers the topic (knowledge_search, `graph`) before deciding on it.");
+  // One graph: the line a chat always got, with no graph name.
+  assert.equal(graphsLine([{ name: "Main", collections: ["SEO", "Ads"] }]), knowledge(["SEO", "Ads"]));
+
+  // Whatever the graphs and collections, the line stays within its cap: collections give way first, then graphs.
+  for (const names of [Array.from({ length: 100 }, (_, i) => `Collection number ${i}`), Array.from({ length: 100 }, () => "界".repeat(60))]) {
+    const wide = graphsLine(Array.from({ length: 20 }, (_, i) => ({ name: `Graph ${i} ${"x".repeat(50)}`, collections: names })));
+    assert.ok(Buffer.byteLength(wide, "utf8") <= KNOWLEDGE_GRAPHS_LINE_MAX_BYTES, `${Buffer.byteLength(wide, "utf8")} bytes`);
+    assert.match(wide, /^Knowledge graphs: Graph 0 /);
+    assert.match(wide, /more\)/);
+  }
+  const some = graphsLine([
+    { name: "Main", collections: Array.from({ length: 40 }, (_, i) => `Collection ${i}`) },
+    { name: "Legal", collections: ["Contracts"] }
+  ]);
+  assert.ok(Buffer.byteLength(some, "utf8") <= KNOWLEDGE_GRAPHS_LINE_MAX_BYTES);
+  assert.match(some, /Main \(Collection 0, .*\+\d+ more\); Legal \(Contracts\)/, "the longest list gives way, the other graph stays whole");
 });

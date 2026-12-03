@@ -14,6 +14,12 @@
  *   `KNOWLEDGE_NOT_A_WORKER`), and every refusal they answer comes back here as a clean tool error.
  * - **Visibility** is resolved by the daemon from the calling session: every request names it
  *   (`sessionId` in the body or the query) besides carrying the call's agent principal.
+ * - **Graphs** (multiple graphs spec docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md,
+ *   "Agent tools"): the tools not addressed by an entry id take `graph` (a name or id), sent as
+ *   `?graph=`. Left out, the daemon answers from the one graph the chat can search (else the one
+ *   it knows), and refuses in one line naming them when it could mean several. A tool addressed
+ *   by entry id needs none: the daemon finds the entry's graph. A graph the chat does not know
+ *   answers exactly like one that does not exist.
  * - **Results are compact text** (spec "Light on tokens"): a few short lines per hit — collections by
  *   name, how strongly and by which signals it matched, a one-line snippet, the entry's ready-made
  *   citation — and a paging footer; full text only through `knowledge_get`, in windows of a body.
@@ -37,6 +43,7 @@ import {
   KNOWLEDGE_COLLECTIONS_MAX,
   KNOWLEDGE_ENTRY_MAX_BYTES,
   KNOWLEDGE_FILTER_MAX_VALUES,
+  KNOWLEDGE_GRAPH_NAME_MAX,
   KNOWLEDGE_MERGE_MAX_ENTRIES,
   KNOWLEDGE_SAVE_MAX_ENTRIES,
   KNOWLEDGE_SEARCH_MAX_LIMIT,
@@ -55,6 +62,8 @@ import {
   type KnowledgeEntryDetail,
   type KnowledgeEntryMeta,
   type KnowledgeEntrySummary,
+  type KnowledgeGraphView,
+  type KnowledgeGraphsResponse,
   type KnowledgeInsightsResponse,
   type KnowledgeItemResponse,
   type KnowledgeNovelty,
@@ -181,16 +190,42 @@ async function call<T>(api: DaemonApi, method: DaemonMethod, path: string, opts:
   return res.body as T;
 }
 
-/** id → name of every collection; on a failed read the ids stand for themselves (the answer still goes out). */
-async function collectionNames(api: DaemonApi): Promise<Map<string, string>> {
+/** `?graph=` of a knowledge route: the graph a tool call names; none: the daemon resolves the chat's own. */
+const graphQuery = (graph: string | undefined): Record<string, string> => (graph !== undefined ? { graph } : {});
+
+/** The graphs the calling chat knows (multiple graphs spec, "Who sees what"); none on a failed read. */
+async function knownGraphs(api: DaemonApi): Promise<KnowledgeGraphView[]> {
   try {
-    const res = await api.request("GET", knowledgeRoutes.collections);
-    if (res.status >= 400) return new Map();
-    const collections = (res.body as Partial<KnowledgeCollectionsResponse> | null)?.collections;
-    return new Map(Array.isArray(collections) ? collections.map((collection) => [collection.id, collection.name] as const) : []);
+    const res = await api.request("GET", knowledgeRoutes.graphs);
+    if (res.status >= 400) return [];
+    const graphs = (res.body as Partial<KnowledgeGraphsResponse> | null)?.graphs;
+    return Array.isArray(graphs) ? graphs.filter((graph) => typeof graph?.id === "string" && typeof graph?.name === "string") : [];
   } catch {
-    return new Map();
+    return [];
   }
+}
+
+async function collectionsOf(api: DaemonApi, graph: string | undefined): Promise<readonly KnowledgeCollectionsResponse["collections"][number][]> {
+  try {
+    const res = await api.request("GET", knowledgeRoutes.collections, { query: graphQuery(graph) });
+    if (res.status >= 400) return [];
+    const collections = (res.body as Partial<KnowledgeCollectionsResponse> | null)?.collections;
+    return Array.isArray(collections) ? collections : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * id → name of every collection of every graph the chat knows (collection ids are unique across
+ * graphs, so an entry read by its id needs no graph); on a failed read the ids stand for
+ * themselves (the answer still goes out).
+ */
+async function collectionNames(api: DaemonApi): Promise<Map<string, string>> {
+  const graphs = await knownGraphs(api);
+  // One graph (or a daemon answering none): the chat's own, as the daemon resolves it.
+  const lists = graphs.length > 1 ? await Promise.all(graphs.map((graph) => collectionsOf(api, graph.id))) : [await collectionsOf(api, undefined)];
+  return new Map(lists.flat().map((collection) => [collection.id, collection.name] as const));
 }
 
 const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
@@ -716,6 +751,19 @@ function renderMerge(response: KnowledgeMergeResponse, names: ReadonlyMap<string
   ].join("\n");
 }
 
+/**
+ * The collections of every graph the chat knows, graph by graph: where `graph` on knowledge_search
+ * and knowledge_save can point, and which of them the chat only saves into.
+ */
+function renderGraphCollections(sections: readonly { graph: KnowledgeGraphView; response: KnowledgeCollectionsResponse }[]): string {
+  const lines = [`${sections.length} knowledge graphs: pass graph (a name) to knowledge_search, knowledge_save and knowledge_insights.`];
+  for (const { graph, response } of sections) {
+    const description = graph.description ? `: ${clipText(oneLine(graph.description), DESCRIPTION_CHARS)}` : "";
+    lines.push("", `Graph "${oneLine(graph.name)}"${graph.searchable ? "" : " (save only: this chat does not search it)"}${description}`, renderCollections(response));
+  }
+  return lines.join("\n");
+}
+
 /** Every collection, one line each. */
 function renderCollections(response: KnowledgeCollectionsResponse): string {
   const lines = [`${response.collections.length} collection${response.collections.length === 1 ? "" : "s"}, ${response.totalEntries} entries (${response.unfiledCount} unfiled).`];
@@ -890,6 +938,8 @@ function renderWorkerTask(task: KnowledgeWorkerTask, parts: readonly WorkerTaskP
 // ---------------------------------------------------------------------------
 
 const collectionRef = z.string().trim().min(1).max(COLLECTION_REF_MAX);
+/** `graph` on the tools not addressed by an entry id: needed only by a chat that could mean several graphs (the refusal lists them). */
+const graphRef = () => z.string().trim().min(1).max(KNOWLEDGE_GRAPH_NAME_MAX).optional().describe("Graph name; only when this chat has several.");
 const optionalText = (max: number) => z.string().trim().min(1).max(max).optional();
 /** An edit's metadata field: a new value, or null to clear it. */
 const clearableText = (max: number) => z.string().trim().min(1).max(max).nullable().optional();
@@ -1035,6 +1085,7 @@ const knowledgeSearch = defineTool({
     query: z.string().trim().min(1).max(KNOWLEDGE_QUERY_MAX_CHARS).optional().describe("Needed without similarTo."),
     similarTo: exampleIds().optional().describe("Entry ids: find more like these."),
     unlike: exampleIds().optional().describe("With similarTo: less like these."),
+    graph: graphRef(),
     collections: z.array(collectionRef).max(KNOWLEDGE_COLLECTIONS_MAX).optional().describe("Names or ids."),
     kinds: filterValues(KIND_MAX_CHARS).optional().describe('"thread", "article"…'),
     authors: filterValues(AUTHOR_MAX_CHARS).optional().describe("Names or @handles."),
@@ -1078,7 +1129,7 @@ const knowledgeSearch = defineTool({
       ...(args.sort !== undefined ? { sort: args.sort } : {}),
       ...(args.cursor !== undefined ? { cursor: args.cursor } : {})
     };
-    const response = await call<KnowledgeSearchResponse>(api, "POST", knowledgeRoutes.search, { body });
+    const response = await call<KnowledgeSearchResponse>(api, "POST", knowledgeRoutes.search, { body, query: graphQuery(args.graph) });
     return text(renderSearch(response, await collectionNames(api), { filtered: filters !== undefined, ...(args.cursor !== undefined ? { cursor: args.cursor } : {}) }));
   }
 });
@@ -1094,7 +1145,8 @@ const knowledgeGet = defineTool({
   input: {
     id: itemId().optional().describe("An entry id (ke_…) or a concept id."),
     ids: z.array(itemId()).min(1).max(KNOWLEDGE_GET_MAX_IDS).optional().describe("Up to 5, instead of id."),
-    from: z.number().int().min(0).optional().describe("Character offset into the body (from a footer or a passage).")
+    from: z.number().int().min(0).optional().describe("Character offset into the body (from a footer or a passage)."),
+    graph: graphRef().describe("Graph name; only for a concept id when this chat has several graphs.")
   },
   audiences: ["chat"],
   toolset: "knowledge",
@@ -1111,7 +1163,7 @@ const knowledgeGet = defineTool({
     let firstError: ToolError | null = null;
     for (const id of ids) {
       try {
-        outcomes.push({ id, response: await call<KnowledgeItemResponse>(api, "GET", knowledgeRoutes.item(id), { query: { sessionId } }) });
+        outcomes.push({ id, response: await call<KnowledgeItemResponse>(api, "GET", knowledgeRoutes.item(id), { query: { sessionId, ...graphQuery(args.graph) } }) });
       } catch (error) {
         if (!(error instanceof ToolError)) throw error;
         firstError ??= error;
@@ -1131,7 +1183,8 @@ const knowledgeSave = defineTool({
     "Save posts, threads, articles or notes the user gives you to the shared knowledge base; it returns at once (linking runs later). Keep the author's words verbatim: strip only site chrome (\"Post\", \"Ver posts nuevos\", \"Conversación\", \"Copy\", view and like counts, repeated headers); never summarise or reword. One thread = one entry; unrelated posts = separate entries (a bulk import is one call with many). Give each a short descriptive title; fill author, handle, url, postedAt and kind when visible. Choose collections by content, not by this chat: one, several or all that fit (knowledge_collections lists them); you may save into collections this chat can't see. Only when none fits, create one in newCollections, with a description. A duplicate (same URL or text) is reported, not saved twice.",
   input: {
     entries: z.array(saveItem).min(1).max(KNOWLEDGE_SAVE_MAX_ENTRIES),
-    newCollections: z.array(newCollection).max(KNOWLEDGE_NEW_COLLECTIONS_MAX).optional().describe("Collections to create first; entries may then name them.")
+    newCollections: z.array(newCollection).max(KNOWLEDGE_NEW_COLLECTIONS_MAX).optional().describe("Collections to create first; entries may then name them."),
+    graph: graphRef()
   },
   audiences: ["chat"],
   toolset: "knowledge",
@@ -1148,7 +1201,7 @@ const knowledgeSave = defineTool({
       sessionId,
       ...(args.newCollections !== undefined && args.newCollections.length > 0 ? { newCollections: args.newCollections } : {})
     };
-    const response = await call<KnowledgeSaveResponse>(api, "POST", knowledgeRoutes.save, { body });
+    const response = await call<KnowledgeSaveResponse>(api, "POST", knowledgeRoutes.save, { body, query: graphQuery(args.graph) });
     return text(renderSave(response, await collectionNames(api)));
   }
 });
@@ -1249,16 +1302,24 @@ const knowledgeCollections = defineTool({
   title: "List knowledge collections",
   description:
     "Every knowledge collection — name, entry count, description — to choose where knowledge_save files an entry. It lists all of them, including ones this chat does not search.",
-  input: {},
+  input: { graph: graphRef() },
   audiences: ["chat"],
   toolset: "knowledge",
   tier: "read",
   scope: async () => knowledgeScope("metadata", false),
   annotations: READ_ONLY,
   resultKind: "text",
-  async run(_args, { api, caller }: CallContext) {
+  async run(args, { api, caller }: CallContext) {
     sessionIdOf(caller, "knowledge_collections");
-    return text(renderCollections(await call<KnowledgeCollectionsResponse>(api, "GET", knowledgeRoutes.collections)));
+    // No graph named: every graph the chat knows (this is how it learns it may save into one it does not search).
+    const graphs = args.graph === undefined ? await knownGraphs(api) : [];
+    if (graphs.length > 1) {
+      const sections = await Promise.all(
+        graphs.map(async (graph) => ({ graph, response: await call<KnowledgeCollectionsResponse>(api, "GET", knowledgeRoutes.collections, { query: graphQuery(graph.id) }) }))
+      );
+      return text(renderGraphCollections(sections));
+    }
+    return text(renderCollections(await call<KnowledgeCollectionsResponse>(api, "GET", knowledgeRoutes.collections, { query: graphQuery(args.graph) })));
   }
 });
 
@@ -1291,7 +1352,8 @@ const knowledgeInsights = defineTool({
     "What crossing the knowledge base's concepts and similarity shows: entries that contradict each other (with why), bridge entries tying topic clusters, claims only one entry backs, close entries sharing no concept.",
   input: {
     collections: z.array(collectionRef).max(KNOWLEDGE_COLLECTIONS_MAX).optional().describe("Names or ids."),
-    limit: z.number().int().min(1).max(KNOWLEDGE_INSIGHTS_MAX_LIMIT).optional().describe(`Per list; default ${KNOWLEDGE_INSIGHTS_DEFAULT_LIMIT}.`)
+    limit: z.number().int().min(1).max(KNOWLEDGE_INSIGHTS_MAX_LIMIT).optional().describe(`Per list; default ${KNOWLEDGE_INSIGHTS_DEFAULT_LIMIT}.`),
+    graph: graphRef()
   },
   audiences: ["chat"],
   toolset: "knowledge",
@@ -1302,7 +1364,7 @@ const knowledgeInsights = defineTool({
   async run(args, { api, caller }: CallContext) {
     const sessionId = sessionIdOf(caller, "knowledge_insights");
     const refs = [...new Set(args.collections ?? [])];
-    const query: Record<string, string> = { sessionId, limit: String(args.limit ?? KNOWLEDGE_INSIGHTS_DEFAULT_LIMIT) };
+    const query: Record<string, string> = { sessionId, limit: String(args.limit ?? KNOWLEDGE_INSIGHTS_DEFAULT_LIMIT), ...graphQuery(args.graph) };
     if (refs.length > 0) query.collections = await insightsCollections(api, refs);
     const res = await api.request("GET", knowledgeRoutes.insights, { query });
     if (missingRoute(res.status, res.body)) {
