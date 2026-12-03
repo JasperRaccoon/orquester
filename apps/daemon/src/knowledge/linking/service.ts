@@ -163,6 +163,7 @@ import {
 } from "./relink.ts";
 import { MykgRun, procMykgProbe, stopStaleMykg, type MykgProcessProbe, type MykgRunResult, type SpawnMykg } from "./runner.ts";
 import { LinkingStateFile } from "./state.ts";
+import type { KnowledgeLinkingTurn, KnowledgeLinkingTurnKind, KnowledgeLinkingTurnMember } from "./turn.ts";
 import { WorkerPool, type WorkerCandidate, type WorkerPoolEvent, type WorkerSessionPort } from "./workers.ts";
 
 export const GROW_MIN_ENTRIES = 20;
@@ -188,6 +189,19 @@ export interface KnowledgeLinkingLogger {
 
 export interface KnowledgeLinkingOptions {
   appdir: string;
+  /** The graph's own directory (`knowledgeGraphDir`); absent: the root graph's, the plugin directory. */
+  graphDir?: string;
+  /**
+   * The turn the graphs' linking services share (`turn.ts`: one graph does LLM work at a time), and
+   * which graph this one is. Absent: the only graph, which never waits.
+   */
+  turn?: { turn: KnowledgeLinkingTurn; graphId: string; graphName(): string };
+  /**
+   * The system prompt a worker chat is shown for a myKG task of this graph, given the one myKG
+   * wrote (`prompts.ts`: a graph other than the root graph is indexed with subject-neutral prompts
+   * and its own subject). Absent: myKG's own.
+   */
+  systemPromptFor?: (system: string) => string;
   runtime: KnowledgeRuntimePort;
   settings: KnowledgeSettingsPort;
   store: KnowledgeStorePort;
@@ -308,16 +322,29 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   private vectorsWait: Promise<void> | null = null;
   /** What the last link-gap scan read (the vectors' generation and model, the graph's content): an unchanged one is not scanned again. */
   private lastGapScan: string | null = null;
+  /** This graph in the turn the graphs share (`turn.ts`). */
+  private readonly turnMember: KnowledgeLinkingTurnMember;
+  /** Another graph's run asked for the turn while a round was being put together: it is not started. */
+  private roundYielded = false;
 
   constructor(options: KnowledgeLinkingOptions) {
     this.opts = options;
-    this.stateFile = new LinkingStateFile(knowledgeStatePath(options.appdir), () => options.clock.now());
-    this.mykgDir = knowledgeMykgDir(options.appdir);
-    this.homeDir = knowledgeMykgHomeDir(options.appdir);
+    const graphDir = options.graphDir;
+    this.stateFile = new LinkingStateFile(knowledgeStatePath(options.appdir, graphDir), () => options.clock.now());
+    this.mykgDir = knowledgeMykgDir(options.appdir, graphDir);
+    this.homeDir = knowledgeMykgHomeDir(options.appdir, graphDir);
+    // Shared by every graph: an empty directory the worker chats run in.
     this.workersDir = knowledgeWorkersDir(options.appdir);
-    this.pairInboxDir = knowledgePairChecksInboxDir(options.appdir);
+    this.pairInboxDir = knowledgePairChecksInboxDir(options.appdir, graphDir);
+    const shared = options.turn;
+    this.turnMember = {
+      graphId: shared?.graphId ?? "",
+      graphName: () => shared?.graphName() ?? "",
+      yieldRound: () => this.yieldRound(),
+      turnFree: (kind) => this.turnFree(kind)
+    };
     this.pairChecks = new KnowledgePairChecks({
-      path: knowledgePairChecksPath(options.appdir),
+      path: knowledgePairChecksPath(options.appdir, graphDir),
       hashOf: (id) => options.store.getMeta(id)?.contentHash ?? null,
       now: () => options.clock.now(),
       ...(options.logger ? { logger: options.logger } : {})
@@ -426,6 +453,57 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     await this.orphansClosing;
     await this.stateFile.flush();
     await this.pairChecks.flush();
+    this.opts.turn?.turn.leave(this.turnMember);
+  }
+
+  /**
+   * The graph is being deleted: unlike {@link stop} (which leaves the run recorded and its chats
+   * running for the next start), the run in flight is cancelled and its chats ended, an idle round
+   * is interrupted, and nothing is scheduled again.
+   */
+  async discard(): Promise<void> {
+    this.stopped = true;
+    const active = this.active;
+    if (active) {
+      active.stopReason ??= { kind: "cancel" };
+      void active.pool.stop();
+      active.run.cancel();
+      await active.finished;
+    }
+    await this.stop();
+  }
+
+  // --- the turn the graphs share (`turn.ts`) -----------------------------------------------------
+
+  /** Whether this graph may do LLM work now; false: it waits, and {@link turnFree} is called when it can. */
+  private takeTurn(kind: KnowledgeLinkingTurnKind): boolean {
+    return this.opts.turn ? this.opts.turn.turn.take(this.turnMember, kind) : true;
+  }
+
+  /** Gives the turn back once nothing here runs or is starting (a run, a round). */
+  private syncTurn(): void {
+    if (this.active || this.starting || this.launching || this.pairRound || this.pairStarting) return;
+    this.opts.turn?.turn.release(this.turnMember);
+  }
+
+  /** Another graph's run wants the turn: the idle round ends (its chats finish their task) and is due again. */
+  private yieldRound(): void {
+    if (this.pairRound) {
+      this.pairRoundDue = true;
+      this.endPairRound(this.pairRound, { interrupt: false });
+    } else if (this.pairStarting) {
+      this.pairRoundDue = true;
+      this.roundYielded = true;
+    }
+  }
+
+  /** The turn is free: start what was waiting for it (synchronously up to taking the turn). */
+  private turnFree(kind: KnowledgeLinkingTurnKind): void {
+    if (this.stopped) return;
+    const warn = (error: unknown): void => this.opts.logger?.warn("knowledge linking: could not start after waiting for another graph", { error: String(error) });
+    if (kind === "run") void this.maybeStart().catch(warn);
+    else void this.maybeStartPairRound().catch(warn);
+    this.emitStatus();
   }
 
   // --- KnowledgeLinkingPort --------------------------------------------------------------------
@@ -474,7 +552,9 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     if (!state && pendingEntries > 0) return { state: "queued", pendingEntries, startsAt: this.opts.clock.now().toISOString() };
     if (state && (pendingEntries > 0 || state.rebuildRequested || state.currentRun)) {
       const at = this.startsAt ?? this.opts.clock.now().getTime();
-      return { state: "queued", pendingEntries, startsAt: new Date(at).toISOString() };
+      // Another graph links now (one graph does LLM work at a time): this one starts when it is done.
+      const behind = this.opts.turn?.turn.runWaitsBehind(this.turnMember) ?? null;
+      return { state: "queued", pendingEntries, startsAt: new Date(at).toISOString(), ...(behind ? { behind } : {}) };
     }
     return { state: "idle" };
   }
@@ -695,6 +775,11 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       this.emitStatus();
       return;
     }
+    // Another graph links now: this run starts when the turn is free (`turnFree`).
+    if (!this.takeTurn("run")) {
+      this.emitStatus();
+      return;
+    }
     this.starting = true;
     try {
       // Linking goes first: a pair-check round in progress ends (its chats finish their task).
@@ -745,6 +830,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       }
     } finally {
       this.starting = false;
+      this.syncTurn();
     }
   }
 
@@ -778,11 +864,17 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
 
   private async launch(record: KnowledgeCurrentRunRecord, options: { resume: boolean }): Promise<void> {
     if (this.launching) return;
+    // Another graph links now: the recorded run starts when the turn is free (`turnFree`).
+    if (!this.takeTurn("run")) {
+      this.emitStatus();
+      return;
+    }
     this.launching = true;
     try {
       await this.launchNow(record, options);
     } finally {
       this.launching = false;
+      this.syncTurn();
     }
   }
 
@@ -824,7 +916,8 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     const broker = new InboxBroker({
       clock: this.opts.clock,
       ...(this.opts.logger ? { logger: this.opts.logger } : {}),
-      ...(view ? { contextFor: linkContextProvider(this.opts.store, view, (entryId) => this.contextShown(record, entryId)) } : {})
+      ...(view ? { contextFor: linkContextProvider(this.opts.store, view, (entryId) => this.contextShown(record, entryId)) } : {}),
+      ...(this.opts.systemPromptFor ? { systemPromptFor: this.opts.systemPromptFor } : {})
     });
     let active!: ActiveRun;
     const pool = new WorkerPool<WorkerCandidate>({
@@ -887,6 +980,8 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       .finally(() => {
         if (this.active === active) this.active = null;
         resolveFinished();
+        // The next graph's run goes before this graph's next one.
+        this.syncTurn();
         if (active.stopReason?.kind !== "detach") {
           this.schedule();
           this.emitStatus();
@@ -1264,6 +1359,9 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     const view = this.opts.graphView!;
     // Vectors are still being computed after a start: wait for the next chance.
     if (view.vectors().embeddedIds().length === 0) return;
+    // Another graph does LLM work, or one's run waits: this round starts when the turn is free (`turnFree`).
+    if (!this.takeTurn("round")) return;
+    this.roundYielded = false;
     this.pairStarting = true;
     const tasks = new Map<string, RoundItem>();
     try {
@@ -1326,13 +1424,14 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
           });
         }
       }
-      if (tasks.size === 0 || !this.idleForPairChecks()) {
+      if (tasks.size === 0 || !this.idleForPairChecks() || this.roundYielded) {
         for (const id of tasks.keys()) await removePairCheckTask(this.pairInboxDir, id);
         return;
       }
       await this.startPairRound(tasks);
     } finally {
       this.pairStarting = false;
+      this.syncTurn();
       // Work that arrived while this one was being put together and did not start a round: try once more.
       if (this.pairRoundDue && !this.pairRound && !this.stopped) {
         void Promise.resolve()
@@ -1440,6 +1539,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       .catch((error: unknown) => this.opts.logger?.warn("knowledge linking: ending a pair-check round failed", { error: String(error) }))
       .finally(() => {
         if (this.pairRound === round) this.pairRound = null;
+        this.syncTurn();
         const state = this.state;
         if (state) {
           const at = this.opts.clock.now().toISOString();

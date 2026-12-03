@@ -69,7 +69,7 @@ export interface ManifestInput {
 
 /** Knowledge Graph plugin: what the manifest needs to know about one chat (`knowledge/visibility.ts` builds it). */
 export interface ManifestKnowledge {
-  /** The plugin is enabled on this server: its chat tools are advertised. */
+  /** The plugin is enabled on this server and the chat knows a graph: its chat tools are advertised. */
   enabled: boolean;
   /**
    * One of the plugin's worker sessions (`owner.kind === "knowledge-indexer"`): it is advertised
@@ -80,6 +80,11 @@ export interface ManifestKnowledge {
   searchable: boolean;
   /** The names of the collections it sees (the knowledge line; none = no line). */
   visibleCollectionNames: readonly string[];
+  /**
+   * Set only for a chat that can search in several graphs: each by name with the collections it
+   * sees there (the knowledge line then names the graphs). Absent: one graph, read as it always was.
+   */
+  graphs?: readonly { name: string; collections: readonly string[] }[];
 }
 
 /** The two tools only a knowledge worker session is advertised. */
@@ -208,7 +213,9 @@ export function buildSessionToolsManifest(input: ManifestInput): SessionToolsMan
           // The machines line names list_machines: only while a machine is visible to agents.
           machines: tools.includes("list_machines"),
           // The line names knowledge_search: only where it is advertised.
-          ...(knowledge?.enabled === true && tools.includes("knowledge_search") ? { knowledgeCollections: knowledge.visibleCollectionNames } : {})
+          ...(knowledge?.enabled === true && tools.includes("knowledge_search")
+            ? { knowledgeCollections: knowledge.visibleCollectionNames, ...(knowledge.graphs ? { knowledgeGraphs: knowledge.graphs } : {}) }
+            : {})
         });
   return { tools, instructions, deny: denyFor(input.thread, input.daemonPointing) };
 }

@@ -28,7 +28,7 @@ import {
   type McpServerDraft,
   type McpServerView
 } from "./agent-profile.ts";
-import { KNOWLEDGE_COLLECTIONS_MAX } from "./knowledge.ts";
+import { KNOWLEDGE_COLLECTIONS_MAX, KNOWLEDGE_GRAPHS_MAX } from "./knowledge.ts";
 
 // ---------------------------------------------------------------------------
 // Agents, kinds, scope
@@ -102,6 +102,12 @@ export interface SessionProfileSettings {
    * save. Ids of collections deleted since are kept and ignored.
    */
   knowledgeCollections?: string[];
+  /**
+   * Knowledge Graph plugin: the graph ids this profile's chats see WHOLE — every collection, the
+   * ones created later included, and Unfiled entries. Absent = none. Ids of graphs deleted since
+   * are kept and ignored.
+   */
+  knowledgeGraphs?: string[];
 }
 
 /** A settings change: only the fields (and agents) named are changed. */
@@ -110,10 +116,17 @@ export interface SessionProfileSettingsDraft {
   claudeWorkflowTool?: boolean;
   /** Replaces the whole list (`[]` = none ticked). At most {@link SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX}. */
   knowledgeCollections?: string[];
+  /** Replaces the whole list (`[]` = no whole graph). At most {@link SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX}. */
+  knowledgeGraphs?: string[];
 }
 
-/** The most collection ids one profile ticks: the plugin's own cap on collections. */
-export const SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX = KNOWLEDGE_COLLECTIONS_MAX;
+/**
+ * The most collection ids one profile ticks: the plugin's cap on collections in one graph, for
+ * every graph there can be.
+ */
+export const SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX = KNOWLEDGE_COLLECTIONS_MAX * KNOWLEDGE_GRAPHS_MAX;
+/** The most graph ids one profile selects whole: the plugin's own cap on graphs. */
+export const SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX = KNOWLEDGE_GRAPHS_MAX;
 /** A collection id as a profile stores it: one safe token (`kc_…`), never a path or a name. */
 export const SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 

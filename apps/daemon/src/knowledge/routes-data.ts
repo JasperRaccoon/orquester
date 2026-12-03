@@ -65,6 +65,35 @@ export interface KnowledgeDataRoutesDeps {
   logger?: KnowledgeLogger;
   /** Automatic concept merges (`search/concept-merges.ts`), read per request; absent: none to list or undo. */
   conceptMerges?: KnowledgeConceptMergesRoutePort | null;
+  /**
+   * Which graph a request is for, and what its caller sees of it (multiple graphs spec, "Routes and
+   * events"): the service resolves `?graph=`, the graph that holds the entry a path names, or the
+   * caller's default graph, and answers that graph's modules. Awaited after the plugin gate, in
+   * place of `ready()`; throws the refusal answered (no such graph, the caller must name one).
+   * Absent: one knowledge base, the fields above.
+   */
+  resolve?(request: KnowledgeGraphRequest): Promise<KnowledgeRequestContext>;
+}
+
+/** What a data route asks the service to resolve. */
+export interface KnowledgeGraphRequest {
+  /** The calling chat (an in-chat agent's principal, else the request's `sessionId`); absent: the user. */
+  sessionId: string | undefined;
+  /** `?graph=`: a graph id or name; absent: resolved from `entryIds`, else the caller's default graph. */
+  graph: string | undefined;
+  /** The entries the request is about, when its path or body names some (their graph is the one). */
+  entryIds?: readonly string[];
+}
+
+/** One graph's modules for one request, and what the caller sees of that graph. */
+export interface KnowledgeRequestContext {
+  store: KnowledgeStore;
+  search: KnowledgeSearch;
+  conceptMerges: KnowledgeConceptMergesRoutePort | null;
+  linking: Pick<KnowledgeLinkingPort, "status">;
+  visibility: KnowledgeVisibility;
+  /** Publish `knowledge.changed` for this graph. */
+  changed(event: KnowledgeChangedEvent): void;
 }
 
 /** What the concept merge routes need (`KnowledgeConceptMerges` satisfies it). */
@@ -224,6 +253,8 @@ const similarityGraphQuerySchema = z.object({
   sessionId
 });
 const sessionQuerySchema = z.object({ sessionId });
+/** `?graph=` on any data route: a graph id or name (a name is at most KNOWLEDGE_GRAPH_NAME_MAX characters). */
+const graphQueryParam = z.string().min(1).max(200);
 
 function parse<T extends z.ZodTypeAny>(schema: T, value: unknown, what: string): z.output<T> {
   const parsed = schema.safeParse(value ?? {});
@@ -278,9 +309,32 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     }
   };
 
-  const visibilityOf = (request: FastifyRequest, requested: string | undefined): Promise<KnowledgeVisibility> => {
+  /** The calling chat: an in-chat agent's server-stamped principal, else the request's `sessionId`; none: the user. */
+  const callerOf = (request: FastifyRequest, requested: string | undefined): string | undefined => {
     const principal = (request as unknown as { principal?: CallerPrincipal }).principal;
-    return deps.visibility.forSession(principal?.kind === "agent" ? principal.threadId : requested);
+    return principal?.kind === "agent" ? principal.threadId : requested;
+  };
+
+  /**
+   * The graph the request is for and what its caller sees of it: `?graph=`, else the graph of
+   * `entryIds`, else the caller's default graph. Without `deps.resolve`, the one knowledge base.
+   */
+  const contextOf = async (request: FastifyRequest, requested: string | undefined, entryIds?: readonly string[]): Promise<KnowledgeRequestContext> => {
+    const sessionId = callerOf(request, requested);
+    if (deps.resolve) {
+      const raw = (request.query as { graph?: unknown } | null | undefined)?.graph;
+      const graph = raw === undefined ? undefined : parse(graphQueryParam, raw, "graph");
+      return deps.resolve({ sessionId, graph, ...(entryIds ? { entryIds } : {}) });
+    }
+    await deps.ready?.();
+    return {
+      store: deps.store,
+      search: deps.search,
+      conceptMerges: deps.conceptMerges ?? null,
+      linking: deps.linking,
+      visibility: await deps.visibility.forSession(sessionId),
+      changed
+    };
   };
 
   /** The plugin gate, then the handler; every error answers `{ code, message }`. */
@@ -291,7 +345,6 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
         if (!deps.settings.enabled()) {
           throw new KnowledgeError("KNOWLEDGE_DISABLED", "The Knowledge Graph plugin is off. Turn it on in Settings → Plugins.");
         }
-        await deps.ready?.();
         return await run(request, reply);
       } catch (error) {
         return fail(reply, error);
@@ -317,29 +370,29 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     profiles: [...(byCollection.get(collection.id) ?? [])]
   });
 
-  const entryCounts = (): Map<string, number> => {
+  const entryCounts = (ctx: KnowledgeRequestContext): Map<string, number> => {
     const counts = new Map<string, number>();
-    for (const meta of deps.store.listMeta()) for (const id of meta.collections) counts.set(id, (counts.get(id) ?? 0) + 1);
+    for (const meta of ctx.store.listMeta()) for (const id of meta.collections) counts.set(id, (counts.get(id) ?? 0) + 1);
     return counts;
   };
 
   /** A collection the caller can see, or NOT_FOUND. */
-  const visibleCollection = (id: string, visibility: KnowledgeVisibility): KnowledgeCollection => {
-    const collection = deps.store.getCollection(id);
-    if (!collection || (visibility.kind === "collections" && !visibility.ids.includes(id))) {
+  const visibleCollection = (ctx: KnowledgeRequestContext, id: string): KnowledgeCollection => {
+    const collection = ctx.store.getCollection(id);
+    if (!collection || (ctx.visibility.kind === "collections" && !ctx.visibility.ids.includes(id))) {
       throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such collection.");
     }
     return collection;
   };
 
   /** An entry the caller can see, or NOT_FOUND. */
-  const visibleEntry = (id: string, visibility: KnowledgeVisibility): void => {
-    const meta = deps.store.getMeta(id);
-    if (!meta || !entryInScope(meta, deps.search.scope(visibility))) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such entry.");
+  const visibleEntry = (ctx: KnowledgeRequestContext, id: string): void => {
+    const meta = ctx.store.getMeta(id);
+    if (!meta || !entryInScope(meta, ctx.search.scope(ctx.visibility))) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such entry.");
   };
 
-  const entryDetail = async (id: string, visibility: KnowledgeVisibility, options?: { evenIfHidden?: boolean }): Promise<KnowledgeEntryDetail> => {
-    const detail = await deps.search.entryDetail(id, visibility, options);
+  const entryDetail = async (ctx: KnowledgeRequestContext, id: string, options?: { evenIfHidden?: boolean }): Promise<KnowledgeEntryDetail> => {
+    const detail = await ctx.search.entryDetail(id, ctx.visibility, options);
     if (!detail) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such entry.");
     return detail;
   };
@@ -350,17 +403,18 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     knowledgeRoutes.collections,
     handle(async (request): Promise<KnowledgeCollectionsResponse> => {
       const query = parse(sessionQuerySchema, request.query, "query");
-      const visibility = await visibilityOf(request, query.sessionId);
-      const scope = deps.search.scope(visibility);
+      const ctx = await contextOf(request, query.sessionId);
+      const visibility = ctx.visibility;
+      const scope = ctx.search.scope(visibility);
       const byCollection = await profiles();
-      const counts = entryCounts();
-      const metas = deps.store.listMeta();
+      const counts = entryCounts(ctx);
+      const metas = ctx.store.listMeta();
       const known = scope.known;
       // Every collection, whoever asks: a profile chat chooses where to save from this list and may
       // save into collections it cannot see (spec goal 3, "Agent tools"). Names and counts are not
       // the entries; the totals below are the caller's.
       return {
-        collections: deps.store.listCollections().map((c) => collectionView(c, counts, byCollection)),
+        collections: ctx.store.listCollections().map((c) => collectionView(c, counts, byCollection)),
         unfiledCount: visibility.kind === "all" ? metas.filter((m) => !m.collections.some((id) => known.has(id))).length : 0,
         totalEntries: metas.filter((m) => entryInScope(m, scope)).length
       };
@@ -371,13 +425,14 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     knowledgeRoutes.collections,
     handle(async (request, reply) => {
       const body = parse(createCollectionSchema, request.body, "collection");
-      const created = await deps.store.createCollection({
+      const ctx = await contextOf(request, undefined);
+      const created = await ctx.store.createCollection({
         name: body.name,
         description: body.description,
         color: body.color as KnowledgeCollection["color"] | undefined
       });
-      changed({ collections: true });
-      return reply.code(201).send(collectionView(created, entryCounts(), await profiles()));
+      ctx.changed({ collections: true });
+      return reply.code(201).send(collectionView(created, entryCounts(ctx), await profiles()));
     })
   );
 
@@ -388,8 +443,9 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     handle(async (request): Promise<KnowledgeCollectionView> => {
       const query = parse(sessionQuerySchema, request.query, "query");
       const id = (request.params as { id: string }).id;
-      const collection = visibleCollection(id, await visibilityOf(request, query.sessionId));
-      return collectionView(collection, entryCounts(), await profiles());
+      const ctx = await contextOf(request, query.sessionId, [id]);
+      const collection = visibleCollection(ctx, id);
+      return collectionView(collection, entryCounts(ctx), await profiles());
     })
   );
 
@@ -398,15 +454,16 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     handle(async (request): Promise<KnowledgeCollectionView> => {
       const id = (request.params as { id: string }).id;
       const query = parse(sessionQuerySchema, request.query, "query");
-      visibleCollection(id, await visibilityOf(request, query.sessionId));
+      const ctx = await contextOf(request, query.sessionId, [id]);
+      visibleCollection(ctx, id);
       const body = parse(updateCollectionSchema, request.body, "collection");
-      const updated = await deps.store.updateCollection(id, {
+      const updated = await ctx.store.updateCollection(id, {
         name: body.name,
         description: body.description,
         color: body.color as KnowledgeCollection["color"] | undefined
       });
-      changed({ collections: true });
-      return collectionView(updated, entryCounts(), await profiles());
+      ctx.changed({ collections: true });
+      return collectionView(updated, entryCounts(ctx), await profiles());
     })
   );
 
@@ -415,10 +472,11 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     handle(async (request, reply) => {
       const id = (request.params as { id: string }).id;
       const query = parse(sessionQuerySchema, request.query, "query");
-      visibleCollection(id, await visibilityOf(request, query.sessionId));
-      const relabelled = deps.store.listMeta().filter((m) => m.collections.includes(id)).map((m) => m.id);
-      await deps.store.deleteCollection(id);
-      changed(relabelled.length > 0 ? { collections: true, entryIds: relabelled } : { collections: true });
+      const ctx = await contextOf(request, query.sessionId, [id]);
+      visibleCollection(ctx, id);
+      const relabelled = ctx.store.listMeta().filter((m) => m.collections.includes(id)).map((m) => m.id);
+      await ctx.store.deleteCollection(id);
+      ctx.changed(relabelled.length > 0 ? { collections: true, entryIds: relabelled } : { collections: true });
       return reply.code(204).send();
     })
   );
@@ -429,9 +487,9 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     knowledgeRoutes.entries,
     handle(async (request): Promise<KnowledgeEntriesResponse> => {
       const query = parse(entriesQuerySchema, request.query, "query");
-      const visibility = await visibilityOf(request, query.sessionId);
+      const ctx = await contextOf(request, query.sessionId);
       const { sessionId: _session, ...entriesQuery } = query;
-      return deps.search.listEntries(entriesQuery, visibility);
+      return ctx.search.listEntries(entriesQuery, ctx.visibility);
     })
   );
 
@@ -441,7 +499,8 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     entryPath,
     handle(async (request): Promise<KnowledgeEntryDetail> => {
       const query = parse(sessionQuerySchema, request.query, "query");
-      return entryDetail((request.params as { id: string }).id, await visibilityOf(request, query.sessionId));
+      const id = (request.params as { id: string }).id;
+      return entryDetail(await contextOf(request, query.sessionId, [id]), id);
     })
   );
 
@@ -451,18 +510,18 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     handle(async (request): Promise<KnowledgeEntryDetail> => {
       const id = (request.params as { id: string }).id;
       const query = parse(sessionQuerySchema, request.query, "query");
-      const visibility = await visibilityOf(request, query.sessionId);
-      visibleEntry(id, visibility);
+      const ctx = await contextOf(request, query.sessionId, [id]);
+      visibleEntry(ctx, id);
       const body = parse(updateEntrySchema, request.body, "entry update");
-      const before = deps.store.getMeta(id)!;
-      const after = await deps.store.updateEntry(id, body);
+      const before = ctx.store.getMeta(id)!;
+      const after = await ctx.store.updateEntry(id, body);
       if (after.updatedAt !== before.updatedAt) {
-        await deps.search.indexEntries([id]);
-        changed(after.collections.join() === before.collections.join() ? { entryIds: [id] } : { entryIds: [id], collections: true });
+        await ctx.search.indexEntries([id]);
+        ctx.changed(after.collections.join() === before.collections.join() ? { entryIds: [id] } : { entryIds: [id], collections: true });
       }
       // The edit landed even when it moved the entry out of the caller's view: answer it (only
       // this entry; its collections and related entries stay scoped), not a 404.
-      return entryDetail(id, visibility, { evenIfHidden: true });
+      return entryDetail(ctx, id, { evenIfHidden: true });
     })
   );
 
@@ -471,9 +530,10 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     handle(async (request, reply) => {
       const id = (request.params as { id: string }).id;
       const query = parse(sessionQuerySchema, request.query, "query");
-      visibleEntry(id, await visibilityOf(request, query.sessionId));
-      await deps.store.deleteEntry(id);
-      changed({ entryIds: [id], collections: true });
+      const ctx = await contextOf(request, query.sessionId, [id]);
+      visibleEntry(ctx, id);
+      await ctx.store.deleteEntry(id);
+      ctx.changed({ entryIds: [id], collections: true });
       return reply.code(204).send();
     })
   );
@@ -486,17 +546,18 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     { bodyLimit: ENTRY_BODY_LIMIT },
     handle(async (request): Promise<KnowledgeMergeResponse> => {
       const body = parse(mergeEntriesSchema, request.body, "merge");
-      const visibility = await visibilityOf(request, body.sessionId);
-      const scope = deps.search.scope(visibility);
+      // Every id must be in one graph: one held by another graph answers like an unknown one.
+      const ctx = await contextOf(request, body.sessionId, body.ids);
+      const scope = ctx.search.scope(ctx.visibility);
       for (const id of body.ids) {
-        const meta = deps.store.getMeta(id);
+        const meta = ctx.store.getMeta(id);
         if (!meta || !entryInScope(meta, scope)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", `No such entry: ${id.slice(0, 80)}.`);
       }
-      const outcome = await deps.store.mergeEntries({ ids: body.ids, keep: body.keep, title: body.title, body: body.body });
+      const outcome = await ctx.store.mergeEntries({ ids: body.ids, keep: body.keep, title: body.title, body: body.body });
       const keptId = outcome.kept.id;
-      if (outcome.keptChanged) await deps.search.indexEntries([keptId]);
+      if (outcome.keptChanged) await ctx.search.indexEntries([keptId]);
       const touched = [...(outcome.keptChanged ? [keptId] : []), ...outcome.deleted];
-      if (touched.length > 0) changed({ entryIds: touched, ...(outcome.deleted.length > 0 || outcome.collectionsChanged ? { collections: true } : {}) });
+      if (touched.length > 0) ctx.changed({ entryIds: touched, ...(outcome.deleted.length > 0 || outcome.collectionsChanged ? { collections: true } : {}) });
       if (outcome.notDeleted.length > 0) {
         const kept = outcome.keptChanged ? `${keptId} was updated` : `${keptId} was kept unchanged`;
         const deleted = outcome.deleted.length > 0 ? `deleted ${outcome.deleted.join(", ")}` : "deleted none";
@@ -504,7 +565,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
         throw new KnowledgeError("KNOWLEDGE_ERROR", `The merge stopped part-way: ${kept}; ${deleted}; still there: ${left}. Delete those to finish.`);
       }
       // The merge only adds collections to the kept entry, so it stays visible; answer it as an edit does.
-      return { kept: await entryDetail(keptId, visibility, { evenIfHidden: true }), deleted: outcome.deleted };
+      return { kept: await entryDetail(ctx, keptId, { evenIfHidden: true }), deleted: outcome.deleted };
     })
   );
 
@@ -514,7 +575,10 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     `${knowledgeRoutes.item("")}:id`,
     handle(async (request): Promise<KnowledgeItemResponse> => {
       const query = parse(sessionQuerySchema, request.query, "query");
-      const item = await deps.search.item((request.params as { id: string }).id, await visibilityOf(request, query.sessionId));
+      const id = (request.params as { id: string }).id;
+      // An entry id names its graph; a concept id is read in the graph asked for (or the caller's default).
+      const ctx = await contextOf(request, query.sessionId, [id]);
+      const item = await ctx.search.item(id, ctx.visibility);
       if (!item) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "Nothing visible has that id.");
       return item;
     })
@@ -524,8 +588,8 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     knowledgeRoutes.graph,
     handle(async (request): Promise<KnowledgeGraphResponse> => {
       const query = parse(graphQuerySchema, request.query, "query");
-      const visibility = await visibilityOf(request, query.sessionId);
-      return deps.search.graphView({ collections: query.collections, focus: query.focus, depth: query.depth, limit: query.limit }, visibility);
+      const ctx = await contextOf(request, query.sessionId);
+      return ctx.search.graphView({ collections: query.collections, focus: query.focus, depth: query.depth, limit: query.limit }, ctx.visibility);
     })
   );
 
@@ -533,13 +597,14 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     knowledgeRoutes.similarityGraph,
     handle(async (request): Promise<KnowledgeSimilarityGraphResponse> => {
       const query = parse(similarityGraphQuerySchema, request.query, "query");
-      const visibility = await visibilityOf(request, query.sessionId);
+      const ctx = await contextOf(request, query.sessionId);
+      const visibility = ctx.visibility;
       const refs = (query.collections ?? "")
         .split(",")
         .map((s) => s.trim())
         .filter((s) => s.length > 0);
-      const narrow = refs.length > 0 ? deps.search.resolveVisible(refs, visibility, true) : null;
-      return deps.search.similarity.graph({ k: query.k, limit: query.limit }, deps.search.scope(visibility, narrow));
+      const narrow = refs.length > 0 ? ctx.search.resolveVisible(refs, visibility, true) : null;
+      return ctx.search.similarity.graph({ k: query.k, limit: query.limit }, ctx.search.scope(visibility, narrow));
     })
   );
 
@@ -549,9 +614,10 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     knowledgeRoutes.search,
     handle(async (request): Promise<KnowledgeSearchResponse> => {
       const body = parse(searchSchema, request.body, "search");
-      const visibility = await visibilityOf(request, body.sessionId);
+      // Examples (`similarTo`, `unlike`) are read in the graph searched: one of another graph is refused like an unknown one.
+      const ctx = await contextOf(request, body.sessionId);
       const { sessionId: _session, ...searchRequest } = body;
-      return deps.search.search(searchRequest, visibility);
+      return ctx.search.search(searchRequest, ctx.visibility);
     })
   );
 
@@ -559,12 +625,13 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     knowledgeRoutes.facets,
     handle(async (request): Promise<KnowledgeFacetsResponse> => {
       const body = parse(facetsSchema, request.body, "facets request");
-      const visibility = await visibilityOf(request, body.sessionId);
-      const narrow = body.collections && body.collections.length > 0 ? deps.search.resolveVisible(body.collections, visibility, true) : null;
+      const ctx = await contextOf(request, body.sessionId);
+      const visibility = ctx.visibility;
+      const narrow = body.collections && body.collections.length > 0 ? ctx.search.resolveVisible(body.collections, visibility, true) : null;
       const filter = parseKnowledgeFilters(body.filters);
-      const scope = deps.search.scope(visibility, narrow);
-      const kept = deps.store.listMeta().filter((meta) => entryInScope(meta, scope) && entryMatchesFilter(meta, filter));
-      return { facets: computeKnowledgeFacets(kept, scope, deps.store.listCollections()), total: kept.length };
+      const scope = ctx.search.scope(visibility, narrow);
+      const kept = ctx.store.listMeta().filter((meta) => entryInScope(meta, scope) && entryMatchesFilter(meta, filter));
+      return { facets: computeKnowledgeFacets(kept, scope, ctx.store.listCollections()), total: kept.length };
     })
   );
 
@@ -573,24 +640,24 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     { bodyLimit: SAVE_BODY_LIMIT },
     handle(async (request): Promise<KnowledgeSaveResponse> => {
       const body = parse(saveSchema, request.body, "save");
-      const principal = (request as unknown as { principal?: CallerPrincipal }).principal;
-      const caller = principal?.kind === "agent" ? principal.threadId : body.sessionId;
-      const outcome = await deps.store.save({ entries: body.entries, newCollections: body.newCollections, sessionId: caller });
+      const caller = callerOf(request, body.sessionId);
+      const ctx = await contextOf(request, body.sessionId);
+      const outcome = await ctx.store.save({ entries: body.entries, newCollections: body.newCollections, sessionId: caller });
       const added = outcome.changes.filter((c) => c.kind === "added").flatMap((c) => c.entryIds);
       const touched = outcome.changes.flatMap((c) => c.entryIds);
       // Searchable (text and, for short entries, meaning) before the chat hears back.
-      if (added.length > 0) await deps.search.indexEntries(added);
+      if (added.length > 0) await ctx.search.indexEntries(added);
       if (touched.length > 0 || outcome.createdCollections.length > 0) {
-        changed({ ...(touched.length > 0 ? { entryIds: touched } : {}), collections: true });
+        ctx.changed({ ...(touched.length > 0 ? { entryIds: touched } : {}), collections: true });
       }
       // Possible duplicates already in the knowledge base, among what the caller can see (no extra
       // wait: entries not embedded within the indexing wait above get none).
       const saved = outcome.results.filter((r) => r.status === "saved").map((r) => r.entryId);
-      const savedScope = saved.length > 0 ? deps.search.scope(await visibilityOf(request, body.sessionId)) : null;
-      const similar = savedScope ? deps.search.similarity.similarForSaved(saved, savedScope) : null;
+      const savedScope = saved.length > 0 ? ctx.search.scope(ctx.visibility) : null;
+      const similar = savedScope ? ctx.search.similarity.similarForSaved(saved, savedScope) : null;
       // The cluster each joins, from the similarity graph already drawn (no wait of its own).
-      const clusters = savedScope ? deps.search.similarity.clustersForSaved(saved, savedScope) : null;
-      const linking = deps.linking.status();
+      const clusters = savedScope ? ctx.search.similarity.clustersForSaved(saved, savedScope) : null;
+      const linking = ctx.linking.status();
       return {
         results: similar
           ? outcome.results.map((r) => (r.status === "saved" ? { ...r, similar: similar.get(r.entryId) ?? [], cluster: clusters?.get(r.entryId) ?? null } : r))
@@ -607,8 +674,8 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     knowledgeRoutes.conceptMerges,
     handle(async (request): Promise<KnowledgeConceptMergesResponse> => {
       const query = parse(sessionQuerySchema, request.query, "query");
-      const scope = deps.search.scope(await visibilityOf(request, query.sessionId));
-      return { merges: deps.conceptMerges?.list(scope) ?? [] };
+      const ctx = await contextOf(request, query.sessionId);
+      return { merges: ctx.conceptMerges?.list(ctx.search.scope(ctx.visibility)) ?? [] };
     })
   );
 
@@ -616,11 +683,12 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     `${knowledgeRoutes.conceptMerge("")}:id`,
     handle(async (request, reply) => {
       const query = parse(sessionQuerySchema, request.query, "query");
-      const scope = deps.search.scope(await visibilityOf(request, query.sessionId));
+      const ctx = await contextOf(request, query.sessionId);
+      const scope = ctx.search.scope(ctx.visibility);
       const id = (request.params as { id: string }).id;
       // Undone: the concepts come apart in the graph and are never merged again.
-      if (!(await deps.conceptMerges?.undo(id, scope))) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such concept merge.");
-      changed({ graph: true });
+      if (!(await ctx.conceptMerges?.undo(id, scope))) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such concept merge.");
+      ctx.changed({ graph: true });
       return reply.code(204).send();
     })
   );
@@ -632,13 +700,14 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
     knowledgeRoutes.insights,
     handle(async (request): Promise<KnowledgeInsightsResponse> => {
       const query = parse(insightsQuerySchema, request.query, "query");
-      const visibility = await visibilityOf(request, query.sessionId);
+      const ctx = await contextOf(request, query.sessionId);
+      const visibility = ctx.visibility;
       const refs = (query.collections ?? "")
         .split(",")
         .map((s) => s.trim())
         .filter((s) => s.length > 0);
-      const narrow = refs.length > 0 ? deps.search.resolveVisible(refs, visibility, true) : null;
-      return deps.search.insights.list({ limit: query.limit }, deps.search.scope(visibility, narrow));
+      const narrow = refs.length > 0 ? ctx.search.resolveVisible(refs, visibility, true) : null;
+      return ctx.search.insights.list({ limit: query.limit }, ctx.search.scope(visibility, narrow));
     })
   );
 }

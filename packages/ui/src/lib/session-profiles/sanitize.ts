@@ -100,13 +100,18 @@ function sanitizeSettings(value: unknown): SessionProfileSettings {
   const knowledge = Array.isArray(record.knowledgeCollections)
     ? [...new Set(record.knowledgeCollections.filter((id): id is string => typeof id === "string" && SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN.test(id)))]
     : undefined;
+  // Knowledge Graph: the graphs seen whole; absent (an older daemon) = none.
+  const graphs = Array.isArray(record.knowledgeGraphs)
+    ? [...new Set(record.knowledgeGraphs.filter((id): id is string => typeof id === "string" && SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN.test(id)))]
+    : undefined;
   return {
     hideBuiltinSkills,
     claudeWorkflowTool:
       typeof record.claudeWorkflowTool === "boolean"
         ? record.claudeWorkflowTool
         : SESSION_PROFILE_DEFAULT_SETTINGS.claudeWorkflowTool,
-    ...(knowledge !== undefined ? { knowledgeCollections: knowledge } : {})
+    ...(knowledge !== undefined ? { knowledgeCollections: knowledge } : {}),
+    ...(graphs !== undefined ? { knowledgeGraphs: graphs } : {})
   };
 }
 

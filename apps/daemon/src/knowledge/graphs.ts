@@ -1,0 +1,439 @@
+/**
+ * Knowledge Graph plugin — the graphs (spec
+ * docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md, "Storage"): several
+ * independent knowledge bases side by side.
+ *
+ * - Every graph directory describes itself: its record is `graph.json` inside it. There is no
+ *   central list to lose; the graphs are the directories that hold a record or data.
+ * - The **root graph** is the knowledge base from before graphs existed. Its files are the plugin
+ *   directory itself and are never moved; its id is fixed ({@link KNOWLEDGE_ROOT_GRAPH_ID}).
+ *   Every other graph lives in `graphs/<graphId>/` with the same layout.
+ * - First start of a build with graphs (no `graphs/` directory yet): `graphs/` is created and the
+ *   root record written, named "Main" and open to chats without a profile, exactly as the single
+ *   knowledge base behaved.
+ * - A graph whose record is missing or unreadable is still a graph, and comes back **private** (it
+ *   fails closed): a directory under `graphs/` named like a graph id, named after its id; the
+ *   plugin directory when it holds entries or collections. An unreadable record is moved aside,
+ *   never written over. {@link KnowledgeGraphRegistry.notices} says what happened.
+ * - Deleting a graph is permanent. Its record is marked first (`deletedAt`), so a daemon that
+ *   stops half-way finishes the deletion at its next start instead of bringing the graph back.
+ *   Deleting the root graph removes only that graph's own files (never `runtime/` or `graphs/`).
+ * - At least one graph always exists; at most {@link KNOWLEDGE_GRAPHS_MAX}.
+ *
+ * Order: the root graph first, then oldest first. The first is the default graph.
+ */
+
+import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  KNOWLEDGE_GRAPHS_MAX,
+  KNOWLEDGE_GRAPH_DESCRIPTION_MAX,
+  KNOWLEDGE_GRAPH_NAME_MAX,
+  KNOWLEDGE_GRAPH_SUBJECT_MAX,
+  type CreateKnowledgeGraphRequest,
+  type KnowledgeGraphInfo,
+  type UpdateKnowledgeGraphRequest
+} from "@orquester/api";
+import {
+  KNOWLEDGE_GRAPH_ID_PATTERN,
+  KNOWLEDGE_ROOT_GRAPH_ID,
+  isKnowledgeGraphId,
+  knowledgeGraphDir,
+  knowledgeGraphPluginDir,
+  knowledgeGraphRecordPath,
+  knowledgeGraphsDir,
+  parseKnowledgeGraphRecord,
+  type KnowledgeGraphRecordConfig
+} from "@orquester/config";
+
+import { KnowledgeError, type KnowledgeLogger } from "./store/errors.ts";
+import { readTextOrNull, writeFileAtomic } from "./store/fs.ts";
+import { newKnowledgeGraphId } from "./store/ids.ts";
+
+/** The root graph's name when its record is first written. */
+export const KNOWLEDGE_ROOT_GRAPH_NAME = "Main";
+
+/**
+ * A graph's own files and directories, as they sit in its directory (the plugin directory for the
+ * root graph): what deleting the root graph removes. `graph.json` goes last.
+ */
+export const KNOWLEDGE_GRAPH_OWN_FILES: readonly string[] = [
+  "entries",
+  "collections.json",
+  "index",
+  "mykg",
+  "mykg-home",
+  "state.json",
+  "concept-merges.json",
+  "pair-checks.json",
+  "pair-checks",
+  "cluster-labels.json",
+  "concept-summaries.json",
+  "concept-families.json"
+];
+
+export interface KnowledgeGraphRegistryOptions {
+  /** The appdir: paths come from the `packages/config` helpers. */
+  appdir: string;
+  now?: () => Date;
+  logger?: KnowledgeLogger;
+}
+
+/** One graph as the registry holds it. */
+export interface KnowledgeGraphEntry {
+  info: KnowledgeGraphInfo;
+  /** Its own directory. */
+  dir: string;
+}
+
+function isNotFound(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    if (isNotFound(error)) return false;
+    throw error;
+  }
+}
+
+async function namesIn(dir: string): Promise<string[]> {
+  try {
+    return await readdir(dir);
+  } catch (error) {
+    if (isNotFound(error)) return [];
+    throw error;
+  }
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+export class KnowledgeGraphRegistry {
+  private readonly appdir: string;
+  private readonly now: () => Date;
+  private readonly logger: KnowledgeLogger;
+  /** The records as last written, by graph id (unknown keys kept for the next rewrite). */
+  private readonly records = new Map<string, KnowledgeGraphRecordConfig>();
+  private order: string[] = [];
+  private readonly noticeList: string[] = [];
+  private chain: Promise<unknown> = Promise.resolve();
+
+  private constructor(options: KnowledgeGraphRegistryOptions) {
+    this.appdir = options.appdir;
+    this.now = options.now ?? (() => new Date());
+    this.logger = options.logger ?? console;
+  }
+
+  /** Read every graph's record, finish deletions a stopped daemon left, and make sure one graph exists. */
+  static async open(options: KnowledgeGraphRegistryOptions): Promise<KnowledgeGraphRegistry> {
+    const registry = new KnowledgeGraphRegistry(options);
+    await registry.load();
+    return registry;
+  }
+
+  // -------------------------------------------------------------------------
+  // Reads
+  // -------------------------------------------------------------------------
+
+  /** Every graph: the root graph first, then oldest first. */
+  list(): KnowledgeGraphEntry[] {
+    return this.order.map((id) => this.entry(id)!);
+  }
+
+  get(id: string): KnowledgeGraphEntry | null {
+    return this.entry(id);
+  }
+
+  /** The graph a request that names none is answered from: the first. */
+  defaultId(): string {
+    return this.order[0]!;
+  }
+
+  /** What loading had to repair (a record moved aside, a graph brought back private), for the status. */
+  notices(): readonly string[] {
+    return this.noticeList;
+  }
+
+  /** A graph by id or by name (case-insensitive, trimmed); null for none. */
+  find(ref: string): KnowledgeGraphEntry | null {
+    const wanted = ref.trim();
+    const byId = this.entry(wanted);
+    if (byId) return byId;
+    const lower = wanted.toLowerCase();
+    const id = this.order.find((candidate) => this.records.get(candidate)!.name.toLowerCase() === lower);
+    return id ? this.entry(id) : null;
+  }
+
+  private entry(id: string): KnowledgeGraphEntry | null {
+    const record = this.records.get(id);
+    if (!record) return null;
+    const root = id === KNOWLEDGE_ROOT_GRAPH_ID;
+    return {
+      info: {
+        id,
+        name: record.name,
+        description: record.description,
+        globalChats: record.globalChats,
+        // The root graph keeps the prompts written for it: it has no subject.
+        subject: root ? "" : record.subject,
+        root,
+        createdAt: record.createdAt,
+        updatedAt: record.updatedAt
+      },
+      dir: knowledgeGraphDir(this.appdir, id)
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Writes (one at a time)
+  // -------------------------------------------------------------------------
+
+  /** A new, empty graph in `graphs/<id>/`. */
+  create(request: CreateKnowledgeGraphRequest): Promise<KnowledgeGraphEntry> {
+    return this.serialize(async () => {
+      if (this.order.length >= KNOWLEDGE_GRAPHS_MAX) {
+        throw new KnowledgeError("KNOWLEDGE_INVALID", `There are already ${KNOWLEDGE_GRAPHS_MAX} graphs, the most the plugin keeps. Delete one first.`);
+      }
+      const name = this.checkedName(request.name, null);
+      const description = checkedDescription(request.description ?? "");
+      const subject = checkedSubject(request.subject ?? "");
+      let id = newKnowledgeGraphId();
+      while (this.records.has(id) || (await exists(knowledgeGraphDir(this.appdir, id)))) id = newKnowledgeGraphId();
+      const at = this.now().toISOString();
+      const record: KnowledgeGraphRecordConfig = { version: 1, id, name, description, globalChats: request.globalChats === true, subject, createdAt: at, updatedAt: at };
+      await mkdir(knowledgeGraphDir(this.appdir, id), { recursive: true, mode: 0o700 });
+      await this.write(record);
+      this.records.set(id, record);
+      this.sort();
+      return this.entry(id)!;
+    });
+  }
+
+  /** Only the fields named change. Null for no such graph. */
+  update(id: string, request: UpdateKnowledgeGraphRequest): Promise<KnowledgeGraphEntry | null> {
+    return this.serialize(async () => {
+      const current = this.records.get(id);
+      if (!current) return null;
+      const next: KnowledgeGraphRecordConfig = { ...current };
+      if (request.name !== undefined) next.name = this.checkedName(request.name, id);
+      if (request.description !== undefined) next.description = checkedDescription(request.description);
+      if (request.subject !== undefined && id !== KNOWLEDGE_ROOT_GRAPH_ID) next.subject = checkedSubject(request.subject);
+      if (request.globalChats !== undefined) next.globalChats = request.globalChats === true;
+      if (next.name === current.name && next.description === current.description && next.subject === current.subject && next.globalChats === current.globalChats) {
+        return this.entry(id)!;
+      }
+      next.updatedAt = this.now().toISOString();
+      await this.write(next);
+      this.records.set(id, next);
+      return this.entry(id)!;
+    });
+  }
+
+  /**
+   * Mark the graph deleted and take it out of the list; false for no such graph. The caller closes
+   * the graph's modules, then calls {@link removeFiles}. Refused for the last graph.
+   */
+  remove(id: string): Promise<boolean> {
+    return this.serialize(async () => {
+      const record = this.records.get(id);
+      if (!record) return false;
+      if (this.order.length <= 1) throw new KnowledgeError("KNOWLEDGE_INVALID", "The last graph cannot be deleted. Create another one first.");
+      await this.write({ ...record, deletedAt: this.now().toISOString() });
+      this.records.delete(id);
+      this.sort();
+      return true;
+    });
+  }
+
+  /** Remove a deleted graph's files (its record last). Never another graph's, never the runtime. */
+  removeFiles(id: string): Promise<void> {
+    return this.serialize(() => this.erase(id));
+  }
+
+  // -------------------------------------------------------------------------
+  // Loading
+  // -------------------------------------------------------------------------
+
+  private async load(): Promise<void> {
+    const pluginDir = knowledgeGraphPluginDir(this.appdir);
+    const graphsDir = knowledgeGraphsDir(this.appdir);
+    // No `graphs/` yet: this is the first start of a build with graphs (or a fresh install).
+    const firstStart = !(await exists(graphsDir));
+    await mkdir(graphsDir, { recursive: true, mode: 0o700 });
+
+    const root = await this.readRecord(pluginDir, KNOWLEDGE_ROOT_GRAPH_ID);
+    if (root.kind === "deleted") {
+      await this.erase(KNOWLEDGE_ROOT_GRAPH_ID);
+    } else if (root.kind === "record") {
+      this.records.set(KNOWLEDGE_ROOT_GRAPH_ID, root.record);
+    } else if (firstStart) {
+      // The knowledge base as it always was: one graph, open to chats without a profile.
+      await this.adopt(KNOWLEDGE_ROOT_GRAPH_ID, KNOWLEDGE_ROOT_GRAPH_NAME, true);
+    } else if (await this.holdsData(pluginDir)) {
+      // Its record was lost after graphs existed: it may have been private. Fail closed.
+      await this.adopt(KNOWLEDGE_ROOT_GRAPH_ID, KNOWLEDGE_ROOT_GRAPH_NAME, false);
+      this.notice(`The record of the graph "${KNOWLEDGE_ROOT_GRAPH_NAME}" was missing or unreadable: it is back as a private graph. Turn "Visible to chats without a profile" on again if it was.`);
+    }
+
+    for (const name of (await namesIn(graphsDir)).sort()) {
+      if (!isKnowledgeGraphId(name) || name === KNOWLEDGE_ROOT_GRAPH_ID) continue;
+      const dir = join(graphsDir, name);
+      if (!(await stat(dir).then((s) => s.isDirectory(), () => false))) continue;
+      const read = await this.readRecord(dir, name);
+      if (read.kind === "deleted") {
+        await this.erase(name);
+        continue;
+      }
+      if (read.kind === "record") {
+        this.records.set(name, read.record);
+        continue;
+      }
+      // No record and nothing saved in it: what a creation or a deletion that did not finish left.
+      if (!(await this.holdsData(dir))) {
+        await rm(dir, { recursive: true, force: true });
+        continue;
+      }
+      await this.adopt(name, name, false);
+      this.notice(`The record of the graph in graphs/${name} was missing or unreadable: it is back as a private graph named "${this.records.get(name)!.name}".`);
+    }
+
+    // Two records with one name (a hand edit, a restored directory): the later ones are renamed.
+    const names = new Set<string>();
+    this.sort();
+    for (const id of this.order) {
+      const record = this.records.get(id)!;
+      if (names.has(record.name.toLowerCase())) {
+        const renamed = { ...record, name: this.freeName(record.name, names), updatedAt: this.now().toISOString() };
+        await this.write(renamed);
+        this.records.set(id, renamed);
+        this.notice(`Two graphs were named "${record.name}": one is now "${renamed.name}".`);
+      }
+      names.add(this.records.get(id)!.name.toLowerCase());
+    }
+
+    if (this.records.size === 0) await this.adopt(KNOWLEDGE_ROOT_GRAPH_ID, KNOWLEDGE_ROOT_GRAPH_NAME, true);
+    this.sort();
+  }
+
+  private notice(message: string): void {
+    this.noticeList.push(message);
+    this.logger.warn(`knowledge: ${message}`);
+  }
+
+  /** A graph directory's record: read, marked deleted, or none this build can read (moved aside when unreadable). */
+  private async readRecord(dir: string, id: string): Promise<{ kind: "record"; record: KnowledgeGraphRecordConfig } | { kind: "deleted" } | { kind: "none" }> {
+    const path = knowledgeGraphRecordPath(dir);
+    const text = await readTextOrNull(path);
+    if (text === null) return { kind: "none" };
+    try {
+      const record = parseKnowledgeGraphRecord(JSON.parse(text));
+      if (record.id !== id) throw new Error(`it names the graph ${record.id.slice(0, 20)}`);
+      if (record.deletedAt !== undefined) return { kind: "deleted" };
+      return { kind: "record", record };
+    } catch (error) {
+      const aside = `${path}.corrupt-${this.now().getTime()}`;
+      this.logger.warn(`knowledge: ${path} could not be read (${(error as Error).message}); moved aside to ${aside}`);
+      await rename(path, aside).catch((renameError: unknown) => this.logger.error(`knowledge: ${path} could not be moved aside (${(renameError as Error).message})`));
+      return { kind: "none" };
+    }
+  }
+
+  /** Write a first record for a graph directory that has none. */
+  private async adopt(id: string, name: string, globalChats: boolean): Promise<void> {
+    const at = this.now().toISOString();
+    const taken = new Set([...this.records.values()].map((record) => record.name.toLowerCase()));
+    const record: KnowledgeGraphRecordConfig = {
+      version: 1,
+      id,
+      name: taken.has(name.toLowerCase()) ? this.freeName(name, taken) : name,
+      description: "",
+      globalChats,
+      subject: "",
+      createdAt: at,
+      updatedAt: at
+    };
+    await mkdir(knowledgeGraphDir(this.appdir, id), { recursive: true, mode: 0o700 });
+    await this.write(record);
+    this.records.set(id, record);
+  }
+
+  /** Whether a graph directory holds a knowledge base's own data (entries or collections). */
+  private async holdsData(dir: string): Promise<boolean> {
+    if (await exists(join(dir, "collections.json"))) return true;
+    return (await namesIn(join(dir, "entries"))).some((name) => name.endsWith(".md"));
+  }
+
+  private freeName(name: string, taken: ReadonlySet<string>): string {
+    for (let n = 2; ; n += 1) {
+      const suffix = ` (${n})`;
+      const candidate = `${name.slice(0, KNOWLEDGE_GRAPH_NAME_MAX - suffix.length)}${suffix}`;
+      if (!taken.has(candidate.toLowerCase())) return candidate;
+    }
+  }
+
+  private checkedName(raw: string, exceptId: string | null): string {
+    const name = oneLine(typeof raw === "string" ? raw : "");
+    if (name.length === 0) throw new KnowledgeError("KNOWLEDGE_INVALID", "A graph needs a name.");
+    if (name.length > KNOWLEDGE_GRAPH_NAME_MAX) throw new KnowledgeError("KNOWLEDGE_INVALID", `A graph name is at most ${KNOWLEDGE_GRAPH_NAME_MAX} characters.`);
+    // A name that reads as a graph id would be ambiguous wherever a graph is named by id or name.
+    if (KNOWLEDGE_GRAPH_ID_PATTERN.test(name)) throw new KnowledgeError("KNOWLEDGE_INVALID", "A graph name cannot look like a graph id.");
+    for (const [id, record] of this.records) {
+      if (id !== exceptId && record.name.toLowerCase() === name.toLowerCase()) {
+        throw new KnowledgeError("KNOWLEDGE_GRAPH_EXISTS", `A graph named "${record.name}" already exists.`);
+      }
+    }
+    return name;
+  }
+
+  private sort(): void {
+    this.order = [...this.records.keys()].sort((a, b) => {
+      if (a === KNOWLEDGE_ROOT_GRAPH_ID) return -1;
+      if (b === KNOWLEDGE_ROOT_GRAPH_ID) return 1;
+      const byAge = this.records.get(a)!.createdAt.localeCompare(this.records.get(b)!.createdAt);
+      return byAge !== 0 ? byAge : a < b ? -1 : 1;
+    });
+  }
+
+  private write(record: KnowledgeGraphRecordConfig): Promise<void> {
+    return writeFileAtomic(knowledgeGraphRecordPath(knowledgeGraphDir(this.appdir, record.id)), `${JSON.stringify(record, null, 2)}\n`);
+  }
+
+  private async erase(id: string): Promise<void> {
+    const dir = knowledgeGraphDir(this.appdir, id);
+    if (id !== KNOWLEDGE_ROOT_GRAPH_ID) {
+      await rm(dir, { recursive: true, force: true });
+      return;
+    }
+    // The plugin directory also holds the runtime and the other graphs: only this graph's own files go.
+    for (const name of KNOWLEDGE_GRAPH_OWN_FILES) await rm(join(dir, name), { recursive: true, force: true });
+    await rm(knowledgeGraphRecordPath(dir), { force: true });
+  }
+
+  private serialize<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(task, task);
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+}
+
+function checkedDescription(raw: string): string {
+  const description = oneLine(typeof raw === "string" ? raw : "");
+  if (description.length > KNOWLEDGE_GRAPH_DESCRIPTION_MAX) {
+    throw new KnowledgeError("KNOWLEDGE_INVALID", `A graph description is at most ${KNOWLEDGE_GRAPH_DESCRIPTION_MAX} characters.`);
+  }
+  return description;
+}
+
+function checkedSubject(raw: string): string {
+  const subject = (typeof raw === "string" ? raw : "").replace(/\r\n?/g, "\n").trim();
+  if (subject.length > KNOWLEDGE_GRAPH_SUBJECT_MAX) {
+    throw new KnowledgeError("KNOWLEDGE_INVALID", `A graph subject is at most ${KNOWLEDGE_GRAPH_SUBJECT_MAX} characters.`);
+  }
+  return subject;
+}

@@ -145,10 +145,12 @@ export function resolveSessionProfileSettings(record: SessionProfileSettingsReco
   }
   const workflow = record?.claudeWorkflowTool;
   const knowledge = knowledgeCollectionsOf(record);
+  const graphs = knowledgeGraphsOf(record);
   return {
     hideBuiltinSkills: hide,
     claudeWorkflowTool: typeof workflow === "boolean" ? workflow : SESSION_PROFILE_DEFAULT_SETTINGS.claudeWorkflowTool,
-    ...(knowledge !== undefined ? { knowledgeCollections: knowledge } : {})
+    ...(knowledge !== undefined ? { knowledgeCollections: knowledge } : {}),
+    ...(graphs !== undefined ? { knowledgeGraphs: graphs } : {})
   };
 }
 
@@ -160,6 +162,18 @@ export function resolveSessionProfileSettings(record: SessionProfileSettingsReco
  */
 export function knowledgeCollectionsOf(record: SessionProfileSettingsRecord | undefined): string[] | undefined {
   const raw = record?.knowledgeCollections;
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((id): id is string => typeof id === "string" && SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN.test(id)))];
+}
+
+/**
+ * Knowledge Graph: the graph ids a profile selects whole, as stored — `undefined` when it never set
+ * them. Read like {@link knowledgeCollectionsOf}: a value this build cannot read counts as none
+ * (fail closed), non-id entries are skipped, ids of deleted graphs are kept.
+ */
+export function knowledgeGraphsOf(record: SessionProfileSettingsRecord | undefined): string[] | undefined {
+  const raw = record?.knowledgeGraphs;
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw)) return [];
   return [...new Set(raw.filter((id): id is string => typeof id === "string" && SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN.test(id)))];
