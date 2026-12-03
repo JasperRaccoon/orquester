@@ -874,6 +874,16 @@ describe("the Knowledge view", () => {
       assert.equal(panel(), null);
     });
 
+    it("a cited entry opens in its graph when the graphs were not read yet (just connected)", async () => {
+      useAppStore.setState({ api: graphsApi() as never, plugins: [knowledgePlugin(true)] });
+      // Connected, the plugin on, nothing of the knowledge read yet.
+      await act(async () => root.render(createElement(KnowledgeView, { focus: { kind: "entry", id: LEGAL_ENTRY, nonce: 1 }, active: true, Canvas: StubCanvas })));
+      await settle();
+      assert.equal(knowledgeStore.getState().graphId, LEGAL);
+      assert.equal(panel()?.getAttribute("aria-label"), "Entry details");
+      assert.match(panel()!.textContent!, /Supplier agreement/);
+    });
+
     it("a daemon without graphs has no selector", async () => {
       await show();
       assert.equal(doc().querySelector("[data-knowledge-graph-trigger]"), null);

@@ -155,6 +155,24 @@ test("a deletion the daemon did not finish is finished at the next start, not un
   assert.equal(await exists(legal.dir), false);
 });
 
+test("a graph's files are moved aside in one step before they go: what a removal cut short leaves is never read as a graph", async (t) => {
+  const appdir = await appdirOf(t);
+  const registry = await open(appdir);
+  const legal = await registry.create({ name: "Legal" });
+  // The daemon stopped while removing the moved-aside directory: its record is gone, its entries are not.
+  const aside = join(knowledgeGraphsDir(appdir), `.deleted-${legal.info.id}-1`);
+  await mkdir(join(aside, "entries"), { recursive: true });
+  await writeFile(join(aside, "entries", "ke_bbbbbbbbbbbb.md"), "x");
+  await registry.remove(legal.info.id);
+  await registry.removeFiles(legal.info.id);
+  assert.deepEqual((await readdir(knowledgeGraphsDir(appdir))).sort(), [`.deleted-${legal.info.id}-1`], "the graph's own directory is gone whole");
+
+  const again = await open(appdir);
+  assert.deepEqual(again.list().map((graph) => graph.info.name), ["Main"]);
+  assert.deepEqual(await readdir(knowledgeGraphsDir(appdir)), [], "the leftover is removed, not brought back as a graph");
+  assert.deepEqual(again.notices(), []);
+});
+
 test(`at most ${KNOWLEDGE_GRAPHS_MAX} graphs`, async (t) => {
   const appdir = await appdirOf(t);
   const registry = await open(appdir);

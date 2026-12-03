@@ -661,6 +661,9 @@ test("several graphs end to end: a private graph exists only for the chats whose
   // An entry id names its graph: no `graph` needed to read, edit or delete it.
   assert.match(await h.text("counsel-chat", "knowledge_get", { id: legalId! }), /Supplier agreement/);
   assert.match(await h.text("counsel-chat", "knowledge_update", { id: legalId!, kind: "agreement" }), /agreement/);
+  // An id no graph holds answers like one a hidden graph holds: never "name the graph".
+  assert.equal(await h.refusal("counsel-chat", "knowledge_get", { id: "ke_zzzzzzzzzzzz" }), "KNOWLEDGE_NOT_FOUND");
+  assert.deepEqual(await h.refused("global", "knowledge_get", { id: "ke_zzzzzzzzzzzz" }), await h.refused("global", "knowledge_get", { id: legalId! }));
   // Nothing crosses between graphs: no merge, no search by example.
   assert.equal(await h.refusal("counsel-chat", "knowledge_merge", { ids: [legalId!, copyId!] }), "KNOWLEDGE_NOT_FOUND");
   assert.notEqual((await h.refused("counsel-chat", "knowledge_search", { similarTo: [legalId!], graph: "Main" })).code, undefined);

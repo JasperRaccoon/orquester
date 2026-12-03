@@ -16,7 +16,7 @@ import { SegmentedControl } from "../settings/primitives";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { useIsDesktop } from "../../hooks/use-media-query";
 import { knowledgeGraphApi, type KnowledgeGraphApi } from "../../lib/knowledge/graph-api";
-import { knowledgeStore, loadKnowledge, selectKnowledgeGraph, useKnowledgeState } from "../../lib/knowledge/store";
+import { knowledgeStore, loadKnowledge, loadKnowledgeGraphs, selectKnowledgeGraph, useKnowledgeState } from "../../lib/knowledge/store";
 import type { ApiClient } from "../../lib/api-client";
 import { useAppStore, type KnowledgeFocus } from "../../store/app";
 import { Centered, ErrorLine, TOOLBAR_SEGMENTED } from "./parts";
@@ -73,7 +73,8 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
   const api = useMemo(() => (client ? knowledgeGraphApi(client, graphId) : null), [client, graphId]);
   const [dialog, setDialog] = useState<{ open: boolean; graph: KnowledgeGraphInfoView | null }>({ open: false, graph: null });
 
-  // A focus request (a citation clicked, `openKnowledgeEntry`), once its graph is known.
+  // A focus request (a citation clicked, `openKnowledgeEntry`), once its graph is known: `graphId`
+  // is the graph it is for, null for whichever graph is shown.
   const [routed, setRouted] = useState<{ focus: KnowledgeFocus; graphId: string | null } | null>(null);
   useEffect(() => {
     if (!focus) return;
@@ -81,22 +82,26 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
     const land = (target: string | null): void => {
       if (live) setRouted({ focus, graphId: target });
     };
-    const shown = (): string | null => knowledgeStore.getState().graphId;
-    // A concept is of the graph shown; so is everything while there is one graph (or a daemon without graphs).
-    if (focus.kind !== "entry" || !client || (knowledgeStore.getState().graphs?.graphs.length ?? 0) < 2) {
-      land(shown());
+    const state = knowledgeStore.getState;
+    // A concept is of the graph shown; so is an entry while there is one graph.
+    if (focus.kind !== "entry" || !client || state().graphs?.graphs.length === 1) {
+      land(null);
       return;
     }
-    // An entry names its graph: asked without one, the daemon answers which graph holds it.
-    client.getKnowledgeItem(focus.id).then(
-      (item) => {
-        if (!live) return;
-        const target = item.graphId ?? shown();
-        if (target !== null && target !== shown()) void selectKnowledgeGraph(client, target).catch(() => undefined);
-        land(target);
-      },
-      () => land(shown())
-    );
+    // An entry names its graph: asked without one, the daemon answers which graph holds it (a
+    // daemon without graphs names none). The graphs may not be read yet (just connected).
+    void (async () => {
+      const target = await client.getKnowledgeItem(focus.id).then(
+        (item) => item.graphId ?? null,
+        () => null
+      );
+      if (!live) return;
+      if (target === null || target === state().graphId) return land(target);
+      if (!state().graphs?.graphs.some((graph) => graph.id === target)) await loadKnowledgeGraphs(client).catch(() => undefined);
+      await selectKnowledgeGraph(client, target).catch(() => undefined);
+      // Shown now, or not a graph this client can show: the entry is selected where it is, or reads as gone.
+      land(state().graphId === target ? target : null);
+    })();
     return () => {
       live = false;
     };
@@ -124,7 +129,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
         key={graphId ?? ""}
         client={client}
         api={api}
-        focus={routed !== null && routed.graphId === graphId ? routed.focus : null}
+        focus={routed !== null && (routed.graphId === null || routed.graphId === graphId) ? routed.focus : null}
         onFocusApplied={focusApplied}
         active={active}
         Canvas={Canvas}

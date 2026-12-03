@@ -15,8 +15,21 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import Fastify from "fastify";
-import { KNOWLEDGE_CHANGED_EVENT, KNOWLEDGE_CHANNEL, KNOWLEDGE_STATUS_EVENT, knowledgeRoutes, type KnowledgeLinkingState, type KnowledgeStatus, type SessionOwner } from "@orquester/api";
+import {
+  KNOWLEDGE_CHANGED_EVENT,
+  KNOWLEDGE_CHANNEL,
+  KNOWLEDGE_ROOT_GRAPH_ID,
+  KNOWLEDGE_STATUS_EVENT,
+  knowledgeRoutes,
+  withKnowledgeGraph,
+  type KnowledgeGraphsResponse,
+  type KnowledgeLinkingState,
+  type KnowledgeStatus,
+  type SessionOwner
+} from "@orquester/api";
 import { knowledgeEntriesDir, knowledgeGraphPluginDir } from "@orquester/config";
+
+import { KnowledgeGraphRegistry } from "./graphs.ts";
 
 import { FAKE_RUNTIME } from "./linking/testing.ts";
 import type { KnowledgeEntryChange, KnowledgePairCheck, KnowledgePairChecksPort } from "./ports.ts";
@@ -66,7 +79,7 @@ async function harness(t: TestContext, options: { enabled?: boolean; over?: Part
     await knowledge.stop();
     await rm(appdir, { recursive: true, force: true });
   });
-  const inject = async (method: "GET" | "POST", url: string, payload?: object, agent?: string) => {
+  const inject = async (method: "GET" | "POST" | "DELETE", url: string, payload?: object, agent?: string) => {
     const res = await app.inject({ method, url, ...(payload ? { payload } : {}), ...(agent ? { headers: { "x-test-agent": agent } } : {}) });
     return { status: res.statusCode, body: res.body ? (JSON.parse(res.body) as Record<string, unknown>) : null };
   };
@@ -275,6 +288,28 @@ test("a knowledge base that cannot open: routes answer 500 KNOWLEDGE_ERROR, the 
   assert.equal(retried.status, 200, JSON.stringify(retried.body));
   assert.deepEqual(linking.log, ["build 1", "start 1"]);
   assert.equal(((await h.inject("GET", knowledgeRoutes.status)).body as unknown as KnowledgeStatus).lastError, null);
+});
+
+test("a graph that cannot open does not keep the user from the others, nor from deleting it", async (t) => {
+  const h = await harness(t, { enabled: true });
+  // Two graphs on disk; the default one's `entries` is a file, so its store cannot open.
+  const legal = await (await KnowledgeGraphRegistry.open({ appdir: h.appdir, logger: silentLogger() })).create({ name: "Legal" });
+  await writeFile(knowledgeEntriesDir(h.appdir), "not a directory");
+  await h.knowledge.start();
+  await h.knowledge.settled();
+
+  const listed = await h.inject("GET", knowledgeRoutes.graphs);
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  const graphs = (listed.body as unknown as KnowledgeGraphsResponse).graphs;
+  assert.deepEqual(graphs.map((graph) => [graph.name, graph.error !== null]), [["Main", true], ["Legal", false]], "the list says which graph could not be opened");
+  // The broken graph answers its own error; the other one works.
+  assert.equal((await h.inject("POST", knowledgeRoutes.search, { query: "x" })).status, 500);
+  assert.equal((await h.inject("POST", withKnowledgeGraph(knowledgeRoutes.search, legal.info.id), { query: "x" })).status, 200);
+  assert.equal((await h.inject("POST", knowledgeRoutes.graphs, { name: "Notes" })).status, 201, "a graph can still be created");
+  // …and it can be deleted: the next graph is the default from then on.
+  assert.equal((await h.inject("DELETE", knowledgeRoutes.graphItem(KNOWLEDGE_ROOT_GRAPH_ID))).status, 204);
+  assert.equal((await h.inject("POST", knowledgeRoutes.search, { query: "x" })).status, 200);
+  assert.deepEqual(((await h.inject("GET", knowledgeRoutes.graphs)).body as unknown as KnowledgeGraphsResponse).graphs.map((graph) => graph.name), ["Legal", "Notes"]);
 });
 
 test("search reads linking's pair checks and queued gaps: a checked contradiction reaches insights and the entry's similar list", async (t) => {

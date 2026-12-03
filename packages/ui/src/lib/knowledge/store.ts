@@ -546,6 +546,13 @@ export async function createKnowledgeGraph(api: KnowledgeGraphsApi, req: CreateK
   const created = await api.createKnowledgeGraph(req);
   if (gen !== generation) return created;
   await loadKnowledgeGraphs(api).catch(() => undefined);
+  if (gen !== generation) return created;
+  // The list read here may have given way to the one the daemon's `knowledge.graphs` event asked
+  // for, still in flight: the new graph is listed from its own answer meanwhile, so it can be shown.
+  const graphs = knowledgeStore.getState().graphs;
+  if (graphs && !graphs.graphs.some((graph) => graph.id === created.id)) {
+    knowledgeStore.setState({ graphs: { ...graphs, graphs: [...graphs.graphs, created] } });
+  }
   await selectKnowledgeGraph(api, created.id).catch(() => undefined);
   return created;
 }

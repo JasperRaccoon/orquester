@@ -379,6 +379,34 @@ describe("the knowledge store with several graphs", () => {
     assert.equal(state().status?.entries, 2);
   });
 
+  it("a graph created here is shown even when the daemon's own announcement overtakes this client's read of the list", async () => {
+    const fake = graphsApi();
+    await loadKnowledge(fake.api);
+    // The list reads after the create answer on demand, in the order they were asked.
+    const reads: Deferred<KnowledgeGraphsResponse>[] = [];
+    const listed = fake.api.listKnowledgeGraphs;
+    fake.api.listKnowledgeGraphs = () => {
+      const read = deferred<KnowledgeGraphsResponse>();
+      reads.push(read);
+      return read.promise;
+    };
+    const creating = createKnowledgeGraph(fake.api, { name: "Notes" });
+    await flush();
+    assert.equal(reads.length, 1, "this client reads the list");
+    // The daemon's event arrives before that read answers, and asks for a read of its own.
+    applyKnowledgeEvent(event(KNOWLEDGE_CHANNEL, KNOWLEDGE_GRAPHS_EVENT, {}));
+    await flush();
+    assert.equal(reads.length, 2);
+    const withNotes = await listed();
+    reads[0]!.resolve(withNotes);
+    const created = await creating;
+    assert.equal(state().graphId, created.id, "the new graph is shown");
+    reads[1]!.resolve(withNotes);
+    await flush();
+    assert.equal(state().graphId, created.id);
+    assert.deepEqual(state().graphs?.graphs.map((g) => g.name), ["Main", "Legal", "Notes"]);
+  });
+
   it("a daemon that predates graphs (no such route) reads as its one knowledge base", async () => {
     const fake = graphsApi();
     fake.api.listKnowledgeGraphs = async () => {

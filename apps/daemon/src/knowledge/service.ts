@@ -87,6 +87,9 @@ import {
   type KnowledgeGraphAccess
 } from "./visibility.ts";
 
+/** An entry id (`ke_…`) or a collection id (`kc_…`): ids that name their graph, being unique across graphs. */
+const ENTRY_OR_COLLECTION_ID = /^k[ec]_[a-z0-9]+$/;
+
 /** How long the Agent Profile read behind the collection views is reused (profile events clear it at once). */
 export const KNOWLEDGE_PROFILES_CACHE_MS = 60_000;
 
@@ -530,6 +533,21 @@ export class KnowledgeService {
   }
 
   /**
+   * The graphs, read first if the plugin is on. Throws the refusal the routes answer. No graph has
+   * to be open for it: one that cannot be opened must not keep the user from the others, nor from
+   * deleting it.
+   */
+  private async readyGraphs(): Promise<KnowledgeGraphRegistry> {
+    if (this.registry === null) await this.openIfEnabled();
+    if (this.registry) return this.registry;
+    if (!this.settings.enabled() || this.stopped) {
+      throw new KnowledgeError("KNOWLEDGE_DISABLED", "The Knowledge Graph plugin is off. Turn it on in Settings → Plugins.");
+    }
+    if (!this.started) throw new KnowledgeError("KNOWLEDGE_BUSY", "The Knowledge Graph plugin is still starting. Try again in a moment.");
+    throw new KnowledgeError("KNOWLEDGE_ERROR", `The knowledge base could not be opened (${this.openError?.message ?? "unknown error"}). See the daemon log.`);
+  }
+
+  /**
    * One graph's open modules (the default graph's when none is named), opening the graphs first if
    * the plugin is on. Throws the refusal the routes answer.
    */
@@ -885,8 +903,7 @@ export class KnowledgeService {
    * default graph — and what the caller is of it.
    */
   private async graphFor(request: KnowledgeGraphRequest): Promise<{ entry: KnowledgeGraphEntry; opening: Opening; mine: KnowledgeGraphAccess }> {
-    await this.ready();
-    const registry = this.registry!;
+    const registry = await this.readyGraphs();
     const access = await this.visibility.access(request.sessionId);
     let entry: KnowledgeGraphEntry | null = null;
     if (request.graph !== undefined) {
@@ -895,12 +912,18 @@ export class KnowledgeService {
     } else {
       // An entry (or collection) id names its graph: ids are unique across graphs. One held by a
       // graph the caller does not see is answered by that graph's routes like an unknown id.
-      for (const id of request.entryIds ?? []) {
+      const ids = request.entryIds ?? [];
+      for (const id of ids) {
         const holder = this.openGraphs().find(({ opening }) => opening.store.usesId(id));
         if (holder) {
           entry = holder.entry;
           break;
         }
+      }
+      // An entry or collection id no graph holds is answered by a graph's own routes, exactly as
+      // one a hidden graph holds is: never by "name the graph", which would tell the two apart.
+      if (!entry && ids.some((id) => ENTRY_OR_COLLECTION_ID.test(id))) {
+        entry = this.graphs().find((candidate) => this.accessOf(access, candidate).knows) ?? this.graphs()[0]!;
       }
       entry ??= this.defaultGraphFor(access);
     }
@@ -948,13 +971,20 @@ export class KnowledgeService {
 
   /** `GET knowledgeRoutes.graphs`: every graph for the user; for a chat, the graphs it knows. */
   async listGraphs(sessionId?: string): Promise<KnowledgeGraphsResponse> {
-    await this.ready();
+    await this.readyGraphs();
     const access = await this.visibility.access(sessionId);
     const profiles = await this.profilesForCollection().catch(() => new Map() as ProfilesByCollection);
     const graphs: KnowledgeGraphView[] = [];
     for (const entry of this.graphs()) {
       const mine = this.accessOf(access, entry);
-      if (mine.knows) graphs.push(this.graphView(entry, access.kind === "user" ? profiles : new Map(), mine.searchable));
+      if (!mine.knows) continue;
+      const view = this.graphView(entry, access.kind === "user" ? profiles : new Map(), mine.searchable);
+      // A chat is never named a graph it may not know: not the one this graph's linking waits behind either.
+      if (access.kind !== "user" && view.linking.state === "queued" && view.linking.behind) {
+        const { behind: _behind, ...linking } = view.linking;
+        view.linking = linking;
+      }
+      graphs.push(view);
     }
     let defaultGraphId: string | null = null;
     try {
@@ -966,16 +996,16 @@ export class KnowledgeService {
   }
 
   async createGraph(request: CreateKnowledgeGraphRequest): Promise<KnowledgeGraphView> {
-    await this.ready();
-    const entry = await this.registry!.create(request);
+    const registry = await this.readyGraphs();
+    const entry = await registry.create(request);
     await this.enqueue(() => this.openGraph(entry.info.id));
     this.graphsChanged();
-    return this.graphView(this.registry!.get(entry.info.id)!, await this.profilesForCollection().catch(() => new Map() as ProfilesByCollection), true);
+    return this.graphView(registry.get(entry.info.id) ?? entry, await this.profilesForCollection().catch(() => new Map() as ProfilesByCollection), true);
   }
 
   async updateGraph(graphId: string, request: UpdateKnowledgeGraphRequest): Promise<KnowledgeGraphView> {
-    await this.ready();
-    const entry = await this.registry!.update(graphId, request);
+    const registry = await this.readyGraphs();
+    const entry = await registry.update(graphId, request);
     if (!entry) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such graph.");
     this.graphsChanged();
     return this.graphView(entry, await this.profilesForCollection().catch(() => new Map() as ProfilesByCollection), true);
@@ -987,8 +1017,7 @@ export class KnowledgeService {
    * refused. Never touches another graph or the runtime.
    */
   async deleteGraph(graphId: string): Promise<void> {
-    await this.ready();
-    const registry = this.registry!;
+    const registry = await this.readyGraphs();
     if (!registry.get(graphId)) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such graph.");
     // Marked deleted first: a daemon that stops from here on finishes the deletion at its next start.
     if (!(await registry.remove(graphId))) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such graph.");

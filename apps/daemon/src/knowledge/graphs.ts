@@ -15,9 +15,11 @@
  *   fails closed): a directory under `graphs/` named like a graph id, named after its id; the
  *   plugin directory when it holds entries or collections. An unreadable record is moved aside,
  *   never written over. {@link KnowledgeGraphRegistry.notices} says what happened.
- * - Deleting a graph is permanent. Its record is marked first (`deletedAt`), so a daemon that
- *   stops half-way finishes the deletion at its next start instead of bringing the graph back.
- *   Deleting the root graph removes only that graph's own files (never `runtime/` or `graphs/`).
+ * - Deleting a graph is permanent. Its record is marked first (`deletedAt`), and a graph in
+ *   `graphs/` is moved aside in one step (`graphs/.deleted-…`) before its files go, so a daemon
+ *   that stops half-way finishes the deletion at its next start instead of bringing the graph
+ *   back. Deleting the root graph removes only that graph's own files (never `runtime/` or
+ *   `graphs/`), its record last.
  * - At least one graph always exists; at most {@link KNOWLEDGE_GRAPHS_MAX}.
  *
  * Order: the root graph first, then oldest first. The first is the default graph.
@@ -71,6 +73,9 @@ export const KNOWLEDGE_GRAPH_OWN_FILES: readonly string[] = [
   "concept-summaries.json",
   "concept-families.json"
 ];
+
+/** A graph directory moved aside to be deleted: never read as a graph, removed at the next start if it is still there. */
+const DELETED_PREFIX = ".deleted-";
 
 export interface KnowledgeGraphRegistryOptions {
   /** The appdir: paths come from the `packages/config` helpers. */
@@ -271,7 +276,10 @@ export class KnowledgeGraphRegistry {
     const graphsDir = knowledgeGraphsDir(this.appdir);
     // No `graphs/` yet: this is the first start of a build with graphs (or a fresh install).
     const firstStart = !(await exists(graphsDir));
-    await mkdir(graphsDir, { recursive: true, mode: 0o700 });
+    // What a deletion that did not finish moved aside.
+    for (const name of await namesIn(graphsDir)) {
+      if (name.startsWith(DELETED_PREFIX)) await rm(join(graphsDir, name), { recursive: true, force: true });
+    }
 
     const root = await this.readRecord(pluginDir, KNOWLEDGE_ROOT_GRAPH_ID);
     if (root.kind === "deleted") {
@@ -286,6 +294,9 @@ export class KnowledgeGraphRegistry {
       await this.adopt(KNOWLEDGE_ROOT_GRAPH_ID, KNOWLEDGE_ROOT_GRAPH_NAME, false);
       this.notice(`The record of the graph "${KNOWLEDGE_ROOT_GRAPH_NAME}" was missing or unreadable: it is back as a private graph. Turn "Visible to chats without a profile" on again if it was.`);
     }
+    // Only now, with the root record written: a daemon that stops before this line starts over as a
+    // first start, and never takes the knowledge base for one whose record was lost.
+    await mkdir(graphsDir, { recursive: true, mode: 0o700 });
 
     for (const name of (await namesIn(graphsDir)).sort()) {
       if (!isKnowledgeGraphId(name) || name === KNOWLEDGE_ROOT_GRAPH_ID) continue;
@@ -413,7 +424,16 @@ export class KnowledgeGraphRegistry {
   private async erase(id: string): Promise<void> {
     const dir = knowledgeGraphDir(this.appdir, id);
     if (id !== KNOWLEDGE_ROOT_GRAPH_ID) {
-      await rm(dir, { recursive: true, force: true });
+      // Moved aside in one step first: a removal cut short leaves nothing that reads as a graph.
+      const aside = join(knowledgeGraphsDir(this.appdir), `${DELETED_PREFIX}${id}-${this.now().getTime()}`);
+      const moved = await rename(dir, aside).then(
+        () => true,
+        (error: unknown) => {
+          if (isNotFound(error)) return false;
+          throw error;
+        }
+      );
+      if (moved) await rm(aside, { recursive: true, force: true });
       return;
     }
     // The plugin directory also holds the runtime and the other graphs: only this graph's own files go.
