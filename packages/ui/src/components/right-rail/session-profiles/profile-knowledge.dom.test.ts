@@ -12,7 +12,7 @@ import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX, type SessionProfileDetail } from "@orquester/api";
 
-import { collection, collections, knowledgePlugin } from "../../../lib/knowledge/fixtures.test-helpers";
+import { collection, collections, graphs, knowledgePlugin } from "../../../lib/knowledge/fixtures.test-helpers";
 import type { ProfileSettingsForm } from "./ProfileSettingsDialog";
 
 let act: typeof import("react-dom/test-utils").act;
@@ -231,5 +231,53 @@ describe("the profile settings dialog's Knowledge section", () => {
     await submit();
     assert.equal(submitted.length, 1);
     assert.deepEqual(dialog.updatePatchFromForm(stored, submitted[0]!), { settings: { knowledgeCollections: ["kc_gone", "kc_ads"] } });
+  });
+
+  it("with several graphs: collections are grouped by graph, and a graph ticked whole reaches the patch without touching the ticked collections", async () => {
+    const reads: string[] = [];
+    const api = {
+      connection: { id: "c1" },
+      // The whole client: the collections of one graph, named by its last argument.
+      listKnowledgeCollections: async (_signal?: AbortSignal, graphId?: string | null) => {
+        reads.push(graphId ?? "none");
+        return graphId === "kg_legal00000"
+          ? collections([collection({ id: "kc_contracts", name: "Contracts", description: "" })])
+          : collections([collection({ id: "kc_seo", name: "SEO" }), collection({ id: "kc_ads", name: "Ads", color: "chart-2" })]);
+      }
+    };
+    useAppStore.setState({ plugins: [knowledgePlugin(true)], api: api as never });
+    knowledgeStore.setState({ graphs: graphs(), graphId: "kg_root000000" });
+    const stored = profile(["kc_seo"]);
+    await act(async () =>
+      root.render(
+        createElement(dialog.ProfileSettingsDialog, {
+          open: true,
+          mode: "edit",
+          profile: stored,
+          sheet: false,
+          onCancel: () => undefined,
+          onSubmit: async (form: ProfileSettingsForm) => (submitted.push(form), null)
+        })
+      )
+    );
+    for (let i = 0; i < 5; i += 1) await act(async () => await Promise.resolve());
+
+    assert.deepEqual([...new Set(reads)].sort(), ["kg_legal00000", "kg_root000000"], "each graph's collections are read, by name");
+    const group = (id: string) => doc().querySelector(`[data-knowledge-graph-group="${id}"]`)!;
+    assert.match(group("kg_root000000").textContent!, /^Main/);
+    assert.match(group("kg_legal00000").textContent!, /^Legal· private/);
+    assert.ok(group("kg_root000000").querySelector('input[data-knowledge-collection="kc_seo"]'));
+    assert.ok(group("kg_legal00000").querySelector('input[data-knowledge-collection="kc_contracts"]'));
+    assert.equal(box("kc_seo")?.checked, true);
+    assert.equal(box("kc_contracts")?.checked, false);
+
+    // The private graph, whole: its collections read as ticked and cannot be unticked alone.
+    const whole = (id: string) => doc().querySelector<HTMLInputElement>(`input[data-knowledge-graph="${id}"]`)!;
+    await click(whole("kg_legal00000"));
+    assert.equal(whole("kg_legal00000").checked, true);
+    assert.deepEqual([box("kc_contracts")?.checked, box("kc_contracts")?.disabled], [true, true]);
+    assert.deepEqual([box("kc_seo")?.checked, box("kc_seo")?.disabled], [true, false], "the other graph's ticks are untouched");
+    await submit();
+    assert.deepEqual(dialog.updatePatchFromForm(stored, submitted[0]!), { settings: { knowledgeGraphs: ["kg_legal00000"] } });
   });
 });

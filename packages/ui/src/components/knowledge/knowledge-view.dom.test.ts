@@ -26,7 +26,7 @@ import type {
 } from "@orquester/api";
 
 import type { KnowledgeFocus } from "../../store/app";
-import { collection, collections, entry, knowledgePlugin, node, status, summary } from "../../lib/knowledge/fixtures.test-helpers";
+import { collection, collections, entry, graph, graphs, knowledgePlugin, legalGraph, node, status, summary } from "../../lib/knowledge/fixtures.test-helpers";
 import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
@@ -762,6 +762,122 @@ describe("the Knowledge view", () => {
       await settle();
       assert.ok(doc().querySelector('[data-testid="canvas"]'), "back on the graph");
       assert.equal((viewRadio("Insights")) === null, true);
+    });
+  });
+
+  describe("with several graphs", () => {
+    const MAIN = "kg_root000000";
+    const LEGAL = "kg_legal00000";
+    const LEGAL_ENTRY = "ke_bbbbbbbbbbbb";
+
+    /** A whole client: every knowledge read says which graph it was for (its last argument). */
+    const graphsApi = (overrides: Record<string, unknown> = {}) => {
+      let list = graphs();
+      const of = (graphId?: string | null) => graphId ?? "none";
+      return {
+        connection: { id: "c1" },
+        listKnowledgeGraphs: async () => list,
+        createKnowledgeGraph: async (req: { name: string }) => {
+          calls.push(`create-graph:${JSON.stringify(req)}`);
+          const created = legalGraph({ id: "kg_new0000000", name: req.name, entries: 0, collections: 0 });
+          list = graphs([...list.graphs, created]);
+          return created;
+        },
+        getKnowledgeStatus: async (_signal?: AbortSignal, graphId?: string | null) => (calls.push(`status@${of(graphId)}`), status({ graphId: graphId ?? MAIN, entries: graphId === LEGAL ? 1 : 2 })),
+        listKnowledgeCollections: async (_signal?: AbortSignal, graphId?: string | null) => (calls.push(`collections@${of(graphId)}`), graphId === LEGAL ? collections([collection({ id: "kc_contracts", name: "Contracts" })]) : collections()),
+        getKnowledgeGraph: async (_query?: KnowledgeGraphQuery, _signal?: AbortSignal, graphId?: string | null) => (calls.push(`graph@${of(graphId)}`), GRAPH),
+        searchKnowledge: async () => ({ hits: [], searched: [] }),
+        // Asked with no graph, the daemon answers which graph holds an entry.
+        getKnowledgeItem: async (id: string, _signal?: AbortSignal, graphId?: string | null) => {
+          calls.push(`item:${id}@${of(graphId)}`);
+          if (id === LEGAL_ENTRY) return { ...ENTRY, entry: { ...(ENTRY as { entry: KnowledgeEntryDetail }).entry, entry: entry({ id, title: "Supplier agreement" }) }, graphId: LEGAL };
+          return id.startsWith("ke_") ? { ...ENTRY, graphId: MAIN } : conceptItem(id);
+        },
+        listKnowledgeEntries: async () => ({ entries: [summary()], nextCursor: null }),
+        ...overrides
+      };
+    };
+
+    const showGraphs = async (opts: { focus?: KnowledgeFocus | null } = {}) => {
+      useAppStore.setState({ api: graphsApi() as never, plugins: [knowledgePlugin(true)] });
+      knowledgeStore.setState({ status: status({ graphId: MAIN }), collections: collections(), graphs: graphs(), graphId: MAIN });
+      await act(async () => root.render(createElement(KnowledgeView, { focus: opts.focus ?? null, active: true, Canvas: StubCanvas })));
+      await settle();
+    };
+    const trigger = () => doc().querySelector("[data-knowledge-graph-trigger]")!.closest("button")!;
+    const menuItems = () => [...doc().querySelectorAll('[role="menuitem"]')];
+    const menuItem = (start: string) => {
+      const found = menuItems().find((item) => item.textContent?.trim().startsWith(start));
+      assert.ok(found, `a menu item "${start}"`);
+      return found;
+    };
+    const panel = () => doc().querySelector('aside[aria-label="Concept details"], aside[aria-label="Entry details"]');
+
+    it("shows one graph, lists them all in its selector, and picking another shows that one: read through its own calls, with nothing of the first left selected", async () => {
+      await showGraphs();
+      assert.match(trigger().textContent!, /Main/);
+      assert.ok(calls.includes(`graph@${MAIN}`), "the graph shown is named on its reads");
+      await click(doc().querySelector('[data-node="tactic-alternatives"]')!);
+      assert.equal(panel()?.getAttribute("aria-label"), "Concept details");
+      assert.ok(calls.includes(`item:tactic-alternatives@${MAIN}`));
+
+      await click(trigger());
+      assert.deepEqual(menuItems().map((item) => item.textContent?.replace(/\s+/g, " ").trim()), ["Main2 entries", "Legal1 entry · private", "New graph…", "Edit “Main”…"]);
+      calls = [];
+      await click(menuItem("Legal"));
+
+      assert.match(trigger().textContent!, /Legal/);
+      assert.equal(knowledgeStore.getState().graphId, LEGAL);
+      for (const read of [`status@${LEGAL}`, `collections@${LEGAL}`, `graph@${LEGAL}`]) assert.ok(calls.includes(read), read);
+      assert.ok(!calls.some((call) => call.endsWith(`@${MAIN}`)), `nothing more is read of the graph left: ${calls.join(", ")}`);
+      assert.equal(panel(), null, "the concept selected in the other graph is not carried over");
+      assert.match(text(), /1 entry · 3 concepts · 2 collections/, "the status bar is the shown graph's");
+    });
+
+    it("New graph… creates a private graph with its subject and shows it", async () => {
+      await showGraphs();
+      await click(trigger());
+      await click(menuItem("New graph"));
+      const form = doc().querySelector('form[aria-label="New graph"]')!;
+      assert.ok(form);
+      assert.equal(form.querySelector('[role="switch"]')?.getAttribute("aria-checked"), "false", "a new graph is private unless switched");
+      await type(inputLabelled("Name"), "  Notes ");
+      await type(doc().getElementById(inputLabelled("Subject").id) as unknown as HTMLTextAreaElement, "Meeting notes.");
+      await click(buttonNamed("Create"));
+      assert.ok(calls.includes('create-graph:{"name":"Notes","description":"","subject":"Meeting notes.","globalChats":false}'), calls.join(", "));
+      assert.equal(doc().querySelector('form[aria-label="New graph"]'), null);
+      assert.equal(knowledgeStore.getState().graphId, "kg_new0000000");
+      assert.match(trigger().textContent!, /Notes/);
+
+      // A name already taken is refused before anything is sent.
+      await click(trigger());
+      await click(menuItem("New graph"));
+      await type(inputLabelled("Name"), "legal");
+      const sent = calls.filter((call) => call.startsWith("create-graph")).length;
+      await click(buttonNamed("Create"));
+      assert.match(text(), /There is already a graph named “legal”/);
+      assert.equal(calls.filter((call) => call.startsWith("create-graph")).length, sent);
+    });
+
+    it("a cited entry of another graph opens in its own graph", async () => {
+      await showGraphs({ focus: { kind: "entry", id: LEGAL_ENTRY, nonce: 1 } });
+      assert.ok(calls.includes(`item:${LEGAL_ENTRY}@none`), "asked with no graph: the daemon says which graph holds it");
+      assert.equal(knowledgeStore.getState().graphId, LEGAL);
+      assert.match(trigger().textContent!, /Legal/);
+      assert.equal(panel()?.getAttribute("aria-label"), "Entry details");
+      assert.match(panel()!.textContent!, /Supplier agreement/);
+      assert.ok(calls.includes(`item:${LEGAL_ENTRY}@${LEGAL}`), "the panel reads it in its graph");
+
+      // Showing another graph afterwards does not select the cited entry again.
+      await click(trigger());
+      await click(menuItem("Main"));
+      assert.equal(panel(), null);
+    });
+
+    it("a daemon without graphs has no selector", async () => {
+      await show();
+      assert.equal(doc().querySelector("[data-knowledge-graph-trigger]"), null);
+      assert.ok(doc().querySelector('[data-testid="canvas"]'));
     });
   });
 });
