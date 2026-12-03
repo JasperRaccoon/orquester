@@ -572,9 +572,13 @@ export interface KnowledgeNovelty {
 }
 
 /** GET /api/knowledge/items/:id — an entry id (`ke_…`) or a concept id. */
-export type KnowledgeItemResponse =
+export type KnowledgeItemResponse = (
   | { kind: "entry"; entry: KnowledgeEntryDetail }
-  | { kind: "concept"; concept: KnowledgeConceptDetail };
+  | { kind: "concept"; concept: KnowledgeConceptDetail }
+) & {
+  /** The graph the item is in (a citation opens the Knowledge tab on it). Absent from a daemon that predates graphs. */
+  graphId?: string;
+};
 
 // ---------------------------------------------------------------------------
 // Search

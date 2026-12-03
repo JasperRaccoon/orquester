@@ -92,6 +92,8 @@ export interface KnowledgeRequestContext {
   conceptMerges: KnowledgeConceptMergesRoutePort | null;
   linking: Pick<KnowledgeLinkingPort, "status">;
   visibility: KnowledgeVisibility;
+  /** The graph's id (an item's answer names it); absent: the one knowledge base. */
+  graphId?: string;
   /** Publish `knowledge.changed` for this graph. */
   changed(event: KnowledgeChangedEvent): void;
 }
@@ -580,7 +582,7 @@ function registerDataRoutes(app: FastifyInstance, deps: KnowledgeDataRoutesDeps)
       const ctx = await contextOf(request, query.sessionId, [id]);
       const item = await ctx.search.item(id, ctx.visibility);
       if (!item) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "Nothing visible has that id.");
-      return item;
+      return ctx.graphId !== undefined ? { ...item, graphId: ctx.graphId } : item;
     })
   );
 

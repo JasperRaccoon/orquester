@@ -1,11 +1,26 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 
-import { KNOWLEDGE_CHANGED_EVENT, KNOWLEDGE_CHANNEL, KNOWLEDGE_STATUS_EVENT, type KnowledgeCollectionsResponse, type KnowledgeStatus } from "@orquester/api";
+import {
+  KNOWLEDGE_CHANGED_EVENT,
+  KNOWLEDGE_CHANNEL,
+  KNOWLEDGE_GRAPHS_EVENT,
+  KNOWLEDGE_GRAPH_CHANGED_EVENT,
+  KNOWLEDGE_GRAPH_STATUS_EVENT,
+  KNOWLEDGE_STATUS_EVENT,
+  type KnowledgeCollectionsResponse,
+  type KnowledgeGraphsResponse,
+  type KnowledgeStatus
+} from "@orquester/api";
 
 import {
   applyKnowledgeEvent,
+  createKnowledgeCollection,
+  createKnowledgeGraph,
   deleteKnowledgeCollection,
+  deleteKnowledgeGraph,
+  selectKnowledgeGraph,
+  type KnowledgeGraphsApi,
   knowledgeStore,
   loadKnowledge,
   loadKnowledgeCollections,
@@ -17,7 +32,7 @@ import {
   updateKnowledgeEntry,
   type KnowledgeApi
 } from "./store.ts";
-import { collection, collections, event, flush, status } from "./fixtures.test-helpers.ts";
+import { collection, collections, event, flush, graph, graphs, legalGraph, status } from "./fixtures.test-helpers.ts";
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -239,6 +254,143 @@ describe("the knowledge store", () => {
     assert.equal(state().entriesRevision, 1);
     await loadKnowledgeStatus(other.api);
     assert.equal(state().entriesRevision, 0, "the switch reset the store");
+    assert.equal(state().status?.entries, 5);
+  });
+});
+
+/**
+ * A whole client of a daemon with graphs: every knowledge read says which graph it was for (the
+ * last argument, as `ApiClient` takes it), and answers that graph's own status and collections.
+ */
+function graphsApi(list: KnowledgeGraphsResponse = graphs(), id = "c1") {
+  const calls: string[] = [];
+  let current = list;
+  const of = (graphId: string | null | undefined): string => graphId ?? "default";
+  const api: KnowledgeGraphsApi = {
+    connection: { id },
+    listKnowledgeGraphs: async () => (calls.push("graphs"), current),
+    createKnowledgeGraph: async (req) => {
+      const created = legalGraph({ id: "kg_new0000000", name: req.name });
+      current = { ...current, graphs: [...current.graphs, created] };
+      return created;
+    },
+    updateKnowledgeGraph: async (graphId) => current.graphs.find((g) => g.id === graphId)!,
+    deleteKnowledgeGraph: async (graphId) => {
+      current = { graphs: current.graphs.filter((g) => g.id !== graphId), defaultGraphId: current.defaultGraphId };
+      return {};
+    },
+    getKnowledgeStatus: (async (_signal?: AbortSignal, graphId?: string | null) => {
+      calls.push(`status:${of(graphId)}`);
+      return status({ graphId: graphId ?? current.defaultGraphId ?? undefined, entries: graphId === "kg_legal00000" ? 1 : 2 });
+    }) as KnowledgeGraphsApi["getKnowledgeStatus"],
+    listKnowledgeCollections: (async (_signal?: AbortSignal, graphId?: string | null) => {
+      calls.push(`collections:${of(graphId)}`);
+      return graphId === "kg_legal00000" ? collections([collection({ id: "kc_contracts", name: "Contracts" })]) : collections();
+    }) as KnowledgeGraphsApi["listKnowledgeCollections"],
+    createKnowledgeCollection: (async (req: { name: string }, graphId?: string | null) => (calls.push(`create:${req.name}@${of(graphId)}`), {})) as KnowledgeGraphsApi["createKnowledgeCollection"],
+    updateKnowledgeCollection: async () => ({}),
+    deleteKnowledgeCollection: async () => ({}),
+    updateKnowledgeEntry: async () => ({}),
+    deleteKnowledgeEntry: async () => ({}),
+    mergeKnowledgeEntries: async () => ({})
+  };
+  return {
+    api,
+    calls,
+    set(next: KnowledgeGraphsResponse) {
+      current = next;
+    }
+  };
+}
+
+describe("the knowledge store with several graphs", () => {
+  const MAIN = "kg_root000000";
+  const LEGAL = "kg_legal00000";
+
+  it("reads the graphs, shows the default one, and shows another on request: its own status and collections, through its own calls", async () => {
+    const fake = graphsApi();
+    await loadKnowledge(fake.api);
+    assert.deepEqual(state().graphs?.graphs.map((g) => g.name), ["Main", "Legal"]);
+    assert.equal(state().graphId, MAIN);
+    assert.deepEqual(fake.calls, ["graphs", `status:${MAIN}`, `collections:${MAIN}`]);
+    const revisions = { entries: state().entriesRevision, graph: state().graphRevision };
+
+    const shown = selectKnowledgeGraph(fake.api, LEGAL);
+    // At once: nothing of the graph shown before is left on screen.
+    assert.equal(state().graphId, LEGAL);
+    assert.equal(state().status, null);
+    assert.equal(state().collections, null);
+    await shown;
+    assert.equal(state().status?.entries, 1);
+    assert.deepEqual(state().collections?.collections.map((c) => c.name), ["Contracts"]);
+    assert.ok(state().entriesRevision > revisions.entries && state().graphRevision > revisions.graph, "the views read again");
+
+    // An edit and its refetch are the shown graph's.
+    await createKnowledgeCollection(fake.api, { name: "Bylaws" });
+    assert.deepEqual(fake.calls.slice(-2), [`create:Bylaws@${LEGAL}`, `collections:${LEGAL}`]);
+    // A graph that is not in the list is not shown.
+    await selectKnowledgeGraph(fake.api, "kg_nope000000");
+    assert.equal(state().graphId, LEGAL);
+  });
+
+  it("another graph's events never touch what is shown; they only refresh its line in the list", async () => {
+    const fake = graphsApi();
+    await loadKnowledge(fake.api);
+    const before = { status: state().status, entries: state().entriesRevision, graph: state().graphRevision, reads: fake.calls.length };
+
+    applyKnowledgeEvent(event(KNOWLEDGE_CHANNEL, KNOWLEDGE_GRAPH_STATUS_EVENT, status({ graphId: LEGAL, entries: 40, linking: { state: "running", runId: "kr_1", mode: "update", step: "pass2", progress: null, pendingEntries: 0 } })));
+    applyKnowledgeEvent(event(KNOWLEDGE_CHANNEL, KNOWLEDGE_GRAPH_CHANGED_EVENT, { graphId: LEGAL, entryIds: ["ke_bbbbbbbbbbbb"], collections: true, graph: true }));
+    await flush();
+    assert.equal(state().status, before.status, "the shown graph's status is not replaced");
+    assert.deepEqual([state().entriesRevision, state().graphRevision], [before.entries, before.graph], "nothing is read again");
+    assert.equal(fake.calls.length, before.reads);
+    const legal = state().graphs!.graphs.find((g) => g.id === LEGAL)!;
+    assert.deepEqual([legal.entries, legal.linking.state], [40, "running"]);
+
+    // The shown graph's own events still land, by either name.
+    applyKnowledgeEvent(event(KNOWLEDGE_CHANNEL, KNOWLEDGE_STATUS_EVENT, status({ graphId: MAIN, entries: 9 })));
+    assert.equal(state().status?.entries, 9);
+    await selectKnowledgeGraph(fake.api, LEGAL);
+    applyKnowledgeEvent(event(KNOWLEDGE_CHANNEL, KNOWLEDGE_STATUS_EVENT, status({ graphId: MAIN, entries: 10 })));
+    assert.equal(state().status?.entries, 1, "the default graph's status is not the shown graph's any more");
+    const revision = state().entriesRevision;
+    applyKnowledgeEvent(event(KNOWLEDGE_CHANNEL, KNOWLEDGE_GRAPH_CHANGED_EVENT, { graphId: LEGAL, entryIds: ["ke_bbbbbbbbbbbb"] }));
+    assert.equal(state().entriesRevision, revision + 1);
+  });
+
+  it("a graph created here is shown; when the graph shown is deleted (here or elsewhere) the default graph is shown instead", async () => {
+    const fake = graphsApi();
+    await loadKnowledge(fake.api);
+    const created = await createKnowledgeGraph(fake.api, { name: "Notes" });
+    assert.equal(state().graphId, created.id);
+    assert.deepEqual(state().graphs?.graphs.map((g) => g.name), ["Main", "Legal", "Notes"]);
+
+    await deleteKnowledgeGraph(fake.api, created.id);
+    assert.equal(state().graphId, MAIN);
+    assert.equal(state().status?.entries, 2, "the default graph was read");
+
+    // Deleted elsewhere: the daemon says the graphs changed.
+    await selectKnowledgeGraph(fake.api, LEGAL);
+    fake.set(graphs([graph()]));
+    applyKnowledgeEvent(event(KNOWLEDGE_CHANNEL, KNOWLEDGE_GRAPHS_EVENT, {}));
+    await flush();
+    assert.equal(state().graphId, MAIN);
+    assert.deepEqual(state().graphs?.graphs.map((g) => g.name), ["Main"]);
+    assert.equal(state().status?.entries, 2);
+  });
+
+  it("a daemon that predates graphs (no such route) reads as its one knowledge base", async () => {
+    const fake = graphsApi();
+    fake.api.listKnowledgeGraphs = async () => {
+      throw Object.assign(new Error("Not Found"), { status: 404, body: { message: "Route GET:/api/knowledge/graphs not found", error: "Not Found", statusCode: 404 } });
+    };
+    await loadKnowledge(fake.api);
+    assert.equal(state().graphs, null);
+    assert.equal(state().graphId, null);
+    assert.equal(state().status?.entries, 2);
+    assert.deepEqual(fake.calls, ["status:default", "collections:default"], "its reads name no graph");
+    // Its events (which name no graph) are that knowledge base's.
+    applyKnowledgeEvent(event(KNOWLEDGE_CHANNEL, KNOWLEDGE_STATUS_EVENT, status({ entries: 5 })));
     assert.equal(state().status?.entries, 5);
   });
 });

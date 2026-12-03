@@ -1,19 +1,23 @@
-// The Knowledge view (the Knowledge Graph plugin): the server-wide knowledge base,
-// shown over the main area whatever project (or none) is open. Graph first, with
-// List and (where the daemon serves them) Insights toggles; a side panel for the
-// selected entry or concept; the status bar at the bottom.
+// The Knowledge view (the Knowledge Graph plugin): the server's knowledge graphs,
+// shown over the main area whatever project (or none) is open. One graph at a
+// time, picked in the toolbar's graph selector (multiple graphs spec, "Knowledge
+// tab"); everything else — the concept graph first, with List and (where the
+// daemon serves them) Insights toggles, a side panel for the selected entry or
+// concept, the status bar at the bottom — is that graph's.
 // MainView lazy-loads this module, and the graph canvas (Cytoscape) loads with
 // the first graph shown, so neither is in the app's main bundle.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Lightbulb, List, Loader2, RefreshCw, Settings, Share2, Waypoints } from "lucide-react";
-import { KNOWLEDGE_GRAPH_PLUGIN_ID, type KnowledgeCollectionView, type KnowledgeItemResponse } from "@orquester/api";
+import { KNOWLEDGE_GRAPH_PLUGIN_ID, type KnowledgeCollectionView, type KnowledgeGraphView as KnowledgeGraphInfoView, type KnowledgeItemResponse } from "@orquester/api";
 
 import { Button } from "../ui";
 import { SegmentedControl } from "../settings/primitives";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { useIsDesktop } from "../../hooks/use-media-query";
-import { knowledgeStore, loadKnowledge, useKnowledgeState } from "../../lib/knowledge/store";
+import { knowledgeGraphApi, type KnowledgeGraphApi } from "../../lib/knowledge/graph-api";
+import { knowledgeStore, loadKnowledge, selectKnowledgeGraph, useKnowledgeState } from "../../lib/knowledge/store";
+import type { ApiClient } from "../../lib/api-client";
 import { useAppStore, type KnowledgeFocus } from "../../store/app";
 import { Centered, ErrorLine, TOOLBAR_SEGMENTED } from "./parts";
 import { knowledgeErrorCode, knowledgeErrorText, pruneSelectionHistory } from "./knowledge.logic";
@@ -24,6 +28,8 @@ import { KnowledgeListView, type ListCollection } from "./KnowledgeListView";
 import { KnowledgePanel, type KnowledgeSelectOptions, type KnowledgeSelection } from "./KnowledgePanel";
 import { KnowledgeStatusBar } from "./KnowledgeStatusBar";
 import { KnowledgeCollectionDialog } from "./KnowledgeCollectionDialog";
+import { KnowledgeGraphDialog } from "./KnowledgeGraphDialog";
+import { KnowledgeGraphMenu } from "./KnowledgeGraphMenu";
 import { EMPTY_KNOWLEDGE_QUERY, type KnowledgeQuery, findSimilarQuery, withoutExamples } from "./query-state";
 import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
 
@@ -54,8 +60,95 @@ export interface KnowledgeViewProps {
   Canvas?: React.ComponentType<KnowledgeGraphCanvasProps>;
 }
 
+/**
+ * The graph shown, its selector and dialog, and where a focus request lands: a cited entry may be
+ * in any graph, so its graph is shown first. The body below is one graph's and starts over (its
+ * selection, filters and search) when another graph is shown.
+ */
 export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Canvas = LazyCanvas }) => {
-  const api = useAppStore((s) => s.api);
+  const client = useAppStore((s) => s.api);
+  const graphId = useKnowledgeState((s) => s.graphId);
+  const graphs = useKnowledgeState((s) => s.graphs);
+  // Every knowledge call below is for the graph shown (`graph-api.ts`).
+  const api = useMemo(() => (client ? knowledgeGraphApi(client, graphId) : null), [client, graphId]);
+  const [dialog, setDialog] = useState<{ open: boolean; graph: KnowledgeGraphInfoView | null }>({ open: false, graph: null });
+
+  // A focus request (a citation clicked, `openKnowledgeEntry`), once its graph is known.
+  const [routed, setRouted] = useState<{ focus: KnowledgeFocus; graphId: string | null } | null>(null);
+  useEffect(() => {
+    if (!focus) return;
+    let live = true;
+    const land = (target: string | null): void => {
+      if (live) setRouted({ focus, graphId: target });
+    };
+    const shown = (): string | null => knowledgeStore.getState().graphId;
+    // A concept is of the graph shown; so is everything while there is one graph (or a daemon without graphs).
+    if (focus.kind !== "entry" || !client || (knowledgeStore.getState().graphs?.graphs.length ?? 0) < 2) {
+      land(shown());
+      return;
+    }
+    // An entry names its graph: asked without one, the daemon answers which graph holds it.
+    client.getKnowledgeItem(focus.id).then(
+      (item) => {
+        if (!live) return;
+        const target = item.graphId ?? shown();
+        if (target !== null && target !== shown()) void selectKnowledgeGraph(client, target).catch(() => undefined);
+        land(target);
+      },
+      () => land(shown())
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.nonce]);
+  const focusApplied = useCallback(() => setRouted(null), []);
+
+  const graphList = graphs?.graphs ?? null;
+  // Shown with one graph too (so a second one can be made); absent on a daemon that predates graphs.
+  const selector =
+    graphList !== null && graphList.length > 0 ? (
+      <KnowledgeGraphMenu
+        graphs={graphList}
+        graphId={graphId}
+        onSelect={(next) => client && void selectKnowledgeGraph(client, next).catch(() => undefined)}
+        onNew={() => setDialog({ open: true, graph: null })}
+        onEdit={(graph) => setDialog({ open: true, graph })}
+      />
+    ) : null;
+
+  return (
+    <>
+      <KnowledgeGraphBody
+        // One graph's view: another graph starts with nothing selected, filtered or searched.
+        key={graphId ?? ""}
+        client={client}
+        api={api}
+        focus={routed !== null && routed.graphId === graphId ? routed.focus : null}
+        onFocusApplied={focusApplied}
+        active={active}
+        Canvas={Canvas}
+        toolbarStart={selector}
+      />
+      <KnowledgeGraphDialog api={client} open={dialog.open} graph={dialog.graph} graphs={graphList ?? []} onClose={() => setDialog((d) => ({ ...d, open: false }))} />
+    </>
+  );
+};
+
+interface KnowledgeGraphBodyProps {
+  /** The whole client: the plugin's own reads (a retry reads the graphs too). */
+  client: ApiClient | null;
+  /** The shown graph's knowledge calls. */
+  api: KnowledgeGraphApi | null;
+  /** The focus request to apply here (its graph is this one); null: none. */
+  focus: KnowledgeFocus | null;
+  onFocusApplied: () => void;
+  active: boolean;
+  Canvas: React.ComponentType<KnowledgeGraphCanvasProps>;
+  toolbarStart: React.ReactNode;
+}
+
+const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, focus, onFocusApplied, active, Canvas, toolbarStart }) => {
   const pluginsLoaded = useAppStore((s) => s.plugins !== null);
   const plugin = useAppStore((s) => s.plugins?.find((p) => p.id === KNOWLEDGE_GRAPH_PLUGIN_ID) ?? null);
   const openSettings = useAppStore((s) => s.openSettings);
@@ -158,9 +251,11 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
     };
   }, [api, forgetEntries]);
 
-  // A focus request (a citation clicked, `openKnowledgeEntry`) selects its item.
+  // A focus request (a citation clicked, `openKnowledgeEntry`) selects its item, once.
   useEffect(() => {
-    if (focus) select({ kind: focus.kind, id: focus.id });
+    if (!focus) return;
+    select({ kind: focus.kind, id: focus.id });
+    onFocusApplied();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.nonce]);
 
@@ -260,7 +355,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
       statusError !== null ? (
         <Centered>
           <ErrorLine>{knowledgeErrorText(statusError)}</ErrorLine>
-          <Button size="sm" variant="outline" onClick={() => api && void loadKnowledge(api).catch(() => undefined)}>
+          <Button size="sm" variant="outline" onClick={() => client && void loadKnowledge(client).catch(() => undefined)}>
             <RefreshCw size={13} /> Retry
           </Button>
         </Centered>
@@ -276,7 +371,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
         {collectionsError !== null && collections === null && (
           <div className="flex shrink-0 items-center gap-3 border-b border-neutral-800 px-4 py-1.5">
             <ErrorLine className="flex-1">Could not read the collections: {knowledgeErrorText(collectionsError)}</ErrorLine>
-            <Button size="sm" variant="ghost" onClick={() => api && void loadKnowledge(api).catch(() => undefined)}>
+            <Button size="sm" variant="ghost" onClick={() => client && void loadKnowledge(client).catch(() => undefined)}>
               <RefreshCw size={12} /> Retry
             </Button>
           </div>
@@ -304,6 +399,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
                 active={active}
                 Canvas={Canvas}
                 toolbarEnd={toggle}
+                toolbarStart={toolbarStart}
               />
             ) : view === "insights" ? (
               <KnowledgeInsightsView
@@ -317,6 +413,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
                 onUnsupported={() => recordInsights(false)}
                 onSupported={() => recordInsights(true)}
                 toolbarEnd={toggle}
+                toolbarStart={toolbarStart}
               />
             ) : (
               <KnowledgeListView
@@ -332,6 +429,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
                 onNewCollection={() => setDialog({ open: true, collection: null })}
                 onEditCollection={(collection) => setDialog({ open: true, collection })}
                 toolbarEnd={toggle}
+                toolbarStart={toolbarStart}
               />
             )}
           </div>

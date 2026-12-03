@@ -8,6 +8,9 @@ import {
   KNOWLEDGE_COLLECTION_NAME_MAX,
   KNOWLEDGE_ENTRY_MAX_BYTES,
   KNOWLEDGE_FILTER_MAX_VALUES,
+  KNOWLEDGE_GRAPH_DESCRIPTION_MAX,
+  KNOWLEDGE_GRAPH_NAME_MAX,
+  KNOWLEDGE_GRAPH_SUBJECT_MAX,
   KNOWLEDGE_SEARCH_MAX_LIMIT,
   KNOWLEDGE_SEARCH_MAX_RESULTS,
   KNOWLEDGE_SIMILAR_MAX_EXAMPLES,
@@ -22,6 +25,8 @@ import {
   type KnowledgeEntrySummary,
   type KnowledgeErrorCode,
   type KnowledgeFacetsRequest,
+  type KnowledgeGraphInfo,
+  type KnowledgeGraphView,
   type KnowledgeLinkingState,
   type KnowledgeMatchBand,
   type KnowledgePauseReason,
@@ -68,6 +73,7 @@ const ERROR_CODES: ReadonlySet<string> = new Set<KnowledgeErrorCode>([
   "KNOWLEDGE_NOT_FOUND",
   "KNOWLEDGE_INVALID",
   "KNOWLEDGE_COLLECTION_EXISTS",
+  "KNOWLEDGE_GRAPH_EXISTS",
   "KNOWLEDGE_UNKNOWN_COLLECTION",
   "KNOWLEDGE_UNKNOWN_ACCOUNT",
   "KNOWLEDGE_TOO_LARGE",
@@ -80,6 +86,7 @@ const FALLBACK_TEXT: Partial<Record<KnowledgeErrorCode, string>> = {
   KNOWLEDGE_NOT_INSTALLED: "The Knowledge Graph plugin is not installed yet.",
   KNOWLEDGE_NOT_FOUND: "It no longer exists.",
   KNOWLEDGE_COLLECTION_EXISTS: "A collection with that name already exists.",
+  KNOWLEDGE_GRAPH_EXISTS: "A graph with that name already exists.",
   KNOWLEDGE_UNKNOWN_COLLECTION: "One of the collections no longer exists.",
   KNOWLEDGE_UNKNOWN_ACCOUNT: "One of the accounts is not a Claude account on this server.",
   KNOWLEDGE_TOO_LARGE: "The text is too long.",
@@ -224,6 +231,15 @@ export function linkingView(
       }
       return { tone: "idle", label: "Linking idle", detail: "Every entry is linked.", progress: null };
     case "queued": {
+      // One graph links at a time: this one waits for the graph that is linking now.
+      if (linking.behind) {
+        return {
+          tone: "queued",
+          label: `Linking waits for “${linking.behind.name}” · ${plural(linking.pendingEntries, "entry", "entries")}`,
+          detail: `One graph is linked at a time: this one starts when “${linking.behind.name}” is done.`,
+          progress: null
+        };
+      }
       const startsIn = Math.round((new Date(linking.startsAt).getTime() - now) / 1000);
       const when = Number.isFinite(startsIn) && startsIn > 0 ? `starts in ${startsIn < 60 ? `${startsIn}s` : `${Math.ceil(startsIn / 60)} min`}` : "starts shortly";
       return {
@@ -297,6 +313,52 @@ export function deleteCollectionMessage(collection: Pick<KnowledgeCollectionView
       ? "It has no entries."
       : `Its ${plural(collection.entryCount, "entry", "entries")} lose the label; an entry with no other collection becomes Unfiled, which only Global chats see.`;
   return `Delete the collection “${collection.name}”? ${entries} No entry is deleted.`;
+}
+
+// ---------------------------------------------------------------------------
+// Graphs (multiple graphs spec, "Knowledge tab")
+// ---------------------------------------------------------------------------
+
+export interface GraphForm {
+  name: string;
+  description: string;
+  /** What the material is and what is worth modelling in it (not shown for the root graph). */
+  subject: string;
+  /** "Visible to chats without a profile". */
+  globalChats: boolean;
+}
+
+/** Why the graph form cannot be saved, or null. `editingId` is the graph being edited (its own name is not a clash). */
+export function graphFormError(form: Pick<GraphForm, "name" | "description" | "subject">, graphs: readonly Pick<KnowledgeGraphInfo, "id" | "name">[], editingId: string | null): string | null {
+  const name = form.name.trim();
+  if (!name) return "Give the graph a name.";
+  if (name.length > KNOWLEDGE_GRAPH_NAME_MAX) return `Names are at most ${KNOWLEDGE_GRAPH_NAME_MAX} characters.`;
+  if (/[\r\n]/.test(form.description)) return "The description is one line.";
+  if (form.description.trim().length > KNOWLEDGE_GRAPH_DESCRIPTION_MAX) return `Descriptions are at most ${KNOWLEDGE_GRAPH_DESCRIPTION_MAX} characters.`;
+  if (form.subject.trim().length > KNOWLEDGE_GRAPH_SUBJECT_MAX) return `The subject is at most ${KNOWLEDGE_GRAPH_SUBJECT_MAX} characters.`;
+  const lower = name.toLowerCase();
+  if (graphs.some((graph) => graph.id !== editingId && graph.name.trim().toLowerCase() === lower)) return `There is already a graph named “${name}”.`;
+  return null;
+}
+
+/** The delete confirmation's explanation: what goes, and that it cannot be undone. */
+export function deleteGraphMessage(graph: Pick<KnowledgeGraphView, "name" | "entries" | "collections">): string {
+  const holds =
+    graph.entries === 0 && graph.collections === 0
+      ? "It is empty."
+      : `Its ${plural(graph.entries, "entry", "entries")}, ${plural(graph.collections, "collection", "collections")} and everything linked from them are deleted with it.`;
+  return `Delete the graph “${graph.name}”? ${holds} This cannot be undone. No other graph is touched.`;
+}
+
+/** "144 entries · private · linking": a graph's line in the selector. */
+export function graphLineText(graph: Pick<KnowledgeGraphView, "entries" | "globalChats" | "linking" | "error">): string {
+  const parts = [plural(graph.entries, "entry", "entries")];
+  if (!graph.globalChats) parts.push("private");
+  if (graph.error !== null) parts.push("could not be opened");
+  else if (graph.linking.state === "running") parts.push("linking");
+  else if (graph.linking.state === "queued") parts.push("linking queued");
+  else if (graph.linking.state === "paused" && graph.linking.reason !== "plugin-off" && graph.linking.reason !== "not-installed") parts.push("linking paused");
+  return parts.join(" · ");
 }
 
 // ---------------------------------------------------------------------------

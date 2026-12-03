@@ -200,12 +200,15 @@ import type {
   UpdateKnowledgeEntryRequest,
   UpdateKnowledgeSettingsRequest
 } from "@orquester/api";
+import type { CreateKnowledgeGraphRequest, KnowledgeGraphView, KnowledgeGraphsResponse, UpdateKnowledgeGraphRequest } from "@orquester/api";
 import {
   parseKnowledgeCollectionsResponse,
   parseKnowledgeConceptMergesResponse,
   parseKnowledgeEntriesResponse,
   parseKnowledgeFacetsResponse,
   parseKnowledgeGraphResponse,
+  parseKnowledgeGraphView,
+  parseKnowledgeGraphsResponse,
   parseKnowledgeInsightsResponse,
   parseKnowledgeItemResponse,
   parseKnowledgeRebuildEstimate,
@@ -1432,9 +1435,32 @@ export class ApiClient {
   // --- Knowledge Graph (`knowledgeRoutes`; the worker routes are the daemon's own) ---
   // Reads are validated here and reject with an Error when the answer is not
   // readable; refusals are ApiErrors whose body is `{ code, message }`.
+  //
+  // Every data, status and rebuild call takes the graph it is for last (`?graph=`); left out, the
+  // daemon answers from the default graph, as a daemon from before graphs does. The Knowledge tab
+  // calls through `knowledgeGraphApi` (`lib/knowledge/graph-api.ts`), which names its graph.
 
-  async getKnowledgeStatus(signal?: AbortSignal): Promise<KnowledgeStatus> {
-    return readKnowledge(parseKnowledgeStatus(await this.send<unknown>("GET", knowledgeRoutes.status, { signal })), "status");
+  /** Every graph (the default graph first). A daemon that predates graphs answers 404. */
+  async listKnowledgeGraphs(signal?: AbortSignal): Promise<KnowledgeGraphsResponse> {
+    return readKnowledge(parseKnowledgeGraphsResponse(await this.send<unknown>("GET", knowledgeRoutes.graphs, { signal })), "graphs list");
+  }
+
+  /** A new, empty graph, private unless `globalChats`. */
+  async createKnowledgeGraph(req: CreateKnowledgeGraphRequest): Promise<KnowledgeGraphView> {
+    return readKnowledge(parseKnowledgeGraphView(await this.send<unknown>("POST", knowledgeRoutes.graphs, { body: req })), "graph");
+  }
+
+  async updateKnowledgeGraph(id: string, req: UpdateKnowledgeGraphRequest): Promise<KnowledgeGraphView> {
+    return readKnowledge(parseKnowledgeGraphView(await this.send<unknown>("PATCH", knowledgeRoutes.graphItem(id), { body: req })), "graph");
+  }
+
+  /** Delete a graph and everything in it, for good. The last graph is refused. */
+  deleteKnowledgeGraph(id: string): Promise<unknown> {
+    return this.send("DELETE", knowledgeRoutes.graphItem(id));
+  }
+
+  async getKnowledgeStatus(signal?: AbortSignal, graph?: string | null): Promise<KnowledgeStatus> {
+    return readKnowledge(parseKnowledgeStatus(await this.send<unknown>("GET", knowledgeRoutes.status, { query: graphQuery(graph), signal })), "status");
   }
 
   async getKnowledgeSettings(signal?: AbortSignal): Promise<KnowledgeSettingsAnswer> {
@@ -1456,27 +1482,27 @@ export class ApiClient {
     return readGptImageSettings(parseGptImageSettingsResponse(await this.send<unknown>("PUT", gptImageRoutes.settings, { body: req })));
   }
 
-  async listKnowledgeCollections(signal?: AbortSignal): Promise<KnowledgeCollectionsResponse> {
-    const data = await this.send<unknown>("GET", knowledgeRoutes.collections, { signal });
+  async listKnowledgeCollections(signal?: AbortSignal, graph?: string | null): Promise<KnowledgeCollectionsResponse> {
+    const data = await this.send<unknown>("GET", knowledgeRoutes.collections, { query: graphQuery(graph), signal });
     return readKnowledge(parseKnowledgeCollectionsResponse(data), "collections list");
   }
 
   /** The answer is not relied on: callers refetch the collections. */
-  createKnowledgeCollection(req: CreateKnowledgeCollectionRequest): Promise<unknown> {
-    return this.send("POST", knowledgeRoutes.collections, { body: req });
+  createKnowledgeCollection(req: CreateKnowledgeCollectionRequest, graph?: string | null): Promise<unknown> {
+    return this.send("POST", knowledgeRoutes.collections, { body: req, query: graphQuery(graph) });
   }
 
-  updateKnowledgeCollection(id: string, req: UpdateKnowledgeCollectionRequest): Promise<unknown> {
-    return this.send("PATCH", knowledgeRoutes.collection(id), { body: req });
+  updateKnowledgeCollection(id: string, req: UpdateKnowledgeCollectionRequest, graph?: string | null): Promise<unknown> {
+    return this.send("PATCH", knowledgeRoutes.collection(id), { body: req, query: graphQuery(graph) });
   }
 
   /** Entries left with no collection become Unfiled. */
-  deleteKnowledgeCollection(id: string): Promise<unknown> {
-    return this.send("DELETE", knowledgeRoutes.collection(id));
+  deleteKnowledgeCollection(id: string, graph?: string | null): Promise<unknown> {
+    return this.send("DELETE", knowledgeRoutes.collection(id), { query: graphQuery(graph) });
   }
 
   /** Newest first; `nextCursor` pages on. The filter params (comma-separated lists, ISO bounds) narrow it like a search's filters. */
-  async listKnowledgeEntries(query: KnowledgeEntriesQuery = {}, signal?: AbortSignal): Promise<KnowledgeEntriesResponse> {
+  async listKnowledgeEntries(query: KnowledgeEntriesQuery = {}, signal?: AbortSignal, graph?: string | null): Promise<KnowledgeEntriesResponse> {
     const data = await this.send<unknown>("GET", knowledgeRoutes.entries, {
       query: {
         collection: query.collection,
@@ -1488,7 +1514,8 @@ export class ApiClient {
         postedAfter: query.postedAfter,
         postedBefore: query.postedBefore,
         savedAfter: query.savedAfter,
-        savedBefore: query.savedBefore
+        savedBefore: query.savedBefore,
+        ...graphQuery(graph)
       },
       signal
     });
@@ -1496,56 +1523,60 @@ export class ApiClient {
   }
 
   /** Edit an entry; changing only its collections never queues a linking run. */
-  updateKnowledgeEntry(id: string, req: UpdateKnowledgeEntryRequest): Promise<unknown> {
-    return this.send("PATCH", knowledgeRoutes.entry(id), { body: req });
+  updateKnowledgeEntry(id: string, req: UpdateKnowledgeEntryRequest, graph?: string | null): Promise<unknown> {
+    return this.send("PATCH", knowledgeRoutes.entry(id), { body: req, query: graphQuery(graph) });
   }
 
-  deleteKnowledgeEntry(id: string): Promise<unknown> {
-    return this.send("DELETE", knowledgeRoutes.entry(id));
+  deleteKnowledgeEntry(id: string, graph?: string | null): Promise<unknown> {
+    return this.send("DELETE", knowledgeRoutes.entry(id), { query: graphQuery(graph) });
   }
 
   /** Duplicates into one entry: the kept one gets every collection, the others are deleted, in one step. */
-  mergeKnowledgeEntries(req: KnowledgeMergeRequest): Promise<unknown> {
-    return this.send("POST", knowledgeRoutes.entriesMerge, { body: req });
+  mergeKnowledgeEntries(req: KnowledgeMergeRequest, graph?: string | null): Promise<unknown> {
+    return this.send("POST", knowledgeRoutes.entriesMerge, { body: req, query: graphQuery(graph) });
   }
 
-  /** An entry (`ke_…`) or a concept, with what it links to. */
-  async getKnowledgeItem(id: string, signal?: AbortSignal): Promise<KnowledgeItemResponse> {
-    return readKnowledge(parseKnowledgeItemResponse(await this.send<unknown>("GET", knowledgeRoutes.item(id), { signal })), "item");
+  /**
+   * An entry (`ke_…`) or a concept, with what it links to. With no graph named, an entry is found
+   * in whichever graph holds it (its answer says which: a citation needs no graph); a concept is
+   * read in the default graph.
+   */
+  async getKnowledgeItem(id: string, signal?: AbortSignal, graph?: string | null): Promise<KnowledgeItemResponse> {
+    return readKnowledge(parseKnowledgeItemResponse(await this.send<unknown>("GET", knowledgeRoutes.item(id), { query: graphQuery(graph), signal })), "item");
   }
 
-  async getKnowledgeGraph(query: KnowledgeGraphQuery = {}, signal?: AbortSignal): Promise<KnowledgeGraphResponse> {
+  async getKnowledgeGraph(query: KnowledgeGraphQuery = {}, signal?: AbortSignal, graph?: string | null): Promise<KnowledgeGraphResponse> {
     const data = await this.send<unknown>("GET", knowledgeRoutes.graph, {
-      query: { collections: query.collections, focus: query.focus, depth: query.depth, limit: query.limit },
+      query: { collections: query.collections, focus: query.focus, depth: query.depth, limit: query.limit, ...graphQuery(graph) },
       signal
     });
     return readKnowledge(parseKnowledgeGraphResponse(data), "graph");
   }
 
   /** Embedded entries joined by meaning (nearest neighbours and a spanning forest), with their clusters. A daemon that predates it answers 404. */
-  async getKnowledgeSimilarityGraph(query: KnowledgeSimilarityGraphQuery = {}, signal?: AbortSignal): Promise<KnowledgeSimilarityGraphResponse> {
+  async getKnowledgeSimilarityGraph(query: KnowledgeSimilarityGraphQuery = {}, signal?: AbortSignal, graph?: string | null): Promise<KnowledgeSimilarityGraphResponse> {
     const data = await this.send<unknown>("GET", knowledgeRoutes.similarityGraph, {
-      query: { collections: query.collections, k: query.k, limit: query.limit },
+      query: { collections: query.collections, k: query.k, limit: query.limit, ...graphQuery(graph) },
       signal
     });
     return readKnowledge(parseKnowledgeSimilarityGraphResponse(data), "similarity graph");
   }
 
   /** Contradictions, bridges, single-source concepts and link gaps, scoped like the similarity graph. A daemon that predates it answers 404. */
-  async getKnowledgeInsights(query: KnowledgeInsightsQuery = {}, signal?: AbortSignal): Promise<KnowledgeInsightsResponse> {
-    const data = await this.send<unknown>("GET", knowledgeRoutes.insights, { query: { collections: query.collections, limit: query.limit }, signal });
+  async getKnowledgeInsights(query: KnowledgeInsightsQuery = {}, signal?: AbortSignal, graph?: string | null): Promise<KnowledgeInsightsResponse> {
+    const data = await this.send<unknown>("GET", knowledgeRoutes.insights, { query: { collections: query.collections, limit: query.limit, ...graphQuery(graph) }, signal });
     return readKnowledge(parseKnowledgeInsightsResponse(data), "insights");
   }
 
   /** The automatic concept merges in effect. A daemon that predates them answers 404. */
-  async listKnowledgeConceptMerges(signal?: AbortSignal): Promise<KnowledgeConceptMergesResponse> {
-    const data = await this.send<unknown>("GET", knowledgeRoutes.conceptMerges, { signal });
+  async listKnowledgeConceptMerges(signal?: AbortSignal, graph?: string | null): Promise<KnowledgeConceptMergesResponse> {
+    const data = await this.send<unknown>("GET", knowledgeRoutes.conceptMerges, { query: graphQuery(graph), signal });
     return readKnowledge(parseKnowledgeConceptMergesResponse(data), "concept merges");
   }
 
   /** Undo one automatic concept merge: its concepts are separate again, and that pair is never merged automatically again. */
-  undoKnowledgeConceptMerge(id: string): Promise<unknown> {
-    return this.send("DELETE", knowledgeRoutes.conceptMerge(id));
+  undoKnowledgeConceptMerge(id: string, graph?: string | null): Promise<unknown> {
+    return this.send("DELETE", knowledgeRoutes.conceptMerge(id), { query: graphQuery(graph) });
   }
 
   /**
@@ -1553,28 +1584,28 @@ export class ApiClient {
    * can see, with filters, sort, diversity, facets and cursor paging. An older daemon answers
    * without `total` / `nextCursor` (see `parseKnowledgeSearchResponse`).
    */
-  async searchKnowledge(req: KnowledgeSearchRequest, signal?: AbortSignal): Promise<KnowledgeSearchResponse> {
-    const data = await this.send<unknown>("POST", knowledgeRoutes.search, { body: req, signal });
+  async searchKnowledge(req: KnowledgeSearchRequest, signal?: AbortSignal, graph?: string | null): Promise<KnowledgeSearchResponse> {
+    const data = await this.send<unknown>("POST", knowledgeRoutes.search, { body: req, query: graphQuery(graph), signal });
     return readKnowledge(parseKnowledgeSearchResponse(data), "search result");
   }
 
   /** Kinds, authors, collections and years, with counts, over every visible entry the narrowing and filters keep. */
-  async getKnowledgeFacets(req: KnowledgeFacetsRequest, signal?: AbortSignal): Promise<KnowledgeFacetsResponse> {
-    const data = await this.send<unknown>("POST", knowledgeRoutes.facets, { body: req, signal });
+  async getKnowledgeFacets(req: KnowledgeFacetsRequest, signal?: AbortSignal, graph?: string | null): Promise<KnowledgeFacetsResponse> {
+    const data = await this.send<unknown>("POST", knowledgeRoutes.facets, { body: req, query: graphQuery(graph), signal });
     return readKnowledge(parseKnowledgeFacetsResponse(data), "facets");
   }
 
-  saveKnowledge(req: KnowledgeSaveRequest): Promise<KnowledgeSaveResponse> {
-    return this.send("POST", knowledgeRoutes.save, { body: req });
+  saveKnowledge(req: KnowledgeSaveRequest, graph?: string | null): Promise<KnowledgeSaveResponse> {
+    return this.send("POST", knowledgeRoutes.save, { body: req, query: graphQuery(graph) });
   }
 
-  /** Queue a full re-extraction of every entry. */
-  rebuildKnowledge(): Promise<unknown> {
-    return this.send("POST", knowledgeRoutes.rebuild, { body: {} });
+  /** Queue a full re-extraction of every entry of one graph. */
+  rebuildKnowledge(graph?: string | null): Promise<unknown> {
+    return this.send("POST", knowledgeRoutes.rebuild, { body: {}, query: graphQuery(graph) });
   }
 
-  async getKnowledgeRebuildEstimate(signal?: AbortSignal): Promise<KnowledgeRebuildEstimate> {
-    const data = await this.send<unknown>("GET", knowledgeRoutes.rebuildEstimate, { signal });
+  async getKnowledgeRebuildEstimate(signal?: AbortSignal, graph?: string | null): Promise<KnowledgeRebuildEstimate> {
+    const data = await this.send<unknown>("GET", knowledgeRoutes.rebuildEstimate, { query: graphQuery(graph), signal });
     return readKnowledge(parseKnowledgeRebuildEstimate(data), "rebuild estimate");
   }
 
@@ -2965,6 +2996,11 @@ export function parseWorkflowLogWindow(data: ArrayBuffer, headers: Record<string
     size: Number.isFinite(size) ? size : nextOffset,
     live: headerOf(headers, "x-log-live") === "1"
   };
+}
+
+/** `?graph=` of a knowledge call: the graph it is for; none: the daemon's default graph. */
+function graphQuery(graph: string | null | undefined): { graph?: string } {
+  return graph ? { graph } : {};
 }
 
 /** A validated knowledge answer, or a rejection naming what could not be read. */

@@ -211,6 +211,8 @@ export interface KnowledgeGraphViewProps {
   active: boolean;
   Canvas: React.ComponentType<KnowledgeGraphCanvasProps>;
   toolbarEnd: React.ReactNode;
+  /** What leads the toolbar (the Knowledge view's graph selector). */
+  toolbarStart?: React.ReactNode;
   /** The Knowledge view's shared query (the search box edits its words); absent: the view keeps its own. */
   query?: KnowledgeQuery;
   onQueryChange?: (query: KnowledgeQuery) => void;
@@ -247,6 +249,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   active,
   Canvas,
   toolbarEnd,
+  toolbarStart,
   query: sharedQuery,
   onQueryChange,
   onOpenInList,
@@ -553,6 +556,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-800 px-3 py-2">
+        {toolbarStart}
         <GraphSearchBox
           text={query.text}
           onText={setText}

@@ -6,6 +6,8 @@ import type {
   KnowledgeEntry,
   KnowledgeEntrySummary,
   KnowledgeGraphNode,
+  KnowledgeGraphView,
+  KnowledgeGraphsResponse,
   KnowledgeStatus,
   PluginInfo
 } from "@orquester/api";
@@ -45,6 +47,38 @@ export function collection(overrides: Partial<KnowledgeCollectionView> = {}): Kn
 
 export function collections(list: KnowledgeCollectionView[] = [collection(), collection({ id: "kc_ads", name: "Ads", color: "chart-2" })]): KnowledgeCollectionsResponse {
   return { collections: list, unfiledCount: 0, totalEntries: list.reduce((sum, c) => sum + c.entryCount, 0) };
+}
+
+/** A graph of the graphs list: the root graph ("Main", open) unless overridden. */
+export function graph(overrides: Partial<KnowledgeGraphView> = {}): KnowledgeGraphView {
+  return {
+    id: "kg_root000000",
+    name: "Main",
+    description: "",
+    globalChats: true,
+    subject: "",
+    root: true,
+    createdAt: "2026-10-20T10:00:00.000Z",
+    updatedAt: "2026-10-20T10:00:00.000Z",
+    entries: 2,
+    concepts: 3,
+    collections: 2,
+    failedEntries: 0,
+    linking: { state: "idle" },
+    tokens: { week: { in: 0, out: 0 }, total: { in: 0, out: 0 } },
+    profiles: [],
+    searchable: true,
+    error: null,
+    ...overrides
+  };
+}
+
+/** A private second graph. */
+export const legalGraph = (overrides: Partial<KnowledgeGraphView> = {}): KnowledgeGraphView =>
+  graph({ id: "kg_legal00000", name: "Legal", description: "Company documents", globalChats: false, root: false, subject: "Contracts.", entries: 1, concepts: 0, collections: 1, ...overrides });
+
+export function graphs(list: KnowledgeGraphView[] = [graph(), legalGraph()]): KnowledgeGraphsResponse {
+  return { graphs: list, defaultGraphId: list[0]?.id ?? null };
 }
 
 export function entry(overrides: Partial<KnowledgeEntry> = {}): KnowledgeEntry {

@@ -906,6 +906,7 @@ export class KnowledgeService {
       conceptMerges: opening.conceptMerges,
       linking: { status: () => this.linkingStatus(opening.graphId) },
       visibility: mine.visibility,
+      graphId: opening.graphId,
       changed: (event) => {
         // A route that moved the graph (a concept merge undone) announced it: not again; the status counts it.
         if (event.graph === true) this.graphAnnounced(opening, opening.graph.revision());

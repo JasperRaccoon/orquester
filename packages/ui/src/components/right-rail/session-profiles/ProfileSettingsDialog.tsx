@@ -6,10 +6,12 @@
  * with the name focused.
  *
  * While the Knowledge Graph plugin is on, a "Knowledge" section ticks the
- * collections this profile's chats may search (`knowledgeCollections`, ids).
- * Ids of collections deleted since are kept as they are (the daemon ignores
- * them, and the contract keeps them): they are not shown, and only leave the
- * list when it would otherwise exceed its cap.
+ * collections this profile's chats may search (`knowledgeCollections`, ids),
+ * grouped by graph when the server has several, and the graphs they see whole
+ * (`knowledgeGraphs`: every collection, later ones included, and Unfiled).
+ * Ids of collections and graphs deleted since are kept as they are (the daemon
+ * ignores them, and the contract keeps them): they are not shown, and only
+ * leave the list when it would otherwise exceed its cap.
  *
  * Saving sends only what changed (`UpdateSessionProfileRequest`) from the
  * profile as the dialog opened on it — not as it reads now, so a change made
@@ -26,8 +28,11 @@ import {
   SESSION_PROFILE_DESCRIPTION_MAX,
   SESSION_PROFILE_ICON_MAX,
   SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX,
+  SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX,
   SESSION_PROFILE_NAME_MAX,
   type CreateSessionProfileRequest,
+  type KnowledgeCollectionView,
+  type KnowledgeGraphView,
   type SessionProfileAgentId,
   type SessionProfileDetail,
   type SessionProfileSettings,
@@ -87,7 +92,8 @@ export function createRequestFromForm(form: ProfileSettingsForm): CreateSessionP
     settings: {
       hideBuiltinSkills: { ...form.settings.hideBuiltinSkills },
       claudeWorkflowTool: form.settings.claudeWorkflowTool,
-      ...(form.settings.knowledgeCollections?.length ? { knowledgeCollections: [...form.settings.knowledgeCollections] } : {})
+      ...(form.settings.knowledgeCollections?.length ? { knowledgeCollections: [...form.settings.knowledgeCollections] } : {}),
+      ...(form.settings.knowledgeGraphs?.length ? { knowledgeGraphs: [...form.settings.knowledgeGraphs] } : {})
     }
   };
 }
@@ -111,6 +117,20 @@ export function toggleKnowledgeCollection(ids: readonly string[], id: string, on
   if (next.length <= SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX) return next;
   const live = new Set(known);
   return next.filter((other) => live.has(other)).slice(0, SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX);
+}
+
+/**
+ * Select or unselect graph `id` whole (every collection, later ones included, and Unfiled). Every
+ * other id is kept, including those of deleted graphs — unless the list would exceed the cap, when
+ * those go first.
+ */
+export function toggleKnowledgeGraph(ids: readonly string[], id: string, on: boolean, known: readonly string[]): string[] {
+  const rest = ids.filter((other) => other !== id);
+  if (!on) return rest;
+  const next = [...rest, id];
+  if (next.length <= SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX) return next;
+  const live = new Set(known);
+  return next.filter((other) => live.has(other)).slice(0, SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX);
 }
 
 /** What an edit sends: only the fields that changed (the revision is the store's). */
@@ -138,6 +158,8 @@ export function updatePatchFromForm(
   }
   const knowledge = form.settings.knowledgeCollections ?? [];
   if (!sameCollections(knowledge, profile.settings.knowledgeCollections ?? [])) settings.knowledgeCollections = [...knowledge];
+  const graphs = form.settings.knowledgeGraphs ?? [];
+  if (!sameCollections(graphs, profile.settings.knowledgeGraphs ?? [])) settings.knowledgeGraphs = [...graphs];
   if (Object.keys(settings).length > 0) patch.settings = settings;
   return patch;
 }
@@ -305,6 +327,8 @@ const SettingsBody: React.FC<{
         <KnowledgeSection
           ids={form.settings.knowledgeCollections ?? []}
           onChange={(next) => change({ settings: { ...form.settings, knowledgeCollections: next } })}
+          graphIds={form.settings.knowledgeGraphs ?? []}
+          onGraphsChange={(next) => change({ settings: { ...form.settings, knowledgeGraphs: next } })}
         />
       </div>
       <footer className="shrink-0 space-y-2 border-t border-neutral-800 px-4 py-3">
@@ -326,18 +350,66 @@ const SettingsBody: React.FC<{
   );
 };
 
+/** One collection's checkbox; `whole`: its graph is selected whole, so it is shown ticked and cannot be unticked alone. */
+const CollectionTick: React.FC<{ collection: KnowledgeCollectionView; checked: boolean; whole?: boolean; onChange: (on: boolean) => void }> = ({ collection, checked, whole = false, onChange }) => (
+  <li>
+    <label className={cn("flex items-start gap-2 rounded-md px-1 py-1", whole ? "opacity-60" : "cursor-pointer hover:bg-neutral-800/50")}>
+      <input
+        type="checkbox"
+        data-knowledge-collection={collection.id}
+        checked={checked || whole}
+        disabled={whole}
+        onChange={(event) => onChange(event.target.checked)}
+        className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-neutral-300"
+      />
+      <CollectionDot color={collection.color} className="mt-[5px]" />
+      <span className="min-w-0">
+        <span className="block truncate text-[13px] text-neutral-200">{collection.name}</span>
+        {collection.description ? <span className="block text-[11px] leading-4 text-neutral-500">{collection.description}</span> : null}
+      </span>
+    </label>
+  </li>
+);
+
+/** "Whole graph": every collection of it, the ones created later too, and its Unfiled entries. */
+const WholeGraphTick: React.FC<{ graph: KnowledgeGraphView; checked: boolean; onChange: (on: boolean) => void }> = ({ graph, checked, onChange }) => (
+  <label className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 hover:bg-neutral-800/50">
+    <input
+      type="checkbox"
+      data-knowledge-graph={graph.id}
+      checked={checked}
+      onChange={(event) => onChange(event.target.checked)}
+      className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-neutral-300"
+    />
+    <span className="min-w-0">
+      <span className="block text-[13px] text-neutral-200">Whole graph</span>
+      <span className="block text-[11px] leading-4 text-neutral-500">Every collection, the ones created later too, and unfiled entries.</span>
+    </span>
+  </label>
+);
+
 /**
- * The Knowledge Graph plugin's collections, ticked for this profile; nothing
- * while the plugin is off. The collections are the knowledge store's (loaded
- * while the plugin is on); read here when that load has not answered, with a
- * retry when it failed.
+ * The Knowledge Graph plugin's collections, ticked for this profile, and the
+ * graphs it sees whole; nothing while the plugin is off. With one graph (or a
+ * daemon that predates graphs) the collections are the knowledge store's
+ * (loaded while the plugin is on), read here when that load has not answered,
+ * with a retry when it failed. With several graphs each graph's collections
+ * are read here, graph by graph.
  */
-const KnowledgeSection: React.FC<{ ids: readonly string[]; onChange: (ids: string[]) => void }> = ({ ids, onChange }) => {
+const KnowledgeSection: React.FC<{
+  ids: readonly string[];
+  onChange: (ids: string[]) => void;
+  graphIds: readonly string[];
+  onGraphsChange: (ids: string[]) => void;
+}> = ({ ids, onChange, graphIds, onGraphsChange }) => {
   const on = useAppStore((s) => isGlobalPluginEnabled(s.plugins, KNOWLEDGE_GRAPH_PLUGIN_ID));
   const api = useAppStore((s) => s.api);
+  const graphs = useKnowledgeState((s) => s.graphs);
+  const shownGraphId = useKnowledgeState((s) => s.graphId);
   const collections = useKnowledgeCollections();
   const collectionsError = useKnowledgeState((s) => s.collectionsError);
-  const missing = on && collections === null;
+  const several = graphs !== null && graphs.graphs.length > 1;
+  const missing = on && !several && collections === null;
   const read = () => {
     if (api) void loadKnowledgeCollections(api).catch(() => undefined);
   };
@@ -347,16 +419,93 @@ const KnowledgeSection: React.FC<{ ids: readonly string[]; onChange: (ids: strin
     if (missing) read();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missing, api]);
+
+  // Several graphs: every graph's collections, read here (the store only holds the shown graph's).
+  const graphKey = several ? graphs.graphs.map((graph) => graph.id).join(",") : "";
+  const [lists, setLists] = useState<Record<string, KnowledgeCollectionView[] | { error: unknown }>>({});
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!on || !api || graphKey === "") return;
+    let live = true;
+    for (const graphId of graphKey.split(",")) {
+      api.listKnowledgeCollections(undefined, graphId).then(
+        (answer) => live && setLists((current) => ({ ...current, [graphId]: answer.collections })),
+        (error: unknown) => live && setLists((current) => ({ ...current, [graphId]: { error } }))
+      );
+    }
+    return () => {
+      live = false;
+    };
+  }, [on, api, graphKey, attempt]);
+
   if (!on) return null;
+  const tickedGraphs = new Set(graphIds);
+  const knownGraphs = graphs?.graphs.map((graph) => graph.id) ?? [];
+  const toggleGraph = (graphId: string, value: boolean) => onGraphsChange(toggleKnowledgeGraph(graphIds, graphId, value, knownGraphs));
+  const ticked = new Set(ids);
+
+  if (several) {
+    const known = Object.values(lists).flatMap((list) => (Array.isArray(list) ? list.map((collection) => collection.id) : []));
+    return (
+      <fieldset className="space-y-2" aria-label="Knowledge">
+        <legend className="text-xs font-medium text-neutral-300">Knowledge</legend>
+        <p className="text-[11px] leading-4 text-neutral-500">
+          Chats with this profile search only what is ticked here. A private graph exists only for profiles that tick something in it; chats without a profile see every graph that
+          is not private.
+        </p>
+        {graphs.graphs.map((graph) => {
+          const list = lists[graph.id];
+          const whole = tickedGraphs.has(graph.id);
+          return (
+            <section key={graph.id} data-knowledge-graph-group={graph.id} aria-label={graph.name} className="space-y-0.5">
+              <h3 className="flex items-baseline gap-1.5 px-1 text-[12px] font-medium text-neutral-300">
+                <span className="truncate">{graph.name}</span>
+                {!graph.globalChats && <span className="shrink-0 text-[11px] font-normal text-neutral-500">· private</span>}
+              </h3>
+              <WholeGraphTick graph={graph} checked={whole} onChange={(value) => toggleGraph(graph.id, value)} />
+              {list === undefined ? (
+                <p className="px-1 text-[12px] text-neutral-500">Loading collections…</p>
+              ) : !Array.isArray(list) ? (
+                <div className="flex items-center gap-2 px-1 text-[12px] text-danger">
+                  <span className="min-w-0 flex-1 break-words">Could not read the collections: {knowledgeErrorText(list.error)}</span>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+                    Retry
+                  </Button>
+                </div>
+              ) : list.length === 0 ? (
+                <p className="px-1 text-[12px] text-neutral-500">No collections yet.</p>
+              ) : (
+                <ul className="space-y-0.5">
+                  {list.map((collection) => (
+                    <CollectionTick
+                      key={collection.id}
+                      collection={collection}
+                      checked={ticked.has(collection.id)}
+                      whole={whole}
+                      onChange={(value) => onChange(toggleKnowledgeCollection(ids, collection.id, value, known))}
+                    />
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })}
+      </fieldset>
+    );
+  }
+
   const list = collections?.collections ?? null;
   const known = list?.map((c) => c.id) ?? [];
-  const ticked = new Set(ids);
+  // One graph: the one the store's collections are of (absent on a daemon that predates graphs).
+  const only = graphs?.graphs.find((graph) => graph.id === shownGraphId) ?? graphs?.graphs[0] ?? null;
+  const whole = only !== null && tickedGraphs.has(only.id);
   return (
     <fieldset className="space-y-1" aria-label="Knowledge">
       <legend className="text-xs font-medium text-neutral-300">Knowledge</legend>
       <p className="pb-1 text-[11px] leading-4 text-neutral-500">
         Chats with this profile can only search the ticked collections. Chats without a profile see everything.
       </p>
+      {only !== null && <WholeGraphTick graph={only} checked={whole} onChange={(value) => toggleGraph(only.id, value)} />}
       {list === null && collectionsError ? (
         <div className="flex items-center gap-2 text-[12px] text-danger">
           <span className="min-w-0 flex-1 break-words">Could not read the collections: {knowledgeErrorText(collectionsError)}</span>
@@ -371,24 +520,13 @@ const KnowledgeSection: React.FC<{ ids: readonly string[]; onChange: (ids: strin
       ) : (
         <ul className="space-y-0.5">
           {list.map((collection) => (
-            <li key={collection.id}>
-              <label className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 hover:bg-neutral-800/50">
-                <input
-                  type="checkbox"
-                  data-knowledge-collection={collection.id}
-                  checked={ticked.has(collection.id)}
-                  onChange={(event) => onChange(toggleKnowledgeCollection(ids, collection.id, event.target.checked, known))}
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-neutral-300"
-                />
-                <CollectionDot color={collection.color} className="mt-[5px]" />
-                <span className="min-w-0">
-                  <span className="block truncate text-[13px] text-neutral-200">{collection.name}</span>
-                  {collection.description ? (
-                    <span className="block text-[11px] leading-4 text-neutral-500">{collection.description}</span>
-                  ) : null}
-                </span>
-              </label>
-            </li>
+            <CollectionTick
+              key={collection.id}
+              collection={collection}
+              checked={ticked.has(collection.id)}
+              whole={whole}
+              onChange={(value) => onChange(toggleKnowledgeCollection(ids, collection.id, value, known))}
+            />
           ))}
         </ul>
       )}

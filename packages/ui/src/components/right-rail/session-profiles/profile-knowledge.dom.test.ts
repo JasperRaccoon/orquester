@@ -10,7 +10,7 @@ import { after, afterEach, before, beforeEach, describe, it, mock } from "node:t
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { SessionProfileDetail } from "@orquester/api";
+import { SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX, type SessionProfileDetail } from "@orquester/api";
 
 import { collection, collections, knowledgePlugin } from "../../../lib/knowledge/fixtures.test-helpers";
 import type { ProfileSettingsForm } from "./ProfileSettingsDialog";
@@ -79,9 +79,9 @@ function profile(knowledgeCollections?: string[]): SessionProfileDetail {
 describe("profile knowledge collections (pure)", () => {
 
   it("drops deleted ids first when the list would pass its cap", () => {
-    const live = Array.from({ length: 99 }, (_, i) => `kc_${i}`);
+    const live = Array.from({ length: SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX - 1 }, (_, i) => `kc_${i}`);
     const next = dialog.toggleKnowledgeCollection(["kc_gone", ...live], "kc_new", true, [...live, "kc_new"]);
-    assert.equal(next.length, 100);
+    assert.equal(next.length, SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX);
     assert.ok(!next.includes("kc_gone"));
     assert.ok(next.includes("kc_new"));
   });
