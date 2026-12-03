@@ -92,3 +92,18 @@ test("runs wait in the order they asked; a waiter that no longer wants the turn 
   turn.leave(d);
   assert.equal(turn.take(b, "run"), true);
 });
+
+test("a daemon that is stopping gives the turn to nobody: a graph whose linking stops does not start another graph's run", () => {
+  const turn = new KnowledgeLinkingTurn();
+  const log: string[] = [];
+  const main = member(turn, "main", log);
+  const legal = member(turn, "legal", log);
+  assert.equal(turn.take(main, "run"), true);
+  assert.equal(turn.take(legal, "run"), false);
+  legal.wants = "run";
+
+  turn.close();
+  turn.leave(main);
+  assert.deepEqual(log, [], "the waiting graph is not told the turn is free");
+  assert.equal(turn.take(legal, "run"), false);
+});

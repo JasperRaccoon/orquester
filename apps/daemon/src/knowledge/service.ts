@@ -832,6 +832,8 @@ export class KnowledgeService {
   }
 
   private async close(): Promise<void> {
+    // No graph's linking starts work while the others stop.
+    this.turn.close();
     for (const opening of [...this.openings.values()]) await this.closeOpening(opening);
     const embedders = this.embedders;
     this.embedders = null;
@@ -1106,8 +1108,6 @@ export class KnowledgeService {
       this.publishChanged(opening, { graph: true });
     }
     this.publishStatus(opening.graphId);
-    // The other graphs' statuses name the graph they wait behind (one links at a time).
-    for (const other of this.openings.values()) if (other !== opening) this.publishStatus(other.graphId);
   }
 
   /** `knowledge.changed {graph: true}` goes out for this concept graph revision: later pair checks compare with its contradictions. */

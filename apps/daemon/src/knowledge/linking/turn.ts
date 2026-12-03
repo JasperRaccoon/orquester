@@ -34,6 +34,7 @@ export class KnowledgeLinkingTurn {
   private holder: { member: KnowledgeLinkingTurnMember; kind: KnowledgeLinkingTurnKind } | null = null;
   private readonly runWaiters: KnowledgeLinkingTurnMember[] = [];
   private readonly roundWaiters: KnowledgeLinkingTurnMember[] = [];
+  private closed = false;
 
   /**
    * True when `member` holds the turn now (it took it, or already had it); else it waits and is
@@ -41,6 +42,7 @@ export class KnowledgeLinkingTurn {
    * free turn is simply taken.
    */
   take(member: KnowledgeLinkingTurnMember, kind: KnowledgeLinkingTurnKind): boolean {
+    if (this.closed) return false;
     const holder = this.holder;
     if (holder === null || holder.member === member) {
       this.forget(member);
@@ -70,6 +72,17 @@ export class KnowledgeLinkingTurn {
     }
   }
 
+  /**
+   * The daemon is stopping: nobody takes the turn any more, and nobody is told it is free — a
+   * graph whose linking stops must not start another graph's run on its way out.
+   */
+  close(): void {
+    this.closed = true;
+    this.holder = null;
+    this.runWaiters.length = 0;
+    this.roundWaiters.length = 0;
+  }
+
   /** The graph `member`'s run waits behind, or null when it does not wait for a run. */
   runWaitsBehind(member: KnowledgeLinkingTurnMember): { graphId: string; name: string } | null {
     const holder = this.holder;
@@ -89,6 +102,7 @@ export class KnowledgeLinkingTurn {
   }
 
   private wake(): void {
+    if (this.closed) return;
     // Each waiter is asked once per release, runs before rounds, in the order they asked. One that
     // takes the turn ends the asking; one that does not take it no longer wants it.
     for (const kind of ["run", "round"] as const) {
