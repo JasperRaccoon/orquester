@@ -33,6 +33,20 @@
  *   would name a folder that is not the importing graph's, the real one would be registered as a
  *   SECOND folder under a prefix, and every entry would read as new and be extracted again.
  *
+ * ## What an import changes in what it reads
+ * - **Collection ids are minted again.** They live only in `collections.json` and the entries'
+ *   frontmatter (never in the concept graph), and Agent Profiles keep the ids they ticked after a
+ *   collection is gone: a graph that arrived under ids a profile on this server still ticks (the
+ *   same graph imported before and deleted, a profile brought from the other server) would be seen
+ *   by that profile's chats at once. Under new ids no profile selects anything of it.
+ * - **Entry ids are kept**: the concept graph names its entries by them.
+ * - **What waits to be linked is read from the entries too**, not only from the state: an entry
+ *   saved or edited while its graph was being exported is in the file as `pending` whether or not
+ *   the state read a moment earlier lists it.
+ * - **An entry marked `failed` that the concept graph holds is `linked`** (a rebuild that failed
+ *   marks every entry failed and asks for another rebuild, which does not travel); one the concept
+ *   graph does not hold waits to be linked; one myKG gave up on stays `failed`.
+ *
  * ## Reading one back — strictly
  * The zip is extracted with the importer's rules (`agent-profile/import/zip.ts`: no absolute paths,
  * `..`, symlinks or encrypted entries; counted sizes). Then anything unexpected refuses the WHOLE
@@ -43,10 +57,15 @@
  */
 
 import { chmod, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { KNOWLEDGE_GRAPH_DESCRIPTION_MAX, KNOWLEDGE_GRAPH_NAME_MAX, KNOWLEDGE_GRAPH_SUBJECT_MAX, type KnowledgeGraphPrompts } from "@orquester/api";
+import { basename, join } from "node:path";
 import {
-  KNOWLEDGE_COLLECTION_ID_PATTERN,
+  KNOWLEDGE_GRAPH_DESCRIPTION_MAX,
+  KNOWLEDGE_GRAPH_NAME_MAX,
+  KNOWLEDGE_GRAPH_SUBJECT_MAX,
+  type KnowledgeGraphPrompts,
+  type KnowledgeLinkState
+} from "@orquester/api";
+import {
   KNOWLEDGE_GRAPH_EXPORT_FORMAT,
   KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE,
   KNOWLEDGE_GRAPH_EXPORT_VERSION,
@@ -66,6 +85,7 @@ import {
   parseKnowledgeCollectionsConfig,
   readKnowledgeGraphExportMarker,
   readKnowledgeLinkingState,
+  serializeKnowledgeCollectionsFile,
   serializeKnowledgeLinkingState,
   type KnowledgeGraphExportMarker,
   type KnowledgeLinkingStateRecord
@@ -73,10 +93,19 @@ import {
 
 import { AgentProfileError } from "../../agent-profile/errors.ts";
 import { extractZip } from "../../agent-profile/import/zip.ts";
-import { MYKG_SESSIONS_DIR, isMykgSessionName, mykgSessionPaths } from "../linking/mykg-files.ts";
+import {
+  COMMITTED_MANIFEST_FILE,
+  MYKG_MANIFEST_FILE,
+  MYKG_SESSIONS_DIR,
+  isMykgSessionName,
+  mykgSessionPaths,
+  readFailedEntryIds,
+  type MykgSessionPaths
+} from "../linking/mykg-files.ts";
 import { parseEntryFile, serializeEntryFile } from "../store/entry-file.ts";
-import { KnowledgeError } from "../store/errors.ts";
+import { KnowledgeError, type KnowledgeLogger } from "../store/errors.ts";
 import { isTempName, readTextOrNull } from "../store/fs.ts";
+import { newKnowledgeCollectionId } from "../store/ids.ts";
 import { ZipFileWriter, ZipTooLargeError } from "./zip-writer.ts";
 
 /** The graph's derived files, by name in the file: what Orquester computed over the concept graph. */
@@ -268,15 +297,30 @@ async function completedSession(mykgDir: string, session: string | null): Promis
   return (await isFile(paths.nodes)) && (await isFile(paths.edges)) ? session : null;
 }
 
-/** The entry file without the chat that saved it: `savedFrom` keeps `by` only. */
-function portableEntry(text: string, id: string): string {
+/**
+ * The entry file without the chat that saved it: `savedFrom` keeps `by` only. An import also names
+ * its collections by their new ids (`collectionIds`) and may set the link state it found
+ * ({@link importedLinkState}).
+ */
+function portableEntry(text: string, id: string, change: { collectionIds?: ReadonlyMap<string, string>; linkState?: KnowledgeLinkState } = {}): string {
   const parsed = parseEntryFile(text, id);
   const stored = parsed.extra.savedFrom;
   const extra = { ...parsed.extra };
   // A `by` a newer build wrote is kept as written; nothing else of the stored mapping is.
   if (isRecord(stored) && typeof stored.by === "string") extra.savedFrom = { by: stored.by };
   else delete extra.savedFrom;
-  return serializeEntryFile({ ...parsed.meta, savedFrom: { by: parsed.meta.savedFrom.by } }, extra, parsed.body);
+  const ids = change.collectionIds;
+  return serializeEntryFile(
+    {
+      ...parsed.meta,
+      savedFrom: { by: parsed.meta.savedFrom.by },
+      // A collection the file does not hold keeps the id it had: it names nothing here either.
+      ...(ids ? { collections: parsed.meta.collections.map((collection) => ids.get(collection) ?? collection) } : {}),
+      ...(change.linkState ? { linkState: change.linkState } : {})
+    },
+    extra,
+    parsed.body
+  );
 }
 
 /** Every regular file under `root` (never a symlink, never a temp file), as `prefix/<relative path>`. */
@@ -303,52 +347,123 @@ async function addTree(zip: ZipFileWriter, root: string, prefix: string, keep: (
 export interface UnpackedGraphFile {
   /** What the new graph's record takes from the file (already within this build's limits). */
   graph: { name: string; description: string; subject: string; prompts: KnowledgeGraphPrompts };
-  /** Every entry id and collection id the graph holds: they must be free on this server. */
-  ids: string[];
+  /** Every entry id the graph holds: they must be free on this server. (Its collections have new ids.) */
+  entryIds: string[];
   counts: { entries: number; collections: number; concepts: number };
 }
 
+export interface UnpackGraphFileOptions {
+  file: string;
+  /** Where to unpack: it must not exist. */
+  dir: string;
+  now: Date;
+  /** Whether an id is in use on this server (a collection's new id is minted until it is not). */
+  idTaken?(id: string): boolean;
+  logger?: KnowledgeLogger;
+}
+
 /**
- * Unpacks a graph file into `dir` (which must not exist) and leaves it as a graph directory ready
- * for its record: checked, without the exporting server's leftovers, its files private. Throws
- * `KNOWLEDGE_INVALID` (and removes `dir`) for anything that is not a graph file this build reads.
+ * Unpacks a graph file into `dir` and leaves it as a graph directory ready for its record: checked,
+ * without the exporting server's leftovers, its collections under new ids, its files private.
+ * Throws `KNOWLEDGE_INVALID` for anything that is not a graph file this build reads, and
+ * `KNOWLEDGE_ERROR` when this server could not unpack it; either way `dir` is removed.
  */
-export async function unpackGraphFile(options: { file: string; dir: string; now: Date }): Promise<UnpackedGraphFile> {
+export async function unpackGraphFile(options: UnpackGraphFileOptions): Promise<UnpackedGraphFile> {
   const { dir } = options;
   await mkdir(dir, { recursive: false, mode: 0o700 });
   try {
-    try {
-      await extractZip(options.file, dir, GRAPH_FILE_LIMITS);
-    } catch (error) {
-      if (error instanceof AgentProfileError) refuse(error.message.replace(/^The (zip file|upload) /, "it ").replace(/^it was refused: /, ""));
-      throw error;
-    }
+    await extract(options);
     for (const name of await readdir(dir)) {
       if (!TOP_LEVEL.has(name)) refuse(`it holds "${name.slice(0, 80)}", which is not part of a graph file.`);
     }
     const marker = await readMarker(dir);
-    const entryIds = await checkEntries(join(dir, ENTRIES_DIR));
-    const collectionIds = await checkCollections(join(dir, COLLECTIONS_FILE));
+    const entries = await checkEntries(join(dir, ENTRIES_DIR));
+    const collectionIds = await renameCollections(join(dir, COLLECTIONS_FILE), options.idTaken ?? (() => false));
     for (const file of DERIVED_FILES) await checkJson(join(dir, file.name), file.name);
     const state = await checkState(join(dir, STATE_FILE));
     const session = await checkConceptGraph(join(dir, MYKG_DIR), state.session);
     const reduced = reducedState(state, session);
-    const known = new Set(entryIds);
-    // Without a concept graph every entry is still to be linked; with one, what the file says waits.
-    reduced.pendingEntryIds = session === null ? [...entryIds] : reduced.pendingEntryIds.filter((id) => known.has(id));
-    reduced.pendingSince = reduced.pendingEntryIds.length > 0 ? (reduced.pendingSince ?? options.now.toISOString()) : null;
+    const listed = new Set(reduced.pendingEntryIds);
+    const held = session === null ? null : await conceptGraphEntries(mykgSessionPaths(join(dir, MYKG_DIR), session));
+    const pending: string[] = [];
+    for (const entry of entries) {
+      const linkState = importedLinkState(entry, listed.has(entry.id), held);
+      // Without a concept graph every entry is still to be linked.
+      if (session === null || linkState === "pending") pending.push(entry.id);
+      const path = join(dir, ENTRIES_DIR, `${entry.id}.md`);
+      await writeFile(path, portableEntry(await readFile(path, "utf8"), entry.id, { collectionIds, linkState }), { mode: 0o600 });
+    }
+    reduced.pendingEntryIds = pending;
+    reduced.pendingSince = pending.length > 0 ? (reduced.pendingSince ?? options.now.toISOString()) : null;
     await writeFile(join(dir, STATE_FILE), serializeKnowledgeLinkingState(reduced), { mode: 0o600 });
     await rm(join(dir, KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE), { force: true });
     await makePrivate(dir);
     return {
       graph: graphOf(marker),
-      ids: [...entryIds, ...collectionIds],
-      counts: { entries: entryIds.length, collections: collectionIds.length, concepts: session === null ? 0 : marker.counts.concepts }
+      entryIds: entries.map((entry) => entry.id),
+      counts: { entries: entries.length, collections: collectionIds.size, concepts: session === null ? 0 : marker.counts.concepts }
     };
   } catch (error) {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     throw error;
   }
+}
+
+/**
+ * Extracts the zip. A refusal of the zip itself is the import's refusal; a failure of this server
+ * (no space, no permission) is said as that, never as a bad file and never with a path.
+ */
+async function extract(options: UnpackGraphFileOptions): Promise<void> {
+  try {
+    await extractZip(options.file, options.dir, GRAPH_FILE_LIMITS);
+  } catch (error) {
+    if (!(error instanceof AgentProfileError)) throw error;
+    // `extractZip` wraps whatever stopped it: `… could not be extracted (<the error's message>)`.
+    const inner = /could not be extracted \((.*)\)\.?$/s.exec(error.message)?.[1];
+    if (inner === undefined) {
+      if (/not a readable zip file/.test(error.message)) refuse("it is not a readable zip file.");
+      refuse(error.message.replace(/^The zip file was refused: /, ""));
+    }
+    const code = /^([A-Z][A-Z0-9]{2,}): /.exec(inner)?.[1];
+    if (code === undefined) refuse("it is damaged: it could not be unpacked.");
+    options.logger?.error(`knowledge: a graph file could not be unpacked (${inner})`);
+    throw new KnowledgeError(
+      "KNOWLEDGE_ERROR",
+      code === "ENOSPC" || code === "EDQUOT" ? "This server has no space left to unpack the graph file." : "This server could not unpack the graph file. See the daemon log."
+    );
+  }
+}
+
+/**
+ * The link state an imported entry starts with (see the header). `listed`: the file's state says
+ * it waits. `held`: the entries the concept graph holds and those myKG gave up on; null when there
+ * is no concept graph, or its record of them does not read (the entry then keeps its state).
+ */
+function importedLinkState(entry: { id: string; linkState: KnowledgeLinkState }, listed: boolean, held: { linked: ReadonlySet<string>; failed: ReadonlySet<string> } | null): KnowledgeLinkState {
+  if (listed || entry.linkState === "pending") return "pending";
+  if (entry.linkState !== "failed" || held === null) return entry.linkState;
+  if (held.failed.has(entry.id)) return "failed";
+  return held.linked.has(entry.id) ? "linked" : "pending";
+}
+
+/** The entries the concept graph was last built from (the last good run's manifest) and those myKG gave up on; null when no manifest reads. */
+async function conceptGraphEntries(paths: MykgSessionPaths): Promise<{ linked: Set<string>; failed: Set<string> } | null> {
+  for (const path of [join(paths.root, COMMITTED_MANIFEST_FILE), join(paths.intermediate, MYKG_MANIFEST_FILE)]) {
+    let manifest: unknown;
+    try {
+      manifest = JSON.parse(await readFile(path, "utf8"));
+    } catch {
+      continue;
+    }
+    if (!isRecord(manifest)) continue;
+    const linked = new Set<string>();
+    for (const key of Object.keys(manifest)) {
+      const name = basename(key);
+      if (name.endsWith(".md")) linked.add(name.slice(0, -3));
+    }
+    return { linked, failed: new Set(await readFailedEntryIds(paths.intermediate)) };
+  }
+  return null;
 }
 
 async function readMarker(dir: string): Promise<KnowledgeGraphExportMarker> {
@@ -384,38 +499,50 @@ function graphOf(marker: KnowledgeGraphExportMarker): UnpackedGraphFile["graph"]
   };
 }
 
-/** Every entry file reads and is written back without the chat that saved it; answers the ids. */
-async function checkEntries(dir: string): Promise<string[]> {
+/** Every file among the entries is an entry that reads; answers each one's id and link state. */
+async function checkEntries(dir: string): Promise<{ id: string; linkState: KnowledgeLinkState }[]> {
   const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return [] as string[];
     if (error.code === "ENOTDIR") refuse(`"${ENTRIES_DIR}" is not a folder.`);
     throw error;
   });
-  const ids: string[] = [];
+  const entries: { id: string; linkState: KnowledgeLinkState }[] = [];
   for (const name of names.sort()) {
     const id = name.endsWith(".md") ? name.slice(0, -3) : "";
     if (!isKnowledgeEntryId(id) || !(await isFile(join(dir, name)))) refuse(`"${ENTRIES_DIR}/${name.slice(0, 80)}" is not an entry.`);
-    let portable: string;
     try {
-      portable = portableEntry(await readFile(join(dir, name), "utf8"), id);
+      entries.push({ id, linkState: parseEntryFile(await readFile(join(dir, name), "utf8"), id).meta.linkState });
     } catch (error) {
       refuse(`the entry ${id} does not read (${(error as Error).message}).`);
     }
-    await writeFile(join(dir, name), portable, { mode: 0o600 });
-    ids.push(id);
   }
-  return ids;
+  return entries;
 }
 
-async function checkCollections(path: string): Promise<string[]> {
+/**
+ * The collections file is rewritten with a new id for every collection (see the header); answers
+ * old id → new id. Records this build cannot read are kept as they are: they name no collection here.
+ */
+async function renameCollections(path: string, idTaken: (id: string) => boolean): Promise<Map<string, string>> {
+  const ids = new Map<string, string>();
   const raw = await checkJson(path, COLLECTIONS_FILE);
-  if (raw === undefined) return [];
+  if (raw === undefined) return ids;
+  let file: ReturnType<typeof parseKnowledgeCollectionsConfig>;
   try {
-    const ids = parseKnowledgeCollectionsConfig(raw).collections.map((collection) => collection.id);
-    return ids.filter((id) => KNOWLEDGE_COLLECTION_ID_PATTERN.test(id));
+    file = parseKnowledgeCollectionsConfig(raw);
   } catch (error) {
     refuse(`${COLLECTIONS_FILE} does not read (${(error as Error).message}).`);
   }
+  const minted = new Set<string>();
+  const collections = file.collections.map((collection) => {
+    let id = newKnowledgeCollectionId();
+    while (minted.has(id) || ids.has(id) || idTaken(id)) id = newKnowledgeCollectionId();
+    minted.add(id);
+    ids.set(collection.id, id);
+    return { ...collection, id };
+  });
+  await writeFile(path, `${JSON.stringify(serializeKnowledgeCollectionsFile({ ...file, collections }), null, 2)}\n`, { mode: 0o600 });
+  return ids;
 }
 
 /** The file's JSON value; undefined when the file is not there. */

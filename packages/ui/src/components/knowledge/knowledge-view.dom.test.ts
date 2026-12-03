@@ -892,12 +892,16 @@ describe("the Knowledge view", () => {
       const urls = mock.method(URL, "createObjectURL", () => "blob:x");
       const revoke = mock.method(URL, "revokeObjectURL", () => undefined);
       let linking = false;
+      let gone = false;
+      let oldDaemon = false;
       try {
         await showGraphs({
           api: {
             exportKnowledgeGraph: async (id: string) => {
               calls.push(`export:${id}`);
               if (linking) throw Object.assign(new Error("409"), { status: 409, body: { code: "KNOWLEDGE_BUSY", message: "This graph is being linked. Export it once linking has finished." } });
+              if (gone) throw Object.assign(new Error("404"), { status: 404, body: { code: "KNOWLEDGE_NOT_FOUND", message: "No such graph." } });
+              if (oldDaemon) throw Object.assign(new Error("404"), { status: 404, body: { message: "Route GET:/api/knowledge/graphs/x/export not found", error: "Not Found", statusCode: 404 } });
               return new Uint8Array(2048).buffer;
             }
           }
@@ -918,6 +922,19 @@ describe("the Knowledge view", () => {
         await click(trigger());
         await click(menuItem("Export “Legal”"));
         assert.match(doc().querySelector('[role="alert"]')!.textContent!, /being linked\. Export it once linking has finished/);
+        await click(buttonNamed("Close"));
+        // A graph deleted meanwhile says so; only a daemon without the route is told to update.
+        linking = false;
+        gone = true;
+        await click(trigger());
+        await click(menuItem("Export “Legal”"));
+        assert.equal(doc().querySelector('[role="alert"]')!.textContent, "No such graph.");
+        await click(buttonNamed("Close"));
+        gone = false;
+        oldDaemon = true;
+        await click(trigger());
+        await click(menuItem("Export “Legal”"));
+        assert.match(doc().querySelector('[role="alert"]')!.textContent!, /does not export or import graphs yet\. Update it first/);
         assert.equal(downloads.length, 1);
       } finally {
         anchorClick.mock.restore();

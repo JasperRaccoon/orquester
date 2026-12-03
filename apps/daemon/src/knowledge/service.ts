@@ -31,6 +31,7 @@ import {
   KNOWLEDGE_CHANNEL,
   KNOWLEDGE_GRAPHS_EVENT,
   KNOWLEDGE_GRAPH_CHANGED_EVENT,
+  KNOWLEDGE_GRAPHS_MAX,
   KNOWLEDGE_GRAPH_STATUS_EVENT,
   KNOWLEDGE_STATUS_EVENT,
   MAX_UPLOAD_BYTES,
@@ -1069,9 +1070,16 @@ export class KnowledgeService {
     return { fileName: knowledgeGraphFileName(entry.info.name), path, bytes, discard: () => rm(path, { force: true }).catch(() => undefined) };
   }
 
+  /** Refused before a graph file is uploaded or unpacked when the plugin already keeps its most graphs. */
+  private assertRoomForGraph(registry: KnowledgeGraphRegistry): void {
+    if (registry.list().length >= KNOWLEDGE_GRAPHS_MAX) {
+      throw new KnowledgeError("KNOWLEDGE_INVALID", `There are already ${KNOWLEDGE_GRAPHS_MAX} graphs, the most the plugin keeps. Delete one first.`);
+    }
+  }
+
   /** A scratch path for a graph file being uploaded (its directory exists); {@link importGraph} reads it, the caller removes it. */
   async graphUploadPath(): Promise<string> {
-    await this.readyGraphs();
+    this.assertRoomForGraph(await this.readyGraphs());
     const path = knowledgeGraphTransferPath(this.options.appdir, `${randomUUID()}.upload`);
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     return path;
@@ -1079,22 +1087,31 @@ export class KnowledgeService {
 
   /**
    * A NEW graph from a graph file: unpacked and checked where no graph is read from, then made a
-   * graph in one step and opened. Always private and in no Agent Profile. Its entry and collection
-   * ids are the file's (the concept graph names them), so a file whose graph is already on this
-   * server is refused. Nothing is left behind by a refusal, and no other graph is touched.
+   * graph in one step and opened. Always private, and no Agent Profile selects anything of it: its
+   * collections arrive under new ids. Its entry ids are the file's (the concept graph names them),
+   * so a file whose graph is already on this server is refused. Nothing is left behind by a
+   * refusal, and no other graph is touched.
    */
   async importGraph(file: string): Promise<ImportKnowledgeGraphResponse> {
     const registry = await this.readyGraphs();
+    this.assertRoomForGraph(registry);
     const dir = knowledgeGraphTransferPath(this.options.appdir, randomUUID());
     await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
-    const unpacked = await unpackGraphFile({ file, dir, now: new Date() });
+    const unpacked = await unpackGraphFile({
+      file,
+      dir,
+      now: new Date(),
+      // Its collections get new ids, free on this server like any id the store mints.
+      idTaken: (id) => [...this.openings.values()].some((opening) => opening.store.usesId(id)),
+      logger: { warn: (message) => this.logger.warn(message), error: (message) => this.logger.error(message) }
+    });
     let adopted: KnowledgeGraphEntry | null = null;
     let failure: { error: unknown } | null = null;
     // On the queue graphs open and close on: no graph opens, and no other import lands, between the check and the adoption.
     await this.enqueue(async () => {
       try {
         if (this.registry !== registry) throw new KnowledgeError("KNOWLEDGE_DISABLED", "The Knowledge Graph plugin is off. Turn it on in Settings → Plugins.");
-        const holder = await this.graphHolding(unpacked.ids);
+        const holder = await this.graphHolding(unpacked.entryIds);
         if (holder) {
           throw new KnowledgeError("KNOWLEDGE_GRAPH_EXISTS", `This graph is already on this server: its documents are in the graph "${holder.info.name}". A graph file is imported once.`);
         }
@@ -1119,9 +1136,9 @@ export class KnowledgeService {
   }
 
   /**
-   * The graph that already holds one of these entry or collection ids, or null: an open graph by
-   * its store; a graph that could not be opened by its entry files, so its documents are not
-   * imported a second time beside it.
+   * The graph that already holds one of these entry ids, or null: an open graph by its store; a
+   * graph that could not be opened by its entry files, so its documents are not imported a second
+   * time beside it.
    */
   private async graphHolding(ids: readonly string[]): Promise<KnowledgeGraphEntry | null> {
     const wanted = new Set(ids);

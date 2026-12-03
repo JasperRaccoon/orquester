@@ -120,11 +120,14 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
   // A graph's file: the graph shown downloaded as one, or a picked one imported as a new graph.
   const [transfer, setTransfer] = useState<KnowledgeGraphTransfer | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
-  // A daemon with graphs but without graph files answers 404 with no knowledge error.
-  const transferError = (error: unknown): string =>
-    (error as { status?: unknown } | null)?.status === 404 && knowledgeErrorCode(error) === null
+  // A daemon with graphs but without graph files has no such route: it answers 404 (or 415, an
+  // upload's raw body having no parser there), and never one of the plugin's own refusals.
+  const transferError = (error: unknown): string => {
+    const status = (error as { status?: unknown } | null)?.status;
+    return (status === 404 || status === 415) && knowledgeErrorCode(error) === null
       ? "This server's Orquester does not export or import graphs yet. Update it first."
       : knowledgeErrorText(error);
+  };
   const exportGraph = (graph: KnowledgeGraphInfoView): void => {
     if (!client || transfer?.step === "working") return;
     setTransfer({ kind: "export", step: "working", graphName: graph.name });

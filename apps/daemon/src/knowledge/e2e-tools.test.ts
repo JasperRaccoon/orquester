@@ -813,8 +813,11 @@ test("a graph file end to end: exported on one server, it imports on another as 
   // --- the source server: "Main" linked, "Legal" (its own subject) saved and not linked yet ---------
   const a = await harness(t);
   const legalA = (await a.user("POST", knowledgeRoutes.graphs, { name: "Legal", description: "Company legal documents.", subject: "Contracts: parties, obligations, dates." })).body as KnowledgeGraphView;
+  const notesA: Record<string, KnowledgeCollectionView> = {};
   for (const graphId of [KNOWLEDGE_ROOT_GRAPH_ID, legalA.id]) {
-    assert.equal((await a.user("POST", withKnowledgeGraph(knowledgeRoutes.collections, graphId), { name: "Notes", description: "Notes." })).status, 201);
+    const made = await a.user("POST", withKnowledgeGraph(knowledgeRoutes.collections, graphId), { name: "Notes", description: "Notes." });
+    assert.equal(made.status, 201);
+    notesA[graphId] = made.body as KnowledgeCollectionView;
   }
   const author = await a.profiles.create({ name: "Author", settings: { knowledgeGraphs: [KNOWLEDGE_ROOT_GRAPH_ID, legalA.id] } });
   a.sessions.set("chat-7f3a2c", { profileId: author.id });
@@ -861,6 +864,10 @@ test("a graph file end to end: exported on one server, it imports on another as 
 
   // --- the receiving server -------------------------------------------------------------------------
   const b = await harness(t);
+  // A profile here already ticks the collection's id as the source server knows it (the same graph
+  // was imported before and deleted, or the profile itself came from the source server).
+  const stale = await b.profiles.create({ name: "Stale", settings: { knowledgeCollections: [notesA[KNOWLEDGE_ROOT_GRAPH_ID]!.id] } });
+  b.sessions.set("stale-chat", { profileId: stale.id });
   const done = await importInto(b, mainFile.data);
   assert.equal(done.status, 201, JSON.stringify(done.body));
   const { graph: imported, imported: brought } = done.body as ImportKnowledgeGraphResponse;
@@ -884,8 +891,13 @@ test("a graph file end to end: exported on one server, it imports on another as 
   // No chat sees it until its owner says who does.
   b.sessions.set("global", { profileId: null });
   await b.knowledge.settled();
-  assert.equal(await b.refusal("global", "knowledge_get", { id: mainIds[0]! }), "KNOWLEDGE_NOT_FOUND");
-  assert.equal(await b.refusal("global", "knowledge_search", { query: "screenshots", graph: "Main (2)" }), "KNOWLEDGE_NOT_FOUND");
+  for (const chat of ["global", "stale-chat"]) {
+    assert.equal(await b.refusal(chat, "knowledge_get", { id: mainIds[0]! }), "KNOWLEDGE_NOT_FOUND", chat);
+    assert.equal(await b.refusal(chat, "knowledge_search", { query: "screenshots", graph: "Main (2)" }), "KNOWLEDGE_NOT_FOUND", chat);
+  }
+  // …not even the profile that ticked its collection where it came from: here it has a new id.
+  const collectionsB = ((await b.user("GET", withKnowledgeGraph(knowledgeRoutes.collections, imported.id))).body as { collections: KnowledgeCollectionView[] }).collections;
+  assert.deepEqual(collectionsB.map((collection) => [collection.name, collection.entryCount, collection.id === notesA[KNOWLEDGE_ROOT_GRAPH_ID]!.id]), [["Notes", 2, false]]);
   const partner = await b.profiles.create({ name: "Partner", settings: { knowledgeGraphs: [imported.id] } });
   b.sessions.set("partner-chat", { profileId: partner.id });
   await b.knowledge.settled();

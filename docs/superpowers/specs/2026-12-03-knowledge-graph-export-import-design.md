@@ -142,11 +142,22 @@ builder's, following the existing graph dialog and the Agent Profile import.
 - The import always creates a **new graph** with a **new graph id**. Name, description and
   subject come from the file. A name already in use gets a number: `Main (2)`.
 - The new graph is **private** (`globalChats: false`) and in no Agent Profile.
-- Entry ids and collection ids are kept as they are (they appear throughout the concept graph).
-  They must be free on the receiving server; if any is in use the import is refused and names
-  the graph that holds it. *(My call. This is what makes a second import of the same file, or
-  an import on the source server, a refusal instead of a duplicate. Rewriting ids across myKG's
-  files is the alternative and is not worth its risk for a one-time copy.)*
+- Entry ids are kept as they are (they appear throughout the concept graph). They must be free
+  on the receiving server; if any is in use the import is refused and names the graph that
+  holds it, a graph that could not be opened included. *(My call. This is what makes a second
+  import of the same file, or an import on the source server, a refusal instead of a duplicate.
+  Rewriting ids across myKG's files is the alternative and is not worth its risk for a one-time
+  copy.)*
+- **Collection ids are minted again.** They live only in `collections.json` and the entries'
+  frontmatter, never in the concept graph. Agent Profiles keep the collection ids they ticked
+  after a collection is deleted, so a graph arriving under ids a profile already ticks (the same
+  graph imported before and deleted, a profile brought from the source server) would be visible
+  to that profile's chats at once. *(Found in review; it is what keeps "always private" true.)*
+- **What waits to be linked is read from the entries too.** An entry saved or edited while the
+  graph was being exported is in the file as `pending` whether or not the state lists it. An
+  entry marked `failed` that the concept graph holds arrives `linked` (a failed rebuild marks
+  every entry failed and asks for a rebuild, which does not travel); one the concept graph does
+  not hold waits to be linked; one myKG gave up on stays `failed`.
 - **The graph keeps the prompt set it was built with.** Today the root graph links with myKG's
   own prompts and every other graph with the subject-neutral set plus its subject. An imported
   "Main" is not the root graph on the receiving server, so without a rule its later documents
@@ -181,8 +192,11 @@ Each with a message that says what to do, never a stack or a path:
   symlink, encrypted), or a file over the size and count limits;
 - an entry or collections file that does not read; a concept graph named in the state whose
   nodes or edges file is missing;
-- an entry or collection id already in use on this server (names the graph);
-- the server already holds the maximum number of graphs (20).
+- an entry id already in use on this server (names the graph);
+- the server already holds the maximum number of graphs (20): refused before the upload is read.
+
+A failure of the receiving server itself while unpacking (no space, no permission) is answered
+as that, not as a bad file.
 
 ## The graph file
 

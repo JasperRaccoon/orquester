@@ -14,6 +14,7 @@ import {
   type KnowledgeLinkingStateRecord
 } from "@orquester/config";
 
+import { parseKnowledgeCollectionsConfig } from "@orquester/config";
 import { parseEntryFile } from "../store/entry-file.ts";
 import { KnowledgeError } from "../store/errors.ts";
 import { unpackGraphFile, writeGraphFile } from "./graph-file.ts";
@@ -26,7 +27,7 @@ const COLLECTION = "kc_aaaaaaaaaa";
 const CHAT = "chat-7f3a2c";
 const NOW = new Date("2026-12-03T10:00:00.000Z");
 
-function entryText(id: string, savedFrom: string): string {
+function entryText(id: string, savedFrom: string, linkState = "linked"): string {
   return [
     "---",
     `id: ${id}`,
@@ -41,7 +42,7 @@ function entryText(id: string, savedFrom: string): string {
     savedFrom,
     `collections:\n  - ${COLLECTION}`,
     `contentHash: ${"ab".repeat(32)}`,
-    "linkState: linked",
+    `linkState: ${linkState}`,
     "linkContext: 2",
     "---",
     "The supplier shall deliver the service.\n"
@@ -74,7 +75,7 @@ async function sourceGraph(t: TestContext, state: Partial<KnowledgeLinkingStateR
   await put(join(session, "intermediate", "raw_input_folder.json"), JSON.stringify({ original_input_dir: join(graphDir, "mykg", "input"), folders: [{ path: join(graphDir, "mykg", "input"), mirror_prefix: "" }] }));
   await put(join(session, "intermediate", "working_directory.json"), JSON.stringify({ working_directory: join(graphDir, "mykg") }));
   await put(join(session, "run.log"), `Command: mykg extract-graph ${join(graphDir, "mykg", "input")}\n`);
-  await put(join(session, "orquester-committed-manifest.json"), "{}");
+  await put(join(session, "orquester-committed-manifest.json"), JSON.stringify({ [`${ENTRY_A}.md`]: { sha256: "x" } }));
   // A session an interrupted rebuild left, and what never belongs to a copy.
   await put(join(graphDir, "mykg", "mykg_sessions", "2026-11-30T00-00-00", "intermediate", "pipeline_state.json"), "{}");
   await put(join(graphDir, "mykg", "input", `${ENTRY_A}.md`), "# Supplier agreement\n");
@@ -233,7 +234,7 @@ test("a graph file unpacks into a graph directory ready for its record: the same
   const unpacked = await unpackGraphFile({ file, dir, now: NOW });
   assert.deepEqual(unpacked, {
     graph: { name: "Legal", description: "Company legal documents.", subject: "Contracts of my company.", prompts: "neutral" },
-    ids: [ENTRY_A, ENTRY_B, COLLECTION],
+    entryIds: [ENTRY_A, ENTRY_B],
     counts: { entries: 2, collections: 1, concepts: 1 }
   });
   const session = `mykg/mykg_sessions/${SESSION}`;
@@ -259,6 +260,49 @@ test("a graph file unpacks into a graph directory ready for its record: the same
   // An entry the file says waits but does not hold is dropped from what waits.
   const state = parseKnowledgeLinkingState(JSON.parse(await readFile(join(dir, "state.json"), "utf8")));
   assert.deepEqual({ session: state.session, pending: state.pendingEntryIds, rebuild: state.rebuildRequested, run: state.currentRun }, { session: SESSION, pending: [ENTRY_B], rebuild: false, run: null });
+  // The collection is the same collection under a new id, and its entries name it by that id: no
+  // Agent Profile of this server that ticked the old id selects anything of the new graph.
+  const [collection, ...others] = parseKnowledgeCollectionsConfig(JSON.parse(await readFile(join(dir, "collections.json"), "utf8"))).collections;
+  assert.equal(others.length, 0);
+  assert.deepEqual({ name: collection!.name, color: collection!.color, kept: collection!.id === COLLECTION, shape: /^kc_[a-z0-9]{10}$/.test(collection!.id) }, { name: "Contracts", color: "chart-1", kept: false, shape: true });
+  for (const id of [ENTRY_A, ENTRY_B]) {
+    assert.deepEqual(parseEntryFile(await readFile(join(dir, "entries", `${id}.md`), "utf8"), id).meta.collections, [collection!.id]);
+  }
+  // A new id that is in use on this server is not taken.
+  const second = join(source.root, "unpacked-again");
+  const taken: string[] = [];
+  await unpackGraphFile({ file, dir: second, now: NOW, idTaken: (id) => taken.length < 3 && (taken.push(id), true) });
+  const minted = parseKnowledgeCollectionsConfig(JSON.parse(await readFile(join(second, "collections.json"), "utf8"))).collections[0]!.id;
+  assert.equal(taken.length, 3);
+  assert.ok(!taken.includes(minted));
+});
+
+test("what waits to be linked is read from the entries themselves, and an entry marked failed that the concept graph holds arrives linked", async (t) => {
+  const source = await sourceGraph(t, { pendingEntryIds: [], pendingSince: null });
+  const files = Object.fromEntries(await unzip(await exported(source)));
+  const session = `mykg/mykg_sessions/${SESSION}`;
+  const SAVED = "ke_cccccccccccc"; // saved while the graph was being exported: in the file, not in its state
+  const NEVER = "ke_dddddddddddd"; // marked failed, and never in the concept graph
+  const GAVE_UP = "ke_eeeeeeeeeeee"; // myKG could not extract it
+  const file = await zipOf(join(source.root, "states.zip"), {
+    ...files,
+    // A rebuild that failed marked every entry failed; A is in the concept graph all the same.
+    [`entries/${ENTRY_A}.md`]: entryText(ENTRY_A, "savedFrom:\n  by: user", "failed"),
+    [`entries/${SAVED}.md`]: entryText(SAVED, "savedFrom:\n  by: user", "pending"),
+    [`entries/${NEVER}.md`]: entryText(NEVER, "savedFrom:\n  by: user", "failed"),
+    [`entries/${GAVE_UP}.md`]: entryText(GAVE_UP, "savedFrom:\n  by: user", "failed"),
+    [`${session}/orquester-committed-manifest.json`]: JSON.stringify({ [`${ENTRY_A}.md`]: {}, [`${ENTRY_B}.md`]: {}, [`${GAVE_UP}.md`]: {} }),
+    [`${session}/intermediate/failed_chunks.json`]: JSON.stringify([{ filename: `${GAVE_UP}.md` }])
+  });
+  const dir = join(source.root, "unpacked");
+  await unpackGraphFile({ file, dir, now: NOW });
+  const linkState = async (id: string) => parseEntryFile(await readFile(join(dir, "entries", `${id}.md`), "utf8"), id).meta.linkState;
+  assert.deepEqual(
+    { a: await linkState(ENTRY_A), b: await linkState(ENTRY_B), saved: await linkState(SAVED), never: await linkState(NEVER), gaveUp: await linkState(GAVE_UP) },
+    { a: "linked", b: "linked", saved: "pending", never: "pending", gaveUp: "failed" }
+  );
+  const state = parseKnowledgeLinkingState(JSON.parse(await readFile(join(dir, "state.json"), "utf8")));
+  assert.deepEqual({ pending: state.pendingEntryIds, since: state.pendingSince, session: state.session }, { pending: [SAVED, NEVER], since: NOW.toISOString(), session: SESSION });
 });
 
 test("a file made by hand cannot carry what an export leaves out: the saving chat, runs and tokens, the other server's input folder, or a prompt set this build does not know", async (t) => {

@@ -102,7 +102,8 @@ export class HttpTransporter implements Transporter {
     const url = `${this.baseUrl}${req.path}${buildQueryString(req.query)}`;
     const headers: Record<string, string> = { ...req.headers, ...this.authHeaders() };
     const response = await this.client.sendBytes({ url, method: req.method, headers, signal: req.signal });
-    const data = response.ok ? await response.bytes() : new ArrayBuffer(0);
+    // A refusal's body is read too: it is the daemon's `{ code, message }`, which the caller shows.
+    const data = await response.bytes().catch(() => new ArrayBuffer(0));
     return { status: response.status, ok: response.ok, data, headers: response.headers };
   }
 
