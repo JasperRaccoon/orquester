@@ -723,6 +723,14 @@ export class KnowledgeStore implements KnowledgeStorePort {
     await this.chain.catch(() => undefined);
   }
 
+  /**
+   * Runs `task` on the mutation chain: nothing writes an entry, a collection or a mirror file while
+   * it runs (an export reads the entries and collections as one moment). `task` must not mutate the store.
+   */
+  exclusive<T>(task: () => Promise<T>): Promise<T> {
+    return this.serialize(task);
+  }
+
   // -------------------------------------------------------------------------
   // Internals
   // -------------------------------------------------------------------------

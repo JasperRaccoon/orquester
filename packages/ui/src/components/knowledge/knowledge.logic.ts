@@ -15,6 +15,8 @@ import {
   KNOWLEDGE_SEARCH_MAX_RESULTS,
   KNOWLEDGE_SIMILAR_MAX_EXAMPLES,
   KNOWLEDGE_TITLE_MAX,
+  MAX_UPLOAD_BYTES,
+  type ImportKnowledgeGraphResponse,
   type KnowledgeCollection,
   type KnowledgeCollectionView,
   type KnowledgeColor,
@@ -359,6 +361,20 @@ export function graphLineText(graph: Pick<KnowledgeGraphView, "entries" | "globa
   else if (graph.linking.state === "queued") parts.push("linking queued");
   else if (graph.linking.state === "paused" && graph.linking.reason !== "plugin-off" && graph.linking.reason !== "not-installed") parts.push("linking paused");
   return parts.join(" · ");
+}
+
+/** Why a picked file cannot be a graph file, or null: its name (a `.zip`) and its size (an upload's most). */
+export function graphFileError(file: { name: string; size: number }): string | null {
+  if (!/\.zip$/i.test(file.name)) return "Pick a graph file: the .zip that “Export” in this menu downloads.";
+  if (file.size > MAX_UPLOAD_BYTES) return `The file is larger than ${Math.floor(MAX_UPLOAD_BYTES / (1024 * 1024))} MB, the most an import accepts.`;
+  if (file.size === 0) return "The file is empty.";
+  return null;
+}
+
+/** "144 entries, 6 collections, 3,314 concepts": what an imported graph file brought. */
+export function importedGraphText(imported: ImportKnowledgeGraphResponse["imported"]): string {
+  const count = (n: number, one: string, many: string): string => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+  return [count(imported.entries, "entry", "entries"), count(imported.collections, "collection", "collections"), count(imported.concepts, "concept", "concepts")].join(", ");
 }
 
 // ---------------------------------------------------------------------------

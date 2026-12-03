@@ -33,6 +33,24 @@ describe("HttpTransporter.authHeaders", () => {
   });
 });
 
+describe("HttpTransporter.requestBytes", () => {
+  it("hands a refusal's body to the caller, so a refused download says why", async () => {
+    const refusal = { code: "KNOWLEDGE_BUSY", message: "This graph is being linked. Export it once linking has finished." };
+    const client = {
+      send: async () => ({ status: 200, ok: true, headers: {}, text: async () => "{}" }),
+      sendBytes: async (req: { url: string }) =>
+        req.url.endsWith("/busy/export")
+          ? { status: 409, ok: false, headers: {}, bytes: async () => new TextEncoder().encode(JSON.stringify(refusal)).buffer }
+          : { status: 200, ok: true, headers: {}, bytes: async () => new Uint8Array([80, 75, 3, 4]).buffer }
+    } as unknown as HttpClient;
+    const transporter = new HttpTransporter({ baseUrl: "http://daemon.test", httpClient: client });
+    const sent = await transporter.requestBytes({ method: "GET", path: "/api/knowledge/graphs/kg_aaaaaaaaaa/export" });
+    assert.deepEqual({ ok: sent.ok, bytes: sent.data.byteLength }, { ok: true, bytes: 4 });
+    const refused = await transporter.requestBytes({ method: "GET", path: "/api/knowledge/graphs/busy/export" });
+    assert.deepEqual({ ok: refused.ok, status: refused.status, body: JSON.parse(new TextDecoder().decode(refused.data)) }, { ok: false, status: 409, body: refusal });
+  });
+});
+
 describe("ApiClient device URLs", () => {
   // The headers come from the transporter (an HttpTransporter would also open its session socket here).
   const transporter = {

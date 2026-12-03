@@ -27,7 +27,7 @@ import {
   type KnowledgeStatus,
   type SessionOwner
 } from "@orquester/api";
-import { knowledgeEntriesDir, knowledgeGraphPluginDir } from "@orquester/config";
+import { knowledgeEntriesDir, knowledgeGraphPluginDir, knowledgeMykgDir, knowledgeMykgInputDir } from "@orquester/config";
 
 import { KnowledgeGraphRegistry } from "./graphs.ts";
 
@@ -37,7 +37,9 @@ import { FakeVectorIndex } from "./search/fake-vector-index.ts";
 import { type ConceptMergeOverlay, KnowledgeGraph } from "./search/graph.ts";
 import { FakeStore as SearchFakeStore, edge, loadGraph, node, silentLogger } from "./search/test-fakes.ts";
 import { KnowledgeService, linkGraphView, type KnowledgeLinking, type KnowledgeLinkingFactory, type KnowledgeServiceOptions } from "./service.ts";
+import { KnowledgeError } from "./store/errors.ts";
 import { FakeKnowledgePlugins, FakeRuntime, fakeEmbedders } from "./test-fakes.ts";
+import { writeGraphFile } from "./transfer/graph-file.ts";
 
 async function harness(t: TestContext, options: { enabled?: boolean; over?: Partial<KnowledgeServiceOptions>; mode?: "local" | "remote" } = {}) {
   const appdir = await mkdtemp(join(tmpdir(), "kg-service-"));
@@ -310,6 +312,35 @@ test("a graph that cannot open does not keep the user from the others, nor from 
   assert.equal((await h.inject("DELETE", knowledgeRoutes.graphItem(KNOWLEDGE_ROOT_GRAPH_ID))).status, 204);
   assert.equal((await h.inject("POST", knowledgeRoutes.search, { query: "x" })).status, 200);
   assert.deepEqual(((await h.inject("GET", knowledgeRoutes.graphs)).body as unknown as KnowledgeGraphsResponse).graphs.map((graph) => graph.name), ["Legal", "Notes"]);
+});
+
+test("a graph file is refused when its documents are in a graph that could not be opened, and imported once that graph is deleted", async (t) => {
+  const h = await harness(t, { enabled: true });
+  const id = "ke_aaaaaaaaaaaa";
+  const entryFile = `---\nid: ${id}\ntitle: Supplier agreement\nkind: contract\nsavedAt: 2026-11-01T08:00:00.000Z\ncontentHash: ${"ab".repeat(32)}\n---\nThe supplier shall deliver the service.\n`;
+  // "Legal" holds the document, and cannot open: its myKG input folder is a file.
+  const legal = await (await KnowledgeGraphRegistry.open({ appdir: h.appdir, logger: silentLogger() })).create({ name: "Legal" });
+  await mkdir(knowledgeEntriesDir(h.appdir, legal.dir), { recursive: true });
+  await writeFile(join(knowledgeEntriesDir(h.appdir, legal.dir), `${id}.md`), entryFile);
+  await mkdir(knowledgeMykgDir(h.appdir, legal.dir), { recursive: true });
+  await writeFile(knowledgeMykgInputDir(h.appdir, legal.dir), "not a directory");
+  // The same graph as a file, exported while it still opened.
+  const source = join(h.appdir, "exported-from");
+  await mkdir(knowledgeEntriesDir(h.appdir, source), { recursive: true });
+  await writeFile(join(knowledgeEntriesDir(h.appdir, source), `${id}.md`), entryFile);
+  const file = join(h.appdir, "legal.orquester-graph.zip");
+  await writeGraphFile({ path: file, appdir: h.appdir, graphDir: source, graph: { name: "Legal", description: "", subject: "", prompts: "neutral" }, concepts: 0, mykgVersion: null, exclusive: (task) => task(), maxBytes: 1024 * 1024, now: new Date("2026-12-03T10:00:00.000Z") });
+  await h.knowledge.start();
+  await h.knowledge.settled();
+  const names = async () => ((await h.inject("GET", knowledgeRoutes.graphs)).body as unknown as KnowledgeGraphsResponse).graphs.map((graph) => [graph.name, graph.error !== null]);
+  assert.deepEqual(await names(), [["Main", false], ["Legal", true]]);
+
+  await assert.rejects(h.knowledge.importGraph(file), (error) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_GRAPH_EXISTS" && /in the graph "Legal"/.test(error.message));
+  assert.deepEqual(await names(), [["Main", false], ["Legal", true]], "nothing was imported beside it");
+
+  assert.equal((await h.inject("DELETE", knowledgeRoutes.graphItem(legal.info.id))).status, 204);
+  const done = await h.knowledge.importGraph(file);
+  assert.deepEqual({ name: done.graph.name, error: done.graph.error, imported: done.imported }, { name: "Legal", error: null, imported: { entries: 1, collections: 0, concepts: 0 } });
 });
 
 test("search reads linking's pair checks and queued gaps: a checked contradiction reaches insights and the entry's similar list", async (t) => {

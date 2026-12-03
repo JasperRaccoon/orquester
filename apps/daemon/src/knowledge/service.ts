@@ -21,17 +21,23 @@
  * rebuild and worker routes (`routes-linking.ts`; the worker is only ever the stamped agent principal).
  */
 
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { join } from "node:path";
+import { mkdir, readdir, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import {
   KNOWLEDGE_CHANGED_EVENT,
   KNOWLEDGE_CHANNEL,
   KNOWLEDGE_GRAPHS_EVENT,
   KNOWLEDGE_GRAPH_CHANGED_EVENT,
+  KNOWLEDGE_GRAPHS_MAX,
   KNOWLEDGE_GRAPH_STATUS_EVENT,
   KNOWLEDGE_STATUS_EVENT,
+  MAX_UPLOAD_BYTES,
+  knowledgeGraphFileName,
   type CreateKnowledgeGraphRequest,
+  type ImportKnowledgeGraphResponse,
   type KnowledgeChangedEvent,
   type KnowledgeGraphView,
   type KnowledgeGraphsResponse,
@@ -46,6 +52,8 @@ import {
   knowledgeConceptFamiliesPath,
   knowledgeConceptMergesPath,
   knowledgeConceptSummariesPath,
+  knowledgeEntriesDir,
+  knowledgeGraphTransferPath,
   knowledgeIndexDir
 } from "@orquester/config";
 
@@ -78,6 +86,7 @@ import { registerKnowledgeSettingsRoutes } from "./settings-routes.ts";
 import { KnowledgeSettingsService, type KnowledgeSettingsAccounts, type KnowledgeSettingsPlugins } from "./settings.ts";
 import { KnowledgeError } from "./store/errors.ts";
 import { KnowledgeStore } from "./store/store.ts";
+import { unpackGraphFile, writeGraphFile } from "./transfer/graph-file.ts";
 import {
   createKnowledgeForSession,
   knowledgeGraphAccess,
@@ -107,6 +116,8 @@ export interface KnowledgePublisher {
 export type KnowledgeLinking = KnowledgeLinkingRouteService &
   Pick<KnowledgeLinkingService, "start" | "stop" | "status" | "entriesChanged" | "events" | "gapQueued"> & {
     readonly pairChecks: KnowledgePairChecksPort;
+    /** Runs a task while no linking run starts on the graph, refusing while one is recorded (an export). Absent: nothing links. */
+    withoutRuns?<T>(task: () => Promise<T>): Promise<T>;
     /** The graph is being deleted: cancel the run or round in flight and end their chats, then stop. Absent: `stop`. */
     discard?(): Promise<void>;
   };
@@ -832,9 +843,10 @@ export class KnowledgeService {
         graphId,
         graphDir: entry.dir,
         turn: { turn: this.turn, graphId, graphName: () => this.registry?.get(graphId)?.info.name ?? entry.info.name },
-        // The root graph keeps the prompts written for it; every other graph is indexed with
-        // subject-neutral prompts and its own subject, read per task (an edit applies to the next one).
-        ...(entry.info.root ? {} : { systemPromptFor: (system: string) => graphSystemPrompt(system, this.registry?.get(graphId)?.info.subject ?? "") }),
+        // A graph with the original prompts (the root graph, and an imported graph built with them)
+        // keeps them; every other graph is indexed with subject-neutral prompts and its own subject,
+        // read per task (an edit applies to the next one).
+        ...(entry.info.prompts === "original" ? {} : { systemPromptFor: (system: string) => graphSystemPrompt(system, this.registry?.get(graphId)?.info.subject ?? "") }),
         store,
         graph,
         runtime: this.runtime,
@@ -1028,6 +1040,118 @@ export class KnowledgeService {
       await registry.removeFiles(graphId);
     });
     this.graphsChanged();
+  }
+
+  /**
+   * A graph's file (`transfer/graph-file.ts`), written to a scratch path the caller sends and then
+   * discards. Refused while the graph has a linking run recorded; no run starts on it meanwhile.
+   * The graph itself is not changed.
+   */
+  async exportGraph(graphRef: string): Promise<{ fileName: string; path: string; bytes: number; discard(): Promise<void> }> {
+    const registry = await this.readyGraphs();
+    const entry = registry.find(graphRef);
+    if (!entry) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such graph.");
+    const opening = await this.ready(entry.info.id);
+    const path = knowledgeGraphTransferPath(this.options.appdir, `${randomUUID()}.zip`);
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    const write = (): Promise<{ bytes: number }> =>
+      writeGraphFile({
+        path,
+        appdir: this.options.appdir,
+        graphDir: opening.dir,
+        graph: { name: entry.info.name, description: entry.info.description, subject: entry.info.subject, prompts: entry.info.prompts ?? (entry.info.root ? "original" : "neutral") },
+        concepts: opening.graph.counts().nodes,
+        mykgVersion: this.runtime.current()?.mykgVersion ?? null,
+        exclusive: (task) => opening.store.exclusive(task),
+        maxBytes: MAX_UPLOAD_BYTES,
+        now: new Date()
+      });
+    const { bytes } = await (opening.linking.withoutRuns ? opening.linking.withoutRuns(write) : write());
+    return { fileName: knowledgeGraphFileName(entry.info.name), path, bytes, discard: () => rm(path, { force: true }).catch(() => undefined) };
+  }
+
+  /** Refused before a graph file is uploaded or unpacked when the plugin already keeps its most graphs. */
+  private assertRoomForGraph(registry: KnowledgeGraphRegistry): void {
+    if (registry.list().length >= KNOWLEDGE_GRAPHS_MAX) {
+      throw new KnowledgeError("KNOWLEDGE_INVALID", `There are already ${KNOWLEDGE_GRAPHS_MAX} graphs, the most the plugin keeps. Delete one first.`);
+    }
+  }
+
+  /** A scratch path for a graph file being uploaded (its directory exists); {@link importGraph} reads it, the caller removes it. */
+  async graphUploadPath(): Promise<string> {
+    this.assertRoomForGraph(await this.readyGraphs());
+    const path = knowledgeGraphTransferPath(this.options.appdir, `${randomUUID()}.upload`);
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    return path;
+  }
+
+  /**
+   * A NEW graph from a graph file: unpacked and checked where no graph is read from, then made a
+   * graph in one step and opened. Always private, and no Agent Profile selects anything of it: its
+   * collections arrive under new ids. Its entry ids are the file's (the concept graph names them),
+   * so a file whose graph is already on this server is refused. Nothing is left behind by a
+   * refusal, and no other graph is touched.
+   */
+  async importGraph(file: string): Promise<ImportKnowledgeGraphResponse> {
+    const registry = await this.readyGraphs();
+    this.assertRoomForGraph(registry);
+    const dir = knowledgeGraphTransferPath(this.options.appdir, randomUUID());
+    await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
+    const unpacked = await unpackGraphFile({
+      file,
+      dir,
+      now: new Date(),
+      // Its collections get new ids, free on this server like any id the store mints.
+      idTaken: (id) => [...this.openings.values()].some((opening) => opening.store.usesId(id)),
+      logger: { warn: (message) => this.logger.warn(message), error: (message) => this.logger.error(message) }
+    });
+    let adopted: KnowledgeGraphEntry | null = null;
+    let failure: { error: unknown } | null = null;
+    // On the queue graphs open and close on: no graph opens, and no other import lands, between the check and the adoption.
+    await this.enqueue(async () => {
+      try {
+        if (this.registry !== registry) throw new KnowledgeError("KNOWLEDGE_DISABLED", "The Knowledge Graph plugin is off. Turn it on in Settings → Plugins.");
+        const holder = await this.graphHolding(unpacked.entryIds);
+        if (holder) {
+          throw new KnowledgeError("KNOWLEDGE_GRAPH_EXISTS", `This graph is already on this server: its documents are in the graph "${holder.info.name}". A graph file is imported once.`);
+        }
+        adopted = await registry.adoptImported(dir, unpacked.graph);
+        await this.openGraph(adopted.info.id);
+      } catch (error) {
+        failure = { error };
+      }
+    });
+    const made = adopted as KnowledgeGraphEntry | null;
+    if (made === null) {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      throw (failure as { error: unknown } | null)?.error ?? new KnowledgeError("KNOWLEDGE_ERROR", "The graph could not be imported.");
+    }
+    this.graphsChanged();
+    const view = this.graphView(registry.get(made.info.id) ?? made, new Map(), true);
+    return {
+      graph: view,
+      // The concepts as the graph shows them once it is open; the file's own count when it could not be opened.
+      imported: { entries: unpacked.counts.entries, collections: unpacked.counts.collections, concepts: view.error === null ? view.concepts : unpacked.counts.concepts }
+    };
+  }
+
+  /**
+   * The graph that already holds one of these entry ids, or null: an open graph by its store; a
+   * graph that could not be opened by its entry files, so its documents are not imported a second
+   * time beside it.
+   */
+  private async graphHolding(ids: readonly string[]): Promise<KnowledgeGraphEntry | null> {
+    const wanted = new Set(ids);
+    for (const entry of this.graphs()) {
+      const opening = this.openings.get(entry.info.id);
+      if (opening) {
+        if (ids.some((id) => opening.store.usesId(id))) return entry;
+        continue;
+      }
+      const names = await readdir(knowledgeEntriesDir(this.options.appdir, entry.dir)).catch(() => [] as string[]);
+      if (names.some((name) => name.endsWith(".md") && wanted.has(name.slice(0, -3)))) return entry;
+    }
+    return null;
   }
 
   /** The set of graphs, or one's record, changed: tell the clients and, when it matters to them, the chats. */
@@ -1282,6 +1406,9 @@ export class KnowledgeService {
       create: (request) => this.createGraph(request),
       update: (id, request) => this.updateGraph(id, request),
       remove: (id) => this.deleteGraph(id),
+      exportGraph: (id) => this.exportGraph(id),
+      uploadPath: () => this.graphUploadPath(),
+      importGraph: (file) => this.importGraph(file),
       logger
     });
     registerKnowledgeDataRoutes(app, {

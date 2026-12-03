@@ -200,13 +200,20 @@ import type {
   UpdateKnowledgeEntryRequest,
   UpdateKnowledgeSettingsRequest
 } from "@orquester/api";
-import type { CreateKnowledgeGraphRequest, KnowledgeGraphView, KnowledgeGraphsResponse, UpdateKnowledgeGraphRequest } from "@orquester/api";
+import type {
+  CreateKnowledgeGraphRequest,
+  ImportKnowledgeGraphResponse,
+  KnowledgeGraphView,
+  KnowledgeGraphsResponse,
+  UpdateKnowledgeGraphRequest
+} from "@orquester/api";
 import {
   parseKnowledgeCollectionsResponse,
   parseKnowledgeConceptMergesResponse,
   parseKnowledgeEntriesResponse,
   parseKnowledgeFacetsResponse,
   parseKnowledgeGraphResponse,
+  parseImportKnowledgeGraphResponse,
   parseKnowledgeGraphView,
   parseKnowledgeGraphsResponse,
   parseKnowledgeInsightsResponse,
@@ -1457,6 +1464,26 @@ export class ApiClient {
   /** Delete a graph and everything in it, for good. The last graph is refused. */
   deleteKnowledgeGraph(id: string): Promise<unknown> {
     return this.send("DELETE", knowledgeRoutes.graphItem(id));
+  }
+
+  /**
+   * The graph as one graph file (a `.zip` another Orquester imports as a new graph), over the
+   * transport's byte channel. Refused while the graph is being linked.
+   */
+  async exportKnowledgeGraph(id: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    if (!this.transporter.requestBytes) throw new Error("Export is not supported on this connection.");
+    const path = knowledgeRoutes.graphExport(id);
+    const response = await this.transporter.requestBytes({ method: "GET", path, signal });
+    if (!response.ok) {
+      throw new ApiError(response.status, "GET", path, response.headers, jsonBodyOf(response.data));
+    }
+    return response.data;
+  }
+
+  /** A NEW graph from a graph file, streamed as the raw body: always private and in no Agent Profile. */
+  async importKnowledgeGraph(data: BinaryBody, onProgress?: (sent: number, total: number) => void): Promise<ImportKnowledgeGraphResponse> {
+    const answer = await this.send<unknown>("POST", knowledgeRoutes.graphImport, { binaryBody: data, onUploadProgress: onProgress });
+    return readKnowledge(parseImportKnowledgeGraphResponse(answer), "imported graph");
   }
 
   async getKnowledgeStatus(signal?: AbortSignal, graph?: string | null): Promise<KnowledgeStatus> {

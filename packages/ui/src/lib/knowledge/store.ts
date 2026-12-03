@@ -47,6 +47,7 @@ import {
   type CreateKnowledgeCollectionRequest,
   type CreateKnowledgeGraphRequest,
   type EventMessage,
+  type ImportKnowledgeGraphResponse,
   type KnowledgeCollectionsResponse,
   type KnowledgeGraphView,
   type KnowledgeGraphsResponse,
@@ -57,6 +58,7 @@ import {
   type UpdateKnowledgeGraphRequest
 } from "@orquester/api";
 
+import type { BinaryBody } from "../transporter";
 import { knowledgeGraphApi, type KnowledgeGraphApi, type KnowledgeGraphClient } from "./graph-api";
 import { parseKnowledgeChangedEvent, parseKnowledgeStatus } from "./validate";
 
@@ -539,22 +541,46 @@ export async function undoKnowledgeConceptMerge(api: KnowledgeConceptMergeApi, i
 // Graphs (the user's: created, changed and deleted in the Knowledge tab)
 // ---------------------------------------------------------------------------
 
+/** A graph the daemon just made (created or imported): read the list and show it. */
+async function showNewGraph(api: KnowledgeGraphsApi, gen: number, made: KnowledgeGraphView): Promise<void> {
+  if (gen !== generation) return;
+  await loadKnowledgeGraphs(api).catch(() => undefined);
+  if (gen !== generation) return;
+  // The list read here may have given way to the one the daemon's `knowledge.graphs` event asked
+  // for, still in flight: the new graph is listed from its own answer meanwhile, so it can be shown.
+  const graphs = knowledgeStore.getState().graphs;
+  if (graphs && !graphs.graphs.some((graph) => graph.id === made.id)) {
+    knowledgeStore.setState({ graphs: { ...graphs, graphs: [...graphs.graphs, made] } });
+  }
+  await selectKnowledgeGraph(api, made.id).catch(() => undefined);
+}
+
 /** Create a graph, read the list, and show the new graph. Rejects with the call's error (`{ code, message }`). */
 export async function createKnowledgeGraph(api: KnowledgeGraphsApi, req: CreateKnowledgeGraphRequest): Promise<KnowledgeGraphView> {
   adopt(api);
   const gen = generation;
   const created = await api.createKnowledgeGraph(req);
-  if (gen !== generation) return created;
-  await loadKnowledgeGraphs(api).catch(() => undefined);
-  if (gen !== generation) return created;
-  // The list read here may have given way to the one the daemon's `knowledge.graphs` event asked
-  // for, still in flight: the new graph is listed from its own answer meanwhile, so it can be shown.
-  const graphs = knowledgeStore.getState().graphs;
-  if (graphs && !graphs.graphs.some((graph) => graph.id === created.id)) {
-    knowledgeStore.setState({ graphs: { ...graphs, graphs: [...graphs.graphs, created] } });
-  }
-  await selectKnowledgeGraph(api, created.id).catch(() => undefined);
+  await showNewGraph(api, gen, created);
   return created;
+}
+
+/** The graph calls plus a graph's file: exported from one Orquester, imported as a new graph on another. */
+export interface KnowledgeGraphFilesApi extends KnowledgeGraphsApi {
+  exportKnowledgeGraph(id: string, signal?: AbortSignal): Promise<ArrayBuffer>;
+  importKnowledgeGraph(data: BinaryBody, onProgress?: (sent: number, total: number) => void): Promise<ImportKnowledgeGraphResponse>;
+}
+
+/** Import a graph file as a new graph, read the list, and show it. Rejects with the call's error (`{ code, message }`). */
+export async function importKnowledgeGraph(
+  api: KnowledgeGraphFilesApi,
+  file: BinaryBody,
+  onProgress?: (sent: number, total: number) => void
+): Promise<ImportKnowledgeGraphResponse> {
+  adopt(api);
+  const gen = generation;
+  const done = await api.importKnowledgeGraph(file, onProgress);
+  await showNewGraph(api, gen, done.graph);
+  return done;
 }
 
 /** Change a graph's name, description, subject or switch, then read the list. */

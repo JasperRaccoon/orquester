@@ -57,7 +57,7 @@ import {
 import { readAccountPolicy, type AccountPolicy } from "@orquester/config";
 import type { KnowledgeNovelty, KnowledgeRelatedReason, KnowledgeSimilarEntry } from "@orquester/api";
 import type { KnowledgeSimilarityCluster, KnowledgeSimilarityEdge, KnowledgeSimilarityGraphResponse, KnowledgeSimilarityNode } from "@orquester/api";
-import type { KnowledgeGraphView, KnowledgeGraphsResponse } from "@orquester/api";
+import type { ImportKnowledgeGraphResponse, KnowledgeGraphView, KnowledgeGraphsResponse } from "@orquester/api";
 import type {
   KnowledgeBridge,
   KnowledgeConceptMerge,
@@ -932,6 +932,8 @@ export function parseKnowledgeGraphView(value: unknown): KnowledgeGraphView | nu
     globalChats: value.globalChats === true,
     subject: str(value.subject),
     root: value.root === true,
+    // Absent from a daemon that does not say (and for a value this build does not know): read by the graph's place.
+    ...(value.prompts === "original" || value.prompts === "neutral" ? { prompts: value.prompts } : {}),
     createdAt: str(value.createdAt),
     updatedAt: str(value.updatedAt),
     entries: count(value.entries),
@@ -944,6 +946,15 @@ export function parseKnowledgeGraphView(value: unknown): KnowledgeGraphView | nu
     searchable: value.searchable !== false,
     error: nullableStr(value.error)
   };
+}
+
+/** An import's answer: the new graph and what the file brought; null when it names no graph. */
+export function parseImportKnowledgeGraphResponse(value: unknown): ImportKnowledgeGraphResponse | null {
+  if (!isRecord(value)) return null;
+  const graph = parseKnowledgeGraphView(value.graph);
+  if (!graph) return null;
+  const imported = isRecord(value.imported) ? value.imported : {};
+  return { graph, imported: { entries: count(imported.entries), collections: count(imported.collections), concepts: count(imported.concepts) } };
 }
 
 /** The graphs list, or null when it is not one (a daemon that predates graphs answers 404 instead). */

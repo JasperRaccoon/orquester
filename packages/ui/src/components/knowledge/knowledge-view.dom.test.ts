@@ -798,8 +798,8 @@ describe("the Knowledge view", () => {
       };
     };
 
-    const showGraphs = async (opts: { focus?: KnowledgeFocus | null } = {}) => {
-      useAppStore.setState({ api: graphsApi() as never, plugins: [knowledgePlugin(true)] });
+    const showGraphs = async (opts: { focus?: KnowledgeFocus | null; api?: Record<string, unknown> } = {}) => {
+      useAppStore.setState({ api: graphsApi(opts.api) as never, plugins: [knowledgePlugin(true)] });
       knowledgeStore.setState({ status: status({ graphId: MAIN }), collections: collections(), graphs: graphs(), graphId: MAIN });
       await act(async () => root.render(createElement(KnowledgeView, { focus: opts.focus ?? null, active: true, Canvas: StubCanvas })));
       await settle();
@@ -822,7 +822,7 @@ describe("the Knowledge view", () => {
       assert.ok(calls.includes(`item:tactic-alternatives@${MAIN}`));
 
       await click(trigger());
-      assert.deepEqual(menuItems().map((item) => item.textContent?.replace(/\s+/g, " ").trim()), ["Main2 entries", "Legal1 entry · private", "New graph…", "Edit “Main”…"]);
+      assert.deepEqual(menuItems().map((item) => item.textContent?.replace(/\s+/g, " ").trim()), ["Main2 entries", "Legal1 entry · private", "New graph…", "Import graph…", "Edit “Main”…", "Export “Main”…"]);
       calls = [];
       await click(menuItem("Legal"));
 
@@ -882,6 +882,114 @@ describe("the Knowledge view", () => {
       assert.equal(knowledgeStore.getState().graphId, LEGAL);
       assert.equal(panel()?.getAttribute("aria-label"), "Entry details");
       assert.match(panel()!.textContent!, /Supplier agreement/);
+    });
+
+    it("Export downloads the graph shown as its graph file and says what the file is; a refusal says why and downloads nothing", async () => {
+      const downloads: string[] = [];
+      const anchorClick = mock.method(dom.window.HTMLAnchorElement.prototype, "click", function (this: HTMLAnchorElement) {
+        downloads.push(this.download);
+      });
+      const urls = mock.method(URL, "createObjectURL", () => "blob:x");
+      const revoke = mock.method(URL, "revokeObjectURL", () => undefined);
+      let linking = false;
+      let gone = false;
+      let oldDaemon = false;
+      try {
+        await showGraphs({
+          api: {
+            exportKnowledgeGraph: async (id: string) => {
+              calls.push(`export:${id}`);
+              if (linking) throw Object.assign(new Error("409"), { status: 409, body: { code: "KNOWLEDGE_BUSY", message: "This graph is being linked. Export it once linking has finished." } });
+              if (gone) throw Object.assign(new Error("404"), { status: 404, body: { code: "KNOWLEDGE_NOT_FOUND", message: "No such graph." } });
+              if (oldDaemon) throw Object.assign(new Error("404"), { status: 404, body: { message: "Route GET:/api/knowledge/graphs/x/export not found", error: "Not Found", statusCode: 404 } });
+              return new Uint8Array(2048).buffer;
+            }
+          }
+        });
+        await click(trigger());
+        await click(menuItem("Legal"));
+        await click(trigger());
+        await click(menuItem("Export “Legal”"));
+        assert.ok(calls.includes(`export:${LEGAL}`), "the graph shown is the one exported");
+        assert.deepEqual(downloads, ["Legal.orquester-graph.zip"]);
+        const done = doc().querySelector('[role="dialog"]')!.textContent!;
+        assert.match(done, /Exported “Legal” as Legal\.orquester-graph\.zip/);
+        assert.match(done, /documents as plain text/, "the file is not encrypted, and says so");
+        await click(buttonNamed("Done"));
+        assert.equal(doc().querySelector('[role="dialog"]'), null);
+
+        linking = true;
+        await click(trigger());
+        await click(menuItem("Export “Legal”"));
+        assert.match(doc().querySelector('[role="alert"]')!.textContent!, /being linked\. Export it once linking has finished/);
+        await click(buttonNamed("Close"));
+        // A graph deleted meanwhile says so; only a daemon without the route is told to update.
+        linking = false;
+        gone = true;
+        await click(trigger());
+        await click(menuItem("Export “Legal”"));
+        assert.equal(doc().querySelector('[role="alert"]')!.textContent, "No such graph.");
+        await click(buttonNamed("Close"));
+        gone = false;
+        oldDaemon = true;
+        await click(trigger());
+        await click(menuItem("Export “Legal”"));
+        assert.match(doc().querySelector('[role="alert"]')!.textContent!, /does not export or import graphs yet\. Update it first/);
+        assert.equal(downloads.length, 1);
+      } finally {
+        anchorClick.mock.restore();
+        urls.mock.restore();
+        revoke.mock.restore();
+      }
+    });
+
+    it("Import graph… uploads the picked file as it is, shows the new graph and says what arrived; a file that is no graph file is not sent", async () => {
+      const uploads: Array<{ name: string; size: number }> = [];
+      const imported = legalGraph({ id: "kg_imp0000000", name: "Main (2)", prompts: "original", subject: "", entries: 144, concepts: 3314, collections: 6 });
+      let list = graphs();
+      await showGraphs({
+        api: {
+          listKnowledgeGraphs: async () => list,
+          importKnowledgeGraph: async (file: File, onProgress?: (sent: number, total: number) => void) => {
+            uploads.push({ name: file.name, size: file.size });
+            onProgress?.(file.size, file.size);
+            list = graphs([...list.graphs, imported]);
+            return { graph: imported, imported: { entries: 144, collections: 6, concepts: 3314 } };
+          }
+        }
+      });
+      const pick = async (file: File) => {
+        const input = doc().querySelector('input[type="file"][aria-label="Graph file to import"]') as HTMLInputElement;
+        Object.defineProperty(input, "files", { value: [file], configurable: true });
+        await act(async () => {
+          input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+        });
+        await settle();
+      };
+      await click(trigger());
+      assert.ok(menuItem("Import graph…"));
+
+      await pick(new dom.window.File(["notes"], "notes.txt") as unknown as File);
+      assert.match(doc().querySelector('[role="alert"]')!.textContent!, /Pick a graph file/);
+      assert.deepEqual(uploads, []);
+      await click(buttonNamed("Close"));
+
+      await pick(new dom.window.File(["zip bytes"], "Main.orquester-graph.zip") as unknown as File);
+      assert.deepEqual(uploads, [{ name: "Main.orquester-graph.zip", size: 9 }]);
+      const done = doc().querySelector('[role="dialog"]')!.textContent!;
+      assert.match(done, /Imported “Main \(2\)”: 144 entries, 6 collections, 3,314 concepts\./);
+      assert.match(done, /No chat sees it yet/);
+      await click(buttonNamed("Done"));
+      // The new graph is the one shown, and it is read through its own calls.
+      assert.equal(knowledgeStore.getState().graphId, "kg_imp0000000");
+      assert.match(trigger().textContent!, /Main \(2\)/);
+      assert.ok(calls.includes("status@kg_imp0000000"), calls.join(", "));
+
+      // It keeps the prompts it was built with: there is no subject to set on it, as on the root graph.
+      await click(trigger());
+      await click(menuItem("Edit “Main (2)”"));
+      const labels = [...doc().querySelectorAll('form[aria-label="Edit graph"] label')].map((label) => label.textContent?.trim());
+      assert.deepEqual(labels, ["Name", "Description"]);
     });
 
     it("a daemon without graphs has no selector", async () => {

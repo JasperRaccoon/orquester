@@ -10,19 +10,30 @@
  * - `POST graphs` `CreateKnowledgeGraphRequest`, `PATCH graphs/:id` `UpdateKnowledgeGraphRequest`,
  *   `DELETE graphs/:id` — the USER's only: an in-chat agent is refused (agents do not create,
  *   rename or delete graphs; the user does that in the Knowledge tab).
+ * - `GET graphs/:id/export` — the graph as one graph file (`application/zip`, an attachment), and
+ *   `POST graphs/import` — a NEW graph from one, 201 `ImportKnowledgeGraphResponse` (spec
+ *   docs/superpowers/specs/2026-12-03-knowledge-graph-export-import-design.md). The USER's only. The
+ *   upload is the raw `application/octet-stream` body (never base64 in JSON), streamed to a scratch
+ *   file capped at `MAX_UPLOAD_BYTES` and removed before the answer; a refusal that leaves the body
+ *   unread closes the connection.
  */
 
+import { open, type FileHandle } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
+  MAX_UPLOAD_BYTES,
   knowledgeRoutes,
   type CreateKnowledgeGraphRequest,
+  type ImportKnowledgeGraphResponse,
   type KnowledgeGraphView,
   type KnowledgeGraphsResponse,
   type UpdateKnowledgeGraphRequest
 } from "@orquester/api";
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 
+import { contentDisposition } from "../download.ts";
+import { declaredLengthExceedsCap, discardUpload, isUploadTooLarge, receiveUpload } from "../upload-stream.ts";
 import type { KnowledgeSettingsPort } from "./ports.ts";
 import { KnowledgeError, type KnowledgeLogger, knowledgeFrameworkError } from "./store/errors.ts";
 
@@ -33,6 +44,12 @@ export interface KnowledgeGraphRoutesDeps {
   create(request: CreateKnowledgeGraphRequest): Promise<KnowledgeGraphView>;
   update(graphId: string, request: UpdateKnowledgeGraphRequest): Promise<KnowledgeGraphView>;
   remove(graphId: string): Promise<void>;
+  /** The graph's file, written to `path`; `discard` removes it once it was sent (or could not be). */
+  exportGraph(graphId: string): Promise<{ fileName: string; path: string; bytes: number; discard(): Promise<void> }>;
+  /** A scratch path the upload is streamed to (its directory exists). */
+  uploadPath(): Promise<string>;
+  /** A new graph from the graph file at `file`. */
+  importGraph(file: string): Promise<ImportKnowledgeGraphResponse>;
   logger?: KnowledgeLogger;
 }
 
@@ -135,4 +152,74 @@ function registerGraphRoutes(app: FastifyInstance, deps: KnowledgeGraphRoutesDep
       return reply.code(204).send();
     })
   );
+
+  app.get<{ Params: { id: string } }>(
+    `${graphPath}/export`,
+    handle(async (request, reply) => {
+      userOnly(request);
+      const file = await deps.exportGraph((request.params as { id: string }).id);
+      let handle: FileHandle;
+      try {
+        handle = await open(file.path, "r");
+      } finally {
+        // Once it is open the scratch file is unlinked: its bytes are read from the open handle, and
+        // nothing is left on disk whether the download finishes, is abandoned, or the daemon stops.
+        await file.discard();
+      }
+      const stream = handle.createReadStream();
+      // Where an open file cannot be unlinked, it goes when the stream closes (sent or abandoned).
+      stream.once("close", () => void file.discard());
+      return reply
+        .code(200)
+        .header("content-type", "application/zip")
+        .header("content-disposition", contentDisposition(file.fileName))
+        .header("content-length", String(file.bytes))
+        .header("cache-control", "no-store")
+        .header("x-content-type-options", "nosniff")
+        .send(stream);
+    })
+  );
+
+  // The upload, in its own scope: only here is a body handed over as the raw stream, whatever its
+  // media type, so the route itself answers the one it does not take (never a JSON parser's error).
+  app.register(async (upload) => {
+    upload.removeAllContentTypeParsers();
+    upload.addContentTypeParser("*", (_request, payload, done) => done(null, payload));
+    upload.setErrorHandler((error, _request, reply) => fail(reply, knowledgeFrameworkError(error) ?? error));
+
+    const tooLarge = (): KnowledgeError => new KnowledgeError("KNOWLEDGE_TOO_LARGE", `The file is larger than ${Math.floor(MAX_UPLOAD_BYTES / (1024 * 1024))} MB.`);
+    /** A refusal before the body was read: the connection closes, so the rest of the upload is not sent. */
+    const refuseUnread = (reply: FastifyReply, error: unknown): FastifyReply => fail(reply.header("connection", "close"), error);
+
+    upload.post(knowledgeRoutes.graphImport, async (request, reply) => {
+      let path: string;
+      try {
+        if (!deps.settings.enabled()) {
+          throw new KnowledgeError("KNOWLEDGE_DISABLED", "The Knowledge Graph plugin is off. Turn it on in Settings → Plugins.");
+        }
+        userOnly(request);
+        if ((request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase() !== "application/octet-stream") {
+          throw new KnowledgeError("KNOWLEDGE_INVALID", "Send the graph file as an application/octet-stream body.", 415);
+        }
+        if (declaredLengthExceedsCap(request.headers)) throw tooLarge();
+        path = await deps.uploadPath();
+      } catch (error) {
+        return refuseUnread(reply, error);
+      }
+      try {
+        await receiveUpload(request.raw, path, 0o600);
+      } catch (error) {
+        // `receiveUpload` removed the partial file; the body may be partly unread.
+        return refuseUnread(reply, isUploadTooLarge(error) ? tooLarge() : error);
+      }
+      try {
+        const result = await deps.importGraph(path);
+        return await reply.code(201).send(result);
+      } catch (error) {
+        return fail(reply, error);
+      } finally {
+        await discardUpload(path);
+      }
+    });
+  });
 }

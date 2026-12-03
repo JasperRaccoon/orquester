@@ -34,13 +34,25 @@ import {
   type KnowledgeEntriesResponse,
   type KnowledgeEntryDetail,
   type KnowledgeGraphView,
+  type ImportKnowledgeGraphResponse,
   type KnowledgeGraphsResponse,
   type KnowledgeStatus,
   type KnowledgeWorkerNextResponse,
   type KnowledgeWorkerSubmitResponse,
   type KnowledgeWorkerTask
 } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig, knowledgeEntriesDir, knowledgeGraphDir, knowledgeGraphPluginDir, knowledgeMykgInputDir } from "@orquester/config";
+import {
+  createDefaultClientConfig,
+  createDefaultDaemonConfig,
+  knowledgeEntriesDir,
+  knowledgeGraphDir,
+  knowledgeGraphPluginDir,
+  knowledgeGraphsDir,
+  knowledgeMykgDir,
+  knowledgeMykgInputDir,
+  knowledgeStatePath
+} from "@orquester/config";
+import yauzl from "yauzl";
 
 import { createServer } from "../index.ts";
 import { catalogFor } from "../mcp/catalog/index.ts";
@@ -91,6 +103,8 @@ async function harness(t: TestContext) {
   let linking: KnowledgeLinkingService | null = null;
   /** Every graph's linking service, by graph id. */
   const linkings = new Map<string, KnowledgeLinkingService>();
+  /** Per graph: whether its linking was given the subject-neutral prompts (else it keeps myKG's own). */
+  const neutralPrompts = new Map<string, boolean>();
   /** What the service published on the `/events` channel. */
   const events: { type: string; payload: unknown }[] = [];
   /** myKG children alive now, and the most there ever were at once. */
@@ -126,6 +140,7 @@ async function harness(t: TestContext) {
     linking: (ports) => {
       const built = new KnowledgeLinkingService({ appdir, ...ports, workers, clock, spawn: countingSpawn, processProbe: { cmdline: async () => null, startTime: async () => null, signal: () => false } });
       linkings.set(ports.graphId, built);
+      neutralPrompts.set(ports.graphId, ports.systemPromptFor !== undefined);
       // The first one built is the default graph's.
       linking ??= built;
       return built;
@@ -234,7 +249,7 @@ async function harness(t: TestContext) {
     assert.equal(result.isError, true, `${name} succeeded`);
     return { code: (result.structuredContent as { code: string }).code, message: result.content.map((part) => (part.type === "text" ? part.text : "")).join("") };
   };
-  return { appdir, plugins, profiles, sessions, knowledge, embedders, clock, workers, toolCalls, text, refusal, refused, user, toolsOf, linkingOf, linkings, events, mykg, until, pushes: () => pushes };
+  return { app, appdir, plugins, profiles, sessions, knowledge, embedders, clock, workers, toolCalls, text, refusal, refused, user, toolsOf, linkingOf, linkings, neutralPrompts, events, mykg, until, pushes: () => pushes };
 }
 
 /** Pass 2 answers: one concept per entry file, named after what the entry is about. */
@@ -754,4 +769,195 @@ test("one graph links at a time: a second graph's run waits behind the first, sa
   const statusOf = async (graphId: string) => (await h.user("GET", withKnowledgeGraph(knowledgeRoutes.status, graphId))).body as KnowledgeStatus;
   assert.equal((await statusOf(KNOWLEDGE_ROOT_GRAPH_ID)).concepts, 1);
   assert.equal((await statusOf(legal.id)).concepts, 1);
+});
+
+/** A zip's files as text, read from memory. */
+async function unzipped(data: Buffer): Promise<Map<string, string>> {
+  const zip = await yauzl.fromBufferPromise(data, { lazyEntries: true });
+  const files = new Map<string, string>();
+  for await (const entry of zip.eachEntry()) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of await zip.openReadStreamPromise(entry)) chunks.push(chunk as Buffer);
+    files.set(entry.fileName, Buffer.concat(chunks).toString("utf8"));
+  }
+  return files;
+}
+
+test("a graph file end to end: exported on one server, it imports on another as a new private graph that answers at once, links nothing again, and links only what is saved after", async (t) => {
+  type Server = Awaited<ReturnType<typeof harness>>;
+  const exportOf = async (server: Server, graphId: string): Promise<{ name: string; data: Buffer }> => {
+    const res = await server.app.inject({ method: "GET", url: knowledgeRoutes.graphExport(graphId) });
+    assert.equal(res.statusCode, 200, res.body.slice(0, 300));
+    assert.equal(res.headers["content-type"], "application/zip");
+    return { name: /filename="([^"]+)"/.exec(String(res.headers["content-disposition"]))![1]!, data: res.rawPayload };
+  };
+  const importInto = async (server: Server, data: Buffer, contentType = "application/octet-stream") => {
+    const res = await server.app.inject({ method: "POST", url: knowledgeRoutes.graphImport, headers: { "content-type": contentType }, payload: data });
+    return { status: res.statusCode, body: JSON.parse(res.body) as unknown };
+  };
+  const graphNames = async (server: Server): Promise<string[]> => ((await server.user("GET", knowledgeRoutes.graphs)).body as KnowledgeGraphsResponse).graphs.map((graph) => graph.name);
+  const scratch = async (server: Server): Promise<string[]> => (await readdir(knowledgeGraphsDir(server.appdir))).filter((name) => name.startsWith("."));
+  const statusOf = async (server: Server, graphId: string) => (await server.user("GET", withKnowledgeGraph(knowledgeRoutes.status, graphId))).body as KnowledgeStatus;
+  const finished = (linking: KnowledgeLinkingService, runs: number) => (): boolean => linking.snapshot().recentRuns.filter((run) => run.outcome !== "running").length >= runs;
+  const linked = (linking: KnowledgeLinkingService, runs: number): Promise<void> =>
+    new Promise((resolve) => {
+      const check = (): void => {
+        if (!finished(linking, runs)()) return;
+        linking.events.off("status", check);
+        resolve();
+      };
+      linking.events.on("status", check);
+      check();
+    });
+
+  // --- the source server: "Main" linked, "Legal" (its own subject) saved and not linked yet ---------
+  const a = await harness(t);
+  const legalA = (await a.user("POST", knowledgeRoutes.graphs, { name: "Legal", description: "Company legal documents.", subject: "Contracts: parties, obligations, dates." })).body as KnowledgeGraphView;
+  const notesA: Record<string, KnowledgeCollectionView> = {};
+  for (const graphId of [KNOWLEDGE_ROOT_GRAPH_ID, legalA.id]) {
+    const made = await a.user("POST", withKnowledgeGraph(knowledgeRoutes.collections, graphId), { name: "Notes", description: "Notes." });
+    assert.equal(made.status, 201);
+    notesA[graphId] = made.body as KnowledgeCollectionView;
+  }
+  const author = await a.profiles.create({ name: "Author", settings: { knowledgeGraphs: [KNOWLEDGE_ROOT_GRAPH_ID, legalA.id] } });
+  a.sessions.set("chat-7f3a2c", { profileId: author.id });
+  const mainIds = savedIds(
+    await a.text("chat-7f3a2c", "knowledge_save", {
+      graph: "Main",
+      entries: [
+        { body: "Alternatives pages: one page per competitor with honest comparison tables.", title: "Alternatives pages", collections: ["Notes"] },
+        { body: "Screenshots: lead with the outcome, not the feature list.", title: "Screenshots", collections: ["Notes"] }
+      ]
+    })
+  );
+  const [legalEntry] = savedIds(await a.text("chat-7f3a2c", "knowledge_save", { graph: "Legal", entries: [{ body: "The supplier shall deliver the service.", title: "Supplier agreement", collections: ["Notes"] }] }));
+  assert.ok(mainIds.length === 2 && legalEntry);
+  // Saved and not linked yet: it exports as its documents, to be linked where it lands.
+  const legalFile = await exportOf(a, legalA.id);
+  assert.equal(legalFile.name, "Legal.orquester-graph.zip");
+  const mainLinkingA = a.linkings.get(KNOWLEDGE_ROOT_GRAPH_ID)!;
+  await a.clock.advance(20_000);
+  await Promise.all([linked(mainLinkingA, 1), linked(a.linkings.get(legalA.id)!, 1)]);
+  assert.equal(mainLinkingA.snapshot().lastRun?.outcome, "ok", JSON.stringify(mainLinkingA.snapshot()));
+  // Its entries are then linked once more with their neighbours as context (phase 2): the graph is settled after that.
+  await a.clock.advance(20_000);
+  await linked(mainLinkingA, 2);
+  assert.deepEqual({ outcome: mainLinkingA.snapshot().lastRun?.outcome, relink: mainLinkingA.snapshot().relink }, { outcome: "ok", relink: null }, JSON.stringify(mainLinkingA.snapshot()));
+  await a.knowledge.settled();
+  const sourceStatus = await statusOf(a, KNOWLEDGE_ROOT_GRAPH_ID);
+  assert.equal(sourceStatus.concepts, 2);
+  const sourceSession = JSON.parse(await readFile(knowledgeStatePath(a.appdir), "utf8")).session as string;
+
+  const mainFile = await exportOf(a, KNOWLEDGE_ROOT_GRAPH_ID);
+  assert.equal(mainFile.name, "Main.orquester-graph.zip");
+  assert.deepEqual(await scratch(a), [], "the export left nothing on the server");
+  // Nothing of the source server is in the file: not its directory, not the chat that saved, not its runs.
+  const zipped = await unzipped(mainFile.data);
+  for (const [name, content] of zipped) {
+    assert.ok(!content.includes(a.appdir), `${name} names the server's directory`);
+    assert.ok(!content.includes("chat-7f3a2c"), `${name} names the saving chat`);
+  }
+  assert.ok(zipped.has(`mykg/mykg_sessions/${sourceSession}/output/nodes.jsonl`));
+  assert.ok(![...zipped.keys()].some((name) => /raw_input_folder|working_directory|run\.log|graph\.json|^index\/|^mykg\/input\//.test(name)), [...zipped.keys()].join(" "));
+  // Exporting changed nothing: the graph still answers, and its next save still links as an update.
+  assert.deepEqual(await statusOf(a, KNOWLEDGE_ROOT_GRAPH_ID), sourceStatus);
+
+  // --- the receiving server -------------------------------------------------------------------------
+  const b = await harness(t);
+  // A profile here already ticks the collection's id as the source server knows it (the same graph
+  // was imported before and deleted, or the profile itself came from the source server).
+  const stale = await b.profiles.create({ name: "Stale", settings: { knowledgeCollections: [notesA[KNOWLEDGE_ROOT_GRAPH_ID]!.id] } });
+  b.sessions.set("stale-chat", { profileId: stale.id });
+  const done = await importInto(b, mainFile.data);
+  assert.equal(done.status, 201, JSON.stringify(done.body));
+  const { graph: imported, imported: brought } = done.body as ImportKnowledgeGraphResponse;
+  assert.deepEqual(
+    { name: imported.name, root: imported.root, globalChats: imported.globalChats, prompts: imported.prompts, subject: imported.subject, profiles: imported.profiles, error: imported.error },
+    { name: "Main (2)", root: false, globalChats: false, prompts: "original", subject: "", profiles: [], error: null }
+  );
+  assert.notEqual(imported.id, KNOWLEDGE_ROOT_GRAPH_ID);
+  assert.deepEqual(brought, { entries: 2, collections: 1, concepts: 2 });
+  assert.deepEqual(await graphNames(b), ["Main", "Main (2)"]);
+  assert.deepEqual(await scratch(b), [], "the upload and the unpacked file are gone");
+  assert.ok(b.events.some((event) => event.type === "knowledge.graphs"), "open clients are told there is a new graph");
+  // It keeps the prompts it was built with, though it is not this server's root graph.
+  assert.equal(b.neutralPrompts.get(imported.id), false);
+  // It answers at once, concepts included.
+  const status = await statusOf(b, imported.id);
+  assert.deepEqual({ entries: status.entries, collections: status.collections, concepts: status.concepts }, { entries: 2, collections: 1, concepts: 2 });
+  const entries = ((await b.user("GET", withKnowledgeGraph(knowledgeRoutes.entries, imported.id))).body as KnowledgeEntriesResponse).entries;
+  assert.deepEqual(entries.map((entry) => entry.id).sort(), [...mainIds].sort());
+  assert.ok(entries.every((entry) => entry.linkState === "linked" && entry.savedFrom.by === "agent" && entry.savedFrom.sessionId === undefined));
+  // No chat sees it until its owner says who does.
+  b.sessions.set("global", { profileId: null });
+  await b.knowledge.settled();
+  for (const chat of ["global", "stale-chat"]) {
+    assert.equal(await b.refusal(chat, "knowledge_get", { id: mainIds[0]! }), "KNOWLEDGE_NOT_FOUND", chat);
+    assert.equal(await b.refusal(chat, "knowledge_search", { query: "screenshots", graph: "Main (2)" }), "KNOWLEDGE_NOT_FOUND", chat);
+  }
+  // …not even the profile that ticked its collection where it came from: here it has a new id.
+  const collectionsB = ((await b.user("GET", withKnowledgeGraph(knowledgeRoutes.collections, imported.id))).body as { collections: KnowledgeCollectionView[] }).collections;
+  assert.deepEqual(collectionsB.map((collection) => [collection.name, collection.entryCount, collection.id === notesA[KNOWLEDGE_ROOT_GRAPH_ID]!.id]), [["Notes", 2, false]]);
+  const partner = await b.profiles.create({ name: "Partner", settings: { knowledgeGraphs: [imported.id] } });
+  b.sessions.set("partner-chat", { profileId: partner.id });
+  await b.knowledge.settled();
+  const hits = await b.text("partner-chat", "knowledge_search", { query: "outcome-first store screenshots" });
+  assert.match(hits, /concept tactic-storescreenshots "Outcome-first store screenshots" \(Tactic\)/, hits);
+
+  const linkingB = b.linkings.get(imported.id)!;
+  assert.deepEqual({ runs: linkingB.snapshot().recentRuns, tokens: linkingB.snapshot().tokens.total }, { runs: [], tokens: { in: 0, out: 0 } }, "the source server's runs and token count did not travel");
+  // However long it sits, nothing of it is linked again; a document saved after the import is linked
+  // on top. So the first and only myKG run it ever has here updates the same session, for that document alone.
+  await b.clock.advance(5 * 60_000);
+  await b.text("partner-chat", "knowledge_save", { entries: [{ body: "Ads learning phase: cap the budget until the campaign exits learning.", title: "Ads learning phase", collections: ["Notes"] }] });
+  await b.clock.advance(20_000);
+  await linked(linkingB, 1);
+  const run = linkingB.snapshot().lastRun!;
+  assert.deepEqual({ outcome: run.outcome, mode: run.mode, tasks: run.tasks, entries: run.entries }, { outcome: "ok", mode: "update", tasks: 1, entries: 1 }, JSON.stringify(linkingB.snapshot()));
+  assert.equal(linkingB.snapshot().recentRuns.length, 1);
+  const importedDir = knowledgeGraphDir(b.appdir, imported.id);
+  const invocations = (await readFile(join(knowledgeMykgDir(b.appdir, importedDir), "fake-mykg.log"), "utf8")).trim().split("\n").map((line) => (JSON.parse(line) as { argv: string[] }).argv);
+  assert.deepEqual(invocations, [["extract-graph", knowledgeMykgInputDir(b.appdir, importedDir), "--session", sourceSession, "--update"]]);
+  await b.knowledge.settled();
+  assert.equal((await statusOf(b, imported.id)).concepts, 3);
+  assert.match(await b.text("partner-chat", "knowledge_search", { query: "learning phase budget cap" }), /concept tactic-learningphase/);
+
+  // --- a graph file is imported once ----------------------------------------------------------------
+  const again = await importInto(b, mainFile.data);
+  assert.equal(again.status, 409);
+  assert.deepEqual({ code: (again.body as { code: string }).code, names: /"Main \(2\)"/.test((again.body as { message: string }).message) }, { code: "KNOWLEDGE_GRAPH_EXISTS", names: true });
+  const atHome = await importInto(a, mainFile.data);
+  assert.equal(atHome.status, 409, "nor on the server it came from, while the graph is there");
+  assert.match((atHome.body as { message: string }).message, /"Main"/);
+
+  // --- what is no graph file is refused, and a refusal leaves everything as it was ------------------
+  const garbage = await importInto(b, Buffer.from("these are my notes"));
+  assert.deepEqual({ status: garbage.status, code: (garbage.body as { code: string }).code }, { status: 400, code: "KNOWLEDGE_INVALID" });
+  assert.equal((await importInto(b, mainFile.data, "application/json")).status, 415);
+  assert.deepEqual(await graphNames(b), ["Main", "Main (2)"]);
+  assert.deepEqual(await scratch(b), []);
+  assert.deepEqual(await scratch(a), []);
+  assert.equal((await statusOf(b, imported.id)).concepts, 3, "the graph already there is untouched");
+
+  // --- a graph that was never linked: its documents arrive, with its subject, and are linked here ---
+  const legal = await importInto(b, legalFile.data);
+  assert.equal(legal.status, 201, JSON.stringify(legal.body));
+  const { graph: legalB, imported: legalBrought } = legal.body as ImportKnowledgeGraphResponse;
+  assert.deepEqual(
+    { name: legalB.name, description: legalB.description, subject: legalB.subject, prompts: legalB.prompts, globalChats: legalB.globalChats },
+    { name: "Legal", description: "Company legal documents.", subject: "Contracts: parties, obligations, dates.", prompts: "neutral", globalChats: false }
+  );
+  assert.deepEqual(legalBrought, { entries: 1, collections: 1, concepts: 0 });
+  assert.equal(b.neutralPrompts.get(legalB.id), true);
+  const legalLinking = b.linkings.get(legalB.id)!;
+  await b.clock.advance(3 * 60_000);
+  await linked(legalLinking, 1);
+  assert.deepEqual({ outcome: legalLinking.snapshot().lastRun?.outcome, mode: legalLinking.snapshot().lastRun?.mode }, { outcome: "ok", mode: "full" });
+  await b.knowledge.settled();
+  assert.equal((await statusOf(b, legalB.id)).concepts, 1);
+  // Meanwhile the first imported graph linked its new document once more with its neighbours as
+  // context, as any graph does: that document alone, never the ones that arrived linked.
+  await linked(linkingB, 2);
+  const relinked = linkingB.snapshot().lastRun!;
+  assert.deepEqual({ outcome: relinked.outcome, mode: relinked.mode, entries: relinked.entries }, { outcome: "ok", mode: "update", entries: 1 }, JSON.stringify(linkingB.snapshot()));
 });

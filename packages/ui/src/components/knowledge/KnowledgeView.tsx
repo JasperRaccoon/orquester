@@ -9,18 +9,25 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Lightbulb, List, Loader2, RefreshCw, Settings, Share2, Waypoints } from "lucide-react";
-import { KNOWLEDGE_GRAPH_PLUGIN_ID, type KnowledgeCollectionView, type KnowledgeGraphView as KnowledgeGraphInfoView, type KnowledgeItemResponse } from "@orquester/api";
+import {
+  KNOWLEDGE_GRAPH_PLUGIN_ID,
+  knowledgeGraphFileName,
+  type KnowledgeCollectionView,
+  type KnowledgeGraphView as KnowledgeGraphInfoView,
+  type KnowledgeItemResponse
+} from "@orquester/api";
 
 import { Button } from "../ui";
 import { SegmentedControl } from "../settings/primitives";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { useIsDesktop } from "../../hooks/use-media-query";
 import { knowledgeGraphApi, type KnowledgeGraphApi } from "../../lib/knowledge/graph-api";
-import { knowledgeStore, loadKnowledge, loadKnowledgeGraphs, selectKnowledgeGraph, useKnowledgeState } from "../../lib/knowledge/store";
+import { downloadBlob } from "../../lib/files";
+import { importKnowledgeGraph, knowledgeStore, loadKnowledge, loadKnowledgeGraphs, selectKnowledgeGraph, useKnowledgeState } from "../../lib/knowledge/store";
 import type { ApiClient } from "../../lib/api-client";
 import { useAppStore, type KnowledgeFocus } from "../../store/app";
 import { Centered, ErrorLine, TOOLBAR_SEGMENTED } from "./parts";
-import { knowledgeErrorCode, knowledgeErrorText, pruneSelectionHistory } from "./knowledge.logic";
+import { graphFileError, knowledgeErrorCode, knowledgeErrorText, pruneSelectionHistory } from "./knowledge.logic";
 import { KnowledgeGraphView, type ConceptMarksRequest } from "./KnowledgeGraphView";
 import type { ConceptMarks } from "./graph.logic";
 import { KnowledgeInsightsView, useInsightsSupport } from "./KnowledgeInsightsView";
@@ -30,6 +37,7 @@ import { KnowledgeStatusBar } from "./KnowledgeStatusBar";
 import { KnowledgeCollectionDialog } from "./KnowledgeCollectionDialog";
 import { KnowledgeGraphDialog } from "./KnowledgeGraphDialog";
 import { KnowledgeGraphMenu } from "./KnowledgeGraphMenu";
+import { KnowledgeGraphTransferDialog, type KnowledgeGraphTransfer } from "./KnowledgeGraphTransferDialog";
 import { EMPTY_KNOWLEDGE_QUERY, type KnowledgeQuery, findSimilarQuery, withoutExamples } from "./query-state";
 import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
 
@@ -109,6 +117,43 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
   }, [focus?.nonce]);
   const focusApplied = useCallback(() => setRouted(null), []);
 
+  // A graph's file: the graph shown downloaded as one, or a picked one imported as a new graph.
+  const [transfer, setTransfer] = useState<KnowledgeGraphTransfer | null>(null);
+  const fileInput = useRef<HTMLInputElement | null>(null);
+  // A daemon with graphs but without graph files has no such route: it answers 404 (or 415, an
+  // upload's raw body having no parser there), and never one of the plugin's own refusals.
+  const transferError = (error: unknown): string => {
+    const status = (error as { status?: unknown } | null)?.status;
+    return (status === 404 || status === 415) && knowledgeErrorCode(error) === null
+      ? "This server's Orquester does not export or import graphs yet. Update it first."
+      : knowledgeErrorText(error);
+  };
+  const exportGraph = (graph: KnowledgeGraphInfoView): void => {
+    if (!client || transfer?.step === "working") return;
+    setTransfer({ kind: "export", step: "working", graphName: graph.name });
+    void client.exportKnowledgeGraph(graph.id).then(
+      (bytes) => {
+        const fileName = knowledgeGraphFileName(graph.name);
+        downloadBlob(fileName, new Blob([bytes], { type: "application/zip" }));
+        setTransfer({ kind: "export", step: "done", graphName: graph.name, fileName, bytes: bytes.byteLength });
+      },
+      (error: unknown) => setTransfer({ kind: "export", step: "failed", message: transferError(error) })
+    );
+  };
+  const importGraph = (file: File): void => {
+    if (!client || transfer?.step === "working") return;
+    const refused = graphFileError(file);
+    if (refused) {
+      setTransfer({ kind: "import", step: "failed", message: refused });
+      return;
+    }
+    setTransfer({ kind: "import", step: "working", fileName: file.name, sent: 0, total: file.size });
+    void importKnowledgeGraph(client, file, (sent, total) => setTransfer((now) => (now?.kind === "import" && now.step === "working" ? { ...now, sent, total } : now))).then(
+      (result) => setTransfer({ kind: "import", step: "done", fileName: file.name, result }),
+      (error: unknown) => setTransfer({ kind: "import", step: "failed", message: transferError(error) })
+    );
+  };
+
   const graphList = graphs?.graphs ?? null;
   // Shown with one graph too (so a second one can be made); absent on a daemon that predates graphs.
   const selector =
@@ -119,6 +164,8 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
         onSelect={(next) => client && void selectKnowledgeGraph(client, next).catch(() => undefined)}
         onNew={() => setDialog({ open: true, graph: null })}
         onEdit={(graph) => setDialog({ open: true, graph })}
+        onImport={() => fileInput.current?.click()}
+        onExport={exportGraph}
       />
     ) : null;
 
@@ -136,6 +183,20 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
         toolbarStart={selector}
       />
       <KnowledgeGraphDialog api={client} open={dialog.open} graph={dialog.graph} graphs={graphList ?? []} onClose={() => setDialog((d) => ({ ...d, open: false }))} />
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".zip,application/zip"
+        aria-label="Graph file to import"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          // Cleared, so picking the same file again asks again.
+          event.target.value = "";
+          if (file) importGraph(file);
+        }}
+      />
+      <KnowledgeGraphTransferDialog transfer={transfer} onClose={() => setTransfer(null)} />
     </>
   );
 };

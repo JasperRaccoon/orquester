@@ -24,6 +24,11 @@ export const KNOWLEDGE_GRAPH_ID_PATTERN = /^kg_[a-z0-9]{10}$/;
  */
 export const KNOWLEDGE_ROOT_GRAPH_ID = "kg_root000000";
 
+/** `prompts` of a graph record: the prompts written for the first knowledge base (the root graph's). */
+export const KNOWLEDGE_GRAPH_ORIGINAL_PROMPTS = "original";
+/** `prompts` of a graph record: the subject-neutral prompts, with the graph's subject. */
+export const KNOWLEDGE_GRAPH_NEUTRAL_PROMPTS = "neutral";
+
 export function isKnowledgeGraphId(value: unknown): value is string {
   return typeof value === "string" && KNOWLEDGE_GRAPH_ID_PATTERN.test(value);
 }
@@ -47,6 +52,14 @@ export const knowledgeGraphRecordSchema = z
     globalChats: z.boolean().catch(false).default(false),
     /** What the material is and what is worth modelling in it (the indexing prompts' subject). */
     subject: z.string().catch("").default(""),
+    /**
+     * The indexing prompts the graph is linked with, when its place does not say: an imported
+     * graph keeps the set it was built with ({@link KNOWLEDGE_GRAPH_ORIGINAL_PROMPTS} for one that
+     * was a root graph where it came from). Absent: the root graph's are the original ones, every
+     * other graph's the subject-neutral ones. Kept as written, so a newer build's value survives a
+     * rewrite; a value this build does not know reads as absent.
+     */
+    prompts: z.string().optional().catch(undefined),
     createdAt: timestamp,
     updatedAt: timestamp,
     /** Set while the graph is being deleted: a daemon that finds it finishes the deletion. */
