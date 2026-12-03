@@ -6,7 +6,10 @@
  * not the plugin is on so they can be set before turning it on.
  *
  * Activity reads the knowledge store's status, which `knowledge.status` events
- * keep live; the settings are read here and saved with the settings PUT, whose
+ * keep live. With several graphs (multiple graphs spec, "Settings → Plugins")
+ * it lists each graph with what it holds and its linking state, and its details
+ * (linking, the last run, errors, workers, "Rebuild") are those of the graph
+ * picked there — the one the Knowledge tab shows; the tokens are every graph's; the settings are read here and saved with the settings PUT, whose
  * `{ code, message }` refusals are shown under the form. A server that predates
  * account policies (its settings carry none) gets its one-account picker
  * instead of the policy editor, so nothing is shown that it would not keep.
@@ -17,6 +20,7 @@ import { AlertTriangle, Copy, Hammer, Loader2, RefreshCw, ScrollText, Waypoints 
 import {
   KNOWLEDGE_CONCURRENCY_MAX,
   KNOWLEDGE_CONCURRENCY_MIN,
+  type KnowledgeGraphView,
   type KnowledgeRebuildEstimate,
   type KnowledgeStatus,
   type KnowledgeWorkerView
@@ -27,7 +31,8 @@ import { cn } from "../../lib/cn";
 import { copyText } from "../../lib/clipboard";
 import { shortAccountLabel } from "../../lib/account-label";
 import { providerForRefId, providersStore, loadProviders } from "../../lib/agent-chat/providers";
-import { loadKnowledgeStatus, useKnowledgeState } from "../../lib/knowledge/store";
+import { knowledgeGraphApi } from "../../lib/knowledge/graph-api";
+import { loadKnowledge, loadKnowledgeStatus, selectKnowledgeGraph, useKnowledgeState } from "../../lib/knowledge/store";
 import type { KnowledgeSettingsAnswer } from "../../lib/knowledge/validate";
 import { relativeTime } from "../../lib/relative-time";
 import { useAppStore } from "../../store/app";
@@ -71,11 +76,16 @@ const KnowledgeActivity: React.FC = () => {
   const api = useAppStore((s) => s.api);
   const status = useKnowledgeState((s) => s.status);
   const statusError = useKnowledgeState((s) => s.statusError);
+  const graphs = useKnowledgeState((s) => s.graphs);
+  const graphId = useKnowledgeState((s) => s.graphId);
+  // Several graphs: each is listed, and the details below are the shown one's.
+  const several = graphs !== null && graphs.graphs.length > 1 ? graphs.graphs : null;
+  const shown = several?.find((graph) => graph.id === graphId) ?? null;
 
   // The store loads when the plugin turns on and on every connect; read again
-  // on open so the block never shows a status from before a missed event.
+  // on open so the block never shows a status (or a list of graphs) from before a missed event.
   useEffect(() => {
-    if (api) void loadKnowledgeStatus(api).catch(() => undefined);
+    if (api) void loadKnowledge(api).catch(() => undefined);
   }, [api]);
 
   const openView = () => {
@@ -108,10 +118,15 @@ const KnowledgeActivity: React.FC = () => {
           </div>
         )
       ) : (
-        <KnowledgeStatusRows status={status} />
+        <KnowledgeStatusRows
+          status={status}
+          graphs={several}
+          graphId={graphId}
+          onShowGraph={(next) => api && void selectKnowledgeGraph(api, next).catch(() => undefined)}
+        />
       )}
       <div className="flex flex-wrap gap-2 px-4 py-3">
-        <RebuildButton disabled={status === null || !status.installed} />
+        <RebuildButton disabled={status === null || !status.installed} graph={shown} />
         <Button size="sm" variant="outline" onClick={openView}>
           <Waypoints size={13} /> Open Knowledge
         </Button>
@@ -120,7 +135,54 @@ const KnowledgeActivity: React.FC = () => {
   );
 };
 
-const KnowledgeStatusRows: React.FC<{ status: KnowledgeStatus }> = ({ status }) => {
+/** Every graph's tokens together: indexing spends one subscription whichever graph it links. */
+function tokensOfEvery(graphs: readonly KnowledgeGraphView[], window: "week" | "total"): { in: number; out: number } {
+  return graphs.reduce((sum, graph) => ({ in: sum.in + graph.tokens[window].in, out: sum.out + graph.tokens[window].out }), { in: 0, out: 0 });
+}
+
+/** The graphs, one line each: what it holds and its linking state. Picking one shows its details below. */
+const GraphRows: React.FC<{ graphs: readonly KnowledgeGraphView[]; graphId: string | null; onShow: (graphId: string) => void }> = ({ graphs, graphId, onShow }) => (
+  <div className="px-4 py-2.5">
+    <p className="text-sm text-neutral-400">Graphs</p>
+    <ul aria-label="Knowledge graphs" className="mt-1.5 space-y-0.5">
+      {graphs.map((graph) => {
+        const linking = linkingView(graph.linking, [], Date.now(), graph.failedEntries);
+        return (
+          <li key={graph.id}>
+            <button
+              type="button"
+              data-knowledge-graph={graph.id}
+              aria-pressed={graph.id === graphId}
+              title={graph.description || undefined}
+              onClick={() => onShow(graph.id)}
+              className={cn(
+                "flex w-full flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-neutral-800/60",
+                graph.id === graphId && "bg-neutral-800/80"
+              )}
+            >
+              <span className="min-w-0 truncate text-neutral-200">{graph.name}</span>
+              {!graph.globalChats && <span className="shrink-0 text-[11px] text-neutral-500">private</span>}
+              <span className="ml-auto min-w-0 text-right text-xs tabular-nums text-neutral-500">
+                {knowledgeCountsText(graph)} ·{" "}
+                <span className={cn((linking.tone === "paused" || linking.tone === "failed" || graph.error !== null) && "text-warn")}>
+                  {graph.error !== null ? "Could not be opened" : linking.label}
+                </span>
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  </div>
+);
+
+const KnowledgeStatusRows: React.FC<{
+  status: KnowledgeStatus;
+  /** Every graph, when there are several; null: the one knowledge base. */
+  graphs?: readonly KnowledgeGraphView[] | null;
+  graphId?: string | null;
+  onShowGraph?: (graphId: string) => void;
+}> = ({ status, graphs = null, graphId = null, onShowGraph }) => {
   const runs = status.lastRun ? [status.lastRun, ...status.recentRuns] : status.recentRuns;
   const linking = linkingView(status.linking, runs, Date.now(), status.failedEntries);
   const last = status.lastRun ? knowledgeRunLine(status.lastRun, relativeTime) : null;
@@ -136,7 +198,7 @@ const KnowledgeStatusRows: React.FC<{ status: KnowledgeStatus }> = ({ status }) 
           </Notice>
         </div>
       )}
-      <InfoRow label="Knowledge" value={knowledgeCountsText(status)} />
+      {graphs ? <GraphRows graphs={graphs} graphId={graphId} onShow={(next) => onShowGraph?.(next)} /> : <InfoRow label="Knowledge" value={knowledgeCountsText(status)} />}
       {mergesText !== null && <InfoRow label="Concept merges" value={<span className="tabular-nums">{mergesText}</span>} />}
       <DetailRow
         label="Linking"
@@ -158,8 +220,8 @@ const KnowledgeStatusRows: React.FC<{ status: KnowledgeStatus }> = ({ status }) 
         }
         detail={last?.detail ?? null}
       />
-      <InfoRow label="Tokens this week" value={<span className="tabular-nums">{knowledgeTokensText(status.tokens.week)}</span>} />
-      <InfoRow label="Tokens in total" value={<span className="tabular-nums">{knowledgeTokensText(status.tokens.total)}</span>} />
+      <InfoRow label="Tokens this week" value={<span className="tabular-nums">{knowledgeTokensText(graphs ? tokensOfEvery(graphs, "week") : status.tokens.week)}</span>} />
+      <InfoRow label="Tokens in total" value={<span className="tabular-nums">{knowledgeTokensText(graphs ? tokensOfEvery(graphs, "total") : status.tokens.total)}</span>} />
       {status.lastError && (
         <div className="px-4 py-3">
           <Notice tone="warn" title={`The last error ${relativeTime(status.lastError.at)}`.trim()}>
@@ -244,9 +306,14 @@ const WorkerRow: React.FC<{ worker: KnowledgeWorkerView; onOpenTranscript: (sess
   );
 };
 
-/** "Rebuild graph": the estimate in a confirmation (information only), then the POST. */
-const RebuildButton: React.FC<{ disabled: boolean }> = ({ disabled }) => {
-  const api = useAppStore((s) => s.api);
+/**
+ * "Rebuild graph": the estimate in a confirmation (information only), then the POST. `graph`: the
+ * graph it rebuilds when there are several (named on the button and in the confirmation); null: the
+ * one knowledge base.
+ */
+const RebuildButton: React.FC<{ disabled: boolean; graph?: Pick<KnowledgeGraphView, "id" | "name"> | null }> = ({ disabled, graph = null }) => {
+  const client = useAppStore((s) => s.api);
+  const api = useMemo(() => (client ? knowledgeGraphApi(client, graph?.id ?? null) : null), [client, graph?.id]);
   const [confirming, setConfirming] = useState(false);
   const [estimate, setEstimate] = useState<KnowledgeRebuildEstimate | null>(null);
   const [estimateError, setEstimateError] = useState<string | null>(null);
@@ -288,7 +355,7 @@ const RebuildButton: React.FC<{ disabled: boolean }> = ({ disabled }) => {
   return (
     <>
       <Button size="sm" variant="outline" disabled={disabled || busy || !api} onClick={ask}>
-        {busy ? <Loader2 size={13} className="animate-spin" /> : <Hammer size={13} />} Rebuild graph
+        {busy ? <Loader2 size={13} className="animate-spin" /> : <Hammer size={13} />} {graph ? `Rebuild “${graph.name}”` : "Rebuild graph"}
       </Button>
       {error && (
         <p role="alert" className="flex w-full items-start gap-1.5 text-xs text-danger">
@@ -297,7 +364,7 @@ const RebuildButton: React.FC<{ disabled: boolean }> = ({ disabled }) => {
       )}
       <ConfirmDialog
         open={confirming}
-        title="Rebuild the knowledge graph?"
+        title={graph ? `Rebuild the graph “${graph.name}”?` : "Rebuild the knowledge graph?"}
         message={knowledgeRebuildMessage(estimate, estimateError)}
         confirmLabel="Rebuild"
         danger={false}

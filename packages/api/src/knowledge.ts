@@ -63,6 +63,87 @@ export type KnowledgeColor = "chart-1" | "chart-2" | "chart-3" | "chart-4" | "ch
 export const KNOWLEDGE_COLORS: readonly KnowledgeColor[] = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6"];
 
 // ---------------------------------------------------------------------------
+// Graphs (docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md)
+// ---------------------------------------------------------------------------
+
+export const KNOWLEDGE_GRAPHS_MAX = 20;
+export const KNOWLEDGE_GRAPH_NAME_MAX = 60;
+export const KNOWLEDGE_GRAPH_DESCRIPTION_MAX = 200;
+export const KNOWLEDGE_GRAPH_SUBJECT_MAX = 600;
+/** `kg_` + 10 lowercase characters (mirrored in `@orquester/config` `knowledge-graphs.ts`). */
+export const KNOWLEDGE_GRAPH_ID_PATTERN = /^kg_[a-z0-9]{10}$/;
+/** The root graph's fixed id: the knowledge base from before graphs existed (mirrored in `@orquester/config`). */
+export const KNOWLEDGE_ROOT_GRAPH_ID = "kg_root000000";
+
+/**
+ * One independent knowledge base: its own entries, collections, concept graph, search index,
+ * insights and linking state. Nothing crosses between two graphs.
+ */
+export interface KnowledgeGraphInfo {
+  /** `kg_…`; stable across renames. */
+  id: string;
+  /** Unique (case-insensitive), trimmed, 1..KNOWLEDGE_GRAPH_NAME_MAX. */
+  name: string;
+  /** One line, ≤ KNOWLEDGE_GRAPH_DESCRIPTION_MAX. May be "". */
+  description: string;
+  /**
+   * "Visible to chats without a profile": an open graph behaves as the single knowledge base
+   * always did; a private one (false) is known only to chats whose Agent Profile selects it.
+   */
+  globalChats: boolean;
+  /**
+   * What the material is and what is worth modelling in it (≤ KNOWLEDGE_GRAPH_SUBJECT_MAX; may be
+   * ""): the subject of the graph's indexing prompts. Always "" for the root graph, which keeps the
+   * prompts written for it.
+   */
+  subject: string;
+  /** The root graph ({@link KNOWLEDGE_ROOT_GRAPH_ID}). */
+  root: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KnowledgeGraphView extends KnowledgeGraphInfo {
+  entries: number;
+  concepts: number;
+  collections: number;
+  failedEntries: number;
+  linking: KnowledgeLinkingState;
+  tokens: KnowledgeStatus["tokens"];
+  /** Agent Profiles that select the whole graph (`knowledgeGraphs`). */
+  profiles: { id: string; name: string }[];
+  /** Whether the caller can search something in it (always true for the user). */
+  searchable: boolean;
+  /** Why the graph could not be opened; null while it is open. */
+  error: string | null;
+}
+
+/**
+ * GET /api/knowledge/graphs — for the user, every graph, the default graph first; for a chat
+ * (`sessionId`, or an in-chat agent's principal), only the graphs it knows.
+ */
+export interface KnowledgeGraphsResponse {
+  graphs: KnowledgeGraphView[];
+  /** The graph a request that names none is answered from; null when the caller knows none. */
+  defaultGraphId: string | null;
+}
+
+export interface CreateKnowledgeGraphRequest {
+  name: string;
+  description?: string;
+  subject?: string;
+  /** Default false: a new graph is private. */
+  globalChats?: boolean;
+}
+
+export interface UpdateKnowledgeGraphRequest {
+  name?: string;
+  description?: string;
+  subject?: string;
+  globalChats?: boolean;
+}
+
+// ---------------------------------------------------------------------------
 // Collections
 // ---------------------------------------------------------------------------
 
@@ -491,9 +572,13 @@ export interface KnowledgeNovelty {
 }
 
 /** GET /api/knowledge/items/:id — an entry id (`ke_…`) or a concept id. */
-export type KnowledgeItemResponse =
+export type KnowledgeItemResponse = (
   | { kind: "entry"; entry: KnowledgeEntryDetail }
-  | { kind: "concept"; concept: KnowledgeConceptDetail };
+  | { kind: "concept"; concept: KnowledgeConceptDetail }
+) & {
+  /** The graph the item is in (a citation opens the Knowledge tab on it). Absent from a daemon that predates graphs. */
+  graphId?: string;
+};
 
 // ---------------------------------------------------------------------------
 // Search
@@ -774,7 +859,13 @@ export type KnowledgePauseReason = "usage-limit" | "no-account" | "not-installed
 
 export type KnowledgeLinkingState =
   | { state: "idle" }
-  | { state: "queued"; pendingEntries: number; startsAt: string }
+  | {
+      state: "queued";
+      pendingEntries: number;
+      startsAt: string;
+      /** The graph whose linking it waits for (one graph does LLM work at a time); absent: its own timer. */
+      behind?: { graphId: string; name: string };
+    }
   | {
       state: "running";
       runId: string;
@@ -813,6 +904,8 @@ export interface KnowledgeWorkerView {
 }
 
 export interface KnowledgeStatus {
+  /** The graph these counts and this linking state are of. Absent from a daemon that predates graphs. */
+  graphId?: string;
   enabled: boolean;
   installed: boolean;
   entries: number;
@@ -1057,7 +1150,19 @@ export function parseKnowledgeCitationHref(href: string): { kind: "entry"; id: s
 
 const enc = encodeURIComponent;
 
+/**
+ * A knowledge route for one graph: every data route, the status and the rebuild routes take
+ * `?graph=<id or name>`. Left out, the daemon answers from the graph of the entry the path names,
+ * else from the caller's default graph (the user's: the first graph; a chat's: the one it searches).
+ */
+export function withKnowledgeGraph(path: string, graphId: string | null | undefined): string {
+  if (graphId === null || graphId === undefined || graphId === "") return path;
+  return `${path}${path.includes("?") ? "&" : "?"}graph=${enc(graphId)}`;
+}
+
 export const knowledgeRoutes = {
+  graphs: "/api/knowledge/graphs",
+  graphItem: (id: string): string => `/api/knowledge/graphs/${enc(id)}`,
   status: "/api/knowledge/status",
   settings: "/api/knowledge/settings",
   collections: "/api/knowledge/collections",
@@ -1087,8 +1192,19 @@ export const KNOWLEDGE_CHANNEL = "knowledge";
 export const KNOWLEDGE_STATUS_EVENT = "knowledge.status";
 /** Payload: `KnowledgeChangedEvent` — refetch what it names. */
 export const KNOWLEDGE_CHANGED_EVENT = "knowledge.changed";
+/**
+ * The two events above are sent for the DEFAULT graph only, so a client from before graphs existed
+ * never takes another graph's status or changes for its own. Every other graph's are sent as these
+ * (same payloads, `graphId` set).
+ */
+export const KNOWLEDGE_GRAPH_STATUS_EVENT = "knowledge.graph-status";
+export const KNOWLEDGE_GRAPH_CHANGED_EVENT = "knowledge.graph-changed";
+/** A graph was created, changed or deleted: refetch the list (`knowledgeRoutes.graphs`). No payload. */
+export const KNOWLEDGE_GRAPHS_EVENT = "knowledge.graphs";
 
 export interface KnowledgeChangedEvent {
+  /** The graph that changed. Absent from a daemon that predates graphs. */
+  graphId?: string;
   /** Entries added, edited, relabelled or deleted. */
   entryIds?: string[];
   collections?: boolean;
@@ -1103,6 +1219,7 @@ export type KnowledgeErrorCode =
   | "KNOWLEDGE_NOT_FOUND"
   | "KNOWLEDGE_INVALID"
   | "KNOWLEDGE_COLLECTION_EXISTS"
+  | "KNOWLEDGE_GRAPH_EXISTS"
   | "KNOWLEDGE_UNKNOWN_COLLECTION"
   /** Settings: the indexing policy lists another agent's account, or a legacy `accountId` is no Claude account. */
   | "KNOWLEDGE_UNKNOWN_ACCOUNT"

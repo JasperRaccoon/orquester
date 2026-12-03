@@ -47,7 +47,12 @@ const Setup = z
         boxes: z.boolean().optional(),
         devices: z.boolean().optional(),
         /** Knowledge collections the chat can see; present = the plugin is on. */
-        knowledge: z.array(z.string()).optional()
+        knowledge: z.array(z.string()).optional(),
+        /**
+         * With `knowledge`, when the chat can search several knowledge graphs: each by name with the
+         * collections it sees there (`knowledge` is then all of them).
+         */
+        knowledgeGraphs: z.array(z.object({ name: z.string().min(1), collections: z.array(z.string()) }).strict()).min(2).optional()
       })
       .strict()
       .default({}),

@@ -57,6 +57,7 @@ import {
 import { readAccountPolicy, type AccountPolicy } from "@orquester/config";
 import type { KnowledgeNovelty, KnowledgeRelatedReason, KnowledgeSimilarEntry } from "@orquester/api";
 import type { KnowledgeSimilarityCluster, KnowledgeSimilarityEdge, KnowledgeSimilarityGraphResponse, KnowledgeSimilarityNode } from "@orquester/api";
+import type { KnowledgeGraphView, KnowledgeGraphsResponse } from "@orquester/api";
 import type {
   KnowledgeBridge,
   KnowledgeConceptMerge,
@@ -569,13 +570,15 @@ export function parseKnowledgeNovelty(value: unknown): KnowledgeNovelty | null {
 
 export function parseKnowledgeItemResponse(value: unknown): KnowledgeItemResponse | null {
   if (!isRecord(value)) return null;
+  // The graph the item is in (absent from a daemon that predates graphs).
+  const graph = typeof value.graphId === "string" && value.graphId !== "" ? { graphId: value.graphId } : {};
   if (value.kind === "entry") {
     const entry = parseEntryDetail(value.entry);
-    return entry ? { kind: "entry", entry } : null;
+    return entry ? { kind: "entry", entry, ...graph } : null;
   }
   if (value.kind === "concept") {
     const concept = parseConceptDetail(value.concept);
-    return concept ? { kind: "concept", concept } : null;
+    return concept ? { kind: "concept", concept, ...graph } : null;
   }
   return null;
 }
@@ -819,8 +822,11 @@ function parseProgress(value: unknown): { done: number; total: number } | null {
 export function parseKnowledgeLinkingState(value: unknown): KnowledgeLinkingState {
   if (!isRecord(value)) return { state: "idle" };
   switch (value.state) {
-    case "queued":
-      return { state: "queued", pendingEntries: count(value.pendingEntries), startsAt: str(value.startsAt) };
+    case "queued": {
+      // The graph it waits behind (one graph links at a time); absent: its own timer.
+      const behind = isRecord(value.behind) && typeof value.behind.graphId === "string" && typeof value.behind.name === "string" ? { graphId: value.behind.graphId, name: value.behind.name } : null;
+      return { state: "queued", pendingEntries: count(value.pendingEntries), startsAt: str(value.startsAt), ...(behind ? { behind } : {}) };
+    }
     case "running":
       return {
         state: "running",
@@ -909,13 +915,51 @@ export function parseKnowledgeStatus(value: unknown): KnowledgeStatus | null {
     status.relink = { pending: Math.min(count(value.relink.pending), total), done: Math.min(count(value.relink.done), total), total };
   }
   if (typeof value.conceptMerges === "number" && Number.isFinite(value.conceptMerges)) status.conceptMerges = count(value.conceptMerges);
+  // The graph it is of (absent from a daemon that predates graphs).
+  if (typeof value.graphId === "string" && value.graphId !== "") status.graphId = value.graphId;
   return status;
+}
+
+/** One graph of the graphs list, or null without an id and a name. */
+export function parseKnowledgeGraphView(value: unknown): KnowledgeGraphView | null {
+  if (!isRecord(value) || typeof value.id !== "string" || value.id === "" || typeof value.name !== "string" || value.name === "") return null;
+  const tokens = isRecord(value.tokens) ? value.tokens : {};
+  return {
+    id: value.id,
+    name: value.name,
+    description: str(value.description),
+    // Anything but `true` reads as private: a graph is never shown as open by a value this build cannot read.
+    globalChats: value.globalChats === true,
+    subject: str(value.subject),
+    root: value.root === true,
+    createdAt: str(value.createdAt),
+    updatedAt: str(value.updatedAt),
+    entries: count(value.entries),
+    concepts: count(value.concepts),
+    collections: count(value.collections),
+    failedEntries: count(value.failedEntries),
+    linking: parseKnowledgeLinkingState(value.linking),
+    tokens: { week: parseTokens(tokens.week), total: parseTokens(tokens.total) },
+    profiles: list(value.profiles, parseProfileRef) ?? [],
+    searchable: value.searchable !== false,
+    error: nullableStr(value.error)
+  };
+}
+
+/** The graphs list, or null when it is not one (a daemon that predates graphs answers 404 instead). */
+export function parseKnowledgeGraphsResponse(value: unknown): KnowledgeGraphsResponse | null {
+  if (!isRecord(value)) return null;
+  const graphs = list(value.graphs, parseKnowledgeGraphView);
+  if (!graphs) return null;
+  const wanted = typeof value.defaultGraphId === "string" ? value.defaultGraphId : null;
+  return { graphs, defaultGraphId: wanted !== null && graphs.some((graph) => graph.id === wanted) ? wanted : (graphs[0]?.id ?? null) };
 }
 
 /** `knowledge.changed`'s payload, or null when it is not an object. */
 export function parseKnowledgeChangedEvent(value: unknown): KnowledgeChangedEvent | null {
   if (!isRecord(value)) return null;
   const event: KnowledgeChangedEvent = {};
+  if (typeof value.graphId === "string" && value.graphId !== "") event.graphId = value.graphId;
   if (Array.isArray(value.entryIds)) event.entryIds = strings(value.entryIds);
   if (value.collections === true) event.collections = true;
   if (value.graph === true) event.graph = true;

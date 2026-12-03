@@ -10,7 +10,8 @@
  * on in every chat, so nothing here names tools that are off. Detail stays in tool descriptions.
  * Without boxes or devices, the worst case stays under 2 048 bytes, plus exactly
  * {@link KNOWLEDGE_LINE_MAX_BYTES} when the knowledge line is present (asserted by
- * `instructions.test.ts`), and exactly 160 more with the images line. Boxes,
+ * `instructions.test.ts`; {@link KNOWLEDGE_GRAPHS_LINE_MAX_BYTES} for a chat that searches several
+ * knowledge graphs), and exactly 160 more with the images line. Boxes,
  * devices and images add their lines only while advertised. A knowledge
  * worker session gets {@link KNOWLEDGE_WORKER_INSTRUCTIONS} instead.
  *
@@ -22,6 +23,12 @@
  * this much only when the line is present, so a chat without knowledge pays nothing.
  */
 const KNOWLEDGE_LINE_MAX_BYTES = 256;
+/**
+ * The knowledge line's cap for a chat that can search in several graphs (multiple graphs spec,
+ * "Agent tools"): it names each graph with its collections. A chat that searches one graph gets the
+ * line above, unchanged.
+ */
+export const KNOWLEDGE_GRAPHS_LINE_MAX_BYTES = 448;
 
 /**
  * The fixed part: spec §10, revised with T3 Code's orchestration wording — tools a harness loads on
@@ -99,6 +106,49 @@ function knowledgeLine(names: readonly string[]): string | null {
   return line(0);
 }
 
+const KNOWLEDGE_GRAPHS_LINE_PREFIX = "Knowledge graphs: ";
+const KNOWLEDGE_GRAPHS_LINE_SUFFIX = ". Search the one that covers the topic (knowledge_search, `graph`) before deciding on it.";
+
+const cleanKnowledgeName = (name: string): string => {
+  const chars = [...name.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim()];
+  return chars.length > KNOWLEDGE_NAME_MAX_CHARS ? `${chars.slice(0, KNOWLEDGE_NAME_MAX_CHARS - 1).join("")}…` : chars.join("");
+};
+
+/**
+ * The knowledge line for a chat that can search in several graphs: each graph by name with the
+ * collections the chat sees in it — `Main (SEO, Ads); Legal (Contracts)`. At most
+ * {@link KNOWLEDGE_GRAPHS_LINE_MAX_BYTES}: collections that do not fit become "+N more" (the longest
+ * list gives one up first), then graphs do — the chat finds the rest with knowledge_collections.
+ * Null for no graph.
+ */
+function knowledgeGraphsLine(graphs: readonly { name: string; collections: readonly string[] }[]): string | null {
+  const clean = graphs
+    .map((graph) => ({ name: cleanKnowledgeName(graph.name), collections: graph.collections.map(cleanKnowledgeName).filter((name) => name.length > 0) }))
+    .filter((graph) => graph.name.length > 0);
+  if (clean.length === 0) return null;
+  const shown = clean.map((graph) => graph.collections.length);
+  let listed = clean.length;
+  const line = (): string => {
+    const parts = clean.slice(0, listed).map((graph, i) => {
+      const names = graph.collections.slice(0, shown[i]!);
+      const hidden = graph.collections.length - names.length;
+      if (hidden > 0) names.push(`+${hidden} more`);
+      return names.length > 0 ? `${graph.name} (${names.join(", ")})` : graph.name;
+    });
+    if (listed < clean.length) parts.push(`… (+${clean.length - listed} more)`);
+    return `${KNOWLEDGE_GRAPHS_LINE_PREFIX}${parts.join("; ")}${KNOWLEDGE_GRAPHS_LINE_SUFFIX}`;
+  };
+  for (;;) {
+    const text = line();
+    if (utf8Bytes(text) <= KNOWLEDGE_GRAPHS_LINE_MAX_BYTES) return text;
+    let longest = -1;
+    for (let i = 0; i < listed; i += 1) if (shown[i]! > 0 && (longest < 0 || shown[i]! > shown[longest]!)) longest = i;
+    if (longest >= 0) shown[longest] = shown[longest]! - 1;
+    else if (listed > 1) listed -= 1;
+    else return text;
+  }
+}
+
 /**
  * The whole block of a Knowledge Graph worker session (`owner.kind === "knowledge-indexer"`): it is
  * advertised only the two worker tools, so the chat block — which names tools it does not have —
@@ -124,6 +174,11 @@ export interface OrquesterInstructionsInput {
    * or empty = no knowledge line.
    */
   knowledgeCollections?: readonly string[];
+  /**
+   * Knowledge Graph: set only for a chat that can search in several graphs — each by name with the
+   * collections it sees there. The knowledge line then names the graphs instead.
+   */
+  knowledgeGraphs?: readonly { name: string; collections: readonly string[] }[];
 }
 
 /** Compose the block for one thread. */
@@ -134,7 +189,8 @@ export function composeOrquesterInstructions(input: OrquesterInstructionsInput):
   if (input.devices === true) lines.push(DEVICES_LINE);
   if (input.images === true) lines.push(IMAGES_LINE);
   if (input.machines === true) lines.push(MACHINES_LINE);
-  const knowledge = knowledgeLine(input.knowledgeCollections ?? []);
+  const knowledge =
+    input.knowledgeGraphs && input.knowledgeGraphs.length > 1 ? knowledgeGraphsLine(input.knowledgeGraphs) : knowledgeLine(input.knowledgeCollections ?? []);
   if (knowledge !== null) lines.push(knowledge);
   return lines.join("\n");
 }

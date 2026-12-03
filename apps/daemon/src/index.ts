@@ -1623,7 +1623,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     onChange: (threadId) => agentChat.secretRequestsChanged(threadId)
   });
   agentChat.setSecretRequests(secretRequests);
-  // Knowledge Graph plugin (spec 2026-10-23): one server-wide knowledge base for agent chats. Built
+  // Knowledge Graph plugin (specs 2026-10-23, 2026-12-03): the server's knowledge graphs for agent chats. Built
   // here (it follows the plugin record, the chats' tabs and the Agent Profiles), started below once
   // the daemon's in-process API exists; while the plugin is off nothing of it is read, indexed or loaded.
   const knowledge = new KnowledgeService({
@@ -1647,10 +1647,11 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
       };
     },
     publisher: broadcaster,
-    // Linking (built when the knowledge base first opens, after `knowledge.start()` below): the myKG
+    // Linking (built per graph when it first opens, after `knowledge.start()` below): the myKG
     // run queue, answered by unattended Claude Code chats it starts through the daemon's own API with
-    // the workflow Agent block's account selection, failover and shared cooldowns.
-    linking: ({ store, graph, runtime, settings, graphView, roundTasks }) => {
+    // the workflow Agent block's account selection, failover and shared cooldowns. The graphs share
+    // one turn, so one of them does LLM work at a time.
+    linking: ({ graphDir, turn, systemPromptFor, store, graph, runtime, settings, graphView, roundTasks }) => {
       const api = services.internalApi;
       if (!api) throw new Error("the daemon's in-process API does not exist yet");
       const workers = createDaemonWorkerSessions({
@@ -1664,7 +1665,21 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
         ensureProfile: () => ensureKnowledgeIndexerProfile(sessionProfiles),
         logger: console
       });
-      return new KnowledgeLinkingService({ appdir: paths.baseDir, runtime, settings, store, graph, workers, clock: realClock, logger: console, graphView, roundTasks });
+      return new KnowledgeLinkingService({
+        appdir: paths.baseDir,
+        graphDir,
+        turn,
+        ...(systemPromptFor ? { systemPromptFor } : {}),
+        runtime,
+        settings,
+        store,
+        graph,
+        workers,
+        clock: realClock,
+        logger: console,
+        graphView,
+        roundTasks
+      });
     },
     // `services` is read per call: the refresher is built below.
     toolsChanged: () => {

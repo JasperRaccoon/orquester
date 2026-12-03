@@ -88,6 +88,8 @@ export interface KnowledgeInsightsViewProps {
   /** The daemon answered with insights. */
   onSupported?: () => void;
   toolbarEnd: React.ReactNode;
+  /** What leads the toolbar (the Knowledge view's graph selector). */
+  toolbarStart?: React.ReactNode;
 }
 
 export const KnowledgeInsightsView: React.FC<KnowledgeInsightsViewProps> = ({
@@ -99,7 +101,8 @@ export const KnowledgeInsightsView: React.FC<KnowledgeInsightsViewProps> = ({
   onSelect,
   onUnsupported,
   onSupported,
-  toolbarEnd
+  toolbarEnd,
+  toolbarStart
 }) => {
   const [load, setLoad] = useState<Load>({ status: "loading", insights: null });
   const [tick, setTick] = useState(0);
@@ -221,6 +224,7 @@ export const KnowledgeInsightsView: React.FC<KnowledgeInsightsViewProps> = ({
     <div className="flex h-full min-h-0 w-full flex-col">
       {/* On a phone: the title and the view toggle, then one sideways-scrolling row of chips. */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-800 px-3 py-2">
+        {toolbarStart}
         <h2 className="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-neutral-100">
           <Lightbulb size={14} className="text-neutral-400" /> Insights
         </h2>

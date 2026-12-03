@@ -37,6 +37,7 @@ import {
   isValidSkillName,
   SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN,
   SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX,
+  SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX,
   sessionProfileScopeProblem,
   type HookDraft,
   type McpServerDraft,
@@ -1446,7 +1447,23 @@ function mergeSettings(record: SessionProfileSettingsRecord, draft: SessionProfi
   }
   if (draft.claudeWorkflowTool !== undefined) next.claudeWorkflowTool = draft.claudeWorkflowTool;
   if (draft.knowledgeCollections !== undefined) next.knowledgeCollections = knowledgeCollectionIds(draft.knowledgeCollections);
+  if (draft.knowledgeGraphs !== undefined) next.knowledgeGraphs = knowledgeGraphIds(draft.knowledgeGraphs);
   return next;
+}
+
+/** Knowledge Graph: the graph ids a profile selects whole, checked and deduplicated like {@link knowledgeCollectionIds}. */
+function knowledgeGraphIds(ids: readonly string[]): string[] {
+  if (!Array.isArray(ids)) throw errors.invalid("settings.knowledgeGraphs must be an array of graph ids.");
+  const unique = [...new Set(ids)];
+  if (unique.length > SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX) {
+    throw errors.invalid(`settings.knowledgeGraphs names more than ${SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX} graphs.`);
+  }
+  for (const id of unique) {
+    if (typeof id !== "string" || !SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN.test(id)) {
+      throw errors.invalid("settings.knowledgeGraphs holds a value that is not a graph id.");
+    }
+  }
+  return unique;
 }
 
 /**

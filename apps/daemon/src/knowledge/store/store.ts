@@ -64,6 +64,13 @@ import {
 export interface KnowledgeStoreOptions {
   /** The appdir: paths come from the `packages/config` helpers. */
   appdir: string;
+  /** The graph's own directory (`knowledgeGraphDir`); absent: the root graph's, the plugin directory. */
+  graphDir?: string;
+  /**
+   * Whether another graph already uses this entry or collection id: ids are unique across every
+   * graph, so a citation, a tool call by entry id and a profile's ticked collections need no graph.
+   */
+  idTaken?(id: string): boolean;
   logger?: KnowledgeLogger;
 }
 
@@ -136,6 +143,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
   readonly collectionsPath: string;
 
   private readonly logger: KnowledgeLogger;
+  private readonly idTaken: (id: string) => boolean;
   private readonly entries = new Map<string, StoredEntry>();
   /** Ids with a file in `entries/` this build could not read: kept, and their mirror kept too. */
   private readonly unreadable = new Set<string>();
@@ -152,9 +160,10 @@ export class KnowledgeStore implements KnowledgeStorePort {
   private chain: Promise<unknown> = Promise.resolve();
 
   private constructor(options: KnowledgeStoreOptions) {
-    this.entriesDir = knowledgeEntriesDir(options.appdir);
-    this.mykgInputDir = knowledgeMykgInputDir(options.appdir);
-    this.collectionsPath = knowledgeCollectionsPath(options.appdir);
+    this.entriesDir = knowledgeEntriesDir(options.appdir, options.graphDir);
+    this.mykgInputDir = knowledgeMykgInputDir(options.appdir, options.graphDir);
+    this.collectionsPath = knowledgeCollectionsPath(options.appdir, options.graphDir);
+    this.idTaken = options.idTaken ?? (() => false);
     this.logger = options.logger ?? console;
   }
 
@@ -265,6 +274,11 @@ export class KnowledgeStore implements KnowledgeStorePort {
 
   listCollections(): readonly KnowledgeCollection[] {
     return this.collectionsFile.collections.map(toCollection);
+  }
+
+  /** Whether this graph uses the entry or collection id (ids are unique across every graph). */
+  usesId(id: string): boolean {
+    return this.entries.has(id) || this.unreadable.has(id) || this.collectionsFile.collections.some((collection) => collection.id === id);
   }
 
   getCollection(id: string): KnowledgeCollection | null {
@@ -448,7 +462,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
           continue;
         }
         let id = newKnowledgeEntryId();
-        while (this.entries.has(id) || this.unreadable.has(id) || takenEntryIds.has(id)) id = newKnowledgeEntryId();
+        while (this.entries.has(id) || this.unreadable.has(id) || takenEntryIds.has(id) || this.idTaken(id)) id = newKnowledgeEntryId();
         takenEntryIds.add(id);
         const meta: KnowledgeEntryMeta = {
           id,
@@ -821,7 +835,7 @@ export class KnowledgeStore implements KnowledgeStorePort {
   private freshCollectionId(taken: ReadonlySet<string>): string {
     const used = new Set(this.collectionsFile.collections.map((c) => c.id));
     let id = newKnowledgeCollectionId();
-    while (used.has(id) || taken.has(id)) id = newKnowledgeCollectionId();
+    while (used.has(id) || taken.has(id) || this.idTaken(id)) id = newKnowledgeCollectionId();
     return id;
   }
 

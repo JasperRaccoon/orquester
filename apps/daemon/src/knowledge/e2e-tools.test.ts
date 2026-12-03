@@ -14,7 +14,7 @@
 
 import assert from "node:assert/strict";
 import { createWriteStream, realpathSync } from "node:fs";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -22,15 +22,25 @@ import { test, type TestContext } from "node:test";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE,
+  KNOWLEDGE_CHANGED_EVENT,
+  KNOWLEDGE_GRAPH_CHANGED_EVENT,
+  KNOWLEDGE_GRAPH_STATUS_EVENT,
+  KNOWLEDGE_ROOT_GRAPH_ID,
+  KNOWLEDGE_STATUS_EVENT,
   knowledgeRoutes,
+  withKnowledgeGraph,
+  type KnowledgeChangedEvent,
   type KnowledgeCollectionView,
+  type KnowledgeEntriesResponse,
   type KnowledgeEntryDetail,
+  type KnowledgeGraphView,
+  type KnowledgeGraphsResponse,
   type KnowledgeStatus,
   type KnowledgeWorkerNextResponse,
   type KnowledgeWorkerSubmitResponse,
   type KnowledgeWorkerTask
 } from "@orquester/api";
-import { createDefaultClientConfig, createDefaultDaemonConfig, knowledgeMykgInputDir } from "@orquester/config";
+import { createDefaultClientConfig, createDefaultDaemonConfig, knowledgeEntriesDir, knowledgeGraphDir, knowledgeGraphPluginDir, knowledgeMykgInputDir } from "@orquester/config";
 
 import { createServer } from "../index.ts";
 import { catalogFor } from "../mcp/catalog/index.ts";
@@ -79,6 +89,21 @@ async function harness(t: TestContext) {
     return worker ? { profileId: KNOWLEDGE_INDEXER_PROFILE_ID, owner: { kind: "knowledge-indexer", runId: worker.runId } } : null;
   };
   let linking: KnowledgeLinkingService | null = null;
+  /** Every graph's linking service, by graph id. */
+  const linkings = new Map<string, KnowledgeLinkingService>();
+  /** What the service published on the `/events` channel. */
+  const events: { type: string; payload: unknown }[] = [];
+  /** myKG children alive now, and the most there ever were at once. */
+  const mykg = { live: 0, most: 0 };
+  const countingSpawn: typeof fakeSpawn = (file, args, options) => {
+    const child = fakeSpawn(file, args, options);
+    mykg.live += 1;
+    mykg.most = Math.max(mykg.most, mykg.live);
+    child.once("exit", () => {
+      mykg.live -= 1;
+    });
+    return child;
+  };
   const knowledge = new KnowledgeService({
     appdir,
     plugins,
@@ -94,13 +119,16 @@ async function harness(t: TestContext) {
         profiles.events.off("deleted", on);
       };
     },
-    publisher: { publish() {} },
+    publisher: { publish: (_channel, type, payload) => void events.push({ type, payload }) },
     toolsChanged: () => {
       pushes += 1;
     },
     linking: (ports) => {
-      linking = new KnowledgeLinkingService({ appdir, ...ports, workers, clock, spawn: fakeSpawn, processProbe: { cmdline: async () => null, startTime: async () => null, signal: () => false } });
-      return linking;
+      const built = new KnowledgeLinkingService({ appdir, ...ports, workers, clock, spawn: countingSpawn, processProbe: { cmdline: async () => null, startTime: async () => null, signal: () => false } });
+      linkings.set(ports.graphId, built);
+      // The first one built is the default graph's.
+      linking ??= built;
+      return built;
     },
     runtime,
     embedders: embedders.factory,
@@ -200,7 +228,13 @@ async function harness(t: TestContext) {
       linkingOf().events.on("status", check);
       check();
     });
-  return { appdir, plugins, profiles, sessions, knowledge, embedders, clock, workers, toolCalls, text, refusal, user, toolsOf, linkingOf, until, pushes: () => pushes };
+  /** A refused tool call's code and text. */
+  const refused = async (threadId: string, name: string, args: Record<string, unknown>): Promise<{ code: string; message: string }> => {
+    const result = await call(threadId, name, args);
+    assert.equal(result.isError, true, `${name} succeeded`);
+    return { code: (result.structuredContent as { code: string }).code, message: result.content.map((part) => (part.type === "text" ? part.text : "")).join("") };
+  };
+  return { appdir, plugins, profiles, sessions, knowledge, embedders, clock, workers, toolCalls, text, refusal, refused, user, toolsOf, linkingOf, linkings, events, mykg, until, pushes: () => pushes };
 }
 
 /** Pass 2 answers: one concept per entry file, named after what the entry is about. */
@@ -527,4 +561,197 @@ test("knowledge_merge end to end: a hidden id refuses the whole merge; the kept 
 
   assert.ok((await h.toolsOf("global")).includes("knowledge_merge"));
   assert.ok(!(await h.toolsOf("plain-chat")).includes("knowledge_merge"));
+});
+
+test("several graphs end to end: a private graph exists only for the chats whose profile selects it, and nothing crosses between graphs", async (t) => {
+  const h = await harness(t);
+  const graphsOf = async (sessionId?: string): Promise<KnowledgeGraphsResponse> => {
+    const res = await h.user("GET", `${knowledgeRoutes.graphs}${sessionId ? `?sessionId=${sessionId}` : ""}`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    return res.body as KnowledgeGraphsResponse;
+  };
+  const collection = async (name: string, graphId?: string): Promise<KnowledgeCollectionView> => {
+    const res = await h.user("POST", withKnowledgeGraph(knowledgeRoutes.collections, graphId), { name, description: `${name} notes.` });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    return res.body as KnowledgeCollectionView;
+  };
+
+  // --- the knowledge base as it always was is the default graph, open -------------------------
+  const start = await graphsOf();
+  assert.equal(start.graphs.length, 1);
+  const main = start.graphs[0]!;
+  assert.deepEqual({ id: main.id, name: main.name, root: main.root, globalChats: main.globalChats }, { id: KNOWLEDGE_ROOT_GRAPH_ID, name: "Main", root: true, globalChats: true });
+  assert.equal(start.defaultGraphId, main.id);
+  const seo = await collection("SEO");
+
+  // --- a new graph is private -----------------------------------------------------------------
+  const created = await h.user("POST", knowledgeRoutes.graphs, { name: "Legal", description: "Company legal documents.", subject: "Contracts and bylaws: parties, obligations, dates." });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const legal = created.body as KnowledgeGraphView;
+  assert.deepEqual({ root: legal.root, globalChats: legal.globalChats, entries: legal.entries }, { root: false, globalChats: false, entries: 0 });
+  assert.equal((await h.user("POST", knowledgeRoutes.graphs, { name: "legal" })).status, 409, "graph names are unique");
+  const contracts = await collection("Contracts", legal.id);
+  await h.knowledge.settled();
+
+  // --- chats: no profile, a profile that sees Legal whole, one that sees both, one of Main only ---
+  const legalExpert = await h.profiles.create({ name: "Legal expert", settings: { knowledgeGraphs: [legal.id] } });
+  const counsel = await h.profiles.create({ name: "Counsel", settings: { knowledgeGraphs: [legal.id], knowledgeCollections: [seo.id] } });
+  const seoExpert = await h.profiles.create({ name: "SEO expert", settings: { knowledgeCollections: [seo.id] } });
+  await h.knowledge.settled();
+  h.sessions.set("global", { profileId: null });
+  h.sessions.set("legal-chat", { profileId: legalExpert.id });
+  h.sessions.set("counsel-chat", { profileId: counsel.id });
+  h.sessions.set("seo-chat", { profileId: seoExpert.id });
+
+  // A chat that searches one graph reads exactly as with the single knowledge base: no graph is named.
+  assert.deepEqual(await h.knowledge.knowledgeForSession("global"), { enabled: true, worker: false, searchable: true, visibleCollectionNames: ["SEO"] });
+  assert.deepEqual(await h.knowledge.knowledgeForSession("legal-chat"), { enabled: true, worker: false, searchable: true, visibleCollectionNames: ["Contracts"] });
+  assert.deepEqual((await h.knowledge.knowledgeForSession("counsel-chat")).graphs, [
+    { name: "Main", collections: ["SEO"] },
+    { name: "Legal", collections: ["Contracts"] }
+  ]);
+
+  // --- saving: each chat's own graph, with no graph named ---------------------------------------
+  const agreement = "The supplier shall deliver the service; either party pays a termination fee of 12,000 EUR when it ends the agreement early.";
+  const [legalId] = savedIds(await h.text("legal-chat", "knowledge_save", { entries: [{ body: agreement, title: "Supplier agreement", kind: "contract", collections: ["Contracts"] }] }));
+  const [mainId] = savedIds(
+    await h.text("global", "knowledge_save", { entries: [{ body: "Alternatives pages: one page per competitor with honest comparison tables.", title: "Alternatives pages", collections: ["SEO"] }] })
+  );
+  assert.ok(legalId && mainId);
+  // Each entry is in its own graph's directory, and only there.
+  assert.deepEqual(await readdir(knowledgeEntriesDir(h.appdir)), [`${mainId}.md`]);
+  assert.deepEqual(await readdir(knowledgeEntriesDir(h.appdir, knowledgeGraphDir(h.appdir, legal.id))), [`${legalId}.md`]);
+  // The same text may be saved in two graphs: duplicates are per graph.
+  const [copyId] = savedIds(await h.text("counsel-chat", "knowledge_save", { graph: "Main", entries: [{ body: agreement, title: "Supplier agreement", collections: ["SEO"] }] }));
+  assert.ok(copyId && copyId !== legalId, "saved again in Main, not reported as a duplicate of Legal's");
+
+  // --- a chat that does not see the private graph never learns it exists --------------------------
+  for (const chat of ["global", "seo-chat", "stranger"]) {
+    assert.deepEqual((await graphsOf(chat)).graphs.map((graph) => graph.name), ["Main"], chat);
+    const hits = await h.text(chat, "knowledge_search", { query: "supplier termination fee agreement" });
+    assert.ok(!hits.includes(legalId!), `${chat}: ${hits}`);
+    assert.doesNotMatch(await h.text(chat, "knowledge_collections", {}), /Legal|Contracts/, chat);
+    // By id, by graph name and by graph id: all answered exactly like something that does not exist.
+    assert.equal(await h.refusal(chat, "knowledge_get", { id: legalId! }), "KNOWLEDGE_NOT_FOUND", chat);
+    assert.equal(await h.refusal(chat, "knowledge_delete", { ids: [legalId!] }), "KNOWLEDGE_NOT_FOUND", chat);
+    assert.equal(await h.refusal(chat, "knowledge_update", { id: legalId!, title: "Mine now" }), "KNOWLEDGE_NOT_FOUND", chat);
+    const unknown = await h.refused(chat, "knowledge_search", { query: "supplier", graph: "No such graph" });
+    for (const graph of ["Legal", legal.id]) assert.deepEqual(await h.refused(chat, "knowledge_search", { query: "supplier", graph }), unknown, `${chat} ${graph}`);
+    assert.deepEqual(await h.refused(chat, "knowledge_save", { graph: "Legal", entries: [{ body: "x y z", title: "t", collections: ["Contracts"] }] }), { ...unknown }, chat);
+    assert.equal(await h.refusal(chat, "knowledge_insights", { graph: "Legal" }), "KNOWLEDGE_NOT_FOUND", chat);
+  }
+  assert.equal(await h.refusal("legal-chat", "knowledge_get", { id: legalId! }).catch(() => "read"), "read", "…while the chat that sees it reads it");
+
+  // --- the chat that sees Legal whole: searched with no graph named; Main is known for saving only ---
+  const legalHits = await h.text("legal-chat", "knowledge_search", { query: "termination fee supplier" });
+  assert.ok(legalHits.includes(legalId!) && !legalHits.includes(mainId!) && !legalHits.includes(copyId!), legalHits);
+  const legalListed = await h.text("legal-chat", "knowledge_collections", {});
+  assert.match(legalListed, /Graph "Main" \(save only: this chat does not search it\)/);
+  assert.match(legalListed, /Graph "Legal": Company legal documents\.\n1 collection, 1 entries/);
+  assert.equal(await h.refusal("legal-chat", "knowledge_get", { id: mainId! }), "KNOWLEDGE_NOT_FOUND", "an open graph's entry is still hidden from a chat that selects none of its collections");
+
+  // --- a chat that searches two graphs names the one it means ------------------------------------
+  const ambiguous = await h.refused("counsel-chat", "knowledge_search", { query: "termination fee" });
+  assert.equal(ambiguous.code, "KNOWLEDGE_INVALID");
+  assert.match(ambiguous.message, /Name the knowledge graph \(graph\): Main, Legal\./);
+  const inLegal = await h.text("counsel-chat", "knowledge_search", { query: "termination fee supplier", graph: "legal" });
+  assert.ok(inLegal.includes(legalId!) && !inLegal.includes(copyId!), inLegal);
+  const inMain = await h.text("counsel-chat", "knowledge_search", { query: "termination fee supplier", graph: main.id });
+  assert.ok(inMain.includes(copyId!) && !inMain.includes(legalId!), inMain);
+  // An entry id names its graph: no `graph` needed to read, edit or delete it.
+  assert.match(await h.text("counsel-chat", "knowledge_get", { id: legalId! }), /Supplier agreement/);
+  assert.match(await h.text("counsel-chat", "knowledge_update", { id: legalId!, kind: "agreement" }), /agreement/);
+  // An id no graph holds answers like one a hidden graph holds: never "name the graph".
+  assert.equal(await h.refusal("counsel-chat", "knowledge_get", { id: "ke_zzzzzzzzzzzz" }), "KNOWLEDGE_NOT_FOUND");
+  assert.deepEqual(await h.refused("global", "knowledge_get", { id: "ke_zzzzzzzzzzzz" }), await h.refused("global", "knowledge_get", { id: legalId! }));
+  // Nothing crosses between graphs: no merge, no search by example.
+  assert.equal(await h.refusal("counsel-chat", "knowledge_merge", { ids: [legalId!, copyId!] }), "KNOWLEDGE_NOT_FOUND");
+  assert.notEqual((await h.refused("counsel-chat", "knowledge_search", { similarTo: [legalId!], graph: "Main" })).code, undefined);
+
+  // --- the user's routes, per graph; an older client's (no graph) are the default graph's -----------
+  const entriesOf = async (graphId?: string) => ((await h.user("GET", withKnowledgeGraph(knowledgeRoutes.entries, graphId))).body as KnowledgeEntriesResponse).entries.map((entry) => entry.id).sort();
+  assert.deepEqual(await entriesOf(), [copyId, mainId].sort());
+  assert.deepEqual(await entriesOf(legal.id), [legalId]);
+  const legalStatus = (await h.user("GET", withKnowledgeGraph(knowledgeRoutes.status, legal.id))).body as KnowledgeStatus;
+  assert.deepEqual({ graphId: legalStatus.graphId, entries: legalStatus.entries, collections: legalStatus.collections }, { graphId: legal.id, entries: 1, collections: 1 });
+  const defaultStatus = (await h.user("GET", knowledgeRoutes.status)).body as KnowledgeStatus;
+  assert.deepEqual({ graphId: defaultStatus.graphId, entries: defaultStatus.entries }, { graphId: main.id, entries: 2 });
+  // Events: the default graph's as the events an older client knows, every other graph's as their own.
+  await h.knowledge.settled();
+  const changedOf = (type: string) => h.events.filter((event) => event.type === type).map((event) => (event.payload as KnowledgeChangedEvent).graphId);
+  assert.ok(changedOf(KNOWLEDGE_CHANGED_EVENT).length > 0 && changedOf(KNOWLEDGE_CHANGED_EVENT).every((id) => id === main.id));
+  assert.ok(changedOf(KNOWLEDGE_GRAPH_CHANGED_EVENT).length > 0 && changedOf(KNOWLEDGE_GRAPH_CHANGED_EVENT).every((id) => id === legal.id));
+  const statusOf = (type: string) => h.events.filter((event) => event.type === type).map((event) => (event.payload as KnowledgeStatus).graphId);
+  assert.ok(statusOf(KNOWLEDGE_STATUS_EVENT).every((id) => id === main.id) && statusOf(KNOWLEDGE_GRAPH_STATUS_EVENT).every((id) => id === legal.id));
+  assert.ok(statusOf(KNOWLEDGE_GRAPH_STATUS_EVENT).length > 0);
+
+  // --- the switch: opening Legal to chats without a profile takes effect on the next call -----------
+  const pushes = h.pushes();
+  assert.equal((await h.user("PATCH", knowledgeRoutes.graphItem(legal.id), { globalChats: true })).status, 200);
+  assert.ok(h.pushes() > pushes, "the chats' manifests are pushed");
+  assert.deepEqual((await graphsOf("global")).graphs.map((graph) => graph.name), ["Main", "Legal"]);
+  assert.match(await h.text("global", "knowledge_search", { query: "termination fee supplier", graph: "Legal" }), new RegExp(legalId!));
+  assert.equal((await h.user("PATCH", knowledgeRoutes.graphItem(legal.id), { globalChats: false })).status, 200);
+  assert.equal(await h.refusal("global", "knowledge_search", { query: "termination fee", graph: "Legal" }), "KNOWLEDGE_NOT_FOUND");
+
+  // --- deleting a graph removes that graph only -----------------------------------------------------
+  assert.equal((await h.user("DELETE", knowledgeRoutes.graphItem(legal.id))).status, 204);
+  assert.equal(await stat(knowledgeGraphDir(h.appdir, legal.id)).then(() => true, () => false), false);
+  assert.deepEqual((await graphsOf()).graphs.map((graph) => graph.name), ["Main"]);
+  assert.deepEqual(await entriesOf(), [copyId, mainId].sort(), "the other graph is untouched");
+  assert.ok((await readdir(knowledgeGraphPluginDir(h.appdir))).includes("entries"));
+  assert.equal(await h.refusal("counsel-chat", "knowledge_get", { id: legalId! }), "KNOWLEDGE_NOT_FOUND");
+  // The profile's stale selection is ignored: one graph left, so no graph need be named.
+  assert.match(await h.text("counsel-chat", "knowledge_search", { query: "alternatives pages competitor" }), new RegExp(mainId!));
+  const last = await h.user("DELETE", knowledgeRoutes.graphItem(main.id));
+  assert.equal(last.status, 400, "the last graph cannot be deleted");
+  assert.equal((await h.user("PATCH", knowledgeRoutes.graphItem(legal.id), { name: "Gone" })).status, 404);
+});
+
+test("one graph links at a time: a second graph's run waits behind the first, says so, and runs when it is done", async (t) => {
+  const h = await harness(t);
+  const legal = (await h.user("POST", knowledgeRoutes.graphs, { name: "Legal", globalChats: true })).body as KnowledgeGraphView;
+  for (const graphId of [KNOWLEDGE_ROOT_GRAPH_ID, legal.id]) {
+    assert.equal((await h.user("POST", withKnowledgeGraph(knowledgeRoutes.collections, graphId), { name: "Notes", description: "Notes." })).status, 201);
+  }
+  h.sessions.set("global", { profileId: null });
+  await h.text("global", "knowledge_save", { graph: "Main", entries: [{ body: "Alternatives pages: one page per competitor.", title: "Alternatives pages", collections: ["Notes"] }] });
+  await h.text("global", "knowledge_save", { graph: "Legal", entries: [{ body: "The supplier shall deliver the service.", title: "Supplier agreement", collections: ["Notes"] }] });
+  const mainLinking = h.linkings.get(KNOWLEDGE_ROOT_GRAPH_ID)!;
+  const legalLinking = h.linkings.get(legal.id)!;
+  assert.ok(mainLinking && legalLinking && mainLinking !== legalLinking, "each graph has its own linking");
+
+  // Both debounces end at the same moment.
+  const finished = (linking: KnowledgeLinkingService): boolean => linking.snapshot().recentRuns.some((run) => run.outcome !== "running");
+  const bothDone = new Promise<void>((resolve) => {
+    const check = (): void => {
+      if (!finished(mainLinking) || !finished(legalLinking)) return;
+      mainLinking.events.off("status", check);
+      legalLinking.events.off("status", check);
+      resolve();
+    };
+    mainLinking.events.on("status", check);
+    legalLinking.events.on("status", check);
+  });
+  await h.clock.advance(20_000);
+  await bothDone;
+
+  assert.equal(mainLinking.snapshot().lastRun?.outcome, "ok", JSON.stringify(mainLinking.snapshot()));
+  assert.equal(legalLinking.snapshot().lastRun?.outcome, "ok", JSON.stringify(legalLinking.snapshot()));
+  assert.equal(h.mykg.most, 1, "two graphs never ran myKG at the same time");
+  // Their worker chats belonged to different runs, one after the other.
+  const runs = [...new Set(h.workers.sessions.map((session) => session.runId))];
+  assert.equal(runs.length, 2);
+  // While it waited, the second graph's status named the graph it waited behind.
+  await h.knowledge.settled();
+  const waited = h.events
+    .filter((event) => event.type === KNOWLEDGE_STATUS_EVENT || event.type === KNOWLEDGE_GRAPH_STATUS_EVENT)
+    .map((event) => event.payload as KnowledgeStatus)
+    .filter((status) => status.linking.state === "queued" && status.linking.behind !== undefined);
+  assert.ok(waited.length > 0, "a waiting graph says which graph it waits behind");
+  for (const status of waited) assert.notEqual(status.linking.state === "queued" && status.linking.behind?.graphId, status.graphId);
+  // Each graph has its own concepts.
+  const statusOf = async (graphId: string) => (await h.user("GET", withKnowledgeGraph(knowledgeRoutes.status, graphId))).body as KnowledgeStatus;
+  assert.equal((await statusOf(KNOWLEDGE_ROOT_GRAPH_ID)).concepts, 1);
+  assert.equal((await statusOf(legal.id)).concepts, 1);
 });

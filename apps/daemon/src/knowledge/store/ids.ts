@@ -18,3 +18,8 @@ export function newKnowledgeEntryId(): string {
 export function newKnowledgeCollectionId(): string {
   return `kc_${base32(10)}`;
 }
+
+/** `kg_` + 10 lowercase base32 characters (50 random bits). Never the root graph's fixed id (base32 has no `0`). */
+export function newKnowledgeGraphId(): string {
+  return `kg_${base32(10)}`;
+}

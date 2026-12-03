@@ -21,7 +21,7 @@ import {
   type UpdateKnowledgeSettingsRequest
 } from "@orquester/api";
 
-import { event, status } from "../../lib/knowledge/fixtures.test-helpers";
+import { event, graph, graphs, legalGraph, status } from "../../lib/knowledge/fixtures.test-helpers";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -335,6 +335,43 @@ describe("the Knowledge Graph plugin section", () => {
     assert.ok(!calls.includes("rebuild"), "nothing before the confirmation");
     await click(buttonNamed("Rebuild"));
     assert.ok(calls.includes("rebuild"));
+  });
+
+  it("with several graphs: lists each with what it holds, adds up their tokens, and its details and Rebuild are the picked graph's", async () => {
+    const LEGAL = "kg_legal00000";
+    const list = graphs([
+      graph({ tokens: { week: { in: 1_000, out: 100 }, total: { in: 5_000, out: 500 } } }),
+      legalGraph({ entries: 37, concepts: 210, collections: 2, tokens: { week: { in: 2_000, out: 200 }, total: { in: 2_000, out: 200 } }, linking: { state: "running", runId: "kr_1", mode: "update", step: "pass2", progress: null, pendingEntries: 0 } })
+    ]);
+    const graphCalls: string[] = [];
+    const whole = {
+      ...api,
+      listKnowledgeGraphs: async () => list,
+      getKnowledgeStatus: async (_signal?: AbortSignal, graphId?: string | null) => status({ graphId: graphId ?? "kg_root000000", entries: graphId === LEGAL ? 37 : 2, lastError: graphId === LEGAL ? { message: "A contract could not be linked.", at: "2026-10-27T11:00:00.000Z" } : null }),
+      getKnowledgeRebuildEstimate: async (_signal?: AbortSignal, graphId?: string | null) => (graphCalls.push(`estimate@${graphId}`), { entries: 37, tasks: 90 }),
+      rebuildKnowledge: async (graphId?: string | null) => (graphCalls.push(`rebuild@${graphId}`), {})
+    };
+    await show();
+    useAppStore.setState({ api: whole as never });
+    await settle();
+
+    const rows = doc().querySelector('ul[aria-label="Knowledge graphs"]')!;
+    assert.ok(rows, "one line per graph");
+    assert.deepEqual([...rows.querySelectorAll("button")].map((b) => b.textContent?.replace(/\s+/g, " ").trim()), [
+      "Main2 entries · 3 concepts · 2 collections · Linking idle",
+      "Legalprivate37 entries · 210 concepts · 2 collections · Linking…"
+    ]);
+    assert.match(text(), /Tokens this week\s*3k in · 300 out/, "every graph's tokens together");
+    assert.equal(rows.querySelector('[data-knowledge-graph="kg_root000000"]')?.getAttribute("aria-pressed"), "true", "the graph the Knowledge tab shows");
+    assert.doesNotMatch(text(), /A contract could not be linked/);
+
+    await click(rows.querySelector(`[data-knowledge-graph="${LEGAL}"]`)!);
+    assert.equal(knowledgeStore.getState().graphId, LEGAL);
+    assert.match(text(), /A contract could not be linked\./, "the details are the picked graph's");
+    await click(buttonNamed("Rebuild “Legal”"));
+    assert.match(text(), /Rebuild the graph “Legal”\?/);
+    await click(buttonNamed("Rebuild"));
+    assert.deepEqual(graphCalls, [`estimate@${LEGAL}`, `rebuild@${LEGAL}`]);
   });
 
   it("shows the estimate of the latest confirmation, not one an earlier open asked for", async () => {

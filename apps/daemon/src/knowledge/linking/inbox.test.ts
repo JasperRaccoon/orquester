@@ -33,6 +33,7 @@ async function harness(
     budget?: { tasks: number; tokens: number };
     nextWaitMs?: number;
     contextFor?: InboxBrokerOptions["contextFor"];
+    systemPromptFor?: InboxBrokerOptions["systemPromptFor"];
     validate?: InboxBrokerOptions["validate"];
     maxGiveUpsPerTask?: number;
   } = {}
@@ -151,6 +152,30 @@ describe("InboxBroker", () => {
     const next = submitted.accepted ? submitted.next : null;
     assert.equal(next?.kind === "task" && next.task.taskId, d);
     assert.equal(next?.kind === "task" && next.task.instructions, "SYSTEM-NORMALIZE");
+  });
+
+  it("shows chats the graph's own prompt in place of myKG's (systemPromptFor), sent once like any instructions; the task file is untouched", async () => {
+    const h = await harness({ systemPromptFor: (system) => system.replace("ROOT PROMPT", "NEUTRAL PROMPT about contracts") });
+    const a = await h.addTask("ROOT PROMPT\n## SCHEMA", "entry A");
+    const b = await h.addTask("ROOT PROMPT\n## SCHEMA", "entry B");
+    const first = await h.broker.next("w1");
+    if (first.kind !== "task") return assert.fail("expected a task");
+    assert.equal(first.task.instructions, "NEUTRAL PROMPT about contracts\n## SCHEMA");
+    const second = await h.broker.submit("w1", a, "{}");
+    if (!second.accepted || second.next.kind !== "task") return assert.fail("expected the next task in the submit answer");
+    assert.equal(second.next.task.taskId, b);
+    assert.equal(second.next.task.instructions, null, "the prompt shown is not sent twice to a chat");
+    assert.equal(second.next.task.sameInstructionsAs, a);
+    assert.ok((await readFile(join(h.inbox, `${a}.task.json`), "utf8")).includes("ROOT PROMPT"), "what myKG wrote is what myKG reads back");
+    // A swap that fails costs only the swap: the task is shown with myKG's prompt.
+    const broken = await harness({
+      systemPromptFor: () => {
+        throw new Error("no prompts on disk");
+      }
+    });
+    await broken.addTask("ROOT PROMPT", "entry");
+    const shown = await broken.broker.next("w1");
+    assert.equal(shown.kind === "task" && shown.task.instructions, "ROOT PROMPT");
   });
 
   it("refuses an answer that does not parse and keeps the task with the chat to redo it", async () => {

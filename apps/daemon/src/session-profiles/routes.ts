@@ -25,6 +25,7 @@ import {
   SESSION_PROFILE_ITEM_KINDS,
   SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN,
   SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX,
+  SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX,
   isSessionProfileAgentId,
   sessionProfileRoutes,
   sessionProfileScopeProblem,
@@ -549,6 +550,16 @@ function parseSettings(raw: unknown, field: string): SessionProfileSettingsDraft
       if (typeof id !== "string" || !SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN.test(id)) throw invalid(`${field}.knowledgeCollections[${index}] is not a collection id.`);
     }
     settings.knowledgeCollections = ids as string[];
+  }
+  if (raw.knowledgeGraphs !== undefined) {
+    const ids = raw.knowledgeGraphs;
+    if (!Array.isArray(ids) || ids.length > SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX) {
+      throw invalid(`${field}.knowledgeGraphs must be an array of at most ${SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX} graph ids.`);
+    }
+    for (const [index, id] of ids.entries()) {
+      if (typeof id !== "string" || !SESSION_PROFILE_KNOWLEDGE_COLLECTION_ID_PATTERN.test(id)) throw invalid(`${field}.knowledgeGraphs[${index}] is not a graph id.`);
+    }
+    settings.knowledgeGraphs = ids as string[];
   }
   return settings;
 }

@@ -44,7 +44,15 @@ export async function advertisedFor(testCase: ToolUseCase, home: string, cwd: st
     boxesAvailable: toolsets.boxes === true,
     devicesAvailable: toolsets.devices === true,
     ...(toolsets.knowledge !== undefined
-      ? { knowledge: { enabled: true, worker: false, searchable: toolsets.knowledge.length > 0, visibleCollectionNames: toolsets.knowledge } }
+      ? {
+          knowledge: {
+            enabled: true,
+            worker: false,
+            searchable: toolsets.knowledge.length > 0,
+            visibleCollectionNames: toolsets.knowledge,
+            ...(toolsets.knowledgeGraphs ? { graphs: toolsets.knowledgeGraphs } : {})
+          }
+        }
       : {})
   });
   const definitions = await buildChatToolDefinitions();

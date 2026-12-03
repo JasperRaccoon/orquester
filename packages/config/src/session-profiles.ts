@@ -154,7 +154,8 @@ export type SessionProfileItemRecord = z.infer<typeof sessionProfileItemRecordSc
  * the rewrite — means the default (`SESSION_PROFILE_DEFAULT_SETTINGS` in `@orquester/api`),
  * applied where the settings are used. `hideBuiltinSkills` is normally an object of agent →
  * boolean; `claudeWorkflowTool` a boolean; `knowledgeCollections` (Knowledge Graph plugin) an
- * array of collection ids — absent means none ticked, and ids of deleted collections are kept.
+ * array of collection ids — absent means none ticked, and ids of deleted collections are kept;
+ * `knowledgeGraphs` an array of graph ids its chats see whole — absent means none.
  * `claudeBuiltinTools` (daemon-internal, set only on managed profiles, never on the wire):
  * `false` launches Claude with no built-in tools.
  */
@@ -163,6 +164,7 @@ export const sessionProfileSettingsRecordSchema = z
     hideBuiltinSkills: z.unknown().optional(),
     claudeWorkflowTool: z.unknown().optional(),
     knowledgeCollections: z.unknown().optional(),
+    knowledgeGraphs: z.unknown().optional(),
     claudeBuiltinTools: z.unknown().optional()
   })
   .passthrough();

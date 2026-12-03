@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { KNOWLEDGE_ROOT_GRAPH_ID } from "./knowledge-graphs.ts";
 import { SECRET_BLOBS_DIR_NAME } from "./secret-files.ts";
 import { readAccountPolicy, type AccountPolicy } from "./workflows.ts";
 
@@ -208,34 +209,56 @@ export function knowledgeGraphPluginDir(baseDir: string): string {
   return joinPath(pluginsDir(baseDir), "knowledge-graph");
 }
 
-export function knowledgeEntriesDir(baseDir: string): string {
-  return joinPath(knowledgeGraphPluginDir(baseDir), "entries");
+/**
+ * Where the graphs other than the root graph live: `graphs/<graphId>/`, each with the layout the
+ * plugin directory has for the root graph (docs/superpowers/specs/2026-12-03-knowledge-multiple-graphs-design.md, "Storage").
+ */
+export function knowledgeGraphsDir(baseDir: string): string {
+  return joinPath(knowledgeGraphPluginDir(baseDir), "graphs");
 }
 
-export function knowledgeCollectionsPath(baseDir: string): string {
-  return joinPath(knowledgeGraphPluginDir(baseDir), "collections.json");
+/**
+ * One graph's own directory: the plugin directory itself for the root graph (the knowledge base
+ * from before graphs existed, never moved), else `graphs/<graphId>`. Every per-graph helper below
+ * takes it as `graphDir`; left out, they answer the root graph's paths.
+ */
+export function knowledgeGraphDir(baseDir: string, graphId: string): string {
+  return graphId === KNOWLEDGE_ROOT_GRAPH_ID ? knowledgeGraphPluginDir(baseDir) : joinPath(knowledgeGraphsDir(baseDir), graphId);
 }
 
-export function knowledgeIndexDir(baseDir: string): string {
-  return joinPath(knowledgeGraphPluginDir(baseDir), "index");
+/** A graph's record (`knowledge-graphs.ts`), inside its own directory. */
+export function knowledgeGraphRecordPath(graphDir: string): string {
+  return joinPath(graphDir, "graph.json");
 }
 
-export function knowledgeMykgDir(baseDir: string): string {
-  return joinPath(knowledgeGraphPluginDir(baseDir), "mykg");
+export function knowledgeEntriesDir(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
+  return joinPath(graphDir, "entries");
+}
+
+export function knowledgeCollectionsPath(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
+  return joinPath(graphDir, "collections.json");
+}
+
+export function knowledgeIndexDir(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
+  return joinPath(graphDir, "index");
+}
+
+export function knowledgeMykgDir(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
+  return joinPath(graphDir, "mykg");
 }
 
 /** What myKG reads: one generated `<entryId>.md` per entry, no frontmatter, no collections. */
-export function knowledgeMykgInputDir(baseDir: string): string {
-  return joinPath(knowledgeMykgDir(baseDir), "input");
+export function knowledgeMykgInputDir(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
+  return joinPath(knowledgeMykgDir(baseDir, graphDir), "input");
 }
 
-export function knowledgeStatePath(baseDir: string): string {
-  return joinPath(knowledgeGraphPluginDir(baseDir), "state.json");
+export function knowledgeStatePath(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
+  return joinPath(graphDir, "state.json");
 }
 
 /** The automatic concept merges overlaid on myKG's graph (`knowledge-concept-merges.ts`). */
-export function knowledgeConceptMergesPath(baseDir: string): string {
-  return joinPath(knowledgeGraphPluginDir(baseDir), "concept-merges.json");
+export function knowledgeConceptMergesPath(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
+  return joinPath(graphDir, "concept-merges.json");
 }
 
 export function knowledgeRuntimeDir(baseDir: string): string {
@@ -248,33 +271,33 @@ export function knowledgeWorkersDir(baseDir: string): string {
 }
 
 /** `HOME` of the myKG child, so it writes nothing into the user's real home. */
-export function knowledgeMykgHomeDir(baseDir: string): string {
-  return joinPath(knowledgeGraphPluginDir(baseDir), "mykg-home");
+export function knowledgeMykgHomeDir(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
+  return joinPath(graphDir, "mykg-home");
 }
 
 /** LLM pair checks of two entries (phase 2 spec, "Pair checks"; schema in `knowledge-linking.ts`). */
-export function knowledgePairChecksPath(baseDir: string): string {
-  return joinPath(knowledgeGraphPluginDir(baseDir), "pair-checks.json");
+export function knowledgePairChecksPath(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
+  return joinPath(graphDir, "pair-checks.json");
 }
 
 /** Topic names an LLM gave similarity clusters (`knowledge-cluster-labels.ts`). */
-export function knowledgeClusterLabelsPath(baseDir: string): string {
-  return joinPath(knowledgeGraphPluginDir(baseDir), "cluster-labels.json");
+export function knowledgeClusterLabelsPath(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
+  return joinPath(graphDir, "cluster-labels.json");
 }
 
 /** Neutral, attributed summaries an LLM wrote of concepts (`knowledge-concept-summaries.ts`). */
-export function knowledgeConceptSummariesPath(baseDir: string): string {
-  return joinPath(knowledgeGraphPluginDir(baseDir), "concept-summaries.json");
+export function knowledgeConceptSummariesPath(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
+  return joinPath(graphDir, "concept-summaries.json");
 }
 
 /** Names and neutral summaries an LLM wrote of concept families (`knowledge-concept-families.ts`). */
-export function knowledgeConceptFamiliesPath(baseDir: string): string {
-  return joinPath(knowledgeGraphPluginDir(baseDir), "concept-families.json");
+export function knowledgeConceptFamiliesPath(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
+  return joinPath(graphDir, "concept-families.json");
 }
 
 /** The pair checks' own inbox (`agent_inbox/`, `agent_outbox/`), answered by worker chats between linking runs. */
-export function knowledgePairChecksInboxDir(baseDir: string): string {
-  return joinPath(knowledgeGraphPluginDir(baseDir), "pair-checks");
+export function knowledgePairChecksInboxDir(baseDir: string, graphDir: string = knowledgeGraphPluginDir(baseDir)): string {
+  return joinPath(graphDir, "pair-checks");
 }
 
 // appendNodeRequireOption lives in ./tooling.ts (re-exported below) beside the per-target path helpers.
@@ -3541,6 +3564,7 @@ export * from "./tooling.ts";
 // boxes:
 export * from "./box-mcp.ts";
 export * from "./knowledge-store.ts";
+export * from "./knowledge-graphs.ts";
 export * from "./knowledge-concept-merges.ts";
 export * from "./knowledge-cluster-labels.ts";
 export * from "./knowledge-concept-summaries.ts";

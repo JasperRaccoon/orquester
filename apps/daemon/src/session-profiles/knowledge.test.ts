@@ -11,11 +11,11 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import Fastify from "fastify";
-import { sessionProfileRoutes, type SessionProfileDetail } from "@orquester/api";
+import { SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX, SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX, sessionProfileRoutes, type SessionProfileDetail } from "@orquester/api";
 import { sessionProfileDir } from "@orquester/config";
 
 import { SessionProfileImports, type SessionProfileGlobalConfig, type SessionProfileScanner } from "./imports.ts";
-import { profileKnowledgeCollections, profilesForCollection } from "./knowledge.ts";
+import { profileKnowledgeCollections, profileKnowledgeSelection, profilesForCollection } from "./knowledge.ts";
 import { profileLayout } from "./layout.ts";
 import { registerSessionProfileRoutes } from "./routes.ts";
 import { SessionProfileService } from "./service.ts";
@@ -65,7 +65,7 @@ describe("settings.knowledgeCollections", () => {
   it("refuses what is not a list of collection ids, or too many", async () => {
     const { store } = await setup();
     const profile = await store.create({ name: "P" });
-    for (const bad of [["../x"], ["has space"], [""], Array.from({ length: 101 }, (_, index) => `kc_${index}`)]) {
+    for (const bad of [["../x"], ["has space"], [""], Array.from({ length: SESSION_PROFILE_KNOWLEDGE_COLLECTIONS_MAX + 1 }, (_, index) => `kc_${index}`)]) {
       await assert.rejects(store.update(profile.manifest.id, String(profile.manifest.revision), { settings: { knowledgeCollections: bad } }), (error: { code?: string }) => error.code === "INVALID_REQUEST");
     }
   });
@@ -119,6 +119,39 @@ describe("settings.knowledgeCollections", () => {
     raw.revision += 1;
     await writeFile(file, JSON.stringify(raw));
     assert.deepEqual(await profileKnowledgeCollections(store, profile.manifest.id), [SEO]);
+  });
+});
+
+describe("settings.knowledgeGraphs", () => {
+  const LEGAL = "kg_legal00000";
+
+  it("graphs seen whole are stored beside the ticked collections, replaced, validated and read by the plugin", async () => {
+    const { store, service } = await setup();
+    const bare = await service.create({ name: "Bare" });
+    assert.equal("knowledgeGraphs" in bare.settings, false, "never set: absent on the wire");
+    assert.deepEqual(await profileKnowledgeSelection(store, bare.id), { collections: [], graphs: [] });
+
+    const created = await service.create({ name: "Legal", settings: { knowledgeGraphs: [LEGAL, LEGAL], knowledgeCollections: [SEO] } });
+    assert.deepEqual(created.settings.knowledgeGraphs, [LEGAL]);
+    assert.deepEqual(await profileKnowledgeSelection(store, created.id), { collections: [SEO], graphs: [LEGAL] });
+
+    // Changing the collections leaves the graphs alone; `[]` clears them.
+    const kept = await service.update(created.id, { revision: created.revision, settings: { knowledgeCollections: [ADS] } });
+    assert.deepEqual(kept.settings.knowledgeGraphs, [LEGAL]);
+    const cleared = await service.update(created.id, { revision: kept.revision, settings: { knowledgeGraphs: [] } });
+    assert.deepEqual(await profileKnowledgeSelection(store, created.id), { collections: [ADS], graphs: [] });
+
+    for (const bad of [["../x"], [""], Array.from({ length: SESSION_PROFILE_KNOWLEDGE_GRAPHS_MAX + 1 }, (_, index) => `kg_${index}`)]) {
+      await assert.rejects(service.update(created.id, { revision: cleared.revision, settings: { knowledgeGraphs: bad } }), (error: { code?: string }) => error.code === "INVALID_REQUEST");
+    }
+  });
+
+  it("a duplicate keeps the graphs, and the plugin lists the profiles that see a graph whole", async () => {
+    const { store, service } = await setup();
+    const profile = await service.create({ name: "Legal", settings: { knowledgeGraphs: [LEGAL] } });
+    const copy = await service.duplicate(profile.id);
+    assert.deepEqual(copy.settings.knowledgeGraphs, [LEGAL]);
+    assert.deepEqual((await profilesForCollection(store)).get(LEGAL)?.map((entry) => entry.id).sort(), [copy.id, profile.id].sort());
   });
 });
 

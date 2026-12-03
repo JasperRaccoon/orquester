@@ -154,6 +154,14 @@ export interface InboxBrokerOptions {
    * answers is the one shown.
    */
   contextFor?: (envelope: InboxTaskEnvelope, room: number) => Promise<string | null>;
+  /**
+   * The system prompt worker chats are shown for a task, given the one myKG wrote (multiple graphs
+   * spec, "Indexing prompts": a graph other than the root graph is indexed with subject-neutral
+   * prompts and its own subject). Applied as a task is read, so the instructions sent, their
+   * sizes and the answers reused within the run are all of the prompt shown. The task file, its id
+   * and myKG's answer cache are untouched. Absent: myKG's own prompt.
+   */
+  systemPromptFor?: (system: string) => string;
   /** A stricter check of a parsed answer for some steps (or tasks): an error message refuses it like a parse error. */
   validate?: (step: string, value: unknown, taskId: string) => string | null;
   /**
@@ -247,6 +255,7 @@ export class InboxBroker {
   private readonly watchFn: InboxWatch | null;
   private readonly logger: InboxBrokerOptions["logger"];
   private readonly contextFor: InboxBrokerOptions["contextFor"];
+  private readonly systemPromptFor: InboxBrokerOptions["systemPromptFor"];
   private readonly validate: InboxBrokerOptions["validate"];
   private readonly maxGiveUps: number;
   private inbox: string | null = null;
@@ -274,6 +283,7 @@ export class InboxBroker {
     this.watchFn = options.watch === undefined ? nodeWatch : options.watch;
     this.logger = options.logger;
     this.contextFor = options.contextFor;
+    this.systemPromptFor = options.systemPromptFor;
     this.validate = options.validate;
     this.maxGiveUps = options.maxGiveUpsPerTask ?? Number.POSITIVE_INFINITY;
   }
@@ -628,6 +638,14 @@ export class InboxBroker {
         envelope = readEnvelope(JSON.parse(await this.files.readFile(join(inbox, name))), id);
       } catch {
         envelope = null;
+      }
+      if (envelope && this.systemPromptFor) {
+        // What the chats are shown instead of myKG's prompt; a failure costs only the swap.
+        try {
+          envelope = { ...envelope, system: this.systemPromptFor(envelope.system) };
+        } catch (error) {
+          this.logger?.warn("knowledge inbox: a task's prompt could not be swapped for the graph's own", { taskId: id, error: String(error) });
+        }
       }
       if (!envelope) {
         // A task file this broker cannot read: left for a later scan (never answered blindly).

@@ -308,6 +308,8 @@ export interface KnowledgeListViewProps {
   onEditCollection: (collection: KnowledgeCollectionView) => void;
   /** The Graph / List toggle, at the end of the top bar. */
   toolbarEnd: React.ReactNode;
+  /** What leads the header (the Knowledge view's graph selector). */
+  toolbarStart?: React.ReactNode;
 }
 
 export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
@@ -322,7 +324,8 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
   onSelect,
   onNewCollection,
   onEditCollection,
-  toolbarEnd
+  toolbarEnd,
+  toolbarStart
 }) => {
   const searching = isSearching(query);
   const filtered = hasFilters(query);
@@ -526,6 +529,7 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
 
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-800 px-4">
+          {toolbarStart}
           <h2 className="min-w-0 truncate text-sm font-medium text-neutral-100">{heading}</h2>
           {current?.description && <span className="hidden min-w-0 truncate text-xs text-neutral-500 md:inline">{current.description}</span>}
           {/* The sidebar's edit button, where the sidebar is hidden. */}
