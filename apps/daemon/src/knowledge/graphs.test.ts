@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { KNOWLEDGE_GRAPHS_MAX } from "@orquester/api";
-import { KNOWLEDGE_ROOT_GRAPH_ID, knowledgeGraphPluginDir, knowledgeGraphRecordPath, knowledgeGraphsDir, knowledgeRuntimeDir } from "@orquester/config";
+import { KNOWLEDGE_ROOT_GRAPH_ID, knowledgeGraphPluginDir, knowledgeGraphRecordPath, knowledgeGraphTransferPath, knowledgeGraphsDir, knowledgeRuntimeDir } from "@orquester/config";
 
 import { KnowledgeGraphRegistry } from "./graphs.ts";
 import { silentLogger } from "./search/test-fakes.ts";
@@ -178,4 +178,62 @@ test(`at most ${KNOWLEDGE_GRAPHS_MAX} graphs`, async (t) => {
   const registry = await open(appdir);
   for (let n = registry.list().length; n < KNOWLEDGE_GRAPHS_MAX; n += 1) await registry.create({ name: `Graph ${n}` });
   await assert.rejects(registry.create({ name: "One too many" }), (error: { code?: string }) => error.code === "KNOWLEDGE_INVALID");
+});
+
+/** A graph file unpacked where an import leaves it: a `graphs/.transfer-…` directory with the graph's own files. */
+async function unpackedImport(appdir: string, name: string): Promise<string> {
+  const dir = knowledgeGraphTransferPath(appdir, name);
+  await mkdir(join(dir, "entries"), { recursive: true });
+  await writeFile(join(dir, "entries", "ke_bbbbbbbbbbbb.md"), "---\nid: ke_bbbbbbbbbbbb\n---\nbody\n");
+  return dir;
+}
+
+test("an imported graph becomes a new private graph in one step, keeps the prompts it was built with, and a taken name is numbered", async (t) => {
+  const appdir = await appdirOf(t);
+  await legacyBase(appdir);
+  const registry = await open(appdir);
+
+  const first = await registry.adoptImported(await unpackedImport(appdir, "one"), { name: "Main", description: "Apps and SaaS.", subject: "", prompts: "original" });
+  assert.deepEqual(
+    { name: first.info.name, description: first.info.description, root: first.info.root, globalChats: first.info.globalChats, prompts: first.info.prompts },
+    { name: "Main (2)", description: "Apps and SaaS.", root: false, globalChats: false, prompts: "original" }
+  );
+  assert.notEqual(first.info.id, KNOWLEDGE_ROOT_GRAPH_ID);
+  assert.equal(first.dir, join(knowledgeGraphsDir(appdir), first.info.id));
+  assert.equal(await readFile(join(first.dir, "entries", "ke_bbbbbbbbbbbb.md"), "utf8"), "---\nid: ke_bbbbbbbbbbbb\n---\nbody\n");
+  assert.equal(await exists(knowledgeGraphTransferPath(appdir, "one")), false, "the unpacked directory IS the graph now");
+  // The original prompts take no subject: one cannot be set on it, as on the root graph.
+  assert.equal((await registry.update(first.info.id, { subject: "Legal documents." }))!.info.subject, "");
+
+  const second = await registry.adoptImported(await unpackedImport(appdir, "two"), { name: "Legal", description: "", subject: "Contracts.", prompts: "neutral" });
+  assert.deepEqual({ name: second.info.name, subject: second.info.subject, prompts: second.info.prompts }, { name: "Legal", subject: "Contracts.", prompts: "neutral" });
+  assert.equal((await registry.update(second.info.id, { subject: "Contracts and bylaws." }))!.info.subject, "Contracts and bylaws.");
+
+  // Each graph says its prompts; a graph made here says them by its place.
+  const made = await registry.create({ name: "Notes" });
+  const told = (list: ReturnType<typeof registry.list>) => Object.fromEntries(list.map((graph) => [graph.info.name, [graph.info.prompts, graph.info.globalChats]]));
+  const expected = { Main: ["original", true], "Main (2)": ["original", false], Legal: ["neutral", false], Notes: ["neutral", false] };
+  assert.deepEqual(told(registry.list()), expected);
+  // All of it survives a restart.
+  const again = await open(appdir);
+  assert.deepEqual(told(again.list()), expected);
+  assert.equal(again.get(made.info.id)!.info.subject, "");
+});
+
+test("an import is refused at the most graphs the plugin keeps, and what an import or export that did not finish left is removed at the next start", async (t) => {
+  const appdir = await appdirOf(t);
+  const registry = await open(appdir);
+  for (let i = 1; i < KNOWLEDGE_GRAPHS_MAX; i += 1) await registry.create({ name: `Graph ${i}` });
+  const dir = await unpackedImport(appdir, "over");
+  await assert.rejects(registry.adoptImported(dir, { name: "One more", description: "", subject: "", prompts: "neutral" }), /already 20 graphs/);
+  assert.equal(registry.list().length, KNOWLEDGE_GRAPHS_MAX);
+  assert.equal(await exists(join(dir, "graph.json")), false, "no record was written for it");
+
+  // The daemon stopped with an upload, an unpacked file and an export in flight.
+  await writeFile(knowledgeGraphTransferPath(appdir, "abc.upload"), "zip bytes");
+  await writeFile(knowledgeGraphTransferPath(appdir, "abc.zip"), "zip bytes");
+  const again = await open(appdir);
+  assert.equal(again.list().length, KNOWLEDGE_GRAPHS_MAX, "none of them is read as a graph");
+  assert.deepEqual((await readdir(knowledgeGraphsDir(appdir))).filter((name) => name.startsWith(".")), []);
+  assert.deepEqual(again.notices(), []);
 });

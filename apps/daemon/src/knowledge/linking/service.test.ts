@@ -893,6 +893,48 @@ describe("KnowledgeLinkingService — runs against a fake myKG and fake worker c
   });
 });
 
+describe("KnowledgeLinkingService — runs held off while the graph's files are copied", () => {
+  it("no run starts while a copy holds them off; the run that came due starts once it lets go", async () => {
+    const h = await harness();
+    await h.service.start();
+    h.service.entriesChanged(await h.store.put(ID(1), "entry 1"));
+    let letGo!: () => void;
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    const copy = h.service.withoutRuns(async () => {
+      await held;
+      return "copied";
+    });
+    // The debounce ends while the copy is still reading.
+    await h.clock.advance(20_000);
+    await flushAsync();
+    assert.deepEqual(await h.log(), [], "myKG was not started");
+    assert.equal((await readState(h)).currentRun, null);
+    letGo();
+    assert.equal(await copy, "copied");
+    await h.clock.advance(1);
+    await h.until(ranOk(h, 1));
+    assert.equal(h.store.linkStates.get(ID(1)), "linked");
+  });
+
+  it("a copy is refused while a run is recorded, running or waiting to resume", async () => {
+    const h = await harness({ accounts: ["a1"], behaviour: { a1: { limitAfter: 1, resetsAt: "2026-10-23T15:00:00.000Z" } } });
+    h.settings.value.concurrency = 1;
+    await h.service.start();
+    for (let i = 1; i <= 2; i += 1) h.service.entriesChanged(await h.store.put(ID(i), `entry ${i}`));
+    await h.clock.advance(20_000);
+    await h.until(() => h.service.status().state === "paused");
+    let copied = false;
+    await assert.rejects(
+      h.service.withoutRuns(async () => {
+        copied = true;
+      }),
+      (error) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_BUSY"
+    );
+    assert.equal(copied, false);
+    await h.service.stop();
+  });
+});
+
 describe("KnowledgeLinkingService — pair-check chats a crashed daemon left", () => {
   it("are interrupted, their tokens counted, closed and marked done at start; a run's own chats are left to its resume", async () => {
     const h = await harness();

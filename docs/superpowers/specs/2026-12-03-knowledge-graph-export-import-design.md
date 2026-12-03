@@ -159,8 +159,11 @@ builder's, following the existing graph dialog and the Agent Profile import.
   info on the wire gains one optional field saying which prompt set the graph uses; a client
   that does not know it shows the field as before. *(My call.)*
 - The concept graph's two path files (`intermediate/raw_input_folder.json`,
-  `intermediate/working_directory.json`) are rewritten to the new graph's paths, in the shape
-  myKG 0.4.10 writes them, so the input folder is still the session's first, unprefixed folder.
+  `intermediate/working_directory.json`) do not travel: an export leaves them out and an import
+  removes them if a file brings them. myKG 0.4.10 then registers the new graph's input folder
+  as the session's first, unprefixed folder and writes both files again (`folder_registry.py`
+  `load`/`register`, `cli.py`). *(Built this way instead of rewriting them: nothing of myKG's
+  file shapes is written by Orquester.)*
 - Search vectors (entries and concepts) are rebuilt in the background by the existing indexing.
   Until they are ready the graph behaves as any graph whose vectors are still being computed.
 - All or nothing: the file is unpacked and checked in a place the graph registry never reads
@@ -197,8 +200,7 @@ state.json                 reduced: the myKG session name, the schema counters, 
                            an error, runs, workers or tokens
 concept-merges.json, pair-checks.json, cluster-labels.json,
 concept-summaries.json, concept-families.json
-mykg/input/…               the daemon's input copies, byte for byte (myKG's manifest hashes them)
-mykg/mykg_sessions/<session>/…   the concept graph, without run.log
+mykg/mykg_sessions/<session>/…   the concept graph, without run.log and the two path files
 ```
 
 Import accepts exactly this list and reads `state.json` through an allowlist of fields.
@@ -209,7 +211,9 @@ Import accepts exactly this list and reads `state.json` through an allowlist of 
 - `graph.json` itself (the id, `globalChats`, dates), Agent Profile selections;
 - linking runs, worker records, token counts, pauses, last errors, `run.log`;
 - the search index (`index/`), `mykg-home/`, `pair-checks/` (the round broker's inbox/outbox),
-  `mykg/mykg_config.yaml` (rewritten before every run);
+  `mykg/mykg_config.yaml` (rewritten before every run), `mykg/input/` (the store writes it
+  again from the entries when the graph opens, byte for byte);
+- the two path files of the concept graph (see "Import");
 - anything outside the graph's own files (`runtime/`, `workers/`, settings, other graphs).
 
 The export is built from an allowlist, so a file a later version adds does not travel until it
@@ -260,8 +264,9 @@ chat or account id anywhere in the zip.
    insights answer the same on both.
 2. **Incremental linking after import** (the anti-goal): with the end-to-end harness that runs a
    real myKG child against scripted answers, save one new document on the imported graph and
-   assert myKG asks tasks for that document only. The same test with the path rewrite removed
-   must fail.
+   assert myKG asks tasks for that document only. The harness's myKG is a stand-in that does
+   not model the folder registry, so the path files are also checked once by hand against the
+   installed myKG on a temporary copy of the real base (item 5).
 3. **Prompt set:** an imported root-built graph still shows worker chats myKG's own prompts; an
    imported neutral graph the neutral ones with its subject. A source graph with a rebuild
    requested or a failed last run imports without a rebuild or a full run starting.

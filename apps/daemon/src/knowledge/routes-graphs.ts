@@ -18,7 +18,7 @@
  *   unread closes the connection.
  */
 
-import { createReadStream } from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -33,7 +33,7 @@ import {
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 
 import { contentDisposition } from "../download.ts";
-import { acceptRawBody, declaredLengthExceedsCap, discardUpload, isUploadTooLarge, receiveUpload } from "../upload-stream.ts";
+import { declaredLengthExceedsCap, discardUpload, isUploadTooLarge, receiveUpload } from "../upload-stream.ts";
 import type { KnowledgeSettingsPort } from "./ports.ts";
 import { KnowledgeError, type KnowledgeLogger, knowledgeFrameworkError } from "./store/errors.ts";
 
@@ -158,8 +158,16 @@ function registerGraphRoutes(app: FastifyInstance, deps: KnowledgeGraphRoutesDep
     handle(async (request, reply) => {
       userOnly(request);
       const file = await deps.exportGraph((request.params as { id: string }).id);
-      const stream = createReadStream(file.path);
-      // Sent or not (a client that went away destroys the stream): the scratch file goes.
+      let handle: FileHandle;
+      try {
+        handle = await open(file.path, "r");
+      } finally {
+        // Once it is open the scratch file is unlinked: its bytes are read from the open handle, and
+        // nothing is left on disk whether the download finishes, is abandoned, or the daemon stops.
+        await file.discard();
+      }
+      const stream = handle.createReadStream();
+      // Where an open file cannot be unlinked, it goes when the stream closes (sent or abandoned).
       stream.once("close", () => void file.discard());
       return reply
         .code(200)
@@ -172,9 +180,11 @@ function registerGraphRoutes(app: FastifyInstance, deps: KnowledgeGraphRoutesDep
     })
   );
 
-  // The upload, in its own scope: only it accepts a raw octet-stream body.
+  // The upload, in its own scope: only here is a body handed over as the raw stream, whatever its
+  // media type, so the route itself answers the one it does not take (never a JSON parser's error).
   app.register(async (upload) => {
-    acceptRawBody(upload);
+    upload.removeAllContentTypeParsers();
+    upload.addContentTypeParser("*", (_request, payload, done) => done(null, payload));
     upload.setErrorHandler((error, _request, reply) => fail(reply, knowledgeFrameworkError(error) ?? error));
 
     const tooLarge = (): KnowledgeError => new KnowledgeError("KNOWLEDGE_TOO_LARGE", `The file is larger than ${Math.floor(MAX_UPLOAD_BYTES / (1024 * 1024))} MB.`);
