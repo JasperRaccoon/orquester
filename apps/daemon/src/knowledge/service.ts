@@ -40,12 +40,19 @@ import {
   type SessionOwner,
   type UpdateKnowledgeGraphRequest
 } from "@orquester/api";
-import { knowledgeClusterLabelsPath, knowledgeConceptFamiliesPath, knowledgeConceptMergesPath, knowledgeConceptSummariesPath, knowledgeIndexDir } from "@orquester/config";
+import {
+  KNOWLEDGE_ROOT_GRAPH_ID,
+  knowledgeClusterLabelsPath,
+  knowledgeConceptFamiliesPath,
+  knowledgeConceptMergesPath,
+  knowledgeConceptSummariesPath,
+  knowledgeIndexDir
+} from "@orquester/config";
 
 import { profileKnowledgeSelection, profilesForCollection } from "../session-profiles/knowledge.ts";
 import type { SessionProfileStore } from "../session-profiles/store.ts";
 import type { ManifestKnowledge } from "../session-tools/manifest.ts";
-import { KnowledgeGraphRegistry, type KnowledgeGraphEntry } from "./graphs.ts";
+import { KNOWLEDGE_ROOT_GRAPH_NAME, KnowledgeGraphRegistry, type KnowledgeGraphEntry } from "./graphs.ts";
 import { KnowledgeRuntimeTracker, type KnowledgeRuntimeTrackerOptions } from "./install/runtime.ts";
 import type { KnowledgeLinkGraphView } from "./linking/context.ts";
 import { graphSystemPrompt } from "./linking/prompts.ts";
@@ -419,6 +426,10 @@ export class KnowledgeService {
       // The open graphs, in order, each with its collections in the store's order; none while they cannot open.
       graphs: async () => {
         await this.ready().catch(() => null);
+        // Asked before the graphs were read (the daemon is still starting): one open graph with no
+        // collection named yet, which is what every chat was told then. Tool calls resolve the real
+        // graphs when they are made.
+        if (this.registry === null) return [{ id: KNOWLEDGE_ROOT_GRAPH_ID, name: KNOWLEDGE_ROOT_GRAPH_NAME, globalChats: true, collections: [] }];
         return this.openGraphs().map(({ entry, opening }) => ({
           id: entry.info.id,
           name: entry.info.name,

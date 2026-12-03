@@ -155,7 +155,10 @@ export class KnowledgeGraphRegistry {
     return this.order[0]!;
   }
 
-  /** What loading had to repair (a record moved aside, a graph brought back private), for the status. */
+  /**
+   * What loading had to repair (a record moved aside, a graph brought back private), for the
+   * status — until the user next creates, changes or deletes a graph: they have dealt with it then.
+   */
   notices(): readonly string[] {
     return this.noticeList;
   }
@@ -211,6 +214,7 @@ export class KnowledgeGraphRegistry {
       await this.write(record);
       this.records.set(id, record);
       this.sort();
+      this.noticeList.length = 0;
       return this.entry(id)!;
     });
   }
@@ -231,6 +235,7 @@ export class KnowledgeGraphRegistry {
       next.updatedAt = this.now().toISOString();
       await this.write(next);
       this.records.set(id, next);
+      this.noticeList.length = 0;
       return this.entry(id)!;
     });
   }
@@ -247,6 +252,7 @@ export class KnowledgeGraphRegistry {
       await this.write({ ...record, deletedAt: this.now().toISOString() });
       this.records.delete(id);
       this.sort();
+      this.noticeList.length = 0;
       return true;
     });
   }

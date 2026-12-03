@@ -1,6 +1,6 @@
 # Knowledge Graph plugin: several independent graphs
 
-Status: approved 2026-12-03.
+Status: approved 2026-12-03; implemented.
 
 Builds on `2026-10-23-knowledge-graph-plugin-design.md` (the plugin),
 `2026-10-27-knowledge-retrieval-phase0-1-design.md` (search) and
@@ -31,7 +31,7 @@ independent, with the user choosing which chats see which.
   the single knowledge base does today.
 - **Private graph:** a graph with that switch off. Only chats whose Agent Profile selects it
   know it exists.
-- **Default graph:** the oldest graph (see "Storage"). It is what a caller that names no graph
+- **Default graph:** the first graph: the root graph while it exists, else the oldest (see "Storage"). It is what a caller that names no graph
   gets where exactly one answer is needed (older clients, see "Compatibility").
 
 ## Goals (user decisions unless marked)
@@ -130,7 +130,11 @@ The user handed the how to me; A is my pick.
   on). An unreadable record is moved aside, not overwritten. The status says what happened.
 - Deleting the root graph removes its record and its own files. Afterwards there is no root
   graph, and new graphs are never created in the plugin directory itself.
-- Graphs are listed oldest first (`createdAt`, then id); the first is the default graph.
+- Graphs are listed with the root graph first, then oldest first (`createdAt`, then id); the first
+  is the default graph.
+- A deletion marks the record first (`deletedAt`), so a daemon that stops half-way finishes it at
+  its next start. A directory under `graphs/` with no record and no entries or collections is what
+  an unfinished creation or deletion left, and is removed.
 - Shared, never per graph: `runtime/` (uv, the myKG venv, the embedding model), the plugin's
   settings on its `plugins.json` record, the worker chats' working directory, the hidden
   "Knowledge indexer" Agent Profile.
@@ -193,7 +197,7 @@ exists), **all of it**, or **some collections**.
 | Profile that selects the whole graph | all, Unfiled included | all, Unfiled included |
 | Profile that ticks some of its collections | those collections | those collections |
 | Profile that selects nothing in it | no collection, but may save into it (today's rule) | nothing |
-| Profile deleted, unknown session, unreadable profile | no collection, no graph | nothing |
+| Profile deleted, unknown session, unreadable profile | as a profile that selects nothing | nothing |
 | The plugin's worker sessions | nothing | nothing |
 
 - A chat **knows** a graph when the graph is open or its profile selects something in it.
@@ -331,13 +335,16 @@ Knowledge
 ```
 
 Ticking "Whole graph" replaces that graph's individual ticks in the UI (they are shown ticked
-and disabled); the stored collection ids are left as they are.
+and disabled); the stored collection ids are left as they are. With one graph the section reads as
+before, with the "Whole graph" tick above its collections.
 
 ### Settings → Plugins → Knowledge Graph
 
-The Activity block lists one line per graph (name, entries, concepts, collections, its linking
-state) instead of the single "Knowledge" line. Version, updates, settings, last run and tokens
-stay plugin-wide; "Last run" names the graph it ran for.
+With several graphs, the Activity block lists one line per graph (name, entries, concepts,
+collections, its linking state) instead of the single "Knowledge" line. Picking a line shows that
+graph's details below (linking, the last run, errors, worker sessions) and makes "Rebuild" rebuild
+it; it is the same graph the Knowledge tab shows. The tokens are every graph's together. Version,
+updates and settings stay plugin-wide.
 
 ## Left to the builder
 
