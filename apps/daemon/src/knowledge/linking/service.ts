@@ -326,6 +326,8 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   private readonly turnMember: KnowledgeLinkingTurnMember;
   /** Another graph's run asked for the turn while a round was being put together: it is not started. */
   private roundYielded = false;
+  /** {@link withoutRuns} tasks in flight: no run starts while there is one. */
+  private runsHeld = 0;
 
   constructor(options: KnowledgeLinkingOptions) {
     this.opts = options;
@@ -689,6 +691,27 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     return session && isMykgSessionName(session) ? mykgSessionPaths(this.mykgDir, session).output : null;
   }
 
+  /**
+   * Runs `task` while no linking run starts on this graph, so the concept graph's files stay as
+   * the last run left them (an export copies them). Refused (`KNOWLEDGE_BUSY`) while a run is
+   * recorded: running, starting, or waiting to be resumed. Rounds between runs go on: they write
+   * none of myKG's files. The state on disk is current when `task` starts.
+   */
+  async withoutRuns<T>(task: () => Promise<T>): Promise<T> {
+    if (this.active || this.starting || this.launching || this.state?.currentRun) {
+      throw new KnowledgeError("KNOWLEDGE_BUSY", "This graph is being linked. Export it once linking has finished.");
+    }
+    this.runsHeld += 1;
+    try {
+      await this.stateFile.flush().catch(() => undefined);
+      return await task();
+    } finally {
+      this.runsHeld -= 1;
+      // A run that came due meanwhile starts now.
+      if (this.runsHeld === 0 && !this.stopped && !this.active) this.schedule();
+    }
+  }
+
   /** Resolves when the run in flight (if any) has ended and been recorded (tests, shutdown). */
   async idle(): Promise<void> {
     while (this.active) await this.active.finished;
@@ -763,7 +786,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
 
   private async maybeStart(): Promise<void> {
     const state = this.state;
-    if (!state || this.active || this.starting || this.launching || !this.canRun()) return;
+    if (!state || this.active || this.starting || this.launching || this.runsHeld > 0 || !this.canRun()) return;
     if (state.currentRun) {
       // A recorded run that did not get going (a failed resume): it goes first, under its id.
       await this.launch(state.currentRun, { resume: true });
@@ -863,7 +886,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   // --- a run ---------------------------------------------------------------------------------------
 
   private async launch(record: KnowledgeCurrentRunRecord, options: { resume: boolean }): Promise<void> {
-    if (this.launching) return;
+    if (this.launching || this.runsHeld > 0) return;
     // Another graph links now: the recorded run starts when the turn is free (`turnFree`).
     if (!this.takeTurn("run")) {
       this.emitStatus();

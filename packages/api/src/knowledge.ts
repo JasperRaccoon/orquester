@@ -75,6 +75,13 @@ export const KNOWLEDGE_GRAPH_ID_PATTERN = /^kg_[a-z0-9]{10}$/;
 /** The root graph's fixed id: the knowledge base from before graphs existed (mirrored in `@orquester/config`). */
 export const KNOWLEDGE_ROOT_GRAPH_ID = "kg_root000000";
 
+export type KnowledgeGraphPrompts = "original" | "neutral";
+
+/** Whether a graph is linked with the original prompts, which take no subject (a daemon that does not say: the root graph only). */
+export function knowledgeGraphHasNoSubject(graph: Pick<KnowledgeGraphInfo, "root" | "prompts">): boolean {
+  return graph.prompts !== undefined ? graph.prompts === "original" : graph.root;
+}
+
 /**
  * One independent knowledge base: its own entries, collections, concept graph, search index,
  * insights and linking state. Nothing crosses between two graphs.
@@ -93,12 +100,20 @@ export interface KnowledgeGraphInfo {
   globalChats: boolean;
   /**
    * What the material is and what is worth modelling in it (≤ KNOWLEDGE_GRAPH_SUBJECT_MAX; may be
-   * ""): the subject of the graph's indexing prompts. Always "" for the root graph, which keeps the
-   * prompts written for it.
+   * ""): the subject of the graph's indexing prompts. Always "" for a graph with the original
+   * prompts ({@link prompts}), the root graph included.
    */
   subject: string;
   /** The root graph ({@link KNOWLEDGE_ROOT_GRAPH_ID}). */
   root: boolean;
+  /**
+   * The indexing prompts the graph is linked with: `original`, the prompts written for the first
+   * knowledge base (the root graph's, and an imported graph's that was built with them), which take
+   * no subject; `neutral`, the subject-neutral ones with {@link subject}. Fixed for the graph's
+   * life. Absent from a daemon that predates it: the root graph's are original, every other
+   * graph's neutral.
+   */
+  prompts?: KnowledgeGraphPrompts;
   createdAt: string;
   updatedAt: string;
 }
@@ -141,6 +156,30 @@ export interface UpdateKnowledgeGraphRequest {
   description?: string;
   subject?: string;
   globalChats?: boolean;
+}
+
+/** A graph file's name ends with this (docs/superpowers/specs/2026-12-03-knowledge-graph-export-import-design.md). */
+export const KNOWLEDGE_GRAPH_FILE_SUFFIX = ".orquester-graph.zip";
+
+/** The file name a graph is exported under: its name without the characters a file system refuses, then the suffix. */
+export function knowledgeGraphFileName(graphName: string): string {
+  const stem = graphName
+    .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^\.+/, "")
+    .slice(0, 80)
+    .trim();
+  return `${stem || "graph"}${KNOWLEDGE_GRAPH_FILE_SUFFIX}`;
+}
+
+/**
+ * POST `knowledgeRoutes.graphImport` (a graph file as the raw `application/octet-stream` body) —
+ * 201: the new graph, always private and in no Agent Profile, and what the file brought.
+ */
+export interface ImportKnowledgeGraphResponse {
+  graph: KnowledgeGraphView;
+  imported: { entries: number; collections: number; concepts: number };
 }
 
 // ---------------------------------------------------------------------------
@@ -1163,6 +1202,10 @@ export function withKnowledgeGraph(path: string, graphId: string | null | undefi
 export const knowledgeRoutes = {
   graphs: "/api/knowledge/graphs",
   graphItem: (id: string): string => `/api/knowledge/graphs/${enc(id)}`,
+  /** GET: the graph as one graph file (`application/zip`, an attachment). The user's only. */
+  graphExport: (id: string): string => `/api/knowledge/graphs/${enc(id)}/export`,
+  /** POST: a NEW graph from a graph file (the raw body). Static, so it never reaches `graphs/:id`. The user's only. */
+  graphImport: "/api/knowledge/graphs/import",
   status: "/api/knowledge/status",
   settings: "/api/knowledge/settings",
   collections: "/api/knowledge/collections",

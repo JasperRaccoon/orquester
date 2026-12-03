@@ -21,6 +21,13 @@
  *   back. Deleting the root graph removes only that graph's own files (never `runtime/` or
  *   `graphs/`), its record last.
  * - At least one graph always exists; at most {@link KNOWLEDGE_GRAPHS_MAX}.
+ * - A graph made from a graph file (`transfer/graph-file.ts`) is unpacked in `graphs/.transfer-…`,
+ *   which is never read as a graph, and becomes one in a single rename ({@link
+ *   KnowledgeGraphRegistry.adoptImported}). What an import or export that did not finish left there
+ *   is removed at the next start.
+ * - A graph is linked with the prompts its record names (`prompts`), else by its place: the root
+ *   graph with the original prompts, every other graph with the subject-neutral ones. An imported
+ *   graph's record names them, so it keeps the set it was built with.
  *
  * Order: the root graph first, then oldest first. The first is the default graph.
  */
@@ -34,10 +41,14 @@ import {
   KNOWLEDGE_GRAPH_SUBJECT_MAX,
   type CreateKnowledgeGraphRequest,
   type KnowledgeGraphInfo,
+  type KnowledgeGraphPrompts,
   type UpdateKnowledgeGraphRequest
 } from "@orquester/api";
 import {
   KNOWLEDGE_GRAPH_ID_PATTERN,
+  KNOWLEDGE_GRAPH_NEUTRAL_PROMPTS,
+  KNOWLEDGE_GRAPH_ORIGINAL_PROMPTS,
+  KNOWLEDGE_GRAPH_TRANSFER_PREFIX,
   KNOWLEDGE_ROOT_GRAPH_ID,
   isKnowledgeGraphId,
   knowledgeGraphDir,
@@ -182,15 +193,17 @@ export class KnowledgeGraphRegistry {
     const record = this.records.get(id);
     if (!record) return null;
     const root = id === KNOWLEDGE_ROOT_GRAPH_ID;
+    const prompts = promptsOf(record, root);
     return {
       info: {
         id,
         name: record.name,
         description: record.description,
         globalChats: record.globalChats,
-        // The root graph keeps the prompts written for it: it has no subject.
-        subject: root ? "" : record.subject,
+        // The original prompts were written for their knowledge base: they take no subject.
+        subject: prompts === "original" ? "" : record.subject,
         root,
+        prompts,
         createdAt: record.createdAt,
         updatedAt: record.updatedAt
       },
@@ -232,7 +245,7 @@ export class KnowledgeGraphRegistry {
       const next: KnowledgeGraphRecordConfig = { ...current };
       if (request.name !== undefined) next.name = this.checkedName(request.name, id);
       if (request.description !== undefined) next.description = checkedDescription(request.description);
-      if (request.subject !== undefined && id !== KNOWLEDGE_ROOT_GRAPH_ID) next.subject = checkedSubject(request.subject);
+      if (request.subject !== undefined && promptsOf(current, id === KNOWLEDGE_ROOT_GRAPH_ID) === "neutral") next.subject = checkedSubject(request.subject);
       if (request.globalChats !== undefined) next.globalChats = request.globalChats === true;
       if (next.name === current.name && next.description === current.description && next.subject === current.subject && next.globalChats === current.globalChats) {
         return this.entry(id)!;
@@ -240,6 +253,41 @@ export class KnowledgeGraphRegistry {
       next.updatedAt = this.now().toISOString();
       await this.write(next);
       this.records.set(id, next);
+      this.noticeList.length = 0;
+      return this.entry(id)!;
+    });
+  }
+
+  /**
+   * A graph file unpacked in `dir` (a `graphs/.transfer-…` directory, already checked) becomes a
+   * new graph: a new id, its record written into `dir`, then `dir` renamed to `graphs/<id>` in one
+   * step. Always private. A name that is taken is numbered (`Main (2)`). Throws, leaving `dir` in
+   * place for the caller to remove, when the plugin already keeps its most graphs.
+   */
+  adoptImported(dir: string, graph: { name: string; description: string; subject: string; prompts: KnowledgeGraphPrompts }): Promise<KnowledgeGraphEntry> {
+    return this.serialize(async () => {
+      if (this.order.length >= KNOWLEDGE_GRAPHS_MAX) {
+        throw new KnowledgeError("KNOWLEDGE_INVALID", `There are already ${KNOWLEDGE_GRAPHS_MAX} graphs, the most the plugin keeps. Delete one first.`);
+      }
+      const taken = new Set([...this.records.values()].map((record) => record.name.toLowerCase()));
+      let id = newKnowledgeGraphId();
+      while (this.records.has(id) || (await exists(knowledgeGraphDir(this.appdir, id)))) id = newKnowledgeGraphId();
+      const at = this.now().toISOString();
+      const record: KnowledgeGraphRecordConfig = {
+        version: 1,
+        id,
+        name: taken.has(graph.name.toLowerCase()) ? this.freeName(graph.name, taken) : graph.name,
+        description: graph.description,
+        globalChats: false,
+        subject: graph.subject,
+        prompts: graph.prompts,
+        createdAt: at,
+        updatedAt: at
+      };
+      await writeFileAtomic(knowledgeGraphRecordPath(dir), `${JSON.stringify(record, null, 2)}\n`);
+      await rename(dir, knowledgeGraphDir(this.appdir, id));
+      this.records.set(id, record);
+      this.sort();
       this.noticeList.length = 0;
       return this.entry(id)!;
     });
@@ -276,9 +324,9 @@ export class KnowledgeGraphRegistry {
     const graphsDir = knowledgeGraphsDir(this.appdir);
     // No `graphs/` yet: this is the first start of a build with graphs (or a fresh install).
     const firstStart = !(await exists(graphsDir));
-    // What a deletion that did not finish moved aside.
+    // What a deletion that did not finish moved aside, and what an import or export that did not finish left.
     for (const name of await namesIn(graphsDir)) {
-      if (name.startsWith(DELETED_PREFIX)) await rm(join(graphsDir, name), { recursive: true, force: true });
+      if (name.startsWith(DELETED_PREFIX) || name.startsWith(KNOWLEDGE_GRAPH_TRANSFER_PREFIX)) await rm(join(graphsDir, name), { recursive: true, force: true });
     }
 
     const root = await this.readRecord(pluginDir, KNOWLEDGE_ROOT_GRAPH_ID);
@@ -446,6 +494,13 @@ export class KnowledgeGraphRegistry {
     this.chain = run.catch(() => undefined);
     return run;
   }
+}
+
+/** The prompts a graph is linked with: what its record names, else by its place (see the header). */
+function promptsOf(record: KnowledgeGraphRecordConfig, root: boolean): KnowledgeGraphPrompts {
+  if (record.prompts === KNOWLEDGE_GRAPH_ORIGINAL_PROMPTS) return "original";
+  if (record.prompts === KNOWLEDGE_GRAPH_NEUTRAL_PROMPTS) return "neutral";
+  return root ? "original" : "neutral";
 }
 
 function checkedDescription(raw: string): string {

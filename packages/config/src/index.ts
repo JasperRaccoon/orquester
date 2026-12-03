@@ -226,6 +226,17 @@ export function knowledgeGraphDir(baseDir: string, graphId: string): string {
   return graphId === KNOWLEDGE_ROOT_GRAPH_ID ? knowledgeGraphPluginDir(baseDir) : joinPath(knowledgeGraphsDir(baseDir), graphId);
 }
 
+/**
+ * A graph file being imported or exported (`knowledge-graph-export.ts`): a file or directory in
+ * `graphs/` whose name starts with this is never read as a graph and is removed at the next start.
+ */
+export const KNOWLEDGE_GRAPH_TRANSFER_PREFIX = ".transfer-";
+
+/** A fresh scratch path in `graphs/` for a graph file's upload, its unpacked contents or an export being written. */
+export function knowledgeGraphTransferPath(baseDir: string, name: string): string {
+  return joinPath(knowledgeGraphsDir(baseDir), `${KNOWLEDGE_GRAPH_TRANSFER_PREFIX}${name}`);
+}
+
 /** A graph's record (`knowledge-graphs.ts`), inside its own directory. */
 export function knowledgeGraphRecordPath(graphDir: string): string {
   return joinPath(graphDir, "graph.json");
@@ -3565,6 +3576,7 @@ export * from "./tooling.ts";
 export * from "./box-mcp.ts";
 export * from "./knowledge-store.ts";
 export * from "./knowledge-graphs.ts";
+export * from "./knowledge-graph-export.ts";
 export * from "./knowledge-concept-merges.ts";
 export * from "./knowledge-cluster-labels.ts";
 export * from "./knowledge-concept-summaries.ts";
