@@ -1,6 +1,6 @@
 # Knowledge Graph plugin: export a graph to a file, import it on another Orquester
 
-Status: approved 2026-12-03.
+Status: approved 2026-12-03; implemented.
 
 Builds on `2026-12-03-knowledge-multiple-graphs-design.md` (graphs) and
 `2026-10-23-knowledge-graph-plugin-design.md` (the plugin). Where this text is vague, the current
@@ -104,8 +104,8 @@ Main ▾
   is selected and a notice says what arrived: `Imported "Main": 144 entries, 3,314 concepts. No
   chat sees it yet: open it to chats or pick it in an Agent Profile.`
 - A refusal is shown as an error with the reason, in the user's terms (see "Refusals").
-- Both items are hidden on a connection that cannot move bytes (same rule as the Agent Profile
-  export), and absent when the daemon is too old to have the routes.
+- On a connection that cannot move bytes, or against a daemon too old to have the routes, the
+  item answers with a message that says so (as the Agent Profile export does).
 
 Wording, placement inside the menu and whether Import asks for a confirmation step are the
 builder's, following the existing graph dialog and the Agent Profile import.

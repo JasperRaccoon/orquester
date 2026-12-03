@@ -23,7 +23,7 @@
 
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import {
@@ -51,6 +51,7 @@ import {
   knowledgeConceptFamiliesPath,
   knowledgeConceptMergesPath,
   knowledgeConceptSummariesPath,
+  knowledgeEntriesDir,
   knowledgeGraphTransferPath,
   knowledgeIndexDir
 } from "@orquester/config";
@@ -1093,11 +1094,9 @@ export class KnowledgeService {
     await this.enqueue(async () => {
       try {
         if (this.registry !== registry) throw new KnowledgeError("KNOWLEDGE_DISABLED", "The Knowledge Graph plugin is off. Turn it on in Settings → Plugins.");
-        const ids = unpacked.ids;
-        for (const { entry, opening } of this.openGraphs()) {
-          if (ids.some((id) => opening.store.usesId(id))) {
-            throw new KnowledgeError("KNOWLEDGE_GRAPH_EXISTS", `This graph is already on this server: its documents are in the graph "${entry.info.name}". A graph file is imported once.`);
-          }
+        const holder = await this.graphHolding(unpacked.ids);
+        if (holder) {
+          throw new KnowledgeError("KNOWLEDGE_GRAPH_EXISTS", `This graph is already on this server: its documents are in the graph "${holder.info.name}". A graph file is imported once.`);
         }
         adopted = await registry.adoptImported(dir, unpacked.graph);
         await this.openGraph(adopted.info.id);
@@ -1117,6 +1116,25 @@ export class KnowledgeService {
       // The concepts as the graph shows them once it is open; the file's own count when it could not be opened.
       imported: { entries: unpacked.counts.entries, collections: unpacked.counts.collections, concepts: view.error === null ? view.concepts : unpacked.counts.concepts }
     };
+  }
+
+  /**
+   * The graph that already holds one of these entry or collection ids, or null: an open graph by
+   * its store; a graph that could not be opened by its entry files, so its documents are not
+   * imported a second time beside it.
+   */
+  private async graphHolding(ids: readonly string[]): Promise<KnowledgeGraphEntry | null> {
+    const wanted = new Set(ids);
+    for (const entry of this.graphs()) {
+      const opening = this.openings.get(entry.info.id);
+      if (opening) {
+        if (ids.some((id) => opening.store.usesId(id))) return entry;
+        continue;
+      }
+      const names = await readdir(knowledgeEntriesDir(this.options.appdir, entry.dir)).catch(() => [] as string[]);
+      if (names.some((name) => name.endsWith(".md") && wanted.has(name.slice(0, -3)))) return entry;
+    }
+    return null;
   }
 
   /** The set of graphs, or one's record, changed: tell the clients and, when it matters to them, the chats. */

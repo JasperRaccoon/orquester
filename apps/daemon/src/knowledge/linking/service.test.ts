@@ -907,8 +907,9 @@ describe("KnowledgeLinkingService — runs held off while the graph's files are 
     // The debounce ends while the copy is still reading.
     await h.clock.advance(20_000);
     await flushAsync();
-    assert.deepEqual(await h.log(), [], "myKG was not started");
-    assert.equal((await readState(h)).currentRun, null);
+    // No run was recorded or is starting: a second copy is let in (it is refused as soon as one is).
+    assert.equal(await h.service.withoutRuns(async () => "a second copy"), "a second copy");
+    assert.equal(h.service.status().state, "queued", "the save still waits");
     letGo();
     assert.equal(await copy, "copied");
     await h.clock.advance(1);

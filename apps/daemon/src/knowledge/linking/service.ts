@@ -886,7 +886,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
   // --- a run ---------------------------------------------------------------------------------------
 
   private async launch(record: KnowledgeCurrentRunRecord, options: { resume: boolean }): Promise<void> {
-    if (this.launching || this.runsHeld > 0) return;
+    if (this.launching) return;
     // Another graph links now: the recorded run starts when the turn is free (`turnFree`).
     if (!this.takeTurn("run")) {
       this.emitStatus();

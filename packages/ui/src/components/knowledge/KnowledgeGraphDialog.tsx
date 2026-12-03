@@ -9,6 +9,7 @@ import {
   KNOWLEDGE_GRAPH_DESCRIPTION_MAX,
   KNOWLEDGE_GRAPH_NAME_MAX,
   KNOWLEDGE_GRAPH_SUBJECT_MAX,
+  knowledgeGraphHasNoSubject,
   type KnowledgeGraphView,
   type UpdateKnowledgeGraphRequest
 } from "@orquester/api";
@@ -52,8 +53,9 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
   }, [open, graph?.id]);
 
   const invalid = graphFormError(form, graphs, graph?.id ?? null);
-  // The root graph keeps the indexing prompts written for it: it has no subject to set.
-  const hasSubject = !graph?.root;
+  // A graph indexed with the original prompts (the root graph, and an imported graph that was
+  // built with them) has no subject to set.
+  const hasSubject = !(graph && knowledgeGraphHasNoSubject(graph));
 
   const submit = async () => {
     setTouched(true);

@@ -1,9 +1,10 @@
 // The Knowledge tab's graph selector (multiple graphs spec, "Knowledge tab"): the
-// graph shown, a menu of every graph with what it holds, and "New graph…" /
-// "Edit …". Shown with one graph too, so a second one can be made.
+// graph shown, a menu of every graph with what it holds, "New graph…" / "Edit …",
+// and a graph's file: "Import graph…" and "Export …" (export/import spec). Shown
+// with one graph too, so a second one can be made.
 
 import React from "react";
-import { Check, ChevronDown, Loader2, Lock, Pencil, Plus, Waypoints } from "lucide-react";
+import { Check, ChevronDown, Download, Loader2, Lock, Pencil, Plus, Upload, Waypoints } from "lucide-react";
 import type { KnowledgeGraphView } from "@orquester/api";
 
 import { AdaptiveMenu, DropdownItem, DropdownSeparator } from "../ui";
@@ -16,9 +17,13 @@ export interface KnowledgeGraphMenuProps {
   onSelect: (graphId: string) => void;
   onNew: () => void;
   onEdit: (graph: KnowledgeGraphView) => void;
+  /** Pick a graph file and import it as a new graph. Absent: the client cannot. */
+  onImport?: () => void;
+  /** Download the graph shown as a graph file. Absent: the client cannot. */
+  onExport?: (graph: KnowledgeGraphView) => void;
 }
 
-export const KnowledgeGraphMenu: React.FC<KnowledgeGraphMenuProps> = ({ graphs, graphId, onSelect, onNew, onEdit }) => {
+export const KnowledgeGraphMenu: React.FC<KnowledgeGraphMenuProps> = ({ graphs, graphId, onSelect, onNew, onEdit, onImport, onExport }) => {
   const current = graphs.find((graph) => graph.id === graphId) ?? graphs[0] ?? null;
   if (!current) return null;
   return (
@@ -62,9 +67,20 @@ export const KnowledgeGraphMenu: React.FC<KnowledgeGraphMenuProps> = ({ graphs, 
       <DropdownItem icon={<Plus size={13} />} onClick={onNew}>
         New graph…
       </DropdownItem>
+      {onImport && (
+        <DropdownItem icon={<Upload size={13} />} title="A new graph from a graph file exported from an Orquester" onClick={onImport}>
+          Import graph…
+        </DropdownItem>
+      )}
+      <DropdownSeparator />
       <DropdownItem icon={<Pencil size={13} />} onClick={() => onEdit(current)}>
         <span className="truncate">Edit “{current.name}”…</span>
       </DropdownItem>
+      {onExport && (
+        <DropdownItem icon={<Download size={13} />} title="Download this graph as one file, to import it on another Orquester" onClick={() => onExport(current)}>
+          <span className="truncate">Export “{current.name}”…</span>
+        </DropdownItem>
+      )}
     </AdaptiveMenu>
   );
 };
