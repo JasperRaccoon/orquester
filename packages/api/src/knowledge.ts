@@ -1000,6 +1000,12 @@ export interface KnowledgeSettings {
   model: string | null;
   /** Worker sessions at once, a whole number from KNOWLEDGE_CONCURRENCY_MIN (no upper bound). */
   concurrency: number;
+  /**
+   * Re-link entries with neighbour context (outdated ones and link gaps): each re-link extracts the
+   * entry again. Off: only an entry a run failed to extract is retried; concept merge checks still
+   * align names across entries between runs.
+   */
+  relink: boolean;
 }
 
 /** `SYSTEM_ACCOUNT_ID` (index.ts) — restated so this module does not import the root at load. */
@@ -1018,7 +1024,8 @@ export const KNOWLEDGE_DEFAULT_SETTINGS: KnowledgeSettings = {
   accountPolicy: KNOWLEDGE_DEFAULT_ACCOUNT_POLICY,
   accountId: null,
   model: null,
-  concurrency: KNOWLEDGE_CONCURRENCY_DEFAULT
+  concurrency: KNOWLEDGE_CONCURRENCY_DEFAULT,
+  relink: true
 };
 
 /**
@@ -1034,6 +1041,7 @@ export interface UpdateKnowledgeSettingsRequest {
   accountId?: string | null;
   model?: string | null;
   concurrency?: number;
+  relink?: boolean;
 }
 
 /**

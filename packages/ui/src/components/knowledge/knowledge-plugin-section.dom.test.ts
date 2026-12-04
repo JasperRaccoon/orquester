@@ -136,7 +136,7 @@ describe("the Knowledge Graph plugin section", () => {
       configurable: true
     });
     refuse = null;
-    settings = { accountPolicy: AUTO, accountId: null, model: null, concurrency: 4 };
+    settings = { accountPolicy: AUTO, accountId: null, model: null, concurrency: 4, relink: true };
     resetKnowledge();
   });
 
@@ -458,7 +458,7 @@ describe("the Knowledge Graph plugin section", () => {
   });
 
   it("on a server that predates account policies, picks its one account and sends only accountId", async () => {
-    settings = { accountId: "c1", model: null, concurrency: 4 };
+    settings = { accountId: "c1", model: null, concurrency: 4, relink: true };
     await show();
     assert.match(text(), /Indexing account(?!s)/);
     assert.match(text(), /This server only supports choosing the one account it tries first; update the server to choose accounts by policy\./);

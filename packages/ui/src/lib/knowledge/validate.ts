@@ -1005,7 +1005,8 @@ export function parseKnowledgeSettings(value: unknown): KnowledgeSettingsAnswer 
     value.concurrency >= KNOWLEDGE_CONCURRENCY_MIN
       ? value.concurrency
       : KNOWLEDGE_DEFAULT_SETTINGS.concurrency;
-  return { accountPolicy, accountId, model, concurrency };
+  const relink = typeof value.relink === "boolean" ? value.relink : KNOWLEDGE_DEFAULT_SETTINGS.relink;
+  return { accountPolicy, accountId, model, concurrency, relink };
 }
 
 /** A rebuild estimate: both counts must be numbers (an estimate missing one is no estimate). */

@@ -1920,6 +1920,7 @@ export interface StoredKnowledgeSettings {
   accountPolicy?: AccountPolicy;
   model?: string | null;
   concurrency?: number;
+  relink?: boolean;
 }
 
 /**
@@ -1941,6 +1942,7 @@ export function storedKnowledgeSettings(state: PluginState): StoredKnowledgeSett
   if (accountPolicy) out.accountPolicy = accountPolicy;
   if (nullableString(record.model)) out.model = record.model;
   if (typeof record.concurrency === "number" && Number.isInteger(record.concurrency)) out.concurrency = record.concurrency;
+  if (typeof record.relink === "boolean") out.relink = record.relink;
   return out;
 }
 

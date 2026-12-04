@@ -206,7 +206,8 @@ describe("knowledge wire validation", () => {
       accountPolicy: policy,
       accountId: "c1",
       model: "opus",
-      concurrency: 6
+      concurrency: 6,
+      relink: true
     });
     // A policy read field by field: bad fields as their defaults, bad list items left out.
     assert.deepEqual(parseKnowledgeSettings({ accountPolicy: { strategy: 3, accounts: ["c1", 2], maxWeeklyPct: -1, unknownUsage: "exclude" } })!.accountPolicy, {
@@ -219,15 +220,16 @@ describe("knowledge wire validation", () => {
       accountPolicy: null,
       accountId: "c1",
       model: "opus",
-      concurrency: 6
+      concurrency: 6,
+      relink: true
     });
-    assert.deepEqual(parseKnowledgeSettings({ accountId: 7, model: "", concurrency: 0 }), { accountPolicy: null, accountId: null, model: null, concurrency: 4 });
-    assert.deepEqual(parseKnowledgeSettings({ accountId: " ", model: ["x"], concurrency: 2.5, accountPolicy: "x" }), { accountPolicy: null, accountId: null, model: null, concurrency: 4 });
-    assert.deepEqual(parseKnowledgeSettings({}), { accountPolicy: null, accountId: null, model: null, concurrency: 4 });
+    assert.deepEqual(parseKnowledgeSettings({ accountId: 7, model: "", concurrency: 0 }), { accountPolicy: null, accountId: null, model: null, concurrency: 4, relink: true });
+    assert.deepEqual(parseKnowledgeSettings({ accountId: " ", model: ["x"], concurrency: 2.5, accountPolicy: "x" }), { accountPolicy: null, accountId: null, model: null, concurrency: 4, relink: true });
+    assert.deepEqual(parseKnowledgeSettings({}), { accountPolicy: null, accountId: null, model: null, concurrency: 4, relink: true });
     // Reading an answer again keeps what it said (the settings form reads the client's answer).
-    const legacy = parseKnowledgeSettings({ accountId: "c1", model: null, concurrency: 4 });
+    const legacy = parseKnowledgeSettings({ accountId: "c1", model: null, concurrency: 4, relink: true });
     assert.deepEqual(parseKnowledgeSettings(legacy), legacy);
-    const current = parseKnowledgeSettings({ accountPolicy: policy, accountId: "c1", model: null, concurrency: 4 });
+    const current = parseKnowledgeSettings({ accountPolicy: policy, accountId: "c1", model: null, concurrency: 4, relink: true });
     assert.deepEqual(parseKnowledgeSettings(current), current);
     assert.equal(parseKnowledgeSettings(null), null);
     assert.equal(parseKnowledgeSettings([]), null);
@@ -253,10 +255,10 @@ describe("knowledge wire validation", () => {
     const client = new ApiClient({ id: "c1" } as never, transporter);
 
     answer = { accountId: 5, model: "opus", concurrency: "8" };
-    assert.deepEqual(await client.getKnowledgeSettings(), { accountPolicy: null, accountId: null, model: "opus", concurrency: 4 });
+    assert.deepEqual(await client.getKnowledgeSettings(), { accountPolicy: null, accountId: null, model: "opus", concurrency: 4, relink: true });
     const policy = { ...AUTO, strategy: "fixed" as const, accounts: ["c2"] };
     answer = { accountPolicy: policy, accountId: "c2", model: null, concurrency: 3, secret: "x" };
-    assert.deepEqual(await client.updateKnowledgeSettings({ accountPolicy: policy }), { accountPolicy: policy, accountId: "c2", model: null, concurrency: 3 });
+    assert.deepEqual(await client.updateKnowledgeSettings({ accountPolicy: policy }), { accountPolicy: policy, accountId: "c2", model: null, concurrency: 3, relink: true });
     answer = "<html>proxy error</html>";
     await assert.rejects(client.getKnowledgeSettings(), /knowledge settings this app cannot read/);
     await assert.rejects(client.updateKnowledgeSettings({}), /knowledge settings this app cannot read/);

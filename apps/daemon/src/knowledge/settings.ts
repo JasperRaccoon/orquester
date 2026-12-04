@@ -95,7 +95,8 @@ export function knowledgeSettingsFrom(stored: unknown, claudeAccountIds: readonl
     accountPolicy,
     accountId: knowledgeLegacyAccountId(accountPolicy),
     model: fields.model !== undefined ? fields.model : KNOWLEDGE_DEFAULT_SETTINGS.model,
-    concurrency
+    concurrency,
+    relink: fields.relink ?? KNOWLEDGE_DEFAULT_SETTINGS.relink
   };
 }
 
@@ -155,7 +156,7 @@ export class KnowledgeSettingsService implements KnowledgeSettingsPort {
   /** The stored-settings patch (a key set to undefined is removed from the record). */
   private validate(body: unknown): Record<string, unknown> {
     if (typeof body !== "object" || body === null || Array.isArray(body)) {
-      throw invalid("Send a JSON object with accountPolicy, model and/or concurrency.");
+      throw invalid("Send a JSON object with accountPolicy, model, concurrency and/or relink.");
     }
     const input = body as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
@@ -196,6 +197,10 @@ export class KnowledgeSettingsService implements KnowledgeSettingsPort {
         throw invalid(`\`concurrency\` must be a whole number of at least ${KNOWLEDGE_CONCURRENCY_MIN}.`);
       }
       patch.concurrency = concurrency;
+    }
+    if ("relink" in input && input.relink !== undefined) {
+      if (typeof input.relink !== "boolean") throw invalid("`relink` must be true or false.");
+      patch.relink = input.relink;
     }
     return patch;
   }

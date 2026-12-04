@@ -1296,7 +1296,14 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     const view = this.opts.graphView;
     if (!state || !view) return [];
     const index = view.vectors();
-    return relinkBacklog(state.relink, this.opts.store, new Set(state.pendingEntryIds), contextReady(view), (id) => index.entryVector(id) !== null);
+    return relinkBacklog(
+      state.relink,
+      this.opts.store,
+      new Set(state.pendingEntryIds),
+      contextReady(view),
+      (id) => index.entryVector(id) !== null,
+      this.opts.settings.get().relink
+    );
   }
 
   /** A task of the run was shown neighbour context for this entry (`linkContextProvider`): persisted with the run. */

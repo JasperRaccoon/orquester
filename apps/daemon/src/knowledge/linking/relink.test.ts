@@ -127,6 +127,13 @@ describe("the re-link backlog", () => {
     assert.deepEqual(relinkBacklog(relink, s, new Set(), true), [], "once per version and content, even if the version could not be recorded");
   });
 
+  it("with re-linking off, takes only the batch in flux and failed entries due a retry, never gap-queued or outdated ones", () => {
+    const s = store([{ id: ID(1) }, { id: ID(2), context: 0 }, { id: ID(3), linkState: "failed" }, { id: ID(4) }]);
+    const relink = { ...emptyKnowledgeRelinkState(), prepared: [ID(4)], gapQueue: [ID(1)] };
+    assert.deepEqual(relinkBacklog(relink, s, new Set(), true, () => true, false), [ID(4), ID(3)]);
+    assert.deepEqual(relinkBacklog(relink, s, new Set(), true, () => true, true), [ID(4), ID(3), ID(1), ID(2)], "on: gaps and outdated ones too");
+  });
+
   it("a run takes at most 25 with few chats and 5 per chat with many, the batch in flux first; a save's run carries only the batch in flux", () => {
     const relink = { ...emptyKnowledgeRelinkState(), prepared: [ID(99)] };
     const backlog = [ID(99), ...Array.from({ length: 1000 }, (_, i) => ID(i + 1000))];

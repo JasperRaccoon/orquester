@@ -42,6 +42,7 @@ export interface KnowledgeSettingsForm {
   model: string;
   /** As typed, so a half-typed value can be shown and refused. */
   concurrency: string;
+  relink: boolean;
 }
 
 /**
@@ -58,7 +59,8 @@ export function knowledgeSettingsForm(settings: KnowledgeSettingsAnswer): Knowle
     accountPolicy: settings.accountPolicy,
     accountId: settings.accountId,
     model: settings.model ?? "",
-    concurrency: String(settings.concurrency)
+    concurrency: String(settings.concurrency),
+    relink: settings.relink
   };
 }
 
@@ -113,6 +115,7 @@ export function knowledgeSettingsPatch(
   if (model !== saved.model) patch.model = model;
   const concurrency = Number(form.concurrency.trim());
   if (concurrency !== saved.concurrency) patch.concurrency = concurrency;
+  if (form.relink !== saved.relink) patch.relink = form.relink;
   return { patch };
 }
 

@@ -24,7 +24,7 @@ import {
 } from "./knowledge-plugin.logic";
 
 const AUTO = KNOWLEDGE_DEFAULT_ACCOUNT_POLICY;
-const SAVED: KnowledgeSettings = { accountPolicy: AUTO, accountId: null, model: null, concurrency: 4 };
+const SAVED: KnowledgeSettings = { accountPolicy: AUTO, accountId: null, model: null, concurrency: 4, relink: true };
 const fixed = (accounts: string[], extra: Partial<AccountPolicy> = {}): AccountPolicy => ({ ...AUTO, strategy: "fixed", accounts, ...extra });
 
 describe("knowledge settings form", () => {
@@ -34,7 +34,8 @@ describe("knowledge settings form", () => {
       accountPolicy: policy,
       accountId: "acc1",
       model: "opus",
-      concurrency: 2
+      concurrency: 2,
+      relink: true
     });
     assert.deepEqual(readKnowledgeSettings({ accountPolicy: {}, accountId: 3, model: "", concurrency: 0 }), SAVED);
     assert.deepEqual(readKnowledgeSettings(null), SAVED);
@@ -47,7 +48,7 @@ describe("knowledge settings form", () => {
   });
 
   it("refuses concurrency below 1 or not whole, with no upper bound", () => {
-    const form = (concurrency: string, model = "") => ({ accountPolicy: AUTO, accountId: null, model, concurrency });
+    const form = (concurrency: string, model = "") => ({ accountPolicy: AUTO, accountId: null, model, concurrency, relink: true });
     for (const concurrency of ["", "0", "2.5", "abc", "-1"]) {
       assert.match(knowledgeSettingsProblem(form(concurrency)) ?? "", /whole number of at least 1/, concurrency);
     }
@@ -58,22 +59,23 @@ describe("knowledge settings form", () => {
   });
 
   it("sends only what changed; an empty model is null (the default); a policy goes with its legacy accountId", () => {
-    assert.deepEqual(knowledgeSettingsPatch(SAVED, { accountPolicy: AUTO, accountId: null, model: "  ", concurrency: "4" }), { patch: {} });
-    assert.deepEqual(knowledgeSettingsPatch(SAVED, { accountPolicy: fixed(["acc1", "acc2"]), accountId: null, model: " opus ", concurrency: "6" }), {
+    assert.deepEqual(knowledgeSettingsPatch(SAVED, { accountPolicy: AUTO, accountId: null, model: "  ", concurrency: "4", relink: true }), { patch: {} });
+    assert.deepEqual(knowledgeSettingsPatch(SAVED, { accountPolicy: fixed(["acc1", "acc2"]), accountId: null, model: " opus ", concurrency: "6", relink: true }), {
       patch: { accountPolicy: fixed(["acc1", "acc2"]), accountId: "acc1", model: "opus", concurrency: 6 }
     });
-    const saved: KnowledgeSettings = { accountPolicy: fixed(["acc1"]), accountId: "acc1", model: "opus", concurrency: 6 };
-    assert.deepEqual(knowledgeSettingsPatch(saved, { accountPolicy: { ...AUTO, maxWeeklyPct: 90 }, accountId: "acc1", model: "", concurrency: "6" }), {
+    const saved: KnowledgeSettings = { accountPolicy: fixed(["acc1"]), accountId: "acc1", model: "opus", concurrency: 6, relink: true };
+    assert.deepEqual(knowledgeSettingsPatch(saved, { accountPolicy: { ...AUTO, maxWeeklyPct: 90 }, accountId: "acc1", model: "", concurrency: "6", relink: true }), {
       patch: { accountPolicy: { ...AUTO, maxWeeklyPct: 90 }, accountId: null, model: null }
     });
-    assert.ok("error" in knowledgeSettingsPatch(SAVED, { accountPolicy: AUTO, accountId: null, model: "", concurrency: "0" }));
-    assert.deepEqual(knowledgeSettingsPatch(SAVED, { accountPolicy: AUTO, accountId: null, model: "", concurrency: "200" }), { patch: { concurrency: 200 } }, "no upper bound");
+    assert.ok("error" in knowledgeSettingsPatch(SAVED, { accountPolicy: AUTO, accountId: null, model: "", concurrency: "0", relink: true }));
+    assert.deepEqual(knowledgeSettingsPatch(SAVED, { accountPolicy: AUTO, accountId: null, model: "", concurrency: "200", relink: true }), { patch: { concurrency: 200 } }, "no upper bound");
+    assert.deepEqual(knowledgeSettingsPatch(SAVED, { accountPolicy: AUTO, accountId: null, model: "", concurrency: "4", relink: false }), { patch: { relink: false } }, "re-linking switched off");
   });
 
   it("a server that predates policies is sent only the one account chosen for it", () => {
-    const legacy: KnowledgeSettingsAnswer = { accountPolicy: null, accountId: null, model: null, concurrency: 4 };
+    const legacy: KnowledgeSettingsAnswer = { accountPolicy: null, accountId: null, model: null, concurrency: 4, relink: true };
     const form = knowledgeSettingsForm(legacy);
-    assert.deepEqual(form, { accountPolicy: null, accountId: null, model: "", concurrency: "4" });
+    assert.deepEqual(form, { accountPolicy: null, accountId: null, model: "", concurrency: "4", relink: true });
     assert.deepEqual(knowledgeSettingsPatch(legacy, form), { patch: {} });
     assert.deepEqual(knowledgeSettingsPatch(legacy, { ...form, accountId: "acc2", concurrency: "2" }), { patch: { accountId: "acc2", concurrency: 2 } });
     assert.deepEqual(knowledgeSettingsPatch({ ...legacy, accountId: "acc2" }, { ...form, accountId: null }), { patch: { accountId: null } });

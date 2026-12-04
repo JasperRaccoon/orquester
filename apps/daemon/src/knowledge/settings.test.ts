@@ -98,7 +98,8 @@ test("defaults until set; a stored value of the wrong type or out of range reads
     accountPolicy: fixed(["a", ...CLAUDE]),
     accountId: "a",
     model: "m",
-    concurrency: 8
+    concurrency: 8,
+    relink: true
   });
   assert.deepEqual(knowledgeSettingsFrom({ accountId: 3, model: "", concurrency: 2.5 }, CLAUDE), DEFAULTS);
   assert.equal(knowledgeSettingsFrom({ concurrency: 200 }, CLAUDE).concurrency, 200, "no upper bound");
@@ -139,7 +140,7 @@ test("an update is validated, merged into the record and kept beside keys anothe
   assert.deepEqual(h.settings.get(), { ...DEFAULTS, model: "old" });
 
   const next = await h.settings.update({ accountId: "claude-1", concurrency: 2, unknownField: "ignored" });
-  assert.deepEqual(next, { accountPolicy: fixed(["claude-1", "claude-2"]), accountId: "claude-1", model: "old", concurrency: 2 });
+  assert.deepEqual(next, { accountPolicy: fixed(["claude-1", "claude-2"]), accountId: "claude-1", model: "old", concurrency: 2, relink: true });
   assert.deepEqual((await h.onDisk()).settings, { future: "kept", model: "old", accountId: "claude-1", concurrency: 2 });
   assert.equal((await h.onDisk()).other, 1);
 
@@ -184,6 +185,15 @@ test("concurrency has no upper bound", async (t) => {
   const h = await harness(t);
   assert.equal((await h.settings.update({ concurrency: 200 })).concurrency, 200);
   assert.equal(h.settings.get().concurrency, 200);
+});
+
+test("re-linking can be switched off, and an answer that is not a boolean is refused", async (t) => {
+  const h = await harness(t);
+  assert.equal(h.settings.get().relink, true, "on by default");
+  assert.equal((await h.settings.update({ relink: false })).relink, false);
+  assert.equal((await h.onDisk()).settings.relink, false);
+  assert.equal(knowledgeSettingsFrom({ relink: "no" }, CLAUDE).relink, true, "a stored value of the wrong type reads as the default");
+  await invalid(h.settings.update({ relink: "off" }), /`relink` must be true or false/);
 });
 
 test("refusals: concurrency below 1, a bad policy, a non-Claude account, an unknown legacy accountId, an empty model, a non-object", async (t) => {

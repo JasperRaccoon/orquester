@@ -95,14 +95,17 @@ export function relinkRetryDue(relink: KnowledgeRelinkStateRecord, meta: Knowled
  * Entries still to re-link, in the order they are taken (see the module header). `exclude`: the
  * pending entries (a save's run links them anyway). `candidates`: whether new entries may join
  * (false while context cannot be built: only the batch in flux is kept). `hasVector`: whether the
- * entry has a vector from the current model (one without is never taken).
+ * entry has a vector from the current model (one without is never taken). `linked`: whether linked
+ * entries are re-linked (gap-queued and outdated ones; the `relink` setting): off, only the batch
+ * in flux and failed entries due a retry are taken.
  */
 export function relinkBacklog(
   relink: KnowledgeRelinkStateRecord,
   store: RelinkStore,
   exclude: ReadonlySet<string>,
   candidates: boolean,
-  hasVector: (id: string) => boolean = () => true
+  hasVector: (id: string) => boolean = () => true,
+  linked = true
 ): string[] {
   const out = new Set<string>();
   for (const id of relink.prepared) if (store.getMeta(id) && !exclude.has(id)) out.add(id);
@@ -110,6 +113,7 @@ export function relinkBacklog(
   const bySave = (a: KnowledgeEntryMeta, b: KnowledgeEntryMeta): number => (a.savedAt < b.savedAt ? -1 : a.savedAt > b.savedAt ? 1 : a.id < b.id ? -1 : 1);
   const metas = store.listMeta().filter((meta) => !exclude.has(meta.id) && hasVector(meta.id));
   for (const meta of metas.filter((m) => relinkRetryDue(relink, m)).sort(bySave)) out.add(meta.id);
+  if (!linked) return [...out];
   for (const id of relink.gapQueue) {
     const meta = store.getMeta(id);
     if (meta && meta.linkState === "linked" && !exclude.has(id) && hasVector(id)) out.add(id);

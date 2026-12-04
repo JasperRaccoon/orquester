@@ -35,7 +35,7 @@ import { loadKnowledge, loadKnowledgeStatus, selectKnowledgeGraph, useKnowledgeS
 import type { KnowledgeSettingsAnswer } from "../../lib/knowledge/validate";
 import { relativeTime } from "../../lib/relative-time";
 import { useAppStore } from "../../store/app";
-import { Button, ConfirmDialog, Input } from "../ui";
+import { Button, ConfirmDialog, Input, Switch } from "../ui";
 import { InfoRow, Notice, SettingRow, SettingsSection } from "../settings/primitives";
 import { conceptMergesText, knowledgeCountsText, knowledgeErrorText, linkingView } from "./knowledge.logic";
 import {
@@ -566,6 +566,12 @@ const KnowledgeIndexingSettings: React.FC = () => {
             onChange={(event) => change({ concurrency: event.target.value })}
             className="w-20"
           />
+        </SettingRow>
+        <SettingRow
+          label="Re-link with context"
+          description="Extract linked entries again, each shown the concepts of similar entries, so they reuse the same names. Every re-link costs a full extraction. Off: only entries a run failed to extract are retried; concept merge checks still align names between runs."
+        >
+          <Switch checked={form.relink} disabled={saving} label="Re-link with context" onChange={(relink) => change({ relink })} />
         </SettingRow>
         <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
           {(saveError ?? problem) && (
