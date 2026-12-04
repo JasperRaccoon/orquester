@@ -154,6 +154,7 @@ import {
 } from "./pair-checks.ts";
 import {
   pickRelinkBatch,
+  relinkBatchMax,
   prepareRelinkBatch,
   queueLinkGaps,
   recordRelinkAttempts,
@@ -827,7 +828,10 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       const metas = this.opts.store.listMeta();
       const all = metas.map((entry) => entry.id);
       const now = this.opts.clock.now().toISOString();
-      const relinkIds = mode === "update" || mode === "grow-schema" ? pickRelinkBatch(state.relink, this.relinkBacklog(), state.pendingEntryIds.length > 0) : [];
+      const relinkIds =
+        mode === "update" || mode === "grow-schema"
+          ? pickRelinkBatch(state.relink, this.relinkBacklog(), state.pendingEntryIds.length > 0, relinkBatchMax(this.opts.settings.get().concurrency))
+          : [];
       const resumable = (mode === "full" || mode === "rebuild") && state.resumeSession && isMykgSessionName(state.resumeSession) ? state.resumeSession : null;
       const record: KnowledgeCurrentRunRecord = {
         id: this.mintRunId(),

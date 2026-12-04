@@ -11,6 +11,7 @@ import {
   LINK_CONTEXT_VERSION,
   LINK_GAPS_MAX,
   pickRelinkBatch,
+  relinkBatchMax,
   prepareRelinkBatch,
   queueLinkGaps,
   recordRelinkAttempts,
@@ -126,13 +127,15 @@ describe("the re-link backlog", () => {
     assert.deepEqual(relinkBacklog(relink, s, new Set(), true), [], "once per version and content, even if the version could not be recorded");
   });
 
-  it("a run takes at most 25, the batch in flux first; a save's run carries only the batch in flux", () => {
+  it("a run takes at most 25 with few chats and 5 per chat with many, the batch in flux first; a save's run carries only the batch in flux", () => {
     const relink = { ...emptyKnowledgeRelinkState(), prepared: [ID(99)] };
-    const backlog = [ID(99), ...Array.from({ length: 40 }, (_, i) => ID(i + 1))];
-    const batch = pickRelinkBatch(relink, backlog, false);
-    assert.equal(batch.length, RELINK_BATCH_MAX);
-    assert.equal(batch[0], ID(99));
-    assert.deepEqual(pickRelinkBatch(relink, backlog, true), [ID(99)]);
+    const backlog = [ID(99), ...Array.from({ length: 1000 }, (_, i) => ID(i + 1000))];
+    for (const [concurrency, size] of [[4, RELINK_BATCH_MAX], [100, 500]] as const) {
+      const batch = pickRelinkBatch(relink, backlog, false, relinkBatchMax(concurrency));
+      assert.equal(batch.length, size, `${concurrency} chats`);
+      assert.equal(batch[0], ID(99));
+    }
+    assert.deepEqual(pickRelinkBatch(relink, backlog, true, relinkBatchMax(100)), [ID(99)]);
   });
 
   it("status counts what is left and what this wave did; null when nothing is left, and the next wave starts at zero", () => {

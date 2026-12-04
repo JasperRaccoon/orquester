@@ -6,7 +6,7 @@
  * no concept, `search/gaps.ts`) are linked again, with context, through the normal run cadence:
  *
  * - Only while no save waits: a run with pending entries links those (plus the batch in flux, below);
- *   a run with none takes up to {@link RELINK_BATCH_MAX} backlog entries (`update` mode). Re-linked
+ *   a run with none takes up to {@link relinkBatchMax} backlog entries (`update` mode). Re-linked
  *   entries are not new content: they never count toward schema growth.
  * - Only while neighbour context can be built (an embedder is loaded), and only entries with a
  *   vector (no vector, no neighbours: re-linking it would buy nothing — a model install or a backfill
@@ -50,8 +50,15 @@ import { dropManifestEntries, type MykgSessionPaths } from "./mykg-files.ts";
 
 export { LINK_CONTEXT_VERSION };
 
-/** Entries re-linked by one run at most. */
+/** Entries re-linked by one run at most, with few worker chats ({@link relinkBatchMax}). */
 export const RELINK_BATCH_MAX = 25;
+/** Re-linked entries per worker chat in one run: each run pays myKG's whole pipeline once, so more chats take a larger batch. */
+export const RELINK_ENTRIES_PER_CHAT = 5;
+
+/** Entries one run re-links at most with `concurrency` worker chats: {@link RELINK_ENTRIES_PER_CHAT} each, at least {@link RELINK_BATCH_MAX}. */
+export function relinkBatchMax(concurrency: number): number {
+  return Math.max(RELINK_BATCH_MAX, Math.floor(concurrency) * RELINK_ENTRIES_PER_CHAT);
+}
 /** Link-gap pairs considered after a graph load, closest first. */
 export const LINK_GAPS_MAX = 200;
 /** Re-links of an entry whose re-link failed to extract it, at one version and content hash, after the first. */
@@ -131,14 +138,14 @@ export function recordRelinkAttempts(relink: KnowledgeRelinkStateRecord, settled
   return givenUp;
 }
 
-/** The next run's batch: everything in flux, then the backlog up to {@link RELINK_BATCH_MAX}. */
-export function pickRelinkBatch(relink: KnowledgeRelinkStateRecord, backlog: readonly string[], withPending: boolean): string[] {
+/** The next run's batch: everything in flux, then the backlog up to `max` ({@link relinkBatchMax}). */
+export function pickRelinkBatch(relink: KnowledgeRelinkStateRecord, backlog: readonly string[], withPending: boolean, max: number = RELINK_BATCH_MAX): string[] {
   const prepared = new Set(relink.prepared);
   const inFlux = backlog.filter((id) => prepared.has(id));
   // A save's run carries only the batch in flux (myKG re-extracts it anyway): saves are served first.
   if (withPending) return inFlux;
   const rest = backlog.filter((id) => !prepared.has(id));
-  return [...inFlux, ...rest.slice(0, Math.max(0, RELINK_BATCH_MAX - inFlux.length))];
+  return [...inFlux, ...rest.slice(0, Math.max(0, max - inFlux.length))];
 }
 
 /** Status `relink`: null when nothing is left. */
