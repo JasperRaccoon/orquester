@@ -12,11 +12,13 @@
  * - **Deadline.** A job running longer than {@link IMAGE_JOB_TIMEOUT_MS} ends its worker (the next
  *   job starts a fresh one) and fails; so does a worker that crashes.
  *
- * The worker inherits the daemon's `execArgv` (`--import tsx`), so its `.ts` entry loads with no
- * build step.
+ * The worker registers tsx itself (`ts-worker.ts`: Node 20 does not carry the daemon's
+ * `--import tsx` into a worker thread), so its `.ts` entry loads with no build step.
  */
 
-import { Worker } from "node:worker_threads";
+import type { Worker } from "node:worker_threads";
+
+import { startTsWorker } from "../ts-worker.ts";
 
 import type { DesktopPixelFormat } from "../desktops/automation/pixels.ts";
 import type { FittedScreenshot } from "./screenshot-image.ts";
@@ -149,7 +151,7 @@ export class ImageWorkerPool {
   }
 
   private spawn(): Slot {
-    const worker = new Worker(new URL("./image-worker.ts", import.meta.url));
+    const worker = startTsWorker(new URL("./image-worker.ts", import.meta.url));
     const slot: Slot = { worker, job: null, timer: null, idleTimer: null };
     worker.unref();
     worker.on("message", (reply: ImageWorkerReply) => this.answered(slot, reply));

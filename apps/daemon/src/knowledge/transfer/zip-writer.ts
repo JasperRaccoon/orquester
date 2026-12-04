@@ -23,8 +23,9 @@
 
 import { open, type FileHandle } from "node:fs/promises";
 import { promisify } from "node:util";
-import { Worker } from "node:worker_threads";
 import { crc32, deflateRaw } from "node:zlib";
+
+import { startTsWorker } from "../../ts-worker.ts";
 
 const deflate = promisify(deflateRaw);
 
@@ -103,8 +104,7 @@ export type ZipPackReply = { ok: true; offset: number; centrals: Uint8Array; ent
 
 function packInWorker(request: ZipPackRequest): Promise<Extract<ZipPackReply, { ok: true }>> {
   return new Promise((resolve, reject) => {
-    // The worker inherits the daemon's `--import tsx` (as `devices/image-pool.ts` does).
-    const worker = new Worker(new URL("./zip-pack-worker.ts", import.meta.url));
+    const worker = startTsWorker(new URL("./zip-pack-worker.ts", import.meta.url));
     let settled = false;
     const done = (fn: () => void): void => {
       if (settled) return;

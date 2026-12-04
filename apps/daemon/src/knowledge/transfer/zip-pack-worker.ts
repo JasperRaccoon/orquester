@@ -3,7 +3,7 @@
  * deflates the files {@link BATCH} at a time (zlib runs on libuv's pool, so a batch deflates in
  * parallel), then writes the batch's records into the zip at the next offsets in one write, in the
  * order given. Answers the new offset and the central directory records; the main thread only
- * writes the end of the zip. It inherits the daemon's `--import tsx` and imports only
+ * writes the end of the zip. It runs with tsx registered (`ts-worker.ts`) and imports only
  * `zip-writer.ts` and Node built-ins.
  */
 

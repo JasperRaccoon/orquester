@@ -58,7 +58,6 @@
 
 import { chmod, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { Worker } from "node:worker_threads";
 import {
   KNOWLEDGE_GRAPH_DESCRIPTION_MAX,
   KNOWLEDGE_GRAPH_NAME_MAX,
@@ -93,6 +92,7 @@ import {
 } from "@orquester/config";
 
 import { AgentProfileError } from "../../agent-profile/errors.ts";
+import { startTsWorker } from "../../ts-worker.ts";
 import type { UnpackJob, UnpackReply } from "./unpack-worker.ts";
 import {
   COMMITTED_MANIFEST_FILE,
@@ -626,8 +626,7 @@ async function checkConceptGraph(mykgDir: string, session: string | null): Promi
  */
 function inWorker(job: UnpackJob): Promise<void> {
   return new Promise((resolve, reject) => {
-    // The worker inherits the daemon's `--import tsx` (as `devices/image-pool.ts` does).
-    const worker = new Worker(new URL("./unpack-worker.ts", import.meta.url));
+    const worker = startTsWorker(new URL("./unpack-worker.ts", import.meta.url));
     let settled = false;
     const done = (fn: () => void): void => {
       if (settled) return;

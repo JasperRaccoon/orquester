@@ -7,7 +7,7 @@
  * - `extract`: `agent-profile/import/zip.ts` `extractZip`, with its rules and limits, as is;
  * - `private`: every directory under `root` to 0700 and every file to 0600 (symlinks untouched).
  *
- * It inherits the daemon's `--import tsx` and imports only `extractZip`'s module and Node built-ins.
+ * It runs with tsx registered (`ts-worker.ts`) and imports only `extractZip`'s module and Node built-ins.
  */
 
 import { chmod, lstat, readdir } from "node:fs/promises";

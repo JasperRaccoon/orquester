@@ -1,8 +1,8 @@
 /**
  * The image worker's body (`image-pool.ts` starts it with `new Worker(new URL("./image-worker.ts"))`):
  * PNG decode, downscale and JPEG encode (`screenshot-image.ts`), and a desktop capture's pixel
- * conversion (`desktops/automation/pixels.ts`), off the daemon's event loop. It inherits the
- * daemon's `--import tsx`, and imports only those two modules and Node built-ins (erasable
+ * conversion (`desktops/automation/pixels.ts`), off the daemon's event loop. It runs with tsx
+ * registered (`ts-worker.ts`), and imports only those two modules and Node built-ins (erasable
  * TypeScript, so Node's own type stripping loads it too).
  */
 
