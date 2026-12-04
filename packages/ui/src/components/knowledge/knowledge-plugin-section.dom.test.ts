@@ -493,10 +493,10 @@ describe("the Knowledge Graph plugin section", () => {
     assert.deepEqual(puts[1], { accountId: null });
   });
 
-  it("refuses concurrency out of bounds before sending", async () => {
+  it("refuses concurrency below 1 before sending", async () => {
     await show();
-    await type(field<HTMLInputElement>("Concurrency"), "12");
-    assert.match(text(), /Concurrency is a whole number from 1 to 8\./);
+    await type(field<HTMLInputElement>("Concurrency"), "0");
+    assert.match(text(), /Concurrency is a whole number of at least 1\./);
     assert.ok(buttonNamed("Save").disabled);
     assert.deepEqual(puts, []);
   });

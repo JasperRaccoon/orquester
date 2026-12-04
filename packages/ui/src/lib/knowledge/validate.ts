@@ -12,7 +12,6 @@
 
 import {
   KNOWLEDGE_COLORS,
-  KNOWLEDGE_CONCURRENCY_MAX,
   KNOWLEDGE_CONCURRENCY_MIN,
   KNOWLEDGE_DEFAULT_SETTINGS,
   knowledgeCitation,
@@ -1002,9 +1001,8 @@ export function parseKnowledgeSettings(value: unknown): KnowledgeSettingsAnswer 
   const model = typeof value.model === "string" && value.model.trim() !== "" ? value.model : null;
   const concurrency =
     typeof value.concurrency === "number" &&
-    Number.isInteger(value.concurrency) &&
-    value.concurrency >= KNOWLEDGE_CONCURRENCY_MIN &&
-    value.concurrency <= KNOWLEDGE_CONCURRENCY_MAX
+    Number.isSafeInteger(value.concurrency) &&
+    value.concurrency >= KNOWLEDGE_CONCURRENCY_MIN
       ? value.concurrency
       : KNOWLEDGE_DEFAULT_SETTINGS.concurrency;
   return { accountPolicy, accountId, model, concurrency };

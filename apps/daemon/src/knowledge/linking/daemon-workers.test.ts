@@ -96,16 +96,33 @@ describe("createDaemonWorkerSessions", () => {
     const { api } = fakeApi();
     let value = settings({ accountPolicy: { ...KNOWLEDGE_DEFAULT_ACCOUNT_POLICY, strategy: "fixed", accounts: ["c2"] } });
     const sessions = port(api, undefined, () => value);
-    const first = await sessions.pick(emptyMemory());
+    const first = await sessions.pick(emptyMemory(), new Map());
     assert.ok(first.kind === "chosen");
     assert.equal(first.candidate.accountId, "c2");
     assert.equal(first.candidate.model, "sonnet");
 
     value = settings({ model: "opus", accountPolicy: { ...KNOWLEDGE_DEFAULT_ACCOUNT_POLICY, strategy: "fixed", accounts: ["c1"] } });
-    const next = await sessions.pick(emptyMemory());
+    const next = await sessions.pick(emptyMemory(), new Map());
     assert.ok(next.kind === "chosen");
     assert.equal(next.candidate.accountId, "c1");
     assert.equal(next.candidate.model, "opus");
+  });
+
+  it("spreads the chats: an eligible account with fewer of the pool's chats first, the policy's order among equals", async () => {
+    const { api } = fakeApi();
+    let value = settings();
+    const sessions = port(api, undefined, () => value);
+    const accountOf = async (busy: [string, number][]) => {
+      const pick = await sessions.pick(emptyMemory(), new Map(busy));
+      return pick.kind === "chosen" ? pick.candidate.accountId : null;
+    };
+    assert.equal(await accountOf([]), "c1");
+    assert.equal(await accountOf([["c1", 2]]), "c2");
+    assert.equal(await accountOf([["c1", 3], ["c2", 1]]), "c2");
+    assert.equal(await accountOf([["c1", 1], ["c2", 1]]), "c1");
+    // An account the policy does not allow is never picked to even the load out.
+    value = settings({ accountPolicy: { ...KNOWLEDGE_DEFAULT_ACCOUNT_POLICY, strategy: "fixed", accounts: ["c1"] } });
+    assert.equal(await accountOf([["c1", 5]]), "c1");
   });
 
   it("creates an unattended, full-access chat the indexer owns, in the empty workers dir, with the managed profile", async () => {

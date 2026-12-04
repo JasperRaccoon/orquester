@@ -18,7 +18,6 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, Copy, Hammer, Loader2, RefreshCw, ScrollText, Waypoints } from "lucide-react";
 import {
-  KNOWLEDGE_CONCURRENCY_MAX,
   KNOWLEDGE_CONCURRENCY_MIN,
   type KnowledgeGraphView,
   type KnowledgeRebuildEstimate,
@@ -553,14 +552,13 @@ const KnowledgeIndexingSettings: React.FC = () => {
         <SettingRow
           label="Concurrency"
           htmlFor={`${ids}-concurrency`}
-          description={`Indexing sessions at once, ${KNOWLEDGE_CONCURRENCY_MIN} to ${KNOWLEDGE_CONCURRENCY_MAX}. More finishes a run sooner and uses the account's limits faster.`}
+          description={`Indexing sessions at once, ${KNOWLEDGE_CONCURRENCY_MIN} or more. More finishes a run sooner and uses the accounts' limits faster.`}
         >
           <Input
             id={`${ids}-concurrency`}
             type="number"
             inputMode="numeric"
             min={KNOWLEDGE_CONCURRENCY_MIN}
-            max={KNOWLEDGE_CONCURRENCY_MAX}
             step={1}
             value={form.concurrency}
             disabled={saving}

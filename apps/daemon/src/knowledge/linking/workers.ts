@@ -62,8 +62,11 @@ export class WorkerStartError extends Error {
 }
 
 export interface WorkerSessionPort<C extends WorkerCandidate = WorkerCandidate> {
-  /** The account to start the next chat on (failover-aware: `memory` is the run's). */
-  pick(memory: FailoverMemory): Promise<WorkerPick<C>>;
+  /**
+   * The account to start the next chat on (failover-aware: `memory` is the run's). `busy`: this
+   * pool's chats running or starting, by account id, so the chats spread over the accounts.
+   */
+  pick(memory: FailoverMemory, busy: ReadonlyMap<string, number>): Promise<WorkerPick<C>>;
   /** Creates the chat and sends its first turn. Throws {@link WorkerStartError}. */
   start(input: { candidate: C; runId: string; memory: FailoverMemory }): Promise<{ sessionId: string }>;
   /** Until the chat's work ends (or `signal` aborts: `cancelled`). */
@@ -121,6 +124,9 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
   private readonly workers = new Map<string, Worker<C>>();
   private readonly memory: FailoverMemory = emptyMemory();
   private starting = 0;
+  /** Chats picked and not yet started, by account id (they count as busy for the next pick). */
+  private readonly startingOn = new Map<string, number>();
+  private pickTurn: Promise<void> = Promise.resolve();
   private concurrency: number;
   private stopped = false;
   private failed = false;
@@ -135,6 +141,36 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
     const onChange = (): void => this.reconcile();
     options.broker.events.on("change", onChange);
     this.offBroker = () => options.broker.events.off("change", onChange);
+  }
+
+  /**
+   * Picks one chat's account at a time, each reserving it before the next pick looks, so a burst
+   * of starts spreads over the accounts instead of every pick seeing the same load.
+   */
+  private pickInTurn(): Promise<WorkerPick<C>> {
+    const pick = this.pickTurn.then(async () => {
+      const picked = await this.options.port.pick(this.memory, this.busyAccounts());
+      if (picked.kind === "chosen") this.reserve(picked.candidate.accountId, 1);
+      return picked;
+    });
+    this.pickTurn = pick.then(
+      () => undefined,
+      () => undefined
+    );
+    return pick;
+  }
+
+  private reserve(accountId: string, delta: 1 | -1): void {
+    const count = (this.startingOn.get(accountId) ?? 0) + delta;
+    if (count > 0) this.startingOn.set(accountId, count);
+    else this.startingOn.delete(accountId);
+  }
+
+  /** This pool's chats running or starting, by account id. */
+  private busyAccounts(): Map<string, number> {
+    const busy = new Map(this.startingOn);
+    for (const worker of this.workers.values()) busy.set(worker.record.accountId, (busy.get(worker.record.accountId) ?? 0) + 1);
+    return busy;
   }
 
   /** Worker chats running or starting. */
@@ -268,14 +304,18 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
     let sessionId: string | null = null;
     let candidate: C | null = null;
     try {
-      const pick = await this.options.port.pick(this.memory);
+      const pick = await this.pickInTurn();
       if (pick.kind === "none") {
         this.pause(pick);
         return;
       }
       candidate = pick.candidate;
-      if (this.stopped) return;
-      ({ sessionId } = await this.options.port.start({ candidate, runId: this.options.runId, memory: this.memory }));
+      try {
+        if (this.stopped) return;
+        ({ sessionId } = await this.options.port.start({ candidate, runId: this.options.runId, memory: this.memory }));
+      } finally {
+        this.reserve(candidate.accountId, -1);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.options.logger?.warn("knowledge workers: a worker chat could not be started", { message });

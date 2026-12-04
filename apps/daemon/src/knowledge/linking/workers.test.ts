@@ -122,6 +122,19 @@ describe("WorkerPool", () => {
     );
   });
 
+  it("tells each pick how many chats every account already runs or starts, a burst of starts included", async () => {
+    const h = await harness({ mode: "manual", concurrency: 3 });
+    await h.addTasks(3);
+    await flushAsync();
+    assert.equal(h.port.sessions.length, 3);
+    assert.deepEqual(h.port.busySeen, [{}, { a1: 1 }, { a1: 2 }]);
+    h.port.sessions[0]!.end({ kind: "done" });
+    await h.untilEvent((e) => e.kind === "worker" && e.record.sessionId === h.port.sessions[0]!.id && e.record.state !== "running");
+    await h.addTasks(1);
+    await flushAsync();
+    assert.deepEqual(h.port.busySeen.at(-1), { a1: 2 }, "an ended chat no longer counts");
+  });
+
   it("answers every task, retiring each chat at its budget and starting a fresh one while tasks remain", async () => {
     const h = await harness({ concurrency: 1, budget: { tasks: 2, tokens: 1_000_000 } });
     await h.addTasks(5);

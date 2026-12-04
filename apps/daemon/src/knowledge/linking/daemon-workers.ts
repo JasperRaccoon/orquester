@@ -31,7 +31,7 @@ import { readThread, sendCommand, ToolError, type DaemonApi } from "../../chat-c
 import type { AccountsReader, Clock, CooldownStore, UsageReader } from "../../workflows/contracts.ts";
 import { takeBaseline, type AgentBaseline } from "../../workflows/agent/classify.ts";
 import { AgentCatalog, createSession, profileRefusalMessage } from "../../workflows/agent/create.ts";
-import { candidateKey, coolDown, pickCandidate, type AgentCandidate, type FailoverDeps, type FailoverMemory } from "../../workflows/agent/failover.ts";
+import { candidateKey, coolDown, pickCandidate, type AgentCandidate, type CandidateCheck, type FailoverDeps, type FailoverMemory } from "../../workflows/agent/failover.ts";
 import { autonomousAnswers, autonomousDecision, observe, waitForIdle, watchAgent } from "../../workflows/agent/watch.ts";
 import { KNOWLEDGE_WORKER_PROMPT } from "./indexer-profile.ts";
 import { WorkerStartError, type WorkerCandidate, type WorkerOutcome, type WorkerPick, type WorkerSessionPort } from "./workers.ts";
@@ -72,6 +72,13 @@ function knowledgeWorkerChain(settings: KnowledgeSettings): AgentChainEntry[] {
   return [{ agent: "claude", model, options: [], accounts: settings.accountPolicy }];
 }
 
+function chosen(agent: AgentCandidate): WorkerPick<DaemonWorkerCandidate> {
+  return {
+    kind: "chosen",
+    candidate: { accountId: agent.accountId, ...(agent.accountLabel ? { accountLabel: agent.accountLabel } : {}), model: agent.model, agent }
+  };
+}
+
 export function createDaemonWorkerSessions(deps: DaemonWorkerSessionsDeps): WorkerSessionPort<DaemonWorkerCandidate> {
   const failover: FailoverDeps = { usage: deps.usage, accounts: deps.accounts, cooldowns: deps.cooldowns, clock: deps.clock };
   const baselines = new Map<string, AgentBaseline>();
@@ -82,19 +89,29 @@ export function createDaemonWorkerSessions(deps: DaemonWorkerSessionsDeps): Work
   };
 
   return {
-    async pick(memory: FailoverMemory): Promise<WorkerPick<DaemonWorkerCandidate>> {
+    async pick(memory: FailoverMemory, busy: ReadonlyMap<string, number>): Promise<WorkerPick<DaemonWorkerCandidate>> {
       const chain = knowledgeWorkerChain(deps.settings());
       const catalog = new AgentCatalog(deps.api);
-      const pick = await pickCandidate(failover, chain, memory, 0, (candidate) => catalog.check(candidate));
+      const check = (candidate: AgentCandidate) => catalog.check(candidate);
+      // The chats spread over the accounts: an eligible account with the fewest of this pool's chats
+      // first, the policy's order among equals. Usage readings lag minutes behind, so the policy
+      // alone puts every chat of a burst on the same account. Each level is tried on a copy of the
+      // memory (passing over a busier account is no failure); the last try is the plain selection.
+      const levels = [...new Set([0, ...busy.values()])].sort((a, b) => a - b).slice(0, -1);
+      for (const level of levels) {
+        const spread = await pickCandidate(failover, chain, structuredClone(memory), 0, async (candidate): Promise<CandidateCheck> =>
+          (busy.get(candidate.accountId) ?? 0) > level
+            ? { ok: false, scope: "account", skip: { agent: candidate.agent, accountId: candidate.accountId, why: "unavailable", detail: "busier than another account" } }
+            : check(candidate)
+        );
+        if (spread.kind === "chosen") return chosen(spread.candidate);
+      }
+      const pick = await pickCandidate(failover, chain, memory, 0, check);
       if (pick.kind === "none") {
         const resumesAt = pick.decision.earliestResetAt ?? null;
         return { kind: "none", reason: resumesAt ? "usage-limit" : "no-account", resumesAt, message: pick.decision.reason };
       }
-      const agent = pick.candidate;
-      return {
-        kind: "chosen",
-        candidate: { accountId: agent.accountId, ...(agent.accountLabel ? { accountLabel: agent.accountLabel } : {}), model: agent.model, agent }
-      };
+      return chosen(pick.candidate);
     },
 
     async start({ candidate, runId, memory }): Promise<{ sessionId: string }> {

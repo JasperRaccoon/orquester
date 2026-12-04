@@ -5,7 +5,6 @@
  */
 
 import {
-  KNOWLEDGE_CONCURRENCY_MAX,
   KNOWLEDGE_CONCURRENCY_MIN,
   KNOWLEDGE_DEFAULT_SETTINGS,
   knowledgeLegacyAccountId,
@@ -83,8 +82,8 @@ export function sameAccountPolicy(a: AccountPolicy, b: AccountPolicy): boolean {
 export function knowledgeSettingsProblem(form: KnowledgeSettingsForm): string | null {
   const text = form.concurrency.trim();
   const concurrency = Number(text);
-  if (text === "" || !Number.isInteger(concurrency) || concurrency < KNOWLEDGE_CONCURRENCY_MIN || concurrency > KNOWLEDGE_CONCURRENCY_MAX) {
-    return `Concurrency is a whole number from ${KNOWLEDGE_CONCURRENCY_MIN} to ${KNOWLEDGE_CONCURRENCY_MAX}.`;
+  if (text === "" || !Number.isSafeInteger(concurrency) || concurrency < KNOWLEDGE_CONCURRENCY_MIN) {
+    return `Concurrency is a whole number of at least ${KNOWLEDGE_CONCURRENCY_MIN}.`;
   }
   if (form.model.trim().length > KNOWLEDGE_MODEL_INPUT_MAX) return `The model name is at most ${KNOWLEDGE_MODEL_INPUT_MAX} characters.`;
   return null;

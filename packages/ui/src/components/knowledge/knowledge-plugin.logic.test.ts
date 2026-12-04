@@ -36,7 +36,7 @@ describe("knowledge settings form", () => {
       model: "opus",
       concurrency: 2
     });
-    assert.deepEqual(readKnowledgeSettings({ accountPolicy: {}, accountId: 3, model: "", concurrency: 99 }), SAVED);
+    assert.deepEqual(readKnowledgeSettings({ accountPolicy: {}, accountId: 3, model: "", concurrency: 0 }), SAVED);
     assert.deepEqual(readKnowledgeSettings(null), SAVED);
     assert.deepEqual(readKnowledgeSettings({ accountPolicy: AUTO, concurrency: 1.5 }), SAVED);
     // A policy's bad fields read as their defaults.
@@ -46,12 +46,12 @@ describe("knowledge settings form", () => {
     assert.deepEqual(readKnowledgeSettings({ concurrency: 4 }), { ...SAVED, accountPolicy: null });
   });
 
-  it("refuses concurrency outside 1..8 or not whole", () => {
+  it("refuses concurrency below 1 or not whole, with no upper bound", () => {
     const form = (concurrency: string, model = "") => ({ accountPolicy: AUTO, accountId: null, model, concurrency });
-    for (const concurrency of ["", "0", "9", "2.5", "abc", "-1"]) {
-      assert.match(knowledgeSettingsProblem(form(concurrency)) ?? "", /whole number from 1 to 8/, concurrency);
+    for (const concurrency of ["", "0", "2.5", "abc", "-1"]) {
+      assert.match(knowledgeSettingsProblem(form(concurrency)) ?? "", /whole number of at least 1/, concurrency);
     }
-    for (const concurrency of ["1", "8", " 3 "]) {
+    for (const concurrency of ["1", "8", " 3 ", "200"]) {
       assert.equal(knowledgeSettingsProblem(form(concurrency)), null, concurrency);
     }
     assert.match(knowledgeSettingsProblem(form("4", "x".repeat(201))) ?? "", /at most 200/);
@@ -66,7 +66,8 @@ describe("knowledge settings form", () => {
     assert.deepEqual(knowledgeSettingsPatch(saved, { accountPolicy: { ...AUTO, maxWeeklyPct: 90 }, accountId: "acc1", model: "", concurrency: "6" }), {
       patch: { accountPolicy: { ...AUTO, maxWeeklyPct: 90 }, accountId: null, model: null }
     });
-    assert.ok("error" in knowledgeSettingsPatch(SAVED, { accountPolicy: AUTO, accountId: null, model: "", concurrency: "12" }));
+    assert.ok("error" in knowledgeSettingsPatch(SAVED, { accountPolicy: AUTO, accountId: null, model: "", concurrency: "0" }));
+    assert.deepEqual(knowledgeSettingsPatch(SAVED, { accountPolicy: AUTO, accountId: null, model: "", concurrency: "200" }), { patch: { concurrency: 200 } }, "no upper bound");
   });
 
   it("a server that predates policies is sent only the one account chosen for it", () => {

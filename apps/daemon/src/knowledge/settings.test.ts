@@ -100,7 +100,8 @@ test("defaults until set; a stored value of the wrong type or out of range reads
     model: "m",
     concurrency: 8
   });
-  assert.deepEqual(knowledgeSettingsFrom({ accountId: 3, model: "", concurrency: 99 }, CLAUDE), DEFAULTS);
+  assert.deepEqual(knowledgeSettingsFrom({ accountId: 3, model: "", concurrency: 2.5 }, CLAUDE), DEFAULTS);
+  assert.equal(knowledgeSettingsFrom({ concurrency: 200 }, CLAUDE).concurrency, 200, "no upper bound");
   assert.deepEqual(knowledgeSettingsFrom({ concurrency: 0 }, CLAUDE), DEFAULTS);
   assert.deepEqual(knowledgeSettingsFrom([1], CLAUDE), DEFAULTS);
   assert.deepEqual(knowledgeSettingsFrom({ accountPolicy: "fixed" }, CLAUDE), DEFAULTS);
@@ -179,10 +180,15 @@ test("a policy update is stored with the accountId an older build would run; a l
   assert.deepEqual((await h.onDisk()).settings, { future: "kept", accountId: "claude-2" });
 });
 
-test("refusals: concurrency out of bounds, a bad policy, a non-Claude account, an unknown legacy accountId, an empty model, a non-object", async (t) => {
+test("concurrency has no upper bound", async (t) => {
   const h = await harness(t);
-  await invalid(h.settings.update({ concurrency: 0 }), /from 1 to 8/);
-  await invalid(h.settings.update({ concurrency: 9 }), /from 1 to 8/);
+  assert.equal((await h.settings.update({ concurrency: 200 })).concurrency, 200);
+  assert.equal(h.settings.get().concurrency, 200);
+});
+
+test("refusals: concurrency below 1, a bad policy, a non-Claude account, an unknown legacy accountId, an empty model, a non-object", async (t) => {
+  const h = await harness(t);
+  await invalid(h.settings.update({ concurrency: 0 }), /whole number of at least 1/);
   await invalid(h.settings.update({ concurrency: 2.5 }), /whole number/);
   await invalid(h.settings.update({ concurrency: "4" }), /whole number/);
   await unknownAccount(h.settings.update({ accountId: "codex-1" }), /codex account; indexing runs on Claude accounts/);

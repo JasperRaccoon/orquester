@@ -36,7 +36,7 @@ import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { stringify } from "yaml";
-import { KNOWLEDGE_CONCURRENCY_MAX, KNOWLEDGE_CONCURRENCY_MIN } from "@orquester/api";
+import { KNOWLEDGE_CONCURRENCY_MIN } from "@orquester/api";
 
 /** The myKG version this config (and the prompt overlay) was verified against. */
 export const MYKG_CONFIG_VERSION = "0.4.10";
@@ -96,10 +96,10 @@ const MYKG_NORMALIZE_MAX_NAMES = 6000;
 /** Seconds a task waits for its `.done` (myKG `llm.timeout`). */
 export const MYKG_TASK_TIMEOUT_SECONDS = 48 * 60 * 60;
 
-/** myKG's concurrent LLM calls for `concurrency` worker chats: 3 × concurrency, 4..24. */
+/** myKG's concurrent LLM calls for `concurrency` worker chats: 3 × concurrency, at least 4. */
 function mykgMaxWorkers(concurrency: number): number {
-  const c = Math.min(KNOWLEDGE_CONCURRENCY_MAX, Math.max(KNOWLEDGE_CONCURRENCY_MIN, Math.round(concurrency)));
-  return Math.min(24, Math.max(4, c * 3));
+  const c = Math.max(KNOWLEDGE_CONCURRENCY_MIN, Math.round(concurrency));
+  return Math.max(4, c * 3);
 }
 
 export interface MykgConfigOptions {

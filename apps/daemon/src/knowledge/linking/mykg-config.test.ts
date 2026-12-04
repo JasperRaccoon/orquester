@@ -103,12 +103,12 @@ describe("mykg_config.yaml", () => {
     assert.equal(pipeline.pass1.max_schema_proposals, 12);
     assert.equal(pipeline.pass1.max_workers, 12);
     assert.equal(pipeline.pass2.max_workers, 12);
-    for (let concurrency = 1; concurrency <= 8; concurrency += 1) {
+    for (let concurrency = 1; concurrency <= 200; concurrency += 1) {
       const workers = profileOf(buildMykgConfig({ concurrency })).pipeline.pass2.max_workers;
       assert.ok(workers - concurrency >= concurrency * 2, `≥ concurrency×2 waiting at ${concurrency}`);
     }
     assert.equal(profileOf(buildMykgConfig({ concurrency: 1 })).pipeline.pass2.max_workers, 4);
-    assert.equal(profileOf(buildMykgConfig({ concurrency: 8 })).pipeline.pass2.max_workers, 24);
+    assert.equal(profileOf(buildMykgConfig({ concurrency: 200 })).pipeline.pass2.max_workers, 600, "no upper bound");
   });
 
   it("is written atomically, private, in the myKG dir", async () => {

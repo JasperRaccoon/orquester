@@ -47,8 +47,8 @@ export const KNOWLEDGE_SIMILARITY_GRAPH_DEFAULT_K = 3;
 export const KNOWLEDGE_SIMILARITY_GRAPH_MAX_K = 8;
 /** Concepts returned by one graph request before it is truncated to the most connected. */
 export const KNOWLEDGE_GRAPH_MAX_NODES = 2_000;
+/** Worker chats at once: at least this many, and no upper bound (the accounts' usage limits are the ceiling). */
 export const KNOWLEDGE_CONCURRENCY_MIN = 1;
-export const KNOWLEDGE_CONCURRENCY_MAX = 8;
 export const KNOWLEDGE_CONCURRENCY_DEFAULT = 4;
 /** Saves are coalesced: a run starts this long after the last save… */
 export const KNOWLEDGE_LINK_DEBOUNCE_MS = 20_000;
@@ -998,7 +998,7 @@ export interface KnowledgeSettings {
   accountId: string | null;
   /** Model for worker sessions; null = the default (a Sonnet-class model). */
   model: string | null;
-  /** Worker sessions at once, KNOWLEDGE_CONCURRENCY_MIN..MAX. */
+  /** Worker sessions at once, a whole number from KNOWLEDGE_CONCURRENCY_MIN (no upper bound). */
   concurrency: number;
 }
 

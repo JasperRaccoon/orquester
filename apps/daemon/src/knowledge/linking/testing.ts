@@ -86,7 +86,11 @@ export class FakeWorkerPort implements WorkerSessionPort<WorkerCandidate> {
     }
   ) {}
 
-  async pick(_memory: FailoverMemory): Promise<WorkerPick<WorkerCandidate>> {
+  /** The pool's chats by account that each pick was given. */
+  readonly busySeen: Record<string, number>[] = [];
+
+  async pick(_memory: FailoverMemory, busy: ReadonlyMap<string, number>): Promise<WorkerPick<WorkerCandidate>> {
+    this.busySeen.push(Object.fromEntries(busy));
     const nowMs = this.now().getTime();
     for (const accountId of this.accounts) {
       const until = this.limited.get(accountId);

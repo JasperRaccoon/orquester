@@ -221,7 +221,7 @@ describe("knowledge wire validation", () => {
       model: "opus",
       concurrency: 6
     });
-    assert.deepEqual(parseKnowledgeSettings({ accountId: 7, model: "", concurrency: 99 }), { accountPolicy: null, accountId: null, model: null, concurrency: 4 });
+    assert.deepEqual(parseKnowledgeSettings({ accountId: 7, model: "", concurrency: 0 }), { accountPolicy: null, accountId: null, model: null, concurrency: 4 });
     assert.deepEqual(parseKnowledgeSettings({ accountId: " ", model: ["x"], concurrency: 2.5, accountPolicy: "x" }), { accountPolicy: null, accountId: null, model: null, concurrency: 4 });
     assert.deepEqual(parseKnowledgeSettings({}), { accountPolicy: null, accountId: null, model: null, concurrency: 4 });
     // Reading an answer again keeps what it said (the settings form reads the client's answer).

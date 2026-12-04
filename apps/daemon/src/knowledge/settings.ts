@@ -7,7 +7,7 @@
  * Reads are tolerant (a field of the wrong type or out of range reads as its
  * default, the policy field by field; other keys in the object, including
  * another build's, are kept on write); writes are validated: concurrency within
- * KNOWLEDGE_CONCURRENCY_MIN..MAX, `accountPolicy` by the workflow policy schema
+ * KNOWLEDGE_CONCURRENCY_MIN or more, `accountPolicy` by the workflow policy schema
  * with no listed account another agent's (an id no account has is kept, as a
  * workflow keeps it, and the selector skips it), `model` null or a non-empty
  * string.
@@ -26,7 +26,6 @@
  */
 import type { EventEmitter } from "node:events";
 import {
-  KNOWLEDGE_CONCURRENCY_MAX,
   KNOWLEDGE_CONCURRENCY_MIN,
   KNOWLEDGE_DEFAULT_SETTINGS,
   KNOWLEDGE_GRAPH_PLUGIN_ID,
@@ -86,7 +85,7 @@ export interface KnowledgeSettingsServiceOptions {
 export function knowledgeSettingsFrom(stored: unknown, claudeAccountIds: readonly string[]): KnowledgeSettings {
   const fields = storedKnowledgeSettings(pluginStateOf({ ...createDefaultPluginsConfig(), plugins: { k: { settings: stored } } }, "k"));
   const concurrency =
-    fields.concurrency !== undefined && fields.concurrency >= KNOWLEDGE_CONCURRENCY_MIN && fields.concurrency <= KNOWLEDGE_CONCURRENCY_MAX
+    fields.concurrency !== undefined && Number.isSafeInteger(fields.concurrency) && fields.concurrency >= KNOWLEDGE_CONCURRENCY_MIN
       ? fields.concurrency
       : KNOWLEDGE_DEFAULT_SETTINGS.concurrency;
   const stale = fields.accountPolicy !== undefined && fields.accountId !== undefined && fields.accountId !== knowledgeLegacyAccountId(fields.accountPolicy);
@@ -191,11 +190,10 @@ export class KnowledgeSettingsService implements KnowledgeSettingsPort {
       const { concurrency } = input;
       if (
         typeof concurrency !== "number" ||
-        !Number.isInteger(concurrency) ||
-        concurrency < KNOWLEDGE_CONCURRENCY_MIN ||
-        concurrency > KNOWLEDGE_CONCURRENCY_MAX
+        !Number.isSafeInteger(concurrency) ||
+        concurrency < KNOWLEDGE_CONCURRENCY_MIN
       ) {
-        throw invalid(`\`concurrency\` must be a whole number from ${KNOWLEDGE_CONCURRENCY_MIN} to ${KNOWLEDGE_CONCURRENCY_MAX}.`);
+        throw invalid(`\`concurrency\` must be a whole number of at least ${KNOWLEDGE_CONCURRENCY_MIN}.`);
       }
       patch.concurrency = concurrency;
     }
