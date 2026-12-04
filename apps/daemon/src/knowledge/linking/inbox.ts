@@ -49,8 +49,9 @@
  * What a worker sees of a task (`view`) may say more than myKG's prompt: `contextFor` adds a block
  * after it (phase 2 spec, "Neighbour context": the concepts of similar entries for a Pass 2 task).
  * The block only gets the room the task leaves in one worker tool result (`contextRoom`): it is
- * shortened to fit, and a task too large for one result gets none (the worker tool shows such a
- * task in parts; `held` reads the held task again for them, with no side effect on leases or budgets).
+ * shortened to fit; a task already too large for one result gets it in at most one more part (the
+ * worker tool shows such a task in parts; `held` reads the held task again for them, with no side
+ * effect on leases or budgets).
  * The task file, its id and so myKG's cache key stay as myKG wrote them. A step can have a stricter
  * answer check than "parses as JSON" (`validate`: the daemon's own pair-check tasks).
  */
@@ -574,7 +575,7 @@ export class InboxBroker {
   /**
    * Computes what the worker is shown (`contextFor`); a context that fails costs only the context.
    * The context gets only the room the task leaves in one worker tool result: it never puts a task
-   * in parts, and a task already in parts gets none (`contextFor` is not asked).
+   * in parts; a task already in parts gets at most one more part for it (`contextRoom`).
    */
   private async prepare(task: TaskEntry): Promise<void> {
     const envelope = task.envelope!;
@@ -954,13 +955,16 @@ const CONTEXT_SEPARATOR = "\n\n";
 const VIEW_LABELS_SIZE = knowledgeWorkerTextSize("Instructions:\n\n\nInput:\n");
 
 /**
- * The most a context block may take (`knowledgeWorkerTextSize`) so that the task — its
- * instructions sent in full, its input and the block — still fits one worker tool result
- * (`KNOWLEDGE_WORKER_PART_MAX`); 0 or less: no room.
+ * The most a context block may take for a task (`knowledgeWorkerTextSize`). A task that fits one
+ * worker tool result gets what it leaves there, so the context never puts it in parts. A task
+ * already in parts (a Pass 2 prompt carries the whole schema: a grown one alone passes one result)
+ * gets up to one more part: without it, no Pass 2 task of a large schema would ever show one.
  */
 export function contextRoom(envelope: Pick<InboxTaskEnvelope, "system" | "user">): number {
   const base = knowledgeWorkerTextSize(envelope.system) + knowledgeWorkerTextSize(envelope.user) + VIEW_LABELS_SIZE;
-  return KNOWLEDGE_WORKER_PART_MAX - base - knowledgeWorkerTextSize(CONTEXT_SEPARATOR);
+  const separator = knowledgeWorkerTextSize(CONTEXT_SEPARATOR);
+  const left = KNOWLEDGE_WORKER_PART_MAX - base - separator;
+  return left > 0 ? left : KNOWLEDGE_WORKER_PART_MAX - separator;
 }
 
 /** A rough token count (4 characters a token) for the session budget. */

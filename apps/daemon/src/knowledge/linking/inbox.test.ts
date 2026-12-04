@@ -519,7 +519,7 @@ describe("InboxBroker — what a worker is shown (phase 2 neighbour context)", (
     await finishing(h, h.broker.submit("w1", pass1, "{}"));
   });
 
-  it("gives the context only the room the task leaves in one worker result, and does not ask for one when the task alone fills it", async () => {
+  it("gives the context only the room the task leaves in one worker result, and a task already in parts at most one more part", async () => {
     const asked: { user: number; room: number }[] = [];
     const h = await harness({
       contextFor: async (envelope, room) => {
@@ -541,15 +541,16 @@ describe("InboxBroker — what a worker is shown (phase 2 neighbour context)", (
       views.set(submitted.next.task.taskId, submitted.next.task.input);
     }
     assert.deepEqual([...views.keys()], [small, tight, over]);
-    assert.deepEqual(asked.map((a) => a.user), [1_000, KNOWLEDGE_WORKER_PART_MAX - 4_000], "the task already over is not asked for a context");
+    assert.deepEqual(asked.map((a) => a.user), [1_000, KNOWLEDGE_WORKER_PART_MAX - 4_000, KNOWLEDGE_WORKER_PART_MAX]);
     for (const { user, room } of asked) assert.equal(room, contextRoom({ system, user: "u".repeat(user) }));
     assert.ok(asked[1]!.room > 0 && asked[1]!.room < 5_000);
+    assert.ok(asked[2]!.room > 5_000 && asked[2]!.room <= KNOWLEDGE_WORKER_PART_MAX, "one more part at most");
     for (const id of [small, tight]) {
       const input = views.get(id)!;
       assert.ok(knowledgeWorkerTextSize(`Instructions:\n${system}\n\nInput:\n${input}`) <= KNOWLEDGE_WORKER_PART_MAX, "the task with its context fits one result");
     }
     assert.equal(views.get(small), `${"u".repeat(1_000)}\n\n${"x".repeat(5_000)}`);
-    assert.equal(views.get(over), "u".repeat(KNOWLEDGE_WORKER_PART_MAX), "no context for a task already in parts");
+    assert.equal(views.get(over), `${"u".repeat(KNOWLEDGE_WORKER_PART_MAX)}\n\n${"x".repeat(5_000)}`, "a task already in parts gets its context too");
   });
 
   it("a context that fails costs only the context", async () => {

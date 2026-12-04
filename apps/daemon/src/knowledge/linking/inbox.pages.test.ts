@@ -191,7 +191,7 @@ describe("worker tasks in parts, through the worker tools and the broker", () =>
     assert.ok(seen.get(tasks.normalize.id)!.parts >= 2);
     assert.equal(seen.get(tasks.normalize.id)!.body, `Instructions:\n${NORMALIZE_SYSTEM}\n\nInput:\n${tasks.normalize.user}`);
     assert.ok(seen.get(tasks.big.id)!.parts >= 2);
-    assert.equal(seen.get(tasks.big.id)!.body, `Instructions:\n${PASS2_SYSTEM}\n\nInput:\n${tasks.big.user}`, "no context for a task already in parts");
+    assert.ok(seen.get(tasks.big.id)!.body.startsWith(`Instructions:\n${PASS2_SYSTEM}\n\nInput:\n${tasks.big.user}\n\n${CONTEXT_HEADING}`), "a task already in parts gets its context in its parts");
     assert.ok(seen.get(tasks.pair.id)!.parts >= 2, "a round task gets the same parts");
     assert.equal(seen.get(tasks.mid.id)!.parts, 1, "the context never puts a task in parts");
     assert.equal(seen.get(tasks.small.id)!.parts, 1);
@@ -203,7 +203,8 @@ describe("worker tasks in parts, through the worker tools and the broker", () =>
     assert.ok(midInput.includes(`${tasks.mid.user}\n\n${CONTEXT_HEADING}`), "the mid task keeps a context");
     assert.ok(listed(tasks.mid.id) > 0 && listed(tasks.mid.id) < CONTEXT_CONCEPTS_MAX, `shortened: ${listed(tasks.mid.id)} concepts`);
     assert.equal(listed(tasks.small.id), CONTEXT_CONCEPTS_MAX);
-    assert.deepEqual(shown.sort(), ["ke_mid", "ke_small"], "only the entries whose task showed a block are linked with context");
+    assert.equal(listed(tasks.big.id), CONTEXT_CONCEPTS_MAX);
+    assert.deepEqual(shown.sort(), ["ke_big", "ke_mid", "ke_small"], "only the entries whose task showed a block are linked with context");
     broker.dispose();
   });
 });
