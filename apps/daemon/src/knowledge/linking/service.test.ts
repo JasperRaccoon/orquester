@@ -40,7 +40,7 @@ import type { MykgProcessProbe, SpawnMykg } from "./runner.ts";
 import { MAX_REFUSALS } from "./inbox.ts";
 import { PAIR_CHECK_BODY_CHARS, PAIR_CHECK_INPUT_VERSION, PAIR_CHECK_MAX_PER_RUN } from "./pair-checks.ts";
 import { DEFAULT_NORMALIZE_TYPES, KnowledgeLinkingService, type KnowledgeLinkingOptions } from "./service.ts";
-import { FAKE_RUNTIME, FakeWorkerPort, fakeSpawn, writeMykgTask, type FakeAccountBehaviour } from "./testing.ts";
+import { defaultAnswer, FAKE_RUNTIME, FakeWorkerPort, fakeSpawn, writeMykgTask, type AnswerFor, type FakeAccountBehaviour } from "./testing.ts";
 
 const linkingServices: KnowledgeLinkingService[] = [];
 afterEach(async () => {
@@ -229,6 +229,7 @@ async function harness(options: {
   spawn?: SpawnMykg;
   clock?: FakeClock;
   store?: FakeStore;
+  answerFor?: AnswerFor;
   extra?: Partial<KnowledgeLinkingOptions>;
 } = {}): Promise<Harness> {
   let appdir = options.appdir;
@@ -242,7 +243,7 @@ async function harness(options: {
   const settings = new FakeSettings();
   const runtime = new FakeRuntime();
   let service!: KnowledgeLinkingService;
-  const port = new FakeWorkerPort(options.accounts ?? ["a1", "a2"], () => clock.now(), options.behaviour ?? {}, undefined, {
+  const port = new FakeWorkerPort(options.accounts ?? ["a1", "a2"], () => clock.now(), options.behaviour ?? {}, options.answerFor, {
     next: (id) => service.workerNext(id),
     submit: (id, taskId, answer) => service.workerSubmit(id, taskId, answer)
   });
@@ -488,6 +489,31 @@ describe("KnowledgeLinkingService — an interrupted schema-growth run", () => {
       assert.deepEqual(Object.keys(JSON.parse(await readFile(path, "utf8"))), ["ke_old000000003.md"], "the unfinished back-fill's entries are extracted again");
     }
     await second.service.stop();
+  });
+});
+
+describe("KnowledgeLinkingService — a Pass 2 answer myKG would fail its batch on", () => {
+  it("is refused and redone by the chat, so the entry is linked", async () => {
+    const answered: string[] = [];
+    const answerFor: AnswerFor = (task) => {
+      const answer = defaultAnswer(task);
+      if (task.step !== "pass2") return answer;
+      const value = JSON.parse(answer) as { nodes: { id: string }[]; edges: unknown[] };
+      const id = value.nodes[0]!.id;
+      // The first try leaves an edge without "to" (myKG reads edge["to"] unchecked and fails the batch).
+      value.edges = [answered.length === 0 ? { id: "edge-1", type: "related_to", from: id } : { id: "edge-1", type: "related_to", from: id, to: id }];
+      answered.push(JSON.stringify(value));
+      return answered.at(-1)!;
+    };
+    const h = await harness({ answerFor });
+    await h.service.start();
+    h.service.entriesChanged(await h.store.put(ID(1), "one"));
+    await h.clock.advance(20_000);
+    await h.until(ranOk(h, 1));
+    assert.equal(answered.length, 2, "asked once more after the refusal");
+    assert.equal(h.port.sessions.reduce((sum, session) => sum + session.refused, 0), 1);
+    assert.equal(h.store.linkStates.get(ID(1)), "linked");
+    await h.service.stop();
   });
 });
 

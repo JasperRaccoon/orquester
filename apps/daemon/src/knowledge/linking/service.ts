@@ -120,7 +120,7 @@ import type {
 import { KnowledgeError } from "../store/errors.ts";
 import { contextReady, EntryDocumentLocator, LINK_CONTEXT_VERSION, linkContextProvider, type KnowledgeLinkGraphView } from "./context.ts";
 import { linkGapConceptKey } from "../search/gaps.ts";
-import { clearUnansweredTasks, InboxBroker } from "./inbox.ts";
+import { clearUnansweredTasks, InboxBroker, pass2AnswerProblem } from "./inbox.ts";
 import { mykgMaxWorkers, writeMykgConfig } from "./mykg-config.ts";
 import {
   commitMykgManifest,
@@ -973,7 +973,9 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       clock: this.opts.clock,
       ...(this.opts.logger ? { logger: this.opts.logger } : {}),
       ...(view ? { contextFor: linkContextProvider(this.opts.store, view, (entryId) => this.contextShown(record, entryId)) } : {}),
-      ...(this.opts.systemPromptFor ? { systemPromptFor: this.opts.systemPromptFor } : {})
+      ...(this.opts.systemPromptFor ? { systemPromptFor: this.opts.systemPromptFor } : {}),
+      // An answer myKG would fail its batch on is redone by the chat (`pass2AnswerProblem`).
+      validate: (step, value) => (step === "pass2" ? pass2AnswerProblem(value) : null)
     });
     let active!: ActiveRun;
     const pool = new WorkerPool<WorkerCandidate>({

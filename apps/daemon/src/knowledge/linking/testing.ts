@@ -56,7 +56,7 @@ export const defaultAnswer: AnswerFor = (task) => {
   const file = /^FILE (\S+)/m.exec(task.input)?.[1];
   if (task.step === "pass2" && file) {
     const stem = file.replace(/\.md$/, "");
-    return JSON.stringify({ nodes: [{ id: `concept-${stem}`, name: `Concept ${stem}`, source_files: [file] }], edges: [] });
+    return JSON.stringify({ nodes: [{ id: `concept-${stem}`, type: "Concept", name: `Concept ${stem}`, source_files: [file] }], edges: [] });
   }
   return JSON.stringify({ concepts: [], properties: [] });
 };

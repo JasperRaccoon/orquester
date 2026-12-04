@@ -178,6 +178,36 @@ export type ParsedAnswer = { ok: true; text: string } | { ok: false; error: stri
 
 const FENCE = /^```[ \t]*(?:json|JSON)?[ \t]*\r?\n([\s\S]*?)\r?\n?[ \t]*```$/;
 
+/**
+ * Why a parsed Pass 2 answer would fail its batch in myKG, or null. myKG 0.4.10 reads every node's
+ * `type` and every edge's `type`, `from` and `to` without a check (`pass2.py` `validate_extraction`)
+ * and gives a failed batch no retry, so one edge without `to` leaves the entry out of the graph.
+ * Refused, the chat redoes the answer. Null items are fine: myKG drops them first.
+ */
+export function pass2AnswerProblem(value: unknown): string | null {
+  const answer = value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  if (!answer || !Array.isArray(answer.nodes) || !Array.isArray(answer.edges)) return 'The answer must be an object with a "nodes" array and an "edges" array.';
+  const missing = (item: unknown, keys: readonly string[]): string | null => {
+    if (item === null) return null;
+    if (typeof item !== "object" || Array.isArray(item)) return "is not an object";
+    const key = keys.find((name) => typeof (item as Record<string, unknown>)[name] !== "string");
+    return key === undefined ? null : `has no string "${key}"`;
+  };
+  const named = (item: unknown, index: number): string => {
+    const id = item !== null && typeof item === "object" ? (item as Record<string, unknown>).id : undefined;
+    return typeof id === "string" ? `${index + 1} ("${id.slice(0, 80)}")` : String(index + 1);
+  };
+  for (const [index, node] of answer.nodes.entries()) {
+    const problem = missing(node, ["type"]);
+    if (problem) return `Node ${named(node, index)} ${problem}. Every node needs its "type".`;
+  }
+  for (const [index, edge] of answer.edges.entries()) {
+    const problem = missing(edge, ["type", "from", "to"]);
+    if (problem) return `Edge ${named(edge, index)} ${problem}. Every edge needs "type", "from" and "to" (node ids).`;
+  }
+  return null;
+}
+
 /** The answer as myKG will read it: trimmed, an optional ```json fence removed, valid JSON. */
 export function parseWorkerAnswer(raw: string): ParsedAnswer {
   let text = raw.trim();

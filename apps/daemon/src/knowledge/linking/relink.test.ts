@@ -78,16 +78,18 @@ describe("the re-link backlog", () => {
       { id: ID(8) }
     ]);
     const relink = { ...emptyKnowledgeRelinkState(), prepared: [ID(8), "ke_gone0000000"], gapQueue: [ID(7), ID(6)] };
+    // 6 failed and was given up on: neither a retry nor a gap.
+    relink.attempts[ID(6)] = { version: LINK_CONTEXT_VERSION, contentHash: `hash-${ID(6)}`, failures: RELINK_RETRIES_MAX + 1 };
     assert.deepEqual(relinkBacklog(relink, s, new Set([ID(1)]), true), [ID(8), ID(7), ID(2), ID(4)]);
     assert.deepEqual(relinkBacklog(relink, s, new Set(), false), [ID(8)], "without context only the batch in flux stays");
   });
 
-  it("never takes an entry without a vector, nor one already re-linked at this version and content; retries a failed re-link twice", () => {
-    const s = store([{ id: ID(1) }, { id: ID(2) }, { id: ID(3) }, { id: ID(4), linkState: "failed" }, { id: ID(5), linkState: "failed" }]);
+  it("never takes an entry without a vector, nor one already re-linked at this version and content; retries an entry a run failed to extract, twice more if its re-link fails", () => {
+    const s = store([{ id: ID(1) }, { id: ID(2) }, { id: ID(3) }, { id: ID(4), linkState: "failed" }]);
     const relink = emptyKnowledgeRelinkState();
     const hasVector = (id: string) => id !== ID(3);
-    assert.deepEqual(relinkBacklog(relink, s, new Set(), true, hasVector), [ID(1), ID(2)], "3 has no vector; failed entries were never re-linked");
-    // 1 linked (its version not saved), 4 failed to extract, 5 failed long ago, not on a re-link.
+    assert.deepEqual(relinkBacklog(relink, s, new Set(), true, hasVector), [ID(4), ID(1), ID(2)], "a run failed to extract 4: it goes first; 3 has no vector");
+    // 1 linked (its version not saved), 4 failed to extract again.
     assert.deepEqual(
       recordRelinkAttempts(relink, [
         { id: ID(1), contentHash: `hash-${ID(1)}`, failed: false },

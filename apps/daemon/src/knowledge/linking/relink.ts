@@ -14,9 +14,11 @@
  * - Once per entry, linking-context version and content hash (`relink.attempts`): an entry re-linked
  *   at the current version and hash is not taken again even if its version could not be recorded
  *   (no context block for it, a write that failed, a file that does not read), so nothing loops.
- * - A re-link that failed to extract the entry (myKG's `failed_chunks.json`: it is out of the graph
- *   now) is tried again up to {@link RELINK_RETRIES_MAX} more times at that version and hash, then
- *   given up on (the run's `lastError` names it; an edit tries again).
+ * - An entry a run failed to extract (myKG's `failed_chunks.json`, or a Pass 2 batch myKG failed:
+ *   it is out of the graph) is re-linked too, the same as a re-link that failed: tried again up to
+ *   {@link RELINK_RETRIES_MAX} more times at that version and hash, then given up on (the run's
+ *   `lastError` names it; an edit tries again). Re-linking clears its cached answer, so the answer
+ *   that failed is not given to myKG again.
  * - The order: the batch in flux (`prepared`), then failed re-links due a retry, then gap-queued
  *   entries, then outdated ones, oldest save first.
  *
@@ -72,10 +74,14 @@ function attemptNow(relink: KnowledgeRelinkStateRecord, meta: Pick<KnowledgeEntr
   return attempt && attempt.version === LINK_CONTEXT_VERSION && attempt.contentHash === meta.contentHash ? attempt : null;
 }
 
-/** A failed entry whose re-link (at this version and content) failed to extract it and is due another try. */
+/**
+ * A failed entry due another try: one no re-link took at this version and content yet (a run failed
+ * to extract it), or one whose re-link failed and has retries left.
+ */
 export function relinkRetryDue(relink: KnowledgeRelinkStateRecord, meta: KnowledgeEntryMeta): boolean {
+  if (meta.linkState !== "failed") return false;
   const attempt = attemptNow(relink, meta);
-  return meta.linkState === "failed" && attempt !== null && attempt.failures > 0 && attempt.failures <= RELINK_RETRIES_MAX;
+  return attempt === null || attempt.failures <= RELINK_RETRIES_MAX;
 }
 
 /**
