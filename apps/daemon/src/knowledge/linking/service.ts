@@ -938,14 +938,16 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     if ((record.mode === "update" || record.mode === "grow-schema") && record.session && isMykgSessionName(record.session)) {
       await guardMykgManifest(mykgSessionPaths(this.mykgDir, record.session));
     }
-    // A schema-growth run whose schema an earlier attempt already grew goes on as a plain update on
-    // that schema (`growSchemaResume`): growing it again would change every prompt the earlier
-    // attempt's answers are cached under. The old entries whose back-fill it left unfinished are
-    // re-extracted in full on the grown schema (out of both manifests until a run succeeds).
+    // A schema-growth run whose schema already grew since the last run that succeeded (an earlier
+    // attempt of this run, or a run that failed after growing it) goes on as a plain update on that
+    // schema (`growSchemaResume`): growing it again would change every prompt the earlier answers
+    // are cached under. The old entries whose back-fill was left unfinished are re-extracted in full
+    // on the grown schema (out of both manifests until a run succeeds).
     let mode = record.mode;
     if (mode === "grow-schema" && record.session && isMykgSessionName(record.session)) {
       const paths = mykgSessionPaths(this.mykgDir, record.session);
-      const resume = await growSchemaResume(paths, record.startedAt);
+      const lastGood = state.recentRuns.filter((run) => run.outcome === "ok" && run.finishedAt).map((run) => run.finishedAt!).sort().at(-1);
+      const resume = await growSchemaResume(paths, lastGood ?? record.startedAt);
       if (resume.kind === "update") {
         mode = "update";
         if (resume.backfill.length > 0) {

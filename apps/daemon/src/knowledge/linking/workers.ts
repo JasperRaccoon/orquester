@@ -139,8 +139,16 @@ export class WorkerPool<C extends WorkerCandidate = WorkerCandidate> {
   constructor(private readonly options: WorkerPoolOptions<C>) {
     this.concurrency = options.concurrency;
     const onChange = (): void => this.reconcile();
+    // Any accepted answer proves the setup works: the streak of chats that ended without one restarts.
+    const onAnswered = (): void => {
+      this.failures = 0;
+    };
     options.broker.events.on("change", onChange);
-    this.offBroker = () => options.broker.events.off("change", onChange);
+    options.broker.events.on("answered", onAnswered);
+    this.offBroker = () => {
+      options.broker.events.off("change", onChange);
+      options.broker.events.off("answered", onAnswered);
+    };
   }
 
   /**

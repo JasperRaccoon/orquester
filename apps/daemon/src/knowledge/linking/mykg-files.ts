@@ -187,8 +187,8 @@ export type GrowSchemaResume = { kind: "grow" } | { kind: "update"; backfill: st
  * `intermediate/schema.ttl`, which the locked Pass 1 overwrote) and grows it once more: a new
  * schema, so every Pass 2 prompt changes and none of the earlier attempt's answers is reused.
  *
- * - The schema did not grow since the run started (`schema_flatten`, force-run right after the
- *   locked Pass 1, completed before `since`): `grow`.
+ * - The schema did not grow since `since` (the last run that succeeded, else this run's start:
+ *   `schema_flatten`, force-run right after the locked Pass 1, completed before it): `grow`.
  * - It did: the run goes on as an update on that schema. The back-fill (Pass 2's surgical
  *   re-extraction of OLD entries for the new types, `steps/step_pass2.py`
  *   `_grow_schema_backfill`) only runs in a growing attempt, and myKG records which entries it

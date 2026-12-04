@@ -489,6 +489,23 @@ describe("KnowledgeLinkingService — an interrupted schema-growth run", () => {
       assert.deepEqual(Object.keys(JSON.parse(await readFile(path, "utf8"))), ["ke_old000000003.md"], "the unfinished back-fill's entries are extracted again");
     }
     await second.service.stop();
+
+    // That run failed; the next one, a new schema-growth run, does not grow the schema again either:
+    // it grew after the last run that succeeded.
+    const next = emptyKnowledgeLinkingState();
+    next.session = session;
+    next.recentRuns = [
+      { id: "kr_grow", mode: "grow-schema", startedAt: "2026-10-23T09:30:00.000Z", finishedAt: "2026-10-23T09:50:00.000Z", durationMs: 1, entries: 1, tasks: 1, tokensIn: 0, tokensOut: 0, outcome: "failed", error: "x" },
+      { id: "kr_good", mode: "update", startedAt: "2026-10-23T08:50:00.000Z", finishedAt: "2026-10-23T09:00:00.000Z", durationMs: 1, entries: 1, tasks: 1, tokensIn: 0, tokensOut: 0, outcome: "ok", error: null }
+    ];
+    next.currentRun = { ...state.currentRun!, id: "kr_after", startedAt: "2026-10-23T10:00:00.000Z" };
+    await writeFile(knowledgeStatePath(appdir), serializeKnowledgeLinkingState(next));
+    await log(`09:46:00 [INFO] mykg.cli — Command: /venv/bin/mykg ${growArgs.slice(0, -1).join(" ")}`);
+    const third = await harness({ appdir, store: first.store, spawn, workerMode: "manual" });
+    await third.service.start();
+    await third.until(() => children.length === 3);
+    assert.deepEqual(children[2]!.args, growArgs.slice(0, -1));
+    await third.service.stop();
   });
 });
 

@@ -298,6 +298,30 @@ describe("WorkerPool", () => {
     );
   });
 
+  it("an answer restarts the streak, even from a chat that keeps running: give-ups between answers never end the run", async () => {
+    const h = await harness({ mode: "manual", concurrency: 2 });
+    const [hard, ...easy] = await h.addTasks(5);
+    await flushAsync(20);
+    let giver = h.port.sessions[0]!;
+    const steady = h.port.sessions[1]!;
+    assert.equal((await h.broker.next(giver.id)).kind === "task", true);
+    let held = await h.broker.next(steady.id);
+    for (let round = 0; round < 3; round += 1) {
+      // The steady chat answers and goes on; then the chat on the hard task gives up on it.
+      const submitted = await h.broker.submit(steady.id, held.kind === "task" ? held.task.taskId : "", "{}");
+      assert.ok(submitted.accepted);
+      held = submitted.next;
+      giver.end({ kind: "done" });
+      await flushAsync(20);
+      giver = h.port.sessions.at(-1)!;
+      const taken = await h.broker.next(giver.id);
+      assert.equal(taken.kind === "task" && taken.task.taskId, hard);
+    }
+    assert.deepEqual(h.events.filter((e) => e.kind === "error"), [], "three chats gave up, but never three in a row");
+    assert.equal(h.port.sessions.length, 5);
+    assert.equal(easy.length, 4);
+  });
+
   it("gives up with an error after repeated start failures", async () => {
     const h = await harness({ concurrency: 1 });
     h.port.failStarts = 5;
