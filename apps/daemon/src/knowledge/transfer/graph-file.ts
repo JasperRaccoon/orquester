@@ -58,6 +58,7 @@
 
 import { chmod, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { Worker } from "node:worker_threads";
 import {
   KNOWLEDGE_GRAPH_DESCRIPTION_MAX,
   KNOWLEDGE_GRAPH_NAME_MAX,
@@ -92,7 +93,7 @@ import {
 } from "@orquester/config";
 
 import { AgentProfileError } from "../../agent-profile/errors.ts";
-import { extractZip } from "../../agent-profile/import/zip.ts";
+import type { UnpackJob, UnpackReply } from "./unpack-worker.ts";
 import {
   COMMITTED_MANIFEST_FILE,
   GOOD_GRAPH_DIR,
@@ -396,18 +397,26 @@ export async function unpackGraphFile(options: UnpackGraphFileOptions): Promise<
     const listed = new Set(reduced.pendingEntryIds);
     const held = session === null ? null : await conceptGraphEntries(mykgSessionPaths(join(dir, MYKG_DIR), session));
     const pending: string[] = [];
-    for (const entry of entries) {
-      const linkState = importedLinkState(entry, listed.has(entry.id), held);
-      // Without a concept graph every entry is still to be linked.
-      if (session === null || linkState === "pending") pending.push(entry.id);
-      const path = join(dir, ENTRIES_DIR, `${entry.id}.md`);
-      await writeFile(path, portableEntry(await readFile(path, "utf8"), entry.id, { collectionIds, linkState }), { mode: 0o600 });
+    for (let start = 0; start < entries.length; start += ENTRY_READ_BATCH) {
+      // Several at a time: one by one, each takes turns of a busy daemon's event loop.
+      await Promise.all(
+        entries.slice(start, start + ENTRY_READ_BATCH).map(async (entry) => {
+          const linkState = importedLinkState(entry, listed.has(entry.id), held);
+          // Without a concept graph every entry is still to be linked.
+          if (session === null || linkState === "pending") pending.push(entry.id);
+          const path = join(dir, ENTRIES_DIR, `${entry.id}.md`);
+          await writeFile(path, portableEntry(await readFile(path, "utf8"), entry.id, { collectionIds, linkState }), { mode: 0o600 });
+        })
+      );
     }
+    // In the entries' order, as written one by one before.
+    const order = new Map(entries.map((entry, i) => [entry.id, i]));
+    pending.sort((a, b) => order.get(a)! - order.get(b)!);
     reduced.pendingEntryIds = pending;
     reduced.pendingSince = pending.length > 0 ? (reduced.pendingSince ?? options.now.toISOString()) : null;
     await writeFile(join(dir, STATE_FILE), serializeKnowledgeLinkingState(reduced), { mode: 0o600 });
     await rm(join(dir, KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE), { force: true });
-    await makePrivate(dir);
+    await inWorker({ kind: "private", root: dir });
     return {
       graph: graphOf(marker),
       entryIds: entries.map((entry) => entry.id),
@@ -425,7 +434,7 @@ export async function unpackGraphFile(options: UnpackGraphFileOptions): Promise<
  */
 async function extract(options: UnpackGraphFileOptions): Promise<void> {
   try {
-    await extractZip(options.file, options.dir, GRAPH_FILE_LIMITS);
+    await inWorker({ kind: "extract", file: options.file, dir: options.dir, limits: GRAPH_FILE_LIMITS });
   } catch (error) {
     if (!(error instanceof AgentProfileError)) throw error;
     // `extractZip` wraps whatever stopped it: `… could not be extracted (<the error's message>)`.
@@ -611,16 +620,30 @@ async function checkConceptGraph(mykgDir: string, session: string | null): Promi
   return session;
 }
 
-/** The extracted tree as a graph directory keeps its own: directories 0700, files 0600. */
-async function makePrivate(root: string): Promise<void> {
-  const visit = async (path: string): Promise<void> => {
-    const found = await lstat(path);
-    if (found.isDirectory()) {
-      await chmod(path, 0o700);
-      for (const name of await readdir(path)) await visit(join(path, name));
-    } else if (found.isFile()) {
-      await chmod(path, 0o600);
-    }
-  };
-  await visit(root);
+/**
+ * Runs one unpack job in a worker thread (`unpack-worker.ts`), off the event loop; its error comes
+ * back as thrown (an `AgentProfileError` with its status and code, an errno error with its code).
+ */
+function inWorker(job: UnpackJob): Promise<void> {
+  return new Promise((resolve, reject) => {
+    // The worker inherits the daemon's `--import tsx` (as `devices/image-pool.ts` does).
+    const worker = new Worker(new URL("./unpack-worker.ts", import.meta.url));
+    let settled = false;
+    const done = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      fn();
+      void worker.terminate();
+    };
+    worker.once("message", (reply: UnpackReply) =>
+      done(() => {
+        if (reply.ok) return resolve();
+        if (reply.profile) return reject(new AgentProfileError(reply.profile.status, reply.profile.code, reply.message));
+        reject(Object.assign(new Error(reply.message), reply.errno ? { code: reply.errno } : {}));
+      })
+    );
+    worker.once("error", (error) => done(() => reject(error)));
+    worker.once("exit", (code) => done(() => reject(new Error(`The unpack worker stopped (exit ${code}).`))));
+    worker.postMessage(job);
+  });
 }
