@@ -14,7 +14,8 @@
  *
  * The child's environment is minimal: `HOME` (and the XDG dirs) inside the plugin dir, tiktoken's
  * cache in the runtime (the installer prefetched its encodings), `PATH` = the venv's bin then the
- * system dirs, UTF-8 locale, unbuffered Python. No provider key, no account variable, nothing else of the daemon's env: myKG never calls an LLM itself (its
+ * system dirs, UTF-8 locale, unbuffered Python, `PYTHONPATH` = Orquester's patch of myKG
+ * ({@link MYKG_SITE_DIR}). No provider key, no account variable, nothing else of the daemon's env: myKG never calls an LLM itself (its
  * agent provider only writes inbox files).
  *
  * Success is exit 0 AND `output/nodes.jsonl` present (a non-blocking `validate_graph` failure exits
@@ -25,12 +26,19 @@
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { KnowledgeRunMode } from "@orquester/api";
 import type { Clock } from "../../workflows/contracts.ts";
 import type { KnowledgeRuntime } from "../ports.ts";
 import { isMykgSessionName, mykgSessionPaths, readMykgProgress } from "./mykg-files.ts";
 
 export type SpawnMykg = (file: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
+
+/**
+ * Orquester's runtime patch of myKG, on the child's `PYTHONPATH` so Python loads it as
+ * `sitecustomize` (`mykg-site/sitecustomize.py`: name normalization's batches asked at once).
+ */
+export const MYKG_SITE_DIR = fileURLToPath(new URL("./mykg-site/", import.meta.url));
 
 /** System dirs after the venv's bin (no user tool dirs). */
 const SYSTEM_PATH = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
@@ -86,6 +94,7 @@ export function mykgEnv(runtime: Pick<KnowledgeRuntime, "mykgBin" | "tiktokenCac
     PYTHONUNBUFFERED: "1",
     PYTHONDONTWRITEBYTECODE: "1",
     PYTHONIOENCODING: "utf-8",
+    PYTHONPATH: MYKG_SITE_DIR,
     XDG_CACHE_HOME: join(homeDir, ".cache"),
     XDG_CONFIG_HOME: join(homeDir, ".config"),
     XDG_DATA_HOME: join(homeDir, ".local", "share"),

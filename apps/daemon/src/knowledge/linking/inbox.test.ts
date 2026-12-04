@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { FakeClock, flushAsync } from "../../workflows/agent/testing/fake-clock.ts";
 import { KNOWLEDGE_WORKER_PART_MAX, knowledgeWorkerTextSize } from "@orquester/api";
-import { clearAnsweredTasks, clearUnansweredTasks, contextRoom, InboxBroker, nodeInboxFiles, parseWorkerAnswer, type InboxBrokerOptions, type InboxFiles } from "./inbox.ts";
+import { clearAnsweredTasks, clearUnansweredTasks, contextRoom, InboxBroker, nodeInboxFiles, parseWorkerAnswer, pass2AnswerProblem, type InboxBrokerOptions, type InboxFiles } from "./inbox.ts";
 
 const roots: string[] = [];
 after(async () => {
@@ -372,6 +372,24 @@ describe("InboxBroker", () => {
     const next = await resumed.next("w1");
     assert.equal(next.kind === "task" && next.task.taskId, edited, "a changed document still goes to a chat");
     assert.equal(resumed.counts().pending, 0);
+  });
+
+  it("never reuses an earlier answer its step's check now refuses: the task goes to a chat", async () => {
+    const h = await harness();
+    const system = "PASS2-SYSTEM";
+    const document = "Contract between Newry and Acme.";
+    const earlier = await h.addTask(system, document, "pass2");
+    await mkdir(h.outbox, { recursive: true });
+    await writeFile(join(h.outbox, `${earlier}.answer.json`), JSON.stringify({ task_id: earlier, answer: '{"nodes":[],"edges":[{"type":"bound_by","from":"x"}]}' }));
+    await writeFile(join(h.outbox, `${earlier}.done`), "");
+
+    const resumed = new InboxBroker({ clock: h.clock, watch: null, validate: (step, value) => (step === "pass2" ? pass2AnswerProblem(value) : null) });
+    await resumed.attach(h.dir);
+    const moved = await h.addTask(system, document, "pass2");
+    await resumed.rescan();
+    assert.equal((await readdir(h.outbox)).includes(`${moved}.done`), false);
+    const next = await resumed.next("w1");
+    assert.equal(next.kind === "task" && next.task.taskId, moved);
   });
 
   it("retires a chat at its task budget", async () => {

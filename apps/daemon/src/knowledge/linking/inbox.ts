@@ -806,6 +806,8 @@ export class InboxBroker {
       const value = JSON.parse(await this.files.readFile(join(this.outbox, `${source}.answer.json`))) as { answer?: unknown };
       if (typeof value.answer !== "string") return false;
       answer = value.answer;
+      // An answer kept from before a stricter check (`validate`) is asked again instead.
+      if (this.validate && this.validate(envelope.step, JSON.parse(answer), task.id) !== null) return false;
     } catch {
       return false;
     }

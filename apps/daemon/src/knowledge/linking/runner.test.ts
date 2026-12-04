@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { promisify } from "node:util";
 import { FakeClock } from "../../workflows/agent/testing/fake-clock.ts";
 import { InboxBroker } from "./inbox.ts";
 import { writeMykgConfig } from "./mykg-config.ts";
 import { mykgSessionPaths } from "./mykg-files.ts";
-import { mykgArgs, mykgEnv, MykgRun, procMykgProbe, stopStaleMykg, type MykgProcessProbe } from "./runner.ts";
+import { MYKG_SITE_DIR, mykgArgs, mykgEnv, MykgRun, procMykgProbe, stopStaleMykg, type MykgProcessProbe } from "./runner.ts";
 import { FAKE_RUNTIME as RUNTIME, defaultAnswer, fakeSpawn } from "./testing.ts";
 
 const roots: string[] = [];
@@ -82,6 +83,7 @@ describe("mykg argv and env", () => {
       "PATH",
       "PYTHONDONTWRITEBYTECODE",
       "PYTHONIOENCODING",
+      "PYTHONPATH",
       "PYTHONUNBUFFERED",
       "TERM",
       "TIKTOKEN_CACHE_DIR",
@@ -252,5 +254,61 @@ describe("stopStaleMykg", () => {
     ours.use(clock);
     assert.equal(await clock.drive(stopStaleMykg({ pid: 1234, startTime: null, inputDir: "/in" }, { clock, probe: ours.probe })), "stopped");
     assert.equal(await stopStaleMykg({ pid: 1.5, startTime: null, inputDir: "/in" }, { clock, probe: ours.probe }), "none", "not an integer pid");
+  });
+});
+
+describe("Orquester's patch of myKG (mykg-site/sitecustomize.py)", () => {
+  /** A stand-in `mykg` package at `version`: its own normalization refuses to run, its LLM call answers only once three are in flight. */
+  async function fakeMykg(version: string): Promise<string> {
+    const site = await mkdtemp(join(tmpdir(), "orq-mykg-site-"));
+    roots.push(site);
+    await mkdir(join(site, "mykg"), { recursive: true });
+    await mkdir(join(site, `mykg-${version}.dist-info`), { recursive: true });
+    await writeFile(join(site, `mykg-${version}.dist-info`, "METADATA"), `Metadata-Version: 2.1\nName: mykg\nVersion: ${version}\n`);
+    await writeFile(join(site, "mykg", "__init__.py"), "");
+    await writeFile(
+      join(site, "mykg", "name_normalizer.py"),
+      [
+        "import json, threading",
+        "class _cfg:",
+        "    NORMALIZE_NAMES_MAX_PER_TYPE = 100",
+        "    NORMALIZE_NAMES_BATCH_TOKEN_TARGET = 1",
+        "    PASS2_MAX_WORKERS = 8",
+        "NORMALIZE_SYSTEM_PROMPT = 'SYSTEM'",
+        "calls = []",
+        "three_at_once = threading.Barrier(3, timeout=30)",
+        "def _estimate_tokens(obj): return len(json.dumps(obj)) // 4",
+        "def llm_complete_with_retry(adapter, system, user, context_label):",
+        "    calls.append(context_label)",
+        "    three_at_once.wait()",
+        "    t = next(iter(json.loads(user)))",
+        "    return json.dumps({t: {t.lower() + '-alias': t.lower()}})",
+        "def validate_normalization_output(out, inventory): return out, []",
+        "def run_name_normalization(inventory, adapter): raise RuntimeError('the sequential loop ran')",
+        ""
+      ].join("\n")
+    );
+    return site;
+  }
+
+  const normalize = (site: string) =>
+    promisify(execFile)(
+      "python3",
+      ["-s", "-c", "import json, mykg.name_normalizer as n; m, e = n.run_name_normalization({'A': ['a', 'b'], 'B': ['c', 'd'], 'C': ['e', 'f'], 'D': ['g']}, None); print(json.dumps({'map': m, 'errors': e, 'calls': sorted(n.calls)}))"],
+      { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", PYTHONPATH: `${MYKG_SITE_DIR}:${site}`, PYTHONDONTWRITEBYTECODE: "1" } }
+    );
+
+  it("asks name normalization's batches at once on myKG 0.4.10, with its labels, and merges them as its loop did; another version is left alone", async (t) => {
+    if (!(await promisify(execFile)("python3", ["-c", "pass"]).then(() => true, () => false))) {
+      t.skip("python3 is not available here");
+      return;
+    }
+    const { stdout } = await normalize(await fakeMykg("0.4.10"));
+    assert.deepEqual(JSON.parse(stdout), {
+      map: { A: { "a-alias": "a" }, B: { "b-alias": "b" }, C: { "c-alias": "c" } },
+      errors: [],
+      calls: ["normalize_names batch 1/3", "normalize_names batch 2/3", "normalize_names batch 3/3"]
+    });
+    await assert.rejects(normalize(await fakeMykg("0.4.11")), /the sequential loop ran/);
   });
 });
