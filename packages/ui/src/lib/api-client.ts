@@ -1470,10 +1470,10 @@ export class ApiClient {
    * The graph as one graph file (a `.zip` another Orquester imports as a new graph), over the
    * transport's byte channel. Refused while the graph is being linked.
    */
-  async exportKnowledgeGraph(id: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+  async exportKnowledgeGraph(id: string, signal?: AbortSignal, onProgress?: (received: number, total: number | null) => void): Promise<ArrayBuffer> {
     if (!this.transporter.requestBytes) throw new Error("Export is not supported on this connection.");
     const path = knowledgeRoutes.graphExport(id);
-    const response = await this.transporter.requestBytes({ method: "GET", path, signal });
+    const response = await this.transporter.requestBytes({ method: "GET", path, signal, ...(onProgress ? { onDownloadProgress: onProgress } : {}) });
     if (!response.ok) {
       throw new ApiError(response.status, "GET", path, response.headers, jsonBodyOf(response.data));
     }

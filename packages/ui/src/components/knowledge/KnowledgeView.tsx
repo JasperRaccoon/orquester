@@ -130,8 +130,10 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
   };
   const exportGraph = (graph: KnowledgeGraphInfoView): void => {
     if (!client || transfer?.step === "working") return;
-    setTransfer({ kind: "export", step: "working", graphName: graph.name });
-    void client.exportKnowledgeGraph(graph.id).then(
+    setTransfer({ kind: "export", step: "working", graphName: graph.name, received: 0, total: null });
+    const progress = (received: number, total: number | null): void =>
+      setTransfer((now) => (now?.kind === "export" && now.step === "working" ? { ...now, received, total } : now));
+    void client.exportKnowledgeGraph(graph.id, undefined, progress).then(
       (bytes) => {
         const fileName = knowledgeGraphFileName(graph.name);
         downloadBlob(fileName, new Blob([bytes], { type: "application/zip" }));

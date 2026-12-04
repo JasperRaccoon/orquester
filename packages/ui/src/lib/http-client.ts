@@ -16,6 +16,8 @@ export interface HttpClientRequest {
   body?: string | BinaryBody;
   /** See TransportRequest.onUploadProgress — only meaningful with a binary body. */
   onUploadProgress?: (sent: number, total: number) => void;
+  /** See TransportRequest.onDownloadProgress — only meaningful for {@link HttpClient.sendBytes}. */
+  onDownloadProgress?: (received: number, total: number | null) => void;
   signal?: AbortSignal;
 }
 
@@ -173,11 +175,36 @@ export class FetchHttpClient implements HttpClient {
     response.headers.forEach((value, key) => {
       headers[key] = value;
     });
+    const progress = req.onDownloadProgress;
     return {
       status: response.status,
       ok: response.ok,
       headers,
-      bytes: () => response.arrayBuffer()
+      bytes: () => (progress && response.ok && response.body ? readCounting(response.body, headers["content-length"], progress) : response.arrayBuffer())
     };
   }
+}
+
+/** A body read chunk by chunk, each one reported as (bytes so far, Content-Length or null). */
+async function readCounting(body: ReadableStream<Uint8Array>, length: string | undefined, progress: (received: number, total: number | null) => void): Promise<ArrayBuffer> {
+  const declared = length !== undefined ? Number(length) : Number.NaN;
+  const total = Number.isSafeInteger(declared) && declared >= 0 ? declared : null;
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  const reader = body.getReader();
+  progress(0, total);
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.byteLength;
+    progress(received, total);
+  }
+  const out = new Uint8Array(received);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return out.buffer;
 }

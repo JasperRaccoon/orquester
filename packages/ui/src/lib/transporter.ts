@@ -35,6 +35,12 @@ export interface TransportRequest {
    * upload feedback never call it, and callers must not depend on it firing.
    */
   onUploadProgress?: (sent: number, total: number) => void;
+  /**
+   * Download progress for a `requestBytes` call, (bytesReceived, bytesTotal or null when the
+   * server sent no length). Web transports report it chunk by chunk; transports without download
+   * feedback never call it, and callers must not depend on it firing.
+   */
+  onDownloadProgress?: (received: number, total: number | null) => void;
   headers?: Record<string, string>;
   signal?: AbortSignal;
 }

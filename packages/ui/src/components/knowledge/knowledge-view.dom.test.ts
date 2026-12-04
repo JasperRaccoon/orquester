@@ -943,6 +943,43 @@ describe("the Knowledge view", () => {
       }
     });
 
+    it("Export shows the file being written, then a download bar with its share of the file's size", async () => {
+      const anchorClick = mock.method(dom.window.HTMLAnchorElement.prototype, "click", () => undefined);
+      const urls = mock.method(URL, "createObjectURL", () => "blob:x");
+      const revoke = mock.method(URL, "revokeObjectURL", () => undefined);
+      let report: ((received: number, total: number | null) => void) | undefined;
+      let finish: (() => void) | undefined;
+      try {
+        await showGraphs({
+          api: {
+            exportKnowledgeGraph: (_id: string, _signal?: AbortSignal, onProgress?: (received: number, total: number | null) => void) =>
+              new Promise<ArrayBuffer>((resolve) => {
+                report = onProgress;
+                finish = () => resolve(new Uint8Array(4096).buffer);
+              })
+          }
+        });
+        await click(trigger());
+        await click(menuItem("Legal"));
+        await click(trigger());
+        await click(menuItem("Export “Legal”"));
+        const dialog = () => doc().querySelector('[role="dialog"]')!.textContent!;
+        assert.match(dialog(), /Writing “Legal” to a file…/);
+        assert.match(dialog(), /Step 1 of 2/);
+        await act(async () => report!(1024, 4096));
+        assert.match(dialog(), /Downloading/);
+        assert.equal(doc().querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow"), "25");
+        assert.match(dialog(), /Step 2 of 2/);
+        await act(async () => finish!());
+        await settle();
+        assert.match(dialog(), /Exported “Legal”/);
+      } finally {
+        anchorClick.mock.restore();
+        urls.mock.restore();
+        revoke.mock.restore();
+      }
+    });
+
     it("Import graph… uploads the picked file as it is, shows the new graph and says what arrived; a file that is no graph file is not sent", async () => {
       const uploads: Array<{ name: string; size: number }> = [];
       const imported = legalGraph({ id: "kg_imp0000000", name: "Main (2)", prompts: "original", subject: "", entries: 144, concepts: 3314, collections: 6 });

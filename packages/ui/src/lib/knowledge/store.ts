@@ -566,7 +566,7 @@ export async function createKnowledgeGraph(api: KnowledgeGraphsApi, req: CreateK
 
 /** The graph calls plus a graph's file: exported from one Orquester, imported as a new graph on another. */
 export interface KnowledgeGraphFilesApi extends KnowledgeGraphsApi {
-  exportKnowledgeGraph(id: string, signal?: AbortSignal): Promise<ArrayBuffer>;
+  exportKnowledgeGraph(id: string, signal?: AbortSignal, onProgress?: (received: number, total: number | null) => void): Promise<ArrayBuffer>;
   importKnowledgeGraph(data: BinaryBody, onProgress?: (sent: number, total: number) => void): Promise<ImportKnowledgeGraphResponse>;
 }
 

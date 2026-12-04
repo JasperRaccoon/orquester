@@ -13,7 +13,8 @@ import { ErrorLine } from "./parts";
 import { importedGraphText } from "./knowledge.logic";
 
 export type KnowledgeGraphTransfer =
-  | { kind: "export"; step: "working"; graphName: string }
+  /** `received`/`total`: the download so far (total null until the server answers, or when it sends no length). */
+  | { kind: "export"; step: "working"; graphName: string; received: number; total: number | null }
   | { kind: "export"; step: "done"; graphName: string; fileName: string; bytes: number }
   | { kind: "import"; step: "working"; fileName: string; sent: number; total: number }
   | { kind: "import"; step: "done"; fileName: string; result: ImportKnowledgeGraphResponse }
@@ -34,17 +35,31 @@ export const KnowledgeGraphTransferDialog: React.FC<KnowledgeGraphTransferDialog
       <div className="w-full space-y-4 p-5">
         <h2 className="text-sm font-medium text-neutral-100">{title}</h2>
         {transfer.step === "working" && transfer.kind === "export" && (
-          <p role="status" className="flex items-center gap-2 text-xs text-neutral-300">
-            <Loader2 size={13} aria-hidden className="shrink-0 motion-safe:animate-spin" />
-            <span className="min-w-0">Writing “{transfer.graphName}” to a file…</span>
-          </p>
+          <div className="space-y-2">
+            {transfer.total !== null && transfer.total > 0 ? (
+              <UploadProgressBar
+                label="Downloading"
+                progress={{ fraction: transfer.received / transfer.total, sent: transfer.received, total: transfer.total, fileName: `“${transfer.graphName}”`, fileIndex: 1, fileCount: 1 }}
+              />
+            ) : (
+              <Working>
+                {transfer.received > 0 ? `Downloading “${transfer.graphName}”: ${formatBytes(transfer.received)}…` : `Writing “${transfer.graphName}” to a file…`}
+              </Working>
+            )}
+            <Steps steps={["Write the file", "Download it"]} at={transfer.total !== null || transfer.received > 0 ? 1 : 0} />
+          </div>
         )}
         {transfer.step === "working" && transfer.kind === "import" && (
           <div className="space-y-2">
-            <UploadProgressBar
-              label={transfer.total > 0 && transfer.sent >= transfer.total ? "Unpacking" : "Uploading"}
-              progress={{ fraction: transfer.total > 0 ? transfer.sent / transfer.total : 0, sent: transfer.sent, total: transfer.total, fileName: transfer.fileName, fileIndex: 1, fileCount: 1 }}
-            />
+            {transfer.total > 0 && transfer.sent >= transfer.total ? (
+              <Working>Unpacking and checking “{transfer.fileName}”…</Working>
+            ) : (
+              <UploadProgressBar
+                label="Uploading"
+                progress={{ fraction: transfer.total > 0 ? transfer.sent / transfer.total : 0, sent: transfer.sent, total: transfer.total, fileName: transfer.fileName, fileIndex: 1, fileCount: 1 }}
+              />
+            )}
+            <Steps steps={["Upload the file", "Unpack and check it"]} at={transfer.total > 0 && transfer.sent >= transfer.total ? 1 : 0} />
             <p role="status" className="text-[11px] leading-relaxed text-neutral-500">
               The graph arrives with its concepts and links: nothing is linked again.
             </p>
@@ -87,3 +102,18 @@ export const KnowledgeGraphTransferDialog: React.FC<KnowledgeGraphTransferDialog
     </Modal>
   );
 };
+
+/** A step that shows no measure of its own: a spinner and what is happening. */
+const Working: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <p role="status" className="flex items-center gap-2 text-xs text-neutral-300">
+    <Loader2 size={13} aria-hidden className="shrink-0 motion-safe:animate-spin" />
+    <span className="min-w-0 break-words">{children}</span>
+  </p>
+);
+
+/** The transfer's steps, the current one marked: "Step 2 of 2 · Download it". */
+const Steps: React.FC<{ steps: readonly string[]; at: number }> = ({ steps, at }) => (
+  <p className="text-[11px] tabular-nums text-neutral-500">
+    Step {at + 1} of {steps.length} · {steps[at]}
+  </p>
+);
