@@ -107,7 +107,7 @@ import { parseEntryFile, serializeEntryFile } from "../store/entry-file.ts";
 import { KnowledgeError, type KnowledgeLogger } from "../store/errors.ts";
 import { isTempName, readTextOrNull } from "../store/fs.ts";
 import { newKnowledgeCollectionId } from "../store/ids.ts";
-import { ZipFileWriter, ZipTooLargeError } from "./zip-writer.ts";
+import { ZipFileWriter, ZipTooLargeError, type ZipItem } from "./zip-writer.ts";
 
 /** The graph's derived files, by name in the file: what Orquester computed over the concept graph. */
 const DERIVED_FILES: readonly { name: string; path: (appdir: string, graphDir: string) => string }[] = [
@@ -140,6 +140,9 @@ const SESSION_LOG_FILE = "run.log";
  * What an unpacked graph file may hold. The upload is at most the shared upload limit; this bounds
  * what it inflates to (text compresses about tenfold) and how many files that is.
  */
+/** Entry files read at once while exporting. */
+const ENTRY_READ_BATCH = 64;
+
 export const GRAPH_FILE_LIMITS = { maxEntries: 2_000_000, maxBytes: 8 * 1024 * 1024 * 1024 };
 
 function refuse(message: string): never {
@@ -217,23 +220,24 @@ export async function writeGraphFile(options: WriteGraphFileOptions): Promise<{ 
   try {
     // Entries and collections in one turn of the store's chain: a save, edit or delete is fully in or fully out.
     const counts = await options.exclusive(async () => {
-      let entries = 0;
       const dir = knowledgeEntriesDir(appdir, graphDir);
-      for (const name of (await readdir(dir).catch(() => [] as string[])).sort()) {
-        const id = name.endsWith(".md") ? name.slice(0, -3) : "";
-        if (!isKnowledgeEntryId(id)) continue;
-        const text = await readTextOrNull(join(dir, name));
-        if (text === null) continue;
-        let portable: string;
-        try {
-          portable = portableEntry(text, id);
-        } catch {
-          // A file this build cannot read is not the store's entry either (it lists none for it).
-          continue;
-        }
-        await zip.add(`${ENTRIES_DIR}/${name}`, Buffer.from(portable, "utf8"));
-        entries += 1;
+      const names = (await readdir(dir).catch(() => [] as string[])).sort().filter((name) => isKnowledgeEntryId(name.endsWith(".md") ? name.slice(0, -3) : ""));
+      // Read several at a time (one turn of the event loop each would take long on a busy daemon), packed at once.
+      const items: ZipItem[] = [];
+      for (let start = 0; start < names.length; start += ENTRY_READ_BATCH) {
+        const texts = await Promise.all(names.slice(start, start + ENTRY_READ_BATCH).map((name) => readTextOrNull(join(dir, name))));
+        texts.forEach((text, i) => {
+          const name = names[start + i]!;
+          if (text === null) return;
+          try {
+            items.push({ name: `${ENTRIES_DIR}/${name}`, data: Buffer.from(portableEntry(text, name.slice(0, -3)), "utf8") });
+          } catch {
+            // A file this build cannot read is not the store's entry either (it lists none for it).
+          }
+        });
       }
+      await zip.addMany(items);
+      const entries = items.length;
       let collections = 0;
       const collectionsText = await readTextOrNull(knowledgeCollectionsPath(appdir, graphDir));
       if (collectionsText !== null) {
@@ -253,11 +257,12 @@ export async function writeGraphFile(options: WriteGraphFileOptions): Promise<{ 
     if (session !== null) {
       const root = mykgSessionPaths(knowledgeMykgDir(appdir, graphDir), session).root;
       // Not the daemon's copy of the good graph: `output/` is that graph here (no run is going on).
-      await addTree(
-        zip,
-        root,
-        `${MYKG_DIR}/${MYKG_SESSIONS_DIR}/${session}`,
-        (rel) => rel !== SESSION_LOG_FILE && !rel.startsWith(`${GOOD_GRAPH_DIR}/`) && !SESSION_PATH_FILES.some((name) => rel === `intermediate/${name}`)
+      await zip.addMany(
+        await listTree(
+          root,
+          `${MYKG_DIR}/${MYKG_SESSIONS_DIR}/${session}`,
+          (rel) => rel !== SESSION_LOG_FILE && !rel.startsWith(`${GOOD_GRAPH_DIR}/`) && !SESSION_PATH_FILES.some((name) => rel === `intermediate/${name}`)
+        )
       );
     }
     const marker: KnowledgeGraphExportMarker = {
@@ -330,21 +335,19 @@ function portableEntry(text: string, id: string, change: { collectionIds?: Reado
   );
 }
 
-/** Every regular file under `root` (never a symlink, never a temp file), as `prefix/<relative path>`. */
-async function addTree(zip: ZipFileWriter, root: string, prefix: string, keep: (rel: string) => boolean): Promise<void> {
+/** The regular files under `root` that `keep` takes, as zip items named `<prefix>/<path>`, sorted (no temp files, no symlinks). */
+async function listTree(root: string, prefix: string, keep: (rel: string) => boolean): Promise<ZipItem[]> {
+  const items: ZipItem[] = [];
   const visit = async (dir: string, rel: string): Promise<void> => {
-    for (const name of (await readdir(dir)).sort()) {
-      const path = join(dir, name);
-      const childRel = rel === "" ? name : `${rel}/${name}`;
-      const found = await lstat(path);
-      if (found.isDirectory()) {
-        await visit(path, childRel);
-      } else if (found.isFile() && !isTempName(name) && keep(childRel)) {
-        await zip.add(`${prefix}/${childRel}`, await readFile(path));
-      }
+    for (const entry of (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) await visit(path, childRel);
+      else if (entry.isFile() && !isTempName(entry.name) && keep(childRel)) items.push({ name: `${prefix}/${childRel}`, path });
     }
   };
   await visit(root, "");
+  return items;
 }
 
 // ---------------------------------------------------------------------------

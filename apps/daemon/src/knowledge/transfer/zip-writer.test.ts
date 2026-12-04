@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -75,4 +75,47 @@ test("a zip that would pass its ceiling refuses the file that takes it there, an
   const fits = await ZipFileWriter.create(join(dir, "fits.zip"), { maxBytes: 1200 });
   await fits.add("a.bin", noise);
   assert.ok((await fits.finish()) <= 1200);
+});
+
+test("many files at once (read from disk or given) land between files added one by one, in order, and read back whole; a file gone meanwhile is skipped", async (t) => {
+  const dir = await scratch(t);
+  const path = join(dir, "batch.zip");
+  const text = Buffer.from("una línea más\n".repeat(3000), "utf8");
+  const noise = randomBytes(8192);
+  await writeFile(join(dir, "text.md"), text);
+  await writeFile(join(dir, "noise.bin"), noise);
+  const zip = await ZipFileWriter.create(path, { maxBytes: 10 * 1024 * 1024 });
+  await zip.add("first.json", Buffer.from("{}"));
+  const many = Array.from({ length: 40 }, (_, i) => ({ name: `inbox/${String(i).padStart(2, "0")}.task.json`, data: Buffer.from(`{"task":${i}}`) }));
+  await zip.addMany([
+    { name: "entries/text.md", path: join(dir, "text.md") },
+    { name: "gone.bin", path: join(dir, "not-there.bin") },
+    { name: "noise.bin", path: join(dir, "noise.bin") },
+    ...many,
+    { name: "empty.json", data: new Uint8Array(0) }
+  ]);
+  await assert.rejects(zip.addMany([{ name: "noise.bin", data: Buffer.from("x") }]), /already holds/);
+  await zip.add("orquester-export.json", Buffer.from("{\"last\":true}"));
+  const bytes = await zip.finish();
+  assert.equal((await stat(path)).size, bytes);
+  const { files } = await read(path);
+  assert.deepEqual([...files.keys()], ["first.json", "entries/text.md", "noise.bin", ...many.map((m) => m.name), "empty.json", "orquester-export.json"]);
+  assert.ok(files.get("entries/text.md")!.equals(text));
+  assert.ok(files.get("noise.bin")!.equals(noise));
+  assert.equal(files.get("inbox/39.task.json")!.toString("utf8"), '{"task":39}');
+  assert.equal(files.get("orquester-export.json")!.toString("utf8"), '{"last":true}');
+});
+
+test("many files at once refuse the one that would pass the ceiling", async (t) => {
+  const dir = await scratch(t);
+  const zip = await ZipFileWriter.create(join(dir, "tight.zip"), { maxBytes: 1200 });
+  const noise = randomBytes(500);
+  await assert.rejects(
+    zip.addMany([
+      { name: "a.bin", data: noise },
+      { name: "b.bin", data: noise }
+    ]),
+    (error) => error instanceof ZipTooLargeError && error.maxBytes === 1200
+  );
+  await zip.abort();
 });
