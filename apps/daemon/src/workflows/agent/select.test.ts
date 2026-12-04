@@ -237,6 +237,20 @@ test("needsReauth, cooldowns and the exclude set drop candidates", () => {
   ]);
 });
 
+test("a usage-limit cooldown ends once a later usage reading shows the account under its limits again (a banked reset)", () => {
+  const only = [entry("claude", "m", { strategy: "fixed", accounts: ["a-eduard"] })];
+  const limited = (setAgoMs: number, reason: AccountCooldown["reason"] = "usage_limit"): AccountCooldown => ({ until: at(4 * DAY), reason, setAt: at(-setAgoMs) });
+  // Limited two hours ago; read two minutes ago at 90% weekly: the limit was reset.
+  assert.equal(selectAccount(input({ chain: only, cooldowns: { "claude:a-eduard": limited(2 * HOUR) } })).chosen?.accountId, "a-eduard");
+  // The reading predates the rejection: it says nothing about it.
+  assert.equal(selectAccount(input({ chain: only, cooldowns: { "claude:a-eduard": limited(MIN) } })).chosen, null);
+  // A failed sign-in is no usage limit: a reading never ends it.
+  assert.equal(selectAccount(input({ chain: only, cooldowns: { "claude:a-eduard": limited(2 * HOUR, "auth") } })).chosen, null);
+  // Still at the limit when read.
+  const full = { agents: [agentRow("claude", [row("a-eduard", "therealeduard465", { weekly: [100, DAY] })])] };
+  assert.equal(selectAccount(input({ chain: only, usage: full, cooldowns: { "claude:a-eduard": limited(2 * HOUR) } })).chosen, null);
+});
+
 test("an expired cooldown no longer counts", () => {
   const decision = selectAccount(input({ cooldowns: { "claude:a-jasperinuwu": cooldown(-MIN) }, chain: [entry("claude", "m")] }));
   assert.equal(decision.chosen?.accountLabel, "jasperinuwu");

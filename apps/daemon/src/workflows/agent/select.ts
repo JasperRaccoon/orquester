@@ -266,12 +266,23 @@ function rankChainEntry(input: SelectAccountInput, chainIndex: number): ChainEnt
   const skip = (candidate: Pick<Candidate, "accountId" | "label">, why: AccountSkip["why"], detail: string): void => {
     skipped.push({ agent: entry.agent, accountId: candidate.accountId, ...(candidate.label ? { label: candidate.label } : {}), why, detail });
   };
+  // A usage-limit cooldown ends early once a usage reading taken after it shows the account's
+  // session and weekly windows under 100% again: the limit was reset (a banked reset, a plan
+  // change, a provider-wide reset) before the reset time the rejection named.
+  const limitReset = (accountId: string, setAt: string): boolean => {
+    if (accountFamily === null) return false;
+    const reading = readUsage(input.usage, accountFamily, accountId, { now, hasManagedAccounts: true });
+    const readAt = reading.asOf ? Date.parse(reading.asOf) : Number.NaN;
+    const set = Date.parse(setAt);
+    if (!reading.known || !Number.isFinite(readAt) || !Number.isFinite(set) || readAt <= set) return false;
+    return [reading.session, reading.weekly].every((window) => window === null || window.percent < 100);
+  };
   // Cooldown, then "already tried": true when the candidate is out.
   const cooledOrTried = (candidate: Candidate): boolean => {
     const key = keyOf(candidate.accountId);
     const cooldown = input.cooldowns[key];
     const until = cooldown ? Date.parse(cooldown.until) : Number.NaN;
-    if (cooldown && Number.isFinite(until) && until > nowMs) {
+    if (cooldown && Number.isFinite(until) && until > nowMs && !(cooldown.reason === "usage_limit" && limitReset(candidate.accountId, cooldown.setAt))) {
       const cause = cooldown.reason === "auth" ? "sign-in failed" : "usage limit";
       skip(candidate, "cooldown", `${cause} — cooling down until ${new Date(until).toISOString()} (in ${formatDuration(until - nowMs)})`);
       freesAt(until);
