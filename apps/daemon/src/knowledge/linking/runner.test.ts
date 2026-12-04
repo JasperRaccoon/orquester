@@ -298,6 +298,56 @@ describe("Orquester's patch of myKG (mykg-site/sitecustomize.py)", () => {
       { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", PYTHONPATH: `${MYKG_SITE_DIR}:${site}`, PYTHONDONTWRITEBYTECODE: "1" } }
     );
 
+  it("resolves each document's edges through that document's own nodes, not the last document's local ids", async (t) => {
+    if (!(await promisify(execFile)("python3", ["-c", "pass"]).then(() => true, () => false))) {
+      t.skip("python3 is not available here");
+      return;
+    }
+    const site = await fakeMykg("0.4.10");
+    // myKG 0.4.10's assign_stable_ids, as it is (one id map for every document).
+    await writeFile(
+      join(site, "mykg", "assembler.py"),
+      [
+        "import logging",
+        "from copy import deepcopy",
+        "log = logging.getLogger('assembler')",
+        "def _coerce_attr(val): return val if isinstance(val, dict) else {'value': val}",
+        "def _stable_id(node_type, name_value): return node_type.lower() + '-' + name_value.lower().replace(' ', '-')",
+        "def assign_stable_ids(raw):",
+        "    updated = deepcopy(raw)",
+        "    global_id_map = {}",
+        "    for file_data in updated.values():",
+        "        for node in file_data['nodes']:",
+        "            new_id = _stable_id(node['type'], node['attributes']['name']['value'])",
+        "            global_id_map[node['id']] = new_id",
+        "            node['id'] = new_id",
+        "    for file_data in updated.values():",
+        "        for edge in file_data['edges']:",
+        "            edge['from'] = global_id_map.get(edge['from'], edge['from'])",
+        "            edge['to'] = global_id_map.get(edge['to'], edge['to'])",
+        "    return updated",
+        ""
+      ].join("\n")
+    );
+    const doc = (agreement: string, party: string) => ({
+      nodes: [
+        { id: "agreement-nda", type: "NDA", attributes: { name: { value: agreement } } },
+        { id: "org-1", type: "Org", attributes: { name: { value: party } } }
+      ],
+      edges: [{ from: "org-1", to: "agreement-nda", type: "party_to" }]
+    });
+    const raw = { "a.md": doc("NDA KPMG", "KPMG"), "b.md": doc("NDA HashtagFox", "HashtagFox") };
+    const { stdout } = await promisify(execFile)(
+      "python3",
+      ["-s", "-c", `import json, sys, mykg.assembler as a; out = a.assign_stable_ids(json.loads(sys.argv[1])); print(json.dumps({k: v["edges"] for k, v in out.items()}))`, JSON.stringify(raw)],
+      { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", PYTHONPATH: `${MYKG_SITE_DIR}:${site}`, PYTHONDONTWRITEBYTECODE: "1" } }
+    );
+    assert.deepEqual(JSON.parse(stdout), {
+      "a.md": [{ from: "org-kpmg", to: "nda-nda-kpmg", type: "party_to" }],
+      "b.md": [{ from: "org-hashtagfox", to: "nda-nda-hashtagfox", type: "party_to" }]
+    });
+  });
+
   it("asks name normalization's batches at once on myKG 0.4.10, with its labels, and merges them as its loop did; another version is left alone", async (t) => {
     if (!(await promisify(execFile)("python3", ["-c", "pass"]).then(() => true, () => false))) {
       t.skip("python3 is not available here");
