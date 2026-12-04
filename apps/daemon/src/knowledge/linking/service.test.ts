@@ -491,6 +491,46 @@ describe("KnowledgeLinkingService — an interrupted schema-growth run", () => {
   });
 });
 
+describe("KnowledgeLinkingService — concurrency raised while a run links", () => {
+  it("relaunches the child as a resume of the same run when it needs more calls in flight, and leaves it be for fewer", async () => {
+    const appdir = await mkdtemp(join(tmpdir(), "orq-linking-"));
+    roots.push(appdir);
+    const session = "2026-10-23T09-00-00";
+    await mkdir(mykgSessionPaths(knowledgeMykgDir(appdir), session).intermediate, { recursive: true });
+    const state = emptyKnowledgeLinkingState();
+    state.session = session;
+    state.currentRun = { id: "kr_more", mode: "update", startedAt: "2026-10-23T09:30:00.000Z", session, entryIds: [ID(1)], entryHashes: {}, tasks: 0, tokensIn: 0, tokensOut: 0, pid: null, pidStartTime: null };
+    await mkdir(dirname(knowledgeStatePath(appdir)), { recursive: true });
+    await writeFile(knowledgeStatePath(appdir), serializeKnowledgeLinkingState(state));
+    const children: FakeChild[] = [];
+    const spawn: SpawnMykg = (_file, args) => {
+      const child = new FakeChild(args);
+      children.push(child);
+      return child as unknown as ChildProcess;
+    };
+    const h = await harness({ appdir, spawn, workerMode: "manual" });
+    h.settings.value = { ...h.settings.value, concurrency: 1 };
+    const inFlight = async () => /pass2:\n(?:\s+\w+: .*\n)*?\s+max_workers: (\d+)/.exec(await readFile(join(h.mykgDir, "mykg_config.yaml"), "utf8"))?.[1];
+    await h.service.start();
+    await h.until(() => children.length === 1);
+    assert.equal(await inFlight(), "4");
+
+    h.settings.value = { ...h.settings.value, concurrency: 5 };
+    h.settings.set(true);
+    await h.until(() => children.length === 2);
+    assert.equal(children[0]!.signalCode, "SIGTERM", "the child read the old config");
+    assert.equal(await inFlight(), "15");
+    assert.equal((await readState(h)).currentRun?.id, "kr_more", "the same run, resumed");
+    assert.deepEqual(children[1]!.args, children[0]!.args);
+
+    h.settings.value = { ...h.settings.value, concurrency: 2 };
+    h.settings.set(true);
+    await flushAsync(20);
+    assert.equal(children.length, 2, "fewer chats need no relaunch");
+    await h.service.stop();
+  });
+});
+
 describe("KnowledgeLinkingService — a myKG child left running by the previous daemon", () => {
   it("is stopped (SIGTERM, SIGKILL after the grace) and gone before the resumed run starts its own child", async () => {
     const events: string[] = [];

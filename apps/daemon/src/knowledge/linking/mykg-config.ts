@@ -96,8 +96,11 @@ const MYKG_NORMALIZE_MAX_NAMES = 6000;
 /** Seconds a task waits for its `.done` (myKG `llm.timeout`). */
 export const MYKG_TASK_TIMEOUT_SECONDS = 48 * 60 * 60;
 
-/** myKG's concurrent LLM calls for `concurrency` worker chats: 3 × concurrency, at least 4. */
-function mykgMaxWorkers(concurrency: number): number {
+/**
+ * myKG's concurrent LLM calls for `concurrency` worker chats: 3 × concurrency, at least 4. myKG
+ * reads it when it starts, so a run whose chats need more relaunches its child (`service.ts`).
+ */
+export function mykgMaxWorkers(concurrency: number): number {
   const c = Math.max(KNOWLEDGE_CONCURRENCY_MIN, Math.round(concurrency));
   return Math.max(4, c * 3);
 }

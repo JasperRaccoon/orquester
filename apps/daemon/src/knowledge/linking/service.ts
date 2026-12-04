@@ -121,7 +121,7 @@ import { KnowledgeError } from "../store/errors.ts";
 import { contextReady, EntryDocumentLocator, LINK_CONTEXT_VERSION, linkContextProvider, type KnowledgeLinkGraphView } from "./context.ts";
 import { linkGapConceptKey } from "../search/gaps.ts";
 import { clearUnansweredTasks, InboxBroker } from "./inbox.ts";
-import { writeMykgConfig } from "./mykg-config.ts";
+import { mykgMaxWorkers, writeMykgConfig } from "./mykg-config.ts";
 import {
   commitMykgManifest,
   dropManifestEntries,
@@ -236,8 +236,14 @@ interface ActiveRun {
   step: string;
   progress: { done: number; total: number } | null;
   poolPause: { reason: Extract<KnowledgePauseReason, "usage-limit" | "no-account">; message: string; resumesAt: string | null } | null;
-  /** Set when the run is stopped from here: what to record instead of the child's own result. */
-  stopReason: { kind: "error"; message: string } | { kind: "cancel" } | { kind: "detach" } | null;
+  /** myKG's calls in flight, as its config was written for this child (`mykgMaxWorkers`). */
+  maxWorkers: number;
+  /**
+   * Set when the run is stopped from here: what to record instead of the child's own result.
+   * `relaunch`: the child is stopped and the run started again at once as a resume (it stays
+   * recorded), so myKG reads a config written for more chats.
+   */
+  stopReason: { kind: "error"; message: string } | { kind: "cancel" } | { kind: "detach" } | { kind: "relaunch" } | null;
   finished: Promise<void>;
 }
 
@@ -738,7 +744,16 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       return;
     }
     if (active) {
-      active.pool.setConcurrency(this.opts.settings.get().concurrency);
+      const { concurrency } = this.opts.settings.get();
+      active.pool.setConcurrency(concurrency);
+      // myKG reads its calls in flight when it starts: more chats than its child can keep busy
+      // relaunch the child, a resume that asks nothing already answered again. Fewer need nothing.
+      if (mykgMaxWorkers(concurrency) > active.maxWorkers && active.record.session && active.stopReason === null) {
+        active.stopReason = { kind: "relaunch" };
+        void active.pool.stop();
+        active.run.cancel();
+        this.emitStatus();
+      }
       return;
     }
     const current = this.state?.currentRun;
@@ -984,6 +999,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       step: options.resume ? "resuming" : "starting",
       progress: null,
       poolPause: null,
+      maxWorkers: mykgMaxWorkers(settings.concurrency),
       stopReason: null,
       finished: new Promise<void>((resolve) => (resolveFinished = resolve))
     };
@@ -1021,6 +1037,12 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       .finally(() => {
         if (this.active === active) this.active = null;
         resolveFinished();
+        // Relaunched for more chats: the same run again, before the turn could go to another graph.
+        const current = this.state?.currentRun;
+        if (active.stopReason?.kind === "relaunch" && current && this.canRun()) {
+          void this.launch(current, { resume: true }).catch((error: unknown) => this.opts.logger?.warn("knowledge linking: relaunching the run failed", { error: String(error) }));
+          return;
+        }
         // The next graph's run goes before this graph's next one.
         this.syncTurn();
         if (active.stopReason?.kind !== "detach") {
@@ -1028,6 +1050,8 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
           this.emitStatus();
         }
       });
+    // The settings moved while the child was being prepared: applied now (more chats may relaunch it).
+    if (this.opts.settings.get().concurrency !== settings.concurrency) this.onEnvironmentChanged();
   }
 
   private async attachInbox(active: ActiveRun, session: string): Promise<void> {
@@ -1100,6 +1124,13 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     active.progressTimer?.cancel();
     active.progressTimer = null;
     if (active.stopReason?.kind === "detach") {
+      active.broker.dispose();
+      return;
+    }
+    if (active.stopReason?.kind === "relaunch") {
+      // The run stays recorded; its chats end (their tokens counted) and the relaunch starts new ones.
+      active.broker.finish("run-cancelled");
+      await active.pool.settle(DEFAULT_TIMINGS.settleMs);
       active.broker.dispose();
       return;
     }
