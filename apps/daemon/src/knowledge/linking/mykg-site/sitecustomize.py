@@ -18,7 +18,19 @@ for the whole corpus, the last document's mapping winning, and then resolves eve
 edges through it. Local ids repeat across documents, so a document's edges ended on another
 document's node (one NDA held the parties, signatures and obligations of dozens of NDAs). Here a
 document's edges resolve through that document's own nodes first; an endpoint it does not define
-falls back to myKG's own resolution, unchanged.
+falls back to myKG's own resolution, unchanged. The ids also unify what is one concept:
+
+- a type the LLM made up that the schema lacks becomes the schema type its name ends with, words
+  singular ("ServiceAgreement" -> "ServicesAgreement", "ConfidentialityObligation" -> "Obligation");
+- a name found under a type and under a more specific type of it (the schema's parents) is one
+  concept of the more specific type ("Newry Global Media" as Organization and as Company);
+- names are compared without accents, case or punctuation ("Isabel García" / "Isabel Garcia"),
+  and for people and organizations without spaces either ("IsabelGarcia"); a group takes its most
+  frequent name. Names under unrelated types ("500 EUR" as an amount and as a payment term) stay
+  apart.
+
+The schema's parents come from the session's ``schema.json``, read when the assemble step starts
+(``mykg.steps.step_assemble``); without it the types are left as they are.
 
 Only myKG 0.4.10 is patched (the functions are copied from it); any other version, or any failure
 while patching, leaves myKG as it is.
@@ -84,21 +96,137 @@ def _parallel(module):
     return run_name_normalization
 
 
+_assembly = {"parents": None}
+
+
+def _schema_parents(path):
+    import json
+
+    try:
+        concepts = json.loads(path.read_text(encoding="utf-8")).get("concepts", [])
+    except Exception:  # noqa: BLE001 - no schema: the types stay as they are
+        return None
+    return {c["type"]: c.get("parent") for c in concepts if isinstance(c, dict) and isinstance(c.get("type"), str)}
+
+
+def _patch_step_assemble(module):
+    run_assemble = module.run_assemble
+
+    def run_with_schema(ctx):
+        _assembly["parents"] = _schema_parents(ctx.intermediate_dir / "schema.json")
+        try:
+            return run_assemble(ctx)
+        finally:
+            _assembly["parents"] = None
+
+    module.run_assemble = run_with_schema
+
+
+def _type_words(name):
+    import re
+
+    words = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+", name)
+    return tuple(w.lower()[:-1] if len(w) > 3 and w.lower().endswith("s") and not w.lower().endswith("ss") else w.lower() for w in words)
+
+
+def _plain(text):
+    import unicodedata
+
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch))
+
+
+def _folded(text):
+    import re
+
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", _plain(text).lower()).split())
+
+
+def _unify(entries, parents):
+    """entries: [{"type", "name"}] (mutated: final "type", "name", "key")."""
+    from collections import Counter, defaultdict
+
+    def ancestors(t):
+        out, seen = [], set()
+        while parents and parents.get(t) and parents[t] not in seen:
+            t = parents[t]
+            seen.add(t)
+            out.append(t)
+        return out
+
+    if parents:
+        known = {t: _type_words(t) for t in parents}
+        made_up = {}
+        for entry in entries:
+            t = entry["type"]
+            if t in parents or t in made_up:
+                continue
+            words = _type_words(t)
+            best = None
+            for schema_type, schema_words in known.items():
+                if 0 < len(schema_words) <= len(words) and words[-len(schema_words):] == schema_words:
+                    if best is None or len(schema_words) > len(known[best]):
+                        best = schema_type
+            made_up[t] = best or t
+        for entry in entries:
+            entry["type"] = made_up.get(entry["type"], entry["type"])
+
+    entity_roots = {"Person", "Organization"}
+
+    def key(t, name):
+        folded = _folded(name)
+        if t in entity_roots or entity_roots.intersection(ancestors(t)):
+            return folded.replace(" ", "")
+        return folded
+
+    if parents:
+        types_of = defaultdict(Counter)
+        for entry in entries:
+            types_of[key(entry["type"], entry["name"])][entry["type"]] += 1
+        for entry in entries:
+            present = types_of[key(entry["type"], entry["name"])]
+            deeper = [d for d in present if entry["type"] in ancestors(d)]
+            if not deeper:
+                continue
+            deepest = [d for d in deeper if not any(d in ancestors(o) for o in deeper if o != d)]
+            deepest.sort(key=lambda d: -present[d])
+            if len(deepest) == 1 or present[deepest[0]] > present[deepest[1]]:
+                entry["type"] = deepest[0]
+
+    groups = defaultdict(Counter)
+    for entry in entries:
+        entry["key"] = (entry["type"], key(entry["type"], entry["name"]))
+        groups[entry["key"]][entry["name"]] += 1
+    for entry in entries:
+        names = groups[entry["key"]]
+        entry["name"] = sorted(names, key=lambda n: (-names[n], -len(n), n))[0]
+
+
 def _per_document_ids(module):
     from copy import deepcopy
 
     def assign_stable_ids(raw):
         updated = deepcopy(raw)
+        entries = []
+        for file_data in updated.values():
+            for node in file_data["nodes"]:
+                raw_name = node["attributes"].get("name", {})
+                name_val = module._coerce_attr(raw_name)["value"] if raw_name else None
+                entries.append({"node": node, "type": node["type"], "name": str(name_val or node["id"]), "named": bool(name_val)})
+        _unify(entries, _assembly["parents"])
+        final = {id(entry["node"]): entry for entry in entries}
+
         global_id_map = {}
         all_stable_ids = set()
         document_maps = {}
         for name, file_data in updated.items():
             own = {}
             for node in file_data["nodes"]:
-                raw_name = node["attributes"].get("name", {})
-                name_val = module._coerce_attr(raw_name)["value"] if raw_name else None
-                name_val = name_val or node["id"]
-                new_id = module._stable_id(node["type"], str(name_val))
+                entry = final[id(node)]
+                node["type"] = entry["type"]
+                if entry["named"] and isinstance(node["attributes"].get("name"), dict):
+                    node["attributes"]["name"]["value"] = entry["name"]
+                # myKG's own id, of the name without its accents (myKG drops an accented letter: "garca").
+                new_id = module._stable_id(entry["type"], _plain(entry["name"]))
                 own[node["id"]] = new_id
                 global_id_map[node["id"]] = new_id
                 all_stable_ids.add(new_id)
@@ -149,7 +277,11 @@ def _patch_assembler(module):
     module.assign_stable_ids = _per_document_ids(module)
 
 
-_PATCHES = {"mykg.name_normalizer": _patch_normalizer, "mykg.assembler": _patch_assembler}
+_PATCHES = {
+    "mykg.name_normalizer": _patch_normalizer,
+    "mykg.assembler": _patch_assembler,
+    "mykg.steps.step_assemble": _patch_step_assemble,
+}
 
 
 def _patch(name, module):

@@ -348,6 +348,48 @@ describe("Orquester's patch of myKG (mykg-site/sitecustomize.py)", () => {
     });
   });
 
+  it("unifies a concept across types the schema relates, made-up types, accents and spacing, when the assemble step runs", async (t) => {
+    if (!(await promisify(execFile)("python3", ["-c", "pass"]).then(() => true, () => false))) {
+      t.skip("python3 is not available here");
+      return;
+    }
+    const site = await fakeMykg("0.4.10");
+    await writeFile(
+      join(site, "mykg", "assembler.py"),
+      [
+        "import logging",
+        "log = logging.getLogger('assembler')",
+        "def _coerce_attr(val): return val if isinstance(val, dict) else {'value': val}",
+        "def _stable_id(node_type, name_value): return node_type.lower() + '-' + '-'.join(name_value.lower().split())",
+        "def assign_stable_ids(raw): raise RuntimeError('myKG assigned the ids itself')",
+        ""
+      ].join("\n")
+    );
+    await mkdir(join(site, "mykg", "steps"), { recursive: true });
+    await writeFile(join(site, "mykg", "steps", "__init__.py"), "");
+    await writeFile(join(site, "mykg", "steps", "step_assemble.py"), "from mykg.assembler import assign_stable_ids\ndef run_assemble(ctx): return assign_stable_ids(ctx.raw)\n");
+    const schema = { concepts: [{ type: "Organization", parent: null }, { type: "Company", parent: "Organization" }, { type: "Person", parent: null }, { type: "Agreement", parent: null }, { type: "ServicesAgreement", parent: "Agreement" }] };
+    const node = (id: string, type: string, name: string) => ({ id, type, attributes: { name: { value: name } } });
+    const raw = {
+      "a.md": { nodes: [node("org-1", "Organization", "Newry Global Media"), node("p-1", "Person", "Isabel García"), node("ag-1", "ServiceAgreement", "Contrato X")], edges: [] },
+      "b.md": { nodes: [node("c-1", "Company", "Newry Global Media"), node("p-1", "Person", "IsabelGarcia"), node("p-2", "Person", "Isabel Garcia")], edges: [] }
+    };
+    const script = [
+      "import json, sys, tempfile, pathlib, types",
+      "import mykg.steps.step_assemble as step",
+      "d = pathlib.Path(tempfile.mkdtemp()); (d / 'schema.json').write_text(sys.argv[2])",
+      "out = step.run_assemble(types.SimpleNamespace(intermediate_dir=d, raw=json.loads(sys.argv[1])))",
+      "print(json.dumps({k: [[n['id'], n['type']] for n in v['nodes']] for k, v in out.items()}))"
+    ].join("\n");
+    const { stdout } = await promisify(execFile)("python3", ["-s", "-c", script, JSON.stringify(raw), JSON.stringify(schema)], {
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", PYTHONPATH: `${MYKG_SITE_DIR}:${site}`, PYTHONDONTWRITEBYTECODE: "1" }
+    });
+    assert.deepEqual(JSON.parse(stdout), {
+      "a.md": [["company-newry-global-media", "Company"], ["person-isabel-garcia", "Person"], ["servicesagreement-contrato-x", "ServicesAgreement"]],
+      "b.md": [["company-newry-global-media", "Company"], ["person-isabel-garcia", "Person"], ["person-isabel-garcia", "Person"]]
+    });
+  });
+
   it("asks name normalization's batches at once on myKG 0.4.10, with its labels, and merges them as its loop did; another version is left alone", async (t) => {
     if (!(await promisify(execFile)("python3", ["-c", "pass"]).then(() => true, () => false))) {
       t.skip("python3 is not available here");

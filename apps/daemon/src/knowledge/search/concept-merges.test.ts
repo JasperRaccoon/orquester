@@ -145,9 +145,9 @@ test("an undone merge is never made again, not even through a third concept; exi
   });
   assert.equal(changed, true);
   assert.equal(merges[0], existing[0], "an unchanged merge keeps its record");
-  assert.equal(merges[1], existing[1], "a merge whose concepts are gone is kept on disk");
-  assert.equal(merges.length, 3);
-  const added = merges[2]!;
+  assert.ok(!merges.includes(existing[1]!), "a merge whose concepts are gone goes while the graph has concepts");
+  assert.equal(merges.length, 2);
+  const added = merges[1]!;
   // a·c merge (or b·c), but never a and b together.
   const group = [added.into, ...added.merged].sort();
   assert.ok(!(group.includes("tactic-a") && group.includes("tactic-b")), `group ${group.join(",")}`);
@@ -157,6 +157,24 @@ test("an undone merge is never made again, not even through a third concept; exi
   const again = await planConceptMerges({ concepts, vectors, thresholds: BARS, existing: merges, rejected: [{ id: "cm_undone", type: "Tactic", concepts: ["tactic-a", "tactic-b"], rejectedAt: "t" }], now: "later", pause: noPause });
   assert.equal(again.changed, false);
   assert.deepEqual(again.merges, merges);
+});
+
+test("with no concept loaded, a merge whose concepts are gone is kept for when they are back", async () => {
+  const existing: KnowledgeConceptMergeRecord[] = [{ id: "cm_gone", type: "Tactic", into: "tactic-x", merged: ["tactic-y"], similarity: 0.95, createdAt: "t" }];
+  const { merges } = await planConceptMerges({ concepts: [], vectors: new Map(), thresholds: BARS, existing, rejected: [], now: "now", pause: noPause });
+  assert.deepEqual(merges, existing);
+});
+
+test("a pair a check confirmed is merged again after myKG renamed its concepts, found by type and name", async () => {
+  // Checked as "obligation-confidentiality" / "obligation-keep-confidential"; a later run named them anew (accents, ids).
+  const concepts = [c("obligation-confidencialidad", "Confidencialidad"), c("obligation-mantener-la-confidencialidad", "Mantener la confidencialidad")];
+  const vectors = new Map(concepts.map((concept, i) => [concept.id, around(0.1 + i, 2)]));
+  const checked = [{ a: "obligation-old-a", b: "obligation-old-b", similarity: 0.9, keep: "obligation-old-b", type: "Tactic", nameA: "Confidencialidad", nameB: "Mantener la Confidencialidad" }];
+  const { merges } = await planConceptMerges({ concepts, vectors, thresholds: BARS, existing: [], rejected: [], checked, now: "now", pause: noPause });
+  assert.equal(merges.length, 1);
+  assert.equal(merges[0]!.source, "checked");
+  assert.equal(merges[0]!.into, "obligation-mantener-la-confidencialidad", "the kept one, by name");
+  assert.deepEqual(merges[0]!.merged, ["obligation-confidencialidad"]);
 });
 
 test("a merge that grows becomes a new merge replacing the old one", async () => {

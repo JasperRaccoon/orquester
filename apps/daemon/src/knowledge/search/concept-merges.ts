@@ -372,6 +372,19 @@ export interface CheckedConceptPair {
   similarity: number;
   /** The concept the checker would keep; honoured when the merge is just these two. */
   keep: string | null;
+  /**
+   * The concepts' type and names when checked: a pair whose ids the graph no longer has (myKG named
+   * them anew in a later run) is found again by type and name, so a confirmed merge is not lost.
+   */
+  type?: string;
+  nameA?: string;
+  nameB?: string;
+}
+
+/** A name compared without case, accents or punctuation (finding a checked concept by its name). */
+function nameKey(type: string, name: string): string {
+  const plain = name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  return `${type}\u0000${plain.replace(/[^\p{L}\p{N}]+/gu, " ").trim()}`;
 }
 
 /** One word of letters, digits, "_", "." or "-": the shape of a handle. */
@@ -646,14 +659,25 @@ export async function planConceptMerges(input: ConceptMergePlanInput): Promise<{
     for (const id of group.slice(1)) union(group[0]!, id, vectorDot(group[0]!, id), true);
   }
   const keepOf = new Map<string, string>();
+  // A concept by type and name (null: two concepts share it), for checked pairs whose ids are gone.
+  const byName = new Map<string, string | null>();
+  for (const concept of input.concepts) {
+    const key = nameKey(concept.type, concept.name);
+    byName.set(key, byName.has(key) ? null : concept.id);
+  }
+  const current = (id: string, type: string | undefined, name: string | undefined): string | undefined =>
+    byId.has(id) ? id : type !== undefined && name !== undefined ? (byName.get(nameKey(type, name)) ?? undefined) : undefined;
   for (const pair of input.checked ?? []) {
-    const a = byId.get(pair.a);
-    const b = byId.get(pair.b);
-    if (!a || !b || a.type !== b.type) continue;
-    const joined = union(pair.a, pair.b, pair.similarity, true);
-    if (joined || find(pair.a) === find(pair.b)) {
-      if (joined) checkedRoots.add(find(pair.a));
-      if (pair.keep === pair.a || pair.keep === pair.b) keepOf.set([pair.a, pair.b].sort().join("\u0000"), pair.keep);
+    const idA = current(pair.a, pair.type, pair.nameA);
+    const idB = current(pair.b, pair.type, pair.nameB);
+    const a = idA !== undefined ? byId.get(idA) : undefined;
+    const b = idB !== undefined ? byId.get(idB) : undefined;
+    if (!a || !b || a.id === b.id || a.type !== b.type) continue;
+    const joined = union(a.id, b.id, pair.similarity, true);
+    if (joined || find(a.id) === find(b.id)) {
+      if (joined) checkedRoots.add(find(a.id));
+      const keep = pair.keep === pair.a ? a.id : pair.keep === pair.b ? b.id : null;
+      if (keep !== null) keepOf.set([a.id, b.id].sort().join("\u0000"), keep);
     }
   }
 
@@ -715,8 +739,12 @@ export async function planConceptMerges(input: ConceptMergePlanInput): Promise<{
       ...(checkedRoots.has(root) ? { source: "checked" } : {})
     });
   }
-  // An existing merge stays unless a new group absorbed it; one whose concepts are gone stays too.
-  const merges = input.existing.filter((record) => !dropped.has(record) && (keptRecords.has(record) || !presentOf.has(record)));
+  // An existing merge stays unless a new group absorbed it. One that merges nothing in this graph
+  // (its concepts were renamed or are gone) goes, unless the graph has no concepts at all (none
+  // loaded yet): a merge a check confirmed is found again by name above, and the rule re-plans the rest.
+  const merges = input.existing.filter(
+    (record) => !dropped.has(record) && (keptRecords.has(record) || (!presentOf.has(record) && input.concepts.length === 0))
+  );
   const ids = new Set(merges.map((m) => m.id));
   for (const record of added) if (!ids.has(record.id)) merges.push(record);
   const changed = merges.length !== input.existing.length || merges.some((record, i) => record !== input.existing[i]);
@@ -1100,7 +1128,9 @@ export class KnowledgeConceptMerges {
         thresholds,
         existing: this.file.merges,
         rejected: this.file.rejected,
-        checked: this.file.checks.filter((check) => check.same).map(({ a, b, similarity, keep }) => ({ a, b, similarity, keep })),
+        checked: this.file.checks
+          .filter((check) => check.same)
+          .map(({ a, b, similarity, keep, type, nameA, nameB }) => ({ a, b, similarity, keep, type, nameA, nameB })),
         now: this.now().toISOString(),
         ...(this.pause ? { pause: this.pause } : {})
       });
