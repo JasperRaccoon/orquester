@@ -124,6 +124,8 @@ import { clearUnansweredTasks, InboxBroker } from "./inbox.ts";
 import { writeMykgConfig } from "./mykg-config.ts";
 import {
   commitMykgManifest,
+  dropManifestEntries,
+  growSchemaResume,
   guardMykgManifest,
   isMykgSessionName,
   mykgSessionPaths,
@@ -921,6 +923,22 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     if ((record.mode === "update" || record.mode === "grow-schema") && record.session && isMykgSessionName(record.session)) {
       await guardMykgManifest(mykgSessionPaths(this.mykgDir, record.session));
     }
+    // A schema-growth run whose schema an earlier attempt already grew goes on as a plain update on
+    // that schema (`growSchemaResume`): growing it again would change every prompt the earlier
+    // attempt's answers are cached under. The old entries whose back-fill it left unfinished are
+    // re-extracted in full on the grown schema (out of both manifests until a run succeeds).
+    let mode = record.mode;
+    if (mode === "grow-schema" && record.session && isMykgSessionName(record.session)) {
+      const paths = mykgSessionPaths(this.mykgDir, record.session);
+      const resume = await growSchemaResume(paths, record.startedAt);
+      if (resume.kind === "update") {
+        mode = "update";
+        if (resume.backfill.length > 0) {
+          const dropped = await dropManifestEntries(paths, resume.backfill);
+          this.opts.logger?.info?.("knowledge linking: an unfinished schema back-fill is redone in full", { runId: record.id, entries: resume.backfill.length, dropped });
+        }
+      }
+    }
     // No myKG runs on the session now (a survivor was stopped above): the tasks an earlier process
     // left unanswered go, so workers are only handed what the new one asks for (`inbox.ts`).
     if (record.session && isMykgSessionName(record.session)) {
@@ -953,7 +971,7 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       ...(this.opts.logger ? { logger: this.opts.logger } : {})
     });
     const run = new MykgRun(
-      { runtime, mykgDir: this.mykgDir, homeDir: this.homeDir, inputDir: this.opts.store.mykgInputDir, mode: record.mode, session: record.session },
+      { runtime, mykgDir: this.mykgDir, homeDir: this.homeDir, inputDir: this.opts.store.mykgInputDir, mode, session: record.session },
       { clock: this.opts.clock, ...(this.opts.spawn ? { spawn: this.opts.spawn } : {}) }
     );
     let resolveFinished!: () => void;

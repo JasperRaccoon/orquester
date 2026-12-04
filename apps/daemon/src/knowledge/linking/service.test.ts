@@ -9,7 +9,16 @@ import { PassThrough } from "node:stream";
 import { after, afterEach, describe, it } from "node:test";
 import type { KnowledgeConceptRef, KnowledgeEntry, KnowledgeEntryMeta, KnowledgeLinkState, KnowledgeSettings } from "@orquester/api";
 import { KNOWLEDGE_DEFAULT_SETTINGS } from "@orquester/api";
-import { knowledgeMykgDir, knowledgeMykgInputDir, knowledgePairChecksPath, knowledgeStatePath, parseKnowledgeLinkingState, type KnowledgeConceptMergeCheck } from "@orquester/config";
+import {
+  emptyKnowledgeLinkingState,
+  knowledgeMykgDir,
+  knowledgeMykgInputDir,
+  knowledgePairChecksPath,
+  knowledgeStatePath,
+  parseKnowledgeLinkingState,
+  serializeKnowledgeLinkingState,
+  type KnowledgeConceptMergeCheck
+} from "@orquester/config";
 import { FakeClock, flushAsync } from "../../workflows/agent/testing/fake-clock.ts";
 import type {
   KnowledgeEntryChange,
@@ -410,6 +419,75 @@ describe("KnowledgeLinkingService — one child per run", () => {
     await starting;
     await flushAsync(20);
     assert.equal(children.length, 2, "no child after stop()");
+  });
+});
+
+describe("KnowledgeLinkingService — an interrupted schema-growth run", () => {
+  it("grows the schema again only until an attempt grew it, then goes on as an update that redoes an unfinished back-fill", async () => {
+    const appdir = await mkdtemp(join(tmpdir(), "orq-linking-"));
+    roots.push(appdir);
+    const session = "2026-10-23T09-00-00";
+    const intermediate = mykgSessionPaths(knowledgeMykgDir(appdir), session).intermediate;
+    await mkdir(intermediate, { recursive: true });
+    const state = emptyKnowledgeLinkingState();
+    state.session = session;
+    state.currentRun = {
+      id: "kr_grow",
+      mode: "grow-schema",
+      startedAt: "2026-10-23T09:30:00.000Z",
+      session,
+      entryIds: [ID(1)],
+      entryHashes: {},
+      tasks: 0,
+      tokensIn: 0,
+      tokensOut: 0,
+      pid: null,
+      pidStartTime: null
+    };
+    await mkdir(dirname(knowledgeStatePath(appdir)), { recursive: true });
+    await writeFile(knowledgeStatePath(appdir), serializeKnowledgeLinkingState(state));
+    const pipeline = (flattenedAt: string) =>
+      writeFile(join(intermediate, "pipeline_state.json"), JSON.stringify({ status: "running", steps: { pass1: { status: "done", completed_at: flattenedAt }, schema_flatten: { status: "done", completed_at: flattenedAt }, pass2: { status: "running" } } }));
+    const children: FakeChild[] = [];
+    const spawn: SpawnMykg = (_file, args) => {
+      const child = new FakeChild(args);
+      children.push(child);
+      return child as unknown as ChildProcess;
+    };
+    const growArgs = ["extract-graph", knowledgeMykgInputDir(appdir), "--session", session, "--update", "--append-with-grow-schema"];
+
+    // Its schema last grew before the run started (an earlier run's): this run still grows it.
+    await pipeline("2026-10-23T09:00:00.000000+00:00");
+    const first = await harness({ appdir, spawn, workerMode: "manual" });
+    await first.service.start();
+    await first.until(() => children.length === 1);
+    assert.deepEqual(children[0]!.args, growArgs);
+    await first.service.stop();
+
+    // An attempt of this run grew it (myKG's microsecond timestamp) and was stopped while it
+    // back-filled two old entries: the next one does not grow it again, and re-extracts those two.
+    await pipeline("2026-10-23T09:45:00.123456+00:00");
+    const manifest = join(intermediate, "file_manifest.json");
+    const committed = join(dirname(intermediate), "orquester-committed-manifest.json");
+    const files = { "ke_old000000001.md": {}, "ke_old000000002.md": {}, "ke_old000000003.md": {} };
+    await writeFile(manifest, JSON.stringify(files));
+    await writeFile(committed, JSON.stringify(files));
+    const log = (...lines: string[]) => writeFile(join(dirname(intermediate), "run.log"), `${lines.join("\n")}\n`);
+    await log(
+      `09:44:00 [INFO] mykg.cli — Command: /venv/bin/mykg ${growArgs.join(" ")}`,
+      "09:45:00 [INFO] mykg.orchestrator — DONE schema_flatten",
+      "09:45:00 [INFO] mykg.steps.pass2 — Step 6 — grow_schema back-fill: re-extracting 2 old file(s), chunks {'ke_old000000001.md': [1], 'ke_old000000002.md': [1, 2]}",
+      "09:45:30 [INFO] mykg.pass2 — Pass 2 progress — 1/2 files, 1/3 chunks (33.3%) — elapsed 0m 30s — ETA ~0h 01m"
+    );
+    const second = await harness({ appdir, store: first.store, spawn, workerMode: "manual" });
+    await second.service.start();
+    await second.until(() => children.length === 2);
+    assert.deepEqual(children[1]!.args, growArgs.slice(0, -1));
+    assert.equal((await readState(second)).currentRun?.mode, "grow-schema", "still recorded as the schema-growth run it is");
+    for (const path of [manifest, committed]) {
+      assert.deepEqual(Object.keys(JSON.parse(await readFile(path, "utf8"))), ["ke_old000000003.md"], "the unfinished back-fill's entries are extracted again");
+    }
+    await second.service.stop();
   });
 });
 

@@ -351,6 +351,29 @@ describe("InboxBroker", () => {
     assert.equal(run2.counts().answered, 0, "a reused answer is no chat's work");
   });
 
+  it("answers a Pass 2 task from the answer an earlier myKG process got for the same prompt under another batch label", async () => {
+    const h = await harness();
+    const system = "PASS2-SYSTEM";
+    const document = "Contract between Newry and Acme, signed 2026-01-05.";
+    // Answered before this broker existed (an interrupted run's earlier process), never indexed.
+    const earlier = await h.addTask(system, document, "pass2");
+    await mkdir(h.outbox, { recursive: true });
+    await writeFile(join(h.outbox, `${earlier}.answer.json`), JSON.stringify({ task_id: earlier, answer: '{"nodes":[],"edges":[]}' }));
+    await writeFile(join(h.outbox, `${earlier}.done`), "");
+
+    // The run starts again: myKG numbers its batches in another order, so the same prompt has a new label.
+    const resumed = new InboxBroker({ clock: h.clock, watch: null });
+    await resumed.attach(h.dir);
+    const moved = await h.addTask(system, document, "pass2");
+    const edited = await h.addTask(system, `${document} Amended.`, "pass2");
+    await resumed.rescan();
+    assert.notEqual(moved, earlier);
+    assert.deepEqual(JSON.parse(await readFile(join(h.outbox, `${moved}.answer.json`), "utf8")), { task_id: moved, answer: '{"nodes":[],"edges":[]}' });
+    const next = await resumed.next("w1");
+    assert.equal(next.kind === "task" && next.task.taskId, edited, "a changed document still goes to a chat");
+    assert.equal(resumed.counts().pending, 0);
+  });
+
   it("retires a chat at its task budget", async () => {
     const h = await harness({ budget: { tasks: 2, tokens: 1_000_000 } });
     const ids = [await h.addTask("S", "A"), await h.addTask("S", "B"), await h.addTask("S", "C")];

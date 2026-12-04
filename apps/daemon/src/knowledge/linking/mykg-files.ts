@@ -170,6 +170,85 @@ export async function readMykgProgress(intermediateDir: string): Promise<MykgPro
   return { step, failed, pass2 };
 }
 
+/** myKG's log in the session root (rotated to `run.log.1` … `.3`, `logging.backup_count`). */
+export const MYKG_LOG_FILE = "run.log";
+const MYKG_LOG_BACKUPS = 3;
+
+/**
+ * How an interrupted schema-growth run goes on ({@link growSchemaResume}): growing the schema
+ * again, or as a plain update on the schema an attempt already grew, re-extracting the old entries
+ * whose back-fill that attempt did not finish (`backfill`, entry ids).
+ */
+export type GrowSchemaResume = { kind: "grow" } | { kind: "update"; backfill: string[] };
+
+/**
+ * Decides how an interrupted schema-growth run goes on (myKG 0.4.10). Resuming it with
+ * `--append-with-grow-schema` again locks the GROWN schema as the base (`cli.py` reads it from
+ * `intermediate/schema.ttl`, which the locked Pass 1 overwrote) and grows it once more: a new
+ * schema, so every Pass 2 prompt changes and none of the earlier attempt's answers is reused.
+ *
+ * - The schema did not grow since the run started (`schema_flatten`, force-run right after the
+ *   locked Pass 1, completed before `since`): `grow`.
+ * - It did: the run goes on as an update on that schema. The back-fill (Pass 2's surgical
+ *   re-extraction of OLD entries for the new types, `steps/step_pass2.py`
+ *   `_grow_schema_backfill`) only runs in a growing attempt, and myKG records which entries it
+ *   picked nowhere but its log: the last attempt's log names them ("grow_schema back-fill:
+ *   re-extracting N old file(s), chunks {…}") and shows it finished when Pass 2 proper started
+ *   after it ("Pass 2 batched —"). Unfinished, those entries are re-extracted in full on the grown
+ *   schema (`backfill`). A last attempt that was an update already had them handed on.
+ * - The last growing attempt grew the schema but never reached its back-fill decision (it died
+ *   between the two steps, in the same second): `grow`, the only way to have a back-fill.
+ */
+export async function growSchemaResume(paths: MykgSessionPaths, since: string): Promise<GrowSchemaResume> {
+  if (!(await schemaGrownSince(paths.intermediate, since))) return { kind: "grow" };
+  const attempt = await lastAttemptLog(paths.root);
+  if (attempt === null || !attempt[0]!.includes("--append-with-grow-schema")) return { kind: "update", backfill: [] };
+  const lines = attempt.slice(1);
+  const picked = lastIndexOf(lines, (line) => line.includes("grow_schema back-fill: re-extracting"));
+  if (picked === -1) {
+    const nothing = lines.some((line) => /grow_schema: (?:schema unchanged|no old chunks selected|back-fill targets not in manifest)/.test(line));
+    return nothing ? { kind: "update", backfill: [] } : { kind: "grow" };
+  }
+  if (lines.slice(picked + 1).some((line) => line.includes("Pass 2 batched —") || line.includes("DONE pass2"))) return { kind: "update", backfill: [] };
+  const backfill = [...lines[picked]!.matchAll(/'([^'/\\]+)\.md': \[/g)].map((match) => match[1]!);
+  return { kind: "update", backfill: [...new Set(backfill)] };
+}
+
+/** `schema_flatten` completed at or after `since` (`pipeline_state.json`). */
+async function schemaGrownSince(intermediateDir: string, since: string): Promise<boolean> {
+  const state = await readJson(join(intermediateDir, "pipeline_state.json"));
+  const step = isRecord(state) && isRecord(state.steps) ? state.steps.schema_flatten : undefined;
+  if (!isRecord(step) || step.status !== "done" || typeof step.completed_at !== "string") return false;
+  const completed = Date.parse(step.completed_at);
+  const start = Date.parse(since);
+  return Number.isFinite(completed) && Number.isFinite(start) && completed >= start;
+}
+
+function lastIndexOf(lines: readonly string[], match: (line: string) => boolean): number {
+  for (let index = lines.length - 1; index >= 0; index -= 1) if (match(lines[index]!)) return index;
+  return -1;
+}
+
+/**
+ * The last myKG process's log lines on the session, its `Command:` line first (older rotated
+ * files are read only while the newer ones hold no such line); null when there is none.
+ */
+async function lastAttemptLog(sessionRoot: string): Promise<string[] | null> {
+  let lines: string[] = [];
+  for (let backup = 0; backup <= MYKG_LOG_BACKUPS; backup += 1) {
+    let text: string;
+    try {
+      text = await readFile(join(sessionRoot, backup === 0 ? MYKG_LOG_FILE : `${MYKG_LOG_FILE}.${backup}`), "utf8");
+    } catch {
+      return null;
+    }
+    lines = [...text.split("\n"), ...lines];
+    const command = lastIndexOf(lines, (line) => line.includes("mykg.cli — Command:"));
+    if (command !== -1) return lines.slice(command);
+  }
+  return null;
+}
+
 /** Entry ids whose extraction myKG gave up on (`intermediate/failed_chunks.json`, keyed by input file). */
 export async function readFailedEntryIds(intermediateDir: string): Promise<string[]> {
   const value = await readJson(join(intermediateDir, "failed_chunks.json"));

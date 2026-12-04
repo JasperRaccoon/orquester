@@ -22,15 +22,17 @@
  * - retires a chat at its budget (tasks served, or an estimate of the tokens its context took on):
  *   `{kind: "done", reason: "session-budget"}`, and the pool starts a fresh one while tasks remain;
  * - answers `done` with `run-finished` / `run-cancelled` once the run ends;
- * - answers a name-normalization task ({@link REUSABLE_STEPS}) from an answer a chat already gave
- *   to the very same prompt (system + user) in this session, without asking a chat again. myKG's
- *   own cache keys a task by its prompt AND its label, and normalization labels its calls
- *   `normalize_names batch i/n`: when a type is added or the types reorder, every batch's label
- *   moves and myKG would ask again for name lists that did not change. The answer reused is the
- *   one a Claude Code chat gave to exactly that prompt — what myKG's cache would return had the
- *   label stayed put. Accepted normalization answers are indexed in
+ * - answers a name-normalization or Pass 2 task ({@link REUSABLE_STEPS}) from an answer a chat
+ *   already gave to the very same prompt (system + user) in this session, without asking a chat
+ *   again. myKG's own cache keys a task by its prompt AND its label, and both label their calls by
+ *   position: `normalize_names batch i/n`, and `pass2 chunk <batch index>` over the changed entries
+ *   in an order that changes from one myKG process to the next (a Python set). So an interrupted
+ *   run that starts again, or a type added, moves the labels and myKG would ask again for prompts
+ *   already answered. The answer reused is the one a Claude Code chat gave to exactly that prompt —
+ *   what myKG's cache would return had the label stayed put. Answers of these steps are indexed in
  *   `intermediate/orquester-answer-reuse.ndjson` (prompt hash → task id), so the index outlives
- *   the run.
+ *   the run; the answered tasks it does not list yet (answered before Pass 2 was reusable) are
+ *   indexed when the broker attaches.
  *
  * A new myKG process on a session first gets an inbox with only answered tasks
  * ({@link clearUnansweredTasks}, before it is spawned): a task the previous process (failed,
@@ -65,7 +67,7 @@ export const INBOX_DIR = "agent_inbox";
 export const OUTBOX_DIR = "agent_outbox";
 const TASK_SUFFIX = ".task.json";
 /** Steps whose answers are reused for an identical prompt under another label (see the module header). */
-export const REUSABLE_STEPS: ReadonlySet<string> = new Set(["normalize_names"]);
+export const REUSABLE_STEPS: ReadonlySet<string> = new Set(["normalize_names", "pass2"]);
 export const REUSE_INDEX_FILE = "orquester-answer-reuse.ndjson";
 
 /**
@@ -261,8 +263,10 @@ export class InboxBroker {
   private inbox: string | null = null;
   private outbox: string | null = null;
   private reuseIndex: string | null = null;
-  /** Prompt hash → a done task with that prompt (reusable steps only). */
+  /** Step and prompt hash ({@link reuseKey}) → a done task with that prompt (reusable steps only). */
   private readonly reusable = new Map<string, string>();
+  /** Task ids the reuse index lists (every answered task of a reusable step it has read). */
+  private readonly indexedTasks = new Set<string>();
   private reused = 0;
   private watcher: { close(): void } | null = null;
   private disposed = false;
@@ -296,6 +300,7 @@ export class InboxBroker {
     await this.files.mkdir(this.inbox);
     await this.files.mkdir(this.outbox);
     await this.loadReuseIndex();
+    await this.indexAnsweredTasks();
     // The run may have ended while the dirs were made: no watcher outlives it.
     if (this.disposed) return;
     this.watcher?.close();
@@ -614,6 +619,20 @@ export class InboxBroker {
     session.lease = null;
   }
 
+  /**
+   * The task as the chats are shown it: the graph's own system prompt instead of myKG's
+   * (`systemPromptFor`); null when the swap failed (the caller keeps myKG's).
+   */
+  private shown(envelope: InboxTaskEnvelope, taskId: string): InboxTaskEnvelope | null {
+    if (!this.systemPromptFor) return envelope;
+    try {
+      return { ...envelope, system: this.systemPromptFor(envelope.system) };
+    } catch (error) {
+      this.logger?.warn("knowledge inbox: a task's prompt could not be swapped for the graph's own", { taskId, error: String(error) });
+      return null;
+    }
+  }
+
   private async scanOnce(): Promise<void> {
     const inbox = this.inbox;
     const outbox = this.outbox;
@@ -639,14 +658,7 @@ export class InboxBroker {
       } catch {
         envelope = null;
       }
-      if (envelope && this.systemPromptFor) {
-        // What the chats are shown instead of myKG's prompt; a failure costs only the swap.
-        try {
-          envelope = { ...envelope, system: this.systemPromptFor(envelope.system) };
-        } catch (error) {
-          this.logger?.warn("knowledge inbox: a task's prompt could not be swapped for the graph's own", { taskId: id, error: String(error) });
-        }
-      }
+      if (envelope) envelope = this.shown(envelope, id) ?? envelope;
       if (!envelope) {
         // A task file this broker cannot read: left for a later scan (never answered blindly).
         this.logger?.warn("knowledge inbox: a task file did not read", { taskId: id });
@@ -691,12 +703,53 @@ export class InboxBroker {
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       try {
-        const value = JSON.parse(line) as { prompt?: unknown; taskId?: unknown };
-        if (typeof value.prompt === "string" && typeof value.taskId === "string" && /^[0-9a-f]{64}$/.test(value.taskId)) this.reusable.set(value.prompt, value.taskId);
+        const value = JSON.parse(line) as { prompt?: unknown; taskId?: unknown; step?: unknown };
+        if (typeof value.prompt === "string" && typeof value.taskId === "string" && /^[0-9a-f]{64}$/.test(value.taskId)) {
+          // A line without a step is from when name normalization was the only reusable step. The
+          // latest answer to a prompt wins: an earlier one may have been cleared for a re-link.
+          this.indexedTasks.add(value.taskId);
+          this.reusable.set(reuseKey(typeof value.step === "string" ? value.step : "normalize_names", value.prompt), value.taskId);
+        }
       } catch {
         // A torn last line (a crash mid-append): the rest still counts.
       }
     }
+  }
+
+  /**
+   * Indexes the answered tasks of reusable steps the index does not list yet (see the module
+   * header): each is read once, then listed, so a later attach reads none of them again.
+   */
+  private async indexAnsweredTasks(): Promise<void> {
+    const inbox = this.inbox;
+    const outbox = this.outbox;
+    if (!inbox || !outbox || !this.reuseIndex) return;
+    let names: string[];
+    try {
+      names = await this.files.readdir(inbox);
+    } catch {
+      return;
+    }
+    let lines = "";
+    for (const name of names) {
+      if (!name.endsWith(TASK_SUFFIX)) continue;
+      const id = name.slice(0, -TASK_SUFFIX.length);
+      if (!/^[0-9a-f]{64}$/.test(id) || this.indexedTasks.has(id)) continue;
+      if (!(await this.files.exists(join(outbox, `${id}.done`)))) continue;
+      let envelope: InboxTaskEnvelope | null;
+      try {
+        envelope = readEnvelope(JSON.parse(await this.files.readFile(join(inbox, name))), id);
+      } catch {
+        envelope = null;
+      }
+      if (!envelope || !REUSABLE_STEPS.has(envelope.step)) continue;
+      const prompt = promptHash(this.shown(envelope, id) ?? envelope);
+      const key = reuseKey(envelope.step, prompt);
+      this.indexedTasks.add(id);
+      if (!this.reusable.has(key)) this.reusable.set(key, id);
+      lines += `${JSON.stringify({ prompt, taskId: id, step: envelope.step })}\n`;
+    }
+    if (lines) await this.files.appendFile(this.reuseIndex, lines).catch(() => undefined);
   }
 
   /** Records an accepted answer of a reusable step (best effort: a lost line only costs a later re-ask). */
@@ -704,16 +757,18 @@ export class InboxBroker {
     const envelope = task.envelope;
     if (!envelope || !REUSABLE_STEPS.has(envelope.step) || !this.reuseIndex) return;
     const prompt = promptHash(envelope);
-    if (this.reusable.has(prompt)) return;
-    this.reusable.set(prompt, task.id);
-    await this.files.appendFile(this.reuseIndex, `${JSON.stringify({ prompt, taskId: task.id })}\n`).catch(() => undefined);
+    const key = reuseKey(envelope.step, prompt);
+    if (this.reusable.get(key) === task.id) return;
+    this.indexedTasks.add(task.id);
+    this.reusable.set(key, task.id);
+    await this.files.appendFile(this.reuseIndex, `${JSON.stringify({ prompt, taskId: task.id, step: envelope.step })}\n`).catch(() => undefined);
   }
 
   /** A new task of a reusable step whose exact prompt was answered before: answered with that answer. */
   private async answerFromReuse(task: TaskEntry): Promise<boolean> {
     const envelope = task.envelope;
     if (!envelope || !REUSABLE_STEPS.has(envelope.step) || !this.outbox) return false;
-    const source = this.reusable.get(promptHash(envelope));
+    const source = this.reusable.get(reuseKey(envelope.step, promptHash(envelope)));
     if (source === undefined || source === task.id) return false;
     let answer: string;
     try {
@@ -854,6 +909,11 @@ export function readEnvelope(value: unknown, id: string): InboxTaskEnvelope | nu
 /** What the model is shown (myKG's task id adds the label to it). */
 function promptHash(envelope: InboxTaskEnvelope): string {
   return createHash("sha256").update(`${envelope.system}\n--user--\n${envelope.user}`).digest("hex");
+}
+
+/** A reused answer only ever answers a task of its own step. */
+function reuseKey(step: string, prompt: string): string {
+  return `${step}\n${prompt}`;
 }
 
 /** Between myKG's prompt and the context block in a worker's input. */
