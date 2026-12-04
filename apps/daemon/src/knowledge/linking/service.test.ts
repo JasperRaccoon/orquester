@@ -890,6 +890,34 @@ describe("KnowledgeLinkingService — runs against a fake myKG and fake worker c
     await second.service.stop();
   });
 
+  it("an update that fails after myKG deleted the graph puts the last good graph back, and a restart loads it", async () => {
+    const h = await harness();
+    await h.service.start();
+    h.service.entriesChanged(await h.store.put(ID(1), "one"));
+    await h.clock.advance(20_000);
+    await h.until(ranOk(h, 1));
+    const session = (await readState(h)).session!;
+    const output = mykgSessionPaths(h.mykgDir, session).output;
+    const good = await readFile(join(output, "nodes.jsonl"), "utf8");
+    assert.ok(good.length > 0);
+
+    // The update deletes the graph outputs, then fails.
+    await writeFile(join(h.mykgDir, "fake-mykg.json"), JSON.stringify({ fail: "names did not normalize" }));
+    h.service.entriesChanged(await h.store.put(ID(2), "two"));
+    await h.clock.advance(20_000);
+    await h.until(() => lastRun(h)?.outcome === "failed");
+    assert.equal(await readFile(join(output, "nodes.jsonl"), "utf8"), good, "the last good graph is back in output/");
+    await h.service.stop();
+
+    // A daemon that stopped mid-run left output/ empty: the start puts the good graph back and loads it.
+    await rm(join(output, "nodes.jsonl"));
+    const restarted = await harness({ appdir: h.appdir, store: h.store });
+    await restarted.service.start();
+    assert.deepEqual(restarted.graph.loads, [output]);
+    assert.equal(await readFile(join(output, "nodes.jsonl"), "utf8"), good);
+    await restarted.service.stop();
+  });
+
   it("a failed run keeps the error, marks its entries failed, and a later change retries it", async () => {
     const h = await harness();
     await h.service.start();

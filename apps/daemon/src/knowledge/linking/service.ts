@@ -131,7 +131,9 @@ import {
   mykgSessionPaths,
   readFailedEntryIds,
   readManifestEntryIds,
-  readMykgProgress
+  readMykgProgress,
+  restoreGoodGraph,
+  saveGoodGraph
 } from "./mykg-files.ts";
 import {
   acceptedRoundAnswer,
@@ -398,6 +400,10 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
     const session = this.state.session;
     if (session && isMykgSessionName(session)) {
       const paths = mykgSessionPaths(this.mykgDir, session);
+      // A run that failed or was stopped (or a daemon that stopped mid-run) left `output/` empty.
+      await restoreGoodGraph(paths).catch((error: unknown) => {
+        this.opts.logger?.warn("knowledge linking: the good graph could not be put back", { error: String(error) });
+      });
       if (await exists(paths.nodes)) {
         const loaded = await this.opts.graph.load(paths.output).then(
           () => true,
@@ -1202,6 +1208,10 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
         const linked = inGraph.filter((id) => !failed.has(id));
         const notLinked = inGraph.filter((id) => failed.has(id));
         await commitMykgManifest(paths).catch(() => undefined);
+        // The graph just loaded is the one a run that fails later, or a restart, falls back to.
+        await saveGoodGraph(paths).catch((saveError: unknown) => {
+          this.opts.logger?.warn("knowledge linking: the good graph could not be kept", { error: String(saveError) });
+        });
         if (linked.length > 0) await this.opts.store.setLinkState(linked, "linked");
         if (notLinked.length > 0) await this.opts.store.setLinkState(notLinked, "failed");
         // Only the entries whose task was shown neighbour context were linked with it.
@@ -1258,6 +1268,14 @@ export class KnowledgeLinkingService implements KnowledgeLinkingPort {
       state.pause = { reason: "error", message: state.lastError.message, resumesAt: new Date(at.getTime() + DEFAULT_TIMINGS.errorRetryMs).toISOString() };
     }
     if (outcome !== "ok") {
+      // myKG deleted `output/` when it started: the last good graph goes back, so a failed or
+      // stopped run never leaves the graph (or a restart's load, or an export) without concepts.
+      const goodSession = state.session;
+      if (goodSession && isMykgSessionName(goodSession)) {
+        await restoreGoodGraph(mykgSessionPaths(this.mykgDir, goodSession)).catch((restoreError: unknown) => {
+          this.opts.logger?.warn("knowledge linking: the good graph could not be put back", { error: String(restoreError) });
+        });
+      }
       // Linked by the next run (a rebuild's whole corpus is the next rebuild's again).
       if (record.mode === "rebuild") state.rebuildRequested = true;
       else {

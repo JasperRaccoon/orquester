@@ -95,6 +95,7 @@ import { AgentProfileError } from "../../agent-profile/errors.ts";
 import { extractZip } from "../../agent-profile/import/zip.ts";
 import {
   COMMITTED_MANIFEST_FILE,
+  GOOD_GRAPH_DIR,
   MYKG_MANIFEST_FILE,
   MYKG_SESSIONS_DIR,
   isMykgSessionName,
@@ -251,7 +252,13 @@ export async function writeGraphFile(options: WriteGraphFileOptions): Promise<{ 
     }
     if (session !== null) {
       const root = mykgSessionPaths(knowledgeMykgDir(appdir, graphDir), session).root;
-      await addTree(zip, root, `${MYKG_DIR}/${MYKG_SESSIONS_DIR}/${session}`, (rel) => rel !== SESSION_LOG_FILE && !SESSION_PATH_FILES.some((name) => rel === `intermediate/${name}`));
+      // Not the daemon's copy of the good graph: `output/` is that graph here (no run is going on).
+      await addTree(
+        zip,
+        root,
+        `${MYKG_DIR}/${MYKG_SESSIONS_DIR}/${session}`,
+        (rel) => rel !== SESSION_LOG_FILE && !rel.startsWith(`${GOOD_GRAPH_DIR}/`) && !SESSION_PATH_FILES.some((name) => rel === `intermediate/${name}`)
+      );
     }
     const marker: KnowledgeGraphExportMarker = {
       format: KNOWLEDGE_GRAPH_EXPORT_FORMAT,

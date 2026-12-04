@@ -11,7 +11,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { copyFile, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 export const MYKG_SESSIONS_DIR = "mykg_sessions";
@@ -47,6 +47,8 @@ export function isMykgSessionName(name: string): boolean {
 export const MYKG_MANIFEST_FILE = "file_manifest.json";
 /** The daemon's copy of the manifest as of the last run that succeeded (in the session root, beside myKG's dirs). */
 export const COMMITTED_MANIFEST_FILE = "orquester-committed-manifest.json";
+/** The daemon's copy of `output/` as of the last run that succeeded (in the session root, beside myKG's dirs). */
+export const GOOD_GRAPH_DIR = "orquester-good-graph";
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -78,6 +80,48 @@ export async function guardMykgManifest(paths: MykgSessionPaths): Promise<void> 
   const committed = join(paths.root, COMMITTED_MANIFEST_FILE);
   if (await exists(committed)) await copyAtomic(committed, manifest);
   else if (await exists(manifest)) await copyAtomic(manifest, committed);
+}
+
+/**
+ * A run succeeded: `output/` is kept as the good graph ({@link GOOD_GRAPH_DIR}, the files written
+ * to a fresh directory, then swapped in). myKG's `--update` deletes `output/` when it starts and
+ * writes it again at the end, so a run that fails or is stopped leaves no graph on disk; this copy
+ * is what {@link restoreGoodGraph} puts back.
+ */
+export async function saveGoodGraph(paths: MykgSessionPaths): Promise<void> {
+  const target = join(paths.root, GOOD_GRAPH_DIR);
+  const fresh = `${target}.${randomUUID()}.tmp`;
+  const old = `${target}.${randomUUID()}.old`;
+  await mkdir(fresh, { recursive: true, mode: 0o700 });
+  try {
+    for (const entry of await readdir(paths.output, { withFileTypes: true })) {
+      if (entry.isFile()) await copyFile(join(paths.output, entry.name), join(fresh, entry.name));
+    }
+    const hadOne = await exists(target);
+    if (hadOne) await rename(target, old);
+    await rename(fresh, target);
+    if (hadOne) await rm(old, { recursive: true, force: true });
+  } catch (error) {
+    await rm(fresh, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * Puts the good graph back into `output/` when `output/` has no complete graph (no `nodes.jsonl` or
+ * no `edges.jsonl`): after a run that did not succeed, or at a start that finds it so. Only while no
+ * myKG process runs on the session (the caller's). Answers whether it restored one. A later
+ * `--update` deletes `output/` again when it starts and writes its own.
+ */
+export async function restoreGoodGraph(paths: MykgSessionPaths): Promise<boolean> {
+  if ((await exists(paths.nodes)) && (await exists(paths.edges))) return false;
+  const source = join(paths.root, GOOD_GRAPH_DIR);
+  if (!(await exists(join(source, "nodes.jsonl"))) || !(await exists(join(source, "edges.jsonl")))) return false;
+  await mkdir(paths.output, { recursive: true });
+  for (const entry of await readdir(source, { withFileTypes: true })) {
+    if (entry.isFile()) await copyAtomic(join(source, entry.name), join(paths.output, entry.name));
+  }
+  return true;
 }
 
 /** A run succeeded: its manifest is the good one now. */
