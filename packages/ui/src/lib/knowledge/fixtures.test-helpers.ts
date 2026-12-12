@@ -145,8 +145,9 @@ export function updatePreview(overrides: Partial<KnowledgeGraphUpdatePreview> = 
     previewId: "kgu_preview01",
     expiresAt: "2026-12-12T11:12:00.000Z",
     graph: legalGraph({ id: "kg_imp0000000", name: "Main (2)", prompts: "original", subject: "", entries: 144, concepts: 3314, collections: 6 }),
-    file: { graphName: "Main", exportedAt: "2026-12-12T10:42:00.000Z" },
-    lastReceived: { exportedAt: "2026-12-03T09:00:00.000Z", at: "2026-12-03T09:30:00.000Z" },
+    // Midday UTC: the same calendar day in every time zone a test machine has.
+    file: { graphName: "Main", exportedAt: "2026-12-12T12:42:00.000Z" },
+    lastReceived: { exportedAt: "2026-12-03T11:00:00.000Z", at: "2026-12-03T12:00:00.000Z" },
     exact: true,
     older: false,
     nothingToUpdate: false,

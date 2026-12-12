@@ -38,6 +38,7 @@ import { KnowledgeCollectionDialog } from "./KnowledgeCollectionDialog";
 import { KnowledgeGraphDialog } from "./KnowledgeGraphDialog";
 import { KnowledgeGraphMenu } from "./KnowledgeGraphMenu";
 import { KnowledgeGraphTransferDialog, type KnowledgeGraphTransfer } from "./KnowledgeGraphTransferDialog";
+import { KnowledgeGraphUpdateDialog, type KnowledgeGraphUpdateOfferView } from "./KnowledgeGraphUpdateDialog";
 import { EMPTY_KNOWLEDGE_QUERY, type KnowledgeQuery, findSimilarQuery, withoutExamples } from "./query-state";
 import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
 
@@ -117,8 +118,10 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
   }, [focus?.nonce]);
   const focusApplied = useCallback(() => setRouted(null), []);
 
-  // A graph's file: the graph shown downloaded as one, or a picked one imported as a new graph.
+  // A graph's file: the graph shown downloaded as one, or a picked one imported as a new graph (or,
+  // when its graph is a copy here, offered as an update of that copy).
   const [transfer, setTransfer] = useState<KnowledgeGraphTransfer | null>(null);
+  const [update, setUpdate] = useState<KnowledgeGraphUpdateOfferView | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
   // A daemon with graphs but without graph files has no such route: it answers 404 (or 415, an
   // upload's raw body having no parser there), and never one of the plugin's own refusals.
@@ -143,7 +146,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
     );
   };
   const importGraph = (file: File): void => {
-    if (!client || transfer?.step === "working") return;
+    if (!client || transfer?.step === "working" || update !== null) return;
     const refused = graphFileError(file);
     if (refused) {
       setTransfer({ kind: "import", step: "failed", message: refused });
@@ -151,7 +154,15 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
     }
     setTransfer({ kind: "import", step: "working", fileName: file.name, sent: 0, total: file.size });
     void importKnowledgeGraph(client, file, (sent, total) => setTransfer((now) => (now?.kind === "import" && now.step === "working" ? { ...now, sent, total } : now))).then(
-      (result) => setTransfer({ kind: "import", step: "done", fileName: file.name, result }),
+      (result) => {
+        if (result.kind === "imported") {
+          setTransfer({ kind: "import", step: "done", fileName: file.name, result });
+          return;
+        }
+        // The file's graph is a copy here: the upload gives way to its update preview.
+        setTransfer(null);
+        setUpdate({ preview: result.preview, fileName: file.name });
+      },
       (error: unknown) => setTransfer({ kind: "import", step: "failed", message: transferError(error) })
     );
   };
@@ -199,6 +210,15 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
         }}
       />
       <KnowledgeGraphTransferDialog transfer={transfer} onClose={() => setTransfer(null)} />
+      <KnowledgeGraphUpdateDialog
+        api={client}
+        offer={update}
+        onClose={() => setUpdate(null)}
+        onApplied={(result) => {
+          setUpdate(null);
+          setTransfer({ kind: "update", step: "done", result });
+        }}
+      />
     </>
   );
 };
