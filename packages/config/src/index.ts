@@ -237,6 +237,11 @@ export function knowledgeGraphTransferPath(baseDir: string, name: string): strin
   return joinPath(knowledgeGraphsDir(baseDir), `${KNOWLEDGE_GRAPH_TRANSFER_PREFIX}${name}`);
 }
 
+/** A copy's baseline (`knowledge-graph-baseline.ts`), inside its own directory. */
+export function knowledgeGraphBaselinePath(graphDir: string): string {
+  return joinPath(graphDir, "origin.json");
+}
+
 /** A graph's record (`knowledge-graphs.ts`), inside its own directory. */
 export function knowledgeGraphRecordPath(graphDir: string): string {
   return joinPath(graphDir, "graph.json");
@@ -3579,6 +3584,7 @@ export * from "./box-mcp.ts";
 export * from "./knowledge-store.ts";
 export * from "./knowledge-graphs.ts";
 export * from "./knowledge-graph-export.ts";
+export * from "./knowledge-graph-baseline.ts";
 export * from "./knowledge-concept-merges.ts";
 export * from "./knowledge-cluster-labels.ts";
 export * from "./knowledge-concept-summaries.ts";

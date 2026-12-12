@@ -23,3 +23,8 @@ export function newKnowledgeCollectionId(): string {
 export function newKnowledgeGraphId(): string {
   return `kg_${base32(10)}`;
 }
+
+/** `kl_` + 16 lowercase base32 characters (80 random bits): a graph's lineage id (update-from-file spec). */
+export function newKnowledgeLineageId(): string {
+  return `kl_${base32(16)}`;
+}
