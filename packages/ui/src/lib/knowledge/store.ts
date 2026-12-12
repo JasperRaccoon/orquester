@@ -46,8 +46,9 @@ import {
   KNOWLEDGE_STATUS_EVENT,
   type CreateKnowledgeCollectionRequest,
   type CreateKnowledgeGraphRequest,
+  type ApplyKnowledgeGraphUpdateRequest,
+  type ApplyKnowledgeGraphUpdateResponse,
   type EventMessage,
-  type ImportKnowledgeGraphResponse,
   type KnowledgeCollectionsResponse,
   type KnowledgeGraphView,
   type KnowledgeGraphsResponse,
@@ -60,7 +61,7 @@ import {
 
 import type { BinaryBody } from "../transporter";
 import { knowledgeGraphApi, type KnowledgeGraphApi, type KnowledgeGraphClient } from "./graph-api";
-import { parseKnowledgeChangedEvent, parseKnowledgeStatus } from "./validate";
+import { parseKnowledgeChangedEvent, parseKnowledgeStatus, type ImportKnowledgeGraphResult } from "./validate";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
 export interface KnowledgeApi {
@@ -564,23 +565,56 @@ export async function createKnowledgeGraph(api: KnowledgeGraphsApi, req: CreateK
   return created;
 }
 
-/** The graph calls plus a graph's file: exported from one Orquester, imported as a new graph on another. */
+/**
+ * The graph calls plus a graph's file: exported from one Orquester, imported on another as a new
+ * graph, or as an update of the copy already there.
+ */
 export interface KnowledgeGraphFilesApi extends KnowledgeGraphsApi {
   exportKnowledgeGraph(id: string, signal?: AbortSignal, onProgress?: (received: number, total: number | null) => void): Promise<ArrayBuffer>;
-  importKnowledgeGraph(data: BinaryBody, onProgress?: (sent: number, total: number) => void): Promise<ImportKnowledgeGraphResponse>;
+  importKnowledgeGraph(data: BinaryBody, onProgress?: (sent: number, total: number) => void): Promise<ImportKnowledgeGraphResult>;
+  applyKnowledgeGraphUpdate(graphId: string, req: ApplyKnowledgeGraphUpdateRequest): Promise<ApplyKnowledgeGraphUpdateResponse>;
+  cancelKnowledgeGraphUpdate(graphId: string, previewId: string): Promise<unknown>;
 }
 
-/** Import a graph file as a new graph, read the list, and show it. Rejects with the call's error (`{ code, message }`). */
+/**
+ * Import a graph file: a new graph is read into the list and shown; an update offer changes nothing
+ * (the caller shows it). Rejects with the call's error (`{ code, message }`).
+ */
 export async function importKnowledgeGraph(
   api: KnowledgeGraphFilesApi,
   file: BinaryBody,
   onProgress?: (sent: number, total: number) => void
-): Promise<ImportKnowledgeGraphResponse> {
+): Promise<ImportKnowledgeGraphResult> {
   adopt(api);
   const gen = generation;
   const done = await api.importKnowledgeGraph(file, onProgress);
-  await showNewGraph(api, gen, done.graph);
+  if (done.kind === "imported") await showNewGraph(api, gen, done.graph);
   return done;
+}
+
+/**
+ * Apply an update preview to its copy, then read the list and show the copy: its entries, graph,
+ * status and collections are read again (it changed wholesale). Rejects with the call's error
+ * (`{ code, message }`: the copy being linked, the preview expired or out of date).
+ */
+export async function applyKnowledgeGraphUpdate(api: KnowledgeGraphFilesApi, graphId: string, req: ApplyKnowledgeGraphUpdateRequest): Promise<ApplyKnowledgeGraphUpdateResponse> {
+  adopt(api);
+  const gen = generation;
+  const done = await api.applyKnowledgeGraphUpdate(graphId, req);
+  if (gen !== generation) return done;
+  if (knowledgeStore.getState().graphId !== graphId) {
+    await showNewGraph(api, gen, done.graph);
+    return done;
+  }
+  bumpEntries(null);
+  bumpGraph();
+  await Promise.allSettled([loadKnowledgeGraphs(api), loadShownGraph(api)]);
+  return done;
+}
+
+/** Drop an update preview without updating; nothing here changes, and a failure is not reported (it expires on its own). */
+export function cancelKnowledgeGraphUpdate(api: KnowledgeGraphFilesApi, graphId: string, previewId: string): void {
+  quietly(api.cancelKnowledgeGraphUpdate(graphId, previewId));
 }
 
 /** Change a graph's name, description, subject or switch, then read the list. */
