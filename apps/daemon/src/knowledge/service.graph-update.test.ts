@@ -7,12 +7,12 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { KNOWLEDGE_ROOT_GRAPH_ID, knowledgeCollectionsPath, knowledgeEntriesDir, knowledgeGraphDir, knowledgeGraphPluginDir, knowledgeGraphRecordPath } from "@orquester/config";
+import { KNOWLEDGE_ROOT_GRAPH_ID, knowledgeCollectionsPath, knowledgeEntriesDir, knowledgeGraphDir, knowledgeGraphPluginDir, knowledgeGraphRecordPath, knowledgeGraphsDir, knowledgeStatePath } from "@orquester/config";
 
 import { KnowledgeGraphRegistry } from "./graphs.ts";
 import { silentLogger } from "./search/test-fakes.ts";
@@ -217,4 +217,43 @@ test("an update whose preview is not held is refused, and cancelling one that is
   );
   await h.knowledge.cancelGraphUpdate(copy.id, "0b9a1f3e-0000-4000-8000-000000000000");
   assert.deepEqual(h.knowledge.graphs().map((entry) => entry.info.id), [KNOWLEDGE_ROOT_GRAPH_ID, copy.id]);
+});
+
+test("an update asked while the copy is being linked is refused and its preview kept; a newer preview replaces it, and a cancelled one is gone", async (t) => {
+  const h = await setup(t);
+  await h.start();
+  const copy = (await h.knowledge.importGraph(await h.fileOf("legal", [A], SOURCE))).graph;
+  const copyDir = knowledgeGraphDir(h.appdir, copy.id);
+  const newer = await h.fileOf("legal-2", [A, B], SOURCE);
+  const offer = async () => {
+    const answer = await h.knowledge.importGraph(newer, { offerUpdate: true });
+    assert.ok("update" in answer, JSON.stringify(answer));
+    return answer.update;
+  };
+  const scratch = async () => (await readdir(knowledgeGraphsDir(h.appdir))).filter((name) => name.startsWith(".transfer-"));
+  const first = await offer();
+  assert.equal((await scratch()).length, 1);
+  // A newer preview of the same copy replaces the first, whose unpacked file goes.
+  const preview = await offer();
+  assert.equal((await scratch()).length, 1);
+  await assert.rejects(h.knowledge.applyGraphUpdate(copy.id, { previewId: first.previewId, mode: "keep-own" }), (error: unknown) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_NOT_FOUND");
+
+  // A linking run is recorded on the copy.
+  const statePath = knowledgeStatePath(h.appdir, copyDir);
+  const idle = await readFile(statePath, "utf8");
+  const running = { ...JSON.parse(idle), currentRun: { id: "kr_1", mode: "update", startedAt: "2026-12-12T10:00:00.000Z", session: null, entryIds: [], entryHashes: {}, tasks: 0, tokensIn: 0, tokensOut: 0, pid: null, pidStartTime: null } };
+  await writeFile(statePath, JSON.stringify(running));
+  await assert.rejects(h.knowledge.applyGraphUpdate(copy.id, { previewId: preview.previewId, mode: "keep-own" }), (error: unknown) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_BUSY");
+  assert.deepEqual((await h.knowledge.listGraphs()).graphs.find((graph) => graph.id === copy.id)?.entries, 1, "the copy is as it was");
+  // Linking finished: the same preview is applied.
+  await writeFile(statePath, idle);
+  const done = await h.knowledge.applyGraphUpdate(copy.id, { previewId: preview.previewId, mode: "keep-own" });
+  assert.deepEqual({ id: done.graph.id, entries: done.graph.entries, applied: done.applied }, { id: copy.id, entries: 2, applied: { added: 1, updated: 0, removed: 0, linking: 0 } });
+  assert.deepEqual(await scratch(), [], "the unpacked file became the copy");
+
+  // A cancelled preview is gone, its unpacked file too.
+  const cancelled = await offer();
+  await h.knowledge.cancelGraphUpdate(copy.id, cancelled.previewId);
+  assert.deepEqual(await scratch(), []);
+  await assert.rejects(h.knowledge.applyGraphUpdate(copy.id, { previewId: cancelled.previewId, mode: "mirror" }), (error: unknown) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_NOT_FOUND");
 });

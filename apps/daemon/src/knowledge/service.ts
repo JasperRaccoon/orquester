@@ -1273,7 +1273,7 @@ export class KnowledgeService {
     if (copies.length > 1) {
       throw new KnowledgeError(
         "KNOWLEDGE_GRAPH_EXISTS",
-        `This graph file could update more than one graph here (${copies.map((entry) => `"${entry.info.name}"`).join(", ")}). Delete the ones it should not update, then import it again.`
+        `This graph file could update more than one graph here (${copies.map((entry) => `"${entry.info.name}"`).sort((x, y) => x.localeCompare(y)).join(", ")}). Delete the ones it should not update, then import it again.`
       );
     }
     const copy = copies[0] ?? null;
@@ -1339,7 +1339,7 @@ export class KnowledgeService {
       const previewId = randomUUID();
       const expiresAt = Date.now() + KNOWLEDGE_GRAPH_UPDATE_PREVIEW_TTL_MS;
       // One preview per copy: the newer one replaces it.
-      void this.dropPreviewsOf(copy.info.id);
+      await this.dropPreviewsOf(copy.info.id);
       const timer = setTimeout(() => void this.dropPreview(previewId), KNOWLEDGE_GRAPH_UPDATE_PREVIEW_TTL_MS);
       timer.unref();
       this.previews.set(previewId, {
@@ -1372,6 +1372,11 @@ export class KnowledgeService {
     if (!preview || preview.held.graphId !== graphId || preview.held.expiresAt <= Date.now()) {
       if (preview && preview.held.expiresAt <= Date.now()) await this.dropPreview(request.previewId);
       throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", UPDATE_GONE_MESSAGE);
+    }
+    // A copy being linked keeps its preview: the update can be asked again once linking has finished.
+    const copyEntry = registry.get(graphId);
+    if (copyEntry && (await runRecorded(knowledgeStatePath(this.options.appdir, copyEntry.dir)))) {
+      throw new KnowledgeError("KNOWLEDGE_BUSY", "This graph is being linked. Update it once linking has finished.");
     }
     // Taken: the same preview is never applied twice.
     this.takePreview(request.previewId);

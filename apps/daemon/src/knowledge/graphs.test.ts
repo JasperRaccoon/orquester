@@ -286,16 +286,14 @@ test("an imported graph is marked a copy with a lineage of its own and its sourc
   const beforeRecord = await recordOf(before.dir);
   await writeFile(knowledgeGraphRecordPath(before.dir), JSON.stringify({ ...beforeRecord, prompts: "neutral" }));
   const again = await open(appdir);
-  assert.deepEqual(
-    again.list().map((graph) => [graph.info.name, graph.imported]),
-    [
-      ["Main", false],
-      ["Legal", true],
-      ["Notes", true],
-      ["Made here", false],
-      ["Imported before", true]
-    ]
-  );
+  // (Two graphs made in the same millisecond have no order between them: compared by name.)
+  assert.deepEqual(Object.fromEntries(again.list().map((graph) => [graph.info.name, graph.imported])), {
+    Main: false,
+    Legal: true,
+    Notes: true,
+    "Made here": false,
+    "Imported before": true
+  });
   assert.equal(again.get(made.info.id)!.sourceLineageId, null);
 });
 
@@ -356,7 +354,7 @@ test("an update the daemon did not finish: a copy moved aside with no graph in i
   await mkdir(join(graphsDir, `.replaced-${finished.info.id}-1000`, "entries"), { recursive: true });
 
   const again = await open(appdir);
-  assert.deepEqual(again.list().map((graph) => graph.info.name), ["Main", "Stopped", "Finished"]);
+  assert.deepEqual(again.list().map((graph) => graph.info.name).sort(), ["Finished", "Main", "Stopped"]);
   assert.equal(await readFile(join(stopped.dir, "entries", "ke_bbbbbbbbbbbb.md"), "utf8"), "---\nid: ke_bbbbbbbbbbbb\n---\nbody\n", "the copy is back as it was");
   assert.deepEqual((await readdir(graphsDir)).sort(), [stopped.info.id, finished.info.id].sort(), "nothing is left aside, and the half-built update is gone");
   assert.deepEqual(again.notices(), []);

@@ -34,7 +34,9 @@ import {
   type KnowledgeEntriesResponse,
   type KnowledgeEntryDetail,
   type KnowledgeGraphView,
+  type ApplyKnowledgeGraphUpdateResponse,
   type ImportKnowledgeGraphResponse,
+  type KnowledgeGraphUpdateOffer,
   type KnowledgeGraphsResponse,
   type KnowledgeStatus,
   type KnowledgeWorkerNextResponse,
@@ -960,4 +962,194 @@ test("a graph file end to end: exported on one server, it imports on another as 
   await linked(linkingB, 2);
   const relinked = linkingB.snapshot().lastRun!;
   assert.deepEqual({ outcome: relinked.outcome, mode: relinked.mode, entries: relinked.entries }, { outcome: "ok", mode: "update", entries: 1 }, JSON.stringify(linkingB.snapshot()));
+});
+
+test("updating a copy from a newer graph file end to end: the preview says what changed on each side, keep-own updates it and links only its own documents, mirror makes it the file", async (t) => {
+  type Server = Awaited<ReturnType<typeof harness>>;
+  const exportOf = async (server: Server, graphId: string): Promise<Buffer> => {
+    const res = await server.app.inject({ method: "GET", url: knowledgeRoutes.graphExport(graphId) });
+    assert.equal(res.statusCode, 200, res.body.slice(0, 300));
+    return res.rawPayload;
+  };
+  const importInto = async (server: Server, data: Buffer, offerUpdate: boolean) => {
+    const res = await server.app.inject({ method: "POST", url: `${knowledgeRoutes.graphImport}${offerUpdate ? "?offerUpdate=1" : ""}`, headers: { "content-type": "application/octet-stream" }, payload: data });
+    return { status: res.statusCode, body: JSON.parse(res.body) as unknown };
+  };
+  const finished = (linking: KnowledgeLinkingService, runs: number) => (): boolean => linking.snapshot().recentRuns.filter((run) => run.outcome !== "running").length >= runs;
+  const linked = (linking: KnowledgeLinkingService, runs: number): Promise<void> =>
+    new Promise((resolve) => {
+      const check = (): void => {
+        if (!finished(linking, runs)()) return;
+        linking.events.off("status", check);
+        resolve();
+      };
+      linking.events.on("status", check);
+      check();
+    });
+  /** Every run of a graph's linking is over (the saves' run, and the re-link with context that follows it). */
+  const settle = async (server: Server, linking: KnowledgeLinkingService): Promise<void> => {
+    for (let i = 0; i < 6; i += 1) {
+      await server.knowledge.settled();
+      if (linking.status().state === "idle") return;
+      const done = linking.snapshot().recentRuns.filter((run) => run.outcome !== "running").length;
+      // The debounce ends; wait for the run it starts to be over (or for nothing to be left to run).
+      const over = new Promise<void>((resolve) => {
+        const check = (): void => {
+          const now = linking.snapshot().recentRuns.filter((run) => run.outcome !== "running").length;
+          if (now <= done && linking.status().state !== "idle") return;
+          linking.events.off("status", check);
+          resolve();
+        };
+        linking.events.on("status", check);
+      });
+      await server.clock.advance(20_000);
+      await over;
+    }
+    assert.fail(`linking did not settle: ${JSON.stringify(linking.snapshot().linking)}`);
+  };
+  const entriesOf = async (server: Server, graphId: string) =>
+    ((await server.user("GET", `${withKnowledgeGraph(knowledgeRoutes.entries, graphId)}&limit=200`)).body as KnowledgeEntriesResponse).entries;
+  const byTitle = (entries: { title: string }[]): string[] => entries.map((entry) => entry.title).sort();
+  const collectionsOf = async (server: Server, graphId: string) =>
+    ((await server.user("GET", withKnowledgeGraph(knowledgeRoutes.collections, graphId))).body as { collections: KnowledgeCollectionView[] }).collections;
+  const mykgRuns = async (server: Server, graphId: string): Promise<string[][]> => {
+    const log = join(knowledgeMykgDir(server.appdir, knowledgeGraphDir(server.appdir, graphId)), "fake-mykg.log");
+    return (await readFile(log, "utf8").catch(() => ""))
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => (JSON.parse(line) as { argv: string[] }).argv);
+  };
+
+  // --- the source: "Main", linked, exported -----------------------------------------------------
+  const a = await harness(t);
+  const notes = (await a.user("POST", knowledgeRoutes.collections, { name: "Notes", description: "Notes." })).body as KnowledgeCollectionView;
+  a.sessions.set("author", { profileId: null });
+  const [pricing, onboarding, cold] = savedIds(
+    await a.text("author", "knowledge_save", {
+      entries: [
+        { body: "Annual plans should be 20% cheaper than monthly.\n\nShow prices per month.", title: "Pricing page teardown", collections: ["Notes"] },
+        { body: "Onboarding checklist: three steps, one of them optional.", title: "Onboarding checklist", collections: ["Notes"] },
+        { body: "Cold email templates: short, one question, no links.", title: "Cold email templates", collections: ["Notes"] }
+      ]
+    })
+  );
+  assert.ok(pricing && onboarding && cold);
+  const mainA = a.linkings.get(KNOWLEDGE_ROOT_GRAPH_ID)!;
+  await settle(a, mainA);
+  const first = await exportOf(a, KNOWLEDGE_ROOT_GRAPH_ID);
+
+  // --- the partner imports it, and works in the copy ---------------------------------------------
+  const b = await harness(t);
+  const imported = await importInto(b, first, true);
+  assert.equal(imported.status, 201, JSON.stringify(imported.body));
+  const copy = (imported.body as ImportKnowledgeGraphResponse).graph;
+  const copyNotes = (await collectionsOf(b, copy.id)).find((collection) => collection.name === "Notes")!;
+  // An Agent Profile that selects the copy's "Notes", and one that sees the whole copy.
+  const notesFan = await b.profiles.create({ name: "Notes fan", settings: { knowledgeCollections: [copyNotes.id] } });
+  const partner = await b.profiles.create({ name: "Partner", settings: { knowledgeGraphs: [copy.id] } });
+  b.sessions.set("notes-chat", { profileId: notesFan.id });
+  b.sessions.set("partner-chat", { profileId: partner.id });
+  const mine = (await b.user("POST", withKnowledgeGraph(knowledgeRoutes.collections, copy.id), { name: "Mine", description: "The partner's." })).body as KnowledgeCollectionView;
+  const [own] = savedIds(await b.text("partner-chat", "knowledge_save", { entries: [{ body: "Call notes: the agency wants a revenue share.", title: "Agency call", collections: ["Mine"] }] }));
+  assert.ok(own);
+  // The partner files the source's pricing teardown into their own collection, edits the onboarding checklist, deletes the cold emails.
+  assert.equal((await b.user("PATCH", withKnowledgeGraph(knowledgeRoutes.entry(pricing!), copy.id), { collections: [copyNotes.id, mine.id] })).status, 200);
+  assert.equal((await b.user("PATCH", withKnowledgeGraph(knowledgeRoutes.entry(onboarding!), copy.id), { title: "Onboarding checklist (ours)" })).status, 200);
+  assert.equal((await b.user("DELETE", withKnowledgeGraph(knowledgeRoutes.entry(cold!), copy.id))).status, 204);
+  const copyLinking = b.linkings.get(copy.id)!;
+  await settle(b, copyLinking);
+
+  // --- the source works on: one edit, one new document in a new collection, a rename -------------
+  assert.equal((await a.user("PATCH", knowledgeRoutes.entry(pricing!), { body: "Annual plans convert best at two months free.\n\nShow prices per month." })).status, 200);
+  const ops = (await a.user("POST", knowledgeRoutes.collections, { name: "Ops", description: "Operations." })).body as KnowledgeCollectionView;
+  const [paywall] = savedIds(await a.text("author", "knowledge_save", { entries: [{ body: "Paywall after onboarding beats a day-3 paywall.", title: "Paywall placement test", collections: ["Ops"] }] }));
+  assert.ok(paywall && ops);
+  assert.equal((await a.user("PATCH", knowledgeRoutes.collection(notes.id), { name: "Notes & ideas" })).status, 200);
+  await settle(a, mainA);
+  const second = await exportOf(a, KNOWLEDGE_ROOT_GRAPH_ID);
+
+  // An older client is refused as before; one that can show an update gets the preview.
+  assert.equal((await importInto(b, second, false)).status, 409);
+  const offered = await importInto(b, second, true);
+  assert.equal(offered.status, 200, JSON.stringify(offered.body));
+  const preview = (offered.body as KnowledgeGraphUpdateOffer).update;
+  assert.equal(preview.graph.id, copy.id);
+  assert.deepEqual({ exact: preview.exact, older: preview.older, nothing: preview.nothingToUpdate }, { exact: true, older: false, nothing: false });
+  assert.deepEqual(preview.fileChanges.added.items.map((doc) => doc.title), ["Paywall placement test"]);
+  assert.deepEqual(preview.fileChanges.updated.items.map((doc) => [doc.title, doc.changedIn, doc.fields.includes("body")]), [["Pricing page teardown", "file", true]]);
+  const diff = preview.fileChanges.updated.items[0]!.body!;
+  assert.deepEqual(diff.parts.filter((part) => part.kind !== "same"), [
+    { kind: "removed", text: "Annual plans should be 20% cheaper than monthly." },
+    { kind: "added", text: "Annual plans convert best at two months free." }
+  ]);
+  assert.deepEqual(preview.fileChanges.removed.count, 0);
+  assert.deepEqual(preview.fileChanges.collections.added.map((collection) => collection.name), ["Ops"]);
+  assert.deepEqual(preview.fileChanges.collections.renamed.map((collection) => [collection.name, collection.nameHere, collection.id]), [["Notes & ideas", "Notes", copyNotes.id]]);
+  assert.deepEqual(preview.localChanges.own.items.map((doc) => doc.title), ["Agency call"]);
+  assert.deepEqual(preview.localChanges.edited.items.map((doc) => [doc.id, doc.changedIn, doc.titleHere]), [[onboarding, "here", "Onboarding checklist (ours)"]]);
+  assert.deepEqual(preview.localChanges.deleted.items.map((doc) => doc.title), ["Cold email templates"]);
+  assert.deepEqual(preview.localChanges.collections.map((collection) => collection.name), ["Mine"]);
+  assert.deepEqual(preview.outcomes["keep-own"].entries, { before: 3, after: 5 });
+  assert.deepEqual(preview.outcomes.mirror.entries, { before: 3, after: 4 });
+  assert.equal(preview.outcomes["keep-own"].linking.entries, 1);
+  assert.deepEqual(preview.outcomes.mirror.linking, { entries: 0, tasks: 0 });
+  assert.deepEqual(preview.outcomes.mirror.collectionsRemoved.map((collection) => collection.name), ["Mine"]);
+  // Nothing has changed yet.
+  assert.deepEqual(byTitle(await entriesOf(b, copy.id)), ["Agency call", "Onboarding checklist (ours)", "Pricing page teardown"]);
+
+  // A save in the copy makes the preview stale.
+  const [late] = savedIds(await b.text("partner-chat", "knowledge_save", { entries: [{ body: "A late note saved while the preview was open.", title: "Late note", collections: ["Mine"] }] }));
+  const stale = await b.user("POST", knowledgeRoutes.graphUpdate(copy.id), { previewId: preview.previewId, mode: "keep-own" });
+  assert.deepEqual({ status: stale.status, code: (stale.body as { code: string }).code }, { status: 409, code: "KNOWLEDGE_INVALID" });
+  assert.equal((await b.user("DELETE", withKnowledgeGraph(knowledgeRoutes.entry(late!), copy.id))).status, 204);
+  await settle(b, copyLinking);
+
+  // --- keep-own ----------------------------------------------------------------------------------
+  const again = (await importInto(b, second, true)).body as KnowledgeGraphUpdateOffer;
+  const applied = await b.user("POST", knowledgeRoutes.graphUpdate(copy.id), { previewId: again.update.previewId, mode: "keep-own" });
+  assert.equal(applied.status, 200, JSON.stringify(applied.body));
+  const result = applied.body as ApplyKnowledgeGraphUpdateResponse;
+  assert.deepEqual({ id: result.graph.id, name: result.graph.name, globalChats: result.graph.globalChats, applied: result.applied }, { id: copy.id, name: copy.name, globalChats: false, applied: { added: 1, updated: 1, removed: 0, linking: 1 } });
+  const after = await entriesOf(b, copy.id);
+  assert.deepEqual(byTitle(after), ["Agency call", "Cold email templates", "Onboarding checklist", "Paywall placement test", "Pricing page teardown"]);
+  const pricingAfter = after.find((entry) => entry.id === pricing)!;
+  const collectionsAfter = await collectionsOf(b, copy.id);
+  const named = (id: string) => collectionsAfter.find((collection) => collection.id === id)?.name;
+  assert.deepEqual(pricingAfter.collections.map(named).sort(), ["Mine", "Notes & ideas"], "the source's renamed collection keeps the copy's id, and the partner's own filing stays");
+  assert.deepEqual(collectionsAfter.map((collection) => collection.name).sort(), ["Mine", "Notes & ideas", "Ops"]);
+  // The profile that selected "Notes" still sees it, renamed; its documents are the source's version.
+  const detail = await b.text("notes-chat", "knowledge_get", { id: pricing! });
+  assert.match(detail, /two months free/);
+  // Only the partner's own document is linked, as an update of the source's concept graph (the
+  // copy's directory is the file's now: every myKG run in it is since the update).
+  // The copy reopened with the new directory: its linking is a new one.
+  const linkingAfter = b.linkings.get(copy.id)!;
+  assert.notEqual(linkingAfter, copyLinking);
+  await settle(b, linkingAfter);
+  const runs = await mykgRuns(b, copy.id);
+  assert.ok(runs.length >= 1 && runs.every((argv) => argv.includes("--update")), JSON.stringify(runs));
+  const updateRun = linkingAfter.snapshot().recentRuns.find((run) => run.mode === "update" && run.entries === 1 && run.tasks === 1);
+  assert.ok(updateRun, JSON.stringify(linkingAfter.snapshot().recentRuns));
+  assert.equal((await entriesOf(b, copy.id)).find((entry) => entry.id === own)!.linkState, "linked");
+
+  // --- mirror: the next file makes the copy exactly the source -----------------------------------
+  await a.text("author", "knowledge_save", { entries: [{ body: "Retention: weekly digest emails lift week-4 retention.", title: "Weekly digest", collections: ["Ops"] }] });
+  await settle(a, mainA);
+  const third = await exportOf(a, KNOWLEDGE_ROOT_GRAPH_ID);
+  const mirrorOffer = (await importInto(b, third, true)).body as KnowledgeGraphUpdateOffer;
+  assert.deepEqual(mirrorOffer.update.localChanges.own.items.map((doc) => doc.title), ["Agency call"]);
+  const mirrored = await b.user("POST", knowledgeRoutes.graphUpdate(copy.id), { previewId: mirrorOffer.update.previewId, mode: "mirror" });
+  assert.equal(mirrored.status, 200, JSON.stringify(mirrored.body));
+  assert.equal((mirrored.body as ApplyKnowledgeGraphUpdateResponse).applied.linking, 0);
+  assert.deepEqual(byTitle(await entriesOf(b, copy.id)), byTitle(await entriesOf(a, KNOWLEDGE_ROOT_GRAPH_ID)));
+  assert.deepEqual((await collectionsOf(b, copy.id)).map((collection) => collection.name).sort(), ["Notes & ideas", "Ops"]);
+  assert.ok((await collectionsOf(b, copy.id)).some((collection) => collection.id === copyNotes.id), "the profile's collection keeps its id");
+  await settle(b, b.linkings.get(copy.id)!);
+  assert.deepEqual(await mykgRuns(b, copy.id), [], "mirror links nothing");
+  // The same file again: nothing to update.
+  const same = (await importInto(b, third, true)).body as KnowledgeGraphUpdateOffer;
+  assert.equal(same.update.nothingToUpdate, true);
+  assert.equal((await b.user("DELETE", knowledgeRoutes.graphUpdatePreview(copy.id, same.update.previewId))).status, 204);
+  assert.deepEqual((await readdir(knowledgeGraphsDir(b.appdir))).filter((name) => name.startsWith(".")), [], "no scratch left");
 });
