@@ -297,6 +297,19 @@ block's `script-src` (it allows compiling WebAssembly only, not JS `eval`). The
 template `Caddyfile` has it; when deploying, make the same change in the live
 `/etc/caddy/Caddyfile` and `systemctl reload caddy`.
 
+### Voice dictation
+
+Web and PWA clients need HTTPS or localhost, microphone permission and WebSocket upgrades for
+`/ws-speech`. For an existing deployment, set `microphone=(self)` only in the `@app` block of
+`/etc/caddy/Caddyfile` as shown in the template. Keep `microphone=()` on `@devtools` and
+`@visuals`. Validate the configuration and run `systemctl reload caddy`. Updates leave the live
+Caddyfile in place.
+
+The daemon downloads the selected GGUF model and Silero under `<appdir>/daemon/speech-models`
+on first use. Allow outbound HTTPS to Hugging Face and its download hosts. Budget about 753 MB
+for the default Nemotron model with Silero, 888 MB for Whisper Large v3 Turbo or 272 MB for
+Whisper Small. Multiple models can stay on disk. A single worker handles one recording at a time.
+
 ### Agent visuals — Caddy carve-out
 
 An agent can publish an HTML page that renders inline in its chat thread. The

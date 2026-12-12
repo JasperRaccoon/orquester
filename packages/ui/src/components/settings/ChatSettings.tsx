@@ -1,3 +1,4 @@
+import { VoiceSettings } from "./VoiceSettings";
 import React from "react";
 import { SYSTEM_ACCOUNT_ID } from "@orquester/api";
 import { continueThreadsForProject, IDLE_COMPACTION_MODES, type IdleCompactionMode } from "@orquester/config";
@@ -75,6 +76,8 @@ export const ChatSettings: React.FC = () => {
           />
         </SettingRow>
       </SettingsSection>
+
+      <VoiceSettings />
 
       <SettingsSection title="After a restart" description="Shared by every client of this server.">
         <SettingRow

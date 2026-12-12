@@ -8,6 +8,7 @@
  */
 
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -24,6 +25,8 @@ import {
   authSessionPath,
   isSecondFactorChallenge,
   storageRoutes,
+  SPEECH_SOCKET,
+  type SpeechOptions,
   type AuthIssuedTokenResponse,
   type AuthRecoveryCodesResponse,
   type AuthSecondFactorSetupResponse,
@@ -202,6 +205,52 @@ test("/ws accepts a session token, refuses the legacy credential, and closes whe
   const closed = new Promise<number>((resolve) => client.on("close", (code) => resolve(code)));
   assert.equal(await h.store.revoke(session.id), true);
   assert.equal(await closed, 1008);
+});
+
+test("dictation requires a session, drains audio before finish and releases the mic stream on revocation", async t => {
+  const calls: unknown[] = [];
+  const signals: AbortSignal[] = [];
+  const h = await harness(undefined, {
+    speech: {
+      async start(options: SpeechOptions, signal: AbortSignal) {
+        calls.push(options.language);
+        signals.push(signal);
+        return {
+          async feed(pcm: Float32Array) { calls.push([...pcm]); return "Hola"; },
+          async finish() { calls.push("finish"); return "Hola mundo"; }
+        };
+      }
+    }
+  });
+  t.after(h.close);
+  const { token, session } = (await login(h)).json() as AuthIssuedTokenResponse;
+  await h.remote.listen({ host: "127.0.0.1", port: 0 });
+  const url = `ws://127.0.0.1:${(h.remote.server.address() as AddressInfo).port}${SPEECH_SOCKET}`;
+  const denied = new WebSocket(url);
+  assert.equal((await once(denied, "close"))[0], 1008);
+  const connect = async () => {
+    const socket = new WebSocket(url + "?token=" + encodeURIComponent(token));
+    t.after(() => socket.terminate());
+    await once(socket, "open");
+    socket.send(JSON.stringify({ type: "start", language: "auto", filterSilence: true, cpuOnly: false, model: "nemotron" }));
+    assert.equal(JSON.parse((await once(socket, "message"))[0].toString()).type, "ready");
+    return socket;
+  };
+  const client = await connect();
+  const messages: unknown[] = [];
+  client.on("message", data => messages.push(JSON.parse(data.toString())));
+  client.send(Buffer.from([0, 64, 0, 128]));
+  client.send(JSON.stringify({ type: "finish" }));
+  await once(client, "close");
+  assert.deepEqual(messages, [{ type: "ack", preview: "Hola" }, { type: "result", text: "Hola mundo" }]);
+  assert.deepEqual(calls, ["auto", [0.5, -1], "finish"]);
+
+  const live = await connect();
+  const closed = once(live, "close");
+  const aborted = once(signals.at(-1)!, "abort");
+  await h.store.revoke(session.id);
+  assert.equal((await closed)[0], 1008);
+  await aborted;
 });
 
 test("a revoked token polling from the owner's IP locks out only invalid tokens; the owner's live session there keeps working", async (t) => {

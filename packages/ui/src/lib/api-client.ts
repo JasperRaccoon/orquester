@@ -1,3 +1,4 @@
+import { SPEECH_SOCKET } from "@orquester/api";
 import type {
   AccountSummary,
   AccountTestResult,
@@ -1270,6 +1271,10 @@ export class ApiClient {
     const relay = this.deviceRelay();
     if (relay) return `${relay.origin.replace(/^http/, "ws")}${path}?token=${relay.token}`;
     return this.desktopSocketUrl(path);
+  }
+
+  speechSocketUrl(): string | null {
+    return this.deviceSocketUrl(SPEECH_SOCKET);
   }
 
   /** The desktop's device relay, for the connection on its unix socket (a remote one has its own server). */

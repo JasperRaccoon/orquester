@@ -1,0 +1,78 @@
+// Adapted from T3 Code (MIT), see LICENSE-T3Code.
+import { PcmResampler } from "./pcmResampler";
+
+declare const sampleRate: number;
+declare class AudioWorkletProcessor {
+  readonly port: MessagePort;
+}
+declare function registerProcessor(name: string, processor: typeof AudioWorkletProcessor): void;
+
+class PcmCaptureProcessor extends AudioWorkletProcessor {
+  private readonly resampler = new PcmResampler(sampleRate);
+  // 100 ms at 16 kHz: a shorter chunk reaches the recognizer sooner.
+  private chunk = new Int16Array(1_600);
+  private length = 0;
+  private recording = false;
+  private flushed = false;
+  private levelSamples = 0;
+  private levelEnergy = 0;
+  private level = 0;
+
+  constructor() {
+    super();
+    this.port.onmessage = ({ data }) => {
+      if (data === "start") this.recording = true;
+      if (data === "stop") {
+        this.recording = false;
+        if (!this.flushed) this.append(this.resampler.flush());
+        this.flushed = true;
+        if (this.length) this.publish();
+        this.port.postMessage("stopped");
+      }
+    };
+  }
+
+  private publish() {
+    const pcm = this.chunk.slice(0, this.length);
+    this.port.postMessage(pcm, [pcm.buffer]);
+    this.length = 0;
+  }
+
+  private append(pcm: Float32Array) {
+    for (const sample of pcm) {
+      this.chunk[this.length++] = Math.round(sample * 32767);
+      if (this.length === this.chunk.length) this.publish();
+    }
+  }
+
+  process(inputs: Float32Array[][]): boolean {
+    if (!this.recording) return true;
+    const channels = inputs[0];
+    if (!channels?.[0]) return true;
+    let mono = channels[0];
+    if (channels.length > 1) {
+      mono = new Float32Array(mono.length);
+      for (const channel of channels)
+        for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / channels.length;
+    }
+    // Metering must not wait for the transcription chunks.
+    for (const sample of mono) {
+      this.levelEnergy += sample * sample;
+      this.levelSamples++;
+      if (this.levelSamples >= sampleRate / 20) {
+        const target = Math.min(1, Math.sqrt(this.levelEnergy / this.levelSamples) * 4);
+        // Soften brief peaks without delaying meter updates or transcription.
+        const timeConstant = target > this.level ? 0.075 : 0.2;
+        const decay = Math.exp(-this.levelSamples / sampleRate / timeConstant);
+        this.level = target + (this.level - target) * decay;
+        this.port.postMessage(this.level, []);
+        this.levelEnergy = 0;
+        this.levelSamples = 0;
+      }
+    }
+    this.append(this.resampler.push(mono));
+    return true;
+  }
+}
+
+registerProcessor("orquester-pcm", PcmCaptureProcessor);

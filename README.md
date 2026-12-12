@@ -48,6 +48,13 @@ Coding agents are long-running, chatty processes that want your attention at unp
 - **Grok**: install xAI's **Grok Build** agent in one click, and link your Grok account with a device-code flow as a managed account — no API key, tokens stay on the host — with its weekly credit pool in the usage widget.
 - **Agent config** (Settings): manage each agent's own global MCP servers, skills, plugins, marketplaces, hooks, slash commands and instruction file for Claude Code, Codex, Grok and OpenCode — add (write, import from Git, upload, or copy from another agent), edit, switch on/off and delete, without asking a session to edit config files. Writes go to the CLIs' native files and reach every managed account; secret env values never leave the host.
 
+### 🎙️ Voice dictation
+
+- Click the microphone in an agent chat or press **Ctrl/Cmd+Shift+D**. Confirm the destination and model download once, then start dictating. Tap the shortcut to toggle or hold it to talk. Stop to insert at the cursor, **Esc** to discard, or **Send** to finish transcription and submit. Each recording lasts up to five minutes.
+- **Settings → Agent chat → Voice dictation** lets you test your microphone locally, pick a language or use automatic detection, add dictionary entries and choose a model. Nemotron Streaming 3.5 gives live previews. Whisper Large v3 Turbo favors accuracy and Whisper Small needs less disk space. All three support English and Spanish.
+- The connected Orquester daemon downloads the selected model and Silero from Hugging Face and verifies their checksums. Audio travels over the authenticated connection and stays in memory. A failed transcription can be retried from the same chat until dismissed. The model unloads after five idle minutes. Web recording requires HTTPS or localhost and [microphone access through your proxy](deploy/README.md#voice-dictation).
+- The audio processing and voice capture code adapt [T3 Code](https://github.com/pingdotgg/t3code) under its [MIT license](LICENSE-T3Code).
+
 ### 🧩 Agent Profiles
 Every skill, MCP server, plugin, hook and instruction an agent loads costs context in every chat. **Agent Profiles** are Orquester-owned kits for one kind of work ("Developer", "Editor", "Research"): a chat started with a profile loads **only** that profile's items, on Claude Code, Codex, Grok and OpenCode alike.
 

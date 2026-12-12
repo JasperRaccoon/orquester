@@ -184,6 +184,10 @@ export function storageScansDir(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "storage");
 }
 
+export function speechModelsDir(baseDir: string): string {
+  return joinPath(daemonConfigDir(baseDir), "speech-models");
+}
+
 /** `<appdir>/daemon/plugins/ts-rust`: holds preload.cjs, and tsc-rs's versions/<version>/ and .tmp/. */
 export function tsRustPluginDir(baseDir: string): string {
   return joinPath(pluginsDir(baseDir), "ts-rust");

@@ -37,11 +37,22 @@ const options: BuildOptions = {
   ]
 };
 
+const speechWorker: BuildOptions = {
+  entryPoints: [path.join(root, "../daemon/src/speech/worker.ts")],
+  outfile: path.join(root, "dist-electron", "speech-worker.mjs"),
+  bundle: true,
+  platform: "node",
+  target: "node24",
+  format: "esm",
+  external: ["transcribe-cpp"]
+};
+
 if (watch) {
   await rm(outfile, { force: true });
   const ctx = await context(options);
   await ctx.watch();
+  await (await context(speechWorker)).watch();
   console.log("Watching Electron main process...");
 } else {
-  await build(options);
+  await Promise.all([build(options), build(speechWorker)]);
 }

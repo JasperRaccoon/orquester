@@ -1,3 +1,4 @@
+import { readVoicePreferences, type VoicePreferences } from "./voice/preferences";
 import { DEFAULT_RUNTIME_MODE, RUNTIME_MODES, type AgentRuntimeMode } from "@orquester/api";
 
 import type { FollowUpBehavior } from "./agent-chat/queue.logic";
@@ -26,6 +27,7 @@ import type { FollowUpBehavior } from "./agent-chat/queue.logic";
 export type { FollowUpBehavior } from "./agent-chat/queue.logic";
 
 export interface ChatPrefs {
+  voice?: VoicePreferences;
   /**
    * A plain send follows this; holding the mod key with Enter does the opposite
    * for that one message. `"steer"` interrupts nothing — it hands the text to
@@ -63,6 +65,7 @@ function sanitizeChatPrefs(raw: unknown): ChatPrefs {
   }
   const rec = raw as Record<string, unknown>;
   const out: ChatPrefs = { ...DEFAULT_CHAT_PREFS, runtimeModeByAgent: {} };
+  if (rec.voice !== undefined) out.voice = readVoicePreferences(rec.voice);
   if (rec.followUpBehavior === "steer" || rec.followUpBehavior === "queue") {
     out.followUpBehavior = rec.followUpBehavior;
   }

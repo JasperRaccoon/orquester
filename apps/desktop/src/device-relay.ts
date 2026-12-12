@@ -1,15 +1,16 @@
+import { SPEECH_SOCKET } from "@orquester/api";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import http, { type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 
 /**
- * Live devices for the desktop app's unix-socket connection. The panel streams with `WebSocket`,
+ * Live device streams and dictation for the desktop app's unix-socket connection. The panel streams with `WebSocket`,
  * `fetch` and `<img>`, which the renderer cannot point at a unix socket, so this main-process relay
  * gives it a loopback origin for exactly those routes and carries them to the daemon's socket.
  *
  * The socket behind it is full local control and loopback is open to every process on the machine,
- * so the relay passes only device media (never a pattern wider than these), and only with this
+ * so the relay passes only device media and the exact dictation WebSocket (never a pattern wider than these), and only with this
  * launch's token, in `Authorization: Bearer` or, for what a page cannot set headers on, `?token=`.
  * Neither reaches the daemon, and the renderer learns the token over IPC, never from argv.
  */
@@ -141,7 +142,7 @@ export async function startDeviceRelay(socketPath: () => string | undefined): Pr
     const target = parseTarget(req);
     if (!target) return refuseUpgrade(client, 400);
     if (!sameToken(target.token, token)) return refuseUpgrade(client, 401);
-    if (!allowedPath(target.pathname, SOCKET_PATH)) return refuseUpgrade(client, 404);
+    if (target.pathname !== SPEECH_SOCKET && !allowedPath(target.pathname, SOCKET_PATH)) return refuseUpgrade(client, 404);
     const path = socketPath();
     if (!path) return refuseUpgrade(client, 503);
     relayUpgrade(req, client, head, path, target.forwardPath);

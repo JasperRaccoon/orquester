@@ -104,8 +104,8 @@ const SECTIONS: SectionDef[] = [
     group: "personal",
     label: "Agent chat",
     icon: <MessageSquare size={15} />,
-    desc: "Composer behaviour, resuming interrupted turns, usage limits, SSH aliases",
-    keywords: ["composer", "steer", "queue", "enter", "skills", "slash", "continue", "restart", "resume", "interrupted", "usage", "limit", "failover", "account", "ssh", "include", "alias"],
+    desc: "Composer, voice dictation, resuming interrupted turns, usage limits, SSH aliases",
+    keywords: ["composer", "voice", "dictation", "speech", "microphone", "language", "whisper", "steer", "queue", "enter", "skills", "slash", "continue", "restart", "resume", "interrupted", "usage", "limit", "failover", "account", "ssh", "include", "alias"],
     render: () => <ChatSettings />
   },
   {
