@@ -24,6 +24,9 @@ export const KNOWLEDGE_GRAPH_ID_PATTERN = /^kg_[a-z0-9]{10}$/;
  */
 export const KNOWLEDGE_ROOT_GRAPH_ID = "kg_root000000";
 
+/** A graph's lineage id (`kl_` + 16 lowercase characters): see the record's `lineageId`. */
+export const KNOWLEDGE_GRAPH_LINEAGE_ID_PATTERN = /^kl_[a-z0-9]{16}$/;
+
 /** `prompts` of a graph record: the prompts written for the first knowledge base (the root graph's). */
 export const KNOWLEDGE_GRAPH_ORIGINAL_PROMPTS = "original";
 /** `prompts` of a graph record: the subject-neutral prompts, with the graph's subject. */
@@ -60,6 +63,16 @@ export const knowledgeGraphRecordSchema = z
      * rewrite; a value this build does not know reads as absent.
      */
     prompts: z.string().optional().catch(undefined),
+    /**
+     * The graph's lineage id (update-from-file spec): random, minted the first time the graph is
+     * exported or imported, never changed. A graph file carries it; a copy names its source by it.
+     * Absent: never exported nor imported.
+     */
+    lineageId: z.string().regex(KNOWLEDGE_GRAPH_LINEAGE_ID_PATTERN).optional().catch(undefined),
+    /** A copy: the lineage id of the graph it was imported from (and last updated from). */
+    sourceLineageId: z.string().regex(KNOWLEDGE_GRAPH_LINEAGE_ID_PATTERN).optional().catch(undefined),
+    /** Made by an import (from now on; older imports are told by an explicit `prompts`). */
+    imported: z.boolean().optional().catch(undefined),
     createdAt: timestamp,
     updatedAt: timestamp,
     /** Set while the graph is being deleted: a daemon that finds it finishes the deletion. */

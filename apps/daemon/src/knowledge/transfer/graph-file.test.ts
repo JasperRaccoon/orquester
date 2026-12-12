@@ -17,7 +17,7 @@ import {
 import { parseKnowledgeCollectionsConfig } from "@orquester/config";
 import { parseEntryFile } from "../store/entry-file.ts";
 import { KnowledgeError } from "../store/errors.ts";
-import { unpackGraphFile, writeGraphFile } from "./graph-file.ts";
+import { peekGraphFile, unpackGraphFile, writeGraphFile } from "./graph-file.ts";
 import { ZipFileWriter } from "./zip-writer.ts";
 
 const SESSION = "2026-10-27T03-33-47";
@@ -102,13 +102,13 @@ async function sourceGraph(t: TestContext, state: Partial<KnowledgeLinkingStateR
   return { appdir, graphDir, root };
 }
 
-async function exported(source: { appdir: string; graphDir: string; root: string }, name = "legal.zip"): Promise<string> {
+async function exported(source: { appdir: string; graphDir: string; root: string }, name = "legal.zip", lineageId?: string): Promise<string> {
   const path = join(source.root, name);
   await writeGraphFile({
     path,
     appdir: source.appdir,
     graphDir: source.graphDir,
-    graph: { name: "Legal", description: "Company legal documents.", subject: "Contracts of my company.", prompts: "neutral" },
+    graph: { name: "Legal", description: "Company legal documents.", subject: "Contracts of my company.", prompts: "neutral", ...(lineageId ? { lineageId } : {}) },
     concepts: 1,
     mykgVersion: "0.4.10",
     exclusive: (task) => task(),
@@ -231,12 +231,16 @@ test("a graph file unpacks into a graph directory ready for its record: the same
   const source = await sourceGraph(t);
   const file = await exported(source);
   const dir = join(source.root, "unpacked");
-  const unpacked = await unpackGraphFile({ file, dir, now: NOW });
+  const { collections, ...unpacked } = await unpackGraphFile({ file, dir, now: NOW });
   assert.deepEqual(unpacked, {
     graph: { name: "Legal", description: "Company legal documents.", subject: "Contracts of my company.", prompts: "neutral" },
     entryIds: [ENTRY_A, ENTRY_B],
-    counts: { entries: 2, collections: 1, concepts: 1 }
+    counts: { entries: 2, collections: 1, concepts: 1 },
+    lineageId: null,
+    sourceLineageId: null,
+    exportedAt: NOW.toISOString()
   });
+  assert.deepEqual(collections.map((collection) => [collection.sourceId, collection.name, collection.id !== COLLECTION]), [[COLLECTION, "Contracts", true]]);
   const session = `mykg/mykg_sessions/${SESSION}`;
   assert.deepEqual(await tree(dir), [
     "cluster-labels.json",
@@ -362,4 +366,34 @@ test("anything that is not a graph file this build reads refuses the whole file 
   const notZip = join(source.root, "notes.zip");
   await writeFile(notZip, "these are my notes");
   await assert.rejects(unpackGraphFile({ file: notZip, dir: join(source.root, "refused-notzip"), now: NOW }), refusal(/not a readable zip file/));
+});
+
+test("a graph file is peeked at without unpacking it: its lineage id and entry ids, or nothing for what is not a graph file", async (t) => {
+  const source = await sourceGraph(t);
+  const lineageId = "kl_aaaaaaaaaaaaaaaa";
+  assert.deepEqual(await peekGraphFile(await exported(source, "legal.zip", lineageId)), { lineageId, sourceLineageId: null, entryIds: [ENTRY_A, ENTRY_B] });
+  assert.deepEqual(await peekGraphFile(await exported(source, "before-updates.zip")), { lineageId: null, sourceLineageId: null, entryIds: [ENTRY_A, ENTRY_B] }, "a file from before updates has no lineage id");
+  assert.deepEqual(await readdir(source.root).then((names) => names.sort()), ["before-updates.zip", "legal.zip", "source-appdir"], "nothing was written beside the files");
+
+  const files = Object.fromEntries(await unzip(join(source.root, "legal.zip")));
+  const marker = JSON.parse(files[KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE]!) as { graph: Record<string, unknown> };
+  const without = (name: string): Record<string, string> => Object.fromEntries(Object.entries(files).filter(([key]) => key !== name));
+  const cases: { name: string; files: Record<string, string> }[] = [
+    { name: "no marker", files: without(KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE) },
+    { name: "an Agent Profile export", files: { ...files, [KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE]: JSON.stringify({ format: "orquester-session-profile", version: 1 }) } },
+    { name: "a later format", files: { ...files, [KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE]: JSON.stringify({ ...marker, version: 2 }) } },
+    { name: "a marker that is not JSON", files: { ...files, [KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE]: "{" } },
+    { name: "a path out of the file", files: { ...files, "entries/../../escape.md": "x" } },
+    { name: "an oversized marker", files: { ...files, [KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE]: JSON.stringify({ ...marker, padding: "x".repeat(70 * 1024) }) } }
+  ];
+  for (const [index, item] of cases.entries()) {
+    assert.equal(await peekGraphFile(await zipOf(join(source.root, `peek-${index}.zip`), item.files)), null, item.name);
+  }
+  // A lineage id that is not one reads as none.
+  const odd = await zipOf(join(source.root, "odd.zip"), { ...files, [KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE]: JSON.stringify({ ...marker, graph: { ...marker.graph, lineageId: "../kg_root000000" } }) });
+  assert.deepEqual(await peekGraphFile(odd), { lineageId: null, sourceLineageId: null, entryIds: [ENTRY_A, ENTRY_B] });
+  const notZip = join(source.root, "notes.zip");
+  await writeFile(notZip, "these are my notes");
+  assert.equal(await peekGraphFile(notZip), null);
+  assert.equal(await peekGraphFile(join(source.root, "missing.zip")), null);
 });

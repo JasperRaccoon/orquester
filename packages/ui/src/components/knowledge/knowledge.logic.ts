@@ -16,6 +16,7 @@ import {
   KNOWLEDGE_SIMILAR_MAX_EXAMPLES,
   KNOWLEDGE_TITLE_MAX,
   MAX_UPLOAD_BYTES,
+  type ApplyKnowledgeGraphUpdateResponse,
   type ImportKnowledgeGraphResponse,
   type KnowledgeCollection,
   type KnowledgeCollectionView,
@@ -28,6 +29,10 @@ import {
   type KnowledgeErrorCode,
   type KnowledgeFacetsRequest,
   type KnowledgeGraphInfo,
+  type KnowledgeGraphUpdateChangedDoc,
+  type KnowledgeGraphUpdateCollection,
+  type KnowledgeGraphUpdateField,
+  type KnowledgeGraphUpdateOutcome,
   type KnowledgeGraphView,
   type KnowledgeLinkingState,
   type KnowledgeMatchBand,
@@ -39,6 +44,7 @@ import {
   type KnowledgeSearchResponse,
   type KnowledgeSearchSort,
   type KnowledgeStatus,
+  type KnowledgeTextDiff,
   type UpdateKnowledgeEntryRequest,
   encodeKnowledgeFilterList
 } from "@orquester/api";
@@ -375,6 +381,90 @@ export function graphFileError(file: { name: string; size: number }): string | n
 export function importedGraphText(imported: ImportKnowledgeGraphResponse["imported"]): string {
   const count = (n: number, one: string, many: string): string => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
   return [count(imported.entries, "entry", "entries"), count(imported.collections, "collection", "collections"), count(imported.concepts, "concept", "concepts")].join(", ");
+}
+
+// ---------------------------------------------------------------------------
+// Updating a copy from a graph file (update-from-file spec, "What the user sees")
+// ---------------------------------------------------------------------------
+
+/** "Updated “Main (2)”: 18 added, 6 updated, 2 removed; 12 documents of yours are being linked". */
+export function updatedGraphText(graphName: string, applied: ApplyKnowledgeGraphUpdateResponse["applied"]): string {
+  const fmt = (n: number) => n.toLocaleString("en-US");
+  const done = `Updated “${graphName}”: ${fmt(applied.added)} added, ${fmt(applied.updated)} updated, ${fmt(applied.removed)} removed`;
+  if (applied.linking === 0) return done;
+  return `${done}; ${plural(applied.linking, "document of yours is", "documents of yours are")} being linked`;
+}
+
+const paragraphsOf = (text: string): number => Math.max(1, text.split(/\n\s*\n/).filter((p) => p.trim() !== "").length);
+
+/**
+ * How many paragraphs a body diff changes: each run of removed and added text between unchanged
+ * paragraphs counts as many paragraphs as its larger side (a paragraph rewritten is one change).
+ */
+export function changedParagraphs(diff: KnowledgeTextDiff): number {
+  let total = 0;
+  let removed = 0;
+  let added = 0;
+  const close = () => {
+    total += Math.max(removed, added);
+    removed = 0;
+    added = 0;
+  };
+  for (const part of diff.parts) {
+    if (part.kind === "same") close();
+    else if (part.kind === "removed") removed += paragraphsOf(part.text);
+    else added += paragraphsOf(part.text);
+  }
+  close();
+  return total;
+}
+
+const FIELD_TEXT: Record<Exclude<KnowledgeGraphUpdateField, "body">, string> = {
+  title: "title",
+  kind: "kind",
+  author: "author",
+  handle: "handle",
+  url: "link",
+  postedAt: "date",
+  collections: "collections"
+};
+
+/** What differs in a document, as a preview row says it: "title and 2 paragraphs", "author, link and text". */
+export function changedDocText(doc: Pick<KnowledgeGraphUpdateChangedDoc, "fields" | "body">): string {
+  const parts = doc.fields.filter((f): f is Exclude<KnowledgeGraphUpdateField, "body"> => f !== "body").map((f) => FIELD_TEXT[f]);
+  if (doc.body) {
+    const n = changedParagraphs(doc.body);
+    parts.push(n > 0 ? plural(n, "paragraph", "paragraphs") : "text");
+  } else if (doc.fields.includes("body")) {
+    parts.push("text");
+  }
+  if (parts.length === 0) return "changed";
+  if (parts.length === 1) return `${parts[0]} changed`;
+  return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
+
+/** Whether a collection goes under a choice: it is among the outcome's (by the copy's id, else by name). */
+export function collectionGoes(collection: Pick<KnowledgeGraphUpdateCollection, "id" | "name">, outcome: Pick<KnowledgeGraphUpdateOutcome, "collectionsRemoved">): boolean {
+  return outcome.collectionsRemoved.some((gone) => (gone.id !== null && collection.id !== null ? gone.id === collection.id : gone.name === collection.name));
+}
+
+/** "Agent Profile “Sales” selects it", "Agent Profiles “Sales” and “Legal” select it", or null for none. */
+export function collectionProfilesWarning(collection: Pick<KnowledgeGraphUpdateCollection, "profiles">): string | null {
+  const names = collection.profiles.map((p) => `“${p.name}”`);
+  if (names.length === 0) return null;
+  if (names.length === 1) return `Agent Profile ${names[0]} selects it`;
+  return `Agent Profiles ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]} select it`;
+}
+
+/** "Dec 12 at 10:42", or "Dec 12" without `time` (with the year when it is not this one); null for a date that does not parse. */
+export function updateDateText(iso: string | null, options: { time?: boolean; now?: number } = {}): string | null {
+  if (!iso) return null;
+  const at = new Date(iso);
+  if (!Number.isFinite(at.getTime())) return null;
+  const sameYear = at.getFullYear() === new Date(options.now ?? Date.now()).getFullYear();
+  const day = at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+  if (options.time === false) return day;
+  return `${day} at ${at.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
 }
 
 // ---------------------------------------------------------------------------

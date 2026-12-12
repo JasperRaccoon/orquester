@@ -14,8 +14,10 @@ import type {
   KnowledgeConceptDetail,
   KnowledgeEntriesQuery,
   KnowledgeEntryDetail,
+  ApplyKnowledgeGraphUpdateRequest,
   KnowledgeGraphQuery,
   KnowledgeGraphResponse,
+  KnowledgeGraphUpdatePreview,
   KnowledgeInsightsQuery,
   KnowledgeInsightsResponse,
   KnowledgeItemResponse,
@@ -26,7 +28,7 @@ import type {
 } from "@orquester/api";
 
 import type { KnowledgeFocus } from "../../store/app";
-import { collection, collections, entry, graph, graphs, knowledgePlugin, legalGraph, node, status, summary } from "../../lib/knowledge/fixtures.test-helpers";
+import { collection, collections, entry, graph, graphs, knowledgePlugin, legalGraph, node, status, summary, updatePreview } from "../../lib/knowledge/fixtures.test-helpers";
 import type { KnowledgeGraphCanvasProps } from "./KnowledgeGraphCanvas";
 
 // Loaded once the DOM globals exist: react-dom decides at load time which DOM events it can use
@@ -991,7 +993,7 @@ describe("the Knowledge view", () => {
             uploads.push({ name: file.name, size: file.size });
             onProgress?.(file.size, file.size);
             list = graphs([...list.graphs, imported]);
-            return { graph: imported, imported: { entries: 144, collections: 6, concepts: 3314 } };
+            return { kind: "imported", graph: imported, imported: { entries: 144, collections: 6, concepts: 3314 } };
           }
         }
       });
@@ -1027,6 +1029,185 @@ describe("the Knowledge view", () => {
       await click(menuItem("Edit “Main (2)”"));
       const labels = [...doc().querySelectorAll('form[aria-label="Edit graph"] label')].map((label) => label.textContent?.trim());
       assert.deepEqual(labels, ["Name", "Description"]);
+    });
+
+    describe("a graph file whose graph is a copy here", () => {
+      const COPY = "kg_imp0000000";
+      const copy = updatePreview().graph;
+      const pick = async () => {
+        const input = doc().querySelector('input[type="file"][aria-label="Graph file to import"]') as HTMLInputElement;
+        Object.defineProperty(input, "files", { value: [new dom.window.File(["zip bytes"], "Main.orquester-graph.zip")], configurable: true });
+        await act(async () => {
+          input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+        });
+        await settle();
+      };
+      /** The graphs (the copy among them), an import answered with `preview`'s offer, and the update calls recorded. */
+      const offering = (preview: KnowledgeGraphUpdatePreview = updatePreview(), apply?: (req: ApplyKnowledgeGraphUpdateRequest) => Promise<unknown>) => ({
+        listKnowledgeGraphs: async () => graphs([graph(), legalGraph(), copy]),
+        importKnowledgeGraph: async (file: File, onProgress?: (sent: number, total: number) => void) => {
+          calls.push(`import:${file.name}`);
+          onProgress?.(file.size, file.size);
+          return { kind: "update", preview };
+        },
+        applyKnowledgeGraphUpdate: async (graphId: string, req: ApplyKnowledgeGraphUpdateRequest) => {
+          calls.push(`apply:${graphId}:${JSON.stringify(req)}`);
+          if (apply) return apply(req);
+          return { graph: copy, mode: req.mode, applied: { added: 18, updated: 6, removed: 2, linking: req.mode === "mirror" ? 0 : 12 } };
+        },
+        cancelKnowledgeGraphUpdate: async (graphId: string, previewId: string) => (calls.push(`cancel:${graphId}:${previewId}`), undefined)
+      });
+      const showOffer = async (preview?: KnowledgeGraphUpdatePreview, apply?: (req: ApplyKnowledgeGraphUpdateRequest) => Promise<unknown>) => {
+        await showGraphs({ api: offering(preview, apply) });
+        await pick();
+      };
+      const dialog = () => doc().querySelector('[role="dialog"]');
+      const updateDialog = () => {
+        const found = dialog();
+        assert.ok(found && found.getAttribute("aria-label") === "Update “Main (2)”", `the update dialog, not ${found?.getAttribute("aria-label")}`);
+        return found;
+      };
+      const figures = () => Object.fromEntries([...updateDialog().querySelectorAll("dl > div")].map((tile) => [tile.querySelector("dt")!.textContent, tile.querySelector("dd")!.textContent]));
+      const choice = (name: string) => [...updateDialog().querySelectorAll('[role="radio"]')].find((radio) => radio.textContent?.startsWith(name)) as HTMLButtonElement;
+      const row = (start: string) => {
+        const found = [...updateDialog().querySelectorAll("[data-update-row]")].find((r) => r.querySelector("button")!.textContent!.trim().startsWith(start));
+        assert.ok(found, `a row "${start}"`);
+        return { open: () => click(found.querySelector("button")!), fate: () => found.querySelector("[data-fate]")!.textContent, text: () => found.textContent! };
+      };
+      const primary = () => [...updateDialog().querySelectorAll("button")].at(-1) as HTMLButtonElement;
+
+      it("opens the update preview instead of a new graph: Keep their own marked, its figures, the file's changes with titles and changed paragraphs", async () => {
+        await showOffer();
+        assert.ok(calls.includes("import:Main.orquester-graph.zip"));
+        assert.match(updateDialog().textContent!, /From Main\.orquester-graph\.zip, exported Dec 12(, 2026)? at \d\d:\d\d\. Last updated from it Dec 3(, 2026)?\./);
+        assert.equal(updateDialog().querySelectorAll("[data-notice]").length, 0);
+        assert.equal(choice("Keep their own").getAttribute("aria-checked"), "true");
+        assert.equal(choice("Mirror").getAttribute("aria-checked"), "false");
+        assert.deepEqual(figures(), { Documents: "144 → 166", Concepts: "3,314 → 3,402", "Linking here": "12 documents · ~14 tasks" });
+        assert.equal(primary().textContent, "Update");
+
+        const added = row("+18 new documents");
+        await added.open();
+        assert.match(added.text(), /Comparison pages that rank/);
+        assert.match(added.text(), /…and 16 more/, "the count is the whole list, the titles what the preview carries");
+
+        const updated = row("6 documents updated");
+        await updated.open();
+        assert.match(updated.text(), /Pricing page teardown · 2 paragraphs changed/);
+        const diff = updated.text();
+        assert.deepEqual([...doc().querySelectorAll("[data-diff] del")].map((d) => d.textContent), ["Three tiers, monthly only.", "One page per rival."]);
+        assert.deepEqual([...doc().querySelectorAll("[data-diff] ins")].map((d) => d.textContent), ["Three tiers, monthly or yearly.", "A free tier for students.", "One page per competitor."]);
+        assert.match(diff, /2 unchanged paragraphs/);
+        assert.match(diff, /Alternatives pages · title and 1 paragraph/);
+
+        const collectionsRow = row("Collections");
+        await collectionsRow.open();
+        assert.match(collectionsRow.text(), /“SEO” → “SEO & AI Search”/);
+        assert.equal(collectionsRow.fate(), "Agent Profiles keep theirs", "the removed collection stays under Keep their own");
+
+        const own = row("12 documents saved here");
+        assert.equal(own.fate(), "stay · linked again");
+        const edited = row("1 of the file’s documents edited here");
+        await edited.open();
+        assert.match(edited.text(), /Onboarding checklist · the edit made here is lost/);
+        assert.equal(row("1 of the file’s documents deleted here").fate(), "comes back");
+      });
+
+      it("Mirror changes the figures, what happens to what changed here, the profiles a collection leaves, and the button", async () => {
+        await showOffer();
+        await click(choice("Mirror"));
+        assert.equal(choice("Mirror").getAttribute("aria-checked"), "true");
+        assert.deepEqual(figures(), { Documents: "144 → 154", Concepts: "3,314 → 3,402", "Linking here": "nothing · 0 tokens" });
+        assert.equal(primary().textContent, "Mirror the file");
+        assert.equal(row("12 documents saved here").fate(), "deleted");
+        assert.match(row("Collections").fate()!, /“Sales”/);
+        const mine = row("1 collection created here");
+        assert.equal(mine.fate(), "deleted");
+        await mine.open();
+        assert.match(mine.text(), /“Partner” selects it/);
+
+        await click(choice("Keep their own"));
+        assert.equal(primary().textContent, "Update");
+        assert.equal(row("1 collection created here").fate(), "stay");
+      });
+
+      it("Update applies Keep their own, then shows the copy and says what was done", async () => {
+        await showOffer();
+        calls = [];
+        await click(primary());
+        assert.deepEqual(calls.filter((c) => c.startsWith("apply") || c.startsWith("cancel")), [`apply:${COPY}:{"previewId":"kgu_preview01","mode":"keep-own"}`]);
+        assert.equal(knowledgeStore.getState().graphId, COPY);
+        assert.match(trigger().textContent!, /Main \(2\)/);
+        assert.ok(calls.includes(`status@${COPY}`), calls.join(", "));
+        const done = dialog()!;
+        assert.equal(done.getAttribute("aria-label"), "Update graph");
+        assert.match(done.textContent!, /Updated “Main \(2\)”: 18 added, 6 updated, 2 removed; 12 documents of yours are being linked\./);
+        await click(buttonNamed("Done"));
+        assert.equal(dialog(), null);
+      });
+
+      it("Mirror the file applies Mirror; a copy already shown is read again wholesale", async () => {
+        await showOffer();
+        await act(async () => knowledgeStore.setState({ graphId: COPY }));
+        await settle();
+        const before = knowledgeStore.getState();
+        calls = [];
+        await click(choice("Mirror"));
+        await click(primary());
+        assert.ok(calls.includes(`apply:${COPY}:{"previewId":"kgu_preview01","mode":"mirror"}`), calls.join(", "));
+        for (const read of [`status@${COPY}`, `collections@${COPY}`, `graph@${COPY}`]) assert.ok(calls.includes(read), `${read} in ${calls.join(", ")}`);
+        assert.ok(knowledgeStore.getState().entriesRevision > before.entriesRevision);
+        assert.match(dialog()!.textContent!, /Updated “Main \(2\)”: 18 added, 6 updated, 2 removed\./);
+      });
+
+      it("a refusal is said in the dialog, which stays; while applying it cannot be dismissed or sent twice; closing drops the preview", async () => {
+        let refuse: ((error: unknown) => void) | undefined;
+        await showOffer(undefined, () => new Promise((_resolve, reject) => (refuse = reject)));
+        calls = [];
+        await click(primary());
+        assert.equal(primary().disabled, true);
+        await click(primary());
+        await act(async () => {
+          doc().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        });
+        assert.ok(updateDialog(), "not dismissed while it applies");
+        assert.equal(calls.filter((c) => c.startsWith("apply")).length, 1);
+
+        await act(async () => refuse!(Object.assign(new Error("409"), { status: 409, body: { code: "KNOWLEDGE_BUSY", message: "This graph is being linked. Update it once linking has finished." } })));
+        await settle();
+        assert.equal(updateDialog().querySelector('[role="alert"]')!.textContent, "This graph is being linked. Update it once linking has finished.");
+        assert.equal(primary().disabled, false);
+        assert.ok(!calls.some((c) => c.startsWith("cancel")));
+
+        await click(buttonNamed("Cancel"));
+        assert.equal(dialog(), null);
+        assert.deepEqual(calls.filter((c) => c.startsWith("cancel")), [`cancel:${COPY}:kgu_preview01`]);
+        assert.equal(knowledgeStore.getState().graphId, MAIN, "nothing changed: the graph shown stays");
+      });
+
+      it("Escape drops the preview too", async () => {
+        await showOffer();
+        await act(async () => {
+          doc().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        });
+        await settle();
+        assert.equal(dialog(), null);
+        assert.ok(calls.includes(`cancel:${COPY}:kgu_preview01`));
+      });
+
+      it("leaving the Knowledge view with the preview open drops it", async () => {
+        await showOffer();
+        act(() => root.unmount());
+        await settle();
+        assert.deepEqual(calls.filter((c) => c.startsWith("cancel")), [`cancel:${COPY}:kgu_preview01`]);
+      });
+
+      it("says when the file is older, when there is nothing to update, and when the copy predates updates", async () => {
+        await showOffer(updatePreview({ older: true, nothingToUpdate: true, exact: false, lastReceived: null }));
+        assert.deepEqual([...updateDialog().querySelectorAll("[data-notice]")].map((n) => n.getAttribute("data-notice")), ["older", "nothing", "inexact"]);
+        assert.doesNotMatch(updateDialog().textContent!, /Last updated from it/);
+        await click(buttonNamed("Cancel"));
+      });
     });
 
     it("a daemon without graphs has no selector", async () => {

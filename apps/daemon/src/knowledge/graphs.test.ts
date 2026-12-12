@@ -5,7 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -236,4 +236,152 @@ test("an import is refused at the most graphs the plugin keeps, and what an impo
   assert.equal(again.list().length, KNOWLEDGE_GRAPHS_MAX, "none of them is read as a graph");
   assert.deepEqual((await readdir(knowledgeGraphsDir(appdir))).filter((name) => name.startsWith(".")), []);
   assert.deepEqual(again.notices(), []);
+});
+
+// ---------------------------------------------------------------------------
+// Lineage and updates of a copy (update-from-file spec)
+// ---------------------------------------------------------------------------
+
+const LINEAGE = /^kl_[a-z2-7]{16}$/;
+const recordOf = async (dir: string): Promise<Record<string, unknown>> => JSON.parse(await readFile(knowledgeGraphRecordPath(dir), "utf8")) as Record<string, unknown>;
+
+test("a graph's lineage id is minted once, on its first export, and kept across restarts", async (t) => {
+  const appdir = await appdirOf(t);
+  await legacyBase(appdir);
+  const registry = await open(appdir);
+  const legal = await registry.create({ name: "Legal" });
+  assert.deepEqual([registry.get(KNOWLEDGE_ROOT_GRAPH_ID)!.lineageId, legal.lineageId], [null, null], "none until exported");
+
+  const root = await registry.ensureLineageId(KNOWLEDGE_ROOT_GRAPH_ID);
+  assert.match(root!, LINEAGE);
+  assert.equal(await registry.ensureLineageId(KNOWLEDGE_ROOT_GRAPH_ID), root, "the next export keeps it");
+  assert.notEqual(await registry.ensureLineageId(legal.info.id), root, "every graph has its own");
+  assert.equal(await registry.ensureLineageId("kg_nonenonene"), null);
+
+  const again = await open(appdir);
+  assert.equal(again.get(KNOWLEDGE_ROOT_GRAPH_ID)!.lineageId, root);
+  assert.equal(await again.ensureLineageId(KNOWLEDGE_ROOT_GRAPH_ID), root);
+  assert.equal(again.get(KNOWLEDGE_ROOT_GRAPH_ID)!.info.updatedAt, registry.get(KNOWLEDGE_ROOT_GRAPH_ID)!.info.updatedAt, "minting it is no change of the user's");
+});
+
+test("an imported graph is marked a copy with a lineage of its own and its source's; graphs made here and the root graph are not copies, imports from before lineage ids are", async (t) => {
+  const appdir = await appdirOf(t);
+  await legacyBase(appdir);
+  const registry = await open(appdir);
+  const source = "kl_aaaaaaaaaaaaaaaa";
+  const copy = await registry.adoptImported(await unpackedImport(appdir, "one"), { name: "Legal", description: "", subject: "", prompts: "neutral" }, { sourceLineageId: source });
+  assert.deepEqual({ imported: copy.imported, source: copy.sourceLineageId }, { imported: true, source });
+  assert.match(copy.lineageId!, LINEAGE);
+  assert.notEqual(copy.lineageId, source);
+  const record = await recordOf(copy.dir);
+  assert.deepEqual({ imported: record.imported, sourceLineageId: record.sourceLineageId, lineageId: record.lineageId }, { imported: true, sourceLineageId: source, lineageId: copy.lineageId });
+
+  // A file from before lineage ids: the copy knows no source.
+  const old = await registry.adoptImported(await unpackedImport(appdir, "two"), { name: "Notes", description: "", subject: "", prompts: "neutral" });
+  assert.deepEqual({ imported: old.imported, source: old.sourceLineageId }, { imported: true, source: null });
+
+  // An import made before this feature: its record names its prompts and nothing more.
+  const made = await registry.create({ name: "Made here" });
+  const before = await registry.create({ name: "Imported before" });
+  const beforeRecord = await recordOf(before.dir);
+  await writeFile(knowledgeGraphRecordPath(before.dir), JSON.stringify({ ...beforeRecord, prompts: "neutral" }));
+  const again = await open(appdir);
+  // (Two graphs made in the same millisecond have no order between them: compared by name.)
+  assert.deepEqual(Object.fromEntries(again.list().map((graph) => [graph.info.name, graph.imported])), {
+    Main: false,
+    Legal: true,
+    Notes: true,
+    "Made here": false,
+    "Imported before": true
+  });
+  assert.equal(again.get(made.info.id)!.sourceLineageId, null);
+});
+
+/** A copy as an update builds it: a `graphs/.transfer-…` directory with the new files. */
+async function builtUpdate(appdir: string, name: string, body: string): Promise<string> {
+  const dir = knowledgeGraphTransferPath(appdir, name);
+  await mkdir(join(dir, "entries"), { recursive: true });
+  await writeFile(join(dir, "entries", "ke_cccccccccccc.md"), body);
+  return dir;
+}
+
+test("updating a copy swaps its directory under the same id: name, visibility, creation date kept; description, subject, prompts and source from the file", async (t) => {
+  const appdir = await appdirOf(t);
+  let now = new Date("2026-12-12T10:00:00.000Z");
+  const registry = await KnowledgeGraphRegistry.open({ appdir, logger: silentLogger(), now: () => now });
+  const copy = await registry.adoptImported(await unpackedImport(appdir, "one"), { name: "Legal", description: "Old.", subject: "Old subject.", prompts: "neutral" }, { sourceLineageId: "kl_aaaaaaaaaaaaaaaa" });
+  await registry.update(copy.info.id, { name: "Legal (partner)", globalChats: true });
+  now = new Date("2026-12-12T11:00:00.000Z");
+
+  const dir = await builtUpdate(appdir, "update", "new");
+  const updated = await registry.replaceGraphDir(copy.info.id, dir, { description: "New.", subject: "", prompts: "original", sourceLineageId: "kl_bbbbbbbbbbbbbbbb" });
+  assert.deepEqual(
+    { id: updated!.info.id, name: updated!.info.name, globalChats: updated!.info.globalChats, createdAt: updated!.info.createdAt, updatedAt: updated!.info.updatedAt },
+    { id: copy.info.id, name: "Legal (partner)", globalChats: true, createdAt: copy.info.createdAt, updatedAt: now.toISOString() }
+  );
+  assert.deepEqual(
+    { description: updated!.info.description, prompts: updated!.info.prompts, source: updated!.sourceLineageId, lineage: updated!.lineageId },
+    { description: "New.", prompts: "original", source: "kl_bbbbbbbbbbbbbbbb", lineage: copy.lineageId }
+  );
+  assert.deepEqual((await readdir(copy.dir)).sort(), ["entries", "graph.json"]);
+  assert.deepEqual(await readdir(join(copy.dir, "entries")), ["ke_cccccccccccc.md"], "the copy's directory is the new one");
+  assert.deepEqual((await readdir(knowledgeGraphsDir(appdir))).sort(), [copy.info.id], "nothing is left aside");
+  // A file without a source lineage keeps the one the copy has.
+  const kept = await registry.replaceGraphDir(copy.info.id, await builtUpdate(appdir, "update-2", "newer"), { description: "", subject: "", prompts: "neutral", sourceLineageId: null });
+  assert.equal(kept!.sourceLineageId, "kl_bbbbbbbbbbbbbbbb");
+
+  const again = await KnowledgeGraphRegistry.open({ appdir, logger: silentLogger() });
+  assert.deepEqual(again.list().map((graph) => [graph.info.name, graph.sourceLineageId]), [["Main", null], ["Legal (partner)", "kl_bbbbbbbbbbbbbbbb"]]);
+  assert.equal(await readFile(join(copy.dir, "entries", "ke_cccccccccccc.md"), "utf8"), "newer");
+
+  // Never the root graph, and nothing of it is touched.
+  const other = await builtUpdate(appdir, "root", "x");
+  await assert.rejects(again.replaceGraphDir(KNOWLEDGE_ROOT_GRAPH_ID, other, { description: "", subject: "", prompts: "original" }), /root graph cannot be replaced/);
+  assert.equal(await exists(other), true);
+  assert.equal(await again.replaceGraphDir("kg_nonenonene", other, { description: "", subject: "", prompts: "neutral" }), null);
+});
+
+test("an update the daemon did not finish: a copy moved aside with no graph in its place comes back as it was; one already replaced is removed", async (t) => {
+  const appdir = await appdirOf(t);
+  const registry = await open(appdir);
+  const stopped = await registry.adoptImported(await unpackedImport(appdir, "one"), { name: "Stopped", description: "", subject: "", prompts: "neutral" });
+  const finished = await registry.adoptImported(await unpackedImport(appdir, "two"), { name: "Finished", description: "", subject: "", prompts: "neutral" });
+  const graphsDir = knowledgeGraphsDir(appdir);
+  // "Stopped": moved aside, the daemon stopped before the new directory took its place (it is still being unpacked).
+  await rename(stopped.dir, join(graphsDir, `.replaced-${stopped.info.id}-1000`));
+  await builtUpdate(appdir, "new-for-stopped", "new");
+  // "Finished": both renames done, the daemon stopped before the aside copy was removed.
+  await mkdir(join(graphsDir, `.replaced-${finished.info.id}-1000`, "entries"), { recursive: true });
+
+  const again = await open(appdir);
+  assert.deepEqual(again.list().map((graph) => graph.info.name).sort(), ["Finished", "Main", "Stopped"]);
+  assert.equal(await readFile(join(stopped.dir, "entries", "ke_bbbbbbbbbbbb.md"), "utf8"), "---\nid: ke_bbbbbbbbbbbb\n---\nbody\n", "the copy is back as it was");
+  assert.deepEqual((await readdir(graphsDir)).sort(), [stopped.info.id, finished.info.id].sort(), "nothing is left aside, and the half-built update is gone");
+  assert.deepEqual(again.notices(), []);
+});
+
+test("deleting the root graph removes its baseline with its other own files", async (t) => {
+  const appdir = await appdirOf(t);
+  await legacyBase(appdir);
+  const registry = await open(appdir);
+  await registry.create({ name: "Legal" });
+  await writeFile(join(knowledgeGraphPluginDir(appdir), "origin.json"), "{}");
+  await registry.remove(KNOWLEDGE_ROOT_GRAPH_ID);
+  await registry.removeFiles(KNOWLEDGE_ROOT_GRAPH_ID);
+  assert.deepEqual((await readdir(knowledgeGraphPluginDir(appdir))).sort(), ["graphs", "runtime"]);
+});
+
+test("an update whose swap and way back both failed: the place a store opened without a record gives way to the copy moved aside", async (t) => {
+  const appdir = await appdirOf(t);
+  const registry = await open(appdir);
+  const copy = await registry.adoptImported(await unpackedImport(appdir, "one"), { name: "Copy", description: "", subject: "", prompts: "neutral" });
+  const graphsDir = knowledgeGraphsDir(appdir);
+  await rename(copy.dir, join(graphsDir, `.replaced-${copy.info.id}-1000`));
+  // A store opened the empty place: an entries directory, no record.
+  await mkdir(join(copy.dir, "entries"), { recursive: true });
+
+  const again = await open(appdir);
+  assert.deepEqual(again.list().map((graph) => graph.info.name).sort(), ["Copy", "Main"]);
+  assert.equal(await readFile(join(copy.dir, "entries", "ke_bbbbbbbbbbbb.md"), "utf8"), "---\nid: ke_bbbbbbbbbbbb\n---\nbody\n", "the copy is back, not deleted");
+  assert.deepEqual((await readdir(graphsDir)).filter((name) => name.startsWith(".")), []);
 });

@@ -6,6 +6,7 @@ import { KNOWLEDGE_COLORS } from "@orquester/api";
 import { entry, summary } from "../../lib/knowledge/fixtures.test-helpers.ts";
 import {
   appendPage,
+  changedParagraphs,
   cleanFilters,
   clearFilterField,
   collectionFormError,
@@ -34,6 +35,7 @@ import {
   shownSort,
   sortOptionsFor,
   toggleFilterValue,
+  updatedGraphText,
 } from "./knowledge.logic.ts";
 import { EMPTY_KNOWLEDGE_QUERY, findSimilarQuery, withoutExamples, type KnowledgeQuery } from "./query-state.ts";
 
@@ -357,4 +359,19 @@ describe("re-linking and concept merges in the status (phase 2)", () => {
     assert.equal(relinkView({ pending: 0, done: 0, total: 0 }), null);
   });
 
+});
+
+describe("updating a copy from a graph file", () => {
+  it("counts a rewritten paragraph once, and every paragraph of a run added or removed", () => {
+    const diff = (...parts: Array<{ kind: "same"; paragraphs: number } | { kind: "removed" | "added"; text: string }>) => ({ parts, truncated: false });
+    assert.equal(changedParagraphs(diff({ kind: "same", paragraphs: 3 })), 0);
+    assert.equal(changedParagraphs(diff({ kind: "removed", text: "Old." }, { kind: "added", text: "New." })), 1);
+    assert.equal(changedParagraphs(diff({ kind: "removed", text: "A." }, { kind: "added", text: "A2.\n\nB2." }, { kind: "same", paragraphs: 1 }, { kind: "added", text: "C." })), 3);
+  });
+
+  it("says what an update did, and only mentions linking when documents of the user's are linked", () => {
+    assert.equal(updatedGraphText("Main (2)", { added: 18, updated: 6, removed: 2, linking: 12 }), "Updated “Main (2)”: 18 added, 6 updated, 2 removed; 12 documents of yours are being linked");
+    assert.equal(updatedGraphText("Main (2)", { added: 1, updated: 0, removed: 0, linking: 1 }), "Updated “Main (2)”: 1 added, 0 updated, 0 removed; 1 document of yours is being linked");
+    assert.equal(updatedGraphText("Main (2)", { added: 1200, updated: 0, removed: 0, linking: 0 }), "Updated “Main (2)”: 1,200 added, 0 updated, 0 removed");
+  });
 });

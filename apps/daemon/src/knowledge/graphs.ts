@@ -28,6 +28,14 @@
  * - A graph is linked with the prompts its record names (`prompts`), else by its place: the root
  *   graph with the original prompts, every other graph with the subject-neutral ones. An imported
  *   graph's record names them, so it keeps the set it was built with.
+ * - Lineage (update-from-file spec, "Which graph a file updates"): a graph's `lineageId` is minted
+ *   the first time it is exported ({@link KnowledgeGraphRegistry.ensureLineageId}) or imported; a
+ *   copy also records its source's (`sourceLineageId`) and that it came from an import.
+ * - An update of a copy replaces its directory in two renames ({@link
+ *   KnowledgeGraphRegistry.replaceGraphDir}): the copy's directory goes aside to
+ *   `graphs/.replaced-<graphId>-<ms>`, the new one takes its place, the aside one is removed. A
+ *   daemon that stopped between the renames finds the aside directory and no graph directory at its
+ *   next start, and puts the copy back; one that stopped after them removes the aside directory.
  *
  * Order: the root graph first, then oldest first. The first is the default graph.
  */
@@ -61,7 +69,7 @@ import {
 
 import { KnowledgeError, type KnowledgeLogger } from "./store/errors.ts";
 import { readTextOrNull, writeFileAtomic } from "./store/fs.ts";
-import { newKnowledgeGraphId } from "./store/ids.ts";
+import { newKnowledgeGraphId, newKnowledgeLineageId } from "./store/ids.ts";
 
 /** The root graph's name when its record is first written. */
 export const KNOWLEDGE_ROOT_GRAPH_NAME = "Main";
@@ -82,11 +90,15 @@ export const KNOWLEDGE_GRAPH_OWN_FILES: readonly string[] = [
   "pair-checks",
   "cluster-labels.json",
   "concept-summaries.json",
-  "concept-families.json"
+  "concept-families.json",
+  "origin.json"
 ];
 
 /** A graph directory moved aside to be deleted: never read as a graph, removed at the next start if it is still there. */
 const DELETED_PREFIX = ".deleted-";
+/** A copy's directory moved aside while an update swaps the new one in (see the header). */
+const REPLACED_PREFIX = ".replaced-";
+const REPLACED_NAME = /^\.replaced-(kg_[a-z0-9]{10})-(\d+)$/;
 
 export interface KnowledgeGraphRegistryOptions {
   /** The appdir: paths come from the `packages/config` helpers. */
@@ -100,6 +112,24 @@ export interface KnowledgeGraphEntry {
   info: KnowledgeGraphInfo;
   /** Its own directory. */
   dir: string;
+  /** Its lineage id; null until it is first exported or imported. */
+  lineageId: string | null;
+  /** A copy: the lineage id of the graph it was imported (and last updated) from; null when unknown. */
+  sourceLineageId: string | null;
+  /**
+   * It came from an import: its record says so, or — for an import made before lineage ids — it is
+   * not the root graph and its record names its prompts (graphs made here never do).
+   */
+  imported: boolean;
+}
+
+/** What an update of a copy changes in its record ({@link KnowledgeGraphRegistry.replaceGraphDir}). */
+export interface KnowledgeGraphReplacePatch {
+  description: string;
+  subject: string;
+  prompts: KnowledgeGraphPrompts;
+  /** The source's lineage id the file carried; null or absent: the record keeps the one it has. */
+  sourceLineageId?: string | null;
 }
 
 function isNotFound(error: unknown): boolean {
@@ -207,7 +237,10 @@ export class KnowledgeGraphRegistry {
         createdAt: record.createdAt,
         updatedAt: record.updatedAt
       },
-      dir: knowledgeGraphDir(this.appdir, id)
+      dir: knowledgeGraphDir(this.appdir, id),
+      lineageId: record.lineageId ?? null,
+      sourceLineageId: record.sourceLineageId ?? null,
+      imported: record.imported === true || (!root && record.prompts !== undefined)
     };
   }
 
@@ -262,9 +295,15 @@ export class KnowledgeGraphRegistry {
    * A graph file unpacked in `dir` (a `graphs/.transfer-…` directory, already checked) becomes a
    * new graph: a new id, its record written into `dir`, then `dir` renamed to `graphs/<id>` in one
    * step. Always private. A name that is taken is numbered (`Main (2)`). Throws, leaving `dir` in
-   * place for the caller to remove, when the plugin already keeps its most graphs.
+   * place for the caller to remove, when the plugin already keeps its most graphs. The record says
+   * it was imported, gets a lineage id of its own, and names its source's (`sourceLineageId`) when
+   * the file carried one.
    */
-  adoptImported(dir: string, graph: { name: string; description: string; subject: string; prompts: KnowledgeGraphPrompts }): Promise<KnowledgeGraphEntry> {
+  adoptImported(
+    dir: string,
+    graph: { name: string; description: string; subject: string; prompts: KnowledgeGraphPrompts },
+    origin: { sourceLineageId?: string | null } = {}
+  ): Promise<KnowledgeGraphEntry> {
     return this.serialize(async () => {
       if (this.order.length >= KNOWLEDGE_GRAPHS_MAX) {
         throw new KnowledgeError("KNOWLEDGE_INVALID", `There are already ${KNOWLEDGE_GRAPHS_MAX} graphs, the most the plugin keeps. Delete one first.`);
@@ -281,6 +320,9 @@ export class KnowledgeGraphRegistry {
         globalChats: false,
         subject: graph.subject,
         prompts: graph.prompts,
+        lineageId: newKnowledgeLineageId(),
+        ...(origin.sourceLineageId ? { sourceLineageId: origin.sourceLineageId } : {}),
+        imported: true,
         createdAt: at,
         updatedAt: at
       };
@@ -289,6 +331,63 @@ export class KnowledgeGraphRegistry {
       this.records.set(id, record);
       this.sort();
       this.noticeList.length = 0;
+      return this.entry(id)!;
+    });
+  }
+
+  /** The graph's lineage id, minted and written first when it has none; null for no such graph. */
+  ensureLineageId(id: string): Promise<string | null> {
+    return this.serialize(async () => {
+      const current = this.records.get(id);
+      if (!current) return null;
+      if (current.lineageId !== undefined) return current.lineageId;
+      // Not a change the user made: `updatedAt` stays.
+      const next: KnowledgeGraphRecordConfig = { ...current, lineageId: newKnowledgeLineageId() };
+      await this.write(next);
+      this.records.set(id, next);
+      return next.lineageId!;
+    });
+  }
+
+  /**
+   * An update of a copy: `newDir` (a `graphs/.transfer-…` directory, built and checked) becomes the
+   * graph's directory under the same id. Its record is the graph's as it is, with `patch` and a new
+   * `updatedAt` (name, visibility, creation date and id unchanged), written into `newDir` first;
+   * then the graph's directory is renamed aside, `newDir` renamed into its place, and the aside one
+   * removed (see the header for a daemon that stops in between). Never the root graph. The caller
+   * has closed the graph's modules. Null for no such graph (`newDir` is then left for the caller).
+   */
+  replaceGraphDir(id: string, newDir: string, patch: KnowledgeGraphReplacePatch): Promise<KnowledgeGraphEntry | null> {
+    return this.serialize(async () => {
+      if (id === KNOWLEDGE_ROOT_GRAPH_ID) throw new KnowledgeError("KNOWLEDGE_INVALID", "The root graph cannot be replaced.");
+      const current = this.records.get(id);
+      if (!current) return null;
+      const next: KnowledgeGraphRecordConfig = {
+        ...current,
+        description: patch.description,
+        subject: patch.subject,
+        prompts: patch.prompts,
+        lineageId: current.lineageId ?? newKnowledgeLineageId(),
+        ...(patch.sourceLineageId ? { sourceLineageId: patch.sourceLineageId } : {}),
+        imported: true,
+        updatedAt: this.now().toISOString()
+      };
+      await writeFileAtomic(knowledgeGraphRecordPath(newDir), `${JSON.stringify(next, null, 2)}\n`);
+      const dir = knowledgeGraphDir(this.appdir, id);
+      const aside = join(knowledgeGraphsDir(this.appdir), `${REPLACED_PREFIX}${id}-${this.now().getTime()}`);
+      await rename(dir, aside);
+      try {
+        await rename(newDir, dir);
+      } catch (error) {
+        // The copy goes back as it was; `newDir` is the caller's to remove.
+        await rename(aside, dir);
+        throw error;
+      }
+      this.records.set(id, next);
+      this.noticeList.length = 0;
+      await rm(aside, { recursive: true, force: true }).catch((error: unknown) =>
+        this.logger.warn(`knowledge: the replaced directory of a graph could not be removed (${(error as Error).message}); it goes at the next start`)
+      );
       return this.entry(id)!;
     });
   }
@@ -328,6 +427,7 @@ export class KnowledgeGraphRegistry {
     for (const name of await namesIn(graphsDir)) {
       if (name.startsWith(DELETED_PREFIX) || name.startsWith(KNOWLEDGE_GRAPH_TRANSFER_PREFIX)) await rm(join(graphsDir, name), { recursive: true, force: true });
     }
+    await this.finishReplacements(graphsDir);
 
     const root = await this.readRecord(pluginDir, KNOWLEDGE_ROOT_GRAPH_ID);
     if (root.kind === "deleted") {
@@ -384,6 +484,32 @@ export class KnowledgeGraphRegistry {
 
     if (this.records.size === 0) await this.adopt(KNOWLEDGE_ROOT_GRAPH_ID, KNOWLEDGE_ROOT_GRAPH_NAME, true);
     this.sort();
+  }
+
+  /**
+   * What an update that did not finish left (see the header): a copy moved aside with no graph
+   * directory in its place is put back (the newest one, should there be several); any other is
+   * removed.
+   */
+  private async finishReplacements(graphsDir: string): Promise<void> {
+    const aside = (await namesIn(graphsDir))
+      .map((name) => ({ name, match: REPLACED_NAME.exec(name) }))
+      .filter((item) => item.name.startsWith(REPLACED_PREFIX))
+      .sort((a, b) => Number(b.match?.[2] ?? 0) - Number(a.match?.[2] ?? 0));
+    for (const { name, match } of aside) {
+      const path = join(graphsDir, name);
+      const id = match?.[1];
+      // The graph's directory is missing, or holds no record (a swap whose way back failed, whose
+      // empty place a store then opened): the copy moved aside is the graph, and comes back.
+      const inPlace = id === undefined ? "" : join(graphsDir, id);
+      if (id !== undefined && id !== KNOWLEDGE_ROOT_GRAPH_ID && !(await exists(knowledgeGraphRecordPath(inPlace)))) {
+        await rm(inPlace, { recursive: true, force: true });
+        await rename(path, inPlace);
+        this.logger.warn(`knowledge: an update of graphs/${id} did not finish; the graph is back as it was before it`);
+        continue;
+      }
+      await rm(path, { recursive: true, force: true });
+    }
   }
 
   private notice(message: string): void {

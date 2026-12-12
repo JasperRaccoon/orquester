@@ -158,6 +158,8 @@ export class KnowledgeStore implements KnowledgeStorePort {
   private readonly listeners = new Set<(change: KnowledgeEntryChange) => void>();
   private readonly linkStateListeners = new Set<(entryIds: readonly string[]) => void>();
   private chain: Promise<unknown> = Promise.resolve();
+  /** Set by {@link retire}: this store's directory was replaced, so it writes nothing any more. */
+  private retired = false;
 
   private constructor(options: KnowledgeStoreOptions) {
     this.entriesDir = knowledgeEntriesDir(options.appdir, options.graphDir);
@@ -731,11 +733,22 @@ export class KnowledgeStore implements KnowledgeStorePort {
     return this.serialize(task);
   }
 
+  /**
+   * The graph's directory is about to be replaced (an update from a graph file): every write queued
+   * from now on is refused `KNOWLEDGE_BUSY` instead of landing in the new directory. Call it from an
+   * {@link exclusive} task, so nothing is in flight; the store is then closed and a new one opened.
+   */
+  retire(): void {
+    this.retired = true;
+  }
+
   // -------------------------------------------------------------------------
   // Internals
   // -------------------------------------------------------------------------
 
-  private serialize<T>(task: () => Promise<T>): Promise<T> {
+  private serialize<T>(work: () => Promise<T>): Promise<T> {
+    const task = (): Promise<T> =>
+      this.retired ? Promise.reject(new KnowledgeError("KNOWLEDGE_BUSY", "This graph was just updated. Try again.")) : work();
     const run = this.chain.then(task, task);
     this.chain = run.catch(() => undefined);
     return run;

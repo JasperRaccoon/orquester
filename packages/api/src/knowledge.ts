@@ -183,6 +183,146 @@ export interface ImportKnowledgeGraphResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Updating a copy from a newer graph file
+// (docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md)
+// ---------------------------------------------------------------------------
+
+/**
+ * The query flag a client sends on `knowledgeRoutes.graphImport` when it can show an update: a
+ * file whose graph is a copy here then answers 200 {@link KnowledgeGraphUpdateOffer} instead of
+ * the 409 `KNOWLEDGE_GRAPH_EXISTS` an older client gets.
+ */
+export const KNOWLEDGE_GRAPH_IMPORT_OFFER_UPDATE_QUERY = "offerUpdate";
+
+/** How an update treats what was changed in the copy. */
+export type KnowledgeGraphUpdateMode = "keep-own" | "mirror";
+export const KNOWLEDGE_GRAPH_UPDATE_MODES: readonly KnowledgeGraphUpdateMode[] = ["keep-own", "mirror"];
+
+/** How long a preview is kept for its update (the upload is not kept past it). */
+export const KNOWLEDGE_GRAPH_UPDATE_PREVIEW_TTL_MS = 30 * 60_000;
+/** The most items a preview list carries (its `count` is the whole). */
+export const KNOWLEDGE_GRAPH_UPDATE_LIST_MAX = 200;
+/** The most characters of paragraphs a document's body diff carries (its `truncated` says when it was cut). */
+export const KNOWLEDGE_GRAPH_UPDATE_DIFF_MAX_CHARS = 6_000;
+
+export interface KnowledgeGraphUpdateDoc {
+  id: string;
+  title: string;
+}
+
+/** One run of a document body diff: paragraphs the same in both (collapsed to a count), or removed / added text. */
+export type KnowledgeTextDiffPart = { kind: "same"; paragraphs: number } | { kind: "removed" | "added"; text: string };
+
+export interface KnowledgeTextDiff {
+  parts: KnowledgeTextDiffPart[];
+  /** Cut at {@link KNOWLEDGE_GRAPH_UPDATE_DIFF_MAX_CHARS}. */
+  truncated: boolean;
+}
+
+/** A field of a document a person edits, as a preview names it. */
+export type KnowledgeGraphUpdateField = "title" | "kind" | "author" | "handle" | "url" | "postedAt" | "collections" | "body";
+
+/**
+ * A document of the file that differs from the copy's: what differs, and the body's diff from the
+ * copy's text to the file's (null when the body is the same).
+ */
+export interface KnowledgeGraphUpdateChangedDoc extends KnowledgeGraphUpdateDoc {
+  /**
+   * Who changed it since the last update: the file (the source), here, both; `unknown` for a copy
+   * without a baseline (imported before updates), which cannot tell.
+   */
+  changedIn: "file" | "here" | "both" | "unknown";
+  fields: KnowledgeGraphUpdateField[];
+  /** The title the copy has, when it differs from the file's. */
+  titleHere?: string;
+  body: KnowledgeTextDiff | null;
+}
+
+export interface KnowledgeGraphUpdateList<T> {
+  count: number;
+  /** At most {@link KNOWLEDGE_GRAPH_UPDATE_LIST_MAX}, by title. */
+  items: T[];
+}
+
+export interface KnowledgeGraphUpdateCollection {
+  /** The copy's collection id; null for one the file adds. */
+  id: string | null;
+  name: string;
+  /** A rename in the file: the name the copy has. */
+  nameHere?: string;
+  /** Agent Profiles here that select it (named when it is to go). */
+  profiles: { id: string; name: string }[];
+}
+
+/** What one choice would leave. */
+export interface KnowledgeGraphUpdateOutcome {
+  entries: { before: number; after: number };
+  /** After: the file's concepts (the copy's own documents add theirs once linked). */
+  concepts: { before: number; after: number };
+  /** Linking it asks for here: the copy's own documents and their estimated myKG tasks (0 and 0 for Mirror). */
+  linking: { entries: number; tasks: number };
+  /** Collections of the copy that go, with the Agent Profiles that select them. */
+  collectionsRemoved: KnowledgeGraphUpdateCollection[];
+  /** Documents of the copy that go: removed in the file, and (Mirror) the copy's own. */
+  entriesRemoved: number;
+}
+
+export interface KnowledgeGraphUpdatePreview {
+  /** Names this preview for {@link ApplyKnowledgeGraphUpdateRequest}. */
+  previewId: string;
+  /** When the preview (and the upload behind it) is dropped. ISO. */
+  expiresAt: string;
+  /** The copy the file updates. */
+  graph: KnowledgeGraphView;
+  /** The file: the name the user picked is the client's; this is what the file says. */
+  file: { graphName: string; exportedAt: string | null };
+  /** The copy's last import or update from its source; null for a copy without a baseline. */
+  lastReceived: { exportedAt: string | null; at: string } | null;
+  /** False for a copy without a baseline: `changedIn` is `unknown`, and deleted-here documents read as new. */
+  exact: boolean;
+  /** The file was exported before the version the copy last received. */
+  older: boolean;
+  /** Nothing in the file differs from the copy, and nothing was changed here. */
+  nothingToUpdate: boolean;
+  fileChanges: {
+    added: KnowledgeGraphUpdateList<KnowledgeGraphUpdateDoc>;
+    /** Changed in the file (`file`, `both`), or differing without a baseline (`unknown`). */
+    updated: KnowledgeGraphUpdateList<KnowledgeGraphUpdateChangedDoc>;
+    removed: KnowledgeGraphUpdateList<KnowledgeGraphUpdateDoc>;
+    collections: { added: KnowledgeGraphUpdateCollection[]; renamed: KnowledgeGraphUpdateCollection[]; removed: KnowledgeGraphUpdateCollection[] };
+  };
+  localChanges: {
+    /** Documents saved here (not from the file). */
+    own: KnowledgeGraphUpdateList<KnowledgeGraphUpdateDoc>;
+    /** The file's documents edited here only (`here`); the file's version replaces them. */
+    edited: KnowledgeGraphUpdateList<KnowledgeGraphUpdateChangedDoc>;
+    /** The file's documents deleted here; they come back. Always empty when not `exact`. */
+    deleted: KnowledgeGraphUpdateList<KnowledgeGraphUpdateDoc>;
+    /** Collections created here. */
+    collections: KnowledgeGraphUpdateCollection[];
+  };
+  outcomes: Record<KnowledgeGraphUpdateMode, KnowledgeGraphUpdateOutcome>;
+}
+
+/** 200 from `knowledgeRoutes.graphImport` (with the offer flag) when the file's graph is a copy here. */
+export interface KnowledgeGraphUpdateOffer {
+  update: KnowledgeGraphUpdatePreview;
+}
+
+/** POST `knowledgeRoutes.graphUpdate(graphId)`. */
+export interface ApplyKnowledgeGraphUpdateRequest {
+  previewId: string;
+  mode: KnowledgeGraphUpdateMode;
+}
+
+/** 200: the copy as updated, and what was done. */
+export interface ApplyKnowledgeGraphUpdateResponse {
+  graph: KnowledgeGraphView;
+  mode: KnowledgeGraphUpdateMode;
+  applied: { added: number; updated: number; removed: number; linking: number };
+}
+
+// ---------------------------------------------------------------------------
 // Collections
 // ---------------------------------------------------------------------------
 
@@ -1214,6 +1354,10 @@ export const knowledgeRoutes = {
   graphExport: (id: string): string => `/api/knowledge/graphs/${enc(id)}/export`,
   /** POST: a NEW graph from a graph file (the raw body). Static, so it never reaches `graphs/:id`. The user's only. */
   graphImport: "/api/knowledge/graphs/import",
+  /** POST {@link ApplyKnowledgeGraphUpdateRequest}: apply a preview to its copy. The user's only. */
+  graphUpdate: (id: string): string => `/api/knowledge/graphs/${enc(id)}/update`,
+  /** DELETE: drop a preview (and its upload) without updating. The user's only. */
+  graphUpdatePreview: (id: string, previewId: string): string => `/api/knowledge/graphs/${enc(id)}/update/${enc(previewId)}`,
   status: "/api/knowledge/status",
   settings: "/api/knowledge/settings",
   collections: "/api/knowledge/collections",

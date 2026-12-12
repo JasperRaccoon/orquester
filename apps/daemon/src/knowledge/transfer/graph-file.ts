@@ -58,6 +58,7 @@
 
 import { chmod, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import yauzl from "yauzl";
 import {
   KNOWLEDGE_GRAPH_DESCRIPTION_MAX,
   KNOWLEDGE_GRAPH_NAME_MAX,
@@ -194,7 +195,7 @@ export interface WriteGraphFileOptions {
   path: string;
   appdir: string;
   graphDir: string;
-  graph: { name: string; description: string; subject: string; prompts: KnowledgeGraphPrompts };
+  graph: { name: string; description: string; subject: string; prompts: KnowledgeGraphPrompts; lineageId?: string; sourceLineageId?: string };
   /** The concepts the graph shows now (the marker's count, for the import's notice). */
   concepts: number;
   /** The installed myKG's version, when one is installed. */
@@ -270,7 +271,14 @@ export async function writeGraphFile(options: WriteGraphFileOptions): Promise<{ 
       format: KNOWLEDGE_GRAPH_EXPORT_FORMAT,
       version: KNOWLEDGE_GRAPH_EXPORT_VERSION,
       exportedAt: options.now.toISOString(),
-      graph: { name: options.graph.name, description: options.graph.description, subject: options.graph.subject, prompts: options.graph.prompts },
+      graph: {
+        name: options.graph.name,
+        description: options.graph.description,
+        subject: options.graph.subject,
+        prompts: options.graph.prompts,
+        ...(options.graph.lineageId ? { lineageId: options.graph.lineageId } : {}),
+        ...(options.graph.sourceLineageId ? { sourceLineageId: options.graph.sourceLineageId } : {})
+      },
       counts: { entries: counts.entries, collections: counts.collections, concepts: session === null ? 0 : options.concepts },
       mykg: { version: session === null ? null : options.mykgVersion, session }
     };
@@ -355,12 +363,75 @@ async function listTree(root: string, prefix: string, keep: (rel: string) => boo
 // Import
 // ---------------------------------------------------------------------------
 
+/** The most a marker may weigh for {@link peekGraphFile} (an export writes well under 2 KB). */
+const PEEK_MARKER_MAX_BYTES = 64 * 1024;
+
+/**
+ * What a graph file says of itself before it is unpacked: the exporting graph's lineage id (null for
+ * a file from before updates) and its entry ids, from the zip's central directory and its marker
+ * alone — nothing is written to disk. Null for anything that is not a graph file this build reads
+ * (not a zip, no marker, a name `extractZip` would refuse, too many entries, an encrypted or
+ * oversized marker): the unpack then refuses it with the proper reason.
+ */
+export async function peekGraphFile(file: string): Promise<{ lineageId: string | null; sourceLineageId: string | null; entryIds: string[] } | null> {
+  let zip: yauzl.ZipFile;
+  try {
+    zip = await yauzl.openPromise(file, { lazyEntries: true, autoClose: false, decodeStrings: true, validateEntrySizes: true, strictFileNames: false });
+  } catch {
+    return null;
+  }
+  try {
+    if (zip.entryCount > GRAPH_FILE_LIMITS.maxEntries) return null;
+    const entryIds: string[] = [];
+    let markerText: string | null = null;
+    for await (const entry of zip.eachEntry()) {
+      const name = entry.fileName;
+      // `extractZip`'s rules: no NUL or backslash, nothing absolute, no `.` or `..` segment.
+      if (name.includes("\0") || name.includes("\\") || name.startsWith("/") || /^[A-Za-z]:/.test(name)) return null;
+      const segments = name.split("/").filter((segment) => segment.length > 0);
+      if (segments.some((segment) => segment === ".." || segment === ".")) return null;
+      if (segments.length === 0 || segments[0] === "__MACOSX" || name.endsWith("/")) continue;
+      if (segments.length === 2 && segments[0] === ENTRIES_DIR && segments[1]!.endsWith(".md")) {
+        const id = segments[1]!.slice(0, -3);
+        if (isKnowledgeEntryId(id)) entryIds.push(id);
+        continue;
+      }
+      if (segments.length !== 1 || segments[0] !== KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE) continue;
+      if (markerText !== null || entry.isEncrypted() || entry.uncompressedSize > PEEK_MARKER_MAX_BYTES) return null;
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      for await (const chunk of await zip.openReadStreamPromise(entry)) {
+        bytes += (chunk as Buffer).length;
+        if (bytes > PEEK_MARKER_MAX_BYTES) return null;
+        chunks.push(chunk as Buffer);
+      }
+      markerText = Buffer.concat(chunks).toString("utf8");
+    }
+    if (markerText === null) return null;
+    const read = readKnowledgeGraphExportMarker(JSON.parse(markerText));
+    if (read.kind !== "marker") return null;
+    return { lineageId: read.marker.graph.lineageId ?? null, sourceLineageId: read.marker.graph.sourceLineageId ?? null, entryIds: entryIds.sort() };
+  } catch {
+    return null;
+  } finally {
+    zip.close();
+  }
+}
+
 export interface UnpackedGraphFile {
   /** What the new graph's record takes from the file (already within this build's limits). */
   graph: { name: string; description: string; subject: string; prompts: KnowledgeGraphPrompts };
   /** Every entry id the graph holds: they must be free on this server. (Its collections have new ids.) */
   entryIds: string[];
   counts: { entries: number; collections: number; concepts: number };
+  /** The exporting graph's lineage id; null for a file exported before updates. */
+  lineageId: string | null;
+  /** The lineage id of the exporting graph's own source, when it was a copy; null otherwise. */
+  sourceLineageId: string | null;
+  /** When the file was exported (ISO); null when it does not say. */
+  exportedAt: string | null;
+  /** Every collection the file had: its id in the file, its id now (in the unpacked directory), its name. */
+  collections: { sourceId: string; id: string; name: string }[];
 }
 
 export interface UnpackGraphFileOptions {
@@ -370,6 +441,11 @@ export interface UnpackGraphFileOptions {
   now: Date;
   /** Whether an id is in use on this server (a collection's new id is minted until it is not). */
   idTaken?(id: string): boolean;
+  /**
+   * The id a collection of the file takes, when it is to keep one this server already has (an
+   * update keeps a copy's collection ids); undefined: a new id is minted.
+   */
+  collectionIdFor?(source: { id: string; name: string }): string | undefined;
   logger?: KnowledgeLogger;
 }
 
@@ -389,7 +465,8 @@ export async function unpackGraphFile(options: UnpackGraphFileOptions): Promise<
     }
     const marker = await readMarker(dir);
     const entries = await checkEntries(join(dir, ENTRIES_DIR));
-    const collectionIds = await renameCollections(join(dir, COLLECTIONS_FILE), options.idTaken ?? (() => false));
+    const renamed = await renameCollections(join(dir, COLLECTIONS_FILE), options.idTaken ?? (() => false), options.collectionIdFor);
+    const collectionIds = new Map(renamed.map((collection) => [collection.sourceId, collection.id]));
     for (const file of DERIVED_FILES) await checkJson(join(dir, file.name), file.name);
     const state = await checkState(join(dir, STATE_FILE));
     const session = await checkConceptGraph(join(dir, MYKG_DIR), state.session);
@@ -420,7 +497,11 @@ export async function unpackGraphFile(options: UnpackGraphFileOptions): Promise<
     return {
       graph: graphOf(marker),
       entryIds: entries.map((entry) => entry.id),
-      counts: { entries: entries.length, collections: collectionIds.size, concepts: session === null ? 0 : marker.counts.concepts }
+      counts: { entries: entries.length, collections: collectionIds.size, concepts: session === null ? 0 : marker.counts.concepts },
+      lineageId: marker.graph.lineageId ?? null,
+      sourceLineageId: marker.graph.sourceLineageId ?? null,
+      exportedAt: marker.exportedAt === "" ? null : marker.exportedAt,
+      collections: renamed
     };
   } catch (error) {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
@@ -542,10 +623,14 @@ async function checkEntries(dir: string): Promise<{ id: string; linkState: Knowl
  * The collections file is rewritten with a new id for every collection (see the header); answers
  * old id → new id. Records this build cannot read are kept as they are: they name no collection here.
  */
-async function renameCollections(path: string, idTaken: (id: string) => boolean): Promise<Map<string, string>> {
+async function renameCollections(
+  path: string,
+  idTaken: (id: string) => boolean,
+  idFor?: (source: { id: string; name: string }) => string | undefined
+): Promise<{ sourceId: string; id: string; name: string }[]> {
   const ids = new Map<string, string>();
   const raw = await checkJson(path, COLLECTIONS_FILE);
-  if (raw === undefined) return ids;
+  if (raw === undefined) return [];
   let file: ReturnType<typeof parseKnowledgeCollectionsConfig>;
   try {
     file = parseKnowledgeCollectionsConfig(raw);
@@ -553,15 +638,26 @@ async function renameCollections(path: string, idTaken: (id: string) => boolean)
     refuse(`${COLLECTIONS_FILE} does not read (${(error as Error).message}).`);
   }
   const minted = new Set<string>();
+  // Ids the copy keeps first, so a minted one never takes one of them.
+  for (const collection of file.collections) {
+    const kept = idFor?.({ id: collection.id, name: collection.name });
+    if (kept !== undefined && /^kc_[a-z0-9]{10}$/.test(kept) && !minted.has(kept)) {
+      minted.add(kept);
+      ids.set(collection.id, kept);
+    }
+  }
   const collections = file.collections.map((collection) => {
-    let id = newKnowledgeCollectionId();
-    while (minted.has(id) || ids.has(id) || idTaken(id)) id = newKnowledgeCollectionId();
-    minted.add(id);
-    ids.set(collection.id, id);
+    let id = ids.get(collection.id);
+    if (id === undefined) {
+      id = newKnowledgeCollectionId();
+      while (minted.has(id) || idTaken(id)) id = newKnowledgeCollectionId();
+      minted.add(id);
+      ids.set(collection.id, id);
+    }
     return { ...collection, id };
   });
   await writeFile(path, `${JSON.stringify(serializeKnowledgeCollectionsFile({ ...file, collections }), null, 2)}\n`, { mode: 0o600 });
-  return ids;
+  return file.collections.map((collection) => ({ sourceId: collection.id, id: ids.get(collection.id)!, name: collection.name }));
 }
 
 /** The file's JSON value; undefined when the file is not there. */

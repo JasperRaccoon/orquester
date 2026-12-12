@@ -5,12 +5,12 @@
 
 import React from "react";
 import { CheckCircle2, Loader2 } from "lucide-react";
-import type { ImportKnowledgeGraphResponse } from "@orquester/api";
+import type { ApplyKnowledgeGraphUpdateResponse, ImportKnowledgeGraphResponse } from "@orquester/api";
 
 import { Button, Modal, UploadProgressBar } from "../ui";
 import { formatBytes } from "../system/system-format";
 import { ErrorLine } from "./parts";
-import { importedGraphText } from "./knowledge.logic";
+import { importedGraphText, updatedGraphText } from "./knowledge.logic";
 
 export type KnowledgeGraphTransfer =
   /** `received`/`total`: the download so far (total null until the server answers, or when it sends no length). */
@@ -18,6 +18,8 @@ export type KnowledgeGraphTransfer =
   | { kind: "export"; step: "done"; graphName: string; fileName: string; bytes: number }
   | { kind: "import"; step: "working"; fileName: string; sent: number; total: number }
   | { kind: "import"; step: "done"; fileName: string; result: ImportKnowledgeGraphResponse }
+  /** A copy updated from a graph file (the update dialog applied it). */
+  | { kind: "update"; step: "done"; result: ApplyKnowledgeGraphUpdateResponse }
   | { kind: "export" | "import"; step: "failed"; message: string };
 
 export interface KnowledgeGraphTransferDialogProps {
@@ -28,7 +30,7 @@ export interface KnowledgeGraphTransferDialogProps {
 export const KnowledgeGraphTransferDialog: React.FC<KnowledgeGraphTransferDialogProps> = ({ transfer, onClose }) => {
   if (!transfer) return null;
   const working = transfer.step === "working";
-  const title = transfer.kind === "export" ? "Export graph" : "Import graph";
+  const title = transfer.kind === "export" ? "Export graph" : transfer.kind === "update" ? "Update graph" : "Import graph";
   const dismiss = working ? () => undefined : onClose;
   return (
     <Modal open onClose={dismiss} className="max-w-md" ariaLabel={title}>
@@ -90,6 +92,15 @@ export const KnowledgeGraphTransferDialog: React.FC<KnowledgeGraphTransferDialog
               No chat sees it yet. Open it to chats without a profile in “Edit”, or pick it in an Agent Profile.
             </p>
             {transfer.result.graph.error && <ErrorLine>It was imported but could not be opened: {transfer.result.graph.error}</ErrorLine>}
+          </div>
+        )}
+        {transfer.step === "done" && transfer.kind === "update" && (
+          <div role="status" className="space-y-1.5 text-xs leading-relaxed">
+            <p className="flex items-start gap-2 text-neutral-200">
+              <CheckCircle2 size={13} aria-hidden className="mt-0.5 shrink-0 text-ok" />
+              <span className="min-w-0 break-words">{updatedGraphText(transfer.result.graph.name, transfer.result.applied)}.</span>
+            </p>
+            {transfer.result.graph.error && <ErrorLine>It was updated but could not be opened: {transfer.result.graph.error}</ErrorLine>}
           </div>
         )}
         {transfer.step === "failed" && <ErrorLine>{transfer.message}</ErrorLine>}
