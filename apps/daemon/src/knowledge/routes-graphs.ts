@@ -16,16 +16,27 @@
  *   upload is the raw `application/octet-stream` body (never base64 in JSON), streamed to a scratch
  *   file capped at `MAX_UPLOAD_BYTES` and removed before the answer; a refusal that leaves the body
  *   unread closes the connection.
+ * - Updating a copy (spec docs/superpowers/specs/2026-12-12-knowledge-graph-update-from-file-design.md):
+ *   `POST graphs/import?offerUpdate=1` answers 200 `KnowledgeGraphUpdateOffer` when the file's graph
+ *   is a copy here (without the flag: today's 409 `KNOWLEDGE_GRAPH_EXISTS`); `POST graphs/:id/update`
+ *   `ApplyKnowledgeGraphUpdateRequest` applies the preview, 200 `ApplyKnowledgeGraphUpdateResponse`;
+ *   `DELETE graphs/:id/update/:previewId` drops it, 204 (also for one already gone). The USER's only.
  */
 
 import { open, type FileHandle } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
+  KNOWLEDGE_GRAPH_IMPORT_OFFER_UPDATE_QUERY,
+  KNOWLEDGE_GRAPH_UPDATE_MODES,
   MAX_UPLOAD_BYTES,
   knowledgeRoutes,
+  type ApplyKnowledgeGraphUpdateRequest,
+  type ApplyKnowledgeGraphUpdateResponse,
   type CreateKnowledgeGraphRequest,
   type ImportKnowledgeGraphResponse,
+  type KnowledgeGraphUpdateMode,
+  type KnowledgeGraphUpdateOffer,
   type KnowledgeGraphView,
   type KnowledgeGraphsResponse,
   type UpdateKnowledgeGraphRequest
@@ -46,10 +57,14 @@ export interface KnowledgeGraphRoutesDeps {
   remove(graphId: string): Promise<void>;
   /** The graph's file, written to `path`; `discard` removes it once it was sent (or could not be). */
   exportGraph(graphId: string): Promise<{ fileName: string; path: string; bytes: number; discard(): Promise<void> }>;
-  /** A scratch path the upload is streamed to (its directory exists). */
-  uploadPath(): Promise<string>;
-  /** A new graph from the graph file at `file`. */
-  importGraph(file: string): Promise<ImportKnowledgeGraphResponse>;
+  /** A scratch path the upload is streamed to (its directory exists). `offerUpdate`: the client can be offered an update. */
+  uploadPath(options: { offerUpdate: boolean }): Promise<string>;
+  /** A new graph from the graph file at `file`, or (`offerUpdate`) the preview of updating its copy here. */
+  importGraph(file: string, options: { offerUpdate: boolean }): Promise<ImportKnowledgeGraphResponse | KnowledgeGraphUpdateOffer>;
+  /** Apply a held preview to its copy. */
+  applyUpdate(graphId: string, request: ApplyKnowledgeGraphUpdateRequest): Promise<ApplyKnowledgeGraphUpdateResponse>;
+  /** Drop a held preview (none: nothing to do). */
+  cancelUpdate(graphId: string, previewId: string): Promise<void>;
   logger?: KnowledgeLogger;
 }
 
@@ -67,6 +82,18 @@ const updateSchema = z.object({
   globalChats: z.boolean().optional()
 });
 const listQuerySchema = z.object({ sessionId: z.string().min(1).max(200).optional() });
+const applyUpdateSchema = z
+  .object({
+    previewId: z.string().min(1).max(200),
+    mode: z.enum(KNOWLEDGE_GRAPH_UPDATE_MODES as [KnowledgeGraphUpdateMode, ...KnowledgeGraphUpdateMode[]])
+  })
+  .strict();
+
+/** `?offerUpdate=1` (or `true`): the client can show an update instead of the refusal. */
+function offersUpdate(query: unknown): boolean {
+  const value = (query as Record<string, unknown> | null)?.[KNOWLEDGE_GRAPH_IMPORT_OFFER_UPDATE_QUERY];
+  return value === "1" || value === "true";
+}
 
 function parse<T extends z.ZodTypeAny>(schema: T, value: unknown, what: string): z.output<T> {
   const parsed = schema.safeParse(value ?? {});
@@ -153,6 +180,25 @@ function registerGraphRoutes(app: FastifyInstance, deps: KnowledgeGraphRoutesDep
     })
   );
 
+  app.post<{ Params: { id: string } }>(
+    `${graphPath}/update`,
+    handle(async (request): Promise<ApplyKnowledgeGraphUpdateResponse> => {
+      userOnly(request);
+      const body = parse(applyUpdateSchema, request.body, "update");
+      return deps.applyUpdate((request.params as { id: string }).id, body);
+    })
+  );
+
+  app.delete<{ Params: { id: string; previewId: string } }>(
+    `${graphPath}/update/:previewId`,
+    handle(async (request, reply) => {
+      userOnly(request);
+      const params = request.params as { id: string; previewId: string };
+      await deps.cancelUpdate(params.id, params.previewId);
+      return reply.code(204).send();
+    })
+  );
+
   app.get<{ Params: { id: string } }>(
     `${graphPath}/export`,
     handle(async (request, reply) => {
@@ -193,6 +239,7 @@ function registerGraphRoutes(app: FastifyInstance, deps: KnowledgeGraphRoutesDep
 
     upload.post(knowledgeRoutes.graphImport, async (request, reply) => {
       let path: string;
+      const offerUpdate = offersUpdate(request.query);
       try {
         if (!deps.settings.enabled()) {
           throw new KnowledgeError("KNOWLEDGE_DISABLED", "The Knowledge Graph plugin is off. Turn it on in Settings → Plugins.");
@@ -202,7 +249,7 @@ function registerGraphRoutes(app: FastifyInstance, deps: KnowledgeGraphRoutesDep
           throw new KnowledgeError("KNOWLEDGE_INVALID", "Send the graph file as an application/octet-stream body.", 415);
         }
         if (declaredLengthExceedsCap(request.headers)) throw tooLarge();
-        path = await deps.uploadPath();
+        path = await deps.uploadPath({ offerUpdate });
       } catch (error) {
         return refuseUnread(reply, error);
       }
@@ -213,8 +260,9 @@ function registerGraphRoutes(app: FastifyInstance, deps: KnowledgeGraphRoutesDep
         return refuseUnread(reply, isUploadTooLarge(error) ? tooLarge() : error);
       }
       try {
-        const result = await deps.importGraph(path);
-        return await reply.code(201).send(result);
+        const result = await deps.importGraph(path, { offerUpdate });
+        // An update is offered, nothing was created yet: 200; a new graph: 201.
+        return await reply.code("update" in result ? 200 : 201).send(result);
       } catch (error) {
         return fail(reply, error);
       } finally {
