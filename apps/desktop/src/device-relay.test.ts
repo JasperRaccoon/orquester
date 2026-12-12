@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -230,11 +231,23 @@ test("a device WebSocket relays frames both ways without the token", async (t) =
   assert.deepEqual(daemon.sockets, ["/ws-device/local/vendor/serve-emu/ws?device=abc"]);
 });
 
+test("the dictation relay forwards binary frames and strips its local token", async t => {
+  const daemon = await serveDaemon(t);
+  const relay = await relayFor(t, daemon.socketPath);
+  const socket = new WebSocket(`${relay.origin.replace(/^http/, "ws")}/ws-speech?token=${relay.token}`);
+  t.after(() => socket.terminate());
+  await once(socket, "open");
+  const pcm = Buffer.from([255, 0, 65, 128]);
+  socket.send(pcm);
+  assert.deepEqual((await once(socket, "message"))[0], pcm);
+  assert.deepEqual(daemon.sockets, ["/ws-speech"]);
+});
+
 test("a WebSocket without the token, or off the device routes, is refused before the daemon", async (t) => {
   const daemon = await serveDaemon(t);
   const relay = await relayFor(t, daemon.socketPath);
   const base = relay.origin.replace(/^http/, "ws");
-  for (const url of [`${base}/ws-device/local/x`, `${base}/ws?token=${relay.token}`, `${base}/ws-browser?token=${relay.token}`]) {
+  for (const url of [`${base}/ws-speech`, `${base}/ws-speech/extra?token=${relay.token}`, `${base}/ws-device/local/x`, `${base}/ws?token=${relay.token}`, `${base}/ws-browser?token=${relay.token}`]) {
     const status = await new Promise<number>((resolve) => {
       const socket = new WebSocket(url);
       socket.once("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));

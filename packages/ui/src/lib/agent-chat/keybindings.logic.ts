@@ -45,6 +45,7 @@ export type ComposerControlCommand =
   | "mode"
   | "account"
   | "plan"
+  | "dictate"
   | "attach"
   | "rewind"
   | "send"
@@ -84,6 +85,9 @@ export function resolveChatShortcut(event: ChatShortcutEventLike): ChatShortcutC
     // Send the head of the queue now, leaving the current draft alone (§7.4).
     return { kind: "steer-queued" };
   }
+  if (event.shiftKey && (key === "d" || event.code === "KeyD")) {
+    return { kind: "control", command: "dictate" };
+  }
   if (event.shiftKey && key === "m") {
     // T3 uses mod+shift+A; that chord is the Attention Center's here (§7.4).
     return { kind: "control", command: "mode" };
@@ -122,6 +126,8 @@ export function chatShortcutLabel(
           return `${modKey}+/`;
         case "effort":
           return `${modKey}+E`;
+        case "dictate":
+          return `${modKey}+Shift+D`;
         case "mode":
           return `${modKey}+Shift+M`;
         default:

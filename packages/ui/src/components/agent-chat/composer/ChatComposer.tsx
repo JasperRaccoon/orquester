@@ -22,6 +22,8 @@ import { useAgentChatDraft } from "../../../lib/agent-chat/hooks";
 import { createEscapeSequence, type EscapeSequence } from "../../../lib/agent-chat/rewind.logic";
 import type { ChatComposerProps } from "../contracts";
 import { ComposerLinkChips } from "./ComposerChips";
+import { useComposerVoice } from "./ComposerVoice";
+import { insertTranscript } from "../../../lib/voice/preferences";
 import { ComposerFooterControls } from "./ComposerFooterControls";
 import { compactsBeforeSend } from "../../../lib/agent-chat/resume-compaction.logic";
 import type { ProfileChipProps } from "./ProfileChip";
@@ -1740,6 +1742,29 @@ function ChatComposerView({
     ]
   );
 
+  // Send after transcription must see the committed draft and the current queue/card gates.
+  const submitRef = React.useRef(submit);
+  submitRef.current = submit;
+  const voice = useComposerVoice({
+    sessionId, active, shell: shellRef, disabled: reverting || sending, submit, draft,
+    sendTarget: () => JSON.stringify([isTurnActive, hasPendingRequest, pendingRequests, planFollowUp?.id]),
+    accept(transcript, intent) {
+      const field = textareaRef.current;
+      if (!field) return;
+      const current = draftRef.current;
+      const applied = insertTranscript(current.text, field.selectionStart, field.selectionEnd, transcript);
+      flushSync(() => {
+        draftRef.current = { ...current, text: applied.text };
+        caretRef.current = applied.cursor;
+        setDraft(state => ({ ...state, text: applied.text }));
+        applyCaret(applied.cursor, { focus: !isMobile });
+      });
+      if (intent) submitRef.current(intent);
+    }
+  });
+  const voiceShortcut = React.useRef(voice.shortcut);
+  voiceShortcut.current = voice.shortcut;
+
   /**
    * "Send later" (`ComposerSchedule`): the whole draft — its quotes, text and uploaded
    * attachments, with the mode and model it would be sent with now — handed to the daemon to send
@@ -1958,6 +1983,10 @@ function ChatComposerView({
       if (!findComposerShortcutTarget(shellRef.current, shortcut.command)) return;
       event.preventDefault();
       event.stopPropagation();
+      if (shortcut.command === "dictate") {
+        if (!event.isComposing) voiceShortcut.current();
+        return;
+      }
       openControl(shortcut.command);
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -2094,7 +2123,7 @@ function ChatComposerView({
     });
     if (intent === null) return;
     event.preventDefault();
-    submit(intent);
+    voice.submit(intent);
   };
 
   // ---------------------------------------------------------------------
@@ -2176,7 +2205,7 @@ function ChatComposerView({
           data-chat-composer-form="true"
           onSubmit={(event) => {
             event.preventDefault();
-            submit("foreground");
+            voice.submit("foreground");
           }}
           className={cn(
             // Opaque on purpose: the timeline scrolls BEHIND this overlay, and
@@ -2187,6 +2216,7 @@ function ChatComposerView({
             collapsed && "py-1.5"
           )}
         >
+          {voice.notice}
           <ComposerQuotes quotes={draft.quotes} onRemove={removeQuote} disabled={reverting} />
 
           <ComposerAttachments
@@ -2302,19 +2332,20 @@ function ChatComposerView({
             <div className="flex items-end gap-1">
             {onScheduleTurn && planFollowUp === null ? (
               <ComposerSchedule
-                disabledReason={reverting ? REVERT_RUNNING_REASON : !sendable ? "Write a message to send later" : (uploadBlock ?? countBlock)}
+                disabledReason={voice.recording || voice.waiting ? "Finish dictation first" : reverting ? REVERT_RUNNING_REASON : !sendable ? "Write a message to send later" : (uploadBlock ?? countBlock)}
                 onSchedule={scheduleDraft}
                 returnFocusTo={returnFocusToField}
               />
             ) : null}
+            {voice.button}
             <ComposerPrimaryActions
               isRunning={isTurnActive}
               showPlanFollowUp={planFollowUp !== null}
               // Quotes are part of the prompt: with a plan waiting they make it a Refine.
-              promptHasText={draft.text.trim().length > 0 || draft.quotes.length > 0}
-              hasSendableContent={sendable}
+              promptHasText={voice.recording || draft.text.trim().length > 0 || draft.quotes.length > 0}
+              hasSendableContent={sendable || voice.recording}
               isSendBusy={sending}
-              sendDisabledReason={sendDisabledReason}
+              sendDisabledReason={voice.waiting ? "Waiting for dictation" : sendDisabledReason}
               willQueue={willQueue}
               pendingSendLabel={pendingWording?.sendLabel ?? null}
               onInterrupt={interrupt}

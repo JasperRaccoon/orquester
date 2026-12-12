@@ -1,3 +1,7 @@
+import { SPEECH_SOCKET } from "@orquester/api";
+import { speechModelsDir } from "@orquester/config";
+import { SpeechEngine } from "./speech/engine.ts";
+import { serveSpeech } from "./speech/socket.ts";
 import type {
   AccountSummary,
   AccountTestResult,
@@ -1744,7 +1748,9 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     toolDirs: ["/opt/orquester-tools", ...(gduAtBoot ? [gduAtBoot] : [])],
     secretPaths: ["/etc/orquester"]
   });
+  const speech = new SpeechEngine(speechModelsDir(paths.baseDir));
   const services: Services = {
+    speech,
     buildInfo,
     authSessions,
     secondFactor,
@@ -2185,6 +2191,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // audio encoders (daemon children) stop.
     await desktops.shutdown();
     desktopAudio.shutdown();
+    speech.shutdown();
     await stopHttp();
     const unixClosed = unixServer.close();
     unixServer.server.closeAllConnections?.();
@@ -2339,6 +2346,7 @@ interface Services {
   desktops: DesktopManager;
   /** Per-desktop Opus encoders behind /ws-desktop-audio. */
   desktopAudio: DesktopAudioHub;
+  speech: SpeechEngine;
   urlWatcher: UrlWatcher;
   /**
    * The agent-chat half: the supervised agent host, the chat tab records and
@@ -5510,6 +5518,15 @@ export function createServer(
   // plugin; the agent host's token and sync routes on the unix socket only.
   services.boxWiring?.registerRoutes(app, options.mode);
   void app.register(async (instance) => {
+    instance.get(SPEECH_SOCKET, { websocket: true }, (socket, request) => {
+      const token = (request.query as { token?: unknown }).token;
+      if (!authorizeSocket(typeof token === "string" ? token : undefined, socket)) {
+        socket.close(1008, "unauthorized");
+        return;
+      }
+      serveSpeech(socket, services.speech);
+    });
+
     instance.get("/ws", { websocket: true }, (socket, request) => {
       if (!authorizeSocket((request.query as { token?: string }).token, socket)) {
         socket.close(1008, "unauthorized");
@@ -5876,6 +5893,7 @@ export function createServer(
         url.startsWith("/mcp") ||
         url.startsWith("/devtools-frontend") ||
         url.startsWith("/ws-devtools") ||
+        path === SPEECH_SOCKET ||
         DESKTOP_WS_PREFIXES.some((prefix) => url.startsWith(prefix)) ||
         DEVICE_WS_PREFIXES.some((prefix) => url.startsWith(prefix));
       if (request.method !== "GET" || isApi) {

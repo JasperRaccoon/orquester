@@ -1,3 +1,4 @@
+export * from "./speech.ts";
 import type { ClientConfig, DaemonConfig } from "@orquester/config";
 import { workflowRoutes, type ProfileReferencesResponse, type WorkflowSessionOwner } from "./workflows/types.ts";
 import type { KnowledgeSessionOwner } from "./knowledge.ts";

@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
-import { describe,it } from "node:test";
+import { describe, it } from "node:test";
 
-import {
-resolveChatShortcut,
-type ChatShortcutEventLike
-} from "./keybindings.logic";
+import { resolveChatShortcut, type ChatShortcutEventLike } from "./keybindings.logic";
 
 const key = (overrides: Partial<ChatShortcutEventLike>): ChatShortcutEventLike => ({
   key: "a",
@@ -16,6 +13,12 @@ const key = (overrides: Partial<ChatShortcutEventLike>): ChatShortcutEventLike =
 });
 
 describe("resolveChatShortcut", () => {
+  it("resolves dictation once for a held chord", () => {
+    const chord = key({ key: "D", shiftKey: true, ctrlKey: true });
+    assert.deepEqual(resolveChatShortcut(chord), { kind: "control", command: "dictate" });
+    assert.equal(resolveChatShortcut({ ...chord, repeat: true }), null);
+  });
+
   it("interrupts on a bare Escape", () => {
     assert.deepEqual(resolveChatShortcut(key({ key: "Escape" })), { kind: "interrupt" });
   });
