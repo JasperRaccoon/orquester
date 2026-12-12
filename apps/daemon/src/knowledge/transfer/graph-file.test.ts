@@ -237,6 +237,7 @@ test("a graph file unpacks into a graph directory ready for its record: the same
     entryIds: [ENTRY_A, ENTRY_B],
     counts: { entries: 2, collections: 1, concepts: 1 },
     lineageId: null,
+    sourceLineageId: null,
     exportedAt: NOW.toISOString()
   });
   assert.deepEqual(collections.map((collection) => [collection.sourceId, collection.name, collection.id !== COLLECTION]), [[COLLECTION, "Contracts", true]]);
@@ -370,8 +371,8 @@ test("anything that is not a graph file this build reads refuses the whole file 
 test("a graph file is peeked at without unpacking it: its lineage id and entry ids, or nothing for what is not a graph file", async (t) => {
   const source = await sourceGraph(t);
   const lineageId = "kl_aaaaaaaaaaaaaaaa";
-  assert.deepEqual(await peekGraphFile(await exported(source, "legal.zip", lineageId)), { lineageId, entryIds: [ENTRY_A, ENTRY_B] });
-  assert.deepEqual(await peekGraphFile(await exported(source, "before-updates.zip")), { lineageId: null, entryIds: [ENTRY_A, ENTRY_B] }, "a file from before updates has no lineage id");
+  assert.deepEqual(await peekGraphFile(await exported(source, "legal.zip", lineageId)), { lineageId, sourceLineageId: null, entryIds: [ENTRY_A, ENTRY_B] });
+  assert.deepEqual(await peekGraphFile(await exported(source, "before-updates.zip")), { lineageId: null, sourceLineageId: null, entryIds: [ENTRY_A, ENTRY_B] }, "a file from before updates has no lineage id");
   assert.deepEqual(await readdir(source.root).then((names) => names.sort()), ["before-updates.zip", "legal.zip", "source-appdir"], "nothing was written beside the files");
 
   const files = Object.fromEntries(await unzip(join(source.root, "legal.zip")));
@@ -390,7 +391,7 @@ test("a graph file is peeked at without unpacking it: its lineage id and entry i
   }
   // A lineage id that is not one reads as none.
   const odd = await zipOf(join(source.root, "odd.zip"), { ...files, [KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE]: JSON.stringify({ ...marker, graph: { ...marker.graph, lineageId: "../kg_root000000" } }) });
-  assert.deepEqual(await peekGraphFile(odd), { lineageId: null, entryIds: [ENTRY_A, ENTRY_B] });
+  assert.deepEqual(await peekGraphFile(odd), { lineageId: null, sourceLineageId: null, entryIds: [ENTRY_A, ENTRY_B] });
   const notZip = join(source.root, "notes.zip");
   await writeFile(notZip, "these are my notes");
   assert.equal(await peekGraphFile(notZip), null);

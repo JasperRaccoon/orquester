@@ -499,8 +499,12 @@ export class KnowledgeGraphRegistry {
     for (const { name, match } of aside) {
       const path = join(graphsDir, name);
       const id = match?.[1];
-      if (id !== undefined && id !== KNOWLEDGE_ROOT_GRAPH_ID && !(await exists(join(graphsDir, id)))) {
-        await rename(path, join(graphsDir, id));
+      // The graph's directory is missing, or holds no record (a swap whose way back failed, whose
+      // empty place a store then opened): the copy moved aside is the graph, and comes back.
+      const inPlace = id === undefined ? "" : join(graphsDir, id);
+      if (id !== undefined && id !== KNOWLEDGE_ROOT_GRAPH_ID && !(await exists(knowledgeGraphRecordPath(inPlace)))) {
+        await rm(inPlace, { recursive: true, force: true });
+        await rename(path, inPlace);
         this.logger.warn(`knowledge: an update of graphs/${id} did not finish; the graph is back as it was before it`);
         continue;
       }

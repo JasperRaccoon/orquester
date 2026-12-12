@@ -370,3 +370,18 @@ test("deleting the root graph removes its baseline with its other own files", as
   await registry.removeFiles(KNOWLEDGE_ROOT_GRAPH_ID);
   assert.deepEqual((await readdir(knowledgeGraphPluginDir(appdir))).sort(), ["graphs", "runtime"]);
 });
+
+test("an update whose swap and way back both failed: the place a store opened without a record gives way to the copy moved aside", async (t) => {
+  const appdir = await appdirOf(t);
+  const registry = await open(appdir);
+  const copy = await registry.adoptImported(await unpackedImport(appdir, "one"), { name: "Copy", description: "", subject: "", prompts: "neutral" });
+  const graphsDir = knowledgeGraphsDir(appdir);
+  await rename(copy.dir, join(graphsDir, `.replaced-${copy.info.id}-1000`));
+  // A store opened the empty place: an entries directory, no record.
+  await mkdir(join(copy.dir, "entries"), { recursive: true });
+
+  const again = await open(appdir);
+  assert.deepEqual(again.list().map((graph) => graph.info.name).sort(), ["Copy", "Main"]);
+  assert.equal(await readFile(join(copy.dir, "entries", "ke_bbbbbbbbbbbb.md"), "utf8"), "---\nid: ke_bbbbbbbbbbbb\n---\nbody\n", "the copy is back, not deleted");
+  assert.deepEqual((await readdir(graphsDir)).filter((name) => name.startsWith(".")), []);
+});

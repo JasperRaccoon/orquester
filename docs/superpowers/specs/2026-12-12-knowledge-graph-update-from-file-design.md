@@ -1,6 +1,6 @@
 # Knowledge Graph plugin: update an imported graph from a newer graph file
 
-Status: approved 2026-12-12.
+Status: approved 2026-12-12; implemented.
 
 Builds on `2026-12-03-knowledge-graph-export-import-design.md` (graph files) and
 `2026-12-03-knowledge-multiple-graphs-design.md` (graphs). Where this text is vague, the current
@@ -128,6 +128,9 @@ laid out are the builder's, following the mockup.
      receiving the original's file). *(My call: restoring one's own graph from a file, and taking
      a partner's changes back, are different features.)*
   4. A file matching two graphs is refused.
+  5. A file exported from a copy carries its own source's lineage id (`graph.sourceLineageId`), and
+     is never matched by documents alone (rule 2): a partner's copy sent back to a graph that is
+     itself an import from before updates, or a sibling copy, is refused as today. *(From review.)*
 
 ### The baseline
 
@@ -188,8 +191,11 @@ documents, collections created here and every change made here are gone.
 
 ### Applying
 
-- Refused while the copy has a linking run recorded, as an export is. No run starts on the copy
-  between the confirmation and the swap.
+- Refused while the copy has a linking run recorded, as an export is; the preview is kept, so the
+  update can be asked again once linking has finished. No run starts on the copy between the
+  confirmation and the swap. An export and an update of one graph never run at once.
+- Refused when the copy holds documents or collection records this build cannot read (written by
+  a newer Orquester): the update could neither keep nor show them. *(From review.)*
 - The preview is applied only if the copy has not changed since it was computed (any save, edit,
   delete or collection change, or another update): otherwise "Import the file again".
 - The new directory is built in the transfer scratch area, then swapped with the copy's in one

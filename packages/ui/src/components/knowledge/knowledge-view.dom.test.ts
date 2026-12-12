@@ -1195,6 +1195,13 @@ describe("the Knowledge view", () => {
         assert.ok(calls.includes(`cancel:${COPY}:kgu_preview01`));
       });
 
+      it("leaving the Knowledge view with the preview open drops it", async () => {
+        await showOffer();
+        act(() => root.unmount());
+        await settle();
+        assert.deepEqual(calls.filter((c) => c.startsWith("cancel")), [`cancel:${COPY}:kgu_preview01`]);
+      });
+
       it("says when the file is older, when there is nothing to update, and when the copy predates updates", async () => {
         await showOffer(updatePreview({ older: true, nothingToUpdate: true, exact: false, lastReceived: null }));
         assert.deepEqual([...updateDialog().querySelectorAll("[data-notice]")].map((n) => n.getAttribute("data-notice")), ["older", "nothing", "inexact"]);

@@ -33,7 +33,13 @@ export const knowledgeGraphExportMarkerSchema = z
          * The exporting graph's lineage id (update-from-file spec): a copy of it is updated by its
          * files. Absent from files exported before updates (and read as absent when malformed).
          */
-        lineageId: z.string().regex(/^kl_[a-z0-9]{16}$/).optional().catch(undefined)
+        lineageId: z.string().regex(/^kl_[a-z0-9]{16}$/).optional().catch(undefined),
+        /**
+         * When the exporting graph is itself a copy: the lineage id of its source. A copy's file is
+         * never taken for an update of a copy matched by its documents alone (it may be a partner's
+         * copy sent back to the source, or a sibling copy). Absent: an original, or before updates.
+         */
+        sourceLineageId: z.string().regex(/^kl_[a-z0-9]{16}$/).optional().catch(undefined)
       })
       .passthrough(),
     /** What the file holds, for the import's notice; never trusted over the files themselves. */

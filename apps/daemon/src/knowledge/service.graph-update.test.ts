@@ -68,7 +68,7 @@ async function setup(t: TestContext) {
     await knowledge.settled();
   };
   /** A graph file another server exported: these entries (all in one collection), under this lineage id (none: from before updates). */
-  const fileOf = async (name: string, ids: string[], lineageId?: string): Promise<string> => {
+  const fileOf = async (name: string, ids: string[], lineageId?: string, sourceLineageId?: string): Promise<string> => {
     const graphDir = join(elsewhere, name);
     await mkdir(knowledgeEntriesDir(elsewhere, graphDir), { recursive: true });
     for (const id of ids) await writeFile(join(knowledgeEntriesDir(elsewhere, graphDir), `${id}.md`), entryFile(id, [CONTRACTS]));
@@ -79,7 +79,7 @@ async function setup(t: TestContext) {
       path,
       appdir: elsewhere,
       graphDir,
-      graph: { name: "Legal", description: "Company legal documents.", subject: "Contracts.", prompts: "neutral", ...(lineageId ? { lineageId } : {}) },
+      graph: { name: "Legal", description: "Company legal documents.", subject: "Contracts.", prompts: "neutral", ...(lineageId ? { lineageId } : {}), ...(sourceLineageId ? { sourceLineageId } : {}) },
       concepts: 0,
       mykgVersion: null,
       exclusive: (task) => task(),
@@ -256,4 +256,45 @@ test("an update asked while the copy is being linked is refused and its preview 
   await h.knowledge.cancelGraphUpdate(copy.id, cancelled.previewId);
   assert.deepEqual(await scratch(), []);
   await assert.rejects(h.knowledge.applyGraphUpdate(copy.id, { previewId: cancelled.previewId, mode: "mirror" }), (error: unknown) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_NOT_FOUND");
+});
+
+test("a copy's file sent back to a graph that is itself an import from before updates is refused, not offered as an update of it", async (t) => {
+  const h = await setup(t);
+  const registry = await h.registry();
+  // "Original" here is an import made before updates: it counts as a copy, with no source known.
+  const original = await registry.create({ name: "Original" });
+  const path = knowledgeGraphRecordPath(original.dir);
+  await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, "utf8")), prompts: "neutral" }));
+  await putEntries(h.appdir, original.dir, [A, B]);
+  await h.start();
+  // It is exported (it gets a lineage id), a partner imports it, and exports their copy back.
+  const exported = await h.knowledge.exportGraph(original.info.id);
+  const lineage = (await peekGraphFile(exported.path))!.lineageId!;
+  await exported.discard();
+  const sentBack = await h.fileOf("partner-copy", [A, B], OTHER, lineage);
+  await assert.rejects(h.knowledge.importGraph(sentBack, { offerUpdate: true }), refusedAsHere("Original"));
+  // The same documents from an original's file (no source of its own) are still an update of it.
+  const answer = await h.knowledge.importGraph(await h.fileOf("original-again", [A, B], OTHER), { offerUpdate: true });
+  assert.ok("update" in answer && answer.update.graph.id === original.info.id);
+  await h.knowledge.cancelGraphUpdate(original.info.id, answer.update.previewId);
+});
+
+test("an update is never built from an unpacked file that went away, and a copy holding what this build cannot read is not offered one", async (t) => {
+  const h = await setup(t);
+  await h.start();
+  const copy = (await h.knowledge.importGraph(await h.fileOf("legal", [A, B], SOURCE))).graph;
+  const copyDir = knowledgeGraphDir(h.appdir, copy.id);
+  const newer = await h.fileOf("legal-2", [A, B, C], SOURCE);
+  const answer = await h.knowledge.importGraph(newer, { offerUpdate: true });
+  assert.ok("update" in answer);
+  // The unpacked file loses its documents (what a drop racing with the update would do).
+  const [unpacked] = (await readdir(knowledgeGraphsDir(h.appdir))).filter((name) => name.startsWith(".transfer-"));
+  await rm(join(knowledgeGraphsDir(h.appdir), unpacked!, "entries"), { recursive: true, force: true });
+  await assert.rejects(h.knowledge.applyGraphUpdate(copy.id, { previewId: answer.update.previewId, mode: "mirror" }), (error: unknown) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_NOT_FOUND");
+  assert.deepEqual((await readdir(knowledgeEntriesDir(h.appdir, copyDir))).sort(), [`${A}.md`, `${B}.md`], "the copy is as it was");
+
+  // A document of the copy that this build cannot read.
+  await writeFile(join(knowledgeEntriesDir(h.appdir, copyDir), "ke_zzzzzzzzzzzz.md"), "---\nid: ke_zzzzzzzzzzzz\nlinkState: [newer]\n---\n");
+  await assert.rejects(h.knowledge.importGraph(newer, { offerUpdate: true }), (error: unknown) => error instanceof KnowledgeError && error.code === "KNOWLEDGE_INVALID" && /cannot read/.test(error.message));
+  assert.deepEqual((await readdir(knowledgeGraphsDir(h.appdir))).filter((name) => name.startsWith(".")), [], "nothing left unpacked");
 });

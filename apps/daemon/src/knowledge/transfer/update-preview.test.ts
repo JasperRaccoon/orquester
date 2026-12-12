@@ -106,6 +106,7 @@ async function preview(root: string, scenario: Scenario): Promise<Awaited<Return
     graph: { name: "Legal", description: "", subject: "", prompts: "neutral" },
     entryIds: scenario.file.map((doc) => doc.id).sort(),
     counts: { entries: scenario.file.length, collections: collections.length, concepts: 420 },
+    sourceLineageId: null,
     lineageId: scenario.lineageId === undefined ? "kl_sourcesourcesour" : scenario.lineageId,
     exportedAt: scenario.exportedAt === undefined ? "2026-12-10T09:00:00.000Z" : scenario.exportedAt,
     collections

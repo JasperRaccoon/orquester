@@ -26,13 +26,11 @@ import {
 import { knowledgeCollectionsPath, parseKnowledgeCollectionsConfig, type KnowledgeGraphBaselineRecord } from "@orquester/config";
 
 import { readTextOrNull } from "../store/fs.ts";
-import { fingerprintKnowledgeEntry, readGraphEntryMetas } from "./baseline.ts";
+import { fingerprintKnowledgeEntry, readGraphEntryBody, readGraphEntryMetas } from "./baseline.ts";
 import type { UnpackedGraphFile } from "./graph-file.ts";
 import { paragraphDiff } from "./text-diff.ts";
 import type { KnowledgeGraphUpdatePlan } from "./update-plan.ts";
 
-/** Body diffs computed between two yields to the event loop. */
-const DIFF_BATCH = 16;
 /** The rebuild estimate's rule (`linking/service.ts`): about 4 characters a token, one myKG task per ~16k tokens of an entry. */
 const CHARS_PER_TOKEN = 4;
 const TOKENS_PER_TASK = 16_000;
@@ -78,7 +76,7 @@ export interface ComputeUpdatePreviewOptions {
   conceptsBefore: number;
 }
 
-type Entry = { meta: KnowledgeEntryMeta; body: string };
+type Entry = { meta: KnowledgeEntryMeta; body: string; size: number };
 
 interface Changed {
   id: string;
@@ -94,8 +92,9 @@ export async function computeUpdatePreview(
 ): Promise<{ preview: Omit<KnowledgeGraphUpdatePreview, "previewId" | "expiresAt" | "graph">; plan: KnowledgeGraphUpdatePlan }> {
   const { baseline, unpacked } = options;
   const exact = baseline !== null;
-  const fileEntries = await readGraphEntryMetas(options.appdir, options.unpackedDir);
-  const copyEntries = await readGraphEntryMetas(options.appdir, options.copyDir);
+  // Without their bodies: those of the listed changed documents are read one at a time, for their diffs.
+  const fileEntries = await readGraphEntryMetas(options.appdir, options.unpackedDir, { bodies: false });
+  const copyEntries = await readGraphEntryMetas(options.appdir, options.copyDir, { bodies: false });
   const copyCollections = await readCollections(options.appdir, options.copyDir);
 
   // Collection ids: the unpacked file already uses the copy's ids where they matched.
@@ -167,8 +166,8 @@ export async function computeUpdatePreview(
 
   // What each choice leaves.
   const ownCollectionIds = new Set(ownEntries.flatMap((entry) => entry.meta.collections));
-  const tasks = ownEntries.reduce((sum, { meta, body }) => {
-    const tokens = Math.ceil((meta.title.length + body.length) / CHARS_PER_TOKEN);
+  const tasks = ownEntries.reduce((sum, { meta, size }) => {
+    const tokens = Math.ceil((meta.title.length + size) / CHARS_PER_TOKEN);
     return sum + Math.max(1, Math.ceil(tokens / TOKENS_PER_TASK));
   }, 0);
   const concepts = { before: options.conceptsBefore, after: unpacked.counts.concepts };
@@ -190,6 +189,10 @@ export async function computeUpdatePreview(
   const fileChanged = added.length + updated.length + removed.length + collectionsAdded.length + collectionsRenamed.length + collectionsRemoved.length > 0;
   const fileExportedAt = unpacked.exportedAt;
   const lastExportedAt = baseline === null || baseline.exportedAt === "" ? null : baseline.exportedAt;
+  const bodies = {
+    file: (id: string) => readGraphEntryBody(options.appdir, options.unpackedDir, id),
+    copy: (id: string) => readGraphEntryBody(options.appdir, options.copyDir, id)
+  };
   const preview: Omit<KnowledgeGraphUpdatePreview, "previewId" | "expiresAt" | "graph"> = {
     file: { graphName: unpacked.graph.name, exportedAt: fileExportedAt },
     lastReceived: baseline === null ? null : { exportedAt: lastExportedAt, at: baseline.receivedAt },
@@ -198,13 +201,13 @@ export async function computeUpdatePreview(
     nothingToUpdate: !fileChanged && edited.length === 0 && deleted.length === 0,
     fileChanges: {
       added: listOf(added),
-      updated: await changedListOf(updated, fileSourceIdOf, copySourceIdOf),
+      updated: await changedListOf(updated, fileSourceIdOf, copySourceIdOf, bodies),
       removed: listOf(removed),
       collections: { added: collectionsAdded, renamed: collectionsRenamed, removed: collectionsRemoved }
     },
     localChanges: {
       own: listOf(own),
-      edited: await changedListOf(edited, fileSourceIdOf, copySourceIdOf),
+      edited: await changedListOf(edited, fileSourceIdOf, copySourceIdOf, bodies),
       deleted: listOf(deleted),
       collections: collectionsHere
     },
@@ -260,12 +263,14 @@ function listOf(docs: KnowledgeGraphUpdateDoc[]): KnowledgeGraphUpdateList<Knowl
 async function changedListOf(
   docs: Changed[],
   fileSourceIdOf: ReadonlyMap<string, string>,
-  copySourceIdOf: ReadonlyMap<string, string>
+  copySourceIdOf: ReadonlyMap<string, string>,
+  bodies: { file(id: string): Promise<string>; copy(id: string): Promise<string> }
 ): Promise<KnowledgeGraphUpdateList<KnowledgeGraphUpdateChangedDoc>> {
   const listed = [...docs].sort(byTitle).slice(0, KNOWLEDGE_GRAPH_UPDATE_LIST_MAX);
   const items: KnowledgeGraphUpdateChangedDoc[] = [];
   for (const [i, doc] of listed.entries()) {
-    if (i > 0 && i % DIFF_BATCH === 0) await yieldToLoop();
+    // Every diff may take a while on a long document: the event loop gets a turn between two.
+    if (i > 0) await yieldToLoop();
     const file = doc.file.meta;
     const copy = doc.copy.meta;
     const fields: KnowledgeGraphUpdateField[] = [];
@@ -281,7 +286,7 @@ async function changedListOf(
       changedIn: doc.changedIn,
       fields,
       ...(copy.title === file.title ? {} : { titleHere: copy.title }),
-      body: bodyChanged ? paragraphDiff(doc.copy.body, doc.file.body, KNOWLEDGE_GRAPH_UPDATE_DIFF_MAX_CHARS) : null
+      body: bodyChanged ? paragraphDiff(await bodies.copy(doc.id), await bodies.file(doc.id), KNOWLEDGE_GRAPH_UPDATE_DIFF_MAX_CHARS) : null
     });
   }
   return { count: docs.length, items };

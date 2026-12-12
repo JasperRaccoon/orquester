@@ -33,7 +33,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import {
@@ -66,11 +66,16 @@ import {
   knowledgeClusterLabelsPath,
   knowledgeConceptFamiliesPath,
   knowledgeConceptMergesPath,
+  knowledgeCollectionsPath,
   knowledgeConceptSummariesPath,
   knowledgeEntriesDir,
+  knowledgeGraphBaselinePath,
+  knowledgeGraphDir,
+  knowledgeGraphRecordPath,
   knowledgeGraphTransferPath,
   knowledgeIndexDir,
   knowledgeStatePath,
+  parseKnowledgeCollectionsConfig,
   readKnowledgeLinkingState
 } from "@orquester/config";
 
@@ -259,6 +264,42 @@ function alreadyHere(holder: KnowledgeGraphEntry): KnowledgeError {
 }
 
 /** Whether a graph's state on disk records a linking run (one a linking module that is not running would resume). */
+/**
+ * Refused when the copy holds documents or collection records this build cannot read: an update
+ * would replace the copy's directory, and what it cannot read it could neither keep nor show.
+ */
+async function assertCopyReadable(appdir: string, copy: KnowledgeGraphEntry, readable: number): Promise<void> {
+  const names = (await readdir(knowledgeEntriesDir(appdir, copy.dir)).catch(() => [] as string[])).filter((name) => /^ke_[a-z0-9]{12}\.md$/.test(name));
+  let rejected = 0;
+  const text = await readTextOrNull(knowledgeCollectionsPath(appdir, copy.dir)).catch(() => null);
+  if (text !== null) {
+    try {
+      rejected = parseKnowledgeCollectionsConfig(JSON.parse(text)).rejected.length;
+    } catch {
+      rejected = 1;
+    }
+  }
+  if (names.length > readable || rejected > 0) {
+    throw new KnowledgeError(
+      "KNOWLEDGE_INVALID",
+      `The graph "${copy.info.name}" holds documents or collections this Orquester cannot read (written by a newer one?), so it cannot be updated from a file. Update Orquester first.`
+    );
+  }
+}
+
+/** The unpacked file of a held update still holds every entry the plan names (nothing dropped it meanwhile). */
+async function assertUnpackedWhole(appdir: string, held: HeldKnowledgeGraphUpdate): Promise<void> {
+  const names = new Set(await readdir(knowledgeEntriesDir(appdir, held.dir)).catch(() => [] as string[]));
+  if (!held.plan.fileEntryIds.every((id) => names.has(`${id}.md`))) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", UPDATE_GONE_MESSAGE);
+}
+
+async function exists(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    () => false
+  );
+}
+
 async function runRecorded(statePath: string): Promise<boolean> {
   const text = await readTextOrNull(statePath).catch(() => null);
   if (text === null) return false;
@@ -472,6 +513,8 @@ export class KnowledgeService {
   private profileChain: Promise<void> = Promise.resolve();
   /** Update previews held for their update, by preview id: at most one per copy. */
   private readonly previews = new Map<string, HeldPreview>();
+  /** Graphs being exported or updated now: an export and an update of one graph never overlap. */
+  private readonly transfersOf = new Set<string>();
 
   constructor(options: KnowledgeServiceOptions) {
     this.options = options;
@@ -1152,7 +1195,8 @@ export class KnowledgeService {
           description: entry.info.description,
           subject: entry.info.subject,
           prompts: entry.info.prompts ?? (entry.info.root ? "original" : "neutral"),
-          ...(lineageId ? { lineageId } : {})
+          ...(lineageId ? { lineageId } : {}),
+          ...(entry.sourceLineageId ? { sourceLineageId: entry.sourceLineageId } : {})
         },
         concepts: opening.graph.counts().nodes,
         mykgVersion: this.runtime.current()?.mykgVersion ?? null,
@@ -1160,7 +1204,15 @@ export class KnowledgeService {
         maxBytes: MAX_UPLOAD_BYTES,
         now: new Date()
       });
-    const { bytes } = await (opening.linking.withoutRuns ? opening.linking.withoutRuns(write) : write());
+    // Not while the graph is being updated (its directory is swapped); an update waits for this export.
+    if (this.transfersOf.has(entry.info.id)) throw new KnowledgeError("KNOWLEDGE_BUSY", "This graph is being exported or updated. Try again once that has finished.");
+    this.transfersOf.add(entry.info.id);
+    let bytes: number;
+    try {
+      ({ bytes } = await (opening.linking.withoutRuns ? opening.linking.withoutRuns(write) : write()));
+    } finally {
+      this.transfersOf.delete(entry.info.id);
+    }
     return { fileName: knowledgeGraphFileName(entry.info.name), path, bytes, discard: () => rm(path, { force: true }).catch(() => undefined) };
   }
 
@@ -1264,12 +1316,18 @@ export class KnowledgeService {
    *    graph, one made here, a copy of another lineage — and so does
    * 4. a file two graphs could be the copy of.
    */
-  private async copyFor(file: { lineageId: string | null; entryIds: readonly string[] }): Promise<KnowledgeGraphEntry | null> {
+  private async copyFor(file: { lineageId: string | null; sourceLineageId: string | null; entryIds: readonly string[] }): Promise<KnowledgeGraphEntry | null> {
     const holders = await this.graphsHolding(file.entryIds);
     const lineage = file.lineageId;
     const byLineage = lineage === null ? [] : this.graphs().filter((entry) => entry.sourceLineageId === lineage);
+    // By documents alone (a copy from before lineage ids): only an original's file, never a copy's
+    // (a partner's copy sent back to its source, or a sibling copy).
     const copies =
-      byLineage.length > 0 ? byLineage : holders.filter((entry) => entry.imported && entry.sourceLineageId === null && (lineage === null || entry.lineageId !== lineage));
+      byLineage.length > 0
+        ? byLineage
+        : file.sourceLineageId !== null
+          ? []
+          : holders.filter((entry) => entry.imported && entry.sourceLineageId === null && (lineage === null || entry.lineageId !== lineage));
     if (copies.length > 1) {
       throw new KnowledgeError(
         "KNOWLEDGE_GRAPH_EXISTS",
@@ -1310,6 +1368,7 @@ export class KnowledgeService {
     const opening = await this.ready(copy.info.id);
     // Taken first, between two writes: anything saved while the preview is made makes it stale.
     const fingerprint = await opening.store.exclusive(async () => copyFingerprint(opening.store));
+    await assertCopyReadable(this.options.appdir, copy, opening.store.listMeta().length);
     const baseline = await readGraphBaseline(opening.dir);
     const dir = knowledgeGraphTransferPath(this.options.appdir, randomUUID());
     await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
@@ -1368,20 +1427,27 @@ export class KnowledgeService {
    */
   async applyGraphUpdate(graphId: string, request: ApplyKnowledgeGraphUpdateRequest): Promise<ApplyKnowledgeGraphUpdateResponse> {
     const registry = await this.readyGraphs();
-    const preview = this.previews.get(request.previewId);
-    if (!preview || preview.held.graphId !== graphId || preview.held.expiresAt <= Date.now()) {
-      if (preview && preview.held.expiresAt <= Date.now()) await this.dropPreview(request.previewId);
+    const busy = (): KnowledgeError => new KnowledgeError("KNOWLEDGE_BUSY", "This graph is being linked. Update it once linking has finished.");
+    // Asked first, before the preview is taken: a copy being linked keeps its preview, and the
+    // update can be asked again once linking has finished.
+    const copyEntry = registry.get(graphId);
+    if (copyEntry && (await runRecorded(knowledgeStatePath(this.options.appdir, copyEntry.dir)))) throw busy();
+    if (this.transfersOf.has(graphId)) {
+      throw new KnowledgeError("KNOWLEDGE_BUSY", "This graph is being exported or updated. Try again once that has finished.");
+    }
+    // Looked up and taken in one step (no await between): a preview dropped meanwhile (expired,
+    // replaced by a newer one, applied by another request) is never applied.
+    const found = this.previews.get(request.previewId);
+    if (!found || found.held.graphId !== graphId || found.held.expiresAt <= Date.now()) {
+      if (found && found.held.expiresAt <= Date.now()) await this.dropPreview(request.previewId);
       throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", UPDATE_GONE_MESSAGE);
     }
-    // A copy being linked keeps its preview: the update can be asked again once linking has finished.
-    const copyEntry = registry.get(graphId);
-    if (copyEntry && (await runRecorded(knowledgeStatePath(this.options.appdir, copyEntry.dir)))) {
-      throw new KnowledgeError("KNOWLEDGE_BUSY", "This graph is being linked. Update it once linking has finished.");
-    }
-    // Taken: the same preview is never applied twice.
-    this.takePreview(request.previewId);
+    const preview = this.takePreview(request.previewId);
+    if (preview !== found) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", UPDATE_GONE_MESSAGE);
     const { held } = preview;
     let linking: number;
+    let keep = false;
+    this.transfersOf.add(graphId);
     try {
       const entry = registry.get(graphId);
       if (!entry) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", UPDATE_GONE_MESSAGE);
@@ -1389,10 +1455,11 @@ export class KnowledgeService {
       const opening = await this.ready(graphId);
       if (opening.store !== preview.store || copyFingerprint(opening.store) !== preview.fingerprint) throw stale();
       linking = await this.withoutRunsOn(opening, async () => {
-        if (await runRecorded(knowledgeStatePath(this.options.appdir, opening.dir))) {
-          throw new KnowledgeError("KNOWLEDGE_BUSY", "This graph is being linked. Update it once linking has finished.");
-        }
+        if (await runRecorded(knowledgeStatePath(this.options.appdir, opening.dir))) throw busy();
+        // The unpacked file is still whole: never build a copy from what is not there.
+        await assertUnpackedWhole(this.options.appdir, held);
         const built = await buildUpdatedGraph({ appdir: this.options.appdir, copyDir: opening.dir, dir: held.dir, plan: held.plan, mode: request.mode, now: new Date() });
+        await assertUnpackedWhole(this.options.appdir, held);
         await this.onQueue(async () => {
           if (this.registry !== registry) throw new KnowledgeError("KNOWLEDGE_DISABLED", DISABLED_MESSAGE);
           if (this.openings.get(graphId) !== opening) throw stale();
@@ -1406,15 +1473,21 @@ export class KnowledgeService {
             const replaced = await registry.replaceGraphDir(graphId, held.dir, { ...preview.record, sourceLineageId: held.plan.sourceLineageId });
             if (!replaced) throw new KnowledgeError("KNOWLEDGE_NOT_FOUND", "No such graph.");
           } finally {
-            // The new directory, or the copy as it was when the swap failed.
-            await this.openGraph(graphId);
+            // The new directory, or the copy as it was when the swap failed. Never a directory without
+            // its record (a swap whose way back failed too): the next start puts the copy back.
+            if (await readTextOrNull(knowledgeGraphRecordPath(knowledgeGraphDir(this.options.appdir, graphId))).catch(() => null)) await this.openGraph(graphId);
           }
         });
         return built.linking;
       });
+    } catch (error) {
+      // Refused only because linking was going on (nothing was built yet): the preview is held again.
+      if (error instanceof KnowledgeError && error.code === "KNOWLEDGE_BUSY" && !(await exists(knowledgeGraphBaselinePath(held.dir))) && this.holdAgain(preview)) keep = true;
+      throw error;
     } finally {
+      this.transfersOf.delete(graphId);
       // Consumed by the swap, or left over by a refusal.
-      await rm(held.dir, { recursive: true, force: true }).catch(() => undefined);
+      if (!keep) await rm(held.dir, { recursive: true, force: true }).catch(() => undefined);
     }
     this.graphsChanged();
     const reopened = this.openings.get(graphId);
@@ -1447,6 +1520,18 @@ export class KnowledgeService {
       }
       throw error;
     }
+  }
+
+  /** A preview taken for an update that was refused before anything was built: held again, under its expiry. False when it has expired or the service stopped. */
+  private holdAgain(preview: HeldPreview): boolean {
+    const left = preview.held.expiresAt - Date.now();
+    if (left <= 0 || this.stopped || this.previews.has(preview.held.previewId)) return false;
+    // A newer preview of the copy made meanwhile wins.
+    if ([...this.previews.values()].some((other) => other.held.graphId === preview.held.graphId)) return false;
+    const timer = setTimeout(() => void this.dropPreview(preview.held.previewId), left);
+    timer.unref();
+    this.previews.set(preview.held.previewId, { ...preview, timer });
+    return true;
   }
 
   /** Take a preview out of the held ones, its unpacked file left for the caller. */

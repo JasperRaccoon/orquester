@@ -195,7 +195,7 @@ export interface WriteGraphFileOptions {
   path: string;
   appdir: string;
   graphDir: string;
-  graph: { name: string; description: string; subject: string; prompts: KnowledgeGraphPrompts; lineageId?: string };
+  graph: { name: string; description: string; subject: string; prompts: KnowledgeGraphPrompts; lineageId?: string; sourceLineageId?: string };
   /** The concepts the graph shows now (the marker's count, for the import's notice). */
   concepts: number;
   /** The installed myKG's version, when one is installed. */
@@ -276,7 +276,8 @@ export async function writeGraphFile(options: WriteGraphFileOptions): Promise<{ 
         description: options.graph.description,
         subject: options.graph.subject,
         prompts: options.graph.prompts,
-        ...(options.graph.lineageId ? { lineageId: options.graph.lineageId } : {})
+        ...(options.graph.lineageId ? { lineageId: options.graph.lineageId } : {}),
+        ...(options.graph.sourceLineageId ? { sourceLineageId: options.graph.sourceLineageId } : {})
       },
       counts: { entries: counts.entries, collections: counts.collections, concepts: session === null ? 0 : options.concepts },
       mykg: { version: session === null ? null : options.mykgVersion, session }
@@ -372,7 +373,7 @@ const PEEK_MARKER_MAX_BYTES = 64 * 1024;
  * (not a zip, no marker, a name `extractZip` would refuse, too many entries, an encrypted or
  * oversized marker): the unpack then refuses it with the proper reason.
  */
-export async function peekGraphFile(file: string): Promise<{ lineageId: string | null; entryIds: string[] } | null> {
+export async function peekGraphFile(file: string): Promise<{ lineageId: string | null; sourceLineageId: string | null; entryIds: string[] } | null> {
   let zip: yauzl.ZipFile;
   try {
     zip = await yauzl.openPromise(file, { lazyEntries: true, autoClose: false, decodeStrings: true, validateEntrySizes: true, strictFileNames: false });
@@ -409,7 +410,7 @@ export async function peekGraphFile(file: string): Promise<{ lineageId: string |
     if (markerText === null) return null;
     const read = readKnowledgeGraphExportMarker(JSON.parse(markerText));
     if (read.kind !== "marker") return null;
-    return { lineageId: read.marker.graph.lineageId ?? null, entryIds: entryIds.sort() };
+    return { lineageId: read.marker.graph.lineageId ?? null, sourceLineageId: read.marker.graph.sourceLineageId ?? null, entryIds: entryIds.sort() };
   } catch {
     return null;
   } finally {
@@ -425,6 +426,8 @@ export interface UnpackedGraphFile {
   counts: { entries: number; collections: number; concepts: number };
   /** The exporting graph's lineage id; null for a file exported before updates. */
   lineageId: string | null;
+  /** The lineage id of the exporting graph's own source, when it was a copy; null otherwise. */
+  sourceLineageId: string | null;
   /** When the file was exported (ISO); null when it does not say. */
   exportedAt: string | null;
   /** Every collection the file had: its id in the file, its id now (in the unpacked directory), its name. */
@@ -496,6 +499,7 @@ export async function unpackGraphFile(options: UnpackGraphFileOptions): Promise<
       entryIds: entries.map((entry) => entry.id),
       counts: { entries: entries.length, collections: collectionIds.size, concepts: session === null ? 0 : marker.counts.concepts },
       lineageId: marker.graph.lineageId ?? null,
+      sourceLineageId: marker.graph.sourceLineageId ?? null,
       exportedAt: marker.exportedAt === "" ? null : marker.exportedAt,
       collections: renamed
     };

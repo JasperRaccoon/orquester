@@ -4,7 +4,7 @@
 // with titles and the changed paragraphs; then the update, or a cancel that drops the preview.
 // Nothing changes until the primary button is pressed; while it applies, it cannot be dismissed.
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ChevronRight, Info, Loader2 } from "lucide-react";
 import {
   knowledgeGraphFileName,
@@ -63,8 +63,22 @@ const UpdateDialog: React.FC<KnowledgeGraphUpdateDialogProps & { offer: Knowledg
   const mirror = mode === "mirror";
   const copyName = preview.graph.name;
 
+  // Applied or cancelled: the preview is the daemon's no more. Otherwise leaving (the view goes away
+  // with the dialog open) cancels it, so its upload is not kept until it expires.
+  const settled = useRef(false);
+  const live = useRef({ api, graphId: preview.graph.id, previewId: preview.previewId });
+  live.current = { api, graphId: preview.graph.id, previewId: preview.previewId };
+  useEffect(
+    () => () => {
+      const { api: client, graphId, previewId } = live.current;
+      if (!settled.current && client) cancelKnowledgeGraphUpdate(client, graphId, previewId);
+    },
+    []
+  );
+
   const close = (): void => {
     if (busy) return;
+    settled.current = true;
     if (api) cancelKnowledgeGraphUpdate(api, preview.graph.id, preview.previewId);
     onClose();
   };
@@ -74,6 +88,7 @@ const UpdateDialog: React.FC<KnowledgeGraphUpdateDialogProps & { offer: Knowledg
     setError(null);
     try {
       const done = await applyKnowledgeGraphUpdate(api, preview.graph.id, { previewId: preview.previewId, mode });
+      settled.current = true;
       onApplied(done);
     } catch (failure) {
       setError(knowledgeErrorText(failure));
