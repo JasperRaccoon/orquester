@@ -17,7 +17,7 @@ Use the repository-root `./deploy.sh` for provisioning and deployment commands.
   (`lib/ensure-web-fallback.sh`; see "Releases" below).
 - `opencode.env.example` → optional per-launcher proxy env; copy to
   `/var/lib/orquester/daemon/env/opencode.env` (chmod 600) to affect only OpenCode sessions.
-- `Caddyfile` → `/etc/caddy/Caddyfile` (set your real domain or a sslip.io host).
+- `Caddyfile` → `/etc/caddy/Caddyfile` (see [Caddy site updates](#caddy-site-updates)).
 - `provision-devtools.sh` → run once per VPS as root: installs system build deps, the scoped-sudo
   drop-in (`sudoers.d/orquester-pkg`), and user-space tools (`devtools-user.sh`: `uv`, `cargo-audit`).
   First-time provisioning runs it, so any **new** VPS gets session dev tooling + scoped sudo out of
@@ -88,7 +88,7 @@ then the completion marker). A failed build deletes the directory it created and
 release as it was. Then, in this order: the warm-up of the daemon's tsx cache (best-effort, bounded by
 `WARM_TIMEOUT`, default 600 s in `warm-release.sh`), the version stamp, the new release's host setup
 (`ensure-public-url.sh`, `ensure-web-fallback.sh`, the update tooling when `tooling/` has none, and
-`install-unit.sh`), the swap of `/opt/orquester` to the new release, then of
+`install-unit.sh`), the [Caddy site update](#caddy-site-updates), the swap of `/opt/orquester` to the new release, then of
 `/opt/orquester-previous` to the one that was live (each symlink replaced atomically), and the
 restart: the only interruption is the restart's "Reconnecting…". A release that fails its health
 check is flipped back to the previous one and restarted, without a rebuild. A complete release
@@ -283,6 +283,26 @@ The daemon detects it through the registry probe; no config needed. Profiles
 If Chromium can't sandbox on the host, the daemon retries with --no-sandbox
 and the UI shows a shield warning on the tab.
 
+### Caddy site updates
+
+`./deploy.sh deploy` and self-update run `deploy/lib/ensure-caddy.mjs` before switching releases.
+The helper looks for the target domain in `/etc/caddy/Caddyfile`. Without a target domain
+(including self-update), it uses the host in `ORQUESTER_PUBLIC_URL` from `/etc/orquester/daemon.env`.
+It checks the installed site on every update, so a host that missed an earlier change catches up.
+
+The helper replaces only a single-host site whose directives match a version of
+`deploy/Caddyfile` in the release history. It keeps the domain, other sites, file owner and
+permissions. Blank lines, indentation and standalone comments inside the block are ignored
+when matching and may be replaced with the template. An up-to-date site needs no reload.
+Custom directives, aliases and symlinked files are left alone with a warning in the deploy
+output or `journalctl -u orquester-update`. To manage a site by hand, add an inline comment
+to its opening line, e.g. `chat.example.net { # manual`.
+
+The helper validates the full candidate with `caddy validate`, replaces the file atomically and
+runs `systemctl reload caddy`. A validation or reload failure stops the deploy before the daemon
+restarts and leaves the original file in place. If the new release fails its health check,
+the updater restores the previous Caddyfile and reloads Caddy.
+
 ### Desktop tabs — host packages and CSP
 
 Desktop tabs (Linux GUI apps on a virtual display, with audio) need
@@ -294,16 +314,15 @@ PulseAudio or ffmpeg, desktops still run, without sound. `GET /api/desktops/host
 
 The audio decoder's WebAssembly fallback needs `'wasm-unsafe-eval'` in the `@app`
 block's `script-src` (it allows compiling WebAssembly only, not JS `eval`). The
-template `Caddyfile` has it; when deploying, make the same change in the live
-`/etc/caddy/Caddyfile` and `systemctl reload caddy`.
+template includes this. For a manually managed site, add it to the live
+`/etc/caddy/Caddyfile` and run `systemctl reload caddy`.
 
 ### Voice dictation
 
 Web and PWA clients need HTTPS or localhost, microphone permission and WebSocket upgrades for
-`/ws-speech`. For an existing deployment, set `microphone=(self)` only in the `@app` block of
-`/etc/caddy/Caddyfile` as shown in the template. Keep `microphone=()` on `@devtools` and
-`@visuals`. Validate the configuration and run `systemctl reload caddy`. Updates leave the live
-Caddyfile in place.
+`/ws-speech`. [Caddy site updates](#caddy-site-updates) enable `microphone=(self)` only in
+the `@app` block. On a manually managed proxy, apply that policy to the app and keep
+`microphone=()` on `@devtools` and `@visuals`. Validate and reload the proxy, then refresh open tabs.
 
 The daemon downloads the selected GGUF model and Silero under `<appdir>/daemon/speech-models`
 on first use. Allow outbound HTTPS to Hugging Face and its download hosts. Budget about 753 MB
@@ -316,8 +335,8 @@ An agent can publish an HTML page that renders inline in its chat thread. The
 web client frames it from `/api/agent-visuals/*` (a signed, short-lived URL),
 which needs its own `header @visuals` block: the daemon's sandbox CSP plus
 `frame-ancestors 'self'` and no `X-Frame-Options: DENY`, and that path excluded
-from `@app`. The template `Caddyfile` has both; when deploying, reconcile the
-live `/etc/caddy/Caddyfile` with it and `systemctl reload caddy`, or inline
+from `@app`. The template `Caddyfile` has both. On a manually managed site, reconcile the
+live `/etc/caddy/Caddyfile` with it and run `systemctl reload caddy`, or inline
 pages show as blocked frames on the web (the desktop app is unaffected).
 
 Never commit the real `daemon.env`.

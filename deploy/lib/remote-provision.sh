@@ -271,9 +271,8 @@ curl -fsS --retry 600 --retry-delay 1 --retry-max-time 600 --retry-connrefused h
   || curl -fsS --max-time 10 http://127.0.0.1:47831/health; echo
 
 log "6/7 Caddy vhost for $DOMAIN"
-# Re-run safe: never clobber an existing Caddyfile that drifted from the
-# template (hand reconciliation after a template update is expected — the
-# deploy payload explicitly tells the operator to do it).
+# Provision leaves an existing installation alone. Deploy and self-update reconcile
+# known Orquester sites without replacing other sites in the same file.
 caddy_new="$(mktemp)"
 sed "s|orquester.example.com|$DOMAIN|" deploy/Caddyfile > "$caddy_new"
 if [ ! -f /etc/caddy/Caddyfile ]; then
@@ -283,7 +282,7 @@ elif cmp -s "$caddy_new" /etc/caddy/Caddyfile; then
   log "Caddyfile already up to date"
 else
   log "WARNING: /etc/caddy/Caddyfile differs from the repo template — leaving it"
-  log "         untouched. Reconcile manually, then: systemctl reload caddy"
+  log "         untouched. Deploy updates known Orquester sites. Review custom sites manually."
 fi
 rm -f "$caddy_new"
 

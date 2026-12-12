@@ -16,9 +16,9 @@
 # built in a fresh worktree beside the live one (pnpm install -> SPA build -> Go + orq-agent
 # (best-effort) -> voxl + gdu (best-effort) -> native-module guard -> chown -> completion marker)
 # -> warm-up (best-effort) -> version stamp -> host setup (public URL, web fallback, missing update
-# tooling, units) -> switch the link(s) -> restart -> health. Nothing the running daemon uses is
-# touched before the switch, so a failed build changes nothing. If the new release never turns
-# healthy, the link flips back to the previous release (no rebuild), which is restarted and
+# tooling, units) -> sync the Caddy site -> switch the link(s) -> restart -> health. A failed
+# build changes nothing. If the new release never turns healthy, Caddy is restored and the link
+# flips back to the previous release (no rebuild), which is restarted and
 # health-checked, and the deploy still fails. After a healthy deploy of a layout-aware release, its
 # update scripts go to $RELEASES_DIR/tooling (what self-update runs), and releases no longer needed
 # are deleted (prune_releases). A plain checkout at $REPO_DIR (a real directory with .git/, from
@@ -35,8 +35,8 @@
 #   RELEASE_MIN_FREE_MB  free space (MB) the releases volume must have before a build (default 4096)
 #   WARM_TIMEOUT  seconds the warm-up may take before it is stopped (passed on to warm-release.sh;
 #                 unset: its default)
-#   ENV_FILE, REPO_DIR, RELEASES_DIR, PREVIOUS_LINK, NODE_BIN, HEALTH_URL, PROC_ROOT
-#                 for local testing only (defaults /etc/orquester/daemon.env, /opt/orquester,
+#   ENV_FILE, CADDY_FILE, REPO_DIR, RELEASES_DIR, PREVIOUS_LINK, NODE_BIN, HEALTH_URL, PROC_ROOT
+#                 for local testing only (defaults /etc/orquester/daemon.env, /etc/caddy/Caddyfile, /opt/orquester,
 #                 /opt/orquester-releases, /opt/orquester-previous, /usr/bin/node,
 #                 http://127.0.0.1:47831/health, /proc)
 # Once the target's worktree exists (before its build), a target whose own layout-aware
@@ -61,6 +61,7 @@ PREVIOUS_LINK="${PREVIOUS_LINK:-/opt/orquester-previous}"
 RESET_REF="${RESET_REF:-origin/$BRANCH}"
 DOMAIN="${DOMAIN:-}"
 ENV_FILE="${ENV_FILE:-/etc/orquester/daemon.env}"
+CADDY_FILE="${CADDY_FILE:-/etc/caddy/Caddyfile}"
 NODE_BIN="${NODE_BIN:-/usr/bin/node}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:47831/health}"
 # A loaded host can take minutes to bring the daemon up — the first start after a large update
@@ -345,18 +346,10 @@ prev_link_before="$(readlink -- "$PREVIOUS_LINK" 2>/dev/null || true)"
 prev_dir_before="$(readlink -f -- "$PREVIOUS_LINK" 2>/dev/null || true)"
 old_head="${ORQ_UPDATE_OLD_HEAD:-$live_sha}"
 
-# Base the Caddyfile-drift check on the last SUCCESSFUL deploy, not the live release: a deploy that
-# failed after the switch leaves another release live, and on the retry old==new would silently
-# skip the reconcile reminder. The same release is the one a failed health check rolls back to.
+# A failed deploy rolls back to the last successful release when it is still available.
 state_file="$SHARED_GIT/orq-last-deployed-head"
-drift_base="$old_head"
-last_ok=""
-if last_ok="$($SUDO cat "$state_file" 2>/dev/null)" \
-   && g rev-parse --verify --quiet "$last_ok^{commit}" >/dev/null 2>&1; then
-  drift_base="$last_ok"
-else
-  last_ok=""
-fi
+last_ok="$($SUDO cat "$state_file" 2>/dev/null || true)"
+g rev-parse --verify --quiet "$last_ok^{commit}" >/dev/null 2>&1 || last_ok=""
 
 # ---------- The target release ----------
 # `git clone --bare` sets no fetch refspec; origin/<branch> must resolve.
@@ -492,12 +485,6 @@ if [ "$reused" -eq 0 ]; then
     exit 1
   fi
   mark_complete "$target_dir" "$new_head"
-fi
-
-if ! g diff --quiet "$drift_base" "$new_head" -- deploy/Caddyfile; then
-  echo "[remote-update] NOTE: deploy/Caddyfile changed (${drift_base:0:7}..${new_head:0:7})."
-  echo "[remote-update]       Reconcile /etc/caddy/Caddyfile by hand (it has the real domain"
-  echo "[remote-update]       substituted), then: ${SUDO:+$SUDO }systemctl reload caddy"
 fi
 
 # Fill the daemon's transpile cache for the release before the switch, so the restart doesn't
@@ -688,6 +675,22 @@ prune_releases() {
   g worktree prune 9<&- 8<&-
 }
 
+# The UI can reload as soon as the new daemon responds. Apply its headers first. The helper
+# prints a backup path only when it replaced the file and reloaded Caddy. Keep that backup
+# until the new release is healthy, including through a failure partway through the switch.
+restore_caddy() {
+  # A health check can take minutes. Never roll back edits made by the operator in that time.
+  if [ "$($SUDO sha256sum -- "$CADDY_FILE")" != "$caddy_checksum" ]; then
+    warn "ERROR: $CADDY_FILE changed during the deploy. Left it intact. Previous configuration: $caddy_backup"
+    exit 1
+  fi
+  warn "Restoring the previous Caddy configuration."
+  if ! $SUDO mv -fT -- "$caddy_backup" "$CADDY_FILE" || ! $SUDO systemctl reload caddy; then
+    warn "ERROR: could not restore Caddy. Check $CADDY_FILE and the caddy service."
+    exit 1
+  fi
+}
+
 # ---------- Switch ----------
 warm_release "$target_dir"
 write_stamp "$target_dir" "$new_head"
@@ -695,6 +698,19 @@ if ! prepare_host "$target_dir"; then
   warn "host setup failed — NOT switching or restarting: the daemon keeps running its release, and $REPO_DIR still points at it."
   warn "The steps that ran before the failure stay: lines added to $ENV_FILE, the update tooling, units installed and systemd reloaded (a changed orquester.service applies at the daemon's next start). Fix the failure and deploy again."
   exit 1
+fi
+caddy_backup=""
+if [ -f "$target_dir/deploy/lib/ensure-caddy.mjs" ]; then
+  if ! caddy_backup="$(cd "$target_dir" && $SUDO "$NODE_BIN" deploy/lib/ensure-caddy.mjs \
+      "$CADDY_FILE" "$ENV_FILE" "$DOMAIN" "$live_sha" </dev/null)"; then
+    warn "Caddy setup failed — NOT switching or restarting. Check the proxy configuration and deploy again."
+    exit 1
+  fi
+  if [ -n "$caddy_backup" ]; then
+    caddy_checksum="$($SUDO sha256sum -- "$CADDY_FILE")"
+    trap restore_caddy EXIT
+    say "Updated the Orquester site and reloaded Caddy."
+  fi
 fi
 if [ "$converting" -eq 1 ]; then
   # Step 4 of the conversion: the plain checkout moves into the releases dir and $REPO_DIR becomes
@@ -754,6 +770,10 @@ if ! restart_healthy; then
   echo "[remote-update] ROLLBACK FAILED: ${revert_sha:0:7} did not come back healthy either — the daemon is NOT healthy (it may be down)." >&2
   echo "[remote-update] Act now: ${SUDO:+$SUDO }systemctl status orquester; ${SUDO:+$SUDO }journalctl -u orquester -n 200" >&2
   exit 4
+fi
+if [ -n "$caddy_backup" ]; then
+  trap - EXIT
+  $SUDO rm -f -- "$caddy_backup" || warn "WARNING: could not remove Caddy backup $caddy_backup"
 fi
 printf '%s\n' "$new_head" | $SUDO tee "$state_file" >/dev/null
 went_live_healthy "$target_dir"

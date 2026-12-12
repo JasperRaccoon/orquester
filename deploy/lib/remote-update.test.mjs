@@ -36,6 +36,10 @@ const HAS_FLOCK = spawnSync("sh", ["-c", "command -v flock"]).status === 0;
 const PRE_LAYOUT_SCRIPT = "#!/usr/bin/env bash\n# a remote-update.sh from before releases (no layout marker)\nexit 0\n";
 
 const STUBS = {
+  caddy: `#!/usr/bin/env bash
+echo "caddy $1" >> "$STUB_DIR/calls"
+[ "$1" = validate ] && [ ! -f "$STUB_DIR/invalid-config" ]
+`,
   pnpm: `#!/usr/bin/env bash
 echo "pnpm $* cwd=$PWD live=$(readlink -f "$REPO_DIR")" >> "$STUB_DIR/calls"
 if [ "$1" = "install" ] && [ -f "$STUB_DIR/fail-install" ]; then exit 1; fi
@@ -44,6 +48,9 @@ exit 0
   systemctl: `#!/usr/bin/env bash
 echo "systemctl $*" >> "$STUB_DIR/calls"
 case "$1" in
+  reload)
+    [ "$2" = caddy ] && [ ! -f "$STUB_DIR/reload-failed" ] || exit 1
+    cp "$STUB_DIR/../Caddyfile" "$STUB_DIR/active-caddy" ;;
   restart) cp "$REPO_DIR/HEALTH" "$STUB_DIR/running"; git -C "$REPO_DIR" rev-parse HEAD >> "$STUB_DIR/restarts" ;;
   is-active) if [ "$(cat "$STUB_DIR/running" 2>/dev/null)" = "ok" ] && [ ! -f "$STUB_DIR/all-unhealthy" ]; then echo active; else echo failed; exit 3; fi ;;
   is-failed) exit 1 ;;
@@ -129,6 +136,9 @@ function hostEnv(env = {}) {
     REPO_DIR: repo,
     RELEASES_DIR: releases,
     PREVIOUS_LINK: previous,
+    ENV_FILE: join(root, "daemon.env"),
+    CADDY_FILE: join(root, "Caddyfile"),
+    DOMAIN: "",
     PROC_ROOT: proc,
     RELEASE_MIN_FREE_MB: "0",
     NODE_BIN: join(stubs, "bin", "node"),
@@ -197,6 +207,92 @@ beforeEach(setUpHost);
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
+});
+
+const site = "chat.example.net";
+const caddyHelper = { "deploy/lib/ensure-caddy.mjs": readFileSync(join(dirname(SCRIPT), "ensure-caddy.mjs"), "utf8") };
+const template = readFileSync(join(dirname(SCRIPT), "../Caddyfile"), "utf8");
+const oldTemplate = template.replace("microphone=(self)", "microphone=()");
+const installed = (text) => text.replace("orquester.example.com", site);
+const otherSite = 'other.example.net {\n    header Permissions-Policy "microphone=()"\n}\n';
+const reloads = () => calls().filter((line) => line === "systemctl reload caddy");
+
+function caddyHost() {
+  const env = { NODE_BIN: process.execPath };
+  const file = join(root, "Caddyfile");
+  writeFileSync(file, otherSite + installed(oldTemplate) + "# local footer\n", { mode: 0o640 });
+  writeFileSync(join(root, "daemon.env"), `ORQUESTER_PUBLIC_URL=https://${site}/\n`);
+  release("ok", "1.1.0", { "deploy/Caddyfile": oldTemplate, "scripts/ensure-node-native.mjs": "" });
+  // The host already installed the dictation release, but its updater only printed a reminder.
+  release("ok", "1.2.0", { "deploy/Caddyfile": template });
+  const before = deploy(env);
+  assert.equal(before.code, 0, before.out + before.err);
+  return { env, file };
+}
+
+test("self-update catches up a stale Caddy site even without a new template diff, then deploy leaves it alone", () => {
+  const { env, file } = caddyHost();
+  release("ok", "1.3.0", caddyHelper);
+  const status = join(root, "status.json");
+  const result = spawnSync("bash", [join(dirname(SCRIPT), "self-update.sh")], {
+    encoding: "utf8",
+    env: hostEnv({ ...env, UPDATE_SCRIPT: SCRIPT, REQUEST_FILE: join(root, "request"), STATUS_FILE: status })
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(JSON.parse(readFileSync(status, "utf8")).state, "succeeded");
+  assert.equal(readFileSync(file, "utf8"), otherSite + installed(template) + "# local footer\n");
+  assert.equal(lstatSync(file).mode & 0o777, 0o640);
+  assert.ok(calls().indexOf("systemctl reload caddy") < calls().lastIndexOf("systemctl restart orquester"));
+  assert.equal(reloads().length, 1);
+  assert.equal(deploy({ ...env, DOMAIN: site, SUDO: join(stubs, "bin", "fake-sudo") }).code, 0);
+  assert.equal(reloads().length, 1);
+});
+
+test("deploy uses the target domain through sudo and keeps a custom site untouched", () => {
+  const { env, file } = caddyHost();
+  rmSync(join(root, "daemon.env"));
+  const ssh = { ...env, DOMAIN: site, SUDO: join(stubs, "bin", "fake-sudo") };
+  const old = readFileSync(file, "utf8");
+  release("ok", "1.3.0", caddyHelper);
+  for (const custom of [old.replace("encode zstd gzip", "encode gzip"), old.replace(`${site} {`, `${site} { # manual`)]) {
+    writeFileSync(file, custom);
+    const skipped = deploy(ssh);
+    assert.equal(skipped.code, 0, skipped.out + skipped.err);
+    assert.match(skipped.err, /WARNING.*Caddyfile/);
+    assert.equal(readFileSync(file, "utf8"), custom);
+    assert.deepEqual(reloads(), []);
+  }
+
+  writeFileSync(file, old.replace("    @app", "\n    @app"));
+  const updated = deploy(ssh);
+  assert.equal(updated.code, 0, updated.out + updated.err);
+  assert.equal(readFileSync(file, "utf8"), otherSite + installed(template) + "# local footer\n");
+  assert.equal(reloads().length, 1);
+});
+
+test("Caddy validation and reload failures keep the running release and file, a failed restart also reverts Caddy", () => {
+  const { env, file } = caddyHost();
+  const healthy = head();
+  const original = readFileSync(file, "utf8");
+  release("ok", "1.3.0", caddyHelper);
+  for (const failure of ["invalid-config", "reload-failed"]) {
+    writeFileSync(join(stubs, failure), "");
+    const result = deploy(env);
+    assert.equal(result.code, 1, result.out + result.err);
+    assert.deepEqual(restarts(), [healthy]);
+    assert.equal(head(), healthy);
+    assert.equal(lastDeployed(), healthy);
+    assert.equal(readFileSync(file, "utf8"), original);
+    assert.equal(reloads().length, failure === "invalid-config" ? 0 : 1);
+    rmSync(join(stubs, failure));
+  }
+
+  release("fail", "1.4.0");
+  const reverted = deploy(env);
+  assert.equal(reverted.code, 3, reverted.out + reverted.err);
+  assert.equal(head(), healthy);
+  assert.equal(readFileSync(file, "utf8"), original);
+  assert.equal(readFileSync(join(stubs, "active-caddy"), "utf8"), original);
 });
 
 test("a plain checkout becomes the release it runs, and each release is built in its own directory before the link moves to it", () => {

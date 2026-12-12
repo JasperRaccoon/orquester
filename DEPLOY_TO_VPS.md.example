@@ -51,8 +51,8 @@ without executing anything.
   and a stale/broken `dist` restarted into.
 - **Verification is observed state** — health endpoint + live bundle hash, not
   SSH output. After a web change, hard-reload the browser (Cmd/Ctrl+Shift+R).
-- **Caddy** — if `deploy/Caddyfile` changed, the deploy prints a reminder to
-  reconcile `/etc/caddy/Caddyfile` by hand (it has your real domain in it).
+- **Caddy** — deploy and self-update automatically [update the Orquester site](deploy/README.md#caddy-site-updates)
+  when it matches a shipped template. Check the deploy log for warnings about custom sites.
 
 ## Troubleshooting
 
