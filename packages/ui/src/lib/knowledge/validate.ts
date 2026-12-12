@@ -57,6 +57,21 @@ import { readAccountPolicy, type AccountPolicy } from "@orquester/config";
 import type { KnowledgeNovelty, KnowledgeRelatedReason, KnowledgeSimilarEntry } from "@orquester/api";
 import type { KnowledgeSimilarityCluster, KnowledgeSimilarityEdge, KnowledgeSimilarityGraphResponse, KnowledgeSimilarityNode } from "@orquester/api";
 import type { ImportKnowledgeGraphResponse, KnowledgeGraphView, KnowledgeGraphsResponse } from "@orquester/api";
+import {
+  KNOWLEDGE_GRAPH_UPDATE_DIFF_MAX_CHARS,
+  KNOWLEDGE_GRAPH_UPDATE_LIST_MAX,
+  type ApplyKnowledgeGraphUpdateResponse,
+  type KnowledgeGraphUpdateChangedDoc,
+  type KnowledgeGraphUpdateCollection,
+  type KnowledgeGraphUpdateDoc,
+  type KnowledgeGraphUpdateField,
+  type KnowledgeGraphUpdateList,
+  type KnowledgeGraphUpdateMode,
+  type KnowledgeGraphUpdateOutcome,
+  type KnowledgeGraphUpdatePreview,
+  type KnowledgeTextDiff,
+  type KnowledgeTextDiffPart
+} from "@orquester/api";
 import type {
   KnowledgeBridge,
   KnowledgeConceptMerge,
@@ -954,6 +969,176 @@ export function parseImportKnowledgeGraphResponse(value: unknown): ImportKnowled
   if (!graph) return null;
   const imported = isRecord(value.imported) ? value.imported : {};
   return { graph, imported: { entries: count(imported.entries), collections: count(imported.collections), concepts: count(imported.concepts) } };
+}
+
+// ---------------------------------------------------------------------------
+// Updating a copy from a newer graph file
+// ---------------------------------------------------------------------------
+
+/**
+ * What an import (asked with the offer flag) answered: a new graph (201), or an update offer for
+ * the copy here the file's graph is (200). A daemon that predates updates ignores the flag and
+ * answers a new graph, or refuses as before.
+ */
+export type ImportKnowledgeGraphResult = ({ kind: "imported" } & ImportKnowledgeGraphResponse) | { kind: "update"; preview: KnowledgeGraphUpdatePreview };
+
+/** An import's answer, either kind; null when it is neither readable as an offer nor as a new graph. */
+export function parseImportKnowledgeGraphResult(value: unknown): ImportKnowledgeGraphResult | null {
+  if (isRecord(value) && "update" in value) {
+    const preview = parseKnowledgeGraphUpdatePreview(value.update);
+    return preview ? { kind: "update", preview } : null;
+  }
+  const imported = parseImportKnowledgeGraphResponse(value);
+  return imported ? { kind: "imported", ...imported } : null;
+}
+
+const UPDATE_FIELDS: ReadonlySet<string> = new Set<KnowledgeGraphUpdateField>(["title", "kind", "author", "handle", "url", "postedAt", "collections", "body"]);
+const CHANGED_IN: ReadonlySet<string> = new Set<KnowledgeGraphUpdateChangedDoc["changedIn"]>(["file", "here", "both", "unknown"]);
+
+function parseUpdateDoc(value: unknown): KnowledgeGraphUpdateDoc | null {
+  if (!isRecord(value) || typeof value.id !== "string" || value.id === "") return null;
+  return { id: value.id, title: str(value.title) };
+}
+
+/**
+ * A body diff: its runs in order, the text cut at {@link KNOWLEDGE_GRAPH_UPDATE_DIFF_MAX_CHARS}
+ * (then `truncated`); an unreadable run is left out. Null when it is not a diff.
+ */
+export function parseKnowledgeTextDiff(value: unknown): KnowledgeTextDiff | null {
+  if (!isRecord(value) || !Array.isArray(value.parts)) return null;
+  let truncated = value.truncated === true;
+  let left = KNOWLEDGE_GRAPH_UPDATE_DIFF_MAX_CHARS;
+  const parts: KnowledgeTextDiffPart[] = [];
+  for (const part of value.parts) {
+    if (!isRecord(part)) continue;
+    if (part.kind === "same") {
+      const paragraphs = count(part.paragraphs);
+      if (paragraphs > 0) parts.push({ kind: "same", paragraphs });
+      continue;
+    }
+    if ((part.kind !== "removed" && part.kind !== "added") || typeof part.text !== "string") continue;
+    if (part.text.length > left) {
+      if (left > 0) parts.push({ kind: part.kind, text: part.text.slice(0, left) });
+      truncated = true;
+      break;
+    }
+    left -= part.text.length;
+    parts.push({ kind: part.kind, text: part.text });
+  }
+  return { parts, truncated };
+}
+
+function parseChangedDoc(value: unknown): KnowledgeGraphUpdateChangedDoc | null {
+  const doc = parseUpdateDoc(value);
+  if (!doc || !isRecord(value)) return null;
+  return {
+    ...doc,
+    // A source this build does not know reads as one it cannot tell.
+    changedIn: typeof value.changedIn === "string" && CHANGED_IN.has(value.changedIn) ? (value.changedIn as KnowledgeGraphUpdateChangedDoc["changedIn"]) : "unknown",
+    fields: [...new Set(strings(value.fields).filter((field) => UPDATE_FIELDS.has(field)))] as KnowledgeGraphUpdateField[],
+    ...(typeof value.titleHere === "string" && value.titleHere !== "" ? { titleHere: value.titleHere } : {}),
+    body: parseKnowledgeTextDiff(value.body)
+  };
+}
+
+/** A preview list: at most {@link KNOWLEDGE_GRAPH_UPDATE_LIST_MAX} items, and a count never below them. Null when it is not a list. */
+function updateList<T>(value: unknown, parse: (item: unknown) => T | null): KnowledgeGraphUpdateList<T> | null {
+  if (!isRecord(value)) return null;
+  const items = list(value.items, parse);
+  if (!items) return null;
+  const kept = items.slice(0, KNOWLEDGE_GRAPH_UPDATE_LIST_MAX);
+  return { count: Math.max(count(value.count), items.length), items: kept };
+}
+
+function parseUpdateCollection(value: unknown): KnowledgeGraphUpdateCollection | null {
+  if (!isRecord(value) || typeof value.name !== "string" || value.name === "") return null;
+  return {
+    id: typeof value.id === "string" && value.id !== "" ? value.id : null,
+    name: value.name,
+    ...(typeof value.nameHere === "string" && value.nameHere !== "" ? { nameHere: value.nameHere } : {}),
+    profiles: list(value.profiles, parseProfileRef) ?? []
+  };
+}
+
+const collectionList = (value: unknown): KnowledgeGraphUpdateCollection[] | null => list(value, parseUpdateCollection);
+
+function beforeAfter(value: unknown): { before: number; after: number } | null {
+  if (!isRecord(value) || typeof value.before !== "number" || typeof value.after !== "number") return null;
+  return { before: count(value.before), after: count(value.after) };
+}
+
+/** What one choice would leave; null without its figures. */
+function parseUpdateOutcome(value: unknown): KnowledgeGraphUpdateOutcome | null {
+  if (!isRecord(value)) return null;
+  const entries = beforeAfter(value.entries);
+  const concepts = beforeAfter(value.concepts);
+  if (!entries || !concepts) return null;
+  const linking = isRecord(value.linking) ? value.linking : {};
+  return {
+    entries,
+    concepts,
+    linking: { entries: count(linking.entries), tasks: count(linking.tasks) },
+    collectionsRemoved: collectionList(value.collectionsRemoved) ?? [],
+    entriesRemoved: count(value.entriesRemoved)
+  };
+}
+
+/**
+ * An update preview, or null when any part the dialog shows is missing or not of its shape: a
+ * preview is shown whole or not at all (a list short of its items, a choice without its figures,
+ * would say less than the update does). Items and runs it cannot read are left out on their own.
+ */
+export function parseKnowledgeGraphUpdatePreview(value: unknown): KnowledgeGraphUpdatePreview | null {
+  if (!isRecord(value) || typeof value.previewId !== "string" || value.previewId === "") return null;
+  const graph = parseKnowledgeGraphView(value.graph);
+  if (!graph || !isRecord(value.file) || !isRecord(value.fileChanges) || !isRecord(value.localChanges) || !isRecord(value.outcomes)) return null;
+  const fc = value.fileChanges;
+  const lc = value.localChanges;
+  const added = updateList(fc.added, parseUpdateDoc);
+  const updated = updateList(fc.updated, parseChangedDoc);
+  const removed = updateList(fc.removed, parseUpdateDoc);
+  const fileCollections = isRecord(fc.collections) ? fc.collections : null;
+  const collectionsAdded = collectionList(fileCollections?.added);
+  const collectionsRenamed = collectionList(fileCollections?.renamed);
+  const collectionsRemoved = collectionList(fileCollections?.removed);
+  const own = updateList(lc.own, parseUpdateDoc);
+  const edited = updateList(lc.edited, parseChangedDoc);
+  const deleted = updateList(lc.deleted, parseUpdateDoc);
+  const createdHere = collectionList(lc.collections);
+  const keepOwn = parseUpdateOutcome(value.outcomes["keep-own"]);
+  const mirror = parseUpdateOutcome(value.outcomes.mirror);
+  if (!added || !updated || !removed || !collectionsAdded || !collectionsRenamed || !collectionsRemoved) return null;
+  if (!own || !edited || !deleted || !createdHere || !keepOwn || !mirror) return null;
+  const lastReceived = isRecord(value.lastReceived) && typeof value.lastReceived.at === "string" ? { exportedAt: nullableStr(value.lastReceived.exportedAt), at: value.lastReceived.at } : null;
+  return {
+    previewId: value.previewId,
+    expiresAt: str(value.expiresAt),
+    graph,
+    file: { graphName: str(value.file.graphName), exportedAt: nullableStr(value.file.exportedAt) },
+    lastReceived,
+    // Anything but `true` reads as the comparison that cannot tell who changed what, and says so.
+    exact: value.exact === true,
+    older: value.older === true,
+    nothingToUpdate: value.nothingToUpdate === true,
+    fileChanges: { added, updated, removed, collections: { added: collectionsAdded, renamed: collectionsRenamed, removed: collectionsRemoved } },
+    localChanges: { own, edited, deleted, collections: createdHere },
+    outcomes: { "keep-own": keepOwn, mirror }
+  };
+}
+
+const UPDATE_MODES: ReadonlySet<string> = new Set<KnowledgeGraphUpdateMode>(["keep-own", "mirror"]);
+
+/** An applied update's answer: the copy as it now is, the choice and what was done; null without the copy or a known choice. */
+export function parseApplyKnowledgeGraphUpdateResponse(value: unknown): ApplyKnowledgeGraphUpdateResponse | null {
+  if (!isRecord(value) || typeof value.mode !== "string" || !UPDATE_MODES.has(value.mode)) return null;
+  const graph = parseKnowledgeGraphView(value.graph);
+  if (!graph) return null;
+  const applied = isRecord(value.applied) ? value.applied : {};
+  return {
+    graph,
+    mode: value.mode as KnowledgeGraphUpdateMode,
+    applied: { added: count(applied.added), updated: count(applied.updated), removed: count(applied.removed), linking: count(applied.linking) }
+  };
 }
 
 /** The graphs list, or null when it is not one (a daemon that predates graphs answers 404 instead). */

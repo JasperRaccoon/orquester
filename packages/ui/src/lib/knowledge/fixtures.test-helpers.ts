@@ -6,6 +6,7 @@ import type {
   KnowledgeEntry,
   KnowledgeEntrySummary,
   KnowledgeGraphNode,
+  KnowledgeGraphUpdatePreview,
   KnowledgeGraphView,
   KnowledgeGraphsResponse,
   KnowledgeStatus,
@@ -128,6 +129,101 @@ export function knowledgePlugin(enabled: boolean, overrides: Partial<PluginInfo>
     lastCheckAt: null,
     lastError: null,
     job: "idle",
+    ...overrides
+  };
+}
+
+/**
+ * An update preview for the copy "Main (2)" (the approved mockup's figures): the file adds 18
+ * documents, updates 6 and removes 2, adds, renames and removes a collection (the removed one
+ * selected by the Agent Profile "Sales", kept under Keep their own: a document of the copy's is
+ * in it); here, 12 documents were saved, one of the file's edited, one deleted, and the
+ * collection "Mine" (selected by "Partner") created.
+ */
+export function updatePreview(overrides: Partial<KnowledgeGraphUpdatePreview> = {}): KnowledgeGraphUpdatePreview {
+  return {
+    previewId: "kgu_preview01",
+    expiresAt: "2026-12-12T11:12:00.000Z",
+    graph: legalGraph({ id: "kg_imp0000000", name: "Main (2)", prompts: "original", subject: "", entries: 144, concepts: 3314, collections: 6 }),
+    file: { graphName: "Main", exportedAt: "2026-12-12T10:42:00.000Z" },
+    lastReceived: { exportedAt: "2026-12-03T09:00:00.000Z", at: "2026-12-03T09:30:00.000Z" },
+    exact: true,
+    older: false,
+    nothingToUpdate: false,
+    fileChanges: {
+      added: { count: 18, items: [{ id: "ke_add000000001", title: "Comparison pages that rank" }, { id: "ke_add000000002", title: "Programmatic SEO at scale" }] },
+      updated: {
+        count: 6,
+        items: [
+          {
+            id: "ke_upd000000001",
+            title: "Pricing page teardown",
+            changedIn: "file",
+            fields: ["body"],
+            body: {
+              parts: [
+                { kind: "same", paragraphs: 2 },
+                { kind: "removed", text: "Three tiers, monthly only." },
+                { kind: "added", text: "Three tiers, monthly or yearly." },
+                { kind: "same", paragraphs: 1 },
+                { kind: "added", text: "A free tier for students." }
+              ],
+              truncated: false
+            }
+          },
+          {
+            id: "ke_upd000000002",
+            title: "Alternatives pages",
+            changedIn: "both",
+            fields: ["title", "body"],
+            titleHere: "Alternative pages",
+            body: { parts: [{ kind: "removed", text: "One page per rival." }, { kind: "added", text: "One page per competitor." }], truncated: true }
+          }
+        ]
+      },
+      removed: { count: 2, items: [{ id: "ke_rem000000001", title: "Old ads playbook" }, { id: "ke_rem000000002", title: "Retired pricing test" }] },
+      collections: {
+        added: [{ id: null, name: "Legal ops", profiles: [] }],
+        renamed: [{ id: "kc_seo", name: "SEO & AI Search", nameHere: "SEO", profiles: [] }],
+        removed: [{ id: "kc_oldads", name: "Old ads", profiles: [{ id: "p_sales", name: "Sales" }] }]
+      }
+    },
+    localChanges: {
+      own: { count: 12, items: [{ id: "ke_own000000001", title: "Partner call notes" }] },
+      edited: {
+        count: 1,
+        items: [
+          {
+            id: "ke_edt000000001",
+            title: "Onboarding checklist",
+            changedIn: "here",
+            fields: ["body"],
+            body: { parts: [{ kind: "removed", text: "Our own step." }, { kind: "same", paragraphs: 4 }], truncated: false }
+          }
+        ]
+      },
+      deleted: { count: 1, items: [{ id: "ke_del000000001", title: "Churn study" }] },
+      collections: [{ id: "kc_mine", name: "Mine", profiles: [{ id: "p_partner", name: "Partner" }] }]
+    },
+    outcomes: {
+      "keep-own": {
+        entries: { before: 144, after: 166 },
+        concepts: { before: 3314, after: 3402 },
+        linking: { entries: 12, tasks: 14 },
+        collectionsRemoved: [],
+        entriesRemoved: 2
+      },
+      mirror: {
+        entries: { before: 144, after: 154 },
+        concepts: { before: 3314, after: 3402 },
+        linking: { entries: 0, tasks: 0 },
+        collectionsRemoved: [
+          { id: "kc_oldads", name: "Old ads", profiles: [{ id: "p_sales", name: "Sales" }] },
+          { id: "kc_mine", name: "Mine", profiles: [{ id: "p_partner", name: "Partner" }] }
+        ],
+        entriesRemoved: 14
+      }
+    },
     ...overrides
   };
 }

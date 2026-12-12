@@ -200,9 +200,11 @@ import type {
   UpdateKnowledgeEntryRequest,
   UpdateKnowledgeSettingsRequest
 } from "@orquester/api";
+import { KNOWLEDGE_GRAPH_IMPORT_OFFER_UPDATE_QUERY } from "@orquester/api";
 import type {
+  ApplyKnowledgeGraphUpdateRequest,
+  ApplyKnowledgeGraphUpdateResponse,
   CreateKnowledgeGraphRequest,
-  ImportKnowledgeGraphResponse,
   KnowledgeGraphView,
   KnowledgeGraphsResponse,
   UpdateKnowledgeGraphRequest
@@ -213,7 +215,8 @@ import {
   parseKnowledgeEntriesResponse,
   parseKnowledgeFacetsResponse,
   parseKnowledgeGraphResponse,
-  parseImportKnowledgeGraphResponse,
+  parseApplyKnowledgeGraphUpdateResponse,
+  parseImportKnowledgeGraphResult,
   parseKnowledgeGraphView,
   parseKnowledgeGraphsResponse,
   parseKnowledgeInsightsResponse,
@@ -223,6 +226,7 @@ import {
   parseKnowledgeSettings,
   parseKnowledgeSimilarityGraphResponse,
   parseKnowledgeStatus,
+  type ImportKnowledgeGraphResult,
   type KnowledgeSettingsAnswer
 } from "./knowledge/validate";
 // The GPT Image plugin's settings route (answers validated by `lib/gpt-image/validate.ts`).
@@ -1480,10 +1484,29 @@ export class ApiClient {
     return response.data;
   }
 
-  /** A NEW graph from a graph file, streamed as the raw body: always private and in no Agent Profile. */
-  async importKnowledgeGraph(data: BinaryBody, onProgress?: (sent: number, total: number) => void): Promise<ImportKnowledgeGraphResponse> {
-    const answer = await this.send<unknown>("POST", knowledgeRoutes.graphImport, { binaryBody: data, onUploadProgress: onProgress });
-    return readKnowledge(parseImportKnowledgeGraphResponse(answer), "imported graph");
+  /**
+   * A graph file, streamed as the raw body: a NEW graph (always private and in no Agent Profile), or,
+   * when the file's graph is a copy here, an update offer for it (nothing changed yet). A daemon
+   * that predates updates ignores the offer flag: it answers a new graph, or refuses as before.
+   */
+  async importKnowledgeGraph(data: BinaryBody, onProgress?: (sent: number, total: number) => void): Promise<ImportKnowledgeGraphResult> {
+    const answer = await this.send<unknown>("POST", knowledgeRoutes.graphImport, {
+      query: { [KNOWLEDGE_GRAPH_IMPORT_OFFER_UPDATE_QUERY]: "1" },
+      binaryBody: data,
+      onUploadProgress: onProgress
+    });
+    return readKnowledge(parseImportKnowledgeGraphResult(answer), "imported graph");
+  }
+
+  /** Apply an update preview to its copy. Refused while the copy is being linked, and for a preview expired or out of date. */
+  async applyKnowledgeGraphUpdate(graphId: string, req: ApplyKnowledgeGraphUpdateRequest): Promise<ApplyKnowledgeGraphUpdateResponse> {
+    const answer = await this.send<unknown>("POST", knowledgeRoutes.graphUpdate(graphId), { body: req });
+    return readKnowledge(parseApplyKnowledgeGraphUpdateResponse(answer), "updated graph");
+  }
+
+  /** Drop an update preview (and its upload) without updating. */
+  cancelKnowledgeGraphUpdate(graphId: string, previewId: string): Promise<unknown> {
+    return this.send("DELETE", knowledgeRoutes.graphUpdatePreview(graphId, previewId));
   }
 
   async getKnowledgeStatus(signal?: AbortSignal, graph?: string | null): Promise<KnowledgeStatus> {
