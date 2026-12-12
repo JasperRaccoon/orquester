@@ -621,3 +621,19 @@ test("merge: refusals are checked before anything changes", async (t) => {
   assert.deepEqual(await readdir(knowledgeEntriesDir(appdir)), filesBefore);
   assert.deepEqual(store.listMeta(), metasBefore);
 });
+
+test("a retired store (its graph's directory is being replaced) writes nothing more: a write queued behind the retirement is refused busy", async (t) => {
+  const { appdir, open } = await setup(t);
+  const { store } = await open();
+  const first = await store.save({ entries: [{ body: POST, title: "Kept", collections: ["SEO"] }], newCollections: [{ name: "SEO", description: "Search engines" }], sessionId: "sess-1" });
+  const id = first.results[0]!.entryId;
+  const queued: Promise<unknown>[] = [];
+  await store.exclusive(async () => {
+    // Asked while the retirement holds the store: it runs after it.
+    queued.push(store.updateEntry(id, { title: "Lost" }), store.createCollection({ name: "Late", description: "Too late" }));
+    store.retire();
+  });
+  for (const write of queued) await rejects(write, "KNOWLEDGE_BUSY");
+  assert.equal(parseEntryFile(await readFile(join(knowledgeEntriesDir(appdir), `${id}.md`), "utf8"), id).meta.title, "Kept");
+  assert.deepEqual(store.listCollections().map((collection) => collection.name), ["SEO"]);
+});

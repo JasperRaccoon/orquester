@@ -58,6 +58,7 @@
 
 import { chmod, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import yauzl from "yauzl";
 import {
   KNOWLEDGE_GRAPH_DESCRIPTION_MAX,
   KNOWLEDGE_GRAPH_NAME_MAX,
@@ -360,6 +361,61 @@ async function listTree(root: string, prefix: string, keep: (rel: string) => boo
 // ---------------------------------------------------------------------------
 // Import
 // ---------------------------------------------------------------------------
+
+/** The most a marker may weigh for {@link peekGraphFile} (an export writes well under 2 KB). */
+const PEEK_MARKER_MAX_BYTES = 64 * 1024;
+
+/**
+ * What a graph file says of itself before it is unpacked: the exporting graph's lineage id (null for
+ * a file from before updates) and its entry ids, from the zip's central directory and its marker
+ * alone — nothing is written to disk. Null for anything that is not a graph file this build reads
+ * (not a zip, no marker, a name `extractZip` would refuse, too many entries, an encrypted or
+ * oversized marker): the unpack then refuses it with the proper reason.
+ */
+export async function peekGraphFile(file: string): Promise<{ lineageId: string | null; entryIds: string[] } | null> {
+  let zip: yauzl.ZipFile;
+  try {
+    zip = await yauzl.openPromise(file, { lazyEntries: true, autoClose: false, decodeStrings: true, validateEntrySizes: true, strictFileNames: false });
+  } catch {
+    return null;
+  }
+  try {
+    if (zip.entryCount > GRAPH_FILE_LIMITS.maxEntries) return null;
+    const entryIds: string[] = [];
+    let markerText: string | null = null;
+    for await (const entry of zip.eachEntry()) {
+      const name = entry.fileName;
+      // `extractZip`'s rules: no NUL or backslash, nothing absolute, no `.` or `..` segment.
+      if (name.includes("\0") || name.includes("\\") || name.startsWith("/") || /^[A-Za-z]:/.test(name)) return null;
+      const segments = name.split("/").filter((segment) => segment.length > 0);
+      if (segments.some((segment) => segment === ".." || segment === ".")) return null;
+      if (segments.length === 0 || segments[0] === "__MACOSX" || name.endsWith("/")) continue;
+      if (segments.length === 2 && segments[0] === ENTRIES_DIR && segments[1]!.endsWith(".md")) {
+        const id = segments[1]!.slice(0, -3);
+        if (isKnowledgeEntryId(id)) entryIds.push(id);
+        continue;
+      }
+      if (segments.length !== 1 || segments[0] !== KNOWLEDGE_GRAPH_EXPORT_MARKER_FILE) continue;
+      if (markerText !== null || entry.isEncrypted() || entry.uncompressedSize > PEEK_MARKER_MAX_BYTES) return null;
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      for await (const chunk of await zip.openReadStreamPromise(entry)) {
+        bytes += (chunk as Buffer).length;
+        if (bytes > PEEK_MARKER_MAX_BYTES) return null;
+        chunks.push(chunk as Buffer);
+      }
+      markerText = Buffer.concat(chunks).toString("utf8");
+    }
+    if (markerText === null) return null;
+    const read = readKnowledgeGraphExportMarker(JSON.parse(markerText));
+    if (read.kind !== "marker") return null;
+    return { lineageId: read.marker.graph.lineageId ?? null, entryIds: entryIds.sort() };
+  } catch {
+    return null;
+  } finally {
+    zip.close();
+  }
+}
 
 export interface UnpackedGraphFile {
   /** What the new graph's record takes from the file (already within this build's limits). */
