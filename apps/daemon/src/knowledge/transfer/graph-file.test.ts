@@ -232,11 +232,18 @@ test("a graph file unpacks into a graph directory ready for its record: the same
   const file = await exported(source);
   const dir = join(source.root, "unpacked");
   const unpacked = await unpackGraphFile({ file, dir, now: NOW });
-  assert.deepEqual(unpacked, {
+  const { collections: unpackedCollections, ...unpackedRest } = unpacked;
+  assert.deepEqual(unpackedRest, {
     graph: { name: "Legal", description: "Company legal documents.", subject: "Contracts of my company.", prompts: "neutral" },
     entryIds: [ENTRY_A, ENTRY_B],
-    counts: { entries: 2, collections: 1, concepts: 1 }
+    counts: { entries: 2, collections: 1, concepts: 1 },
+    lineageId: null,
+    exportedAt: NOW.toISOString()
   });
+  assert.deepEqual(
+    unpackedCollections.map((c) => ({ sourceId: c.sourceId, name: c.name })),
+    [{ sourceId: COLLECTION, name: "Contracts" }]
+  );
   const session = `mykg/mykg_sessions/${SESSION}`;
   assert.deepEqual(await tree(dir), [
     "cluster-labels.json",
