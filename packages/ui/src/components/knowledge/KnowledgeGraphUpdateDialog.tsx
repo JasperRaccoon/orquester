@@ -224,7 +224,8 @@ const ModeCard: React.FC<{ selected: boolean; disabled: boolean; danger?: boolea
 
 /** The three figures of the choice: documents and concepts before → after, and what will be linked here. */
 const Figures: React.FC<{ outcome: KnowledgeGraphUpdateOutcome }> = ({ outcome }) => (
-  <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+  // On a phone: one compact line per figure (label, then value), so the lists stay in view.
+  <dl className="grid grid-cols-1 gap-1 sm:grid-cols-3 sm:gap-2">
     <Figure label="Documents" value={`${fmt(outcome.entries.before)} → ${fmt(outcome.entries.after)}`} />
     <Figure label="Concepts" value={`${fmt(outcome.concepts.before)} → ${fmt(outcome.concepts.after)}`} />
     <Figure
@@ -235,9 +236,9 @@ const Figures: React.FC<{ outcome: KnowledgeGraphUpdateOutcome }> = ({ outcome }
 );
 
 const Figure: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <div className="rounded-md border border-neutral-800 bg-neutral-950/40 px-2.5 py-2">
+  <div className="rounded-md border border-neutral-800 bg-neutral-950/40 px-2.5 py-2 max-sm:flex max-sm:items-baseline max-sm:justify-between max-sm:gap-3 max-sm:py-1.5">
     <dt className="text-[11px] text-neutral-500">{label}</dt>
-    <dd className="text-xs tabular-nums text-neutral-100">{value}</dd>
+    <dd className="text-xs tabular-nums text-neutral-100 max-sm:text-right">{value}</dd>
   </div>
 );
 
