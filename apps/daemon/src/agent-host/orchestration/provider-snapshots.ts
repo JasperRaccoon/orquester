@@ -60,9 +60,14 @@ const PROVIDER_BIN_CHECK_INTERVAL_MS = 5_000;
 /** At most this many per-cwd overlays are retained per provider (§4.6.4). */
 const MAX_WORKSPACE_SNAPSHOTS = 16;
 
+interface ProbeInput {
+  cwd?: string;
+  background?: ProviderSnapshot;
+}
+
 interface ProviderProbe {
   id: AgentAdapterId;
-  refresh(input?: { cwd?: string }): Promise<ProviderSnapshot>;
+  refresh(input?: ProbeInput): Promise<ProviderSnapshot>;
   /**
    * This probe's own ceiling, when {@link AGENT_HOST_DEADLINES.authProbeMs} is
    * not enough (E9). A probe that has to **start a provider server** before it
@@ -535,7 +540,7 @@ export function createProviderSnapshotRegistry(
 
   const probeOnce = async (
     probe: ProviderProbe,
-    input?: { cwd?: string }
+    input?: ProbeInput
   ): Promise<ProviderSnapshot> =>
     withDeadline(() => probe.refresh(input), {
       timeoutMs: probe.timeoutMs ?? AGENT_HOST_DEADLINES.authProbeMs,
@@ -544,13 +549,14 @@ export function createProviderSnapshotRegistry(
 
   const refreshOne = async (
     adapterId: AgentAdapterId,
-    input?: { cwd?: string }
+    input?: { cwd?: string },
+    explicit = false
   ): Promise<{ snapshot: ProviderSnapshot; changed: boolean }> => {
     const probe = probes.get(adapterId);
     if (!probe) {
       throw new Error(`No adapter registered for '${adapterId}'.`);
     }
-    const fresh = await probeOnce(probe, input);
+    const fresh = await probeOnce(probe, explicit ? input : { ...input, background: snapshots.get(adapterId) });
     // The identity this probe ran under, recorded before the store so the cache
     // it writes can be correlated on the next boot (layer two).
     const identity = identityOf(adapterId);
@@ -734,12 +740,12 @@ export function createProviderSnapshotRegistry(
     },
 
     async refresh(adapterId: AgentAdapterId, input?: { cwd?: string }): Promise<ProviderSnapshot> {
-      const { snapshot } = await refreshQueue.run(() => refreshOne(adapterId, input));
+      const { snapshot } = await refreshQueue.run(() => refreshOne(adapterId, input, true));
       return snapshot;
     },
 
     refreshDetailed(adapterId: AgentAdapterId, input?: { cwd?: string }) {
-      return refreshQueue.run(() => refreshOne(adapterId, input));
+      return refreshQueue.run(() => refreshOne(adapterId, input, true));
     },
 
     ensureWorkspaceSnapshot(adapterId: AgentAdapterId, cwd: string): void {

@@ -9,6 +9,7 @@ import {
 import type { RegistryKind } from "../types";
 
 // Agents - bare ids only, matching daemon + user SVGs
+import Antigravity from "./ides/antigravity.svg?react";
 import Claude from "./agents/claude.svg?react";
 import Codex from "./agents/codex.svg?react";
 import DeepSeek from "./agents/deepseek.svg?react";
@@ -40,6 +41,7 @@ const specific: Record<string, React.ComponentType<React.SVGProps<SVGSVGElement>
   codex: Codex,
   deepseek: DeepSeek,
   grok: Grok,
+  agy: Antigravity,
   opencode: OpenCode,
 
   // shells (bare, matching daemon ids that have SVGs)

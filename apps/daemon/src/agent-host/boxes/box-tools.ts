@@ -178,6 +178,7 @@ const AGENT_LABELS: Record<AgentAdapterId, string> = {
   claude: "Claude Code",
   codex: "Codex",
   grok: "Grok",
+  antigravity: "Antigravity",
   opencode: "OpenCode"
 };
 

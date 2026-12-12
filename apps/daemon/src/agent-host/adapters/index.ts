@@ -8,6 +8,7 @@
 
 import type { AgentAdapterId, ProviderSnapshot } from "@orquester/api/agent-chat";
 
+import { AGENT_HOST_DEADLINES } from "../support/deadline.ts";
 import type { AdapterFactory } from "../adapter.ts";
 import { createClaudeAdapter, pendingClaudeSnapshot } from "./claude/index.ts";
 import { createCodexAdapter, pendingCodexSnapshot } from "./codex/index.ts";
@@ -16,13 +17,15 @@ import {
   createOpenCodeAdapter,
   pendingOpenCodeSnapshot
 } from "./opencode/index.ts";
+import { createAntigravityAdapter, pendingAntigravitySnapshot } from "./antigravity/index.ts";
 import { createGrokAdapter, pendingGrokSnapshot } from "./grok/index.ts";
 
 const ADAPTER_FACTORIES: Readonly<Record<AgentAdapterId, AdapterFactory>> = {
   claude: createClaudeAdapter,
   codex: createCodexAdapter,
   opencode: createOpenCodeAdapter,
-  grok: createGrokAdapter
+  grok: createGrokAdapter,
+  antigravity: createAntigravityAdapter
 };
 
 /**
@@ -43,7 +46,8 @@ export const ADAPTER_PENDING_SNAPSHOTS: Readonly<
   claude: pendingClaudeSnapshot,
   codex: pendingCodexSnapshot,
   opencode: pendingOpenCodeSnapshot,
-  grok: pendingGrokSnapshot
+  grok: pendingGrokSnapshot,
+  antigravity: pendingAntigravitySnapshot
 };
 
 /** Every adapter id, in the order Settings and the launch picker show them. */
@@ -51,7 +55,8 @@ export const ADAPTER_IDS: readonly AgentAdapterId[] = [
   "claude",
   "codex",
   "opencode",
-  "grok"
+  "grok",
+  "antigravity"
 ] as const;
 
 /**
@@ -59,12 +64,12 @@ export const ADAPTER_IDS: readonly AgentAdapterId[] = [
  * short for (E9). Data, not a branch at the call site: an adapter that needs a
  * longer leash says so here and the registry reads it.
  *
- * Only OpenCode does, and only because its catalogue lives behind a
- * per-project `opencode serve` that a cold probe must start first — see
- * {@link OPENCODE_SNAPSHOT_TIMEOUT_MS}.
+ * OpenCode starts a per-project server. Antigravity's explicit catalog
+ * refresh asks the ACP server for each model's thinking levels.
  */
 export const SNAPSHOT_TIMEOUTS_MS: Readonly<Partial<Record<AgentAdapterId, number>>> = {
-  opencode: OPENCODE_SNAPSHOT_TIMEOUT_MS
+  opencode: OPENCODE_SNAPSHOT_TIMEOUT_MS,
+  antigravity: AGENT_HOST_DEADLINES.coldSnapshotMs
 };
 
 export function adapterFactory(id: AgentAdapterId): AdapterFactory {

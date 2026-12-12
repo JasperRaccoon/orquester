@@ -9,6 +9,7 @@
  * and a component only ever paints `rgb(var(--wf-accent) / …)`.
  */
 
+import { REASONING_OPTION_IDS } from "@orquester/api/agent-chat";
 import {
   Bot,
   Braces,
@@ -130,7 +131,7 @@ const KEYWORDS: Partial<Record<WorkflowNodeType, string>> = {
   "trigger.manual": "run now button start input",
   "trigger.schedule": "cron timer every daily weekly nightly",
   "trigger.git": "push tag release pull request pr branch webhook",
-  agent: "claude codex grok opencode llm ai prompt",
+  agent: "claude codex grok opencode antigravity agy llm ai prompt",
   code: "javascript js script function node",
   shell: "bash sh command terminal script",
   http: "api request fetch rest webhook url post get",
@@ -257,12 +258,11 @@ export interface NodeSummaryContext {
   projectName?: string;
 }
 
-const REASONING_IDS = ["effort", "reasoningEffort", "variant"];
-
 const KNOWN_AGENT_LABELS: Record<string, string> = {
   claude: "Claude",
   codex: "Codex",
   grok: "Grok",
+  agy: "Antigravity",
   opencode: "OpenCode"
 };
 
@@ -288,7 +288,7 @@ function agentSummary(node: Extract<WorkflowNode, { type: "agent" }>, ctx: NodeS
   if (!first) return "No agent chosen";
   const agent = ctx.agentLabel?.(first.agent) ?? defaultAgentLabel(first.agent);
   const model = ctx.modelLabel?.(first.agent, first.model) ?? defaultModelLabel(first.model);
-  const effortOption = first.options?.find((option) => REASONING_IDS.includes(option.id) && typeof option.value === "string");
+  const effortOption = first.options?.find((option) => REASONING_OPTION_IDS.includes(option.id) && typeof option.value === "string");
   const effort = effortOption
     ? (ctx.optionLabel?.(first.agent, first.model, effortOption.id, effortOption.value as string) ??
       capitalise(effortOption.value as string))

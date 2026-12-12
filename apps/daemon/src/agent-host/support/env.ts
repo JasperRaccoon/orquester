@@ -47,7 +47,8 @@ export const ACCOUNT_HOME_ENV_VAR: Record<AgentAdapterId, string> = {
   claude: "CLAUDE_CONFIG_DIR",
   codex: "CODEX_HOME",
   opencode: "OPENCODE_DATA",
-  grok: "GROK_HOME"
+  grok: "GROK_HOME",
+  antigravity: "GEMINI_HOME"
 };
 
 /**
@@ -56,11 +57,18 @@ export const ACCOUNT_HOME_ENV_VAR: Record<AgentAdapterId, string> = {
  * adapter that owns it; nothing is ever inherited, so this is a second line of
  * defence against a caller that builds `extraEnv` from a wider source.
  */
-const AMBIENT_CREDENTIAL_ENV_VARS: Record<AgentAdapterId, readonly string[]> = {
+export const AMBIENT_CREDENTIAL_ENV_VARS: Record<AgentAdapterId, readonly string[]> = {
   claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_API_KEY"],
   codex: ["OPENAI_API_KEY", "OPENAI_API_BASE", "CODEX_API_KEY"],
   opencode: ["OPENCODE_API_KEY"],
-  grok: ["XAI_API_KEY", "GROK_API_KEY"]
+  grok: ["XAI_API_KEY", "GROK_API_KEY"],
+  antigravity: [
+    "GOOGLE_OAUTH_ACCESS_TOKEN", "GOOGLE_API_ACCESS_TOKEN", "GOOGLE_CLOUD_ACCESS_TOKEN",
+    "GEMINI_HOME", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_QUOTA_PROJECT",
+    "GOOGLE_GENAI_USE_VERTEXAI", "GCLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT",
+    "AGY_ACP_CCPA_PROJECT", "AGY_ACP_ENABLE_OAUTH", "AGY_ACP_FORCE_FILE_STORAGE"
+  ]
 };
 
 /**
@@ -170,7 +178,7 @@ export function buildProviderEnv(input: BuildProviderEnvInput): Record<string, s
     if (value === undefined || key.length === 0) {
       continue;
     }
-    if (denied.has(key)) {
+    if (denied.has(adapter === "antigravity" ? key.toUpperCase() : key)) {
       continue;
     }
     // PATH/TMPDIR/HOME are the host's to decide; a launcher env must not move
@@ -192,7 +200,7 @@ export function buildProviderEnv(input: BuildProviderEnvInput): Record<string, s
 
   // Last, so nothing in extraEnv can shadow the account binding or the
   // launch's marker.
-  if (accountHomeDir !== undefined && accountHomeDir.length > 0) {
+  if (adapter !== "antigravity" && accountHomeDir !== undefined && accountHomeDir.length > 0) {
     env[ACCOUNT_HOME_ENV_VAR[adapter]] = accountHomeDir;
   }
   env[AGENT_LAUNCH_ENV_VAR] = launchId;

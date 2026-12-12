@@ -578,10 +578,11 @@ export interface AgentAdapter {
   stopAll(): Promise<void>;
 
   /**
-   * Driver-level probe. One call, not two (§4.1). Probes never authenticate
-   * and never open a real session; the background refresh that keeps
+   * Driver-level probe. Probes never initiate authentication. The background refresh that keeps
    * `installed`/`version`/`auth` current must never open a provider session
    * (§6.3). `cwd` scopes the per-directory overlay of §4.6.4.
+   * `background` carries the last snapshot on automatic probes. A provider whose
+   * model list needs a disposable session may only discover it on explicit refresh.
    *
    * `home` names the account the snapshot should describe. Without it the
    * probe runs under the HOST's identity, so `auth`, the subscription label
@@ -591,7 +592,7 @@ export interface AgentAdapter {
    * notion can ignore it; §4.5's cache key (`binaryPath\0configDir\0cwd`)
    * already assumes the config dir varies with it.
    */
-  refreshSnapshot(input?: { cwd?: string; home?: AccountHome }): Promise<ProviderSnapshot>;
+  refreshSnapshot(input?: { cwd?: string; home?: AccountHome; background?: ProviderSnapshot }): Promise<ProviderSnapshot>;
 
   /**
    * The PENDING snapshot (§3.2): what this provider looks like before anything

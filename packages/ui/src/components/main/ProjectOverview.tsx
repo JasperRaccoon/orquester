@@ -2,6 +2,7 @@ import React from "react";
 import { MessagesSquare, Plus } from "lucide-react";
 import type { AgentConversationSummary, RegistryEntry } from "@orquester/api";
 import { getRegistryIcon } from "../../icons";
+import { useProjectBox } from "../boxes/surfaces/box-data";
 import { useRegistry } from "../../hooks";
 import { useAppStore } from "../../store/app";
 import { launchWithNotice } from "../../lib/launch-notice";
@@ -176,7 +177,7 @@ export const RecentConversationsList: React.FC<{
   /** Rendered when the scan finds nothing resumable. */
   empty?: React.ReactNode;
   /** Only conversations this adapter can resume (a Claude tab lists Claude's). */
-  adapter?: "claude" | "codex" | "opencode" | "grok";
+  adapter?: NonNullable<RegistryEntry["chat"]>["adapter"];
   /** Newest-first cap; absent means every row. */
   limit?: number;
 }> = ({ projectPath, onPicked, empty, adapter, limit }) => {
@@ -249,7 +250,10 @@ export const ProjectOverview: React.FC<{ projectPath: string }> = ({ projectPath
   const agents = registry.agents;
   // Agent tabs are chat only (§1), so "quick start" lists exactly the installed
   // entries an adapter can drive — a detect-only row has no launch path left.
-  const quickStart = agents.filter((a) => a.enabled && canOpenChat(a.id));
+  const box = useProjectBox(projectPath);
+  const quickStart = agents.filter((a) =>
+    a.enabled && canOpenChat(a.id) && !(box && a.chat?.adapter === "antigravity")
+  );
 
   /**
    * A conversation is offerable when the entry that would run it is installed

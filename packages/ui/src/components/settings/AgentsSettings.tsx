@@ -1,9 +1,12 @@
+import { ANTIGRAVITY_LOGIN } from "@orquester/api/agent-chat";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Boxes, Download, Loader2, MessageSquare, RefreshCw } from "lucide-react";
 import type { RegistryEntry, SubagentCacheTtlStatus } from "@orquester/api";
 import type { AgentPrefs } from "@orquester/config";
 import { Button, Input } from "../ui";
 import { getRegistryIcon } from "../../icons";
+import { useProviderSnapshot } from "../../lib/agent-chat/hooks";
+import { refreshProvider } from "../../lib/agent-chat/providers";
 import { useRegistry } from "../../hooks";
 import { useAppStore } from "../../store/app";
 import { describeSubagentCacheTtl } from "../../lib/subagent-cache-ttl";
@@ -174,6 +177,47 @@ export const AgentsSettings: React.FC = () => {
   );
 };
 
+function AntigravityLogin() {
+  const api = useAppStore(s => s.api);
+  const provider = useProviderSnapshot("agy");
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState(false);
+  const [error, setError] = useState(false);
+  const signedIn = provider?.auth.status === "authenticated";
+  const check = async () => {
+    if (!api) return;
+    setChecking(true);
+    setError(false);
+    try {
+      await refreshProvider(api.agentChat, "antigravity");
+      setChecked(true);
+    } catch {
+      setError(true);
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <span className="mt-1 flex flex-col items-start gap-1 text-xs">
+      {signedIn ? (
+        <span>Signed in with the Antigravity CLI</span>
+      ) : (
+        <>
+          <span>Sign in once in a terminal on this host. Enter the Google code only in the CLI.</span>
+          <code className="select-all break-all">{ANTIGRAVITY_LOGIN}</code>
+        </>
+      )}
+      <Button size="sm" variant="outline" disabled={!api || checking} onClick={() => void check()}>
+        {checking ? "Checking…" : signedIn ? "Refresh models" : "Check sign-in and load models"}
+      </Button>
+      <span role="status">{error ? "Could not check Antigravity. Try again." :
+        signedIn ? (provider.models[0]?.slug === "default" ? "Refresh to load your models." : `${provider.models.length} models available`) :
+        provider?.auth.status === "unauthenticated" ? (checked && !checking ? "No CLI login found. Finish signing in and try again." : null) :
+        provider?.status === "error" ? provider.message : null}</span>
+    </span>
+  );
+}
+
 /** One agent CLI: identity + status badges on the left, its lifecycle action on the right. */
 const HarnessRow: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
   const installAgent = useAppStore((s) => s.installAgent);
@@ -214,9 +258,12 @@ const HarnessRow: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
     </span>
   ) : agent.enabled ? (
     agent.resolvedBin && (
-      <span className="block truncate font-mono text-[11px]" title={agent.resolvedBin}>
-        {agent.resolvedBin}
-      </span>
+      <>
+        <span className="block truncate font-mono text-[11px]" title={agent.resolvedBin}>
+          {agent.resolvedBin}
+        </span>
+        {agent.id === "agy" && <AntigravityLogin />}
+      </>
     )
   ) : agent.installCmd ? (
     <span className="block truncate font-mono text-[11px]" title={agent.installCmd}>

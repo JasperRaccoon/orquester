@@ -547,9 +547,11 @@ test("a capture failure is reported with a redacted detail, never thrown into th
   assert.equal(summary.turnId, "turn-1");
 });
 
-test("assertRollbackSupported refuses grok and allows every other adapter", () => {
+test("assertRollbackSupported refuses adapters without conversation rewind", () => {
   const service = createCheckpointService({ gitEnv: { PATH: process.env.PATH ?? "/usr/bin:/bin" } });
-  assert.throws(() => service.assertRollbackSupported("grok"), CheckpointRollbackUnsupportedError);
+  for (const adapter of ["grok", "antigravity"] as const) {
+    assert.throws(() => service.assertRollbackSupported(adapter), CheckpointRollbackUnsupportedError);
+  }
   for (const adapter of ["claude", "codex", "opencode"] as const) {
     service.assertRollbackSupported(adapter);
   }

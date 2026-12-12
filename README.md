@@ -4,7 +4,7 @@
 
 **Your personal, self-hosted cockpit for AI coding agents.**
 
-Run Claude Code, Codex, Gemini CLI and friends in persistent terminals on your own machine or VPS —
+Run Claude Code, Codex, Antigravity, Gemini CLI and friends in persistent terminals on your own machine or VPS —
 then drive them from a desktop app, any browser, or your phone.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -88,7 +88,7 @@ Every skill, MCP server, plugin, hook and instruction an agent loads costs conte
 - Web Push (VAPID) when an agent needs input or finishes — debounced, per-session, with a test button.
 
 ### 🔌 MCP server built in
-The daemon exposes a Streamable-HTTP **MCP endpoint** (`POST /mcp`, on the authenticated remote transport) so *other* agents can drive your agent chat sessions the way you do in the GUI: open, resume and configure Claude Code, Codex, OpenCode and Grok sessions, send messages with attachments and get the reply back, answer questions and approvals, read transcripts and diffs, wait for a session to need attention, and check usage and cost — plus shared todos and saved prompts, sandboxed file and git reads, automated workflows, desktop tabs, Agent Profiles, and each agent CLI's global config (MCP servers, skills, plugins, hooks, commands, instruction file). The same 41-tool catalog serves the agents chatting *inside* Orquester (their own `orquester` server), where every tool is Read, Act or Admin and Admin changes wait for your approval card; Orquester keeps this full-trust endpoint out of those chats. Setup and the tool reference: [`docs/orquester-mcp.md`](docs/orquester-mcp.md); the in-chat side: [`apps/daemon/src/session-tools/README.md`](apps/daemon/src/session-tools/README.md).
+The daemon exposes a Streamable-HTTP **MCP endpoint** (`POST /mcp`, on the authenticated remote transport) so *other* agents can drive your agent chat sessions the way you do in the GUI: open, resume and configure Claude Code, Codex, Antigravity, OpenCode and Grok sessions, send messages with attachments and get the reply back, answer questions and approvals, read transcripts and diffs, wait for a session to need attention, and check usage and cost — plus shared todos and saved prompts, sandboxed file and git reads, automated workflows, desktop tabs, Agent Profiles, and each agent CLI's global config (MCP servers, skills, plugins, hooks, commands, instruction file). The same 41-tool catalog serves the agents chatting *inside* Orquester (their own `orquester` server), where every tool is Read, Act or Admin and Admin changes wait for your approval card; Orquester keeps this full-trust endpoint out of those chats. Setup and the tool reference: [`docs/orquester-mcp.md`](docs/orquester-mcp.md); the in-chat side: [`apps/daemon/src/session-tools/README.md`](apps/daemon/src/session-tools/README.md).
 
 ### 🧩 Embeddable chat
 Every Orquester serves its agent-chat GUI as a web component other apps load at runtime (`<orquester-agent-chat>`, public under `/embed/`): the host's backend relays a chat's frames and the element renders them exactly as Orquester does, themable through `--orq-*` CSS variables, with no Orquester credentials in the browser. Contract: [`docs/embed-agent-chat.md`](docs/embed-agent-chat.md).
@@ -99,12 +99,22 @@ Every Orquester serves its agent-chat GUI as a web component other apps load at 
 
 | Category | Entries |
 |---|---|
-| **Agents** | Claude Code · Codex · Gemini CLI · DeepSeek · OpenCode · Grok Build |
+| **Agents** | Claude Code · Codex · Antigravity CLI · Gemini CLI · DeepSeek · OpenCode · Grok Build |
 | **Shells** | Bash · Zsh · Fish · Nushell · PowerShell · cmd · sh |
 | **File explorers** | Nautilus · Dolphin · Thunar · Nemo · PCManFM · Caja · Explorer · system fallback |
 | **Browsers** | Chrome · Chromium · Brave · Edge · Vivaldi · Firefox · system fallback |
 
-Agents are installed straight from the UI (native installer for Claude Code, `npm install -g` for the rest); everything else is detected on PATH.
+Install supported agents from **Settings → Harnesses**. Claude Code and Antigravity use their official installers. Orquester also detects executables on PATH.
+
+### Google Antigravity
+
+1. Install Antigravity CLI (`agy` 1.5.1 or later) on the daemon host.
+2. In a terminal as the daemon user, run `agy acp --gemini-dir .gemini-orquester --login`. Complete Google's sign-in and enter any return code only in the CLI.
+3. In **Settings → Harnesses → Antigravity**, check sign-in and load the models. Open **+ → Antigravity** in a local project. Tool requests need approval by default.
+
+Orquester launches Google's unmodified [ACP server](https://antigravity.google/docs/ide/extensions/acp/) for each chat. The CLI manages its own login, with a dedicated Gemini directory under the host user's home. Automatic checks use `session/list`. An explicit model refresh opens a temporary session in an empty directory to discover model and thinking-level options without sending a prompt.
+
+Antigravity uses the host's System login in Global chats. Managed account switching, Agent Profiles, boxes and conversation rewind are unavailable. Keep a personal subscription for one user. See [Google's Antigravity terms](https://antigravity.google/terms/).
 
 ---
 

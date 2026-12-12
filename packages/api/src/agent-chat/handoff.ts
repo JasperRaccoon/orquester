@@ -557,10 +557,11 @@ const AGENT_LABELS: Record<string, string> = {
   claude: "Claude",
   codex: "Codex",
   grok: "Grok",
-  opencode: "OpenCode"
+  opencode: "OpenCode",
+  antigravity: "Antigravity"
 };
 
-/** An adapter's display name: "Claude", "Codex", "Grok", "OpenCode" (else the id). */
+/** An adapter’s display name, falling back to its id. */
 export function agentAdapterLabel(adapter: string): string {
   return AGENT_LABELS[adapter] ?? adapter;
 }

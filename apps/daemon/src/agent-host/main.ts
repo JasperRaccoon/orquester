@@ -583,7 +583,7 @@ export async function startAgentHost(
       pending: ADAPTER_PENDING_SNAPSHOTS[id],
       // §3.2 layer two: what the on-disk cache is correlated against.
       identity: () => ({ binPath: probeBinPath(id) }),
-      refresh: async (input?: { cwd?: string }): Promise<ProviderSnapshot> => {
+      refresh: async (input?: { cwd?: string; background?: ProviderSnapshot }): Promise<ProviderSnapshot> => {
         const adapter = adapters.get(id);
         if (!adapter) {
           throw new Error(`Adapter '${id}' is not available.`);

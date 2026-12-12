@@ -60,7 +60,7 @@ import { MAX_UPLOAD_BYTES } from "@orquester/api";
 import { isUploadTooLarge, UploadTooLargeError } from "../upload-stream.ts";
 import { isAgentAdapterId } from "../agent-host/adapters/index.ts";
 import { agentHostExtraRoutes } from "../agent-host/server/extra-routes.ts";
-import { ACCOUNT_HOME_ENV_VAR } from "../agent-host/support/env.ts";
+import { ACCOUNT_HOME_ENV_VAR, AMBIENT_CREDENTIAL_ENV_VARS } from "../agent-host/support/env.ts";
 import type { SessionIndexContributor } from "../sessions.ts";
 import { ChatSessionManager, ChatSessionError } from "./chat-sessions.ts";
 import { busySwitchCommandRefusal, type ChatBusySwitch } from "./busy-switch.ts";
@@ -736,6 +736,9 @@ export class AgentChatService {
         "COMMAND_REJECTED"
       );
     }
+    if (adapter === "antigravity") {
+      throw new ChatSessionError("Antigravity requires the CLI login on this host and cannot run in a box.", "COMMAND_REJECTED");
+    }
     // OpenCode has no managed accounts: it runs as the System identity with API-key providers.
     if (adapter !== "opencode" && accountId.length === 0) {
       throw new ChatSessionError(
@@ -768,6 +771,12 @@ export class AgentChatService {
    */
   private accountLaunchFields(entry: RegistryEntry, adapter: AgentAdapterId, launch: ChatLaunchEnv | null): ChatLaunchFields {
     const launchEnv: Record<string, string> = { ...entry.env, ...(launch?.env ?? {}) };
+    if (adapter === "antigravity") {
+      // The ACP process owns its Google login. Keep credentials and home overrides out of launch.json too.
+      for (const key of Object.keys(launchEnv)) {
+        if (AMBIENT_CREDENTIAL_ENV_VARS.antigravity.includes(key.toUpperCase())) delete launchEnv[key];
+      }
+    }
     const homePath = launchEnv[ACCOUNT_HOME_ENV_VAR[adapter]];
     return {
       launchEnv,
@@ -851,6 +860,9 @@ export class AgentChatService {
       // §5.3: a row with no chat adapter has no provider to refresh.
       return;
     }
+    // Antigravity's explicit refresh opens a catalog session. Leave install detection
+    // to the host's automatic binary and login checks until the user asks for models.
+    if (adapter === "antigravity") return;
     const previousState = this.registryInstallStates.get(entry.id);
     this.registryInstallStates.set(entry.id, entry.installState);
     const previousVersion = this.registryVersions.get(entry.id);
@@ -1205,13 +1217,17 @@ export class AgentChatService {
     // `chat.profileId` is the host-side spelling. Omitted = Global.
     const profileId = requestedProfileId(req.profileId ?? fields.profileId, false) ?? undefined;
     const unattended = fields.unattended === true;
+    const requestedAccount = req.accountId ?? fields.accountId;
+    if (adapter === "antigravity" && (profileId || (requestedAccount && requestedAccount !== SYSTEM_ACCOUNT_ID))) {
+      throw new ChatSessionError("Antigravity requires a Global chat and the CLI login on this host.", "INVALID_COMMAND");
+    }
 
     let launch: ChatLaunchEnv | null = null;
     try {
       // The account rides the top level, shared with the terminal path;
       // `chat.accountId` is the host-side spelling and is only a fallback.
       launch = await this.opts.resolveLaunchEnv(entry, {
-        accountId: req.accountId ?? fields.accountId
+        accountId: requestedAccount
       });
     } catch (error) {
       throw error instanceof ChatSessionError
@@ -1495,7 +1511,7 @@ export class AgentChatService {
       // The family gate, as an account switch has it: `resolveLaunchEnv` answers the system
       // identity for an account of another family, so a mismatched id is refused here.
       const account = this.opts.listManagedAccounts?.().accounts.find((candidate) => candidate.id === requestedAccountId);
-      if (adapter === "opencode" || !account || account.agent !== entry.id) {
+      if (adapter === "opencode" || adapter === "antigravity" || !account || account.agent !== entry.id) {
         throw new ChatSessionError(`That account cannot run "${entry.name}".`, "INVALID_COMMAND");
       }
     }
@@ -1969,6 +1985,9 @@ export class AgentChatService {
     const adapter = entry.chat?.adapter;
     if (!adapter) {
       throw new ChatSessionError(`"${entry.name}" has no chat adapter.`, "INVALID_COMMAND");
+    }
+    if (adapter === "antigravity") {
+      throw new ChatSessionError("Antigravity uses the CLI login on this host.", "INVALID_COMMAND");
     }
     // OpenCode runs ONE server per project under the daemon's own identity and
     // refuses a non-system home (§3.2); there is no per-thread account to move.

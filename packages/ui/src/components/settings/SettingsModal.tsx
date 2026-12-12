@@ -124,7 +124,7 @@ const SECTIONS: SectionDef[] = [
     label: "Harnesses",
     icon: <Boxes size={15} />,
     desc: "Install and update agent CLIs, harness options",
-    keywords: ["agents", "install", "update", "version", "claude", "codex", "grok", "timeout", "stream", "cli"],
+    keywords: ["agents", "install", "update", "version", "claude", "codex", "grok", "antigravity", "agy", "timeout", "stream", "cli"],
     render: () => <AgentsSettings />
   },
   {

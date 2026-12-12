@@ -1,10 +1,10 @@
 import type { AgentAccountsResponse, RegistryEntry, RegistryResponse } from "@orquester/api";
-import { agentChatRoutes, DEFAULT_RUNTIME_MODE, parseGoalSupport, providerPickerView, RUNTIME_MODES, type AdapterCapabilities, type AdapterGoalSupport, type AgentAdapterId, type ModelSelection, type ProviderModel, type ProviderOptionDescriptor, type ProviderSnapshot, type RuntimeMode } from "@orquester/api/agent-chat";
+import { agentChatRoutes, defaultRuntimeModeFor, parseGoalSupport, providerPickerView, RUNTIME_MODES, type AdapterCapabilities, type AdapterGoalSupport, type AgentAdapterId, type ModelSelection, type ProviderModel, type ProviderOptionDescriptor, type ProviderSnapshot, type RuntimeMode } from "@orquester/api/agent-chat";
 import type { DaemonApi } from "./daemon-api.ts";
 import { ToolError } from "./errors.ts";
 import { clipText, MAX_ECHO_CHARS, resultBytes } from "./result.ts";
 
-const EFFORT_OPTION_IDS: Record<AgentAdapterId, string> = { claude: "effort", codex: "effort", opencode: "variant", grok: "reasoningEffort" };
+const EFFORT_OPTION_IDS: Record<AgentAdapterId, string> = { claude: "effort", codex: "effort", opencode: "variant", grok: "reasoningEffort", antigravity: "thought_level" };
 /** One model option as the composer picker shows it; `default` is the value a launch naming no options gets. */
 interface AgentModelOptionView { id: string; label: string; type: "select" | "boolean"; description?: string; values?: { id: string; label: string; description?: string; isDefault?: boolean }[]; default?: string | boolean }
 /**
@@ -137,7 +137,7 @@ export async function loadAgents(api: DaemonApi, opts?: { includeLegacyModels?: 
       id: entry.id, name: entry.name, adapter, enabled: entry.enabled,
       installed: snapshot?.installed ?? false, version: entry.version ?? snapshot?.version ?? null,
       status: snapshot?.status ?? "unknown", auth: snapshot?.auth ?? { status: "unknown" },
-      models, defaultModel, catalogueLoading, effortOptionId: EFFORT_OPTION_IDS[adapter], runtimeModes: RUNTIME_MODES, defaultRuntimeMode: DEFAULT_RUNTIME_MODE,
+      models, defaultModel, catalogueLoading, effortOptionId: EFFORT_OPTION_IDS[adapter], runtimeModes: RUNTIME_MODES, defaultRuntimeMode: defaultRuntimeModeFor(entry.id),
       supports: { ...supportsFrom(caps), contextWindow: caps?.reportsContextWindow === true },
       accounts: [{ id: "system", label: "System", email: null, plan: null, needsReauth: false, isDefault: defaultAccountId === "system" }, ...familyAccounts.map((a) => ({ id: a.id, label: a.label, email: a.email, plan: a.plan, needsReauth: a.needsReauth, isDefault: a.id === defaultAccountId }))],
       defaultAccountId

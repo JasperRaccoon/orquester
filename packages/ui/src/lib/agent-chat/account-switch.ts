@@ -33,7 +33,7 @@ export function chatAccountSwitchSupported(input: {
   refId: string;
   adapterId?: string | undefined;
 }): boolean {
-  return input.refId !== "opencode" && input.adapterId !== "opencode";
+  return input.refId !== "agy" && input.adapterId !== "antigravity" && input.refId !== "opencode" && input.adapterId !== "opencode";
 }
 
 export interface ChatAccountOption {

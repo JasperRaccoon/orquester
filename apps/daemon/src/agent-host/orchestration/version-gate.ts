@@ -16,7 +16,7 @@
 import type { AgentAdapterId } from "@orquester/api/agent-chat";
 
 /**
- * Only OpenCode has a pinned floor in the spec; the other three declare their
+ * OpenCode and Antigravity have a pinned floor. Other adapters declare their
  * validated range in their own adapter (§10). A `null` here means "no host-side
  * floor".
  */
@@ -24,7 +24,8 @@ const MINIMUM_CLI_VERSIONS: Readonly<Record<AgentAdapterId, string | null>> = {
   claude: null,
   codex: null,
   opencode: "1.14.19",
-  grok: null
+  grok: null,
+  antigravity: "1.5.1"
 };
 
 /** Numeric-dotted comparison; a trailing pre-release tag is ignored. */

@@ -86,7 +86,7 @@ const LEFTOVER_STOP_DEADLINE_MS = 15_000;
 
 export interface BoxLaunchInput {
   threadId: string;
-  agent: AgentAdapterId;
+  agent: TokenAgent | "opencode";
   box: HostThreadBox;
   home: AccountHome;
   /** HOST path of the CLI's working directory. */
@@ -897,6 +897,8 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
   }
 
   turnEnded(input: BoxTurnEnd): void {
+    const agent = input.adapter;
+    if (agent === "antigravity") return;
     // A login file that runs short is renewed while the CLI is between turns.
     void this.credentialLaunches
       .get(input.threadId)
@@ -915,7 +917,7 @@ class AgentHostBoxesImpl implements AgentHostBoxes {
       if (configRoot !== null) {
         await this.sync
           .pullAfterTurn(boxId, {
-            agent: input.adapter,
+            agent,
             configRoot,
             cwd: input.cwd,
             sessionRef: boxSessionRefOf(input.adapter, input.resumeCursor)

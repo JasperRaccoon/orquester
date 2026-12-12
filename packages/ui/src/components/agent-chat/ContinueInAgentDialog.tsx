@@ -7,7 +7,7 @@ import { cn } from "../../lib/cn";
 import { getRegistryIcon } from "../../icons";
 import { useAppStore } from "../../store/app";
 import { shortAccountLabel } from "../../lib/account-label";
-import { buildChatAccountOptions } from "../../lib/agent-chat/account-switch";
+import { buildChatAccountOptions, chatAccountSwitchSupported } from "../../lib/agent-chat/account-switch";
 import { useProviderSnapshots } from "../../lib/agent-chat/hooks";
 import { providerForRefId } from "../../lib/agent-chat/providers";
 import { launchModelList, resolveLaunchModel } from "../../lib/launch-models";
@@ -179,7 +179,7 @@ function ContinueInAgentPanel({
 
   const accountOptions = React.useMemo(
     () =>
-      agent?.adapter === "opencode"
+      !chatAccountSwitchSupported({ refId, adapterId: agent?.adapter })
         ? []
         : buildChatAccountOptions({ refId, accounts: agentAccounts?.accounts, shortLabel: shortAccountLabel }),
     [agent?.adapter, refId, agentAccounts?.accounts]
@@ -279,7 +279,7 @@ function ContinueInAgentPanel({
                 <span className="truncate">{option.name}</span>
                 {option.same ? (
                   <span className="shrink-0 text-[10px] text-neutral-500">
-                    same agent{option.adapter === "grok" ? "" : " · native fork"}
+                    same agent{option.adapter === "grok" || option.adapter === "antigravity" ? "" : " · native fork"}
                   </span>
                 ) : null}
               </button>

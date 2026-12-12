@@ -1,4 +1,4 @@
-import { DEFAULT_RUNTIME_MODE, RUNTIME_MODES, type AgentRuntimeMode } from "@orquester/api";
+import { defaultRuntimeModeFor, RUNTIME_MODES, type AgentRuntimeMode } from "@orquester/api";
 
 import type { FollowUpBehavior } from "./agent-chat/queue.logic";
 
@@ -99,7 +99,7 @@ export function saveChatPrefs(prefs: ChatPrefs): void {
 
 /** The mode a launcher row starts an agent in: the remembered pick, else §4.4's default. */
 export function runtimeModeForAgent(prefs: ChatPrefs, agentId: string): AgentRuntimeMode {
-  return prefs.runtimeModeByAgent[agentId] ?? DEFAULT_RUNTIME_MODE;
+  return prefs.runtimeModeByAgent[agentId] ?? defaultRuntimeModeFor(agentId);
 }
 
 /** Permission-mode labels and hints: shared with `list_agents` (`@orquester/api`, model-selection.ts). */

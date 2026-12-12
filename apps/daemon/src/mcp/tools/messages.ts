@@ -14,7 +14,7 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, relative as relativePath, resolve as resolvePath } from "node:path";
 import { z } from "zod";
 import type { AgentConversationsResponse, ApprovalPreviewSection, CreateSessionRequest, SessionSummary } from "@orquester/api";
-import { agentChatRoutes, buildPlanImplementationPrompt, GOAL_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND, isGoalCommandText, isHiddenGoalChange, MAX_TURN_INPUT_CHARS, parseGoalSupport, parseGoalUpdatedPayload, parseThreadGoal, replyNoticeText, resolveLaunchModel, THREAD_MESSAGE_OVERHEAD_CHARS, threadMessageContext, TURN_NOT_IDLE, UNTRUSTED_NOTICE, WAIT_CYCLE, type AttachmentRef, type CausedBy, type ComposerContextRecord, type CreateAgentChatSessionFields, type ProviderModel, type ReplySubscriptionResponse, type ReplyWaitResponse, type RuntimeMode, type ThreadGoal, type ThreadItem, type ThreadItemResponse, type ThreadMessageOrigin, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
+import { agentChatRoutes, buildPlanImplementationPrompt, defaultRuntimeModeFor, GOAL_ACTIVITY_KIND, GOAL_COMMAND_FAILED_ACTIVITY_KIND, GOAL_STATUS_ACTIVITY_KIND, isGoalCommandText, isHiddenGoalChange, MAX_TURN_INPUT_CHARS, parseGoalSupport, parseGoalUpdatedPayload, parseThreadGoal, replyNoticeText, resolveLaunchModel, THREAD_MESSAGE_OVERHEAD_CHARS, threadMessageContext, TURN_NOT_IDLE, UNTRUSTED_NOTICE, WAIT_CYCLE, type AttachmentRef, type CausedBy, type ComposerContextRecord, type CreateAgentChatSessionFields, type ProviderModel, type ReplySubscriptionResponse, type ReplyWaitResponse, type RuntimeMode, type ThreadGoal, type ThreadItem, type ThreadItemResponse, type ThreadMessageOrigin, type ThreadSnapshotPayload } from "@orquester/api/agent-chat";
 import { findAgent, findModel, loadAgents, resolveModelSelection, supportsFrom, validateAccountId, type AgentView } from "../agents.ts";
 import { resolveProfileArg } from "../profiles.ts";
 import { callerHostPath, canonicalProject, realPathInSandbox, resolveProject } from "../addressing.ts";
@@ -918,7 +918,7 @@ export const createSessionTool = defineTool({
     "Open an agent chat tab in a project, or resume a conversation (list_conversations). Agents, models, options, modes, accounts: list_agents. With `prompt` it starts at once: reply \"wait\" returns that turn's final reply (or at timeoutSeconds), \"none\" returns at once. The result says the model (isLegacy), mode, account and accountSource (requested, inherited, family-default) and Agent Profile it got. A `profile` that is missing or cannot be prepared fails the call, never Global.",
   chatNote:
     "Defaults: this chat's project, agent, mode (only narrower) and, same agent, model, options, account. `prompt` (self-contained) required unless resuming. reply \"notify\": its final reply reaches you later as a message. `delegate: true` for work you hand off (a subtask, another agent's review or opinion): its final reply is the result (reply default \"notify\", else \"none\"). Max 6 unfinished chats you opened, 2 levels deep.",
-  externalNote: "`project` is required; runtimeMode defaults to full-access, reply to \"none\".",
+  externalNote: "`project` is required; runtimeMode defaults to the agent's defaultRuntimeMode from list_agents, reply to \"none\".",
   input: {
     project: z.string().min(1).optional().describe("Path or \"workspace/project\"."),
     agent: z.string().min(1).max(64).optional().describe("From list_agents."),
@@ -979,7 +979,7 @@ export const createSessionTool = defineTool({
       ...(args.model ? [{ label: "Model", value: args.model }] : []),
       ...(args.options ? [{ label: "Options", value: JSON.stringify(args.options) }] : []),
       // The mode the chat will really get (an unknown caller mode opens the narrowest): what is approved is what runs.
-      { label: "Permission mode", value: caller ? openedThreadRuntimeMode(caller, args.runtimeMode) : (args.runtimeMode ?? "full-access") },
+      { label: "Permission mode", value: caller ? openedThreadRuntimeMode(caller, args.runtimeMode) : (args.runtimeMode ?? defaultRuntimeModeFor(args.agent ?? "")) },
       ...(args.accountId ? [{ label: "Account", value: args.accountId }] : []),
       { label: "Agent Profile", value: args.profile ?? "Global" },
       ...(args.cwd ? [{ label: "Working directory", value: args.cwd }] : []),
@@ -1023,7 +1023,7 @@ async function createExternal(args: CreateArgs, ctx: CallContext): Promise<Recor
   const chat: CreateAgentChatSessionFields = {
     ...(account.accountId ? { accountId: account.accountId } : {}),
     modelSelection: { model: selection.model, options: selection.options },
-    runtimeMode: args.runtimeMode ?? "full-access",
+    runtimeMode: args.runtimeMode ?? agent.defaultRuntimeMode,
     ...(resume ? { resume: { home: resume.home, conversationId: resume.id } } : {})
   };
   const body: CreateSessionRequest = { kind: "agent-chat", refId, projectPath, cwd, title: args.title ?? (resume?.title || agent.name), ...(account.accountId ? { accountId: account.accountId } : {}), chat };

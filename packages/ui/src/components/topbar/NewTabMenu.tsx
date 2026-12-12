@@ -667,7 +667,9 @@ export const NewTabMenu: React.FC = () => {
   // Only installed agents an adapter can actually drive: agent tabs are chat
   // only now (§1), so a catalog row with no `chat` block (the detect-only
   // `deepseek`) has no launch path left and must not be offered one (§5.3).
-  const agents = registry.agents.filter((a) => a.enabled && canOpenChat(a.id));
+  const agents = registry.agents.filter((a) =>
+    a.enabled && canOpenChat(a.id) && !(boxView?.info && a.chat?.adapter === "antigravity")
+  );
   // Browser tabs need BOTH chromium detected on the host AND a transport that can
   // stream frames. The desktop unix socket has no browserChannel, so a browser
   // record would open a dead blank tab — gate the entry on the channel too.

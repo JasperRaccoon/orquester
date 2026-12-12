@@ -42,6 +42,7 @@ export function resumeCursorFor(
     case "codex":
       return { threadId: conversationId };
     case "opencode":
+    case "antigravity":
     case "grok":
       return { schemaVersion: 1, sessionId: conversationId };
     case "claude":

@@ -671,7 +671,7 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
   };
 
   const assertRollbackSupported: CheckpointService["assertRollbackSupported"] = (adapter) => {
-    if (adapter === "grok") {
+    if (adapter === "grok" || adapter === "antigravity") {
       throw new CheckpointRollbackUnsupportedError(adapter);
     }
   };

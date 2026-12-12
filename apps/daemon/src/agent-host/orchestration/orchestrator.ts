@@ -25,7 +25,7 @@ import {
   AGENT_ACTIVITY_RETENTION_LIMIT,
   AGENT_ACTIVITY_TOTAL_LIMIT,
   COMMANDS_ALLOWED_IN_ERROR_STATE,
-  DEFAULT_RUNTIME_MODE,
+  defaultRuntimeModeFor,
   GOAL_COMMAND_FAILED_ACTIVITY_KIND,
   GOAL_STATUS_ACTIVITY_KIND,
   IDENTITY_CHANGED_ACTIVITY_KIND,
@@ -4721,7 +4721,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       const modelSelection = parseModelSelection(request.modelSelection);
       const runtimeMode =
         request.runtimeMode === undefined
-          ? DEFAULT_RUNTIME_MODE
+          ? defaultRuntimeModeFor(request.refId)
           : parseRuntimeMode(request.runtimeMode);
       const home = request.home;
       if (home !== "system" && home !== "account") {
@@ -5099,10 +5099,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       request.modelSelection === undefined
         ? parentHead.modelSelection
         : parseModelSelection(request.modelSelection);
-    const runtimeMode =
-      request.runtimeMode === undefined
-        ? parentHead.runtimeMode
-        : parseRuntimeMode(request.runtimeMode);
+    const inheritedMode = crossAgent && adapterId === "antigravity"
+      ? defaultRuntimeModeFor(request.refId)
+      : parentHead.runtimeMode;
+    const runtimeMode = request.runtimeMode === undefined ? inheritedMode : parseRuntimeMode(request.runtimeMode);
     // A continuation's home is its own (another agent's, or another account's), never the parent's.
     const childHome = continuation !== undefined ? request.home : parentHead.home;
     if (childHome !== "system" && childHome !== "account") {
@@ -5475,6 +5475,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // One live session per thread, and OpenCode's is shared by every thread of
     // the project and runs under the server's own identity (§3.2) — there is
     // no per-thread account to move. Its profile can move: that is a server key.
+    if (head.adapter === "antigravity" && accountChanged) {
+      throw invalidCommand("Antigravity uses the CLI login on this host.");
+    }
     if (head.adapter === "opencode" && accountChanged) {
       throw invalidCommand("OpenCode threads always run under the server's own identity.");
     }

@@ -1,3 +1,4 @@
+import type { AgentAdapterId } from "@orquester/api/agent-chat";
 import type { RegistryKind } from "@orquester/api";
 
 export type { RegistryKind };
@@ -32,7 +33,7 @@ export interface RegistryEntryDef {
    * catalog is deliberately allowed to list a detect-only agent (`deepseek`)
    * that no adapter serves.
    */
-  chat?: { adapter: "claude" | "codex" | "opencode" | "grok" };
+  chat?: { adapter: AgentAdapterId };
 }
 
 /**
@@ -124,6 +125,18 @@ export const REGISTRY = {
       updateCmd: "npm update -g @xai-official/grok",
       resumeArgs: ["--resume", "{id}"] as const,
       chat: { adapter: "grok" as const }
+    },
+    {
+      // The desktop IDE already owns the registry id "antigravity".
+      id: "agy",
+      name: "Antigravity",
+      kind: "agent",
+      bin: ["agy", "$HOME/.local/bin/agy", "$LOCALAPPDATA\\agy\\bin\\agy.exe"] as const,
+      versionFlag: "--version",
+      installCmd: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      installCmdWin32: 'powershell -NoProfile -Command "irm https://antigravity.google/cli/install.ps1 | iex"',
+      updateCmd: "agy update",
+      chat: { adapter: "antigravity" as const }
     }
   ] as const,
 

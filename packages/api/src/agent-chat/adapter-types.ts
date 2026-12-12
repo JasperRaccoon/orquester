@@ -15,8 +15,7 @@
 
 import type { ProviderUsageLimits } from "./runtime-events.ts";
 
-/** The four adapters of v1 (§3.2). */
-export type AgentAdapterId = "claude" | "codex" | "opencode" | "grok";
+export type AgentAdapterId = "claude" | "codex" | "opencode" | "grok" | "antigravity";
 
 // ---------------------------------------------------------------------------
 // Modes (§4.4)
@@ -48,6 +47,14 @@ export const RUNTIME_MODES: readonly RuntimeMode[] = [
  * remember a narrower pick per agent (`runtimeModeByAgent`).
  */
 export const DEFAULT_RUNTIME_MODE: RuntimeMode = "full-access";
+
+/** Ask before authorizing Antigravity tools unless the user chooses another mode. */
+export function defaultRuntimeModeFor(refId: string): RuntimeMode {
+  return refId === "agy" ? "approval-required" : DEFAULT_RUNTIME_MODE;
+}
+
+export const ANTIGRAVITY_ACP_ARGS = ["acp", "--gemini-dir", ".gemini-orquester"] as const;
+export const ANTIGRAVITY_LOGIN = `agy ${ANTIGRAVITY_ACP_ARGS.join(" ")} --login`;
 
 /**
  * Plan mode is a PER-TURN field and never restarts anything (§3.4). It is
@@ -94,7 +101,7 @@ export interface BooleanProviderOptionDescriptor {
  * The model-selection options schema (§4.1). Descriptor ids in use: Claude
  * `effort`, `thinking`, `fastMode`; Codex `effort` (a plain string, not an
  * enum) and `serviceTier`; OpenCode `variant` (labelled "Reasoning") and
- * `agent`; Grok `reasoningEffort`, carried as ACP `_meta`.
+ * `agent`; Grok `reasoningEffort`, carried as ACP `_meta`; Antigravity `thought_level`.
  */
 export type ProviderOptionDescriptor =
   | SelectProviderOptionDescriptor
@@ -115,7 +122,7 @@ export interface ModelCapabilities {
 
 /**
  * What a thread is pinned to (§4.1). A **deep-equality** change of this whole
- * object restarts a Claude session (§3.4); the other three apply it live.
+ * object restarts a Claude session (§3.4); other adapters apply it live.
  *
  * `instanceId` is the routing key — in Orquester the registry `refId` plus the
  * account that owns the session. It is optional so a bare model slug still
@@ -363,10 +370,10 @@ export interface AdapterCapabilities {
    * silently opening a fresh thread the user believes is their old one.
    */
   supportsSessionFork?: boolean;
-  /** Claude, Codex true; OpenCode, Grok false. Gates the composer chip (§7.4). */
+  /** Gates the composer chip (§7.4). */
   showPlanModeToggle: boolean;
   /**
-   * Claude, Codex true; OpenCode, Grok false. Lets the status line reserve the
+   * Lets the status line reserve the
    * meter's space before the first `thread.token-usage.updated` (§7.6).
    */
   reportsContextWindow: boolean;

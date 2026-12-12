@@ -2344,8 +2344,8 @@ export const agentRuntimeModeSchema = z.enum([
 ]);
 export type AgentRuntimeMode = z.infer<typeof agentRuntimeModeSchema>;
 
-/** The four chat adapters (spec §5.3). */
-export const agentAdapterIdSchema = z.enum(["claude", "codex", "opencode", "grok"]);
+/** Chat adapters (spec §5.3). */
+export const agentAdapterIdSchema = z.enum(["claude", "codex", "opencode", "grok", "antigravity"]);
 export type AgentAdapterId = z.infer<typeof agentAdapterIdSchema>;
 
 export const agentModelSelectionSchema = z.object({

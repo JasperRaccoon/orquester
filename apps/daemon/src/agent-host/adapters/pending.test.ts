@@ -6,13 +6,14 @@
  * (`makePendingClaudeProvider`).*
  *
  * The invariants are asserted **across every adapter at once** rather than one
- * test per provider: a fifth adapter added later inherits them, and a pending
+ * test per provider: a new adapter inherits them, and a pending
  * shape that drifts on one provider fails here rather than on a VPS.
  */
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { REGISTRY, type RegistryEntryDef } from "@orquester/registry";
 import { ADAPTER_IDS, ADAPTER_PENDING_SNAPSHOTS } from "./index.ts";
 import { isPendingSnapshot } from "./pending.ts";
 
@@ -26,7 +27,10 @@ describe("§3.2 layer one: every adapter's pendingSnapshot()", () => {
 
       it("is synchronous and self-describing", () => {
         assert.equal(snapshot.id, id);
-        assert.ok(snapshot.refIds.includes(id), "its own registry id is served");
+        const refs = (REGISTRY.agents as readonly RegistryEntryDef[])
+          .filter(entry => entry.chat?.adapter === id).map(entry => entry.id);
+        assert.ok(refs.length, "the adapter serves a registered agent");
+        assert.deepEqual([...snapshot.refIds].sort(), refs.sort());
         assert.equal(snapshot.checkedAt, CHECKED_AT, "the caller's clock, no I/O of its own");
         assert.equal(snapshot.installed, false);
         assert.equal(snapshot.version, null);

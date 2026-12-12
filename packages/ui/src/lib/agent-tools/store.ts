@@ -52,7 +52,7 @@ function asRecord(value: unknown): JsonRecord | null {
 
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
-const AGENT_IDS: readonly AgentAdapterId[] = ["claude", "codex", "grok", "opencode"];
+const AGENT_IDS: readonly AgentAdapterId[] = ["claude", "codex", "grok", "opencode", "antigravity"];
 
 function isAgentId(value: unknown): value is AgentAdapterId {
   return typeof value === "string" && (AGENT_IDS as readonly string[]).includes(value);

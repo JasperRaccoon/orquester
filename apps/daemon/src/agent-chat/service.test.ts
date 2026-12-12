@@ -456,6 +456,21 @@ test("the launch env is the registry entry's env UNDER the resolveExtraEnv contr
   await f.cleanup();
 });
 
+test("Antigravity only uses the host CLI login and excludes Google credentials from persisted launches", async t => {
+  const f = await makeFixture({
+    ...OPENCODE, id: "agy", name: "Antigravity", chat: { adapter: "antigravity" },
+    env: { GEMINI_HOME: "/alternate", GEMINI_API_KEY: "ambient", LANG: "es" }
+  }, { env: { GOOGLE_APPLICATION_CREDENTIALS: "/alternate/key.json" } });
+  t.after(() => f.cleanup());
+  const request = { kind: "agent-chat" as const, refId: "agy", projectPath: "/w/p" };
+  await assert.rejects(f.service.createSession({ ...request, accountId: "another" }, 0), /CLI login/);
+  await f.service.createSession(request, 0);
+  assert.equal(f.created.length, 1);
+  assert.equal(f.created[0].home, "system");
+  assert.equal(f.created[0].homePath, undefined);
+  assert.deepEqual(f.created[0].launchEnv, { LANG: "es" });
+});
+
 test("an OpenCode thread carries its per-launcher env file and the PROJECT ROOT", async () => {
   const f = await makeFixture(OPENCODE, null);
   await f.service.createSession(

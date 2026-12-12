@@ -19,11 +19,10 @@ import type {
 } from "./adapter-types.ts";
 
 /**
- * The descriptor ids the four adapters use for reasoning effort: Claude and
- * Codex `effort`, Grok `reasoningEffort`, OpenCode `variant` (labelled
- * "Reasoning"). `/effort` writes exactly this one option and nothing else.
+ * Each provider's reasoning effort descriptor. The composer, workflows, and
+ * the /effort command use the same ids.
  */
-export const REASONING_OPTION_IDS: readonly string[] = ["effort", "reasoningEffort", "variant"];
+export const REASONING_OPTION_IDS: readonly string[] = ["effort", "reasoningEffort", "variant", "thought_level"];
 
 export function optionDescriptors(model: ProviderModel | null): ProviderOptionDescriptor[] {
   return model?.capabilities?.optionDescriptors ?? [];
