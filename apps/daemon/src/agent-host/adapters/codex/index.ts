@@ -76,10 +76,6 @@ const SNAPSHOT_TTL_MS = 5 * 60_000;
 export const createCodexAdapter: AdapterFactory = async (
   context: AdapterContext
 ): Promise<AgentAdapter> => {
-  // Acquiring happens BEFORE the command gate opens (§3.1), so resolving the
-  // binary here is allowed — starting a provider session is not.
-  const bin = await context.resolveBin(CODEX_REF_ID);
-
   const events = new AsyncEventQueue<RuntimeEvent>({
     onDrop: (dropped) => {
       context.logger.warn("codex: dropped runtime events under backpressure", { dropped });
@@ -127,7 +123,13 @@ export const createCodexAdapter: AdapterFactory = async (
       events.push(stamp(threadId, draft));
     };
 
-  const requireBin = (): string => {
+  /**
+   * Resolved on every use, never once at construction: the host outlives an
+   * install from Settings → Agents, and a bin captured when the host started
+   * left every later probe reporting "not found" for a CLI that was there.
+   */
+  const requireBin = async (): Promise<string> => {
+    const bin = await context.resolveBin(CODEX_REF_ID);
     if (bin === null) {
       throw new Error(
         "codex is not installed on this host. Install it from Settings → Agents, then try again."
@@ -162,6 +164,7 @@ export const createCodexAdapter: AdapterFactory = async (
    */
   const runProbe = async (cwd?: string): Promise<ProviderSnapshot> => {
     const nowIso = context.clock.nowIso();
+    const bin = await context.resolveBin(CODEX_REF_ID);
     if (bin === null) {
       return uninstalledCodexSnapshot(nowIso, "codex was not found on the session PATH.");
     }
@@ -374,7 +377,7 @@ export const createCodexAdapter: AdapterFactory = async (
     // launch, in the child's env only (`session-tools.ts`); this issue revokes
     // the thread's previous one, and the session revokes this one when its
     // child exits.
-    const bin = boxLaunch?.bin ?? requireBin();
+    const bin = boxLaunch?.bin ?? (await requireBin());
     const tools = await issueSessionToolsGrant(context, input.threadId, {
       agent: "codex",
       home: launchHomeKey(input.home),
@@ -625,7 +628,7 @@ export const createCodexAdapter: AdapterFactory = async (
         }
       }
       const forkedId = await forkCodexThread({
-        bin: requireBin(),
+        bin: await requireBin(),
         env,
         cwd: input.cwd,
         sourceCodexThreadId,

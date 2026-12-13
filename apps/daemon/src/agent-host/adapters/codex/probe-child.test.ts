@@ -45,4 +45,25 @@ describe("codex adapter — the probe's child", () => {
     assert.equal(snapshot.status, "error");
     assert.match(String(snapshot.message), /exited/);
   });
+
+  it("a codex installed after the host started is found by the next probe", async () => {
+    const server = writeMockCodexServer({});
+    cleanups.push(() => rmSync(server.dir, { recursive: true, force: true }));
+    let installed = false;
+    const { context, abort } = createFakeContext({
+      resolveBin: () => Promise.resolve(installed ? server.bin : null)
+    });
+    const adapter = await createCodexAdapter(context);
+    cleanups.push(async () => {
+      await adapter.stopAll();
+      abort.abort();
+    });
+
+    assert.equal((await adapter.refreshSnapshot()).installed, false);
+
+    installed = true;
+    const snapshot = await adapter.refreshSnapshot();
+    assert.equal(snapshot.installed, true);
+    assert.ok(snapshot.models.length > 0, "the probe reads the installed CLI's catalogue");
+  });
 });
