@@ -901,6 +901,12 @@ export function createProviderSnapshotRegistry(
           // claim a probe that never happened.
           continue;
         }
+        if (entry.snapshot.installed === false && typeof entry.identity.binPath === "string") {
+          // "Not installed" stamped with a binary the PATH walk found contradicts
+          // itself: an adapter probed with a stale bin. Probe again at boot
+          // rather than serve a missing CLI until the next refresh.
+          continue;
+        }
         // Everything the probe learned, with what the adapter can do TODAY
         // (goals §5.4): the cached block is the probing host's.
         snapshots.set(id, withCurrentCapabilities(entry.snapshot));

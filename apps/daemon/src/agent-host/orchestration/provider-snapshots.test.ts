@@ -655,6 +655,34 @@ describe("§3.2 boot: pending seed, correlated cache, forced boot probe", () => 
     }
   });
 
+  it("a cached 'not installed' row stamped with a resolved binary is re-probed at boot", async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), "provider-pending-"));
+    try {
+      // Written by a host whose adapter held a stale null bin: the probe said
+      // "not found" while the registry's PATH walk had already found the CLI.
+      await writeCache(stateDir, {
+        claude: {
+          identity: identityFor("claude", { binPath: "/usr/bin/claude" }),
+          snapshot: snapshotFor("claude", { installed: false, status: "error", models: [] })
+        }
+      });
+      await withSeeded(
+        async ({ registry, probe }) => {
+          await registry.load();
+          assert.notEqual(registry.get("claude")?.status, "error", "the contradictory row is not served");
+          registry.startBootRefresh();
+          // Queued behind the boot pass on the one-permit chain, so once this
+          // settles the boot pass has run too.
+          await registry.refreshDetailed("claude");
+          assert.equal(probe.calls, 2, "boot probed the installed CLI, then the explicit refresh did");
+        },
+        { stateDir, binPath: "/usr/bin/claude" }
+      );
+    } finally {
+      await rm(stateDir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
+
   it("the first watcher's priming is a no-op once the boot probe has run", async () => {
     await withSeeded(async ({ registry, probe }) => {
       registry.startBootRefresh();
