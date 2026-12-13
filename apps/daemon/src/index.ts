@@ -1999,8 +1999,18 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   lineage.attachApi(services.internalApi);
   // Knowledge Graph: follows the plugin (after `plugins.start()`), and with it on opens the knowledge
   // base — linking loads its graph and resumes an interrupted run, its worker chats going through
-  // the in-process API just made. Before the boot manifest refresh below, so chats see its collections.
-  await knowledge.start().catch((error) => console.error("Knowledge Graph start failed", error instanceof Error ? error.message : error));
+  // the in-process API just made. Not awaited: opening a large graph takes minutes, and the HTTP
+  // transport must not wait for it (callers that need a graph queue behind its opening). Once it is
+  // open the chats' manifests are pushed again, so they see its collections.
+  const knowledgeStartedAt = performance.now();
+  void knowledge
+    .start()
+    .catch((error) => console.error("Knowledge Graph start failed", error instanceof Error ? error.message : error))
+    .then(() => {
+      console.log(`[boot] knowledge open in ${bootSeconds(performance.now() - knowledgeStartedAt)}`);
+      return sessionToolsRefresher.refresh(null);
+    })
+    .catch((error) => console.warn("session-tools: refresh after knowledge open failed", error instanceof Error ? error.message : String(error)));
   limitRecovery.attachApi(services.internalApi);
   busySwitch.attachApi(services.internalApi);
   scheduledPrompts.attachApi(services.internalApi);
