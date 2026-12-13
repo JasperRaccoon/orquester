@@ -46,6 +46,29 @@ describe("codex adapter — the probe's child", () => {
     assert.match(String(snapshot.message), /exited/);
   });
 
+  it("a probe for an account runs under that account's home", async () => {
+    const server = writeMockCodexServer({});
+    cleanups.push(() => rmSync(server.dir, { recursive: true, force: true }));
+    const homes: string[] = [];
+    const base = createFakeContext({ resolveBin: () => Promise.resolve(server.bin) });
+    const { context, abort } = createFakeContext({
+      resolveBin: () => Promise.resolve(server.bin),
+      buildEnv: (input) => {
+        homes.push(input.home.path);
+        return base.context.buildEnv(input);
+      }
+    });
+    const adapter = await createCodexAdapter(context);
+    cleanups.push(async () => {
+      await adapter.stopAll();
+      abort.abort();
+      base.abort.abort();
+    });
+
+    await adapter.refreshSnapshot({ home: { kind: "account", accountId: "acct", path: "/accounts/acct/home" } });
+    assert.deepEqual(homes, ["/accounts/acct/home"]);
+  });
+
   it("a codex installed after the host started is found by the next probe", async () => {
     const server = writeMockCodexServer({});
     cleanups.push(() => rmSync(server.dir, { recursive: true, force: true }));

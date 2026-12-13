@@ -162,14 +162,14 @@ export const createCodexAdapter: AdapterFactory = async (
    * Probes NEVER authenticate and NEVER open a real session (§4.1): the child
    * is handshaken, read from, and killed.
    */
-  const runProbe = async (cwd?: string): Promise<ProviderSnapshot> => {
+  const runProbe = async (cwd?: string, home?: StartSessionInput["home"]): Promise<ProviderSnapshot> => {
     const nowIso = context.clock.nowIso();
     const bin = await context.resolveBin(CODEX_REF_ID);
     if (bin === null) {
       return uninstalledCodexSnapshot(nowIso, "codex was not found on the session PATH.");
     }
 
-    const env = context.buildEnv({ threadId: "codex-probe", home: probeHome() });
+    const env = context.buildEnv({ threadId: "codex-probe", home: home ?? probeHome() });
     const child = spawnProviderChild({
       command: bin,
       args: ["app-server"],
@@ -239,7 +239,9 @@ export const createCodexAdapter: AdapterFactory = async (
    * opening Settings cannot run two probes, and an identical configuration
    * short-circuits to the cache (§3.2).
    */
-  const getSnapshot = async (options: { cwd?: string; force?: boolean } = {}): Promise<ProviderSnapshot> => {
+  const getSnapshot = async (
+    options: { cwd?: string; force?: boolean; home?: StartSessionInput["home"] } = {}
+  ): Promise<ProviderSnapshot> => {
     const fresh =
       cachedSnapshot !== null &&
       Date.now() - cachedSnapshotAt < SNAPSHOT_TTL_MS &&
@@ -255,14 +257,14 @@ export const createCodexAdapter: AdapterFactory = async (
     // snapshot, or the §4.6.4 per-cwd overlay is silently absent for that call
     // (Q1 finding 35). `force` is part of the key so an explicit refresh is
     // never served by a passive probe already in flight.
-    const key = `${options.cwd ?? ""}\u0000${options.force === true ? "force" : ""}`;
+    const key = `${options.cwd ?? ""}\u0000${options.force === true ? "force" : ""}\u0000${options.home?.path ?? ""}`;
     const running = inFlightSnapshots.get(key);
     if (running !== undefined) {
       return running;
     }
     const probe = (async () => {
       try {
-        const next = await runProbe(options.cwd);
+        const next = await runProbe(options.cwd, options.home);
         cachedSnapshot = mergeSnapshot(cachedSnapshot, next, probedCwds);
         cachedSnapshotAt = Date.now();
         return cachedSnapshot;
@@ -674,8 +676,14 @@ export const createCodexAdapter: AdapterFactory = async (
       }
     },
 
-    refreshSnapshot(input?: { cwd?: string }): Promise<ProviderSnapshot> {
-      return getSnapshot({ ...(input?.cwd !== undefined ? { cwd: input.cwd } : {}), force: true });
+    refreshSnapshot(input?: { cwd?: string; home?: StartSessionInput["home"] }): Promise<ProviderSnapshot> {
+      // `home` is the account the snapshot describes (the default managed account, from the
+      // registry); without it the probe reads the host's own login.
+      return getSnapshot({
+        ...(input?.cwd !== undefined ? { cwd: input.cwd } : {}),
+        ...(input?.home !== undefined ? { home: input.home } : {}),
+        force: true
+      });
     },
 
     pendingSnapshot: pendingCodexSnapshot,

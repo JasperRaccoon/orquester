@@ -36,10 +36,12 @@ import {
   continueThreadsForProject,
   createDefaultAppConfig,
   agentChatThreadForkHandoffPath,
+  agentAccountsFile,
   daemonConfigDir,
   daemonConfigPath,
   defaultSocketPath,
   expandVars,
+  parseAgentAccounts,
   parseAppConfig,
   parseDaemonConfig,
   parseSessionsConfig,
@@ -588,7 +590,10 @@ export async function startAgentHost(
         if (!adapter) {
           throw new Error(`Adapter '${id}' is not available.`);
         }
-        return adapter.refreshSnapshot(input);
+        // Codex's catalogue exists only behind a signed-in `model/list`; the other adapters keep
+        // their bundled or host-level catalogues.
+        const home = id === "codex" ? await defaultProbeHome(appdir, id) : null;
+        return adapter.refreshSnapshot({ ...input, ...(home !== null ? { home } : {}) });
       }
     })),
     stateDir,
@@ -1174,6 +1179,25 @@ async function continuationEnabledFor(
  * resume question is rare, and a change in Settings applies to the next one. An unreadable file
  * reads as the defaults.
  */
+/**
+ * The account a provider snapshot should describe: the agent's default managed account, which is
+ * what a new chat launches with. Without one the probe keeps the host's own login. A host whose only
+ * login is a managed account otherwise probed an empty system home and served "Not signed in" with
+ * no models, so no chat could start.
+ */
+async function defaultProbeHome(appdir: string, adapter: AgentAdapterId): Promise<AccountHome | null> {
+  const family = accountFamilyFor(adapter);
+  if (family === null) return null;
+  let accountId: string | null | undefined;
+  try {
+    accountId = parseAgentAccounts(JSON.parse(await readFile(agentAccountsFile(appdir), "utf8")) as unknown).defaults[family];
+  } catch {
+    return null;
+  }
+  if (!accountId) return null;
+  return { kind: "account", accountId, path: join(daemonConfigDir(appdir), "agent-accounts", family, accountId, "home") };
+}
+
 async function idleCompactionModeFor(appdir: string, home: AccountHome): Promise<IdleCompactionMode> {
   const accountKey = home.kind === "account" && home.accountId ? home.accountId : SYSTEM_ACCOUNT_ID;
   try {
