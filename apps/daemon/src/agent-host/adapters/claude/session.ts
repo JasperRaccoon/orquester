@@ -62,7 +62,7 @@ import {
   TAIL_MAX_TOTAL_BYTES,
   resolveTildePath
 } from "../../support/tail-file.ts";
-import { appendAttachmentPathLines, type AttachmentPathLine } from "../attachment-lines.ts";
+import { appendAttachmentPathLines, planAttachments, type AttachmentPathLine } from "../attachment-lines.ts";
 import { createDeferred, type Deferred } from "./async-queue.ts";
 import { classifyRequestType, summarizeToolRequest, trimmedString } from "./classify.ts";
 import {
@@ -234,7 +234,7 @@ const IMAGE_MIME_TYPES = new Set<string>(SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES);
 
 /**
  * §4.1: Claude ingests an attachment natively — as an inline base64 image
- * block — only when it is an image of a mime the API accepts. Everything else
+ * block — only for a supported MIME type within the encoded size limit. Everything else
  * (a PDF, a CSV, a pasted-text file, an image of any other mime) reaches the
  * agent as a line of the `Attached files:` block `appendAttachmentPathLines`
  * writes, which the attachments-dir grant (`launch.ts`) lets it `Read` without
@@ -243,7 +243,9 @@ const IMAGE_MIME_TYPES = new Set<string>(SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES);
 function claudeIngestsAttachment(
   attachment: AttachmentRef
 ): attachment is Extract<AttachmentRef, { type: "image" }> {
-  return attachment.type === "image" && IMAGE_MIME_TYPES.has(attachment.mimeType);
+  // Claude API's 10 MB per image includes the base64 expansion.
+  return attachment.type === "image" && IMAGE_MIME_TYPES.has(attachment.mimeType) &&
+    4 * Math.ceil(attachment.sizeBytes / 3) <= 10_000_000;
 }
 
 /** What a decline's response hands `permissionResultForDecision`. */
@@ -2827,12 +2829,14 @@ export class ClaudeSession {
     // already names because the composer inserts it at upload time (§7.4).
     const imageBlocks: Array<Record<string, unknown>> = [];
     const pathLines: AttachmentPathLine[] = [];
-    for (const attachment of input.attachments) {
+    // Bound the in-memory base64 payload too. 20 MiB of raw images expands to about 27 MiB.
+    const planned = planAttachments(input.attachments, claudeIngestsAttachment, 20 * 1024 * 1024);
+    for (const { attachment, native, pathLabel } of planned) {
       // Resolved for every ref, native or not: one that no longer resolves
       // fails the turn instead of vanishing from it (§4.1).
       const path = await this.options.context.resolveAttachmentPath(this.threadId, attachment.id);
-      if (!claudeIngestsAttachment(attachment)) {
-        pathLines.push({ name: attachment.name, path });
+      if (!native) {
+        pathLines.push({ name: pathLabel, path });
         continue;
       }
       const bytes = await fs.readFile(path);

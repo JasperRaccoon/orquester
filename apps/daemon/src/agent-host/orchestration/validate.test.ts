@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { MAX_TURN_ATTACHMENTS } from "@orquester/api/agent-chat";
 import { isAgentChatCommandError } from "./errors.ts";
 import {
   parseAttachments,
@@ -36,12 +37,13 @@ describe("command validation (§4.1 bounds)", () => {
   });
 
   it("caps the attachment count", () => {
-    const many = Array.from({ length: 9 }, (_, index) => ({
+    const many = Array.from({ length: MAX_TURN_ATTACHMENTS + 1 }, (_, index) => ({
       type: "file",
       id: `a${index}`,
       name: "f.txt",
       sizeBytes: 1
     }));
+    assert.equal(parseAttachments(many.slice(0, 25)).length, 25);
     rejects(() => parseAttachments(many));
   });
 

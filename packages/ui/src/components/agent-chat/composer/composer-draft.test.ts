@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { AttachmentRef } from "@orquester/api/agent-chat";
+import { MAX_TURN_ATTACHMENTS, type AttachmentRef } from "@orquester/api/agent-chat";
 
 import {
   composerDraftToPersist,
@@ -82,11 +82,11 @@ describe("loading a persisted draft back into the composer", () => {
     assert.equal(chip.ref?.id, "i1");
   });
 
-  it("keeps every file a restore wrote, over the eight, de-duplicated — the send gate holds the rest", () => {
+  it("keeps every file a restore wrote, over the limit, de-duplicated — the send gate holds the rest", () => {
     // A failed send's files and the ones staged while it was in flight, or two
     // queued messages a Stop returned: each was a message of its own, and a
     // load that kept the first eight dropped the others without a word.
-    const many = Array.from({ length: 10 }, (_, index) => ref(`a${index}`));
+    const many = Array.from({ length: MAX_TURN_ATTACHMENTS + 2 }, (_, index) => ref(`a${index}`));
     const loaded = loadComposerDraft({
       text: "",
       attachments: [...many, ref("a0")],
@@ -94,7 +94,7 @@ describe("loading a persisted draft back into the composer", () => {
     });
     assert.deepEqual(
       loaded.attachments.map((entry) => entry.ref?.id),
-      ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"]
+      many.map(file => file.id)
     );
     assert.ok(attachmentCountBlockSend(loaded.attachments));
   });

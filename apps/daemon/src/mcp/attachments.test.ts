@@ -8,7 +8,7 @@ import { mkdtemp,mkdir,readdir,rm,symlink,truncate,writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeDaemonApi } from "./testing.ts";
-import { attachmentInputSchema,uploadInlineAttachments } from "./attachments.ts";
+import { attachmentInputSchema, MAX_ATTACHMENTS, uploadInlineAttachments } from "./attachments.ts";
 import { ToolError } from "./errors.ts";
 
 async function sandbox() {
@@ -33,10 +33,10 @@ test("uploads a sandbox file and literal base64 bytes with the right metadata in
   assert.deepEqual(s.api.uploads.map((u) => [u.sessionId, u.meta, u.bytes]), [["c1", { name: "shot.png", type: "image/png" }, Buffer.from([0x89, 0x50, 0x4e, 0x47])], ["c1", { name: "notes.txt", type: "text/plain" }, Buffer.from("hello")]]);
 });
 
-test("refuses more than 8, a path outside the sandbox (incl. a symlink escape), a missing file, bad base64, and oversize", async (t) => {
+test("refuses too many files, a path outside the sandbox (incl. a symlink escape), a missing file, bad base64, and oversize", async (t) => {
   const s = await sandbox(); t.after(() => rm(s.root, { recursive: true, force: true }));
-  const nine = Array.from({ length: 9 }, () => ({ name: "a.txt", base64: "YQ==" }));
-  await assert.rejects(uploadInlineAttachments(s.api, "c1", nine), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
+  const tooMany = Array.from({ length: MAX_ATTACHMENTS + 1 }, () => ({ name: "a.txt", base64: "YQ==" }));
+  await assert.rejects(uploadInlineAttachments(s.api, "c1", tooMany), (e: { code: string }) => e.code === "INVALID_ARGUMENT");
   await assert.rejects(uploadInlineAttachments(s.api, "c1", [{ path: join(s.root, "secret.txt") }]), (e: { code: string }) => e.code === "PATH_NOT_ALLOWED");
   await assert.rejects(uploadInlineAttachments(s.api, "c1", [{ path: join(s.ws, "acme", "api", "link.txt") }]), (e: { code: string }) => e.code === "PATH_NOT_ALLOWED");
   await assert.rejects(uploadInlineAttachments(s.api, "c1", [{ path: join(s.ws, "acme", "api", "missing.txt") }]), (e: { code: string }) => e.code === "INVALID_ARGUMENT");

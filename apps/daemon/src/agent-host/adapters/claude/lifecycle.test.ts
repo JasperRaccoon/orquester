@@ -1018,6 +1018,46 @@ describe("claude adapter — attachment delivery (§4.1)", () => {
   const pdf = { type: "file" as const, id: "doc-1", name: "report.pdf", mimeType: "application/pdf", sizeBytes: 4 };
   const bmp = { type: "image" as const, id: "img-2", name: "diagram.bmp", mimeType: "image/bmp", sizeBytes: 4 };
 
+  it("sends large image batches by path once the inline byte budget is full", async () => {
+    const dir = await mkdtemp(nodePath.join(tmpdir(), "claude-attach-"));
+    try {
+      await writeFile(nodePath.join(dir, png.id), "test");
+      const harness = await makeHarness({ resolveAttachmentPath: async (_, id) => nodePath.join(dir, id) });
+      await harness.adapter.startSession(START);
+      const large = { ...png, sizeBytes: 6 * 1024 * 1024 };
+      await harness.adapter.sendTurn({
+        threadId: START.threadId,
+        input: "compare",
+        attachments: [large, large, large, { ...large, id: "last" }, { ...png, id: "small" }],
+        interactionMode: "default"
+      });
+      const peer = harness.peers[0]!;
+      if (!peer.received.length) await peer.nextTurn();
+      const content = peer.received[0]?.message.content as Array<{ type: string; text?: string }>;
+      assert.deepEqual(content.map(block => block.type), ["image", "image", "image", "text"]);
+      assert.ok(content.at(-1)?.text?.includes(`[Image #4] shot.png: ${nodePath.join(dir, "last")}`));
+      assert.ok(content.at(-1)?.text?.includes(`[Image #5] shot.png: ${nodePath.join(dir, "small")}`));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses the path when one image would exceed Claude's encoded size limit", async () => {
+    const path = nodePath.resolve("large.png");
+    const harness = await makeHarness({ resolveAttachmentPath: async () => path });
+    await harness.adapter.startSession(START);
+    await harness.adapter.sendTurn({
+      threadId: START.threadId,
+      input: "review",
+      attachments: [{ ...png, sizeBytes: 8 * 1024 * 1024 }],
+      interactionMode: "default"
+    });
+    const peer = harness.peers[0]!;
+    if (!peer.received.length) await peer.nextTurn();
+    const content = peer.received[0]?.message.content as Array<{ type: string; text?: string }>;
+    assert.ok(content.at(-1)?.text?.includes(`[Image #1] shot.png: ${path}`));
+  });
+
   it("puts the image blocks first and the path block inside the LAST text block", async () => {
     const dir = await mkdtemp(nodePath.join(tmpdir(), "claude-attach-"));
     try {
@@ -1046,7 +1086,7 @@ describe("claude adapter — attachment delivery (§4.1)", () => {
       );
       assert.equal(
         content.at(-1)?.text,
-        `/review src\n\nAttached files:\n- report.pdf: ${nodePath.join(dir, pdf.id)}\n- diagram.bmp: ${nodePath.join(dir, bmp.id)}`
+        `/review src\n\nAttached files:\n- report.pdf: ${nodePath.join(dir, pdf.id)}\n- [Image #2] diagram.bmp: ${nodePath.join(dir, bmp.id)}`
       );
     } finally {
       await rm(dir, { recursive: true, force: true });

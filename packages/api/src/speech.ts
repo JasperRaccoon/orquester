@@ -32,4 +32,4 @@ export type SpeechEvent =
   | { type: "prepared" | "ready" }
   | { type: "ack"; preview?: string }
   | { type: "result"; text: string }
-  | { type: "error"; message: string; needsDownload?: boolean };
+  | { type: "error"; message: string; needsDownload?: boolean; busy?: boolean };

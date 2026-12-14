@@ -4,6 +4,7 @@ import { mkdtemp,mkdir,rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { MAX_ATTACHMENTS } from "../attachments.ts";
 import { ToolError } from "../errors.ts";
 import { toSafeToolError } from "../result.ts";
 import { FakeDaemonApi } from "../testing.ts";
@@ -248,7 +249,7 @@ test("answer_question validates every file of every question before uploading an
   // The bad file is the second question's second file: flat index 2, reported as that question's attachments[1].
   await assert.rejects(run({ answers: { Why: "disk full" }, attachments: { Log: [file("app.log")], Why: [file("df.txt"), { name: "bad.txt", base64: "not base64!!" }] } }),
     (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && e.message.includes("Why") && e.message.includes("attachments[1]"));
-  await assert.rejects(run({ answers: { Why: "disk full" }, attachments: { Log: Array.from({ length: 9 }, (_, i) => file(`${i}.log`)) } }),
+  await assert.rejects(run({ answers: { Why: "disk full" }, attachments: { Log: Array.from({ length: MAX_ATTACHMENTS + 1 }, (_, i) => file(`${i}.log`)) } }),
     (e: { code: string; message: string }) => e.code === "INVALID_ARGUMENT" && e.message.includes("Log"));
   assert.equal(h.api.uploads.length, 0);
   assert.ok(!h.api.calls.some((c) => c.method === "POST"));

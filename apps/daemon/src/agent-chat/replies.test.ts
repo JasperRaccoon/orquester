@@ -1,6 +1,6 @@
 /**
  * Reply subscriptions (unified MCP design 2026-10-15 §8.3, §8.4, §13 d–e), service level (§14.2.6):
- * queue-not-steer binding by command id, persisted-before-post, the waiter/router CAS in both
+ * turn and steer binding by command id, persisted-before-post, the waiter/router CAS in both
  * orders, needs-input keeping notify, restart conversion, receipt-deduped re-posts, boot
  * reconciliation (exactly once; claimed ones resumed), the empty-reply text, notices, hops.
  *
@@ -91,8 +91,6 @@ function fakeHost() {
   let beforeHeadRead: ((id: string) => void) | null = null;
   /** The next post's refusal, once. */
   let refuseNext: DaemonResponse | null = null;
-  /** An older host: `ifIdle` ignored (a busy target is steered). */
-  let ignoreIfIdle = false;
   /** Sessions whose user starts a turn just before the next post lands (the idle-check race). */
   const raceOnNextPost = new Set<string>();
   /** Full thread reads (snapshots) per session. */
@@ -243,7 +241,7 @@ function fakeHost() {
           raced.turns.push({ turnId: "raced-turn", state: "running", turnCount: null, requestedAt: "t", startedAt: "t", completedAt: null, assistantMessageId: null });
         }
         const t = thread(sessionId);
-        if (body.ifIdle === true && !ignoreIfIdle && active(t)) {
+        if (body.ifIdle === true && active(t)) {
           // The host's precondition: refused, NOT recorded (the same id may land later).
           return { status: 409, body: { error: { code: "TURN_NOT_IDLE", message: "working" } } };
         }
@@ -310,9 +308,6 @@ function fakeHost() {
     },
     refuseNextWith(response: DaemonResponse) {
       refuseNext = response;
-    },
-    olderHost() {
-      ignoreIfIdle = true;
     },
     raceNextPost(id: string) {
       raceOnNextPost.add(id);
@@ -534,20 +529,19 @@ describe("reply subscriptions: binding", () => {
     await w.cleanup();
   });
 
-  it("queues — never steers — a message to a working target, and replies with THAT turn's answer only", async () => {
+  it("steers a working target and sends only the answer after the message back into the requester's turn", async () => {
     const w = await world();
+    w.host.userTurn("req");
     w.host.userTurn("tgt");
+    const thread = w.host.thread("tgt");
+    thread.turns[0]!.causedBy = { threadId: "other", exchangeId: "other", hop: 6 };
+    thread.items.push({ kind: "message", id: "earlier", role: "assistant", text: "Earlier work.", turnId: "user-turn", streaming: false, createdAt: "t", updatedAt: "t" } as ThreadItem);
     const res = await w.router.subscribe("tgt", request("notify"));
-    assert.equal(postsTo(w.host, "tgt").length, 0, "no steer into the running turn");
-    assert.equal(res.delivery, "queued");
-    assert.equal(res.queueEntryId, res.commandId);
-    assert.deepEqual(w.queue.pending().map((p) => [p.kind, p.parentSessionId, p.childSessionId]), [["message", "tgt", "req"]]);
-
-    // The user's own turn ends: its answer is not the reply; the message is posted as the next turn.
-    w.host.settle("tgt", { reply: "the user's answer" });
-    await idle(w);
+    assert.equal(res.delivery, "sent");
     assert.equal(postsTo(w.host, "tgt").length, 1);
-    assert.equal(w.router.deliveries().length, 0, "someone else's turn never answers");
+    assert.equal(thread.turns.length, 1);
+    assert.equal(w.queue.pending().length, 0);
+    assert.equal(w.router.deliveries().length, 0);
     w.host.settle("tgt", { reply: "Three findings." });
     await idle(w);
     const deliveries = w.router.deliveries();
@@ -567,10 +561,9 @@ describe("reply subscriptions: binding", () => {
     await w.host.api.request("POST", "/api/sessions/tgt/turn", { body: {
       commandId: "earlier", input: request("notify").input, causedBy: exchange()
     } });
-    const res = await w.router.subscribe("tgt", request("notify"));
     w.host.settle("tgt", { reply: "user" });
     w.host.refuseNextWith({ status: 409, body: { error: { code: "COMMAND_REJECTED", message: "timed out", detail: { reason: "deadline" } } } });
-    await idle(w);
+    const res = await w.router.subscribe("tgt", request("notify"));
     assert.equal(postsTo(w.host, "tgt").length, 1, "the first attempt was refused");
     // The retry delay is the queue's; act on it directly (Deliver now) to keep the test clock-free.
     await w.queue.actOnMerge("tgt", res.commandId, { action: "deliver" });
@@ -756,6 +749,7 @@ describe("reply subscriptions: notices", () => {
   it("a target closed first delivers 'closed before replying' (a waiter hears closed); a requester closed first drops it", async () => {
     const w = await world();
     w.host.userTurn("tgt");
+    w.host.openQuestion("tgt", "q", "Proceed?");
     const res = await w.router.subscribe("tgt", request("notify"));
     w.host.sessions.delete("tgt");
     w.host.touch("tgt", "session.closed");
@@ -791,6 +785,7 @@ describe("reply subscriptions: notices", () => {
   it("a queued message the target's user discards tells the requester; one the requester takes back does not", async () => {
     const w = await world();
     w.host.userTurn("tgt");
+    w.host.openQuestion("tgt", "q", "Proceed?");
     const res = await w.router.subscribe("tgt", request("notify"));
     await w.queue.actOnMerge("tgt", res.commandId, { action: "discard" });
     await idle(w);
@@ -801,6 +796,7 @@ describe("reply subscriptions: notices", () => {
 
     const v = await world();
     v.host.userTurn("tgt");
+    v.host.openQuestion("tgt", "q", "Proceed?");
     const own = await v.router.subscribe("tgt", request("notify"));
     await v.queue.actOnMerge("req", own.commandId, { action: "discard" });
     await idle(v);
@@ -1020,49 +1016,71 @@ describe("fix round 1: released waiters", () => {
   });
 });
 
-describe("fix round 1: never someone else's turn", () => {
-  it("Deliver now on a queued message while the target works is refused TARGET_BUSY and stays queued", async () => {
+describe("reply subscriptions during a running turn", () => {
+  it("Deliver now steers a queued message and the waiter gets the running turn's answer once", async () => {
     const w = await world();
     w.host.userTurn("tgt");
-    const res = await w.router.subscribe("tgt", request("notify"));
+    w.host.openQuestion("tgt", "q", "Proceed?");
+    const res = await w.router.subscribe("tgt", request("wait"));
+    assert.equal(res.delivery, "queued");
+    await idle(w);
     await assert.rejects(w.queue.actOnMerge("tgt", res.commandId, { action: "deliver" }), (e: unknown) => (e as { code?: string }).code === "TARGET_BUSY");
-    assert.equal(w.queue.has(res.commandId), true);
-    assert.equal(postsTo(w.host, "tgt").length, 0, "never a steer");
-    await w.cleanup();
-  });
-
-  it("the idle-check race: the host's ifIdle refusal keeps the message queued (no attempt counted), posted at the next idle point", async () => {
-    const w = await world();
-    w.host.raceNextPost("tgt");
-    const res = await w.router.subscribe("tgt", request("notify"));
-    assert.equal(res.delivery, "queued", "the host refused the post: a turn had started");
     assert.equal(postsTo(w.host, "tgt").length, 0);
-    assert.equal(w.queue.pending()[0]!.attempts, 0);
-    w.host.settle("tgt", { reply: "the user's turn" });
+    // The question has closed on the host, before the next drain.
+    w.host.thread("tgt").questions = [];
+    w.host.sessions.set("tgt", summary("tgt"));
+    const sent = await w.queue.actOnMerge("tgt", res.commandId, { action: "deliver" });
+    assert.equal(sent.outcome, "sent");
+    assert.equal(w.queue.has(res.commandId), false);
+    assert.equal(postsTo(w.host, "tgt")[0]!.body.commandId, res.commandId);
+    const waiting = w.router.wait("tgt", res.subscriptionId, { timeoutSeconds: 60 });
     await idle(w);
-    const post = postsTo(w.host, "tgt")[0]!;
-    assert.equal(post.body.commandId, res.commandId, "the same id: the refusal was not recorded");
-    assert.equal(post.body.ifIdle, true);
-    w.host.settle("tgt", { reply: "Mine." });
+    w.host.settle("tgt", { reply: "Fixed." });
     await idle(w);
-    assert.equal(parseThreadMessage(w.router.deliveries()[0]!.input)?.body, "Mine.");
+    w.timers.fireAll();
+    assert.deepEqual(await waiting, { outcome: "replied", turnId: "user-turn", state: "completed", reply: "Fixed." });
+    assert.equal(w.router.deliveries().length, 0);
     await w.cleanup();
   });
 
-  it("an older host steers anyway: the requester gets 'joined a running turn', never that turn's reply", async () => {
+  it("drains queued messages in order as soon as the question closes, even under a continuing goal", async () => {
     const w = await world();
-    w.host.olderHost();
+    w.host.userTurn("tgt");
+    w.host.sessions.set("tgt", summary("tgt", { goal: { continuing: true } as SessionSummary["goal"] }));
+    w.host.openQuestion("tgt", "q", "Proceed?");
+    const first = await w.router.subscribe("tgt", request("notify"));
+    const next = await w.router.subscribe("tgt", request("notify"));
+    await idle(w);
+    assert.equal(postsTo(w.host, "tgt").length, 0);
+    w.host.answerQuestion("tgt", "q");
+    await idle(w);
+    assert.deepEqual(postsTo(w.host, "tgt").map(p => p.body.commandId), [first.commandId, next.commandId]);
+    assert.equal(w.queue.pending().length, 0);
+    await w.cleanup();
+  });
+
+  it("binds by receipt when a turn starts between the head read and the post, even across a restart", async () => {
+    const w = await world();
     w.host.raceNextPost("tgt");
+    // Delivery succeeds, but the first attempt to read its receipt loses the connection.
+    const requestApi = w.host.api.request;
+    w.host.api.request = async (method, path, opts) => {
+      if (method === "GET" && opts?.query?.after !== undefined) {
+        w.host.api.request = requestApi;
+        return { status: 503, body: null };
+      }
+      return requestApi(method, path, opts);
+    };
     const res = await w.router.subscribe("tgt", request("notify"));
     assert.equal(res.delivery, "sent");
     await idle(w);
-    w.host.settle("tgt", { reply: "someone else's answer" });
-    await idle(w);
-    const delivery = w.router.deliveries()[0]!;
-    assert.equal(delivery.outcome, "failed");
-    assert.match(parseThreadMessage(delivery.input)!.body, /joined its running turn instead of starting its own/);
-    assert.equal(w.router.deliveries().length, 1, "that turn's reply is never delivered");
-    await w.cleanup();
+    await w.cleanup(false);
+    w.host.settle("tgt", { reply: "Received." });
+    const again = await world({ host: w.host, dir: w.dir });
+    await idle(again);
+    assert.equal(again.router.deliveries().length, 1);
+    assert.equal(parseThreadMessage(again.router.deliveries()[0]!.input)?.body, "Received.");
+    await again.cleanup();
   });
 });
 
@@ -1074,6 +1092,7 @@ describe("fix round 1: crash windows and duplicates", () => {
       if (post.sessionId === "req") disk = JSON.parse(readFileSync(w.replyFile, "utf8"));
     });
     w.host.userTurn("req");
+    w.host.openQuestion("req", "q", "Proceed?");
     await w.router.subscribe("tgt", request("notify"));
     await idle(w);
     w.host.settle("tgt", { reply: "x" });
@@ -1083,6 +1102,7 @@ describe("fix round 1: crash windows and duplicates", () => {
     assert.equal(now.deliveries.length, 1);
     assert.equal(now.subscriptions[0]!.state, "done");
     w.host.settle("req", {});
+    w.host.answerQuestion("req", "q");
     await idle(w);
     assert.ok(disk, "posted");
     assert.equal((disk as { deliveries: unknown[] }).deliveries.length, 1);
@@ -1232,15 +1252,16 @@ describe("fix round 1: exchanges", () => {
     await w.cleanup();
   });
 
-  it("a delivery queued behind the requester's own user turn keeps its causedBy", async () => {
+  it("a delivery queued behind a question keeps its causedBy", async () => {
     const w = await world();
     await w.router.subscribe("tgt", request("notify", { causedBy: exchange(4) }));
     await idle(w);
     w.host.userTurn("req", "user-spoke-first");
+    w.host.openQuestion("req", "q", "Proceed?");
     w.host.settle("tgt", { reply: "later" });
     await idle(w);
-    assert.equal(postsTo(w.host, "req").length, 0, "queued behind the user's turn");
-    w.host.settle("req", { reply: "user's answer" });
+    assert.equal(postsTo(w.host, "req").length, 0, "queued behind the open question");
+    w.host.answerQuestion("req", "q");
     await idle(w);
     assert.deepEqual(postsTo(w.host, "req")[0]!.body.causedBy, { threadId: "tgt", exchangeId: "ex-1", hop: 5 });
     await w.cleanup();
@@ -1277,7 +1298,7 @@ describe("fix round 2", () => {
     await w.cleanup();
   });
 
-  it("Deliver now on a message no reply waits for may steer as before (only reply-bound messages are TARGET_BUSY)", async () => {
+  it("Deliver now on a message no reply waits for may steer", async () => {
     const w = await world();
     w.host.userTurn("tgt");
     await w.queue.enqueue({
@@ -1423,6 +1444,7 @@ describe("fix round 3", () => {
     let now = Date.parse("2026-10-15T10:00:00.000Z");
     const w = await world({ now: () => new Date(now) });
     w.host.userTurn("tgt");
+    w.host.openQuestion("tgt", "q", "Proceed?");
     const res = await w.router.subscribe("tgt", request("notify"));
     assert.equal(w.queue.has(res.commandId), true);
     now += 8 * 24 * 60 * 60 * 1000;
@@ -1836,9 +1858,10 @@ describe("head-only re-checks (follow-up: head reads)", () => {
   it("a re-check with every message still queued reads nothing", async () => {
     const w = await world();
     w.host.userTurn("tgt");
+    w.host.openQuestion("tgt", "q", "Proceed?");
     await w.router.subscribe("tgt", request("notify"));
     await idle(w);
-    assert.equal(w.router.subscriptions()[0]!.posted, undefined, "queued behind the user's turn");
+    assert.equal(w.router.subscriptions()[0]!.posted, undefined, "queued behind the open question");
     const heads = w.host.headReads("tgt");
     const snapshots = w.host.snapshotReads("tgt");
     w.host.ask("tgt");

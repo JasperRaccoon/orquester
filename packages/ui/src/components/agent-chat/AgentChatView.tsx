@@ -649,7 +649,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
     const apply = (delivery: ComposerDelivery) => {
       // Attachments become real chips: they are already uploaded, so the
       // composer stages them exactly like a picked file. Only the ones it
-      // refuses (the eight-attachment budget, the turn's size bounds, or no
+      // refuses (the attachment limit, the turn's size bounds, or no
       // composer mounted yet) fall back to their path in the draft text —
       // a visible path beats a file that silently disappears.
       const unstaged = delivery.attachments.filter(
@@ -883,11 +883,11 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
       setLineageNotice(null);
       try {
         const result = await api.mergeBackAction(sessionId, mergeId, { action });
-        setLineageNotice({ tone: "info", text: result.outcome === "sent" ? "Merge delivered." : "Merge discarded." });
+        setLineageNotice({ tone: "info", text: result.outcome === "sent" ? "Delivered." : "Discarded." });
       } catch (error) {
         setLineageNotice({
           tone: "error",
-          text: `Could not ${action === "deliver" ? "deliver" : "discard"} the merge: ${lineageErrorText(error)}`
+          text: `Could not ${action === "deliver" ? "deliver" : "discard"} the message. ${lineageErrorText(error)}`
         });
         throw error;
       }

@@ -210,6 +210,27 @@ describe("codex session — start, turn, stop", () => {
     ]);
   });
 
+  it("keeps image numbers and resolves overflow images as paths in a mixed batch", async () => {
+    const r = rig({ turns: [{ kind: "text", text: "ok" }] });
+    await r.session.start();
+    await r.session.sendTurn({
+      input: "compare [Image #1] to [Image #22]",
+      attachments: [
+        { type: "file", id: "doc", name: "notes.txt", sizeBytes: 10 },
+        ...Array.from({ length: 22 }, (_, i) => ({
+          type: "image" as const, id: `img-${i + 1}`, name: "shot.png", mimeType: "image/png", sizeBytes: 10
+        }))
+      ],
+      interactionMode: "default"
+    });
+    await r.events.waitForType("turn.completed");
+    const [turn] = sentFrames(r.received(), "turn/start");
+    const parts = turn!.input as Array<{ type: string; path: string; text: string }>;
+    assert.deepEqual(parts.slice(1).map(part => part.path), Array.from({ length: 20 }, (_, i) => `/attachments/thread-1/img-${i + 1}`));
+    assert.match(parts[0]!.text, /notes.txt: \/attachments\/thread-1\/doc/);
+    for (const n of [21, 22]) assert.ok(parts[0]!.text.includes(`[Image #${n}] shot.png: /attachments/thread-1/img-${n}`));
+  });
+
   it("only reloads MCP config before a turn once a server has announced itself", async () => {
     // R3 finding 10: an MCP server added to `config.toml` mid-session is not
     // picked up until the thread restarts, so the turn is preceded by a

@@ -199,6 +199,7 @@ export function ThreadLineageBar({
         <ul className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-1 px-3 pb-1.5 text-xs sm:px-5" aria-label="Pending merges">
           {pendingMerges.map((merge) => {
             const outgoing = merge.childSessionId === session.id;
+            const label = merge.kind === "message" ? "Message" : merge.kind === "reply" ? "Reply" : "Merge";
             const other = titleOf(outgoing ? merge.parentSessionId : merge.childSessionId);
             // Held after a stop: waiting for the user, not refused — said quietly.
             const held = merge.state === "failed" && merge.held === true;
@@ -216,15 +217,13 @@ export function ThreadLineageBar({
                       ? `Reply to “${other}” is held: that chat was stopped`
                       : `Reply from “${other}” is held: this chat was stopped`
                     : outgoing
-                      ? `Merge to “${other}”`
-                      : `Merge from “${other}”`}{" "}
+                      ? `${label} to “${other}”`
+                      : `${label} from “${other}”`}{" "}
                   {held
                     ? null
                     : failed
                     ? `failed${merge.error ? `: ${merge.error}` : ""}`
-                    : outgoing
-                      ? "is queued until it is idle"
-                      : "is waiting until this chat is idle"}
+                    : "is queued for delivery"}
                   {/* A queued merge that was refused before says why it is still waiting. */}
                   {!failed && merge.attempts > 0 && merge.error
                     ? ` (tried ${merge.attempts}×: ${merge.error})`

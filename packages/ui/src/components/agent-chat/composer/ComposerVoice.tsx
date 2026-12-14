@@ -63,6 +63,8 @@ export function useComposerVoice(input: {
     update("idle");
   }, [close, update]);
 
+  // Reconnecting replaces the API client even if the server and chat are unchanged.
+  // Keep the microphone, audio and pending send tied to their destination.
   React.useLayoutEffect(() => {
     if (statusRef.current.phase !== "idle") cancel();
     return () => {
@@ -71,7 +73,7 @@ export function useComposerVoice(input: {
       close();
       frames.current = [];
     };
-  }, [api, available, input.active, input.disabled, input.sessionId, prefs.model, close, cancel]);
+  }, [api.connection?.id, api.transportKind, destination, available, input.active, input.disabled, input.sessionId, close, cancel]);
 
   function failed(message: string, needsDownload?: boolean) {
     close();

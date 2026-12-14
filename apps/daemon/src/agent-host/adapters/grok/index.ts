@@ -64,6 +64,7 @@ import { MAX_TURN_INPUT_CHARS } from "@orquester/api/agent-chat";
 import { projectGrokHistory } from "./history.ts";
 import { GROK_EXTRA_ENV } from "./launch.ts";
 import { prepareGrokProfileSpawn, type GrokProfileSpawn } from "./profile-launch.ts";
+import { planAttachments } from "../attachment-lines.ts";
 import { pendingStatusMessage } from "../pending.ts";
 import {
   COMPACT_SLASH_COMMAND,
@@ -489,9 +490,9 @@ class GrokAdapter implements AgentAdapter {
         ? session.boxLaunch.adapterContext(this.context).resolveAttachmentPath
         : this.context.resolveAttachmentPath;
     const attachments = await Promise.all(
-      input.attachments.map(async (attachment) => ({
+      planAttachments(input.attachments, () => false).map(async ({ attachment, pathLabel }) => ({
         id: attachment.id,
-        name: attachment.name,
+        name: pathLabel,
         path: await resolve(input.threadId, attachment.id),
         ...(attachment.mimeType === undefined ? {} : { mimeType: attachment.mimeType })
       }))

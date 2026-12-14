@@ -722,11 +722,17 @@ export interface TurnCommandBody extends AgentChatCommandBase {
    * Precondition (unified MCP design 2026-10-15 §8.3): start a NEW turn only — with a turn active
    * the command is refused 409 {@link TURN_NOT_IDLE} instead of steering it, and NOT recorded as a
    * receipt, so the same `commandId` may be posted again at the next idle point. The daemon's
-   * delivery queue sets it on reply-bound messages and replies. Accepted from ANY caller (remote
+   * delivery queue sets it on deliveries that require a separate turn. Accepted from ANY caller (remote
    * included, never stripped): it can only make a turn refuse, never widen what one does.
    * Additive: an older host ignores it (the steer race stays there).
    */
   ifIdle?: true;
+  /**
+   * Like ifIdle, also accepts a running turn that can be steered. Refuses with TURN_NOT_IDLE
+   * during startup, compaction, or a pending approval or question. Older hosts ignore this
+   * additional check, so the daemon also checks the head before posting.
+   */
+  ifReady?: true;
   /**
    * The message REDIRECTS the agent: the pending approvals the user saw when they sent it
    * (`requestId`s). The host declines every one of them still pending and unanswered, telling the
@@ -1044,9 +1050,8 @@ export type AgentChatErrorCode =
    */
   | "PROMPT_NOT_FOUND"
   /**
-   * 409 — only `turn` with `ifIdle: true` answers it: a turn is active, so the message would steer
-   * it. A refusal of the moment, never recorded as a receipt: the same `commandId` may land at the
-   * next idle point ({@link TurnCommandBody.ifIdle}).
+   * 409 when a delivery or idle compaction precondition fails. No receipt is recorded,
+   * so the same command can retry when the thread is ready.
    */
   | "TURN_NOT_IDLE"
   /**
@@ -1084,7 +1089,7 @@ export const AGENT_CHAT_ERROR_CODES = [
 ] as const satisfies readonly AgentChatErrorCode[];
 
 /**
- * {@link AgentChatErrorCode} `TURN_NOT_IDLE`: the `ifIdle` precondition of a `turn` refused, or the
+ * {@link AgentChatErrorCode} `TURN_NOT_IDLE`: a `turn` failed `ifIdle` or `ifReady`, or the
  * `idle` precondition of an idle compaction (`CompactCommandBody.idle`).
  */
 export const TURN_NOT_IDLE = "TURN_NOT_IDLE" satisfies AgentChatErrorCode;
@@ -1688,9 +1693,8 @@ export type AgentChatEventType =
  * `POST agentChatRoutes.replySubscriptions(targetSessionId)` — SOCKET-ONLY, every field
  * socket-trusted (`principal.ts`); when the request carries an agent principal its `threadId` must
  * be `fromThreadId` (403 otherwise). The subscription is persisted
- * (`agent-reply-outbox.json`) BEFORE the message is posted or queued. An idle target gets the turn
- * at once; a working one (or one waiting for its user) gets it as its next turn — never a steer —
- * under the response's fixed `commandId`, which binds the reply to that turn.
+ * (`agent-reply-outbox.json`) BEFORE the message is posted or queued. A direct message can start a turn
+ * or steer an active one. The fixed `commandId` binds the reply to the turn that took the message.
  */
 export interface ReplySubscriptionRequest {
   /** The requester (the calling chat); its final-reply delivery goes here. */
@@ -1720,9 +1724,8 @@ export const MAX_PENDING_REPLY_SUBSCRIPTIONS = 20;
 /** 429 code of a subscription over {@link MAX_PENDING_REPLY_SUBSCRIPTIONS}. */
 export const REPLY_SUBSCRIPTION_LIMIT = "REPLY_SUBSCRIPTION_LIMIT";
 /**
- * 409 code (lineage and reply-subscription routes, and the chat tools that call them): the target
- * chat is working, so a merge or a reply-bound message is delivered at its next idle point instead
- * of now. Deliberately not in {@link AgentChatErrorCode} (a daemon route code, not a host command's).
+ * 409 code for a chat that cannot accept delivery yet (for example, an open question).
+ * Deliberately not in {@link AgentChatErrorCode} (a daemon route code, not a host command's).
  */
 export const TARGET_BUSY = "TARGET_BUSY";
 /**
@@ -1743,7 +1746,7 @@ export interface ReplySubscriptionResponse {
   commandId: string;
   /** `delivery: "queued"`: the delivery-queue entry (`PendingMergeBack.mergeId`, kind `message`) holding the message. */
   queueEntryId?: string;
-  /** `sent`: the target took the turn now; `queued`: it gets it at its next idle point. */
+  /** `sent`: the target took the message now. `queued` waits until it can accept delivery. */
   delivery: "sent" | "queued";
   /** The target's sequence after a `sent` delivery. */
   seq?: number;

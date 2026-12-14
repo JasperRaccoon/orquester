@@ -38,7 +38,7 @@ import {
   type SendTurnResult
 } from "../../adapter.ts";
 import { AGENT_HOST_DEADLINES, withDeadline } from "../../support/deadline.ts";
-import { appendAttachmentPathLines, type AttachmentPathLine } from "../attachment-lines.ts";
+import { appendAttachmentPathLines, planAttachments, type AttachmentPathLine } from "../attachment-lines.ts";
 import { OpenCodeHttpError, isOpenCodeNotFound, type OpenCodeClient } from "./http.ts";
 import {
   NormalizerEmitter,
@@ -2134,15 +2134,16 @@ export class OpenCodeThreadSession {
   ): Promise<{ parts: OpenCodePartInput[]; pathLines: AttachmentPathLine[] }> {
     const parts: OpenCodePartInput[] = [];
     const pathLines: AttachmentPathLine[] = [];
-    for (const attachment of attachments) {
+    const planned = planAttachments(attachments, ref => {
+      const mime = ref.mimeType?.trim().toLowerCase() ?? "";
+      return (ref.sizeBytes ?? 0) <= NATIVE_FILE_PART_MAX_BYTES &&
+        (NATIVE_IMAGE_MIMES.has(mime) || mime.startsWith("text/") || mime === "application/pdf");
+    });
+    for (const { attachment, native, pathLabel } of planned) {
       const absolute = await this.deps.ctx.resolveAttachmentPath(this.state.threadId, attachment.id);
       const mime = attachment.mimeType?.trim().toLowerCase() ?? "";
-      const size = attachment.sizeBytes ?? 0;
-      const native =
-        size <= NATIVE_FILE_PART_MAX_BYTES &&
-        (NATIVE_IMAGE_MIMES.has(mime) || mime.startsWith("text/") || mime === "application/pdf");
       if (!native) {
-        pathLines.push({ name: attachment.name, path: absolute });
+        pathLines.push({ name: pathLabel, path: absolute });
         continue;
       }
       parts.push({

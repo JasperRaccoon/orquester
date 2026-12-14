@@ -3,9 +3,9 @@
 // The agent-to-agent conversation (spec §4 rows 10 and 13, §8): `create_session` opens a chat —
 // for a chat caller as its `opened` child or its `delegate` task, `agentCreated` (§13 c) — and
 // `send_message` talks to one, each with a reply mode: `wait` returns the final reply of the turn
-// the message causes, `notify` (chat only) delivers it later as a new message, `none` is fire and
+// that accepts the message, `notify` (chat only) delivers it later as a new message, `none` is fire and
 // forget. Reply-requesting messages go through the reply-subscription routes (Task 5's services,
-// socket-only): persisted before posting, queued as the target's next turn — never a steer.
+// socket-only): persisted before posting and bound to the turn that accepts them.
 //
 // The steer-and-await path (`dispatchTurn` with `wait`, `awaitTurn`) serves an old agent host's
 // `thread_send {wait}` alias (spec §14.1); `reply: "none"` is `dispatchTurn` without the wait.
@@ -446,7 +446,7 @@ function waitFailure(failure: { code: string; message: string }): Record<string,
 
 /**
  * Send a chat caller's reply-requesting message (§8.3): the subscription is persisted before the
- * message is posted or queued as the target's next turn (Task 5's socket-only route); with `wait`,
+ * message is posted or queued for delivery (Task 5's socket-only route); with `wait`,
  * the caller's waiter attaches until the bound turn's reply, the timeout or a question (then the
  * reply comes as a message: `willNotify`). A cancelled call releases its waiter.
  */
@@ -478,7 +478,7 @@ async function converse(
     return {
       ...head,
       willNotify: true,
-      hint: sub.delivery === "queued" ? "That chat is busy: the message waits as its next turn, and its final reply will be delivered to you as a new message." : "Its final reply will be delivered to you as a new message; end your turn or go on with other work."
+      hint: sub.delivery === "queued" ? "The message is queued. Its final reply will reach you automatically." : "Its final reply will be delivered to you as a new message; end your turn or go on with other work."
     };
   }
   let answered: ReplyWaitResponse;
@@ -500,7 +500,7 @@ function chatPendingRefusal(snap: ThreadSnapshotPayload, sessionId: string): Too
   const open = [...approvals.map((a) => `approval ${a.requestId}`), ...userInputs.map((q) => `question ${q.requestId}`)].join(" and ");
   return new ToolError(
     "PENDING_REQUEST",
-    `Session "${sessionId}" is waiting for its user to answer ${open}; it takes no steering message until they do. Send with reply "wait" or "notify" to queue the message as its next turn, or respond_to_request for a question of a chat you created.`,
+    `Session "${sessionId}" is waiting for its user to answer ${open}; it takes no steering message until they do. Send with reply "wait" or "notify" to queue the message until they answer, or respond_to_request for a question of a chat you created.`,
     { approvals: approvals.map((a) => a.requestId), questions: userInputs.map((q) => q.requestId) }
   );
 }
@@ -598,10 +598,10 @@ export const sendMessageTool = defineTool({
   name: "send_message",
   title: "Send a message",
   description:
-    "Message a chat. reply \"wait\" (default): returns the final reply of the turn this message causes (a busy chat runs it as its next turn, no steer), early if that turn asks its user something, or at timeoutSeconds. \"none\": returns at once; steers a busy chat's running turn (PENDING_REQUEST while it awaits its user).",
+    'Message a chat. reply "wait" (default) returns the final reply, or returns early on a user request or timeoutSeconds. "none" returns at once and steers a running turn (PENDING_REQUEST while awaiting the user).',
   chatNote:
-    "\"notify\": returns at once; that turn's final reply reaches you later as a message. A \"wait\" cut short goes on as notify (`willNotify`). Never message yourself.",
-  externalNote: "On Codex the host runs `/goal …` itself: no turn starts, and outcome \"goal\" carries its answer.",
+    'All modes steer a running turn. "notify" returns at once. Both "wait" and "notify" use the final answer of the turn that takes your message, which may cover other work too. A wait cut short continues as notify (willNotify). Never message yourself.',
+  externalNote: 'With "wait" a busy chat takes your message as its next turn. On Codex the host runs `/goal …` itself and outcome "goal" carries its answer.',
   input: {
     sessionId: z.string().min(1).describe("From list_sessions."),
     text: z.string().optional(),

@@ -563,7 +563,7 @@ Profiles; the tools only launch with one.
 - **`pendingDeliveries`** — messages queued for or from this session that their receiver has not
   taken yet, `{kind?: "merge" | "reply" | "message", mergeId, parentSessionId, childSessionId,
   queuedAt, state: "queued" | "failed", preview, attempts, error?}` — a fork's merge-back, another
-  chat's reply, or a message waiting for this busy chat's next idle point (`preview`: the first
+  chat's reply, or a message waiting for delivery (`preview`: the first
   200 characters; `parentSessionId` receives it). `merge_back_session {sessionId, mergeId, action}` delivers or discards one.
 - **`result`** — a delegated task's final reply once its turn settled (it is then left out of
   `session.lastReply`).
@@ -720,7 +720,7 @@ it can answer with `respond_to_request`; anything else it asks its user about.
 | Tool | Input | Returns | GUI equivalent |
 |---|---|---|---|
 | `create_session` | `project`, `agent` (required unless `resume`), `model?`, `options?`, `runtimeMode? = "full-access"`, `accountId?`, `title?`, `cwd?`, `resume?: {conversationId}`, `prompt?`, `reply? = "none"` (`"wait"` \| `"none"`), `timeoutSeconds? = 120` (≤ 600), `profile?` (an Agent Profile id or name; default: Global) | `{sessionId, accountId, accountSource, accountNote?, isLegacy?, profile: {id, name} \| null, session: SessionDetail, firstTurn?}` | The `+` menu (and its Agent Profile picker); the resume picker; the first message |
-| `send_message` | `sessionId`, `text?`, `attachments?` (≤ 8, §9), `planMode?`, `implementPlan?`, `reply? = "wait"` (`"wait"` \| `"none"`), `timeoutSeconds? = 120` (1–600) | `{seq, outcome, turnId?, reply?, replyTruncated?, answer?, answerTruncated?, hint?, pending?, session}` | The composer's Send (Enter during a turn steers it); the plan card's **Implement** |
+| `send_message` | `sessionId`, `text?`, `attachments?` (≤ 100, §9), `planMode?`, `implementPlan?`, `reply? = "wait"` (`"wait"` \| `"none"`), `timeoutSeconds? = 120` (1–600) | `{seq, outcome, turnId?, reply?, replyTruncated?, answer?, answerTruncated?, hint?, pending?, session}` | The composer's Send (Enter during a turn steers it); the plan card's **Implement** |
 | `fork_session` | `sessionId`, `throughTurn?` (default: the latest finished turn) or `messageId?`, `title?`, `profile?` (an Agent Profile id or name; `null` or `"global"`: Global; default: the original's) | `{strategy, lineage, session}` | "Fork from here" on a message |
 | `merge_back_session` | `sessionId` (the fork), `text?` (default: the fork's final reply) — or `sessionId` (the fork or the parent), `mergeId`, `action` (`"deliver"` \| `"discard"`) | `{parentSessionId, delivery: "sent" \| "queued", mergeId, seq?}` — or `{mergeId, outcome: "sent" \| "discarded", seq?}` | The fork's "Merge back"; a pending delivery's "Deliver now" / "Retry" / "Discard" |
 
@@ -1720,8 +1720,8 @@ every event:
 
 ## 9. Attachments
 
-`send_message` (`attachments`, at most 8) and `respond_to_request` with `answers` (`attachments`,
-at most 8 per question) take attachments inline. There is no upload tool and no reusable attachment id: "attach
+`send_message` (`attachments`, at most 100) and `respond_to_request` with `answers` (`attachments`,
+at most 100 per question) take attachments inline. There is no upload tool and no reusable attachment id: "attach
 this screenshot to this message" is one call.
 
 ```
@@ -1733,7 +1733,11 @@ Attachment = { "path": "<file>" }                    // a file inside the sandbo
 
 Limits (the agent host's own, checked up front so the error is clear):
 
-- at most **8** attachments per message, and 8 per question;
+- at most **100** uploaded references per message or question. Orquester passes up to 20
+  supported parts directly to the agent (Claude also has a 20 MiB raw image budget and a
+  10 MB encoded limit per image). Other
+  uploads are named by absolute path in the prompt, with the original image numbers. Grok
+  gets paths for all attachments. Provider request and context limits still apply.
 - **images** (`image/gif`, `image/jpeg`, `image/png`, `image/webp`, by MIME type or by extension)
   up to **10 MiB**; any other file up to **50 MiB**;
 - the whole `/mcp` request is at most **16 MiB** and base64 adds a third, so an inline attachment

@@ -6,8 +6,8 @@
  * The same queue is the DELIVERY QUEUE of the agent conversation protocol (unified MCP design
  * 2026-10-15 §8.3): an entry is a fork's `merge` (no `kind`, as every entry before the field), a
  * `reply` the reply router (`replies.ts`) delivers to the chat that asked for it, or a `message`
- * sent with `reply: "wait" | "notify"` that waits for its busy target's next idle point — queued,
- * never steered. In every case `parentSessionId` receives the turn and `childSessionId` is the
+ * sent with `reply: "wait" | "notify"`. Direct messages and their notifications may steer a running
+ * turn. In every case `parentSessionId` receives the turn and `childSessionId` is the
  * other chat; either may Deliver now or Discard it. Each entry's turn carries its exchange
  * (`causedBy`, §8.4). The router hears every post and discard of its entries BEFORE the entry
  * leaves the queue ({@link DeliveryListener}), so a crash in between never loses which turn a
@@ -141,24 +141,24 @@ const DEFAULT_RECHECK_MS = 30_000;
 export const MERGE_BACK_MAX_TEXT_CHARS = MAX_TURN_INPUT_CHARS - MERGE_BACK_OVERHEAD_CHARS;
 
 /**
- * Whether a parent can take a message now — no turn running or starting, no
- * approval or question open, no goal the provider is continuing: the
- * conditions a user would wait for before typing (the composer's queue
- * flushes on the same). Read from the tab's summary AND the thread itself,
- * because the summary trails the host by a poll.
+ * Use both the summary and the host head because the summary can lag. By default a delivery
+ * requires an idle thread. A steer can also join a running turn, including a continuing goal.
  */
-export function acceptsMessage(summary: SessionSummary, thread: Pick<ThreadHeadResponse, "head" | "recentTurns" | "pending">): boolean {
-  if (summary.chatSessionStatus === "running" || summary.chatSessionStatus === "starting") return false;
-  if (summary.latestTurn?.state === "running" || summary.latestTurn?.state === "pending") return false;
-  if (summary.hasPendingApprovals || summary.hasPendingUserInput) return false;
-  if (summary.goal?.continuing === true) return false;
-  // A busy account switch fences the chat's turns until it ends (`busy-switch.ts`).
-  if ((summary.accountSwitch ?? null) !== null) return false;
+export function acceptsMessage(
+  summary: SessionSummary,
+  thread: Pick<ThreadHeadResponse, "head" | "recentTurns" | "pending">,
+  allowSteer = false
+): boolean {
+  if (summary.hasPendingApprovals || summary.hasPendingUserInput || summary.accountSwitch != null) return false;
+  if (thread.pending.approvals.length || thread.pending.userInputs.length) return false;
   const head = thread.head.session;
-  if (head.activeTurnId !== null || head.status === "running" || head.status === "starting") return false;
+  if (summary.chatSessionStatus === "starting" || head.status === "starting") return false;
+  if (allowSteer && head.activeTurnId !== null) return true;
+  if (summary.chatSessionStatus === "running" || head.status === "running" || head.activeTurnId !== null) return false;
+  if (summary.latestTurn?.state === "running" || summary.latestTurn?.state === "pending") return false;
+  if (summary.goal?.continuing === true) return false;
   const last = thread.recentTurns.at(-1);
-  if (last && !SETTLED_TURN_STATES.has(last.state)) return false;
-  return thread.pending.approvals.length === 0 && thread.pending.userInputs.length === 0;
+  return !last || SETTLED_TURN_STATES.has(last.state);
 }
 
 /** The child's final assistant reply: its latest settled turn's answer, as the timeline shows it. */
@@ -179,8 +179,8 @@ export class LineageService {
   private recheck: ReturnType<typeof setInterval> | null = null;
   /**
    * One lane per parent: every delivery to a parent — a merge sent at once, a
-   * queued one drained, a "deliver now" — runs in it, one after another, so a
-   * newer merge never overtakes (or steers into) an older one.
+   * queued one drained, a "deliver now" — runs in it, one after another, so
+   * the oldest eligible entry goes first. A merge waiting for idle cannot block a steer.
    */
   private readonly lanes = new Map<string, Promise<unknown>>();
   /** Parents with a drain already waiting in their lane: one is enough. */
@@ -409,8 +409,9 @@ export class LineageService {
         return { parentSessionId: parent.id, delivery: "queued", mergeId };
       }
       // Only with nothing older waiting for this parent: a newer merge never overtakes one.
-      if (this.queuedFor(parent.id).length === 0 && (await this.isIdle(api, parent.id))) {
-        const sent = await this.deliver(api, entry);
+      const head = this.queuedFor(parent.id).length === 0 ? await this.readyParent(api, parent.id) : null;
+      if (head) {
+        const sent = await this.deliver(api, entry, head);
         if (sent.kind === "sent") {
           // Never queued, so no later deliver/discard can name it: nothing to remember.
           await this.notifyPosted(entry, sent);
@@ -481,15 +482,12 @@ export class LineageService {
     return this.lane(entry.parentSessionId, async (): Promise<MergeBackActionResponse> => {
       const current = find();
       if (!current) return this.settledOutcome(mergeId);
-      // A reply-bound `message` is a turn of its own, never a steer (§8.3): with the target busy,
-      // "Deliver now" is refused and the message stays queued for its next idle point.
-      if (isReplyBoundMessage(current) && !(await this.isIdle(api, current.parentSessionId))) {
-        throw new LineageError("That chat is working; the message is delivered at its next idle point.", TARGET_BUSY);
-      }
-      // A reply delivered now may join a running turn: it is plain text for the requester.
-      const sent = await this.deliver(api, current, { steer: !isReplyBoundMessage(current) });
+      const head = await this.readThreadHead(api, current.parentSessionId);
+      const summary = this.opts.sessions.get(current.parentSessionId);
+      const blocked = current.subscriptionId && (!summary || !acceptsMessage(summary, head, true));
+      const sent = blocked ? { kind: "busy" as const } : await this.deliver(api, current, head, true);
       if (sent.kind === "busy") {
-        throw new LineageError("That chat is working; the message is delivered at its next idle point.", TARGET_BUSY);
+        throw new LineageError("That chat cannot take a message yet. The message stays queued.", TARGET_BUSY);
       }
       if (sent.kind === "unavailable") {
         throw new LineageError("The agent host is restarting; the merge stays queued.", "HOST_UNAVAILABLE");
@@ -582,34 +580,30 @@ export class LineageService {
     return body;
   }
 
-  private async isIdle(api: DaemonApi, parentId: string): Promise<boolean> {
-    return (await this.idleParent(api, parentId)) !== null;
-  }
-
-  /** The parent's thread head when it can take a message now, else null. */
-  private async idleParent(api: DaemonApi, parentId: string): Promise<ThreadHeadResponse | null> {
+  private async readyParent(api: DaemonApi, parentId: string, allowSteer = false): Promise<ThreadHeadResponse | null> {
     const summary = this.opts.sessions.get(parentId);
     if (!summary) return null;
     try {
       const head = await this.readThreadHead(api, parentId);
-      return acceptsMessage(summary, head) ? head : null;
+      return acceptsMessage(summary, head, allowSteer) ? head : null;
     } catch {
       return null;
     }
   }
 
-  /**
-   * Post an entry's turn. A `message` or `reply` goes with the host precondition `ifIdle: true`
-   * (never a steer; refused `busy` while a turn is active) unless `steer` — a user's Deliver now of
-   * a reply. An older host ignores the field: the idle check before the post is then all there is.
-   */
-  private async deliver(api: DaemonApi, entry: MergeOutboxEntry, opts: { steer?: boolean } = {}): Promise<Delivery> {
+  /** A merge waiting for idle must not stall direct messages to a long-running turn. */
+  private async nextDelivery(api: DaemonApi, parentId: string) {
+    const head = await this.readyParent(api, parentId, true);
+    if (!head) return null;
+    const queued = this.queuedFor(parentId);
+    const entry = head.head.session.activeTurnId === null ? queued[0] : queued.find(canSteer);
+    return entry ? { entry, head } : null;
+  }
+
+  private async deliver(api: DaemonApi, entry: MergeOutboxEntry, head: ThreadHeadResponse, manual = false): Promise<Delivery> {
     try {
-      // A merge from a planning turn plans (Task 6's turn policy); any other keeps the parent in
-      // the mode it is in — the host takes a missing mode as "default", which would flip a
-      // planning parent out of plan mode (D-I1).
-      const interactionMode =
-        entry.interactionMode === "plan" ? "plan" : (await this.readThreadHead(api, entry.parentSessionId)).interactionMode;
+      // Plan carries forward. Otherwise preserve the receiving chat's mode.
+      const interactionMode = entry.interactionMode === "plan" ? "plan" : head.interactionMode;
       const commandId = attemptCommandId(entry);
       const attachments = (entry as { attachments?: unknown }).attachments;
       const res = await api.request("POST", agentChatCommandPath(entry.parentSessionId, "turn"), {
@@ -623,16 +617,15 @@ export class LineageService {
           ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
           // The exchange the turn belongs to (§8.4); socket-trusted, this is the daemon itself.
           ...(entry.causedBy ? { causedBy: entry.causedBy } : {}),
-          ...((entry.kind === "message" || entry.kind === "reply") && entry.subscriptionId !== undefined && opts.steer !== true
-            ? { ifIdle: true }
+          ...((entry.kind === "message" || entry.kind === "reply") && entry.subscriptionId !== undefined
+            ? manual || canSteer(entry) ? { ifReady: true } : { ifIdle: true }
             : {})
         }
       });
       if (res.status < 400) return { kind: "sent", seq: (res.body as { seq?: number } | null)?.seq ?? 0, commandId };
       const error = (res.body as { error?: { code?: string; message?: string } } | null)?.error;
       if (res.status === 503 || error?.code === "HOST_UNAVAILABLE") return { kind: "unavailable" };
-      // The host refused the `ifIdle` precondition (409 TURN_NOT_IDLE, never recorded as a receipt):
-      // the entry stays queued, its attempt count untouched, for the next idle point.
+      // Neither delivery precondition records a refusal. Retry under the same command id.
       if (res.status === 409 && error?.code === TURN_NOT_IDLE) return { kind: "busy" };
       return {
         kind: "refused",
@@ -660,8 +653,8 @@ export class LineageService {
 
   /**
    * The reply router's way in (§8.3): queue `entry` — a `message` for a target or a `reply` for a
-   * requester — PERSISTED before anything is posted, then posted at once when the receiver is idle
-   * and nothing older waits for it (`sent`), else at its next idle point (`queued`). A first
+   * requester — persisted before posting. Send the oldest eligible entry now and keep the rest
+   * queued until the receiver can take them. A first
    * refusal of a `message` that waiting will not cure takes it back out and throws (the sender
    * hears it now, nothing was queued); one of a `reply` leaves it `failed` for the user. A repeat
    * of a queued entry's id answers `queued`.
@@ -677,7 +670,6 @@ export class LineageService {
       // Delivered already (a repeat after it landed): never posted again under its base id.
       const landed = this.delivered.get(entry.mergeId);
       if (landed !== undefined) return { delivery: "sent", seq: landed };
-      const olderWaiting = this.queuedFor(receiver).length > 0;
       this.outbox.entries.push(entry);
       if (!(await this.persist([receiver, entry.childSessionId]))) {
         this.outbox.entries = this.outbox.entries.filter((other) => other !== entry);
@@ -685,8 +677,9 @@ export class LineageService {
         throw new LineageError("Orquester could not save the message to deliver later; try again in a moment.", "HOST_UNAVAILABLE");
       }
       // An entry handed in held (`failed`: a reply held after a stop) waits for the user alone.
-      if (entry.state !== "failed" && !olderWaiting && (await this.isIdle(api, receiver)) && !(await this.vetoed(entry))) {
-        const sent = await this.deliver(api, entry);
+      const next = entry.state !== "failed" ? await this.nextDelivery(api, receiver) : null;
+      if (next?.entry === entry && !(await this.vetoed(entry))) {
+        const sent = await this.deliver(api, entry, next.head);
         if (sent.kind === "sent") {
           await this.notifyPosted(entry, sent);
           this.settle(entry, sent.seq);
@@ -822,7 +815,7 @@ export class LineageService {
     }
   }
 
-  /** Deliver the parent's oldest queued merge if the parent is idle — one, then wait for the next idle point. */
+  /** Serialize deliveries and coalesce concurrent wakeups for this chat. */
   private drain(parentId: string): Promise<void> {
     if (this.drainWaiting.has(parentId)) return Promise.resolve();
     this.drainWaiting.add(parentId);
@@ -835,8 +828,7 @@ export class LineageService {
   private async drainOnce(parentId: string): Promise<void> {
     const api = this.api;
     if (!api || this.stopped) return;
-    const entry = this.queuedFor(parentId)[0];
-    if (!entry) return;
+    if (!this.queuedFor(parentId).length) return;
     if (!this.opts.sessions.get(parentId)) {
       // The parent tab was closed: nothing will take these. Kept, failed and said so, for
       // the fork to see and discard — never dropped behind a caller told "queued".
@@ -848,19 +840,20 @@ export class LineageService {
       await this.persist(this.involved(parentId));
       return;
     }
+    const next = await this.nextDelivery(api, parentId);
+    if (!next) return;
+    const { entry, head } = next;
     // A retry after a deadline refusal waits out its delay: our own persist's tab update (and
     // any other event meanwhile) is no reason to try again at once, so attempts never run back
     // to back. The safety re-check brings it round once the delay has passed.
     const due = this.retryAt.get(entry.mergeId);
     if (due !== undefined && this.nowMs() < due) return;
-    const snap = await this.idleParent(api, parentId);
-    if (snap === null) return;
     if (await this.vetoed(entry)) {
       // Held or dropped: the next one in line may go now.
       if (!this.outbox.entries.some((other) => other.mergeId === entry.mergeId) || entry.state === "failed") void this.drain(parentId);
       return;
     }
-    const sent = await this.deliver(api, entry);
+    const sent = await this.deliver(api, entry, head);
     if (sent.kind === "unavailable" || sent.kind === "busy") return;
     if (sent.kind === "refused") {
       this.noteRetry(entry, sent.message);
@@ -880,6 +873,8 @@ export class LineageService {
     await this.notifyPosted(entry, sent);
     this.settle(entry, sent.seq);
     await this.persist([parentId, entry.childSessionId]);
+    // A steer may leave the very same turn ready for the next message, with no status change.
+    if (this.queuedFor(parentId).some(canSteer)) void this.drain(parentId);
   }
 
   /** Every session with a merge to or from `parentId`'s queue. */
@@ -956,7 +951,7 @@ export class LineageService {
 
 type Delivery =
   | { kind: "sent"; seq: number; commandId: string }
-  /** The host refused an `ifIdle` post: a turn is active. Not an attempt; tried at the next idle point. */
+  /** A delivery precondition was refused. Retry without counting an attempt. */
   | { kind: "busy" }
   | { kind: "unavailable" }
   | { kind: "refused"; message: string; retryable: boolean };
@@ -1000,9 +995,9 @@ async function writeAtomic(path: string, content: string): Promise<void> {
   }
 }
 
-/** A `message` entry a reply subscription is bound to: a turn of its own, never a steer (§8.3). */
-function isReplyBoundMessage(entry: MergeOutboxEntry): boolean {
-  return entry.kind === "message" && entry.subscriptionId !== undefined;
+/** Also steer direct messages queued by an earlier daemon, before the flag existed. */
+function canSteer(entry: MergeOutboxEntry): boolean {
+  return entry.subscriptionId !== undefined && (entry.kind === "message" ? entry.steer !== false : entry.kind === "reply" && entry.steer === true);
 }
 
 function pendingOf(entry: MergeOutboxEntry): PendingMergeBack {

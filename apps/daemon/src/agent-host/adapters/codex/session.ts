@@ -95,7 +95,7 @@ import {
 } from "../../support/spawn.ts";
 import { ProviderLeftovers } from "../../support/provider-leftovers.ts";
 import { StderrCapture } from "../../support/stderr.ts";
-import { appendAttachmentPathLines, type AttachmentPathLine } from "../attachment-lines.ts";
+import { appendAttachmentPathLines, planAttachments, type AttachmentPathLine } from "../attachment-lines.ts";
 import { childItemId, notificationThreadId } from "./child-routing.ts";
 import type {
   ClientRequestParamsByMethod,
@@ -745,12 +745,12 @@ export class CodexSession {
     // verbatim (§4.6.9) and adds nothing of its own (`attachment-lines.ts`).
     const imageItems: CodexProtocol.v2.UserInput[] = [];
     const pathLines: AttachmentPathLine[] = [];
-    for (const attachment of input.attachments) {
+    for (const { attachment, native, pathLabel } of planAttachments(input.attachments, ref => ref.type === "image")) {
       const path = await this.options.context.resolveAttachmentPath(this.threadId, attachment.id);
-      if (attachment.type === "image") {
+      if (native) {
         imageItems.push({ type: "localImage", path });
       } else {
-        pathLines.push({ name: attachment.name, path });
+        pathLines.push({ name: pathLabel, path });
       }
     }
     // Forwarded verbatim except for the §4.6.8 skill-mention normalisation and

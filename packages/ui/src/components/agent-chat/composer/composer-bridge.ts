@@ -55,7 +55,7 @@ export interface ComposerHandle {
    * Stage a NEW **already-uploaded** attachment as a real chip — a browser
    * pick, a chat-targeted drop.
    *
-   * Everything a picked file gets — a place in the eight, a removable chip,
+   * Everything a picked file gets — a slot in the tray, a removable chip,
    * the upload-complete gate — minus the upload, which already happened.
    * Returns `false` when the turn bounds refuse it, so the caller can fall
    * back to writing the path into the draft rather than losing the file.
@@ -67,7 +67,7 @@ export interface ComposerHandle {
    * returned, the queue a Stop drained, a rewound message — behind what it
    * holds (`draftAfterReturn`): its text after a blank line, its `[Image #N]`
    * following its own images, every file staged as a returning chip (never
-   * refused for the count — the send gate holds a draft over the eight) and
+   * refused for the count — the send gate holds a draft over the attachment limit) and
    * its context records carried with the draft. Answers the refs a bound
    * still refused, for the caller to write into the draft as their paths.
    */

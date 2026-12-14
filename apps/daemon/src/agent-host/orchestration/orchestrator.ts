@@ -3652,13 +3652,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   };
 
   /**
-   * Idle as the daemon's delivery queue reads it (`lineage.ts` `acceptsMessage`): no turn active
-   * or requested-but-unstarted (`turnIsActive`), no session starting or running, no compaction in
-   * flight or turns queued behind one, no approval or question open. The `ifIdle` precondition.
+   * Both delivery preconditions exclude startup, compaction and open requests. Only ifReady
+   * accepts an active turn, and only once the provider has assigned it an id for steering.
    */
-  const threadIdleForDelivery = (runtime: ThreadRuntime): boolean => {
+  const threadReadyForDelivery = (runtime: ThreadRuntime, allowSteer = false): boolean => {
     const session = currentSession(runtime);
-    if (turnIsActive(runtime) || session.status === "starting" || session.status === "running") return false;
+    if (session.status === "starting") return false;
+    if ((!allowSteer || session.activeTurnId === null) && (turnIsActive(runtime) || session.status === "running")) return false;
     if (runtime.compacting || runtime.queuedTurns.length > 0) return false;
     const pending = runtime.state.pending;
     return (pending?.approvals.length ?? 0) === 0 && (pending?.userInputs.length ?? 0) === 0;
@@ -3682,7 +3682,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (latest === undefined || latest.turnId !== idle.turnId || latest.state !== "completed") {
       throw new IdleCompactionRefusal("The chat moved on since this idle compaction was scheduled.");
     }
-    if (!threadIdleForDelivery(runtime)) {
+    if (!threadReadyForDelivery(runtime)) {
       throw new IdleCompactionRefusal("The chat is not idle; the idle compaction waits for its next idle point.");
     }
     try {
@@ -3887,11 +3887,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         // A redirect over pending approvals (`TurnCommandBody.declineApprovals`); parsed up
         // front so a malformed list refuses before anything else is decided.
         const declineApprovals = parseDeclineApprovals(body.declineApprovals);
-        // `ifIdle: true` (unified MCP design 2026-10-15 §8.3, additive): the daemon's delivery
-        // queue posts a reply-bound message or a reply only as a NEW turn, never a steer. With a
-        // turn active the command is refused — not recorded, so the same id may be posted again at
-        // the next idle point. An older host ignores the field (the race window stays there).
-        if (body.ifIdle === true && !threadIdleForDelivery(runtime)) {
+        // A request may have opened since the daemon checked the head. Refuse before writing
+        // a receipt so the same command can retry. ifIdle always wins when both are supplied.
+        const allowSteer = body.ifReady === true && body.ifIdle !== true;
+        if ((body.ifIdle === true || allowSteer) && !threadReadyForDelivery(runtime, allowSteer)) {
           throw new TurnNotIdleRefusal();
         }
         runtime.lastInteractionMode = interactionMode;
@@ -10577,13 +10576,13 @@ function withForkedReferences(event: RuntimeEvent, lent: ForkedReferences): Runt
 }
 
 /**
- * The `/turn` precondition `ifIdle: true` refused: a turn is active, so the message would steer it.
+ * The `/turn` delivery precondition (ifIdle or ifReady) was refused.
  * 409 `TURN_NOT_IDLE` (`TurnCommandBody.ifIdle`), which is not a recorded rejection code: a refusal
  * of the moment, the same command id may land later.
  */
 class TurnNotIdleRefusal extends AgentChatCommandError {
   constructor() {
-    super("TURN_NOT_IDLE", "The thread is working; the message waits for its next idle point.");
+    super("TURN_NOT_IDLE", "The thread cannot take this message yet.");
   }
 }
 

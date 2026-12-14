@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPlanImplementationPrompt } from "@orquester/api/agent-chat";
+import { buildPlanImplementationPrompt, MAX_TURN_ATTACHMENTS } from "@orquester/api/agent-chat";
 
 import {
   attachmentCountBlockSend,
@@ -174,8 +174,8 @@ test("the paste-as-text chord is platform-specific", () => {
 
 test("the attachment budget counts staged and in-flight together", () => {
   const base = { name: "a.png", sizeBytes: 10, mimeType: "image/png" };
-  assert.equal(attachmentRejectionReason({ ...base, stagedCount: 4, preparingCount: 3 }), null);
-  assert.ok(attachmentRejectionReason({ ...base, stagedCount: 5, preparingCount: 3 }));
+  assert.equal(attachmentRejectionReason({ ...base, stagedCount: MAX_TURN_ATTACHMENTS - 4, preparingCount: 3 }), null);
+  assert.ok(attachmentRejectionReason({ ...base, stagedCount: MAX_TURN_ATTACHMENTS - 3, preparingCount: 3 }));
 });
 
 test("an unsupported image type and an oversized file are both refused", () => {
@@ -289,19 +289,19 @@ test("a ref with no declared mimeType is measured as a file, never guessed into 
 
 test("a file coming back is never refused for the count, and every other bound still applies", () => {
   // A failed send's files, a returned queued message's, a rewound message's,
-  // a persisted draft's: each was part of a message once, so the eight never
+  // a persisted draft's: each was part of a message once, so the count must never
   // refuse it — the send gate holds the draft instead.
-  const eight: StagedAttachmentLike[] = Array.from({ length: 8 }, (_, index) => ({
+  const full: StagedAttachmentLike[] = Array.from({ length: MAX_TURN_ATTACHMENTS }, (_, index) => ({
     key: `k${index}`,
     status: "ready" as const,
     ref: { id: `/tmp/${index}` }
   }));
   const back = { type: "file", id: "/tmp/back", name: "back.txt", mimeType: "text/plain", sizeBytes: 12 } as const;
-  assert.equal(decideStagedAttachmentForRef({ existing: eight, ref: back }).kind, "rejected", "a new pick is refused at eight");
-  assert.equal(decideStagedAttachmentForRef({ existing: eight, ref: back, enforceCount: false }).kind, "staged");
+  assert.equal(decideStagedAttachmentForRef({ existing: full, ref: back }).kind, "rejected", "a new pick is refused at the limit");
+  assert.equal(decideStagedAttachmentForRef({ existing: full, ref: back, enforceCount: false }).kind, "staged");
   assert.equal(
     decideStagedAttachmentForRef({
-      existing: [...eight, { key: "picked:back", status: "ready", ref: { id: back.id } }],
+      existing: [...full, { key: "picked:back", status: "ready", ref: { id: back.id } }],
       ref: back,
       enforceCount: false
     }).kind,
@@ -316,16 +316,16 @@ test("a file coming back is never refused for the count, and every other bound s
 
 test("the status line works the count out from the draft, so it follows every chip removed and goes once the draft fits", () => {
   const status = (count: number) => composerStatusText({ notice: "offline", attachments: Array(count).fill({}) });
-  assert.notEqual(status(16), status(13), "warning updates after removing attachments");
-  assert.equal(status(8), "offline");
-  assert.ok(composerStatusText({ notice: null, attachments: Array(9).fill({}) }));
-  assert.equal(composerStatusText({ notice: null, attachments: Array(8).fill({}) }), null);
+  assert.notEqual(status(MAX_TURN_ATTACHMENTS + 4), status(MAX_TURN_ATTACHMENTS + 1), "warning updates after removing attachments");
+  assert.equal(status(MAX_TURN_ATTACHMENTS), "offline");
+  assert.ok(composerStatusText({ notice: null, attachments: Array(MAX_TURN_ATTACHMENTS + 1).fill({}) }));
+  assert.equal(composerStatusText({ notice: null, attachments: Array(MAX_TURN_ATTACHMENTS).fill({}) }), null);
 });
 
-test("a draft over eight attachments cannot be sent", () => {
-  assert.equal(attachmentCountBlockSend([]), null);
-  assert.equal(attachmentCountBlockSend(Array(8).fill({})), null);
-  assert.ok(attachmentCountBlockSend(Array(9).fill({})));
+test("large attachment batches fit up to the per-message limit", () => {
+  assert.equal(attachmentCountBlockSend(Array(25).fill({})), null);
+  assert.equal(attachmentCountBlockSend(Array(MAX_TURN_ATTACHMENTS).fill({})), null);
+  assert.ok(attachmentCountBlockSend(Array(MAX_TURN_ATTACHMENTS + 1).fill({})));
 });
 
 // ---------------------------------------------------------------------------

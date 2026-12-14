@@ -34,7 +34,7 @@ import { RewindControl } from "./RewindControl";
 export interface ComposerFooterControlsProps {
   /** A revert is rewriting the thread: every control waits (§7.5). */
   reverting: boolean;
-  /** The tray holds its eight: the attach button rests. */
+  /** The attach button is disabled when the tray is full. */
   attachmentsFull: boolean;
   /** Files the picker chose, staged like a drop. */
   onPickFiles: (files: readonly File[]) => void;

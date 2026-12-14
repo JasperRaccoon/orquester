@@ -149,21 +149,22 @@ name the block, the descriptions and the daemon's answers mention exists for the
 ## The conversation protocol (§8)
 
 - **Reply modes.** `send_message {reply}` / `create_session {prompt, reply}`: `"wait"` (default)
-  returns the final reply of **the turn this message causes**; `"notify"` returns at once and
+  returns the final reply of **the turn that receives this message**; `"notify"` returns at once and
   delivers that reply later as a new message; `"none"` is fire and forget (a working target is
   steered). `delegate: true` defaults to `notify`, and the delegate's final reply **is** its
   task's result (`get_session`'s `result`); merge-back is for forks only.
-- **Queue, don't steer.** A `wait`/`notify` message to a working target (or one waiting for its
-  user) is queued as its **next turn** (the target's delivery queue, `pendingDeliveries`), posted
-  at its idle point under a fixed command id with the host's `ifIdle` precondition; the reply is
-  bound to that command's turn through the host's receipt, never to someone else's running turn.
+- **Direct messages** steer an active turn, including with `wait` and `notify`. An open approval or
+  question delays delivery until it closes. The command receipt identifies the new turn or the
+  steered turn and its message. Only assistant text after that message goes back. Several requests
+  in one turn may receive the same final answer.
 - **Persisted before posting, exactly one consumer.** The reply subscription is written to
   `agent-reply-outbox.json` before the turn is posted (`../agent-chat/replies.ts`); the reply router
   and a waiting call settle it by compare-and-set, so a reply is delivered once — to the waiter, or
   as a message — across a timeout edge and across a daemon restart (waiting subscriptions become
   `notify` on boot; a settled turn found then is delivered once). A `wait` cut short (its timeout,
   or the target asking its user something) goes on as `notify` (`willNotify: true`).
-- **Deliveries** reach the requester when it is idle, oldest first, one per idle point, under the
+- **Deliveries** for direct notifications can also steer the requester. A reply still available
+  to a late waiter, a delegated result or a notice waits for idle. Deliveries carry the
   header `[Reply from thread "<title>" · session <id> · <ws/project>]`; the user can Deliver now or
   Discard them on the requester's tab. An empty final reply delivers a pointer to `read_transcript`.
 - **Provenance header v2** on every caused turn: `[Sent by thread "<title>" · session <id> ·
@@ -193,9 +194,7 @@ or background work runs), so for a while a new daemon can drive an **old host**:
 - **`causedBy` is dropped by an old host** (it does not know the field): turns it starts carry no
   exchange, so every caused turn reads as user-authored and the **hop cap does not hold** across
   such a turn until the host is replaced — each one starts a fresh exchange.
-- **`ifIdle` is ignored by an old host**: a queued or reply-bound message posted in the instant the
-  target starts a turn steers that turn instead of waiting (no `TURN_NOT_IDLE`), and its reply is
-  that turn's. The daemon's own idle check keeps the window small; the new host closes it.
+- Older hosts may ignore `ifReady` or `ifIdle`. The daemon also checks the thread head before posting.
 - An old host advertises the 16 pre-catalog names: they run through the aliases below.
 
 ## Legacy names and definitions (§14.1)

@@ -433,7 +433,7 @@ function ChatComposerView({
     draftRef.current = next;
     setDraft(next);
     setCursor(next.text.length);
-    // A draft files came back into over the eight loads whole, and the status
+    // A restored draft loads in full even over the attachment limit. The status
     // line says why it cannot be sent — worked out from the draft itself
     // (`composerStatusText`). Nothing else is reset here: whether this thread
     // has a send in flight is the registry's to say, not this instance's.
@@ -719,13 +719,13 @@ function ChatComposerView({
 
   /**
    * Stage a NEW attachment whose bytes are already on the daemon — a browser
-   * element pick, a chat-targeted drop. It counts against the eight; a file
+   * element pick, a chat-targeted drop. It counts against the attachment limit; a file
    * coming BACK goes through `returnMessage` below instead.
    *
    * The optimistic write to `draftRef` is what makes a *batch* of these
    * correct: a delivery carrying three files calls this three times in one
    * tick, and without it every call would measure the budget against the same
-   * pre-batch draft and let a ninth attachment through.
+   * pre-batch draft and exceed the attachment limit.
    */
   const stageAttachment = React.useCallback((ref: AttachmentRef): boolean => {
     const current = draftRef.current;
@@ -766,7 +766,7 @@ function ChatComposerView({
    * Batch-safe, like `insertText`: a Stop returns every queued message in one
    * tick, each merged over the draft the previous one left in `draftRef`.
    * Places the caret at the end without taking focus, as every bridge insert
-   * does; a draft it takes over the eight says so on the status line, worked
+   * does; a draft it takes over the attachment limit says so on the status line, worked
    * out from the draft. Answers the refs a bound still refused, which the
    * caller writes into the draft as their paths.
    */
@@ -836,7 +836,7 @@ function ChatComposerView({
     (thread: string, restore: FailedSendRestore<StagedAttachment>): boolean => {
       if (liveThreadRef.current !== thread) return false;
       // Every chip comes back — the ones it carried ahead of any staged while
-      // it was in flight — so the draft may be over the eight; the status line
+      // it was in flight — so the draft may be over the attachment limit; the status line
       // adds that to the failure's notice, worked out from the draft.
       flushSync(() => {
         setDraft((state) => {
@@ -1198,7 +1198,7 @@ function ChatComposerView({
       const existing = draftRef.current.attachments;
       // Staged and in-flight count together against the same budget, and the
       // running `preparing` tally is what makes a multi-file drop refuse the
-      // ninth file rather than accept all of them against a stale count.
+      // first file over the limit.
       const staged = existing.filter((entry) => entry.status === "ready").length;
       let preparing = existing.filter((entry) => entry.status !== "ready").length;
       const accepted: Array<{ entry: StagedAttachment; file: File }> = [];
@@ -1246,12 +1246,19 @@ function ChatComposerView({
         const ordinal = imageOrdinal(attachments, entry.key);
         if (ordinal !== null) insertText(imagePlaceholder(ordinal), "cursor");
       }
-      for (const { entry, file } of accepted) {
-        retryFilesRef.current.set(entry.key, file);
-        void uploadOne(entry.key, file);
-      }
+      for (const { entry, file } of accepted) retryFilesRef.current.set(entry.key, file);
+      // Large drops must not decode every full-resolution photo at once. The chips and their
+      // image numbers are already in drop order, independent of upload completion order.
+      const pending = accepted.values();
+      const uploadBatch = async () => {
+        for (const { entry, file } of pending) {
+          if (liveThreadRef.current !== sessionId) return;
+          if (retryFilesRef.current.has(entry.key)) await uploadOne(entry.key, file);
+        }
+      };
+      for (let i = 0; i < Math.min(4, accepted.length); i++) void uploadBatch();
     },
-    [insertText, uploadOne]
+    [insertText, sessionId, uploadOne]
   );
 
   const removeAttachment = React.useCallback((key: string) => {
@@ -1305,7 +1312,7 @@ function ChatComposerView({
     attachmentCount: draft.attachments.length,
     quoteCount: draft.quotes.length
   });
-  // A draft files came back into may hold more than the eight: every one stays,
+  // A restored draft can exceed the attachment limit. Keep every file
   // and it is neither sent nor queued until the user removes enough (§7.4).
   const countBlock = attachmentCountBlockSend(draft.attachments);
   // Told what the dock holds, a card never disables Send: a message over an

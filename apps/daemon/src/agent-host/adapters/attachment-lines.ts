@@ -22,6 +22,38 @@
  *   path typed in either counts as named.
  */
 
+import type { AttachmentRef } from "@orquester/api/agent-chat";
+
+/**
+ * Orquester's direct-input budget. Keep large batches usable across providers and leave the
+ * remaining uploads accessible by their resolved path. Count only parts the adapter can ingest.
+ * Image numbers match the composer even when files are interleaved or names repeat.
+ */
+const MAX_NATIVE_PARTS = 20;
+
+export function planAttachments(
+  attachments: readonly AttachmentRef[],
+  supports: (attachment: AttachmentRef) => boolean,
+  remainingBytes = Infinity
+) {
+  let remaining = MAX_NATIVE_PARTS;
+  let image = 0;
+  return attachments.map(attachment => {
+    if (attachment.type === "image") image++;
+    const size = attachment.sizeBytes ?? 0;
+    const supported = supports(attachment);
+    // Keep direct images a prefix. A smaller later image must not take an earlier one's number.
+    if ((supported && size > remainingBytes) || (!supported && attachment.type === "image")) remaining = 0;
+    const native = remaining > 0 && supported;
+    if (native) {
+      remaining--;
+      remainingBytes -= size;
+    }
+    const pathLabel = attachment.type === "image" ? `[Image #${image}] ${attachment.name}` : attachment.name;
+    return { attachment, native, pathLabel };
+  });
+}
+
 export interface AttachmentPathLine {
   /** The original file name, for the agent's benefit; the path is what it reads. */
   name: string;

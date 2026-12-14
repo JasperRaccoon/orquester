@@ -142,8 +142,8 @@ export interface ModelSelection {
 
 /** `input` is one flat string, trimmed, ≤ this many characters. */
 export const MAX_TURN_INPUT_CHARS = 120_000;
-/** At most this many attachments per turn, and per question (§4.3). */
-export const MAX_TURN_ATTACHMENTS = 8;
+/** Bound the number of uploaded references per turn or question. Adapters decide which to inline. */
+export const MAX_TURN_ATTACHMENTS = 100;
 /** Images must match `^image/` and be ≤ 10 MiB. */
 export const MAX_TURN_IMAGE_BYTES = 10 * 1024 * 1024;
 /** Files ≤ 50 MiB. */

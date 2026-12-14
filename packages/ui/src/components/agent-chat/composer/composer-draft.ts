@@ -24,7 +24,7 @@
  *
  * A file coming back is never dropped: every one of these keeps every file —
  * as a chip, or, where a type or a size bound refuses it, as its path in the
- * text — and a draft over the eight is held at the send gate
+ * text — and a draft over the attachment limit is held at the send gate
  * (`attachmentCountBlockSend`) until the user removes enough.
  *
  * Pure and component-free on purpose: the component is untestable here (the
@@ -172,7 +172,7 @@ export function readyChip(
  * message once — a failed send restored ahead of the files staged while it was
  * in flight, two queued messages a Stop returned — and a load that kept the
  * first eight dropped the rest without a word while the text still named
- * them. A draft over the eight loads whole and is held at the send gate
+ * them. A draft over the attachment limit loads whole and is held at the send gate
  * (`attachmentCountBlockSend`), which the composer's status line names.
  *
  * Every write of a persisted draft stages only what the MIME and size bounds
@@ -239,7 +239,7 @@ export function persistedDraftAfterSend(input: {
  * and never one the draft already had.
  *
  * Its files come back as chips staged as RETURNING (`enforceCount: false`):
- * each was part of a message once, so the eight never refuse it, and a draft
+ * each was part of a message once, so the count limit never refuses it, and a draft
  * that ends up over them is held at the send gate until the user trims it. A
  * file a bound still refuses — a type or a size the composer never stages — is
  * taken out of the message the way its chip's X would take it (an image's
@@ -321,7 +321,7 @@ function withPathsAppended(text: string, refs: readonly AttachmentRef[]): string
  * caller applies — a returned file a type or a size bound refuses is written
  * into the text as its path. So no file of the message is dropped here, the
  * count included, nor later: the next mount stages every ref this merge wrote
- * ({@link loadComposerDraft}), and the send gate holds a draft over the eight.
+ * ({@link loadComposerDraft}), and the send gate holds a draft over the attachment limit.
  * The draft's own refs are kept as they are, and the message's context records
  * ride along after the draft's.
  */

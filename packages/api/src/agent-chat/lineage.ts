@@ -303,7 +303,7 @@ export interface MergeBackResponse {
 
 /**
  * One merge the parent has not taken yet: `queued` — waiting for the parent
- * to be idle (or for the host, when it was restarting); `failed` — the parent
+ * to accept delivery (or for the host to restart); `failed` — the parent
  * refused it (`error` says why), and it stays here, delivered again only by
  * the user (`deliver`) or dropped by them (`discard`) — never silently.
  */
@@ -311,8 +311,7 @@ export interface PendingMergeBack {
   /**
    * What the queued turn is (unified MCP design 2026-10-15 §8.3): a fork's `merge` (absent reads
    * as `merge`, as from every daemon before the field), a `reply` another chat's turn produced for
-   * this one, or a `message` sent with `reply: "wait" | "notify"` that waits for this busy chat's
-   * next idle point. For `reply` and `message`, `childSessionId` is the other chat (the one that
+   * this one, or a `message` sent with `reply: "wait" | "notify"` that awaits delivery. For `reply` and `message`, `childSessionId` is the other chat (the one that
    * replied / sent) and `parentSessionId` the one that receives it.
    */
   kind?: "merge" | "reply" | "message";

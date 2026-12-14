@@ -44,10 +44,10 @@ export function serveSpeech(socket: WebSocket, engine: Pick<SpeechEngine, "prepa
   function fail(error: unknown) {
     if (error instanceof ModelMissing) {
       end({ type: "error", needsDownload: true, message: "Download the voice model first." });
+    } else if (error instanceof SpeechBusy) {
+      end({ type: "error", busy: true, message: "Another dictation is using the model. Try again shortly." });
     } else {
-      end({ type: "error", message: error instanceof SpeechBusy
-        ? "Another dictation is using the model. Try again shortly."
-        : state === "preparing" ? "Could not prepare the voice model. Check the server connection and disk space."
+      end({ type: "error", message: state === "preparing" ? "Could not prepare the voice model. Check the server connection and disk space."
           : "Transcription failed. Retry or select CPU in Agent chat settings." });
     }
   }

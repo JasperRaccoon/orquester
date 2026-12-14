@@ -12,7 +12,7 @@
  * thread's draft and no other, and it must reach the copy that will be shown:
  * the live draft of the composer showing the thread when one does, else the
  * persisted draft the next one loads (`failedSendRestoreTarget`). Every file
- * it carried comes back, over the eight or not: the send gate holds a draft
+ * it carried comes back, over the attachment limit or not: the send gate holds a draft
  * over them, and the next mount loads it whole.
  *
  * Component-free so it can be tested: the component hands in the two things

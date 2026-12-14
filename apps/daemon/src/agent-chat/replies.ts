@@ -5,12 +5,10 @@
  * `send_message` / `create_session` with `reply: "wait" | "notify"` reach {@link ReplyRouter.subscribe}
  * through the socket-only route `agentChatRoutes.replySubscriptions(target)`. The subscription is
  * written to `agent-reply-outbox.json` BEFORE the message goes anywhere; the message then enters
- * the target's delivery queue (`lineage.ts`, entry kind `message`) — persisted, posted at once to
- * an idle target, else as its next turn, never a steer — under the subscription's fixed
- * `commandId`. When the queue posts it, the router learns the post's receipt `seq` before the entry
- * leaves the queue, reads the events at that seq and binds the subscription to the user message the
- * command opened (`Turn.userMessageId`) — so the reply is that turn's final reply and nobody
- * else's.
+ * the target's delivery queue (`lineage.ts`, entry kind `message`). Before the entry leaves the
+ * queue, the router reads its command receipt's events and binds the subscription to the opening
+ * user message of a new turn or the id of the running turn it steered. A steer also records its
+ * position in the conversation so only assistant text after that message can go back.
  *
  * Exactly one consumer takes a settled reply (compare-and-set, every transition persisted before
  * its effect; JavaScript runs each CAS in one synchronous step):
@@ -215,8 +213,8 @@ const REPLY_OUTCOMES: ReadonlySet<string> = new Set(["reply", "empty", "exchange
 
 /**
  * The post that landed: its command id, the receipt's seq, when, the user message it opened, a
- * hash of the message text (the fallback match, never a `reply: "none"` turn), and `steered` when
- * an older host ignored `ifIdle` and the message joined a running turn.
+ * hash of the message text (the fallback match, never a `reply: "none"` turn), and the id of the
+ * steering message when it joined a running turn.
  */
 interface Posted {
   commandId: string;
@@ -224,7 +222,7 @@ interface Posted {
   at?: string;
   messageId?: string;
   inputHash?: string;
-  steered?: true;
+  steerMessageId?: string;
 }
 
 /**
@@ -280,7 +278,7 @@ export type ReplyResult =
   | { kind: "closed"; afterReply?: true }
   /**
    * No reply will come, said in `text` (a whole sentence for the requester): the message was
-   * discarded from the target's queue, joined a running turn (an older host), its turn was rewound
+   * discarded from the target's queue, its turn was rewound
    * or could not be identified, or the subscription outlived {@link MAX_SUBSCRIPTION_AGE_MS}.
    */
   | { kind: "notice"; text: string };
@@ -586,6 +584,7 @@ export class ReplyRouter implements DeliveryListener {
       state: "queued",
       attempts: 0,
       kind: "message",
+      steer: origin !== "opened" && origin !== "delegated",
       causedBy,
       subscriptionId: id,
       context: queueContext(Array.isArray(body.context) ? (body.context as ComposerContextRecord[]) : [threadMessageContext(fromThreadId)]),
@@ -745,7 +744,7 @@ export class ReplyRouter implements DeliveryListener {
     if (sub.ended === "waiter" && sub.answeredNotice !== undefined) {
       return { outcome: "replied", turnId: null, state: "failed", error: sub.answeredNotice };
     }
-    if (sub.ended === "waiter" && !sub.posted?.steered) {
+    if (sub.ended === "waiter") {
       const { result } = await this.readHandedOut(sub);
       // Released while the reply was read (every holder gone): it is a message now.
       if (sub.released) return { outcome: "notify", reason: "timeout", willNotify: true };
@@ -953,26 +952,18 @@ export class ReplyRouter implements DeliveryListener {
     if (entry.kind !== "message" || entry.subscriptionId === undefined) return;
     const sub = this.subs().find((candidate) => candidate.id === entry.subscriptionId);
     if (!sub || sub.posted) return;
-    const binding = await this.bindingOf(entry.parentSessionId, commandId, seq);
+    const { turnId, ...binding } = await this.bindingOf(entry.parentSessionId, commandId, seq);
     sub.posted = {
       commandId,
       seq,
       at: this.stamp(),
       // The host stores the text trimmed (`parseTurnInput`): hashed as it will be read back.
       inputHash: hashText(entry.input.trim()),
-      ...(binding.messageId !== undefined ? { messageId: binding.messageId } : {}),
-      ...(binding.steeredTurnId !== undefined ? { steered: true as const } : {})
+      ...binding
     };
-    if (binding.steeredTurnId !== undefined) sub.turnId = binding.steeredTurnId;
+    if (turnId !== undefined) sub.turnId = turnId;
     sub.updatedAt = this.stamp();
     await this.persist();
-    if (sub.posted.steered) {
-      // An older host ignored `ifIdle`: the message joined a running turn, whose reply is not an
-      // answer to it (§8.3). The requester hears that instead — never that turn's reply.
-      const deliver = await this.claim(sub, { kind: "notice", text: this.noticeText("steered", sub) });
-      this.track(deliver());
-      return;
-    }
     void this.evaluate(entry.parentSessionId);
   }
 
@@ -1368,7 +1359,7 @@ export class ReplyRouter implements DeliveryListener {
       return { result: null, read: true };
     }
     const turn = this.boundTurn(sub, snap);
-    if (turn) return { result: SETTLED_TURN_STATES.has(turn.state) ? resultOf(snap, turn) : null, read: true };
+    if (turn) return { result: SETTLED_TURN_STATES.has(turn.state) ? resultOf(snap, turn, sub.posted?.steerMessageId) : null, read: true };
     const outside = await this.lookOutsideWindow(api, sub, snap);
     if (outside.kind === "found") return { result: outside.result, read: true };
     return { result: null, read: !(outside.kind === "unknown" && outside.deferred === true) };
@@ -1461,7 +1452,7 @@ export class ReplyRouter implements DeliveryListener {
           result:
             turn.completedAt === null
               ? null
-              : { kind: "turn", turnId: turn.turnId, state: "completed", reply: assistantTextForTurn(body.items, turn.turnId).trim() }
+              : { kind: "turn", turnId: turn.turnId, state: "completed", reply: replyText(body.items, turn.turnId, sub.posted?.steerMessageId) }
         };
       }
       cursor = body.page.beforeCursor;
@@ -1561,9 +1552,22 @@ export class ReplyRouter implements DeliveryListener {
     // The head first: while every posted message's turn is found still running, it decides alone —
     // the same as the loop below decides on a snapshot holding those turns — and the window is not
     // read. A turn that settled, or one the head cannot place, takes the whole snapshot.
-    const posted = subs.filter((sub) => sub.posted && !sub.posted.steered && (sub.state === "waiting" || sub.state === "notify"));
+    const posted = subs.filter((sub) => sub.posted && (sub.state === "waiting" || sub.state === "notify"));
     // Nothing posted yet (every message still queued): nothing a read could decide.
     if (posted.length === 0) return;
+    // If the host went away just after accepting the post, retry the receipt read. A steer
+    // has no turn of its own for the opening-message hash fallback to find.
+    let rebound = false;
+    for (const sub of posted) {
+      const receipt = sub.posted;
+      if (!receipt || sub.turnId !== undefined || receipt.messageId !== undefined) continue;
+      const { turnId, ...binding } = await this.bindingOf(targetId, receipt.commandId, receipt.seq);
+      if (turnId === undefined && binding.messageId === undefined) continue;
+      if (turnId !== undefined) sub.turnId = turnId;
+      Object.assign(receipt, binding);
+      rebound = true;
+    }
+    if (rebound) await this.persist();
     const ahead = await this.runningBoundTurns(api, targetId, posted);
     if (ahead === "unreadable") return;
     if (ahead !== null) {
@@ -1589,7 +1593,7 @@ export class ReplyRouter implements DeliveryListener {
     const asking = snap.pending.approvals.length + snap.pending.userInputs.length > 0;
     let dirty = false;
     for (const sub of subs) {
-      if (!sub.posted || sub.posted.steered || (sub.state !== "waiting" && sub.state !== "notify")) continue;
+      if (!sub.posted || (sub.state !== "waiting" && sub.state !== "notify")) continue;
       const turn = this.boundTurn(sub, snap);
       if (!turn) {
         if (sub.posted.messageId !== undefined || sub.turnId !== undefined) {
@@ -1622,7 +1626,7 @@ export class ReplyRouter implements DeliveryListener {
         dirty = true;
         waiter?.resolve({ kind: "notice", text: this.noticeText("stopped", sub) });
       } else if (SETTLED_TURN_STATES.has(turn.state)) {
-        const deliver = await this.claim(sub, resultOf(snap, turn));
+        const deliver = await this.claim(sub, resultOf(snap, turn, sub.posted?.steerMessageId));
         await deliver();
       } else if (asking) {
         // The turn this message caused asks the target's user something: the waiter returns,
@@ -1734,9 +1738,9 @@ export class ReplyRouter implements DeliveryListener {
 
   /**
    * What the command `commandId` opened, from its receipt's events: the user message of a new turn,
-   * or — no turn start: an older host ignored `ifIdle` and the message steered — the running turn.
+   * or the running turn and the user message that steered it.
    */
-  private async bindingOf(targetId: string, commandId: string, seq: number): Promise<{ messageId?: string; steeredTurnId?: string }> {
+  private async bindingOf(targetId: string, commandId: string, seq: number): Promise<{ messageId?: string; turnId?: string; steerMessageId?: string }> {
     const api = this.api;
     if (!api) return {};
     try {
@@ -1750,7 +1754,9 @@ export class ReplyRouter implements DeliveryListener {
       if (start?.type === "thread.turn-start-requested") return { messageId: start.payload.messageId };
       const message = own.find((event) => event.type === "thread.message-sent" && event.payload.role === "user");
       if (message?.type === "thread.message-sent") {
-        return message.payload.turnId !== null ? { steeredTurnId: message.payload.turnId } : { messageId: message.payload.messageId };
+        return message.payload.turnId !== null
+          ? { turnId: message.payload.turnId, steerMessageId: message.payload.messageId }
+          : { messageId: message.payload.messageId };
       }
       return {};
     } catch {
@@ -1837,9 +1843,8 @@ export class ReplyRouter implements DeliveryListener {
     const id = this.newId();
     const title = this.titleOf(sub);
     const project = this.opts.sessions.get(sub.toThreadId)?.projectPath ?? "";
-    // A delivery is the hop after the turn whose reply it carries (§8.4).
-    const replying = result.kind === "turn" && result.causedBy ? result.causedBy.hop : sub.exchange.hop;
-    const hop = replying + 1;
+    // The running turn may belong to a different exchange. Advance the requester's own hop.
+    const hop = sub.exchange.hop + 1;
     const over = exceedsExchangeLimit({ hop });
     const causedBy: CausedBy = { threadId: sub.toThreadId, exchangeId: sub.exchange.id, hop: Math.min(hop, MAX_EXCHANGE_HOPS + 1) };
     let outcome: ReplyDeliveryOutcome;
@@ -1882,6 +1887,8 @@ export class ReplyRouter implements DeliveryListener {
       ...(result.kind === "turn" && result.turnId !== null ? { turnId: result.turnId } : {}),
       outcome,
       input,
+      // An answer that beat its waiter to the queue must stay available for takeBack.
+      ...(outcome === "reply" && sub.state === "notify" && (sub.origin ?? "sent") === "sent" ? { steer: true as const } : {}),
       interactionMode: sub.interactionMode,
       causedBy,
       state: "pending",
@@ -1892,8 +1899,7 @@ export class ReplyRouter implements DeliveryListener {
   }
 
   /**
-   * Into the requester's delivery queue (kind `reply`, a fixed id): queued until it is idle, oldest
-   * first. Only a `pending` delivery, and never twice at once (`handing`).
+   * Into the requester's delivery queue (kind `reply`, a fixed id). Only a `pending` delivery, and never twice at once (`handing`).
    */
   private async hand(delivery: ReplyDeliveryRecord): Promise<void> {
     if (delivery.state !== "pending" || this.handing.has(delivery.id)) return;
@@ -1926,6 +1932,7 @@ export class ReplyRouter implements DeliveryListener {
       ...(held ? { error: HELD_AFTER_STOP_TEXT, held: true as const } : {}),
       attempts: 0,
       kind: "reply",
+      steer: delivery.steer,
       causedBy: delivery.causedBy,
       subscriptionId: delivery.subscriptionId,
       context: queueContext([replyDeliveryContext(delivery.fromThreadId)]),
@@ -2104,14 +2111,12 @@ export class ReplyRouter implements DeliveryListener {
   }
 
   /** The sentence a requester reads when no reply will come (`ReplyResult` kind `notice`). */
-  private noticeText(kind: "discarded" | "steered" | "lost" | "expired" | "stopped" | "stop-wait" | "stop-held", sub: Sub): string {
+  private noticeText(kind: "discarded" | "lost" | "expired" | "stopped" | "stop-wait" | "stop-held", sub: Sub): string {
     const title = oneLine(this.titleOf(sub)) || "Untitled";
     const look = `Read what it did with read_transcript {sessionId: "${sub.toThreadId}"}.`;
     switch (kind) {
       case "discarded":
         return `Your message to "${title}" was discarded from its queue before it ran, so no reply will come.`;
-      case "steered":
-        return `"${title}" was already working, so your message joined its running turn instead of starting its own; no reply of its own will come. ${look}`;
       case "lost":
         return `Orquester lost track of the turn your message to "${title}" started (it was rewound, or could not be identified), so no reply will come. ${look}`;
       case "stop-held":
@@ -2243,10 +2248,17 @@ function cutReply(reply: string, sessionId: string): string {
   return `${reply.slice(0, REPLY_DELIVERY_MAX_TEXT_CHARS)}\n\n[… cut here: read the whole reply with read_transcript {sessionId: "${sessionId}"}.]`;
 }
 
+/** Never forward text that preceded a steer, even if its message has fallen out of the window. */
+function replyText(items: ThreadSnapshotPayload["items"], turnId: string, steerMessageId?: string): string {
+  if (steerMessageId === undefined) return assistantTextForTurn(items, turnId).trim();
+  const index = items.findIndex((item) => item.id === steerMessageId);
+  return index < 0 ? "" : assistantTextForTurn(items.slice(index + 1), turnId).trim();
+}
+
 /** A settled bound turn's result. */
-export function resultOf(snap: ThreadSnapshotPayload, turn: Turn): ReplyResult {
+export function resultOf(snap: ThreadSnapshotPayload, turn: Turn, steerMessageId?: string): ReplyResult {
   const state = turn.state === "completed" ? "completed" : turn.state === "failed" ? "failed" : "interrupted";
-  const reply = turn.turnId === null ? "" : assistantTextForTurn(snap.items, turn.turnId).trim();
+  const reply = turn.turnId === null ? "" : replyText(snap.items, turn.turnId, steerMessageId);
   const error = turn.errorMessage ?? (state === "failed" ? (snap.head.session.lastError ?? undefined) : undefined);
   return {
     kind: "turn",

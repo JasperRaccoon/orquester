@@ -51,7 +51,7 @@ export function allowsAnswerAttachments(question: UserInputQuestion): boolean {
 export interface PendingAnswerDraft {
   selectedOptionValues?: string[];
   customAnswer?: string;
-  /** Staged plus in-flight, both counted against the eight-attachment budget. */
+  /** Staged plus in-flight, both counted against the attachment limit. */
   attachmentCount?: number;
   /** True while an upload has not finished: the answer resolves to `null`. */
   attachmentsBlocked?: boolean;

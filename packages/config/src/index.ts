@@ -2578,6 +2578,8 @@ export const mergeOutboxEntrySchema = z
      * know makes the entry unreadable: kept verbatim, never delivered as something else.
      */
     kind: z.enum(["merge", "reply", "message"]).optional(),
+    /** Whether automatic delivery can join a running turn. Older subscribed messages can steer. */
+    steer: z.boolean().optional().catch(undefined),
     /** The exchange the queued turn belongs to (`TurnCommandBody.causedBy`, §8.4). */
     causedBy: z
       .object({ threadId: z.string().min(1), exchangeId: z.string().min(1).max(200), hop: z.number().int().min(1) })
@@ -2706,7 +2708,12 @@ export const replySubscriptionSchema = z
      * makes the entry unreadable (kept verbatim, never acted on) rather than taken for "not posted".
      */
     posted: z
-      .object({ commandId: z.string().min(1).max(200), seq: z.number().int().min(0), messageId: z.string().min(1).max(200).optional() })
+      .object({
+        commandId: z.string().min(1).max(200),
+        seq: z.number().int().min(0),
+        messageId: z.string().min(1).max(200).optional(),
+        steerMessageId: z.string().min(1).max(200).optional()
+      })
       .passthrough()
       .optional(),
     /** How a `done` subscription ended ({@link REPLY_SUBSCRIPTION_ENDINGS}; any string kept). */
@@ -2739,6 +2746,8 @@ export const replyDeliverySchema = z
     /** The bound turn whose reply it carries, when known. */
     turnId: z.string().min(1).max(200).optional(),
     outcome: z.enum(REPLY_DELIVERY_OUTCOMES),
+    /** A direct notification can steer. An early answer still available to a waiter stays queued. */
+    steer: z.literal(true).optional().catch(undefined),
     /** The whole `/turn` input, the `[Reply from …]` header included. */
     input: z.string().min(1),
     interactionMode: z.enum(["default", "plan"]).catch("default").default("default"),

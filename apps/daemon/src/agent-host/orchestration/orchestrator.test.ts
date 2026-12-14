@@ -174,6 +174,27 @@ describe("orchestrator — commands", () => {
     await host.stop();
   });
 
+  it("ifReady defers a steer when an approval opened before the post and accepts the same command after resolution", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread();
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "first" });
+    await host.settle();
+    await openApproval(host, "pending", threadId);
+    const message = { commandId: cmd(), input: "update from CI", ifReady: true };
+    await assert.rejects(
+      host.orchestrator.command(threadId, "turn", message),
+      (error: unknown) => isAgentChatCommandError(error) && error.code === "TURN_NOT_IDLE"
+    );
+    await adapterResolution(host, "pending", "approval", { decision: "accept", requestKind: "command" });
+    await host.orchestrator.command(threadId, "turn", message);
+    await host.settle();
+    assert.equal(host.adapter.lastTurn?.input, message.input);
+    const sent = host.store.logs.get(threadId)?.find((event) => event.commandId === message.commandId && event.type === "thread.message-sent");
+    assert.ok(sent?.type === "thread.message-sent");
+    assert.equal(sent.payload.turnId, host.adapter.turnIds[0]);
+    await host.stop();
+  });
+
   it("steering reuses the active turn and opens no second turn row", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();

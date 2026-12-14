@@ -288,7 +288,7 @@ export interface StagedAttachmentLike {
  * coming back to the composer all arrive as an `AttachmentRef` whose bytes are
  * already on the daemon. They still have to behave exactly like a file the
  * user picked here: show a chip, be removable, and — a NEW file — count
- * against the eight. Only the upload is skipped, because it already happened.
+ * against the attachment limit. Only the upload is skipped, because it already happened.
  * A file coming BACK (`enforceCount: false`) is never refused for the count:
  * it was part of a message once, so dropping it would lose it, and
  * {@link attachmentCountBlockSend} holds the send instead.
@@ -339,7 +339,7 @@ export function decideStagedAttachmentForRef(input: {
   ref: AttachmentRef;
   /**
    * `false` for a file coming BACK — a persisted draft loaded, a message
-   * returned: the eight never refuse it (§7.4). The MIME and size bounds
+   * returned: the count limit never refuses it (§7.4). The MIME and size bounds
    * still apply, and so does de-duplication. Defaults to `true`, a new file.
    */
   enforceCount?: boolean;
@@ -374,7 +374,7 @@ export function uploadsBlockSend(
 }
 
 /**
- * §4.1's eight, as a send gate (§7.4). New files are refused at the eighth,
+ * The attachment count also gates sending (§7.4). New files are refused at the limit,
  * but a draft that files came BACK into — a failed send's ahead of the ones
  * staged while it was in flight, two queued messages a Stop returned, a
  * persisted draft an older build wrote — keeps every one of them, visible and
@@ -389,7 +389,7 @@ export function attachmentCountBlockSend(attachments: readonly unknown[]): strin
 
 /**
  * What the composer's status line says (§7.4): its notice — a failure, a
- * refusal, a hint — and, while the draft holds more than the eight, the count
+ * refusal, a hint — and, while the draft holds more than the attachment limit, the count
  * gate beside it. The count part is worked out from the draft on every
  * render, never held in the notice: a held copy went on saying "remove 8"
  * after the user had removed them, over a send button that was enabled again.
@@ -781,7 +781,7 @@ const IMAGE_PLACEHOLDER = /\[Image #(\d+)\]/g;
  * none of its images is the user's own text and stays as typed.
  *
  * No count here: a message coming back keeps every file, and the send gate
- * ({@link attachmentCountBlockSend}) holds a draft over the eight.
+ * ({@link attachmentCountBlockSend}) holds a draft over the attachment limit.
  */
 export function mergeMessageIntoDraft<A extends RestorableAttachment>(input: {
   draft: { text: string; attachments: readonly A[] };
@@ -839,7 +839,7 @@ export function mergeMessageIntoDraft<A extends RestorableAttachment>(input: {
  * after the restored text, its chips after the restored chips, a chip
  * delivered again meanwhile not staged twice, and each placeholder the
  * meanwhile text wrote for one of its own images following that image. Every
- * chip comes back, over the eight or not: the send gate holds the draft.
+ * chip comes back, over the attachment limit or not: the send gate holds the draft.
  */
 export function draftAfterSend<A extends RestorableAttachment>(input: {
   outcome: ComposerSendOutcome;

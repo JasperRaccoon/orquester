@@ -174,7 +174,7 @@ export function ComposerAttachments({
   return (
     <div
       data-chat-composer-attachments="true"
-      className="flex flex-wrap items-center gap-1.5 pb-2"
+      className="flex max-h-32 flex-wrap items-center gap-1.5 overflow-y-auto pb-2"
     >
       {attachments.map((attachment) => {
         const isImage = attachment.mimeType.startsWith("image/");
