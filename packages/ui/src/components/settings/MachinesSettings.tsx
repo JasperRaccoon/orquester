@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { KeyRound, Loader2, Network, Power, RotateCw, ShieldAlert, Terminal, Trash2 } from "lucide-react";
 import { EPHEMERAL_VMS_PLUGIN_ID, MACHINE_OS_LABELS, type MachineProblem, type MachineSshHostKey, type MachineSummary, type MachineVisibility } from "@orquester/api";
 
 import { boxesErrorText } from "../../lib/boxes/errors";
 import { useNow } from "../../lib/boxes/hooks";
 import { cn } from "../../lib/cn";
-import { loadMachines, pairMachineOverSsh, removeMachine, restartMachine, updateMachine, useMachinesState, wakeMachine } from "../../lib/machines/store";
+import { useSettingsMachines } from "../../lib/machines/hooks";
+import { pairMachineOverSsh, removeMachine, restartMachine, updateMachine, useMachinesState, wakeMachine } from "../../lib/machines/store";
 import { isGlobalPluginEnabled } from "../../lib/plugins-state";
 import { useAppStore } from "../../store/app";
 import { Button, ConfirmDialog, Input, Modal, ModalCloseButton, Switch } from "../ui";
@@ -34,21 +35,9 @@ import {
  * `machines.changed`; the daemon enforces every choice made here.
  */
 export const MachinesSettings: React.FC = () => {
-  const api = useAppStore((s) => s.api);
   const openSettings = useAppStore((s) => s.openSettings);
   const pairingOn = useAppStore((s) => isGlobalPluginEnabled(s.plugins, EPHEMERAL_VMS_PLUGIN_ID));
-  const { machines, problems } = useMachinesState();
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!api) return;
-    const controller = new AbortController();
-    setLoadError(null);
-    loadMachines(api, controller.signal).catch((err) => {
-      if (!controller.signal.aborted) setLoadError(boxesErrorText(err, "Could not load the machines."));
-    });
-    return () => controller.abort();
-  }, [api]);
+  const { machines, problems, loadError } = useSettingsMachines();
 
   const self = machines?.find((machine) => machine.self) ?? null;
   const others = machines?.filter((machine) => !machine.self) ?? [];

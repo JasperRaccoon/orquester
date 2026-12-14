@@ -1,10 +1,10 @@
 /**
  * Settings → Devices (devices spec §10.5): the "Device simulators" plugin's own page.
  *
+ * - **Simulator access**: the same per-machine permission as Settings → Machines.
  * - **Device hosts**: every host — this one, the owner's machines, rented ones — with its state,
  *   platforms, capacity (and what it was measured from), its place in placement and the problems
- *   its probes found with their fixes. Which machines run devices is switched per machine in
- *   Settings → Machines (linked here, not duplicated).
+ *   its probes found with their fixes.
  * - **Android on this host**: the readiness checklist with Install all / Repair and per-item fixes,
  *   the live setup job (steps, percent, log line), the SDK licence notice, profiles, capacity.
  * - **iPhone & iPad (Mac hosts)**: the box provider (Blacksmith, set up in the Ephemeral AI VMs
@@ -14,8 +14,8 @@
  * - **Tools**: the pinned tools' installed versions.
  * - **Fleet (preview)**: the phase 2 pool settings, collapsed.
  *
- * Every change is one `updateDevicesSettings` patch (pure builders in `devices-settings.logic.ts`);
- * only the control being saved is disabled, and nothing changes until the daemon answers.
+ * Device settings use `updateDevicesSettings` and machine permissions use `updateMachine`.
+ * Only the control being saved is disabled until the daemon answers.
  */
 
 import React from "react";
@@ -42,6 +42,7 @@ import {
   DEVICE_PLACEMENT_MODES,
   DEVICE_PLATFORM_LABELS,
   DEVICES_SETTINGS_LIMITS,
+  MACHINE_OS_LABELS,
   deviceProfilesFor,
   isBoxProviderId,
   VPHONE_RESEARCH_LABEL,
@@ -51,7 +52,8 @@ import {
   type DevicePlacementMode,
   type DevicePlatform,
   type DevicesSettings as DevicesSettingsValue,
-  type DevicesSettingsPatch
+  type DevicesSettingsPatch,
+  type MachineSummary
 } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
@@ -61,6 +63,8 @@ import { useBoxesEnabled, useNow, useOpenBoxesSettings } from "../../lib/boxes/h
 import { loadBoxOffers, loadBoxProviders, useBoxProviders } from "../../lib/boxes/store";
 import { useDeviceHosts, useDevicesEnabled, useDevicesLoaded, useDevicesSettings, useDevicesState, useDeviceSetupJob } from "../../lib/devices/hooks";
 import { loadDevices, startDeviceSetup, updateDevicesSettings } from "../../lib/devices/store";
+import { useSettingsMachines } from "../../lib/machines/hooks";
+import { updateMachine } from "../../lib/machines/store";
 import { useAppStore } from "../../store/app";
 import { Button, ConfirmDialog, Input } from "../ui";
 import { Switch } from "../ui/switch";
@@ -83,6 +87,7 @@ import {
   type NumberLimits,
   type SetupStepIcon
 } from "./devices-settings.logic";
+import { machineStateView } from "./machines-settings.logic";
 import { Badge, EmptyState, Notice, SegmentedControl, SettingRow, SettingsPage, SettingsSection } from "./primitives";
 
 const ANDROID_LICENCE_URL = "https://developer.android.com/studio/terms";
@@ -363,25 +368,84 @@ const HOST_STATUS_TEXT: Readonly<Record<DeviceHostSummary["status"], string>> = 
 // Sections
 // ---------------------------------------------------------------------------
 
-/** Every device host in placement order, with its problems; which machines run devices is Settings → Machines' switch. */
-const HostsSection: React.FC<{ hosts: readonly DeviceHostSummary[]; settings: DevicesSettingsValue; onMachines: () => void }> = ({ hosts, settings, onMachines }) => {
+const SimulatorMachineRow: React.FC<{ machine: MachineSummary }> = ({ machine }) => {
+  const api = useAppStore((s) => s.api);
+  const [saving, setSaving] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const change = async (devices: boolean) => {
+    if (!api || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await updateMachine(api, machine.id, { capabilities: { devices } });
+    } catch (err) {
+      setError(boxesErrorText(err, "Could not change simulator access."));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <SettingRow
+      icon={<Laptop size={14} />}
+      className="flex-nowrap gap-x-3"
+      label={<span className="block truncate" title={machine.name}>{machine.name}</span>}
+      description={
+        <>
+          {MACHINE_OS_LABELS[machine.os]} · {machine.state === "ready" ? "Connected" : machineStateView(machine).label}
+          {machine.visibility === "hidden" && <span className="block">This choice only takes effect when you unhide the machine in Machines.</span>}
+          {error && <span role="alert" className="block text-danger">{error}</span>}
+        </>
+      }
+    >
+      {saving && <Loader2 size={12} className="animate-spin text-neutral-500" aria-label="Saving" />}
+      <Switch
+        label={`Device simulators on ${machine.name}`}
+        checked={machine.capabilities.devices}
+        disabled={!api || saving}
+        onChange={(on) => void change(on)}
+      />
+    </SettingRow>
+  );
+};
+
+/** One permission per paired machine, even if it supplies several hosts or none. */
+const SimulatorMachinesSection: React.FC<{ onMachines: () => void }> = ({ onMachines }) => {
+  const { machines, loadError } = useSettingsMachines();
+  const paired = machines?.filter((machine) => !machine.self && machine.boxId !== null);
+  return (
+    <SettingsSection
+      title="Simulators on your machines"
+      description="Choose where Orquester can set up and run simulators. Turning off access stops simulators on that machine."
+      actions={
+        <Button size="sm" variant="outline" onClick={onMachines}>
+          <Laptop size={12} />
+          Manage machines
+        </Button>
+      }
+    >
+      {loadError && <Notice tone="danger">{loadError}</Notice>}
+      {!paired && !loadError && <div className="px-4 py-3 text-xs text-neutral-500">Loading machines…</div>}
+      {paired?.length === 0 && !loadError && (
+        <EmptyState icon={<Laptop size={16} />} title="No paired machines" description="Pair a computer in Machines to run simulators on it." />
+      )}
+      {paired?.map((machine) => <SimulatorMachineRow key={machine.id} machine={machine} />)}
+    </SettingsSection>
+  );
+};
+
+/** Every device host in placement order, with its problems. */
+const HostsSection: React.FC<{ hosts: readonly DeviceHostSummary[]; settings: DevicesSettingsValue }> = ({ hosts, settings }) => {
   const rows = deviceHostRows(hosts, settings);
   return (
     <SettingsSection
       title="Device hosts"
       description="Where devices run. Placement tries this host first, then your own machines, then rented hosts."
-      actions={
-        <Button size="sm" variant="outline" onClick={onMachines}>
-          <Laptop size={12} />
-          Machines
-        </Button>
-      }
     >
       {rows.length === 0 ? (
         <EmptyState
           icon={<Server size={16} />}
           title="No device host yet"
-          description="Turn Android on below for this host, turn Device simulators on for one of your machines in Settings → Machines, or let the first iPhone rent a Mac."
+          description="Enable a paired machine above, turn on Android below for this host, or let the first iPhone rent a Mac."
           className="py-5"
         />
       ) : (
@@ -420,13 +484,6 @@ const HostsSection: React.FC<{ hosts: readonly DeviceHostSummary[]; settings: De
           </SettingRow>
         ))
       )}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-neutral-500">
-        <span>Which of your machines run device simulators (and whether agents see them at all) is set per machine.</span>
-        <button type="button" onClick={onMachines} className="inline-flex items-center gap-0.5 text-neutral-200 underline-offset-2 hover:underline">
-          Settings → Machines
-          <ChevronRight size={12} aria-hidden />
-        </button>
-      </div>
     </SettingsSection>
   );
 };
@@ -1063,12 +1120,13 @@ export const DevicesSettings: React.FC = () => {
 
   return (
     <SettingsPage title="Devices" description="iOS simulators and Android emulators beside your chats; agents drive them and you watch live.">
+      <SimulatorMachinesSection onMachines={() => openSettings("machines")} />
       {error && <Notice tone="danger">{error}</Notice>}
       {!settings ? (
         <Notice tone="info">Loading…</Notice>
       ) : (
         <>
-          <HostsSection hosts={hosts} settings={settings} onMachines={() => openSettings("machines")} />
+          <HostsSection hosts={hosts} settings={settings} />
           <AndroidSection settings={settings} host={localHost} ctx={ctx} onError={setError} />
           <IosSection settings={settings} hosts={hosts} ctx={ctx} onError={setError} />
           <AgentsSection settings={settings} ctx={ctx} />

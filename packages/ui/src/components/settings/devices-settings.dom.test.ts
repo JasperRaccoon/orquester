@@ -12,14 +12,17 @@ import { JSDOM } from "jsdom";
 import {
   DEFAULT_DEVICES_SETTINGS,
   DEVICES_PLUGIN_ID,
+  MACHINES_CHANGED_EVENT,
   VPHONE_RESEARCH_LABEL,
   VPHONE_RESEARCH_NOTICE,
   type DeviceHostSummary,
   type DeviceSetupJob,
   type DevicesSettings as DevicesSettingsValue,
   type DevicesStateResponse,
+  type MachineSummary,
   type PluginInfo
 } from "@orquester/api";
+import { applyMachinesEvent, resetMachines, type MachinesApi } from "../../lib/machines/store";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -108,6 +111,7 @@ describe("DevicesSettings", () => {
     calls = [];
     initial = { ...useAppStore.getState() };
     resetDevices();
+    resetMachines();
   });
 
   afterEach(() => {
@@ -115,12 +119,15 @@ describe("DevicesSettings", () => {
     useAppStore.setState(initial, true);
     takeBoxesSettingsFocus();
     resetDevices();
+    resetMachines();
   });
 
-  const show = async (hosts: DeviceHostSummary[] = [localHost], current: DevicesSettingsValue = settings()) => {
+  const show = async (hosts: DeviceHostSummary[] = [localHost], current: DevicesSettingsValue = settings(), machines: Partial<MachinesApi> = {}) => {
     const state: DevicesStateResponse = { enabled: true, hosts, leases: [], profiles: [], settings: current, setupJobs: [] };
     const api = {
       connection: { id: "test" },
+      listMachines: async () => ({ machines: [], problems: [] }),
+      ...machines,
       devicesState: async () => state,
       updateDevicesSettings: async (patch: unknown) => {
         calls.push(["settings", patch]);
@@ -153,6 +160,56 @@ describe("DevicesSettings", () => {
       input.blur();
     });
   };
+
+  const mini: MachineSummary = {
+    id: "ts:mini", name: "Mini PC", os: "windows", boxId: "b2", state: "asleep", online: false,
+    visibility: "free", capabilities: { devices: false, commands: true, chats: true },
+    hostname: "mini", dnsName: null, tailnetIps: [], lastSeenAt: null, wake: { canWake: true }, sudo: {}, problems: []
+  };
+  const simulatorSwitch = (name: string) => doc().querySelector<HTMLButtonElement>(`[role="switch"][aria-label*="${name}"]`);
+
+  it("can opt a paired machine in and out even when it has no device host, changing only its simulator permission", async () => {
+    const list: MachineSummary[] = [
+      { ...mini, id: "ts:studio", name: "Studio", boxId: "b1", os: "macos", state: "ready", online: true },
+      mini,
+      { ...mini, id: "ts:peer", name: "Unpaired", boxId: null, state: "not-paired" },
+      { ...mini, id: "ts:self", name: "Server", self: true, boxId: null }
+    ];
+    await show([], settings(), {
+      listMachines: async () => ({ machines: list, problems: [] }),
+      updateMachine: async (id, patch) => {
+        calls.push([id, patch]);
+        return { machine: { ...mini, capabilities: { ...mini.capabilities, ...patch.capabilities } } };
+      }
+    });
+    assert.equal(simulatorSwitch("Unpaired"), null);
+    assert.equal(simulatorSwitch("Server"), null);
+    await click(simulatorSwitch(mini.name)!);
+    assert.equal(simulatorSwitch(mini.name)?.getAttribute("aria-checked"), "true");
+    assert.equal(simulatorSwitch("Studio")?.getAttribute("aria-checked"), "false");
+    await click(simulatorSwitch(mini.name)!);
+    assert.deepEqual(calls, [
+      [mini.id, { capabilities: { devices: true } }],
+      [mini.id, { capabilities: { devices: false } }]
+    ]);
+    assert.equal(simulatorSwitch(mini.name)?.getAttribute("aria-checked"), "false");
+  });
+
+  it("keeps the saved choice on failure and follows changes from Machines", async () => {
+    await show([localHost], settings(), {
+      listMachines: async () => ({ machines: [mini], problems: [] }),
+      updateMachine: async () => { throw new Error("Machine unavailable"); }
+    });
+    await click(simulatorSwitch(mini.name)!);
+    assert.equal(simulatorSwitch(mini.name)?.getAttribute("aria-checked"), "false");
+    assert.equal(simulatorSwitch(mini.name)?.disabled, false);
+    assert.match(doc().body.textContent ?? "", /Machine unavailable/);
+    await act(async () => applyMachinesEvent({
+      type: MACHINES_CHANGED_EVENT,
+      payload: { machines: [{ ...mini, capabilities: { ...mini.capabilities, devices: true } }], problems: [] }
+    }));
+    assert.equal(simulatorSwitch(mini.name)?.getAttribute("aria-checked"), "true");
+  });
 
   it("starts scoped Android setup and renders progress, failure and completion", async () => {
     await show();

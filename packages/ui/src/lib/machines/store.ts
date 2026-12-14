@@ -1,6 +1,6 @@
 /**
  * Machines (tailnet machines spec 2026-11-22 §4.1, §6) — the client's copy of the daemon's machine
- * list: loaded by Settings → Machines, kept live by `MACHINES_CHANGED_EVENT` on
+ * list: loaded by Settings → Machines and Devices, kept live by `MACHINES_CHANGED_EVENT` on
  * `MACHINES_CHANNEL` (routed here by the app store), forgotten on a connection switch.
  *
  * Everything the daemon sends is shape-checked first ({@link sanitizeMachinesResponse}): a machine
