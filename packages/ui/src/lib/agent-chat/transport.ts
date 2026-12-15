@@ -776,6 +776,12 @@ function openAgentChatStream(
             handlers.onGone?.({ message: parsed.error.message });
             return;
           }
+          if (parsed.kind === "error" && !liveness.synchronized && after === lastSeq) {
+            // The host couldn't replay this cursor. Retrying it can fail forever
+            // on older hosts with large logs. The next connection asks for a
+            // snapshot, keeping the displayed thread until it arrives.
+            lastSeq = 0;
+          }
           if (parsed.kind !== "frame") {
             // A heartbeat, a blank line, or a line an older bundle cannot
             // decode. None of them may abort the stream — a malformed frame

@@ -266,6 +266,31 @@ describe("the stream reader", () => {
     other.close();
   });
 
+  it("recovers a failed replay from a fresh snapshot, then resumes from that snapshot", () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    const transporter = new FakeTransporter();
+    const frames: AgentChatStreamFrame[] = [];
+    const handle = createAgentChatTransport(transporter).stream(
+      "s1",
+      { after: 12, hostInstanceId: "h1", agentRows: "on-demand" },
+      { onFrame: (frame) => frames.push(frame) }
+    );
+    transporter.latest.handlers.onData(':hb\n{"kind":"error","message":"Invalid string length"}\n');
+    transporter.latest.handlers.onEnd();
+    wakeReconnects();
+    assert.equal(transporter.latest.path, "/api/sessions/s1/events?window=recent&agentRows=on-demand");
+
+    transporter.latest.handlers.onData(
+      line({ kind: "snapshot", thread: snapshot({ seq: 23 }) }) +
+        line({ kind: "synchronized", hostInstanceId: "h1" })
+    );
+    assert.deepEqual(frames.map((frame) => frame.kind), ["snapshot", "synchronized"]);
+    transporter.latest.handlers.onEnd();
+    wakeReconnects();
+    assert.equal(transporter.latest.path, "/api/sessions/s1/events?after=23&window=recent&agentRows=on-demand");
+    handle.close();
+  });
+
   it("any other error line still ends in an ordinary reconnect", () => {
     const transporter = new FakeTransporter();
     const transport = createAgentChatTransport(transporter);

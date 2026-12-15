@@ -1,7 +1,7 @@
 /**
  * A reconnect's `readTail(after)` reads `events.ndjson` from line `after + 1` when this process
- * appended it (`replay-cursors.ts`), and the whole log otherwise — always with the whole log's
- * answer. Bytes read are observed at the real filesystem boundary.
+ * appended it (`replay-cursors.ts`). A missing offset permits a scan only on small logs.
+ * Bytes read are observed at the real filesystem boundary.
  */
 
 import assert from "node:assert/strict";
@@ -12,6 +12,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import test, { after, type TestContext } from "node:test";
 
+import { AGENT_CHAT_REPLAY_PAYLOAD_BUDGET_BYTES } from "@orquester/api/agent-chat";
+import { createTestHost } from "../orchestration/testing/index.ts";
 import type { AppendableDomainEvent, Clock, IdGen } from "../services.ts";
 import { createThreadStore } from "./index.ts";
 
@@ -142,13 +144,42 @@ test("a thread idle for the drop interval loses its cursors; reconnects then rea
   nowMs += 1;
   assert.equal(store.dropIdleReplayCursors(), 1);
   reads.clear();
-  assert.deepEqual(ids((await store.readTail("t1", 2)).events), ["m2"]);
+  const idle = await store.readTail("t1", 2);
+  assert.ok(idle);
+  assert.deepEqual(ids(idle.events), ["m2"]);
   assert.ok(reads.bytes >= whole, "dropped: read the whole log, same answer");
 
   await store.append({ threadId: "t1", events: [say("m3")] });
   reads.clear();
-  assert.deepEqual(ids((await store.readTail("t1", 3)).events), ["m3"]);
+  const active = await store.readTail("t1", 3);
+  assert.ok(active);
+  assert.deepEqual(ids(active.events), ["m3"]);
   assert.ok(reads.bytes > 0 && reads.bytes < whole);
+});
+
+test("a reconnect to a large idle chat catches up without reading its whole log", async (t) => {
+  const { store, reads } = await seeded(t, 0);
+  const host = createTestHost({ store });
+  t.after(async () => {
+    await host.stop();
+    store.close();
+  });
+  const { seq } = await store.append({
+    threadId: "t1",
+    events: [say("old", "x".repeat(AGENT_CHAT_REPLAY_PAYLOAD_BUDGET_BYTES)), say("latest")]
+  });
+  // With the offset in memory the same device can resume by just one event.
+  const warm = await host.orchestrator.readThread("t1", seq - 1);
+  assert.ok(warm.kind === "events");
+  assert.deepEqual(ids(warm.events), ["latest"]);
+
+  store.dropIdleReplayCursors(Number.MAX_SAFE_INTEGER);
+  reads.clear();
+  const resumed = await host.orchestrator.readThread("t1", seq - 1, { window: "recent" });
+  assert.ok(resumed.kind === "snapshot");
+  assert.equal(resumed.thread.seq, seq);
+  assert.equal(resumed.thread.items.at(-1)?.id, "latest");
+  assert.ok(reads.bytes < AGENT_CHAT_REPLAY_PAYLOAD_BUDGET_BYTES);
 });
 
 test("a small gap is read from its line's offset, not the whole log, with the whole log's answer", async (t) => {
@@ -157,6 +188,7 @@ test("a small gap is read from its line's offset, not the whole log, with the wh
   const whole = (await fs.stat(eventsPathOf(rootDir, "t1"))).size;
 
   const tail = await store.readTail("t1", 398);
+  assert.ok(tail);
   assert.deepEqual(ids(tail.events), ["m398", "m399", "m400"]);
   assert.deepEqual(tail.events.map((event) => event.seq), [399, 400, 401]);
   assert.equal(tail.seq, 401);
@@ -172,6 +204,7 @@ test("a gap the ring does not hold — older than its capacity, or before this p
   const { rootDir, store, reads } = await seeded(t, 1_000 + 50);
   t.after(() => store.close());
   const tail = await store.readTail("t1", 10);
+  assert.ok(tail);
   assert.equal(tail.events.length, 1_000 + 50 + 1 - 10);
   assert.equal(tail.events[0]?.seq, 11);
   assert.ok(reads.bytes >= (await fs.stat(eventsPathOf(rootDir, "t1"))).size);
@@ -182,12 +215,15 @@ test("a gap the ring does not hold — older than its capacity, or before this p
   t.after(() => again.close());
   reads.clear();
   const replay = await again.readTail("t1", 1040);
+  assert.ok(replay);
   assert.deepEqual(replay.events.map((event) => event.seq), [1041, 1042, 1043, 1044, 1045, 1046, 1047, 1048, 1049, 1050, 1051]);
   assert.ok(reads.bytes >= (await fs.stat(eventsPathOf(rootDir, "t1"))).size);
   // Its next append fills the ring again.
   await again.append({ threadId: "t1", events: [say("late")] });
   reads.clear();
-  assert.deepEqual(ids((await again.readTail("t1", 1051)).events), ["late"]);
+  const late = await again.readTail("t1", 1051);
+  assert.ok(late);
+  assert.deepEqual(ids(late.events), ["late"]);
   assert.ok(reads.bytes > 0 && reads.bytes < (await fs.stat(eventsPathOf(rootDir, "t1"))).size);
 });
 
@@ -202,6 +238,7 @@ test("an offset that no longer holds its line (the log rewritten under it) falls
   reads.clear();
 
   const tail = await store.readTail("t1", 55);
+  assert.ok(tail);
   assert.deepEqual(ids(tail.events), ["m55", "m56", "m57", "m58", "m59", "m60"]);
   assert.equal(tail.truncated, false);
   assert.ok(reads.bytes > whole, "tried the cursor, then the log");
@@ -212,6 +249,7 @@ test("an offset that no longer holds its line (the log rewritten under it) falls
   await fs.writeFile(eventsPath, lines.join("\n"));
   reads.clear();
   const cut = await store.readTail("t1", 50);
+  assert.ok(cut);
   assert.equal(cut.truncated, true);
   assert.ok(reads.bytes >= (await fs.stat(eventsPath)).size);
 });

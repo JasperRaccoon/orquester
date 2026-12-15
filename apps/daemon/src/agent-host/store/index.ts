@@ -62,6 +62,7 @@ import type {
   ThreadItemOutputWindowResponse
 } from "@orquester/api/agent-chat";
 import {
+  AGENT_CHAT_REPLAY_PAYLOAD_BUDGET_BYTES,
   FOLD_SNAPSHOT_VERSION,
   MAX_TURN_FILE_BYTES,
   MAX_TURN_IMAGE_BYTES,
@@ -373,8 +374,7 @@ export interface AgentThreadStore extends ThreadStore {
   sweepStartup(): Promise<void>;
   /**
    * Drop the reconnect cursors (`replay-cursors.ts`) of every thread with no append for
-   * `REPLAY_CURSOR_IDLE_MS`, and answer how many. Runs on an unref'd timer; a dropped thread's
-   * next reconnect reads its whole log, and its next append starts new cursors.
+   * `REPLAY_CURSOR_IDLE_MS`, and answer how many. The next append starts new cursors.
    */
   dropIdleReplayCursors(nowMs?: number): number;
   /**
@@ -1385,12 +1385,12 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
       });
     },
 
-    async readTail(threadId: string, afterSeq: number): Promise<ThreadTail> {
+    async readTail(threadId: string, afterSeq: number): Promise<ThreadTail | null> {
       const entry = await ensureLoaded(threadId);
       // A reconnect: read from the line after `afterSeq` when this process appended it, rather
       // than decoding the whole log. Only a clean read is taken — a moved line (`mismatch`), a
       // malformed or torn one (`truncated`) or a log that does not end where the store's own
-      // sequence says falls back to the whole read below, which is the authority.
+      // sequence says falls back to a scan or a snapshot.
       const offset = entry.error === null ? entry.replayCursors?.offsetOf(afterSeq + 1) : undefined;
       if (offset !== undefined) {
         const headSeq = entry.seq;
@@ -1399,6 +1399,10 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
           return { events: from.events, seq: from.seq, truncated: false };
         }
       }
+      // Without a trustworthy offset even a one-event gap can require decoding a
+      // gigabyte as one string, beyond V8's limit. Cap only this fallback scan:
+      // a known offset still lets the caller budget the slimmed replay as usual.
+      if (entry.logBytes > AGENT_CHAT_REPLAY_PAYLOAD_BUDGET_BYTES) return null;
       const tail = await readLog(threadId);
       return {
         events: tail.events.filter((event) => event.seq > afterSeq),

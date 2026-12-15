@@ -135,8 +135,8 @@ export interface ThreadStore {
     receipt?: Omit<CommandReceipt, "seq">;
   }): Promise<AppendResult>;
 
-  /** Events after `afterSeq`, bounded by the caller's own budget (§6.3). */
-  readTail(threadId: string, afterSeq: number): Promise<ThreadTail>;
+  /** Events after `afterSeq`, or null when finding them would require an oversized log scan (§6.3). */
+  readTail(threadId: string, afterSeq: number): Promise<ThreadTail | null>;
 
   /** The whole log, for a cold fold. Truncates at a malformed line. */
   readAll(threadId: string): Promise<ThreadTail>;

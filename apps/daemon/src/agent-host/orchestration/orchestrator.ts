@@ -6549,8 +6549,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       return null;
     }
     const tail = await store.readTail(runtime.id, afterSeq);
-    if (tail.truncated) {
-      // The log was cut at a malformed line: answer a snapshot, not a replay.
+    if (tail === null || tail.truncated) {
+      // An oversized scan or a malformed line makes replay unavailable.
       return null;
     }
     if (tail.events.length > AGENT_CHAT_REPLAY_MAX_EVENTS) {

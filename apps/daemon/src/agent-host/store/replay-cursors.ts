@@ -5,8 +5,7 @@
  *
  * A cache in memory only, filled from `append`'s own positions. Never trusted on its own — the
  * store reads through `readEventsFrom`, which checks that the line at the offset carries the
- * expected sequence, and falls back to the whole log on any doubt — so dropping it is always safe:
- * the next reconnect reads the whole log, and the next append starts a new one.
+ * expected sequence, and falls back to a bounded scan or a snapshot on any doubt.
  *
  * Memory policy (the store never unloads a thread, so the cache must not live as long as it):
  * - it grows with the thread's appends — one number per line — and keeps the newest
@@ -15,7 +14,7 @@
  * - the store drops a thread's cursors once it has seen no append for
  *   {@link REPLAY_CURSOR_IDLE_MS} (`dropIdleReplayCursors`, on an unref'd timer), and on `close`.
  *   A client that reconnects after that with nothing new is answered without any read
- *   (`measureReplay`'s up-to-date check); one with something new costs one whole read.
+ *   (`measureReplay`'s up-to-date check). For a large log a missed offset means a snapshot.
  * A fresh host (a restart, a handover) starts with none.
  */
 
