@@ -42,6 +42,9 @@ export const AGENT_TOOL_GRANT_SCOPES: Readonly<Record<string, readonly AgentTool
   "agent-profile": [],
   "workflow-secrets": [],
   "secret-files": [],
+  // secrets: a command receiving a secret is approved per call; "Always allow" is the secret's own
+  // allowed-commands list (never a grant that would cover other commands).
+  secrets: [],
   "cross-project-read": [],
   "cross-workspace-read": [],
   toolset: [],

@@ -38,7 +38,7 @@ export type ApprovalKind = "admin" | "boundary" | "toolset" | "spend";
 export const APPROVAL_KINDS: readonly ApprovalKind[] = ["admin", "boundary", "toolset", "spend"];
 
 /** The Admin families (spec §3.2, §6): what an Admin call changes. Grants are per family (§7.6). */
-export const ADMIN_FAMILIES = ["workflows", "workflow-secrets", "agent-profile", "desktops", "saved-prompts", "secret-files"] as const;
+export const ADMIN_FAMILIES = ["workflows", "workflow-secrets", "agent-profile", "desktops", "saved-prompts", "secret-files", "secrets"] as const;
 export type AdminFamily = (typeof ADMIN_FAMILIES)[number];
 
 /**
@@ -158,8 +158,21 @@ export interface ToolApprovalSummary {
   secretFields: { key: string; label: string }[];
   /** Grant choices for the Approve menu; empty unless the caller is `full-access` and the family allows one (§7.6). */
   grantOptions: ToolApprovalGrantScope[];
+  /**
+   * A second way to approve that also remembers this exact call for later ones (the secrets
+   * family: "Always allow" adds the command to each secret's allowed commands). Answered with
+   * `remember: true`; absent when the card offers none. Never a grant: what it remembers is the
+   * tool's own record, which the owner sees and removes where the tool keeps it.
+   */
+  rememberOption?: ToolApprovalRememberOption;
   requestedAt: string;
   expiresAt: string;
+}
+
+/** {@link ToolApprovalSummary.rememberOption}: the button's words and what it keeps, said before it is kept. */
+export interface ToolApprovalRememberOption {
+  label: string;
+  hint: string;
 }
 
 /** How a card ended. `not_delivered`: approved, but the call's result never left the daemon. */
@@ -171,6 +184,8 @@ export interface ToolApprovalAnswer {
   decision: "approve" | "deny";
   /** Approve and also grant (must be one of the card's `grantOptions`; 400 otherwise). */
   grant?: ToolApprovalGrantScope;
+  /** Approve and remember (the card must offer a `rememberOption`; never with `grant`). */
+  remember?: true;
   /** Deny: the user's words to the agent (≤ {@link TOOL_APPROVAL_DENY_REASON_MAX_CHARS}). */
   reason?: string;
   /** Approve: one value per `secretFields` key. Never stored, logged, broadcast or returned. */
@@ -450,7 +465,7 @@ export function summarizeApprovalPreview(
 
 export type ToolApprovalAnswerCheck = { ok: true; answer: ToolApprovalAnswer } | { ok: false; message: string };
 
-const ANSWER_KEYS = new Set(["decision", "grant", "reason", "secrets"]);
+const ANSWER_KEYS = new Set(["decision", "grant", "reason", "secrets", "remember"]);
 
 /**
  * Validate an answer body against its card. Refused: anything but an object of the known keys; a
@@ -462,24 +477,28 @@ const ANSWER_KEYS = new Set(["decision", "grant", "reason", "secrets"]);
  */
 export function validateToolApprovalAnswer(
   body: unknown,
-  card: Pick<ToolApprovalSummary, "grantOptions" | "secretFields">
+  card: Pick<ToolApprovalSummary, "grantOptions" | "secretFields" | "rememberOption">
 ): ToolApprovalAnswerCheck {
   const record = asRecord(body);
   if (!record) return { ok: false, message: "The answer must be an object." };
   for (const key of Object.keys(record)) {
     if (!ANSWER_KEYS.has(key)) return { ok: false, message: `Unknown answer field "${sanitizeApprovalLabel(key, 40)}".` };
   }
-  const { decision, grant, reason, secrets } = record;
+  const { decision, grant, reason, secrets, remember } = record;
   if (decision !== "approve" && decision !== "deny") return { ok: false, message: 'decision must be "approve" or "deny".' };
+  if (remember !== undefined && remember !== true && remember !== false) return { ok: false, message: "remember must be true or false." };
   if (reason !== undefined && typeof reason !== "string") return { ok: false, message: "reason must be a string." };
   const cleanReason = typeof reason === "string" ? sanitizeApprovalProse(reason, TOOL_APPROVAL_DENY_REASON_MAX_CHARS).trim() : "";
   if (decision === "deny") {
     if (grant !== undefined) return { ok: false, message: "A grant can only come with an approval." };
+    if (remember === true) return { ok: false, message: "Remembering can only come with an approval." };
     return { ok: true, answer: { decision, ...(cleanReason ? { reason: cleanReason } : {}) } };
   }
   if (grant !== undefined && (typeof grant !== "string" || !(card.grantOptions as readonly string[]).includes(grant))) {
     return { ok: false, message: "That grant is not offered on this card." };
   }
+  if (remember === true && card.rememberOption === undefined) return { ok: false, message: "This card offers no way to remember the approval." };
+  if (remember === true && grant !== undefined) return { ok: false, message: "Approve with a grant or remember the approval, not both." };
   const asked = new Set(card.secretFields.map((field) => field.key));
   const values: Record<string, string> = {};
   if (secrets !== undefined) {
@@ -500,6 +519,7 @@ export function validateToolApprovalAnswer(
     answer: {
       decision,
       ...(grant !== undefined ? { grant: grant as ToolApprovalGrantScope } : {}),
+      ...(remember === true ? { remember: true as const } : {}),
       ...(cleanReason ? { reason: cleanReason } : {}),
       ...(asked.size > 0 ? { secrets: values } : {})
     }
@@ -698,6 +718,11 @@ export function parseToolApprovalSummary(value: unknown): ParsedToolApprovalSumm
       ? [...new Set(r.grantOptions.filter((g): g is ToolApprovalGrantScope => g === "chat" || g === "project"))]
       : [];
   if (!knownKind || !knownFamily) sections.unshift(NEWER_CARD_CAUTION);
+  const remember = asRecord(r.rememberOption);
+  const rememberOption =
+    knownKind && knownFamily && remember && str(remember.label) && remember.label.trim() && str(remember.hint)
+      ? { label: sanitizeApprovalLabel(remember.label, 80), hint: sanitizeApprovalProse(remember.hint, TOOL_APPROVAL_REASON_MAX_CHARS) }
+      : undefined;
   return {
     approvalId,
     threadId,
@@ -711,6 +736,7 @@ export function parseToolApprovalSummary(value: unknown): ParsedToolApprovalSumm
     fullPreview: r.fullPreview === true,
     secretFields,
     grantOptions,
+    ...(rememberOption ? { rememberOption } : {}),
     requestedAt,
     expiresAt
   };
