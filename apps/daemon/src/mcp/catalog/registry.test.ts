@@ -132,9 +132,11 @@ test("tools/list and instructions preserve audience names, MCP annotations and c
   // the base budget, each on its own allowance.
   const machineRows = chat.filter((tool) => groups.get(tool.name) === "machines");
   const tailnetRows = chat.filter((tool) => groups.get(tool.name) === "tailnet");
+  // Secrets management: advertised only while the plugin is on, on its own allowance.
+  const secretRows = chat.filter((tool) => groups.get(tool.name) === "secrets");
   // report_step_result (workflow outcomes, spec 2026-11-10 §5.2): every chat gets it, on its own allowance.
   const reportRows = chat.filter((tool) => tool.name === "report_step_result");
-  const baseRows = chat.filter((tool) => !boxRows.includes(tool) && !knowledgeRows.includes(tool) && !deviceRows.includes(tool) && !imageRows.includes(tool) && !machineRows.includes(tool) && !tailnetRows.includes(tool) && !reportRows.includes(tool));
+  const baseRows = chat.filter((tool) => !boxRows.includes(tool) && !knowledgeRows.includes(tool) && !deviceRows.includes(tool) && !imageRows.includes(tool) && !machineRows.includes(tool) && !tailnetRows.includes(tool) && !secretRows.includes(tool) && !reportRows.includes(tool));
   const added = (rows: readonly Tool[]) => rows.reduce((sum, row) => sum + total([row]) - 1, 0);
   // 56 KiB, plus 4 KiB for the workflow gate and step-report tools (spec 2026-11-10 §8) and 3 KiB for
   // desktop_action (desktop agents spec 2026-11-10 §2.5), which every chat sees.
@@ -144,6 +146,7 @@ test("tools/list and instructions preserve audience names, MCP annotations and c
   assert.ok(added(imageRows) <= 2_560, `image tools: ${added(imageRows)} bytes`);
   assert.ok(added(machineRows) <= 1_536, `machine tools: ${added(machineRows)} bytes`);
   assert.ok(added(tailnetRows) <= 1_536, `tailnet tools: ${added(tailnetRows)} bytes`);
+  assert.ok(added(secretRows) <= 4_608, `secrets tools: ${added(secretRows)} bytes`);
   assert.equal(reportRows.length, 1);
   assert.ok(added(reportRows) <= 768, `report_step_result: ${added(reportRows)} bytes`);
 });

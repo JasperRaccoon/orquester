@@ -63,6 +63,8 @@ export interface ManifestInput {
   machinesAvailable?: boolean;
   /** Tailnet previews: whether `share_preview` can work (Tailscale on the daemon host serves HTTPS); absent = no. */
   tailnetAvailable?: boolean;
+  /** Secrets management: whether the `secrets` toolset can run commands (the plugin is on); absent = no. */
+  secretsAvailable?: boolean;
   /** Knowledge Graph: the plugin's view of this chat; absent = the plugin is off. */
   knowledge?: ManifestKnowledge;
 }
@@ -103,7 +105,8 @@ const BOX_CHAT_TOOLS: readonly string[] = ["list_boxes", "box_lend_accounts", "b
  * ({@link KNOWLEDGE_SEARCH_TOOLS}) for a chat that sees no collection, and never the worker tools; a
  * worker session gets ONLY the worker tools. GPT Image: the `images` toolset only while it can make images. Machines: the
  * `machines` toolset only while one of the owner's machines is visible to agents. Tailnet previews: the `tailnet` toolset
- * only while Tailscale on the daemon host can serve HTTPS.
+ * only while Tailscale on the daemon host can serve HTTPS. Secrets management: the `secrets` toolset only while
+ * the plugin is on.
  */
 function advertisedChatTools(
   catalog: readonly AnyOrquesterTool[],
@@ -114,7 +117,8 @@ function advertisedChatTools(
   inBox = false,
   imagesAvailable = false,
   machinesAvailable = false,
-  tailnetAvailable = false
+  tailnetAvailable = false,
+  secretsAvailable = false
 ): string[] {
   if (knowledge?.worker === true) return catalog.filter((tool) => KNOWLEDGE_WORKER_TOOLS.includes(tool.name)).map((tool) => tool.name);
   const knowledgeTool = (tool: AnyOrquesterTool): boolean => {
@@ -132,6 +136,7 @@ function advertisedChatTools(
         (imagesAvailable || tool.toolset !== "images") &&
         (machinesAvailable || tool.toolset !== "machines") &&
         (tailnetAvailable || tool.toolset !== "tailnet") &&
+        (secretsAvailable || tool.toolset !== "secrets") &&
         knowledgeTool(tool)
     )
     .map((tool) => tool.name);
@@ -197,7 +202,8 @@ export function buildSessionToolsManifest(input: ManifestInput): SessionToolsMan
     input.thread.inBox === true,
     input.imagesAvailable === true,
     input.machinesAvailable === true,
-    input.tailnetAvailable === true
+    input.tailnetAvailable === true,
+    input.secretsAvailable === true
   );
   const instructions =
     knowledge?.worker === true
@@ -212,6 +218,8 @@ export function buildSessionToolsManifest(input: ManifestInput): SessionToolsMan
           images: tools.includes("generate_image"),
           // The machines line names list_machines: only while a machine is visible to agents.
           machines: tools.includes("list_machines"),
+          // The secrets line names run_with_secrets: only while the plugin is on.
+          secrets: tools.includes("run_with_secrets"),
           // The line names knowledge_search: only where it is advertised.
           ...(knowledge?.enabled === true && tools.includes("knowledge_search")
             ? { knowledgeCollections: knowledge.visibleCollectionNames, ...(knowledge.graphs ? { knowledgeGraphs: knowledge.graphs } : {}) }

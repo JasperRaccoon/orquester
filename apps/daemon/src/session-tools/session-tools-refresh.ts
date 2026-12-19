@@ -109,6 +109,8 @@ export interface SessionToolsRefreshDeps {
   machinesAvailable?(): boolean;
   /** Tailnet previews: whether `share_preview` can work now (Tailscale on the daemon host serves HTTPS). Absent: never. */
   tailnetAvailable?(): boolean;
+  /** Secrets management: whether run_with_secrets can run commands now (the plugin is on). Absent: never. */
+  secretsAvailable?(): boolean;
   /**
    * Knowledge Graph plugin: its view of one chat (thread id = session id) — on or off, worker or
    * not, what it sees (`knowledge/visibility.ts` `createKnowledgeForSession`). Read fresh for every
@@ -393,6 +395,8 @@ export class SessionToolsRefresher {
       machinesAvailable: this.deps.machinesAvailable?.() === true,
       // Tailnet previews: share_preview only while Tailscale can serve HTTPS.
       tailnetAvailable: this.deps.tailnetAvailable?.() === true,
+      // Secrets management: its run tools only while the plugin is on.
+      secretsAvailable: this.deps.secretsAvailable?.() === true,
       ...(knowledge ? { knowledge } : {})
     });
     return { ...manifest, seq: this.nextSeq(), epoch: this.epoch };

@@ -578,9 +578,10 @@ const PluginDetail: React.FC<{
 };
 
 /**
- * The Secret files plugin's part of its detail panel (spec §1): what it does
- * and, while it is on, every repo with a vault and its sync status, each
- * opening that repo's "Secret files…" dialog.
+ * The Secrets management plugin's part of its detail panel (spec §1): what it
+ * does — the named secrets of the right sidebar's Secrets panel and the synced
+ * secret files — and, while it is on, every repo with a vault and its sync
+ * status, each opening that repo's "Secret files…" dialog.
  */
 const SecretFilesPluginSection: React.FC<{ enabled: boolean }> = ({ enabled }) => {
   const vaults = useSecretVaults();
@@ -593,7 +594,14 @@ const SecretFilesPluginSection: React.FC<{ enabled: boolean }> = ({ enabled }) =
       <SettingsSection title="How it works">
         <div className="space-y-2 px-4 py-3 text-sm leading-relaxed text-neutral-400">
           <p>
-            Each repo gets one vault per workspace holding its secret files (<code className="font-mono text-xs">.env</code>{" "}
+            <span className="text-neutral-200">Secrets.</span> Save passwords, tokens and keys once in the Secrets panel
+            of the right sidebar, for one project (and every clone of its repo) or for every project. Agents use them
+            without reading them: Orquester runs the command with the secret as an environment variable, on this server
+            or one of your machines, and masks the value in everything the agent sees. A command you allowed runs
+            without asking; any other one shows you an approval card, where "Always allow" adds it to the secret.
+          </p>
+          <p>
+            <span className="text-neutral-200">Secret files.</span> Each repo gets one vault per workspace holding its secret files (<code className="font-mono text-xs">.env</code>{" "}
             files and any you add). Every clone of the repo in that workspace receives them and stays in sync; a clone
             whose copy differs is flagged so you can push it to the vault or reset it.
           </p>

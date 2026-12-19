@@ -19,6 +19,7 @@ import { notifyProvidersChanged, setProviderSideEffects } from "../lib/agent-cha
 import { applySavedPromptEvent, resetSavedPrompts } from "../lib/saved-prompts/store";
 import { applyRepoIdentityEvent, loadRepoIdentities, resetRepoIdentities } from "../lib/repo-identities/store";
 import { applySecretFilesEvent, loadSecretVaults, resetSecretFiles } from "../lib/secret-files/store";
+import { applySecretsEvent, invalidateSecrets, resetSecrets } from "../lib/secrets/store";
 import { applySecretRequestEvent, resetSecretRequests } from "../lib/agent-chat/secret-requests";
 import { clearThreadCache, threadCacheScopeFor } from "../lib/agent-chat/persistent-cache";
 import {
@@ -182,6 +183,7 @@ import {
   REPO_IDENTITIES_CHANNEL,
   SAVED_PROMPTS_CHANNEL,
   SECRET_FILES_CHANNEL,
+  SECRETS_CHANNEL,
   SECRET_FILES_PLUGIN_ID,
   SESSION_PROFILES_CHANNEL,
   WORKFLOWS_CHANNEL
@@ -1906,6 +1908,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           // here — the event stream has no replay.
           if (secretFilesWasOn && secretFilesOn(get().plugins) && get().api === active) {
             void loadSecretVaults(active).catch(() => undefined);
+            // The named secrets (same plugin): lists on screen reload — the stream has no replay.
+            invalidateSecrets();
           }
           // boxes: the plugin's boxes, providers, kinds and config changes, likewise.
           if (boxesWasOn && boxesOn(get().plugins) && get().api === active) {
@@ -2316,6 +2320,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     resetSavedPrompts();
     resetRepoIdentities();
     resetSecretFiles();
+    resetSecrets();
     // Tailnet: another daemon's tailnet address and previews.
     resetTailnet();
     // boxes: another daemon's boxes.
@@ -4194,6 +4199,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (secretFilesOn(get().plugins)) applySecretFilesEvent(event);
       return;
     }
+    if (event.channel === SECRETS_CHANNEL) {
+      // The named secrets (same plugin): a change reloads the lists on screen.
+      if (secretFilesOn(get().plugins)) applySecretsEvent(event);
+      return;
+    }
     // boxes: box, provider and config-change snapshots (validated in their module store,
     // which holds only the boxes still running while the plugin is off).
     if (event.channel === BOXES_CHANNEL) {
@@ -4373,8 +4383,10 @@ useAppStore.subscribe((state, previous) => {
   if (state.plugins === previous.plugins) return;
   const on = secretFilesOn(state.plugins);
   if (on === secretFilesOn(previous.plugins)) return;
-  if (!on) resetSecretFiles();
-  else if (state.api) void loadSecretVaults(state.api).catch(() => undefined);
+  if (!on) {
+    resetSecretFiles();
+    resetSecrets();
+  } else if (state.api) void loadSecretVaults(state.api).catch(() => undefined);
 });
 
 // boxes: the Ephemeral AI VMs plugin, wired like the secret files above — its

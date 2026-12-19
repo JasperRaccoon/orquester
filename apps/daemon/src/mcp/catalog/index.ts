@@ -32,6 +32,8 @@ import { requestsFamily } from "../tools/requests.ts";
 import { savedPromptsFamily } from "../tools/saved-prompts.ts";
 import { searchFamily } from "../tools/search.ts";
 import { secretFilesFamily } from "../tools/secret-files.ts";
+// Secrets management: commands run with the owner's secrets, which agents never read.
+import { secretRunsFamily } from "../tools/secret-runs.ts";
 import { secretsFamily } from "../tools/secrets.ts";
 import { sessionsFamily } from "../tools/sessions.ts";
 // Workflow steps with outcomes/outputs: report_step_result, chat-only (spec 2026-11-10 §5.2).
@@ -88,6 +90,7 @@ export const CATALOG: readonly AnyOrquesterTool[] = buildCatalog([
   visualsFamily,
   secretsFamily,
   secretFilesFamily,
+  secretRunsFamily,
   // boxes: chat-only, advertised while a box can be rented.
   boxesFamily,
   // Knowledge Graph: chat-only, advertised while the plugin is on.

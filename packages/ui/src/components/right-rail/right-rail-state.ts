@@ -12,7 +12,7 @@
  * itself and nothing here can throw on what it reads.
  *
  * Stored under `orquester:right-rail` as
- * `{ "v": 1, "open": "prompts" | "history" | "device" | null, "width": <px>, "deviceWidth": <px> }`:
+ * `{ "v": 1, "open": "prompts" | "history" | "secrets" | "device" | null, "width": <px>, "deviceWidth": <px> }`:
  * the Device panel keeps its own, wider width (`RIGHT_RAIL_WIDTH_RANGES`). (Earlier
  * bundles also wrote a `sheet` field, the mobile sheet's last tab, and could
  * dock `"workflows"` or `"profile"`, which moved to the left sidebar: both read
@@ -52,7 +52,8 @@ export interface RightRailWidthRange {
 export const RIGHT_RAIL_WIDTH_RANGES: Readonly<Record<DockPanelId, RightRailWidthRange>> = Object.freeze({
   prompts: { min: RIGHT_RAIL_WIDTH_MIN, max: RIGHT_RAIL_WIDTH_MAX, default: RIGHT_RAIL_WIDTH_DEFAULT },
   history: { min: RIGHT_RAIL_WIDTH_MIN, max: RIGHT_RAIL_WIDTH_MAX, default: RIGHT_RAIL_WIDTH_DEFAULT },
-  device: { min: RIGHT_RAIL_DEVICE_WIDTH_MIN, max: RIGHT_RAIL_DEVICE_WIDTH_MAX, default: RIGHT_RAIL_DEVICE_WIDTH_DEFAULT }
+  device: { min: RIGHT_RAIL_DEVICE_WIDTH_MIN, max: RIGHT_RAIL_DEVICE_WIDTH_MAX, default: RIGHT_RAIL_DEVICE_WIDTH_DEFAULT },
+  secrets: { min: RIGHT_RAIL_WIDTH_MIN, max: RIGHT_RAIL_WIDTH_MAX, default: RIGHT_RAIL_WIDTH_DEFAULT }
 });
 /** The icon rail's own width (`w-11`). */
 const RIGHT_RAIL_BAR_WIDTH = 44;
@@ -78,7 +79,7 @@ export const RIGHT_RAIL_DEFAULT_STATE: RightRailState = Object.freeze({
 });
 
 function isDockPanelId(value: unknown): value is DockPanelId {
-  return value === "prompts" || value === "history" || value === "device";
+  return value === "prompts" || value === "history" || value === "device" || value === "secrets";
 }
 
 /** The state field a panel's width is stored in. */

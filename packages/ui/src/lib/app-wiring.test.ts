@@ -29,6 +29,7 @@ import { collections, knowledgePlugin, status } from "./knowledge/fixtures.test-
 import { repoIdentitiesStore, resetRepoIdentities } from "./repo-identities/store.ts";
 import { resetSavedPrompts, savedPromptsStore } from "./saved-prompts/store.ts";
 import { getSecretVault, resetSecretFiles } from "./secret-files/store.ts";
+import { secretsStore } from "./secrets/store.ts";
 import { getConnectionLog, resetConnectionLog } from "./connection/connection-log.ts";
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -641,6 +642,24 @@ afterEach(async () => {
 
       useAppStore.setState({ plugins: [plugin(false)] });
       assert.equal(getSecretVault(WS, KEY), undefined);
+    });
+
+    it("named-secret changes reload the Secrets lists only while the plugin is on; turning it off forgets them", async () => {
+      useAppStore.setState({ plugins: [plugin(false)] });
+      const before = secretsStore.getState().revision;
+      useAppStore.getState().applyEvent(event("secrets", "secrets.changed", { id: "sec_1" }));
+      assert.equal(secretsStore.getState().revision, before);
+
+      const fake = fakeApi();
+      useAppStore.setState({ api: fake.api, plugins: [plugin(true)] });
+      await settle();
+      const on = secretsStore.getState().revision;
+      useAppStore.getState().applyEvent(event("secrets", "secrets.changed", { id: "sec_1" }));
+      assert.equal(secretsStore.getState().revision, on + 1);
+
+      secretsStore.setState({ lists: new Map([["", { secrets: [], projectRepoKey: null }]]) });
+      useAppStore.setState({ plugins: [plugin(false)] });
+      assert.equal(secretsStore.getState().lists.size, 0);
     });
 
     it("a connection switch's empty plugin list forgets the vaults", async () => {

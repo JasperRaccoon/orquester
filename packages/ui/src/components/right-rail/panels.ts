@@ -6,7 +6,7 @@
  */
 
 import React from "react";
-import { Bookmark, History, Layers, Smartphone, Workflow, type LucideIcon } from "lucide-react";
+import { Bookmark, History, KeyRound, Layers, Smartphone, Workflow, type LucideIcon } from "lucide-react";
 
 import { LazyBoundary, lazyNamed } from "../ui/lazy";
 import type { DockPanelId, RightRailPanelId, RightRailPanelProps } from "./types";
@@ -35,6 +35,7 @@ const SessionProfilesPanel = lazyPanel(
   lazyNamed(() => import("./session-profiles/SessionProfilesPanel"), "SessionProfilesPanel")
 );
 const DevicePanel = lazyPanel(lazyNamed(() => import("../device/DevicePanel"), "DevicePanel"));
+const SecretsPanel = lazyPanel(lazyNamed(() => import("./secrets/SecretsPanel"), "SecretsPanel"));
 
 export interface RightRailPanelSpec {
   /** The rail button's label and tooltip, and the dock's title. */
@@ -87,21 +88,38 @@ export const RIGHT_RAIL_PANEL_REGISTRY: RightRailPanelRegistry = {
     shortTitle: "Device",
     Icon: Smartphone,
     Component: DevicePanel
+  },
+  /*
+   * The open project's secrets and the global ones (Secrets management plugin):
+   * values agents use through Orquester without reading them. Listed only while
+   * the plugin is on (`visibleRailPanels`).
+   */
+  secrets: {
+    title: "Secrets",
+    shortTitle: "Secrets",
+    Icon: KeyRound,
+    Component: SecretsPanel
   }
 };
 
 /** The desktop rail's order, top to bottom. */
-export const RIGHT_RAIL_PANEL_ORDER: readonly DockPanelId[] = ["prompts", "history", "device"];
+export const RIGHT_RAIL_PANEL_ORDER: readonly DockPanelId[] = ["prompts", "history", "secrets", "device"];
 
 /**
  * A phone's section bar, left to right: every panel, since a phone has no left
  * sidebar panels to host workflows and Agent Profiles.
  */
-export const MOBILE_SECTION_ORDER: readonly RightRailPanelId[] = ["prompts", "history", "device", "workflows", "profile"];
+export const MOBILE_SECTION_ORDER: readonly RightRailPanelId[] = ["prompts", "history", "secrets", "device", "workflows", "profile"];
 
-/** `order` without the panels whose plugin is off (the Device panel without Device simulators). */
-export function visibleRailPanels<T extends RightRailPanelId>(order: readonly T[], devicesEnabled: boolean): readonly T[] {
-  return devicesEnabled ? order : order.filter((id) => id !== "device");
+/** Which plugin-gated panels may show: the Device panel (Device simulators), Secrets (Secrets management). */
+export interface RailPluginsEnabled {
+  devices: boolean;
+  secrets: boolean;
+}
+
+/** `order` without the panels whose plugin is off. */
+export function visibleRailPanels<T extends RightRailPanelId>(order: readonly T[], enabled: RailPluginsEnabled): readonly T[] {
+  return order.filter((id) => (id === "device" ? enabled.devices : id === "secrets" ? enabled.secrets : true));
 }
 
 /** The dock's element id — what the active rail button `aria-controls`. */

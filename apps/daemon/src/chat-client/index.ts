@@ -3,7 +3,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Broadcaster } from "../broadcaster.ts";
 import type { AgentChatService } from "../agent-chat/service.ts";
-import { InjectDaemonApi, type DesktopActionPort, type LivePath, type MachineWakeToolPort } from "../mcp/daemon-api.ts";
+import { InjectDaemonApi, type DesktopActionPort, type LivePath, type MachineWakeToolPort, type SecretRunsToolPort } from "../mcp/daemon-api.ts";
 import type { TemporaryBoxTools } from "../boxes/temporary/tools.ts";
 import type { BoxRegistry } from "../boxes/contracts.ts";
 import type { TokenBrokerSession } from "../boxes/broker/broker.ts";
@@ -54,6 +54,8 @@ interface InternalDaemonApiOptions {
   desktops?: () => DesktopActionPort;
   // Machines: wake_machine's wake of an Ask-first machine after its card.
   machines?: () => MachineWakeToolPort | null;
+  // Secrets: run_with_secrets' runs (null while the plugin is off).
+  secretRuns?: () => SecretRunsToolPort | null;
 }
 
 /**
@@ -77,6 +79,7 @@ export function createInternalDaemonApi(opts: InternalDaemonApiOptions): InjectD
     devices: opts.devices,
     gptImage: opts.gptImage,
     ...(opts.desktops ? { desktops: opts.desktops } : {}),
-    ...(opts.machines ? { machines: opts.machines } : {})
+    ...(opts.machines ? { machines: opts.machines } : {}),
+    ...(opts.secretRuns ? { secretRuns: opts.secretRuns } : {})
   });
 }

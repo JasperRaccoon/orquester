@@ -388,6 +388,23 @@ describe("ToolApprovalCard", () => {
     assert.match(q("[data-approve-blocked]").textContent ?? "", /Open Review to load the whole preview/);
   });
 
+  it("Always allow approves with remember, only where the card offers it, and waits out the guard", async () => {
+    render(card());
+    assert.equal(dom.window.document.querySelector("[data-remember]"), null);
+    act(() => root.unmount());
+    root = createRoot(mount);
+    clock = START;
+    render(card({ family: "secrets", tool: "run_with_secrets", rememberOption: { label: "Always allow", hint: "Adds it to the secret's allowed commands." }, secretFields: [{ key: "TOKEN", label: "Token" }] }));
+    type(q<HTMLInputElement>("input[type=password]"), "typed");
+    pointerClick(q("[data-remember]"), 1);
+    await flush();
+    assert.equal(answers.length, 0);
+    clock = START + 60_000;
+    act(() => q<HTMLButtonElement>("[data-remember]").click());
+    await flush();
+    assert.deepEqual(answers, [{ decision: "approve", remember: true, secrets: { TOKEN: "typed" } }]);
+  });
+
   it("a grant row ignores a pointer click inside the guard too", async () => {
     clock = START;
     render(card({ grantOptions: ["chat"] }));

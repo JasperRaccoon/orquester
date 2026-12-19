@@ -191,6 +191,7 @@ import { registerGitHubLinkRoutes } from "./github-links/routes.ts";
 import { SecretVaultStore } from "./secret-files/vault-store.ts";
 import { SecretFilesService } from "./secret-files/service.ts";
 import { registerSecretFilesRoutes } from "./secret-files/routes.ts";
+import { createDaemonSecrets, type DaemonSecrets } from "./secrets/wiring.ts";
 import { SelfUpdateService } from "./self-update/service.ts";
 import { registerSelfUpdateRoutes } from "./self-update/routes.ts";
 import { registerTodoToggleRoute } from "./todo-items.ts";
@@ -334,6 +335,7 @@ import {
   remotesConfigPath,
   repoIconsDir,
   secretFilesDir,
+  secretsStorePath,
   knowledgeWorkersDir,
   repoIdentitiesPath,
   resolveDaemonPaths,
@@ -959,6 +961,25 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     logger: console
   });
   await machines.start().catch((error) => console.error("Machines start failed", error instanceof Error ? error.message : error));
+  // Secrets management (the same plugin): named secrets agents use without reading them, run with
+  // a command on the host or a paired machine. A store it cannot load leaves it read-only (503).
+  const secrets: DaemonSecrets = createDaemonSecrets({
+    file: secretsStorePath(paths.baseDir),
+    workspacesDir: () => resolved.workspacesDir,
+    fsRoot: () => resolved.fsRoot,
+    git,
+    plugins,
+    broadcaster,
+    machines: () => ({ registry: machines.registry, hub: boxes.hub }),
+    // Its tools follow the plugin switch: every chat's manifest is sent again.
+    toolsChanged: () => {
+      void services.sessionToolsRefresher
+        ?.refresh(null)
+        .catch((error) => console.warn("session-tools: secrets tools refresh failed", error instanceof Error ? error.message : String(error)));
+    },
+    logger: console
+  });
+  await secrets.start().catch((error) => console.error("Secrets start failed", error instanceof Error ? error.name : error));
   // Secret files (the "Secret files" plugin, spec 2026-10-19): one vault per repo per workspace,
   // synced to every clone while the plugin is on. A store it cannot load leaves it read-only (503).
   const secretVaults = new SecretVaultStore({ dir: secretFilesDir(paths.baseDir), logger: console });
@@ -1758,6 +1779,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     registry, sessions, grokDeviceLink, codexDeviceLink, claudeOAuthLink, accounts, git, gitWatcher, todos, recentProjects, savedPrompts, repoIdentities, githubLinks, usage, usageTokens, chatThreadUsage, usagePricing, usageHistory, subagentCacheTtl, push, broadcaster, agentAccounts, browsers, urlWatcher, agentChat,
     plugins,
     secretFiles,
+    secrets,
     selfUpdate,
     knowledge,
     desktops, desktopAudio,
@@ -1825,6 +1847,10 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
     if (!rolledBack) devices.chatClosed(id);
   });
+  // Secrets: a closed chat's runs stop.
+  agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
+    if (!rolledBack) secrets.chatClosed(id);
+  });
   // Tailnet: a closed chat's shared previews stop being shared.
   agentChat.chat.lifecycle.on("closed", ({ id, rolledBack }: { id: string; rolledBack?: boolean }) => {
     if (!rolledBack) tailnet.chatClosed(id);
@@ -1871,6 +1897,8 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     machinesAvailable: () => machines.registry.anyAgentVisible(),
     // Tailnet previews: share_preview only while Tailscale on this host can serve HTTPS.
     tailnetAvailable: () => tailnet.toolsAvailable(),
+    // Secrets management: list_secrets and run_with_secrets only while the plugin is on.
+    secretsAvailable: () => secrets.toolPort() !== null,
     // Knowledge Graph: the plugin's view of each chat (on or off, worker or not, what it sees).
     knowledgeForSession: (threadId) => knowledge.knowledgeForSession(threadId),
     api: () => services.internalApi,
@@ -1993,7 +2021,9 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // Desktops: desktop_action, abortable by the call.
     desktops: () => desktops,
     // Machines: wake_machine's wake of an Ask-first machine after its card (no route reaches it).
-    machines: () => machines.wakeTools
+    machines: () => machines.wakeTools,
+    // Secrets: run_with_secrets' runs (null while the plugin is off; no route reaches them).
+    secretRuns: () => secrets.toolPort()
   });
 
   lineage.attachApi(services.internalApi);
@@ -2155,6 +2185,8 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // Secret files: watchers, timers and git children stop at once (nothing new starts or writes a
     // clone); an operation already in flight is awaited last, bounded, below.
     secretFiles.stop();
+    // Secrets: running runs stop (host processes with Orquester); queued secrets.json writes land.
+    await secrets.stop().catch((error) => console.error("Secrets stop failed", error instanceof Error ? error.name : error));
     const secretFilesIdle = secretFiles.idle().catch((error) => console.error("Secret files stop failed", error instanceof Error ? error.name : error));
     // Agent profile: its watchers and debounce timers, each adapter's long-lived helpers (a codex
     // app-server may take its whole kill grace to exit) and the import trees. Started here, awaited
@@ -2290,6 +2322,8 @@ interface Services {
   plugins: PluginsService;
   /** The "Secret files" plugin's vaults and sync engine: ONE instance both transports share. Optional: route tests build a partial `services`. */
   secretFiles?: SecretFilesService;
+  /** Secrets management's named secrets and runs: ONE instance both transports share. Optional: route tests build a partial `services`. */
+  secrets?: DaemonSecrets;
   /** Self-update: the update check and the host updater's trigger. Optional: route tests build a partial `services`. */
   selfUpdate?: SelfUpdateService;
   /** The Knowledge Graph plugin: ONE instance both transports share. Optional: route tests build a partial `services`. */
@@ -5308,6 +5342,8 @@ export function createServer(
   if (services.secretFiles) {
     registerSecretFilesRoutes(app, { service: services.secretFiles, logger: console });
   }
+  // Secrets management (`secretsRoutes`). Both transports; changes are the owner's alone.
+  services.secrets?.registerRoutes(app);
   // Self-update. Both transports; the bearer hook gates HTTP like every /api route.
   if (services.selfUpdate) {
     registerSelfUpdateRoutes(app, { service: services.selfUpdate });

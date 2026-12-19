@@ -39,6 +39,7 @@ import { BottomSheet } from "../ui/sheet";
 import { useActiveChatTarget } from "./chat-target";
 import { setMobileSection, useMobileSection } from "./mobile-section";
 import { useDevicesEnabled } from "../../lib/devices/hooks";
+import { useSecretFilesEnabled } from "../../lib/secret-files/hooks";
 import { useGateAttention } from "../../lib/workflows/gate-hooks";
 import { useWorkflowAttention } from "../workflows/runs/WorkflowAttention";
 import { MOBILE_SECTION_ORDER, RIGHT_RAIL_PANEL_REGISTRY, visibleRailPanels } from "./panels";
@@ -104,7 +105,8 @@ export const MobileSectionView: React.FC<MobileSectionViewProps> = ({
 export const MobileSectionOverlay: React.FC<{ projectPath: string | null }> = ({ projectPath }) => {
   const section = useMobileSection();
   const devicesOn = useDevicesEnabled();
-  const available = projectPath !== null && (section !== "device" || devicesOn);
+  const secretsOn = useSecretFilesEnabled();
+  const available = projectPath !== null && (section !== "device" || devicesOn) && (section !== "secrets" || secretsOn);
   React.useEffect(() => {
     // No project, no mobile bar to leave it by, or its plugin turned off:
     // close the section so it does not come back by itself later.
@@ -292,7 +294,12 @@ export const MobileSectionNav: React.FC = () => {
   const keyboardOpen = useSoftKeyboardOpen();
   // Devices: the Device section exists only while its plugin is on.
   const devicesOn = useDevicesEnabled();
-  const sections = React.useMemo(() => visibleRailPanels(MOBILE_SECTION_ORDER, devicesOn), [devicesOn]);
+  // Secrets: the section exists only while the Secrets management plugin is on.
+  const secretsOn = useSecretFilesEnabled();
+  const sections = React.useMemo(
+    () => visibleRailPanels(MOBILE_SECTION_ORDER, { devices: devicesOn, secrets: secretsOn }),
+    [devicesOn, secretsOn]
+  );
   // Workflows: a failed run, or a gate waiting for the user (spec 2026-11-10 §6.4).
   const workflowFailed = useWorkflowAttention().length > 0;
   const gateWaiting = useGateAttention().length > 0;

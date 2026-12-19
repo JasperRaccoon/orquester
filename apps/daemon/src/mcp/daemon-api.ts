@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { tmpdir } from "node:os";
 import type { Readable } from "node:stream";
 import { agentChatThreadAttachmentsDir, appTmpDir } from "@orquester/config";
-import { desktopRoutes, type BoxSummary, type DesktopActionRequest, type DesktopActionResponse, type DeviceActionInput, type DeviceLeaseSummary, type DevicePlatform, type EventMessage, type WakeMachineResponse } from "@orquester/api";
+import { desktopRoutes, type SecretRunSummary, type BoxSummary, type DesktopActionRequest, type DesktopActionResponse, type DeviceActionInput, type DeviceLeaseSummary, type DevicePlatform, type EventMessage, type WakeMachineResponse } from "@orquester/api";
 import { PRINCIPAL_TOKEN_HEADER, type CallerPrincipal, type HtmlRenderAppearance, type HtmlRenderReference } from "@orquester/api/agent-chat";
 import type { Broadcaster } from "../broadcaster.ts";
 import type { AgentChatService } from "../agent-chat/service.ts";
@@ -99,6 +99,23 @@ export interface DaemonMachineCallOptions {
 /** What `machineWakeApproved` runs on (the machines registry, `machines/routes.ts` `wakeApprovedForAgent`). */
 export interface MachineWakeToolPort {
   wakeApproved(machineId: string, threadId: string): Promise<DaemonOutcome<WakeMachineResponse>>;
+}
+
+/**
+ * What `run_with_secrets` and `get_secret_run` run on (the Secrets management plugin, `secrets/wiring.ts`).
+ * Every call is for one agent chat: `threadId` and its canonical `projectPath` come from the bound
+ * principal, never from arguments. `approved`: the owner approved exactly this run on its card.
+ */
+export interface SecretRunsToolPort {
+  start(input: { threadId: string; projectPath: string; body: unknown; approved?: { remember: boolean } }): Promise<DaemonOutcome<SecretRunSummary>>;
+  read(runId: string, threadId: string, waitMs: number, signal?: AbortSignal): Promise<DaemonOutcome<SecretRunSummary>>;
+  cancel(runId: string, threadId: string): Promise<DaemonOutcome<SecretRunSummary>>;
+}
+
+/** The secret-run operations' options: who acts (forced by `withPrincipal`) and the call's signal. */
+export interface DaemonSecretRunOptions {
+  principal?: CallerPrincipal;
+  signal?: AbortSignal;
 }
 
 /** What `desktopAction` runs an action on (the desktop manager). */
@@ -210,6 +227,12 @@ export interface DaemonApi {
   // Ask-first machine), for an agent principal's chat. Optional like the device operations;
   // wake_machine answers MACHINES_UNAVAILABLE without it.
   machineWakeApproved?(machineId: string, opts?: DaemonMachineCallOptions): Promise<DaemonOutcome<WakeMachineResponse>>;
+  // Secrets: runs of commands with secrets, for an agent principal's own chat only. No route reaches
+  // them; `approved` is set only by run_with_secrets after the owner's card. Optional like the
+  // device operations: the tools answer SECRETS_UNAVAILABLE without them.
+  secretRunStart?(request: { body: unknown; approved?: { remember: boolean } }, opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>>;
+  secretRunRead?(runId: string, waitMs: number, opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>>;
+  secretRunCancel?(runId: string, opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>>;
   readonly fsRoot: string;
   readonly workspacesDir: string;
 }
@@ -272,6 +295,8 @@ export class InjectDaemonApi implements DaemonApi {
       desktops?: () => DesktopActionPort;
       // Machines: the approved wake behind wake_machine's card (absent: not wired here).
       machines?: () => MachineWakeToolPort | null;
+      // Secrets: the run engine behind run_with_secrets (null while the plugin is off; absent: not wired here).
+      secretRuns?: () => SecretRunsToolPort | null;
     }
   ) {}
 
@@ -488,6 +513,33 @@ export class InjectDaemonApi implements DaemonApi {
     return runGptImageTool(this.opts.gptImage?.() ?? null, input, opts);
   }
 
+  // Secrets: only for an agent principal's own chat.
+  private secretRunsFor(opts: DaemonSecretRunOptions | undefined): { port: SecretRunsToolPort; threadId: string; projectPath: string } | DaemonOutcome<never> {
+    const port = this.opts.secretRuns?.() ?? null;
+    if (!port) return { ok: false, code: "SECRETS_UNAVAILABLE", message: "Secrets management is off or not available here. The owner turns it on in Settings → Plugins." };
+    const principal = opts?.principal;
+    if (principal?.kind !== "agent") return { ok: false, code: "PERMISSION_DENIED", message: "Commands with secrets are run by agent chats only." };
+    return { port, threadId: principal.threadId, projectPath: principal.projectPath };
+  }
+
+  async secretRunStart(request: { body: unknown; approved?: { remember: boolean } }, opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>> {
+    const bound = this.secretRunsFor(opts);
+    if ("ok" in bound) return bound;
+    return bound.port.start({ threadId: bound.threadId, projectPath: bound.projectPath, body: request.body, ...(request.approved ? { approved: { remember: request.approved.remember } } : {}) });
+  }
+
+  async secretRunRead(runId: string, waitMs: number, opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>> {
+    const bound = this.secretRunsFor(opts);
+    if ("ok" in bound) return bound;
+    return bound.port.read(runId, bound.threadId, waitMs, opts?.signal);
+  }
+
+  async secretRunCancel(runId: string, opts?: DaemonSecretRunOptions): Promise<DaemonOutcome<SecretRunSummary>> {
+    const bound = this.secretRunsFor(opts);
+    if ("ok" in bound) return bound;
+    return bound.port.cancel(runId, bound.threadId);
+  }
+
   // Machines: only for an agent principal's own chat.
   async machineWakeApproved(machineId: string, opts?: DaemonMachineCallOptions): Promise<DaemonOutcome<WakeMachineResponse>> {
     const port = this.opts.machines?.() ?? null;
@@ -555,6 +607,10 @@ export function withPrincipal(api: DaemonApi, principal: CallerPrincipal): Daemo
     ...(api.generateImage ? { generateImage: (input: GptImageToolInput, opts?: GptImageCallOptions) => api.generateImage!(input, { ...opts, principal }) } : {}),
     // Machines: the approved wake acts for the bound principal's chat too.
     ...(api.machineWakeApproved ? { machineWakeApproved: (machineId: string, opts?: DaemonMachineCallOptions) => api.machineWakeApproved!(machineId, { ...opts, principal }) } : {}),
+    // Secrets: the runs act for the bound principal's chat too.
+    ...(api.secretRunStart ? { secretRunStart: (request: { body: unknown; approved?: { remember: boolean } }, opts?: DaemonSecretRunOptions) => api.secretRunStart!(request, { ...opts, principal }) } : {}),
+    ...(api.secretRunRead ? { secretRunRead: (runId: string, waitMs: number, opts?: DaemonSecretRunOptions) => api.secretRunRead!(runId, waitMs, { ...opts, principal }) } : {}),
+    ...(api.secretRunCancel ? { secretRunCancel: (runId: string, opts?: DaemonSecretRunOptions) => api.secretRunCancel!(runId, { ...opts, principal }) } : {}),
     get fsRoot() { return api.fsRoot; },
     get workspacesDir() { return api.workspacesDir; }
   };

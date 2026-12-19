@@ -245,15 +245,18 @@ test("a summary never exceeds its cap, even when the flags alone do", () => {
 });
 
 test("remember: accepted only on a card that offers it, with an approval and without a grant", () => {
-  const remembering = { grantOptions: ["chat" as const], secretFields: [], rememberOption: { label: "Always allow", hint: "Kept in the Secrets panel." } };
+  type Card = Parameters<typeof validateToolApprovalAnswer>[1];
+  const remembering: Card = { grantOptions: ["chat"], secretFields: [], rememberOption: { label: "Always allow", hint: "Kept in the Secrets panel." } };
+  const plain: Card = { grantOptions: [], secretFields: [] };
   assert.deepEqual(validateToolApprovalAnswer({ decision: "approve", remember: true }, remembering), { ok: true, answer: { decision: "approve", remember: true } });
   assert.deepEqual(validateToolApprovalAnswer({ decision: "approve", remember: false }, remembering), { ok: true, answer: { decision: "approve" } });
-  for (const [body, offered] of [
-    [{ decision: "approve", remember: true }, { grantOptions: [], secretFields: [] }],
+  const refused: [Record<string, unknown>, Card][] = [
+    [{ decision: "approve", remember: true }, plain],
     [{ decision: "approve", remember: true, grant: "chat" }, remembering],
     [{ decision: "deny", remember: true }, remembering],
     [{ decision: "approve", remember: "yes" }, remembering]
-  ] as const) {
+  ];
+  for (const [body, offered] of refused) {
     assert.equal(validateToolApprovalAnswer(body, offered).ok, false, JSON.stringify(body));
   }
 });

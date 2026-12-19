@@ -80,6 +80,8 @@ export interface ToolApprovalOpenInput {
   sections: ApprovalPreviewSection[];
   secretFields: { key: string; label: string }[];
   grantOptions: ToolApprovalGrantScope[];
+  /** A second way to approve that the tool remembers (`ToolApprovalSummary.rememberOption`). */
+  rememberOption?: { label: string; hint: string };
 }
 
 /** A refusal of one answer, before the card settles (the card stays pending). */
@@ -243,6 +245,7 @@ export class ToolApprovalRegistry {
       fullPreview: false,
       secretFields: input.secretFields,
       grantOptions: input.grantOptions,
+      ...(input.rememberOption ? { rememberOption: input.rememberOption } : {}),
       requestedAt: new Date(nowMs).toISOString(),
       expiresAt: new Date(nowMs + timeoutMs).toISOString()
     });
@@ -390,9 +393,10 @@ export class ToolApprovalRegistry {
       ...(grantId !== undefined && grantScope !== undefined ? { grantScope } : {}),
       // What the user chose (absent for approve-once): the executor tells an explicit grant from a create joining one.
       ...(answer.grant !== undefined && grantId !== undefined ? { grantChosen: answer.grant } : {}),
-      ...(answer.secrets !== undefined ? { secrets: answer.secrets } : {})
+      ...(answer.secrets !== undefined ? { secrets: answer.secrets } : {}),
+      ...(answer.remember === true ? { remember: true as const } : {})
     };
-    entry.settle(outcome, answer.grant !== undefined ? `grant=${answer.grant}` : undefined);
+    entry.settle(outcome, answer.grant !== undefined ? `grant=${answer.grant}` : answer.remember === true ? "remember" : undefined);
     return { ok: true, response: { ok: true, outcome: "approved", ...(grantId !== undefined ? { grantId } : {}) } };
   }
 

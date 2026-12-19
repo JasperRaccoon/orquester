@@ -175,6 +175,12 @@ export interface ApprovalPreview {
   callerWorkflowIds?: string[];
   /** This call is never covered by a grant and its card offers none (e.g. a scope member that no longer resolves: fail closed). */
   ungrantable?: boolean;
+  /**
+   * A second way to approve that also remembers this call in the tool's own records (secrets:
+   * "Always allow" adds the command to each secret's allowed commands). The answer reaches `run` as
+   * `CallContext.approval.remember`; it is never a grant.
+   */
+  rememberOption?: { label: string; hint: string };
 }
 
 /** One card the executor asks the port to show and wait on. */
@@ -208,6 +214,8 @@ export interface ApprovalRequest {
   pendingProjects?: { workspace: string }[];
   /** `ScopeClaim.workspaces`: workspace-level data the call reaches (own workspace included) — never grantable. */
   workspaceTargets?: { workspace: string }[];
+  /** `ApprovalPreview.rememberOption`: shown as its own button; answered `remember: true`. */
+  rememberOption?: { label: string; hint: string };
   /** Resolves once the call's result reached the host (the tool row's outcome `not_delivered` otherwise). */
   delivered?: Promise<boolean>;
 }
@@ -238,6 +246,8 @@ export type ApprovalOutcome =
        */
       commitGrant?: () => Promise<{ grantId: string; grantScope: "chat" | "project" } | null>;
       secrets?: Record<string, string>;
+      /** The user chose the card's `rememberOption`. */
+      remember?: true;
     }
   | { outcome: "denied"; approvalId: string; reason?: string }
   | { outcome: "timed_out"; approvalId: string }
@@ -305,6 +315,8 @@ export interface CallContext {
     grantId?: string;
     /** Card secret values for this write only: never logged, stored, returned. */
     secrets?: Record<string, string>;
+    /** The user approved with the card's `rememberOption` (the tool keeps what it remembers). */
+    remember?: true;
     /** The frozen pins (`ApprovalPreview.pins`) to re-verify before writing. */
     pins?: Record<string, string>;
   };

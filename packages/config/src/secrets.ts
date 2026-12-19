@@ -65,7 +65,16 @@ const storedSecretShape = z
   })
   .passthrough();
 
-export interface StoredSecret extends Omit<z.infer<typeof storedSecretShape>, "allowed"> {
+export interface StoredSecret {
+  id: string;
+  name: string;
+  projectPath: string | null;
+  repoKey?: string | null;
+  value: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Fields a newer build wrote: kept and written back. */
+  [extra: string]: unknown;
   allowed: StoredSecretAllowedCommand[];
   /** Allowed commands this build could not read, written back verbatim. */
   allowedRejected?: unknown[];

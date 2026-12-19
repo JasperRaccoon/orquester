@@ -17,6 +17,12 @@ import type {
   CreateSavedPromptRequest,
   SecretFileCandidatesResponse,
   SecretFileCompareResponse,
+  AddSecretAllowedCommandRequest,
+  CreateSecretRequest,
+  SecretResponse,
+  SecretsListResponse,
+  UpdateSecretAllowedCommandRequest,
+  UpdateSecretRequest,
   SecretFilesCloneRequest,
   SecretVaultResponse,
   SecretVaultsResponse,
@@ -130,7 +136,7 @@ import { bindThreadCacheScope } from "./agent-chat/persistent-cache";
 import { fsPathQuery } from "./fs-path-query";
 import { parsePluginActionResult, parsePluginsResponse } from "./plugins-state";
 import { buildQueryString } from "./transporter";
-import { AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, storageRoutes, agentProfileRoutes, agentToolsRoutes, desktopRoutes, githubLinkRoutes, pluginRoutes, repoIdentityRoutes, secretFilesRoutes, sessionProfileRoutes, workflowRoutes } from "@orquester/api";
+import { AGENT_PROFILE_DAEMON_MCP_SERVERS_ROUTE, storageRoutes, agentProfileRoutes, agentToolsRoutes, desktopRoutes, githubLinkRoutes, pluginRoutes, repoIdentityRoutes, secretAllowedEntryPath, secretAllowedPath, secretFilesRoutes, secretPath, secretsRoutes, sessionProfileRoutes, workflowRoutes } from "@orquester/api";
 // boxes: the Ephemeral AI VMs plugin's routes and payloads.
 import { accountLendRoutes, boxRoutes, type AccountLendsResponse } from "@orquester/api";
 // Devices: the Device simulators plugin's routes and payloads (answers validated by `lib/devices/validate.ts`).
@@ -1139,6 +1145,37 @@ export class ApiClient {
     signal?: AbortSignal
   ): Promise<SecretFileCompareResponse> {
     return this.send("GET", secretFilesRoutes.compare, { query: { workspace, repoKey, projectPath, path }, signal });
+  }
+
+  // --- Secrets (the "Secrets management" plugin's named secrets; answers are validated by `lib/secrets/store.ts`) ---
+
+  /** The project's secrets (and its repo's) plus the global ones; `null`: the global ones only. */
+  listSecrets(projectPath: string | null, signal?: AbortSignal): Promise<SecretsListResponse> {
+    return this.send("GET", secretsRoutes.list, { ...(projectPath !== null ? { query: { projectPath } } : {}), signal });
+  }
+
+  createSecret(req: CreateSecretRequest): Promise<SecretResponse> {
+    return this.send("POST", secretsRoutes.list, { body: req });
+  }
+
+  updateSecret(id: string, req: UpdateSecretRequest): Promise<SecretResponse> {
+    return this.send("PUT", secretPath(id), { body: req });
+  }
+
+  deleteSecret(id: string): Promise<void> {
+    return this.send("DELETE", secretPath(id));
+  }
+
+  addSecretAllowedCommand(id: string, req: AddSecretAllowedCommandRequest): Promise<SecretResponse> {
+    return this.send("POST", secretAllowedPath(id), { body: req });
+  }
+
+  updateSecretAllowedCommand(id: string, entryId: string, req: UpdateSecretAllowedCommandRequest): Promise<SecretResponse> {
+    return this.send("PUT", secretAllowedEntryPath(id, entryId), { body: req });
+  }
+
+  deleteSecretAllowedCommand(id: string, entryId: string): Promise<SecretResponse> {
+    return this.send("DELETE", secretAllowedEntryPath(id, entryId));
   }
 
   // --- Machines (`machineRoutes`; answers are validated by `lib/machines/store.ts`) ---

@@ -527,6 +527,7 @@ async function passCard(
     ...(preview?.workflowReferencedPrompt ? { workflowReferencedPrompt: true } : {}),
     ...(scope.pendingProjects?.length ? { pendingProjects: scope.pendingProjects.map((pending) => ({ workspace: pending.workspace })) } : {}),
     ...(facts.workspaceTargets.length ? { workspaceTargets: facts.workspaceTargets.map((target) => ({ workspace: target.workspace })) } : {}),
+    ...(shown.rememberOption ? { rememberOption: shown.rememberOption } : {}),
     ...(caller.delivered ? { delivered: caller.delivered } : {})
   };
   const outcome = await port.request(request, ctx.signal);
@@ -554,6 +555,7 @@ async function passCard(
           approvalId: outcome.approvalId,
           ...(outcome.grantId ? { grantId: outcome.grantId } : {}),
           ...(outcome.secrets ? { secrets: outcome.secrets } : {}),
+          ...(outcome.remember === true && shown.rememberOption ? { remember: true as const } : {}),
           ...(preview?.pins ? { pins: { ...preview.pins } } : {})
         },
         preview,

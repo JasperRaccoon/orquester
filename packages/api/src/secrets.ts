@@ -188,13 +188,7 @@ export const secretsRoutes = {
   /** POST {@link AddSecretAllowedCommandRequest} → {@link SecretResponse} (the owner only). */
   allowed: "/api/secrets/:id/allowed",
   /** PUT {@link UpdateSecretAllowedCommandRequest} → {@link SecretResponse}; DELETE → {@link SecretResponse} (the owner only). */
-  allowedEntry: "/api/secrets/:id/allowed/:entryId",
-  /** POST {@link StartSecretRunRequest} → {@link SecretRunResponse}: an agent's run of an allowed command. */
-  runs: "/api/secret-runs",
-  /** GET `?waitMs=` → {@link SecretRunResponse} (the run's own chat, or the owner). */
-  run: "/api/secret-runs/:runId",
-  /** POST → {@link SecretRunResponse}: stop a running run. */
-  runCancel: "/api/secret-runs/:runId/cancel"
+  allowedEntry: "/api/secrets/:id/allowed/:entryId"
 } as const;
 
 export function secretPath(id: string): string {
@@ -207,14 +201,6 @@ export function secretAllowedPath(id: string): string {
 
 export function secretAllowedEntryPath(id: string, entryId: string): string {
   return `${secretAllowedPath(id)}/${encodeURIComponent(entryId)}`;
-}
-
-export function secretRunPath(runId: string): string {
-  return `/api/secret-runs/${encodeURIComponent(runId)}`;
-}
-
-export function secretRunCancelPath(runId: string): string {
-  return `${secretRunPath(runId)}/cancel`;
 }
 
 export interface SecretsListResponse {
@@ -252,7 +238,7 @@ export interface UpdateSecretAllowedCommandRequest {
 }
 
 // ---------------------------------------------------------------------------
-// Runs
+// Runs (started, read and cancelled by agent chats through the catalog tools; no route reaches them)
 // ---------------------------------------------------------------------------
 
 /**
@@ -303,10 +289,6 @@ export interface StartSecretRunRequest {
   /** Plain environment variables (not secrets); see {@link secretRunEnvNameProblem}. */
   env?: Record<string, string>;
   timeoutMinutes?: number;
-}
-
-export interface SecretRunResponse {
-  run: SecretRunSummary;
 }
 
 /** Refusal codes (`{ code, message }` bodies). A message never quotes a value. */
