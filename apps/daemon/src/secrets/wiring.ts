@@ -31,7 +31,7 @@ export interface DaemonSecretsDeps {
   plugins: Pick<PluginsService, "get" | "events">;
   broadcaster: Pick<Broadcaster, "publish">;
   /** The machines registry and the box links (read per call: both exist before any run). */
-  machines: () => { registry: Pick<MachineRegistry, "get">; hub: Pick<BoxHub, "get"> } | null;
+  machines: () => { registry: Pick<MachineRegistry, "get" | "list">; hub: Pick<BoxHub, "get" | "onConnectionChange"> } | null;
   /** The plugin was turned on or off after `start`: the run tools' advertisement follows. */
   toolsChanged?: () => void;
   logger?: SecretsLogger & { warn(message: string): void };
@@ -95,7 +95,30 @@ export function createDaemonSecrets(deps: DaemonSecretsDeps): DaemonSecrets {
     },
     name: (machineId) => deps.machines()?.registry.get(machineId)?.name
   };
-  const runs = new SecretRuns({ secrets: service, machines: () => machinesPort, logger });
+  const runs = new SecretRuns({
+    secrets: service,
+    machines: () => machinesPort,
+    // Run processes left on a machine (a stop that could not reach it, an earlier daemon's runs) are stopped when it connects.
+    links: {
+      connected: () => {
+        const wired = deps.machines();
+        if (!wired) return [];
+        return wired.registry
+          .list()
+          .machines.flatMap((machine) => (machine.boxId !== null ? [wired.hub.get(machine.boxId)] : []))
+          .filter((connection): connection is NonNullable<typeof connection> => connection !== undefined && connection.connected);
+      },
+      onConnect: (listener) => {
+        const wired = deps.machines();
+        if (!wired) return () => {};
+        return wired.hub.onConnectionChange((boxId, connected) => {
+          const connection = connected ? wired.hub.get(boxId) : undefined;
+          if (connection) listener(connection);
+        });
+      }
+    },
+    logger
+  });
 
   const toolPort: SecretRunsToolPort = {
     start: (input) =>
@@ -138,7 +161,7 @@ export function createDaemonSecrets(deps: DaemonSecretsDeps): DaemonSecrets {
     chatClosed: (threadId) => runs.chatClosed(threadId),
     async stop() {
       deps.plugins.events.off("changed", onPlugins);
-      runs.shutdown();
+      await runs.shutdown();
       await service.flush();
     }
   };

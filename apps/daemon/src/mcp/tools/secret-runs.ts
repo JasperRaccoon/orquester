@@ -21,7 +21,7 @@ import { z } from "zod";
 
 import {
   machineRoutes,
-  secretCommandMatches,
+  secretAllowedCommandAllows,
   secretsRoutes,
   SECRET_COMMAND_MAX_CHARS,
   SECRET_RUN_DEFAULT_TIMEOUT_MINUTES,
@@ -112,7 +112,7 @@ const listSecrets = defineTool({
   name: "list_secrets",
   title: "List the secrets you can use",
   description:
-    "The owner's secrets this chat can use with run_with_secrets: this project's and the global ones, by NAME only (you never get a value), each with the commands the owner allowed to receive it (they run without asking; others wait for the owner's approval card). `*` in an allowed command matches any text.",
+    "The owner's secrets this chat can use with run_with_secrets: this project's and the global ones, by NAME only (you never get a value), each with the commands the owner allowed to receive it. A run matching one (command, machine, cwd, and env names among env_names) goes without asking; any other waits for the owner's approval card. `*` matches any text unless literal.",
   input: {},
   audiences: ["chat"],
   toolset: "secrets",
@@ -130,7 +130,10 @@ const listSecrets = defineTool({
       allowed_commands: secret.allowed.map((entry) => ({
         command: entry.command,
         machine: entry.machineId === null ? HOST_NAME : (entry.machineName ?? entry.machineId),
-        ...(entry.machineId !== null ? { machine_id: entry.machineId } : {})
+        ...(entry.machineId !== null ? { machine_id: entry.machineId } : {}),
+        ...(entry.cwd !== null ? { cwd: entry.cwd } : {}),
+        ...(entry.envNames.length > 0 ? { env_names: entry.envNames } : {}),
+        ...(entry.exact ? { literal: true } : {})
       }))
     }));
     return secrets.length > 0
@@ -171,7 +174,8 @@ async function checkRun(args: RunArgs, ctx: ScopeContext): Promise<RunCheck> {
   const caller = threadOf(ctx.caller, "run_with_secrets");
   const list = await listFor(ctx.api);
   const names = [...new Set(args.secrets)];
-  const resolved = resolveNames(list, names, storedProject(ctx.api, caller));
+  const project = storedProject(ctx.api, caller);
+  const resolved = resolveNames(list, names, project);
   const missing = names.filter((_name, index) => resolved[index] === null);
   const machineId = args.machine_id ?? null;
   let machineName = HOST_NAME;
@@ -180,9 +184,14 @@ async function checkRun(args: RunArgs, ctx: ScopeContext): Promise<RunCheck> {
     if (res.status >= 400) throw daemonError(res);
     machineName = (res.body as MachineResponse).machine.name;
   }
+  // The engine's own rule (`SecretsService.allows`): it checks again when it starts the run.
+  const shape = { command: args.command, machineId, cwd: args.cwd ?? null, envNames: Object.keys(args.env ?? {}), projectPath: project };
   const allowed =
     missing.length === 0 &&
-    resolved.every((secret) => secret!.allowed.some((entry) => entry.machineId === machineId && secretCommandMatches(entry.command, args.command)));
+    resolved.every((secret) => {
+      const viaRepo = secret!.projectPath !== null && secret!.projectPath !== project;
+      return secret!.allowed.some((entry) => secretAllowedCommandAllows(entry, shape, viaRepo));
+    });
   return { allowed, names, missing, machineName };
 }
 
@@ -218,7 +227,7 @@ function runCard(args: RunArgs, check: RunCheck, caller: ThreadCaller): Approval
     ungrantable: true,
     rememberOption: {
       label: "Always allow",
-      hint: `Approve, and let exactly this command use ${names} on ${check.machineName} from now on without asking. Edit or remove it in the Secrets panel.`
+      hint: `Approve, and let exactly this command — in this directory, with these variable names — use ${names} on ${check.machineName} from now on without asking. Edit or remove it in the Secrets panel.`
     }
   };
 }
@@ -276,7 +285,13 @@ const runWithSecrets = defineTool({
       const read = await api.secretRunRead(run.runId, wait, { signal });
       if (read.ok) run = read.value;
     }
-    return { ...runView(run), ...(approved?.remember ? { remembered: "The owner allowed this command for these secrets: it runs without asking from now on." } : {}) };
+    const remembered =
+      started.value.remembered === true
+        ? { remembered: "The owner allowed this command for these secrets: run exactly the same way (command, machine, directory, variable names), it runs without asking." }
+        : started.value.remembered === false
+          ? { remembered_not_kept: "The owner chose Always allow, but it could not be kept for every secret; the next run may ask again." }
+          : {};
+    return { ...runView(run), ...remembered };
   }
 });
 

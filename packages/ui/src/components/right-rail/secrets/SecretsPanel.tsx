@@ -36,12 +36,14 @@ import { Input } from "../../ui/input";
 import { railCardClass, RailChip, RailEmptyState, RailSectionLabel, RailSegmented } from "../primitives";
 import type { RightRailPanelProps } from "../types";
 import {
+  allowedCommandDetails,
   allowedCommandMachineLabel,
   allowedCommandProblem,
   editSecretProblem,
   machineChoices,
   newSecretProblem,
   normalizeSecretNameInput,
+  parseEnvNames,
   secretSections,
   type MachineChoice
 } from "./secrets-panel.logic";
@@ -49,6 +51,8 @@ import {
 const HOW_IT_WORKS =
   "Agents use a secret through Orquester's run_with_secrets tool: the command gets it as an environment variable, and the agent sees its output with the value masked. Commands listed under a secret run without asking; any other one asks you first.";
 const STAR_HINT = "* matches any text, including other commands after ; — use it only at the end of a command you trust.";
+const MATCH_HINT =
+  "A run goes without asking only on this machine, in this directory (empty: the project folder or the machine's home) and setting no variables but these.";
 
 const TEXTAREA =
   "w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
@@ -406,6 +410,7 @@ const AllowedCommandRow: React.FC<{ secret: SecretSummary; entry: SecretAllowedC
   }
   const meta = [
     allowedCommandMachineLabel(entry),
+    ...allowedCommandDetails(entry),
     entry.source === "card" ? "allowed from an approval card" : "added by you",
     entry.lastUsedAt ? `used ${relativeTime(entry.lastUsedAt)}` : "never used"
   ].join(" · ");
@@ -452,10 +457,12 @@ const AllowedCommandForm: React.FC<{
   const api = useApi();
   const [command, setCommand] = useState(entry?.command ?? "");
   const [machineId, setMachineId] = useState<string | null>(entry?.machineId ?? null);
+  const [cwd, setCwd] = useState(entry?.cwd ?? "");
+  const [envNames, setEnvNames] = useState((entry?.envNames ?? []).join(", "));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const choices: MachineChoice[] = machineChoices(machines, entry);
-  const problem = allowedCommandProblem(command);
+  const problem = allowedCommandProblem(command, envNames);
 
   const submit = (event: React.FormEvent): void => {
     event.preventDefault();
@@ -466,7 +473,7 @@ const AllowedCommandForm: React.FC<{
     }
     setBusy(true);
     setError(null);
-    const request = { command, machineId };
+    const request = { command, machineId, cwd: cwd.trim().length > 0 ? cwd.trim() : null, envNames: parseEnvNames(envNames) };
     const sent = entry ? updateSecretAllowedCommand(api, secret.id, entry.id, request) : addSecretAllowedCommand(api, secret.id, request);
     sent.then(onDone, (failure: unknown) => {
       setBusy(false);
@@ -502,6 +509,15 @@ const AllowedCommandForm: React.FC<{
           ))}
         </select>
       </label>
+      <label className="block space-y-1">
+        <span className="text-xs text-neutral-400">Directory (optional)</span>
+        <Input value={cwd} spellCheck={false} autoComplete="off" className="font-mono" placeholder="Default directory" onChange={(event) => setCwd(event.target.value)} />
+      </label>
+      <label className="block space-y-1">
+        <span className="text-xs text-neutral-400">Variables it may set (optional)</span>
+        <Input value={envNames} spellCheck={false} autoComplete="off" className="font-mono" placeholder="W, PROTECTED" onChange={(event) => setEnvNames(event.target.value)} />
+      </label>
+      <p className="text-[11px] leading-4 text-neutral-500">{MATCH_HINT}</p>
       <ErrorLine text={error} />
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={onDone}>

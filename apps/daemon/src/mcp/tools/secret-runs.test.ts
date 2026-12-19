@@ -71,7 +71,7 @@ async function rig(t: TestContext) {
     repoKey: null,
     createdAt: "2026-12-19T10:00:00.000Z",
     updatedAt: "2026-12-19T10:00:00.000Z",
-    allowed: allowed.map((entry, index) => ({ id: `cmd_${index}aaaaaaaaa`, ...entry, createdAt: "2026-12-19T10:00:00.000Z", source: "user" as const }))
+    allowed: allowed.map((entry, index) => ({ id: `cmd_${index}aaaaaaaaa`, cwd: null, envNames: ["W"], ...entry, createdAt: "2026-12-19T10:00:00.000Z", source: "user" as const }))
   });
   api
     .on("GET", "/api/secrets", { status: 200, body: { secrets: [secret("KS_PASS", project, [{ command: "./gradlew bundleRelease *", machineId: "ts:pc" }]), secret("NPM_TOKEN", null, [])] } })
@@ -94,7 +94,7 @@ test("list_secrets: names, scopes and allowed commands, never a value", async (t
   const { exec } = await rig(t);
   const listed = ok(await exec("list_secrets", {}));
   assert.deepEqual(listed.secrets, [
-    { name: "KS_PASS", scope: "project", allowed_commands: [{ command: "./gradlew bundleRelease *", machine: "ts:pc", machine_id: "ts:pc" }] },
+    { name: "KS_PASS", scope: "project", allowed_commands: [{ command: "./gradlew bundleRelease *", machine: "ts:pc", machine_id: "ts:pc", env_names: ["W"] }] },
     { name: "NPM_TOKEN", scope: "global", allowed_commands: [] }
   ]);
 });
@@ -109,6 +109,15 @@ test("an allowed command on its machine starts at once, without a card and witho
   assert.equal(result.output, "signed with «secret:KS_PASS»\n");
 });
 
+test("a plain variable the allowed command does not name, or another directory, raises the card", async (t) => {
+  const { api, exec } = await rig(t);
+  const port = new FakeApprovalPort({ outcome: "denied", approvalId: "" });
+  await exec("run_with_secrets", { secrets: ["KS_PASS"], command: "./gradlew bundleRelease --info", machine_id: "ts:pc", env: { GIT_CONFIG_COUNT: "1" } }, { port });
+  await exec("run_with_secrets", { secrets: ["KS_PASS"], command: "./gradlew bundleRelease --info", machine_id: "ts:pc", cwd: "/tmp/planted" }, { port });
+  assert.equal(port.cards.length, 2);
+  assert.equal(api.starts.length, 0);
+});
+
 test("any other command waits for the owner's card; Always allow reaches the run engine, a denial starts nothing", async (t) => {
   const { api, exec } = await rig(t);
   const port = new FakeApprovalPort({ outcome: "approved", approvalId: "", remember: true });
@@ -120,7 +129,11 @@ test("any other command waits for the owner's card; Always allow reaches the run
   assert.ok(card?.rememberOption);
   assert.ok(card?.sections.some((section) => section.kind === "code" && section.text === "./gradlew bundleRelease --info"));
   assert.deepEqual(api.starts.at(-1)?.approved, { remember: true });
-  assert.ok(result.remembered);
+  // The engine says whether it was kept; the tool says so only then.
+  assert.equal(result.remembered, undefined);
+  api.next = { ok: true, value: { ...summary("succeeded"), remembered: true } };
+  assert.ok(ok(await exec("run_with_secrets", { secrets: ["KS_PASS"], command: "./gradlew bundleRelease --info" }, { port })).remembered);
+  api.next = null;
 
   const once = new FakeApprovalPort({ outcome: "approved", approvalId: "" });
   ok(await exec("run_with_secrets", { secrets: ["NPM_TOKEN"], command: "npm publish" }, { port: once }));

@@ -42,6 +42,14 @@ export const storedSecretAllowedCommandSchema = z
     id: z.string().regex(SECRET_ALLOWED_ID_PATTERN),
     command: z.string().min(1).max(SECRET_COMMAND_MAX_CHARS),
     machineId: z.string().min(1).max(200).nullable(),
+    /** The directory it runs in; null or absent = the target's default. */
+    cwd: z.string().min(1).max(4096).nullable().optional(),
+    /** Plain variables a run of it may set; absent = none. */
+    envNames: z.array(z.string().min(1).max(128)).max(100).optional(),
+    /** `command` and `cwd` are literal (remembered from a card). */
+    exact: z.boolean().optional(),
+    /** Only from this project folder. */
+    projectPath: z.string().min(1).optional(),
     createdAt: isoTime,
     /** `card`: added by "Always allow" on an approval card; `user`: typed in the Secrets panel. */
     source: z.string().max(32).optional(),

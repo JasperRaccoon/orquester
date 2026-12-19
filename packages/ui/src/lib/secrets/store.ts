@@ -86,7 +86,7 @@ const str = (value: unknown): value is string => typeof value === "string";
 
 function sanitizeAllowedCommand(value: unknown): SecretAllowedCommand | null {
   if (!isRecord(value)) return null;
-  const { id, command, machineId, machineName, createdAt, source, lastUsedAt } = value;
+  const { id, command, machineId, machineName, cwd, envNames, exact, projectPath, createdAt, source, lastUsedAt } = value;
   if (!str(id) || id.length === 0 || !str(command) || command.length === 0 || !str(createdAt)) return null;
   if (machineId !== null && !str(machineId)) return null;
   return {
@@ -94,6 +94,10 @@ function sanitizeAllowedCommand(value: unknown): SecretAllowedCommand | null {
     command,
     machineId: machineId === null || machineId.length === 0 ? null : machineId,
     ...(str(machineName) && machineName.length > 0 ? { machineName } : {}),
+    cwd: str(cwd) && cwd.length > 0 ? cwd : null,
+    envNames: Array.isArray(envNames) ? envNames.filter((name): name is string => str(name) && name.length > 0) : [],
+    ...(exact === true ? { exact: true as const } : {}),
+    ...(str(projectPath) && projectPath.length > 0 ? { projectPath } : {}),
     createdAt,
     source: source === "card" ? "card" : "user",
     ...(str(lastUsedAt) && lastUsedAt.length > 0 ? { lastUsedAt } : {})

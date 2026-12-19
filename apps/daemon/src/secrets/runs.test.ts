@@ -33,7 +33,7 @@ async function setup(t: TestContext, machines: SecretRunMachinesPort | null = nu
   const runs = new SecretRuns({ secrets: service, machines: () => machines, hostEnv: () => ({ PATH: process.env.PATH ?? "/usr/bin:/bin" }) });
   // Runs stop, and the `lastUsedAt` writes they started land, before the directory goes.
   t.after(async () => {
-    runs.shutdown();
+    await runs.shutdown();
     await service.flush();
     await rm(root, { recursive: true, force: true });
   });
@@ -43,7 +43,7 @@ async function setup(t: TestContext, machines: SecretRunMachinesPort | null = nu
 test("a host run gets the secret in its environment and answers its output with every spelling of it masked", async (t) => {
   const { service, runs, secret, project } = await setup(t);
   const command = 'printf "%s|" "$KS_PASS"; printf "%s" "$KS_PASS" | base64; printf "%s|%s" "$PLAIN" "$(pwd)"';
-  await service.addAllowed(secret.id, { command }, USER_PRINCIPAL);
+  await service.addAllowed(secret.id, { command, cwd: "sub", envNames: ["PLAIN"] }, USER_PRINCIPAL);
   const started = await runs.start({ threadId: "t-1", projectPath: project, body: { secrets: ["KS_PASS"], command, env: { PLAIN: "visible" }, cwd: "sub" } });
   const run = await runs.read(started.runId, "t-1", 30_000);
   assert.equal(run.status, "succeeded");
@@ -143,7 +143,7 @@ test("a machine run of a project secret: env only, detached, re-followed from th
   const machine = fakeMachine();
   const { service, runs, secret, project } = await setup(t, machine.port);
   const command = "python3 -u tools/monetization/build.py --play-alias arakuma";
-  await service.addAllowed(secret.id, { command: "python3 -u tools/monetization/build.py *", machineId: "ts:pc" }, USER_PRINCIPAL);
+  await service.addAllowed(secret.id, { command: "python3 -u tools/monetization/build.py *", machineId: "ts:pc", cwd: "/home/jasper/arcade" }, USER_PRINCIPAL);
   await assert.rejects(runs.start({ threadId: "t-1", projectPath: project, body: { secrets: ["KS_PASS"], command } }), (error: unknown) => error instanceof SecretsError && error.code === "COMMAND_NOT_ALLOWED");
 
   const started = await runs.start({ threadId: "t-1", projectPath: project, body: { secrets: ["KS_PASS"], command, machineId: "ts:pc", cwd: "/home/jasper/arcade" } });
@@ -176,4 +176,74 @@ test("the masker drops the cut start of a tail and masks values split across chu
   assert.equal(masker.mask(Buffer.from("x abcd"), true, false), "x ");
   assert.equal(masker.mask(Buffer.from("x abcd"), false, false), "x abcd");
   assert.equal(masker.mask(Buffer.from("x abcdefgh y"), false, false), "x «secret:A_KEY» y");
+});
+
+test("the masker catches a value inside a longer base64 text, its trimmed form, and overlapping values", () => {
+  const basic = Buffer.from("jasper:hunter2-Sup3r").toString("base64");
+  const masker = createMasker({ PASS: "hunter2-Sup3r\n" });
+  const masked = masker.mask(Buffer.from(`Authorization: Basic ${basic}\nraw hunter2-Sup3r end`), false, false);
+  assert.ok(!masked.includes("hunter2"));
+  // What is left of the base64 around the masked middle does not decode to the value.
+  assert.ok(!Buffer.from(masked.replace(/[^A-Za-z0-9+/=]/g, ""), "base64").toString("latin1").includes("Sup3r"));
+  const overlap = createMasker({ A_KEY: "abcd1234", B_KEY: "1234wxyz" });
+  assert.equal(overlap.mask(Buffer.from("[abcd1234wxyz]"), false, false), "[«secret:A_KEY»]");
+});
+
+test("a stop sent while the machine's link is down reaches the process when the link is back; an earlier daemon's runs are stopped too", async (t) => {
+  const signals: { procId: string; signal: string }[] = [];
+  const released: string[] = [];
+  const connect = new Set<(connection: BoxConnection) => void>();
+  const link = {
+    boxId: "box-1",
+    connected: true,
+    sys: { os: "linux" },
+    exec: () => {
+      const process = new FakeProcess();
+      queueMicrotask(() => process.emit("spawn"));
+      return process;
+    },
+    attach: () => new FakeProcess(),
+    onStatus: () => () => {},
+    request: async (method: string, params: { procId: string; signal?: string }) => {
+      if (!link.connected) throw new Error("link down");
+      if (method === "proc.signal") signals.push({ procId: params.procId, signal: params.signal! });
+      if (method === "proc.release") released.push(params.procId);
+      if (method === "proc.list") return [{ procId: "srun_fromanearlierlife", running: true }, { procId: "job-not-ours", running: true }];
+      return undefined;
+    }
+  };
+  const port: SecretRunMachinesPort = { forRun: () => ({ ok: true, name: "jasper-pc", connection: link as unknown as BoxConnection }), name: () => "jasper-pc" };
+  const root = await mkdtemp(join(tmpdir(), "orquester-secret-runs-"));
+  const service = new SecretsService({
+    file: join(root, "secrets.json"),
+    workspacesDir: () => root,
+    fsRoot: () => root,
+    git: { topLevel: async () => null, remoteUrl: async () => null },
+    enabled: () => true,
+    logger: quiet
+  });
+  await service.load();
+  await service.create({ name: "KS_PASS", value: VALUE }, USER_PRINCIPAL);
+  const runs = new SecretRuns({
+    secrets: service,
+    machines: () => port,
+    links: { connected: () => [], onConnect: (listener) => (connect.add(listener), () => connect.delete(listener)) }
+  });
+  t.after(async () => {
+    await runs.shutdown();
+    await service.flush();
+    await rm(root, { recursive: true, force: true });
+  });
+  const started = await runs.start({ threadId: "t-1", projectPath: null, body: { secrets: ["KS_PASS"], command: "sleep 600", machineId: "ts:pc" }, approved: { remember: false } });
+  link.connected = false;
+  assert.equal(runs.cancel(started.runId, "t-1").status, "cancelled");
+  assert.equal(signals.length, 0);
+  link.connected = true;
+  for (const listener of connect) listener(link as unknown as BoxConnection);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(signals.map((entry) => entry.procId).sort(), [started.runId, "srun_fromanearlierlife"].sort());
+  assert.ok(signals.every((entry) => entry.signal === "SIGKILL"));
+  assert.ok(!signals.some((entry) => entry.procId === "job-not-ours"));
+  assert.ok(released.includes(started.runId));
 });

@@ -145,12 +145,23 @@ export type SecretRunTarget = string | null;
 
 export interface SecretAllowedCommand {
   id: string;
-  /** The command line; `*` matches any text. */
+  /** The command line; `*` matches any text (unless {@link exact}). */
   command: string;
   /** Where it may run: null = the Orquester host. */
   machineId: string | null;
   /** The machine's name now, when it is known. */
   machineName?: string;
+  /** The directory it runs in, as the run names it (`*` as in `command`); null = the target's default. */
+  cwd: string | null;
+  /** The plain (non-secret) variables a run of it may set; any other one needs a card. */
+  envNames: string[];
+  /** Remembered from a card: `command` and `cwd` are literal text (a `*` in them is a `*`). */
+  exact?: true;
+  /**
+   * Only from this project folder: remembered in a clone whose secret is the repo's (another
+   * folder's). Absent: from any project the secret applies to.
+   */
+  projectPath?: string;
   createdAt: string;
   /** `card`: added by "Always allow" on an approval card; `user`: added in the Secrets panel. */
   source: "user" | "card";
@@ -230,11 +241,61 @@ export interface AddSecretAllowedCommandRequest {
   command: string;
   /** null (or absent) = the Orquester host. */
   machineId?: string | null;
+  /** null (or absent) = the target's default directory. */
+  cwd?: string | null;
+  /** Plain variables a run may set (absent: none). */
+  envNames?: string[];
 }
 
+/** Any field, or several. An edit is the owner's own: the entry's `*` then matches again. */
 export interface UpdateSecretAllowedCommandRequest {
   command?: string;
   machineId?: string | null;
+  cwd?: string | null;
+  envNames?: string[];
+}
+
+/** What a run asks for, as an allowed command is compared with it. */
+export interface SecretRunShape {
+  command: string;
+  machineId: string | null;
+  /** As the run names it; null = the target's default. */
+  cwd: string | null;
+  envNames: readonly string[];
+  /** The project the run is for (stored spelling), or null. */
+  projectPath: string | null;
+}
+
+/**
+ * Whether one allowed command lets `run` go without a card: the same machine; the command (and the
+ * directory) matching — literally for an `exact` entry, else with `*`; every plain variable among
+ * its `envNames`; and, for an entry pinned to a project folder, that folder. `viaRepo`: the secret
+ * belongs to another folder of the same repo (it reaches this one through its `repoKey`, which the
+ * project's own git config decides): then only an entry pinned to this folder allows it.
+ */
+export function secretAllowedCommandAllows(
+  entry: Pick<SecretAllowedCommand, "command" | "machineId" | "cwd" | "envNames" | "exact" | "projectPath">,
+  run: SecretRunShape,
+  viaRepo: boolean
+): boolean {
+  if (entry.machineId !== run.machineId) return false;
+  const matches = (pattern: string, text: string): boolean =>
+    entry.exact === true ? normalizeSecretCommand(pattern) === normalizeSecretCommand(text) : secretCommandMatches(pattern, text);
+  if (!matches(entry.command, run.command)) return false;
+  if (entry.cwd === null ? run.cwd !== null : run.cwd === null || !matches(entry.cwd, run.cwd)) return false;
+  if (!run.envNames.every((name) => entry.envNames.includes(name))) return false;
+  if (entry.projectPath !== undefined) return entry.projectPath === run.projectPath;
+  return !viaRepo;
+}
+
+/** Why `names` cannot be an allowed command's plain variables, or null. */
+export function secretEnvNamesProblem(names: readonly string[]): string | null {
+  if (names.length > SECRET_RUN_MAX_ENV) return `At most ${SECRET_RUN_MAX_ENV} variables.`;
+  for (const name of names) {
+    const problem = secretRunEnvNameProblem(name);
+    if (problem) return problem;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -276,6 +337,8 @@ export interface SecretRunSummary {
   outputBytes: number;
   /** Why it ended `lost`, or could not start. */
   problem?: string;
+  /** Set when the owner chose "Always allow": whether the command was kept for every secret. */
+  remembered?: boolean;
 }
 
 export interface StartSecretRunRequest {

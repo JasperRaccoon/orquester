@@ -7,6 +7,7 @@
 import {
   SECRET_MAX_VALUE_BYTES,
   secretCommandProblem,
+  secretEnvNamesProblem,
   secretNameProblem,
   type MachineSummary,
   type SecretAllowedCommand,
@@ -57,9 +58,24 @@ export function editSecretProblem(secret: Pick<SecretSummary, "name">, form: { n
   return (renamed ? secretNameProblem(form.name) : null) ?? secretValueProblem(form.value, false);
 }
 
-/** The first problem of an allowed command, or null. */
-export function allowedCommandProblem(command: string): string | null {
-  return secretCommandProblem(command);
+/** The variable names typed in an allowed command's form (comma or space separated), deduplicated. */
+export function parseEnvNames(text: string): string[] {
+  return [...new Set(text.split(/[\s,]+/).filter((name) => name.length > 0))];
+}
+
+/** The first problem of an allowed command's form, or null. */
+export function allowedCommandProblem(command: string, envNames = ""): string | null {
+  return secretCommandProblem(command) ?? secretEnvNamesProblem(parseEnvNames(envNames));
+}
+
+/** What else an allowed command's row says: its directory, variables and how it matches. */
+export function allowedCommandDetails(entry: Pick<SecretAllowedCommand, "cwd" | "envNames" | "exact" | "projectPath">): string[] {
+  const details: string[] = [];
+  if (entry.cwd !== null) details.push(`in ${entry.cwd}`);
+  if (entry.envNames.length > 0) details.push(`may set ${entry.envNames.join(", ")}`);
+  if (entry.exact === true) details.push("exactly as written");
+  if (entry.projectPath !== undefined) details.push(`only from ${entry.projectPath.split(/[\\/]/).filter(Boolean).pop() ?? entry.projectPath}`);
+  return details;
 }
 
 export interface MachineChoice {

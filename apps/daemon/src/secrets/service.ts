@@ -19,11 +19,13 @@ import { isAbsolute, join } from "node:path";
 
 import {
   normalizeSecretCommand,
-  secretCommandMatches,
+  secretAllowedCommandAllows,
   secretCommandProblem,
+  secretEnvNamesProblem,
   secretNameProblem,
   SECRET_MIN_MASKED_LENGTH,
   type SecretAllowedCommand,
+  type SecretRunShape,
   type SecretsChangedPayload,
   type SecretsErrorCode,
   type SecretsListResponse,
@@ -132,6 +134,25 @@ function checkCommand(value: unknown): string {
   return normalizeSecretCommand(value);
 }
 
+function checkCwd(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || value.length > 4096 || value.includes("\u0000")) throw invalid("cwd must be a directory, or null for the default one.");
+  return value;
+}
+
+function checkEnvNames(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.some((name) => typeof name !== "string")) throw invalid("envNames must be a list of variable names.");
+  const names = [...new Set(value as string[])];
+  const problem = secretEnvNamesProblem(names);
+  if (problem) throw invalid(problem);
+  return names;
+}
+
+function sameNames(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((name) => b.includes(name));
+}
+
 function checkMachineId(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string" || value.length === 0 || value.length > 200) throw invalid("machineId must be a machine id, or null for the Orquester host.");
@@ -173,6 +194,18 @@ export class SecretsService {
       const code = (error as NodeJS.ErrnoException)?.code;
       if (code === "ENOENT") return;
       this.block(`secrets.json could not be read (${code ?? "unknown error"})`);
+      return;
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      raw = undefined;
+    }
+    // A newer build's file (another version): never moved aside or written over — read-only until it is back.
+    const version = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as { version?: unknown }).version : undefined;
+    if (typeof version === "number" && version !== 1) {
+      this.block(`secrets.json is version ${version}, which this build cannot read`);
       return;
     }
     try {
@@ -261,9 +294,15 @@ export class SecretsService {
     return { secrets, values };
   }
 
-  /** Whether every secret allows `command` on `machineId` (null: the host). */
-  allows(secrets: readonly StoredSecret[], command: string, machineId: string | null): boolean {
-    return secrets.length > 0 && secrets.every((secret) => secret.allowed.some((entry) => entry.machineId === machineId && secretCommandMatches(entry.command, command)));
+  /** Whether every secret has an allowed command that lets `run` go without a card (`secretAllowedCommandAllows`). */
+  allows(secrets: readonly StoredSecret[], run: SecretRunShape): boolean {
+    return (
+      secrets.length > 0 &&
+      secrets.every((secret) => {
+        const viaRepo = secret.projectPath !== null && secret.projectPath !== run.projectPath;
+        return secret.allowed.some((entry) => secretAllowedCommandAllows(this.allowedSummary(entry), run, viaRepo));
+      })
+    );
   }
 
   /** The summary of one secret (by id), or undefined. */
@@ -336,11 +375,16 @@ export class SecretsService {
       const fields = fieldsOf(body);
       const command = checkCommand(fields.command);
       const machineId = checkMachineId(fields.machineId);
+      const cwd = checkCwd(fields.cwd);
+      const envNames = checkEnvNames(fields.envNames);
       const next = cloneFile(this.data);
       const secret = this.find(next, id);
-      if (!secret.allowed.some((entry) => entry.machineId === machineId && entry.command === command)) {
+      const same = secret.allowed.some(
+        (entry) => entry.exact !== true && entry.projectPath === undefined && entry.machineId === machineId && entry.command === command && (entry.cwd ?? null) === cwd && sameNames(entry.envNames ?? [], envNames)
+      );
+      if (!same) {
         this.requireRoomForCommand(secret);
-        secret.allowed.push({ id: newId("cmd"), command, machineId, createdAt: new Date(this.now()).toISOString(), source: "user" });
+        secret.allowed.push({ id: newId("cmd"), command, machineId, cwd, envNames, createdAt: new Date(this.now()).toISOString(), source: "user" });
         await this.commit(next, { id });
       }
       return this.summary(secret);
@@ -352,14 +396,19 @@ export class SecretsService {
       this.requireOwner(principal);
       this.requireWritable();
       const fields = fieldsOf(body);
-      if (fields.command === undefined && fields.machineId === undefined) throw invalid("Send a new command, a new machine, or both.");
+      if (fields.command === undefined && fields.machineId === undefined && fields.cwd === undefined && fields.envNames === undefined) {
+        throw invalid("Send a new command, machine, directory or variables.");
+      }
       const next = cloneFile(this.data);
       const secret = this.find(next, id);
       const entry = this.findAllowed(secret, entryId);
       if (fields.command !== undefined) entry.command = checkCommand(fields.command);
       if (fields.machineId !== undefined) entry.machineId = checkMachineId(fields.machineId);
-      // An edit is the owner's own: it is no longer what a card remembered.
+      if (fields.cwd !== undefined) entry.cwd = checkCwd(fields.cwd);
+      if (fields.envNames !== undefined) entry.envNames = checkEnvNames(fields.envNames);
+      // An edit is the owner's own: it is no longer what a card remembered (a `*` matches again).
       entry.source = "user";
+      delete entry.exact;
       await this.commit(next, { id });
       return this.summary(secret);
     });
@@ -383,33 +432,68 @@ export class SecretsService {
   // -------------------------------------------------------------------------
 
   /**
-   * "Always allow" on an approval card the owner answered: `command` on `machineId` becomes an
-   * allowed command of each secret (one that already allows exactly it is left as it is). Only the
-   * daemon-internal approved-run port calls this. A secret over its limit is left out (logged).
+   * "Always allow" on an approval card the owner answered: exactly this run (its command, machine,
+   * directory and plain variable names, all literal) becomes an allowed command of each secret —
+   * pinned to the run's project folder for a secret that reached it through its repo. One that is
+   * already there is left as it is. Only the daemon-internal approved-run port calls this.
+   * Answers whether it is kept for every secret (false: the plugin is off, the store is read-only or
+   * failed to save, or a secret is at its limit).
    */
-  async rememberCommand(secretIds: readonly string[], command: string, machineId: string | null): Promise<void> {
+  async rememberCommand(secretIds: readonly string[], run: SecretRunShape): Promise<boolean> {
     return this.serial(async () => {
-      if (this.blockedReason !== null || !this.options.enabled()) return;
-      const normalized = normalizeSecretCommand(command);
+      if (this.blockedReason !== null || !this.options.enabled()) return false;
+      const command = normalizeSecretCommand(run.command);
+      const envNames = [...new Set(run.envNames)];
       const next = cloneFile(this.data);
       const changed: string[] = [];
+      let all = true;
       for (const id of secretIds) {
         const secret = next.secrets.find((entry) => entry.id === id);
-        if (!secret || secret.allowed.some((entry) => entry.machineId === machineId && entry.command === normalized)) continue;
-        if (secret.allowed.length + (secret.allowedRejected?.length ?? 0) >= SECRET_ALLOWED_COMMANDS_MAX) {
-          this.logger.warn(`secrets: ${secret.name} has ${SECRET_ALLOWED_COMMANDS_MAX} allowed commands already; "Always allow" was not kept for it.`);
+        if (!secret) {
+          all = false;
           continue;
         }
-        secret.allowed.push({ id: newId("cmd"), command: normalized, machineId, createdAt: new Date(this.now()).toISOString(), source: "card" });
+        const pin = secret.projectPath !== null && secret.projectPath !== run.projectPath && run.projectPath !== null ? run.projectPath : undefined;
+        const kept = secret.allowed.some(
+          (entry) =>
+            entry.exact === true &&
+            entry.machineId === run.machineId &&
+            entry.command === command &&
+            (entry.cwd ?? null) === run.cwd &&
+            sameNames(entry.envNames ?? [], envNames) &&
+            entry.projectPath === pin
+        );
+        if (kept) continue;
+        if (secret.allowed.length + (secret.allowedRejected?.length ?? 0) >= SECRET_ALLOWED_COMMANDS_MAX) {
+          this.logger.warn(`secrets: ${secret.name} has ${SECRET_ALLOWED_COMMANDS_MAX} allowed commands already; "Always allow" was not kept for it.`);
+          all = false;
+          continue;
+        }
+        secret.allowed.push({
+          id: newId("cmd"),
+          command,
+          machineId: run.machineId,
+          cwd: run.cwd,
+          envNames,
+          exact: true,
+          ...(pin !== undefined ? { projectPath: pin } : {}),
+          createdAt: new Date(this.now()).toISOString(),
+          source: "card"
+        });
         changed.push(id);
       }
-      if (changed.length === 0) return;
-      await this.commit(next, ...changed.map((id) => ({ id })));
+      if (changed.length === 0) return all;
+      try {
+        await this.commit(next, ...changed.map((id) => ({ id })));
+      } catch {
+        return false;
+      }
+      return all;
     });
   }
 
-  /** Stamp `lastUsedAt` on the allowed commands a run used (those matching it). Never throws. */
-  async markUsed(secretIds: readonly string[], command: string, machineId: string | null): Promise<void> {
+  /** Stamp `lastUsedAt` on the allowed commands that let `run` go. Never throws. */
+  async markUsed(secretIds: readonly string[], run: SecretRunShape): Promise<void> {
     return this.serial(async () => {
       if (this.blockedReason !== null) return;
       const next = cloneFile(this.data);
@@ -418,9 +502,10 @@ export class SecretsService {
       for (const id of secretIds) {
         const secret = next.secrets.find((entry) => entry.id === id);
         if (!secret) continue;
+        const viaRepo = secret.projectPath !== null && secret.projectPath !== run.projectPath;
         let used = false;
         for (const entry of secret.allowed) {
-          if (entry.machineId === machineId && secretCommandMatches(entry.command, command)) {
+          if (secretAllowedCommandAllows(this.allowedSummary(entry), run, viaRepo)) {
             entry.lastUsedAt = at;
             used = true;
           }
@@ -456,6 +541,10 @@ export class SecretsService {
       command: entry.command,
       machineId: entry.machineId,
       ...(machineName !== undefined ? { machineName } : {}),
+      cwd: entry.cwd ?? null,
+      envNames: [...(entry.envNames ?? [])],
+      ...(entry.exact === true ? { exact: true as const } : {}),
+      ...(entry.projectPath !== undefined ? { projectPath: entry.projectPath } : {}),
       createdAt: entry.createdAt,
       source: entry.source === "card" ? "card" : "user",
       ...(entry.lastUsedAt !== undefined ? { lastUsedAt: entry.lastUsedAt } : {})
