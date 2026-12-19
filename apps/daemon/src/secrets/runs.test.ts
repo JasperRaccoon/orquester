@@ -202,16 +202,24 @@ test("a stop sent while the machine's link is down reaches the process when the 
       queueMicrotask(() => process.emit("spawn"));
       return process;
     },
-    attach: () => new FakeProcess(),
+    attach: (procId: string) => {
+      const handle = new FakeProcess();
+      attached.set(procId, handle);
+      return handle;
+    },
     onStatus: () => () => {},
     request: async (method: string, params: { procId: string; signal?: string }) => {
       if (!link.connected) throw new Error("link down");
       if (method === "proc.signal") signals.push({ procId: params.procId, signal: params.signal! });
       if (method === "proc.release") released.push(params.procId);
-      if (method === "proc.list") return [{ procId: "srun_fromanearlierlife", running: true }, { procId: "job-not-ours", running: true }];
+      if (method === "proc.list") {
+        return [...listed, { procId: "srun_fromanearlierlife", running: true, outputBytes: 10 }, { procId: "job-not-ours", running: true, outputBytes: 0 }];
+      }
       return undefined;
     }
   };
+  const attached = new Map<string, FakeProcess>();
+  const listed: { procId: string; running: boolean; outputBytes: number }[] = [];
   const port: SecretRunMachinesPort = { forRun: () => ({ ok: true, name: "jasper-pc", connection: link as unknown as BoxConnection }), name: () => "jasper-pc" };
   const root = await mkdtemp(join(tmpdir(), "orquester-secret-runs-"));
   const service = new SecretsService({
@@ -238,6 +246,8 @@ test("a stop sent while the machine's link is down reaches the process when the 
   link.connected = false;
   assert.equal(runs.cancel(started.runId, "t-1").status, "cancelled");
   assert.equal(signals.length, 0);
+  // The machine still runs it when the link is back.
+  listed.push({ procId: started.runId, running: true, outputBytes: 0 });
   link.connected = true;
   for (const listener of connect) listener(link as unknown as BoxConnection);
   await new Promise((resolve) => setImmediate(resolve));
@@ -245,5 +255,9 @@ test("a stop sent while the machine's link is down reaches the process when the 
   assert.deepEqual(signals.map((entry) => entry.procId).sort(), [started.runId, "srun_fromanearlierlife"].sort());
   assert.ok(signals.every((entry) => entry.signal === "SIGKILL"));
   assert.ok(!signals.some((entry) => entry.procId === "job-not-ours"));
+  // Its buffer is freed once it has exited, not before (the machine refuses a running one).
+  assert.ok(!released.includes(started.runId));
+  attached.get(started.runId)!.emit("exit", null, "SIGKILL");
+  await new Promise((resolve) => setImmediate(resolve));
   assert.ok(released.includes(started.runId));
 });

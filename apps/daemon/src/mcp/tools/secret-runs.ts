@@ -148,7 +148,7 @@ const listSecrets = defineTool({
 
 const runInput = {
   secrets: z.array(SECRET_NAME).min(1).max(SECRET_RUN_MAX_SECRETS).describe("Secret names from list_secrets; each becomes an environment variable of that name."),
-  command: z.string().min(1).max(SECRET_COMMAND_MAX_CHARS).describe("Command line (bash -lc; PowerShell on Windows). Read each secret from its env var (\"$NAME\"); never write a value."),
+  command: z.string().min(1).max(SECRET_COMMAND_MAX_CHARS).describe("bash (login shell on machines; on the host no profile, the server's PATH); PowerShell on Windows. Read each secret as \"$NAME\"; never write a value."),
   machine_id: z.string().trim().min(1).max(200).optional().describe("A machine from list_machines (paired, Commands on); omit for the Orquester host."),
   cwd: z.string().min(1).max(4096).optional().describe("Host: inside this chat's project (default its root). Machine: an absolute path (default home)."),
   env: z

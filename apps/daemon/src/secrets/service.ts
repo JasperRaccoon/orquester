@@ -7,10 +7,10 @@
 // commands; the one other writer is "Always allow" on an approval card the owner answered
 // (`rememberCommand`, reached only through the daemon-internal approved-run port).
 //
-// Durability follows workflow-secrets.json: a file that does not parse (or names a version this
-// build does not know) is moved aside to `.corrupt-<stamp>` and the store starts empty; a file
-// that cannot even be read — or a corrupt one that cannot be moved — is never written over, and
-// every mutation answers 503 `SECRETS_UNAVAILABLE`. Writes are chained and atomic, and the mode is
+// Durability: a file that does not parse is moved aside to `.corrupt-<stamp>` and the store starts
+// empty; a file of a version this build does not know (a newer build's), one that cannot even be
+// read, or a corrupt one that cannot be moved is never written over, and every mutation answers
+// 503 `SECRETS_UNAVAILABLE`. Writes are chained and atomic, and the mode is
 // forced back to 0600 after every write. Records this build cannot read are written back verbatim.
 
 import { randomBytes } from "node:crypto";
@@ -402,13 +402,15 @@ export class SecretsService {
       const next = cloneFile(this.data);
       const secret = this.find(next, id);
       const entry = this.findAllowed(secret, entryId);
+      const before = { command: entry.command, cwd: entry.cwd ?? null };
       if (fields.command !== undefined) entry.command = checkCommand(fields.command);
       if (fields.machineId !== undefined) entry.machineId = checkMachineId(fields.machineId);
       if (fields.cwd !== undefined) entry.cwd = checkCwd(fields.cwd);
       if (fields.envNames !== undefined) entry.envNames = checkEnvNames(fields.envNames);
-      // An edit is the owner's own: it is no longer what a card remembered (a `*` matches again).
       entry.source = "user";
-      delete entry.exact;
+      // A remembered entry stays literal until the owner rewrites its command or directory: only
+      // then is a `*` in them the owner's own pattern.
+      if (entry.command !== before.command || (entry.cwd ?? null) !== before.cwd) delete entry.exact;
       await this.commit(next, { id });
       return this.summary(secret);
     });
@@ -454,16 +456,9 @@ export class SecretsService {
           continue;
         }
         const pin = secret.projectPath !== null && secret.projectPath !== run.projectPath && run.projectPath !== null ? run.projectPath : undefined;
-        const kept = secret.allowed.some(
-          (entry) =>
-            entry.exact === true &&
-            entry.machineId === run.machineId &&
-            entry.command === command &&
-            (entry.cwd ?? null) === run.cwd &&
-            sameNames(entry.envNames ?? [], envNames) &&
-            entry.projectPath === pin
-        );
-        if (kept) continue;
+        // Already allowed by an entry (the owner's pattern, or a remembered run with more variables): nothing to add.
+        const viaRepo = secret.projectPath !== null && secret.projectPath !== run.projectPath;
+        if (secret.allowed.some((entry) => secretAllowedCommandAllows(this.allowedSummary(entry), run, viaRepo))) continue;
         if (secret.allowed.length + (secret.allowedRejected?.length ?? 0) >= SECRET_ALLOWED_COMMANDS_MAX) {
           this.logger.warn(`secrets: ${secret.name} has ${SECRET_ALLOWED_COMMANDS_MAX} allowed commands already; "Always allow" was not kept for it.`);
           all = false;

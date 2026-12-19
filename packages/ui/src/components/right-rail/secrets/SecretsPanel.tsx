@@ -52,7 +52,7 @@ const HOW_IT_WORKS =
   "Agents use a secret through Orquester's run_with_secrets tool: the command gets it as an environment variable, and the agent sees its output with the value masked. Commands listed under a secret run without asking; any other one asks you first.";
 const STAR_HINT = "* matches any text, including other commands after ; — use it only at the end of a command you trust.";
 const MATCH_HINT =
-  "A run goes without asking only on this machine, in this directory (empty: the project folder or the machine's home) and setting no variables but these.";
+  "A run goes without asking only on this machine, in this directory (empty: the project folder or the machine's home) and setting no variables but these. In another clone of the repo, use Always allow on its card.";
 
 const TEXTAREA =
   "w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";

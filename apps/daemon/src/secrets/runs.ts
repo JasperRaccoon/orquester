@@ -51,6 +51,8 @@ import { SecretsError, type SecretsService } from "./service.ts";
 
 /** How long a stopped run's processes get between SIGTERM and SIGKILL. */
 const KILL_GRACE_MS = 10_000;
+/** How often a stopped host group is looked at until it is empty. */
+const GROUP_CHECK_MS = 250;
 /** How long Orquester's stop waits for host runs to end on SIGTERM before SIGKILL. */
 const SHUTDOWN_GRACE_MS = 1_500;
 /** Finished runs kept for reading, per daemon, oldest dropped first. */
@@ -175,6 +177,7 @@ function spellings(value: string): string[] {
     const bytes = Buffer.from(form, "utf8");
     add(form);
     add(bytes.toString("base64"));
+    add(bytes.toString("base64").replace(/=+$/, ""));
     add(bytes.toString("base64url"));
     add(bytes.toString("hex"));
     add(bytes.toString("hex").toUpperCase());
@@ -278,6 +281,8 @@ export function checkStart(body: unknown): CheckedStart {
   if (machineId !== null && (typeof machineId !== "string" || machineId.length === 0 || machineId.length > 200)) throw invalid("machineId must be a machine id, or null for the Orquester host.");
   const cwd = fields.cwd === undefined || fields.cwd === null || fields.cwd === "" ? null : fields.cwd;
   if (cwd !== null && (typeof cwd !== "string" || cwd.length > 4096 || /[\u0000]/.test(cwd))) throw invalid("cwd must be a path.");
+  // A `..` would let a directory that matches an allowed one name any other.
+  if (typeof cwd === "string" && cwd.split(/[\\/]/).includes("..")) throw invalid("cwd may not contain '..'.");
   const env: Record<string, string> = Object.create(null) as Record<string, string>;
   if (fields.env !== undefined && fields.env !== null) {
     if (typeof fields.env !== "object" || Array.isArray(fields.env)) throw invalid("env must be an object of names to values.");
@@ -368,6 +373,10 @@ export class SecretRuns {
   private readonly hostGroups = new Set<number>();
   /** Per box: machine processes to stop (SIGKILL, then release) when its link is back. */
   private readonly pendingKills = new Map<string, Set<string>>();
+  /** Machine runs being started (their process exists before the run is listed): the sweep leaves them alone. */
+  private readonly startingRuns = new Set<string>();
+  /** Chats that closed: a start that finishes after its chat closed is stopped at once. */
+  private readonly closedChats = new Set<string>();
   private readonly unsubscribeLinks: () => void;
   private stopped = false;
 
@@ -413,9 +422,14 @@ export class SecretRuns {
       const runId = this.deps.newId?.() ?? `${RUN_ID_PREFIX}${randomBytes(12).toString("base64url")}`;
       const startedMs = this.clock.now();
       const env = { ...checked.env, ...resolved.values };
-      run = checked.machineId === null ? await this.startOnHost(runId, input, checked, env, startedMs) : await this.startOnMachine(runId, input, checked, env, startedMs);
-      run.masker = createMasker(resolved.values);
-      this.runs.set(runId, run);
+      if (checked.machineId !== null) this.startingRuns.add(runId);
+      try {
+        run = checked.machineId === null ? await this.startOnHost(runId, input, checked, env, startedMs) : await this.startOnMachine(runId, input, checked, env, startedMs);
+        run.masker = createMasker(resolved.values);
+        this.runs.set(runId, run);
+      } finally {
+        this.startingRuns.delete(runId);
+      }
     } finally {
       if (chat !== null) {
         const left = (this.starting.get(chat) ?? 1) - 1;
@@ -424,6 +438,11 @@ export class SecretRuns {
       }
     }
     this.prune();
+    // Orquester began stopping, or the chat closed, while it started: it stops at once.
+    if (this.stopped || (chat !== null && this.closedChats.has(chat))) {
+      this.end(run, "cancelled", this.stopped ? "Orquester stopped while it started." : "Its chat closed while it started.");
+      return this.view(run);
+    }
     // The time limit.
     const deadline = this.clock.setTimer(() => this.end(run, "timed_out"), checked.timeoutMinutes * 60_000);
     const dispose = run.dispose;
@@ -458,6 +477,9 @@ export class SecretRuns {
 
   /** A chat closed: its running runs stop. */
   chatClosed(threadId: string): void {
+    this.closedChats.add(threadId);
+    // Only a start in flight needs it: keep the set small.
+    if (this.closedChats.size > 1000) this.closedChats.delete(this.closedChats.values().next().value!);
     for (const run of this.runs.values()) {
       if (run.running && run.summary.threadId === threadId) this.end(run, "cancelled");
     }
@@ -646,19 +668,36 @@ export class SecretRuns {
     const onData = (chunk: Buffer): void => this.push(run, chunk);
     child.stdout?.on("data", onData);
     child.stderr?.on("data", onData);
-    let killTimer: unknown = null;
-    /** SIGTERM the group now, SIGKILL whatever is left of it after the grace period. */
+    let watching = false;
+    /**
+     * SIGTERM the group now, SIGKILL whatever is left of it after the grace period. The group is
+     * looked at every {@link GROUP_CHECK_MS} and let go as soon as it is empty, so its id (which the
+     * system may give to a new group) is never signalled long after.
+     */
     const stopGroup = (signal: NodeJS.Signals): void => {
       if (!groupAlive(pgid)) {
         this.hostGroups.delete(pgid);
         return;
       }
       signalGroup(pgid, signal);
-      if (signal === "SIGKILL" || killTimer !== null) return;
-      killTimer = this.clock.setTimer(() => {
-        if (groupAlive(pgid)) signalGroup(pgid, "SIGKILL");
-        this.hostGroups.delete(pgid);
-      }, KILL_GRACE_MS);
+      if (watching) return;
+      watching = true;
+      const killAt = this.clock.now() + KILL_GRACE_MS;
+      let killed = signal === "SIGKILL";
+      const check = (): void => {
+        if (!groupAlive(pgid)) {
+          this.hostGroups.delete(pgid);
+          return;
+        }
+        if (!killed && this.clock.now() >= killAt) {
+          signalGroup(pgid, "SIGKILL");
+          killed = true;
+        }
+        // Gone or not, stop looking a grace period after SIGKILL (shutdown still covers it).
+        if (killed && this.clock.now() >= killAt + KILL_GRACE_MS) return;
+        this.clock.setTimer(check, GROUP_CHECK_MS);
+      };
+      this.clock.setTimer(check, GROUP_CHECK_MS);
     };
     run.stop = stopGroup;
     let open = 2;
@@ -710,38 +749,56 @@ export class SecretRuns {
   }
 
   /**
-   * A link connected: stop and release every run process there that no running run follows — the
-   * ones a stop could not reach, and the ones of an earlier daemon life. Never throws.
+   * Free a machine process's buffer (its unmasked output) once it has exited: the machine refuses
+   * to release a running one. `proc`: a followed handle of it (its exit is awaited), or null when
+   * it has exited already.
+   */
+  private releaseWhenExited(connection: BoxConnection, procId: string, proc: BoxProcess | null): void {
+    const release = (): void => void connection.request("proc.release", { procId }).catch(() => undefined);
+    if (proc === null || proc.exitCode !== null || proc.signalCode !== null) {
+      release();
+      return;
+    }
+    proc.on("error", () => undefined);
+    proc.once("exit", release);
+    // The link dropped first: the next connect's sweep stops and releases it.
+    const onDetached = (): void => {
+      proc.off("detached", onDetached);
+      this.killLater(connection.boxId, procId);
+    };
+    proc.on("detached", onDetached);
+  }
+
+  /**
+   * A link connected: stop and release every run process there that no run follows or is starting
+   * — the ones a stop could not reach, and the ones of an earlier daemon life. Never throws.
    */
   private async sweep(connection: BoxConnection): Promise<void> {
     if (this.stopped) return;
     const pending = this.pendingKills.get(connection.boxId);
     this.pendingKills.delete(connection.boxId);
-    const stop = async (procId: string): Promise<boolean> => {
-      try {
-        await connection.request("proc.signal", { procId, signal: "SIGKILL" });
-      } catch {
-        // Already gone, or the link dropped again (then the release below fails too).
-      }
-      try {
-        await connection.request("proc.release", { procId });
-        return true;
-      } catch {
-        return connection.connected;
-      }
-    };
-    for (const procId of pending ?? []) {
-      if (!(await stop(procId))) this.killLater(connection.boxId, procId);
-    }
-    let listed: { procId: string; running: boolean }[];
+    let listed: { procId: string; running: boolean; outputBytes: number }[];
     try {
       listed = await connection.request("proc.list", {});
     } catch {
+      for (const procId of pending ?? []) this.killLater(connection.boxId, procId);
       return;
     }
     for (const proc of listed) {
-      if (!proc.procId.startsWith(RUN_ID_PREFIX) || pending?.has(proc.procId) || this.runs.get(proc.procId)?.running === true) continue;
-      await stop(proc.procId);
+      if (!proc.procId.startsWith(RUN_ID_PREFIX) || this.startingRuns.has(proc.procId) || this.runs.get(proc.procId)?.running === true) continue;
+      if (!proc.running) {
+        this.releaseWhenExited(connection, proc.procId, null);
+        continue;
+      }
+      let handle: BoxProcess | null = null;
+      try {
+        // Followed from its end (no output wanted): its exit says when the buffer can go.
+        handle = connection.attach(proc.procId, proc.outputBytes);
+      } catch {
+        this.killLater(connection.boxId, proc.procId);
+      }
+      if (handle) this.releaseWhenExited(connection, proc.procId, handle);
+      await connection.request("proc.signal", { procId: proc.procId, signal: "SIGKILL" }).catch(() => this.killLater(connection.boxId, proc.procId));
     }
   }
 
@@ -760,6 +817,7 @@ export class SecretRuns {
       throw new SecretsError(502, "RUN_FAILED", `The command could not be started on ${lookup.name}: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
     }
     let received = 0;
+    let current: BoxProcess = spawned;
     let unfollow: () => void = () => {};
     let reconnect: { unsubscribe: () => void; timer: unknown } | null = null;
     const stopReconnect = (): void => {
@@ -770,17 +828,17 @@ export class SecretRuns {
     };
     let killTimer: unknown = null;
     run.stop = (signal) => {
+      if (killTimer === null) {
+        // Its buffer on the machine (unmasked output) is freed once it has exited.
+        if (connection.connected) this.releaseWhenExited(connection, runId, current);
+        // Whatever is left of it after the grace period goes.
+        killTimer = this.clock.setTimer(() => this.signalMachine(connection, runId, "SIGKILL"), KILL_GRACE_MS);
+      }
       this.signalMachine(connection, runId, signal);
-      if (signal === "SIGKILL" || killTimer !== null) return;
-      killTimer = this.clock.setTimer(() => {
-        // Whatever is left of it goes, and its buffer on the machine (unmasked output) is freed.
-        this.signalMachine(connection, runId, "SIGKILL");
-        if (connection.connected) void connection.request("proc.release", { procId: runId }).catch(() => this.killLater(connection.boxId, runId));
-        else this.killLater(connection.boxId, runId);
-      }, KILL_GRACE_MS);
     };
     const follow = (proc: BoxProcess): void => {
       unfollow();
+      current = proc;
       proc.on("error", () => undefined);
       const onData = (chunk: Buffer | string): void => {
         const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
