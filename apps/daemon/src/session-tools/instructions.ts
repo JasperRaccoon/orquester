@@ -76,6 +76,13 @@ const IMAGES_LINE =
  */
 const MACHINES_LINE = "Owner's machines: list_machines shows the ones you may use (OS, state, SSH alias); use one only when the task needs it.";
 
+/**
+ * Secrets management: the one line added while its tools are advertised (the plugin is on). Without
+ * it an agent asks for a password the owner already saved (request_secret) instead of using it.
+ */
+const SECRETS_LINE =
+  "Saved secrets: a command needing a password, key or token the owner saved runs with run_with_secrets (list_secrets); don't ask for it.";
+
 const KNOWLEDGE_LINE_PREFIX = "Knowledge: ";
 const KNOWLEDGE_LINE_SUFFIX = ". Search it (knowledge_search) before deciding on these topics.";
 /** A name is clipped to this many code points in the line (collection names are ≤ 60 already). */
@@ -169,6 +176,8 @@ export interface OrquesterInstructionsInput {
   images?: boolean;
   /** Machines: `list_machines` is advertised to it (a machine is visible to agents; the machines line is added). */
   machines?: boolean;
+  /** Secrets management: `run_with_secrets` is advertised to it (the secrets line is added). */
+  secrets?: boolean;
   /**
    * Knowledge Graph: the names of the collections the chat can see while the plugin is on; absent
    * or empty = no knowledge line.
@@ -189,6 +198,7 @@ export function composeOrquesterInstructions(input: OrquesterInstructionsInput):
   if (input.devices === true) lines.push(DEVICES_LINE);
   if (input.images === true) lines.push(IMAGES_LINE);
   if (input.machines === true) lines.push(MACHINES_LINE);
+  if (input.secrets === true) lines.push(SECRETS_LINE);
   const knowledge =
     input.knowledgeGraphs && input.knowledgeGraphs.length > 1 ? knowledgeGraphsLine(input.knowledgeGraphs) : knowledgeLine(input.knowledgeCollections ?? []);
   if (knowledge !== null) lines.push(knowledge);

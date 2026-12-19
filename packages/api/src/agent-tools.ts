@@ -51,6 +51,8 @@ export const TOOLSET_IDS = [
   "images",
   // The owner's tailnet and paired machines (tailnet machines spec 2026-11-22 §4.1.8).
   "machines",
+  // Secrets management: commands run with the owner's saved secrets, which agents never read.
+  "secrets",
   // Tailnet previews: share a dev-server port on the daemon host's tailnet (tailnet machines spec §4.7.4).
   "tailnet"
 ] as const;
@@ -229,6 +231,13 @@ export const TOOLSETS: readonly ToolsetSpec[] = [
     id: "machines",
     label: "Your machines",
     tools: [read("list_machines"), act("wake_machine")]
+  },
+  // Secrets management: advertised only while the plugin is on (`session-tools/manifest.ts`). A
+  // command every named secret allows runs without a card; any other is an Admin card (never a grant).
+  {
+    id: "secrets",
+    label: "Secrets (commands you have not allowed need your approval)",
+    tools: [read("list_secrets"), admin("run_with_secrets"), read("get_secret_run"), act("cancel_secret_run")]
   },
   // Tailnet previews: advertised only while Tailscale on the daemon host can serve HTTPS
   // (`session-tools/manifest.ts`). No card: only tailnet members reach a share, and it ends with the chat.

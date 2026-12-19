@@ -407,3 +407,19 @@ test("a read-only store refusing the approval's write answers 503 AGENT_TOOLS_UN
   assert.ok((await h.registry.answer("t1", "a1", { decision: "approve" })).ok);
   assert.equal((await waiting).outcome, "approved");
 });
+
+test("remember: a card that offers it shows it and hands the choice to the waiting call; a card without one refuses it", async () => {
+  const h = harness();
+  const rememberOption = { label: "Always allow", hint: "Adds the command to the secret's allowed commands." };
+  const waiting = h.registry.open(card({ tool: "run_with_secrets", family: "secrets", rememberOption }), new AbortController().signal);
+  assert.deepEqual(h.registry.list("t1")[0]?.rememberOption, rememberOption);
+  assert.deepEqual(await h.registry.answer("t1", "a1", { decision: "approve", remember: true }), { ok: true, response: { ok: true, outcome: "approved" } });
+  assert.deepEqual(await waiting, { outcome: "approved", approvalId: "a1", remember: true });
+
+  const plain = h.registry.open(card(), new AbortController().signal);
+  const refused = await h.registry.answer("t1", "a2", { decision: "approve", remember: true });
+  assert.equal(refused.ok, false);
+  assert.ok(h.registry.isPending("a2"));
+  await h.registry.answer("t1", "a2", { decision: "approve" });
+  assert.deepEqual(await plain, { outcome: "approved", approvalId: "a2" });
+});

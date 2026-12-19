@@ -128,7 +128,8 @@ export class AgentToolsApprovalPort implements ApprovalPort {
         ...(card.reason !== undefined ? { reason: card.reason } : {}),
         sections,
         secretFields: card.secretFields,
-        grantOptions
+        grantOptions,
+        ...(card.rememberOption ? { rememberOption: card.rememberOption } : {})
       },
       signal,
       {

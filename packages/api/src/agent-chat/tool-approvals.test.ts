@@ -243,3 +243,41 @@ test("a summary never exceeds its cap, even when the flags alone do", () => {
     assert.equal(summary.sections[0]?.kind, "warning", "flags first in budget");
   }
 });
+
+test("remember: accepted only on a card that offers it, with an approval and without a grant", () => {
+  type Card = Parameters<typeof validateToolApprovalAnswer>[1];
+  const remembering: Card = { grantOptions: ["chat"], secretFields: [], rememberOption: { label: "Always allow", hint: "Kept in the Secrets panel." } };
+  const plain: Card = { grantOptions: [], secretFields: [] };
+  assert.deepEqual(validateToolApprovalAnswer({ decision: "approve", remember: true }, remembering), { ok: true, answer: { decision: "approve", remember: true } });
+  assert.deepEqual(validateToolApprovalAnswer({ decision: "approve", remember: false }, remembering), { ok: true, answer: { decision: "approve" } });
+  const refused: [Record<string, unknown>, Card][] = [
+    [{ decision: "approve", remember: true }, plain],
+    [{ decision: "approve", remember: true, grant: "chat" }, remembering],
+    [{ decision: "deny", remember: true }, remembering],
+    [{ decision: "approve", remember: "yes" }, remembering]
+  ];
+  for (const [body, offered] of refused) {
+    assert.equal(validateToolApprovalAnswer(body, offered).ok, false, JSON.stringify(body));
+  }
+});
+
+test("a summary keeps a well-formed remember option and drops it on a card this build cannot read", () => {
+  const base = {
+    approvalId: "a-1",
+    threadId: "t-1",
+    tool: "run_with_secrets",
+    kind: "admin",
+    family: "secrets",
+    title: "Run a command with secrets",
+    scope: { label: "Project" },
+    sections: [],
+    secretFields: [],
+    grantOptions: [],
+    requestedAt: "2026-12-19T10:00:00.000Z",
+    expiresAt: "2026-12-19T10:30:00.000Z"
+  };
+  const option = { label: "Always allow", hint: "Adds the command to the secret's allowed commands." };
+  assert.deepEqual(parseToolApprovalSummary({ ...base, rememberOption: option })?.rememberOption, option);
+  assert.equal(parseToolApprovalSummary({ ...base, family: "from-the-future", rememberOption: option })?.rememberOption, undefined);
+  assert.equal(parseToolApprovalSummary({ ...base, rememberOption: { label: "", hint: "x" } })?.rememberOption, undefined);
+});

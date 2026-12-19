@@ -44,10 +44,12 @@ export const BUILT_IN_PLUGINS: readonly PluginCatalogEntry[] = [
     updates: false
   },
   {
-    // Part of Orquester (no download); the secret-files service watches clones only while it's on.
+    // Part of Orquester (no download); the secret-files service watches clones, and agents run
+    // commands with the named secrets (`secrets/`), only while it's on. The id stays for stored settings.
     id: SECRET_FILES_PLUGIN_ID,
-    name: "Secret files",
-    description: "Keep each repo's secret files (.env and others) in one vault and synced to every clone.",
+    name: "Secrets management",
+    description:
+      "Keep secrets your agents use without reading them, and each repo's secret files (.env and others) synced to every clone.",
     source: { label: "JasperRaccoon/orquester", url: "https://github.com/JasperRaccoon/orquester" },
     provider: "Orquester",
     scope: "global",

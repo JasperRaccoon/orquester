@@ -205,11 +205,13 @@ export function ToolApprovalCard({
     }
   };
 
-  const approve = (grant?: ToolApprovalGrantScope): void => {
+  const approve = (grant?: ToolApprovalGrantScope, remember?: true): void => {
     if (!canApprove) return;
     const asked = card.secretFields.length > 0 ? { secrets: { ...secrets } } : {};
-    void send({ decision: "approve", ...(grant ? { grant } : {}), ...asked });
+    void send({ decision: "approve", ...(grant ? { grant } : {}), ...(remember ? { remember } : {}), ...asked });
   };
+  // "Always allow" (the secrets family): approve and have the tool remember this exact call.
+  const remember = card.rememberOption ?? null;
   const deny = (): void => {
     if (submitting) return;
     const reason = denyReason.trim();
@@ -489,6 +491,19 @@ export function ToolApprovalCard({
             <button type="button" className={cn(BUTTON, SECONDARY)} disabled={submitting} onClick={deny} data-deny="">
               Deny
             </button>
+            {remember !== null ? (
+              <button
+                type="button"
+                className={cn(BUTTON, SECONDARY)}
+                disabled={!canApprove}
+                onClick={approveClick(() => approve(undefined, true))}
+                {...approveKeys(() => approve(undefined, true))}
+                data-remember=""
+                title={approveBlocked ?? remember.hint}
+              >
+                {remember.label}
+              </button>
+            ) : null}
             <div className="inline-flex items-center">
               <button
                 type="button"

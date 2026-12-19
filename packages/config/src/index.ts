@@ -579,6 +579,11 @@ export function workflowSecretsPath(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "workflow-secrets.json");
 }
 
+/** The Secrets management plugin's named secrets and their allowed commands; 0600 — values never leave the daemon. */
+export function secretsStorePath(baseDir: string): string {
+  return joinPath(daemonConfigDir(baseDir), "secrets.json");
+}
+
 /** The Secret files vaults (spec 2026-10-19 §3): the index and the content blobs; mode 0700. */
 export function secretFilesDir(baseDir: string): string {
   return joinPath(daemonConfigDir(baseDir), "secret-files");
@@ -3589,6 +3594,7 @@ export * from "./auth-second-factor.ts";
 export * from "./session-profiles.ts";
 export * from "./repo-identities.ts";
 export * from "./secret-files.ts";
+export * from "./secrets.ts";
 export * from "./knowledge-linking.ts";
 export * from "./boxes.ts";
 export * from "./tooling.ts";

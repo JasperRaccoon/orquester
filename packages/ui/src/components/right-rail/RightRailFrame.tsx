@@ -6,6 +6,7 @@ import { serverViewOpen, useAppStore, useCurrentContext, type TabContext } from 
 import { RightRail } from "./RightRail";
 import { RightRailDock } from "./RightRailDock";
 import { useDevicesEnabled } from "../../lib/devices/hooks";
+import { useSecretFilesEnabled } from "../../lib/secret-files/hooks";
 import { useFollowAgentDevices } from "../../lib/devices/use-follow-agent";
 import { MobileSectionOverlay } from "./MobileSections";
 import { RIGHT_RAIL_PANEL_ORDER, visibleRailPanels } from "./panels";
@@ -111,7 +112,12 @@ export const RightRailFrame: React.FC<{ children: React.ReactNode }> = ({ childr
   const railState = useRightRailState();
   // Devices: the Device panel exists only while its plugin is on.
   const devicesOn = useDevicesEnabled();
-  const panels = React.useMemo(() => visibleRailPanels(RIGHT_RAIL_PANEL_ORDER, devicesOn), [devicesOn]);
+  // Secrets: the panel exists only while the Secrets management plugin is on.
+  const secretsOn = useSecretFilesEnabled();
+  const panels = React.useMemo(
+    () => visibleRailPanels(RIGHT_RAIL_PANEL_ORDER, { devices: devicesOn, secrets: secretsOn }),
+    [devicesOn, secretsOn]
+  );
   const open = railState.open !== null && panels.includes(railState.open) ? railState.open : null;
   // Devices §10.2: the rail opens on a device an agent opened for the visible chat (desktop only).
   useFollowAgentDevices(devicesOn && isDesktop && projectPath !== null);
