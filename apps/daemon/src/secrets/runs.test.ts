@@ -17,7 +17,6 @@ const VALUE = "hunter2-Sup3r";
 
 async function setup(t: TestContext, machines: SecretRunMachinesPort | null = null) {
   const root = await mkdtemp(join(tmpdir(), "orquester-secret-runs-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const workspacesDir = join(root, "workspaces");
   const project = join(workspacesDir, "acme", "app");
   await mkdir(join(project, "sub"), { recursive: true });
@@ -32,7 +31,12 @@ async function setup(t: TestContext, machines: SecretRunMachinesPort | null = nu
   await service.load();
   const secret = await service.create({ name: "KS_PASS", value: VALUE, projectPath: project }, USER_PRINCIPAL);
   const runs = new SecretRuns({ secrets: service, machines: () => machines, hostEnv: () => ({ PATH: process.env.PATH ?? "/usr/bin:/bin" }) });
-  t.after(() => runs.shutdown());
+  // Runs stop, and the `lastUsedAt` writes they started land, before the directory goes.
+  t.after(async () => {
+    runs.shutdown();
+    await service.flush();
+    await rm(root, { recursive: true, force: true });
+  });
   return { service, runs, secret, project };
 }
 
