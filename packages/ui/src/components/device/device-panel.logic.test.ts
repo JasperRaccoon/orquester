@@ -13,6 +13,7 @@ import {
   inputTakesOver,
   nextRotation,
   pickerGroups,
+  pickerSections,
   rotateControl,
   streamAvailability,
 } from "./device-panel.logic.ts";
@@ -222,6 +223,17 @@ describe("picker", () => {
     assert.match(none[0]!.rows[0]!.hint ?? "", /rent/i);
     const limit = pickerGroups({ profiles, hosts: [host({ capacity: { used: 4, total: 4 } })], settings: settings(), chatLeases: 3, macHourlyUsd: null });
     assert.ok(limit[0]!.rows.every((row) => !row.enabled));
+  });
+  it("starts on a machine that opens now rather than one that queues or can't", () => {
+    const machine = (id: string, patch: Partial<DeviceHostSummary>) => host({ id, kind: "byo", label: id, ...patch });
+    const android = (hosts: DeviceHostSummary[]) =>
+      pickerSections(pickerGroups({ profiles, hosts, settings: settings(), chatLeases: 0, macHourlyUsd: null, rentable: [] })).find((section) => section.platform === "android")!;
+    const full = host({ capacity: { used: 4, total: 4 } });
+    const free = machine("box:free", {});
+    const offline = machine("box:off", { status: "unreachable" });
+    assert.equal(android([full, offline, free]).preferred.key, "box:free");
+    assert.equal(android([offline, full]).preferred.key, full.id);
+    assert.equal(android([offline]).preferred.key, "box:off");
   });
   it("limits the picker to configured profiles", () => {
     const mac = host({ id: "box:b1", kind: "box", platforms: ["ios"], capacity: { used: 1, total: 3 } });

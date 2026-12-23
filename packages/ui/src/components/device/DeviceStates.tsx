@@ -4,15 +4,15 @@
  */
 
 import React from "react";
-import { AlertTriangle, Check, Loader2, Plus, Settings2, Smartphone, Tablet, TabletSmartphone, Unplug, WifiOff, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronsUpDown, Loader2, Plus, Settings2, Smartphone, Tablet, TabletSmartphone, Unplug, WifiOff, X } from "lucide-react";
 
 import type { DeviceFormFactor, DeviceLeaseSummary, DevicePlatform, DeviceProfile } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
 import { PANE_BAR, PANE_BAR_LINE } from "../files/pane-bar";
 import { ScreenState } from "../desktop/ScreenState";
-import { ActivityPulse, Badge, Button, Glide, IconButton } from "../ui";
-import { lostDeviceText, pickerRowKey, type BootStep, type PickerGroup } from "./device-panel.logic";
+import { ActivityPulse, AdaptiveMenu, Badge, Button, DropdownItem, Glide, IconButton } from "../ui";
+import { lostDeviceText, pickerRowKey, pickerSections, type BootStep, type PickerGroup, type PickerRow, type PickerSection } from "./device-panel.logic";
 
 // ---------------------------------------------------------------------------
 // Glyphs and small pieces
@@ -154,7 +154,15 @@ export function DevicePicker(props: {
   onSettings: () => void;
   onCancel?: () => void;
 }): React.ReactElement {
-  const empty = props.groups.length === 0;
+  const [chosen, setChosen] = React.useState<Readonly<Record<string, string>>>({});
+  const shown = pickerSections(props.groups).map((section) => ({
+    section,
+    group: section.machines.find((machine) => machine.key === chosen[section.key]) ?? section.preferred
+  }));
+  const empty = shown.length === 0;
+  // One reason for every list (the chat's limit) is said once, above them.
+  const reasons = new Set(shown.map(({ group }) => group.rows[0]!.reason));
+  const blocked = shown.length > 1 && reasons.size === 1 ? [...reasons][0]! : null;
   return (
     <div className="ac-scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6 pt-5" data-device-picker="">
       <div className="mb-5 flex items-start gap-3">
@@ -186,78 +194,147 @@ export function DevicePicker(props: {
           </Button>
         </div>
       ) : null}
-      <div className="flex flex-col gap-6">
-        {props.groups.map((group) => (
-          <section key={group.key} aria-label={group.title}>
-            <div className="mb-1 flex min-w-0 items-center gap-1.5">
-              <PlatformGlyph platform={group.platform} className="shrink-0 text-neutral-400" />
-              <h4 className="truncate text-xs font-medium text-neutral-300">{group.title}</h4>
-            </div>
-            {/* Where they run and what opening one costs, before the buttons. */}
-            {group.note ? <p className="mb-1 text-xs text-pretty text-neutral-400">{group.note}</p> : null}
-            {group.problems?.map((problem) => (
-              <p key={problem.code} className="mb-1 mt-1 flex items-start gap-1.5 text-xs text-neutral-300">
-                <AlertTriangle size={13} aria-hidden className="mt-0.5 shrink-0 text-warn" />
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {problem.message}
-                  {problem.fix ? (
-                    <>
-                      {" "}
-                      <span className="text-neutral-500">Fix:</span> <span className="select-text text-neutral-300">{problem.fix}</span>
-                    </>
-                  ) : null}
-                </span>
-              </p>
-            ))}
-            <ul className="divide-y divide-neutral-800/60">
-              {group.rows.map((row) => {
-                const opening = props.opening === pickerRowKey(row);
-                return (
-                  <li key={row.profile.id} className="flex min-h-12 items-center gap-3 py-2" aria-disabled={!row.enabled || undefined} title={row.hint ?? undefined}>
-                    <FormFactorIcon formFactor={row.profile.formFactor} className={row.enabled ? "text-neutral-400" : "text-neutral-600"} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline gap-2">
-                        <span className={cn("truncate text-ui font-medium", row.enabled ? "text-neutral-100" : "text-neutral-400")}>{row.profile.label}</span>
-                        <span className="shrink-0 text-xs text-neutral-500">{row.profile.os}</span>
-                      </div>
-                      {row.reason ? (
-                        <p className="mt-0.5 text-xs text-neutral-500">
-                          {row.reason}{" "}
-                          {/Settings/.test(row.reason) ? (
-                            <button type="button" onClick={props.onSettings} className="inline-flex items-center gap-1 rounded font-medium text-neutral-200 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:min-h-8">
-                              <Settings2 size={12} aria-hidden />
-                              Open
-                            </button>
-                          ) : null}
-                        </p>
-                      ) : null}
-                    </div>
-                    {row.enabled ? (
+      {blocked ? <PickerReason reason={blocked} onSettings={props.onSettings} className="mb-5" /> : null}
+      <div className="flex flex-col gap-7">
+        {shown.map(({ section, group }) => {
+          const { badge, reason } = group.rows[0]!;
+          return (
+            <section key={section.key} aria-label={section.title}>
+              <div className="flex min-h-8 min-w-0 items-center gap-2">
+                <PlatformGlyph platform={section.platform} className="shrink-0 text-neutral-400" />
+                <h4 className="truncate text-ui font-medium text-neutral-100">{section.title}</h4>
+                {badge !== "Ready" ? <Badge className="shrink-0">{badge}</Badge> : null}
+                <MachineChoice section={section} group={group} onChoose={(key) => setChosen((prev) => ({ ...prev, [section.key]: key }))} />
+              </div>
+              {/* Where they run and what opening one costs, before the devices. */}
+              {group.note ? <p className="text-xs text-pretty text-neutral-400">{group.note}</p> : null}
+              {reason && !blocked ? <PickerReason reason={reason} onSettings={props.onSettings} /> : null}
+              {group.problems?.map((problem) => (
+                <p key={problem.code} className="mt-1 flex items-start gap-1.5 text-xs text-neutral-300">
+                  <AlertTriangle size={13} aria-hidden className="mt-0.5 shrink-0 text-warn" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {problem.message}
+                    {problem.fix ? (
                       <>
-                        {row.badge !== "Ready" ? <span className="hidden shrink-0 text-xs text-neutral-500 min-[360px]:inline">{row.badge}</span> : null}
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={props.opening !== null}
-                          onClick={() => props.onOpen(row.profile, row.hostId)}
-                          aria-label={`${row.action === "queue" ? "Queue" : "Open"} ${row.profile.label}`}
-                          title={row.hint ?? undefined}
-                        >
-                          {opening ? <Spinner /> : null}
-                          {opening ? "Opening" : row.action === "queue" ? "Queue" : "Open"}
-                        </Button>
+                        {" "}
+                        <span className="text-neutral-500">Fix:</span> <span className="select-text text-neutral-300">{problem.fix}</span>
                       </>
-                    ) : (
-                      <Badge>{row.badge}</Badge>
-                    )}
+                    ) : null}
+                  </span>
+                </p>
+              ))}
+              <ul className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(6.25rem,1fr))] gap-2">
+                {group.rows.map((row) => (
+                  <li key={row.profile.id} className="flex">
+                    <DeviceTile row={row} opening={props.opening === pickerRowKey(row)} busy={props.opening !== null} onOpen={() => props.onOpen(row.profile, row.hostId)} />
                   </li>
-                );
-              })}
-            </ul>
-          </section>
-        ))}
+                ))}
+              </ul>
+            </section>
+          );
+        })}
       </div>
     </div>
+  );
+}
+
+/** Why nothing here opens, with the way to Settings when that is where it is fixed. */
+function PickerReason({ reason, onSettings, className }: { reason: string; onSettings: () => void; className?: string }) {
+  return (
+    <p className={cn("text-xs text-pretty text-neutral-400", className)}>
+      {reason}{" "}
+      {/Settings/.test(reason) ? (
+        <button
+          type="button"
+          onClick={onSettings}
+          className="rounded font-medium text-neutral-100 underline decoration-neutral-600 underline-offset-2 transition-colors hover:decoration-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:min-h-8"
+        >
+          Open settings
+        </button>
+      ) : null}
+    </p>
+  );
+}
+
+/** Where a section's devices run: the machine's name, and a menu to change it when there is more than one. */
+function MachineChoice({ section, group, onChoose }: { section: PickerSection; group: PickerGroup; onChoose: (key: string) => void }) {
+  if (group.research || group.title === section.title) return null;
+  if (section.machines.length === 1) return <span className="ml-auto min-w-0 truncate text-xs text-neutral-400">{group.title}</span>;
+  return (
+    <div className="-mr-2 ml-auto min-w-0">
+      <AdaptiveMenu
+        title={`Run ${section.title} on`}
+        ariaLabel={`Run ${section.title} on`}
+        align="right"
+        width="w-72"
+        focusOnOpen
+        triggerClassName="max-w-full"
+        trigger={
+          <Button size="sm" variant="ghost" aria-label={`Runs on ${group.title}. Change machine`} className="max-w-full gap-1 px-2">
+            <span className="truncate">{group.title}</span>
+            <ChevronsUpDown size={12} aria-hidden className="shrink-0 text-neutral-500" />
+          </Button>
+        }
+      >
+        {section.machines.map((machine) => {
+          const { badge, reason } = machine.rows[0]!;
+          return (
+            <DropdownItem key={machine.key} onClick={() => onChoose(machine.key)} icon={machine.key === group.key ? <Check size={14} aria-label="Chosen" /> : <span />}>
+              <span className={cn("block truncate font-medium", reason ? "text-neutral-400" : "text-neutral-100")}>{machine.title}</span>
+              <span className="block truncate text-xs text-neutral-400">{reason ? badge : (machine.note ?? badge)}</span>
+            </DropdownItem>
+          );
+        })}
+      </AdaptiveMenu>
+    </div>
+  );
+}
+
+/** One device to open: its outline, whose screen lights up under the pointer and moves while it opens. */
+function DeviceTile({ row, opening, busy, onOpen }: { row: PickerRow; opening: boolean; busy: boolean; onOpen: () => void }) {
+  const { profile } = row;
+  const verb = row.action === "queue" ? "Queue" : "Open";
+  return (
+    <button
+      type="button"
+      disabled={!row.enabled || busy}
+      onClick={onOpen}
+      aria-label={`${verb} ${profile.label}`}
+      aria-busy={opening || undefined}
+      title={row.hint ?? undefined}
+      className={cn(
+        "group/tile flex w-full flex-col items-center rounded-lg bg-neutral-900 px-1.5 pb-2.5 pt-3 text-center transition-[background-color,opacity] duration-150",
+        "enabled:can-hover:hover:bg-neutral-800 enabled:active:bg-neutral-800",
+        "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+        !opening && "disabled:opacity-45"
+      )}
+    >
+      <span aria-hidden className="mb-2.5 flex h-14 items-center justify-center">
+        <DeviceOutline platform={profile.platform} formFactor={profile.formFactor} opening={opening} />
+      </span>
+      <span className="text-xs font-medium leading-4 text-balance text-neutral-100">{profile.label}</span>
+      <span className="mt-0.5 text-micro text-neutral-400">{opening ? "Opening…" : row.action === "queue" ? "Queue" : profile.os}</span>
+    </button>
+  );
+}
+
+function DeviceOutline({ platform, formFactor, opening }: { platform: DevicePlatform; formFactor: DeviceFormFactor; opening: boolean }) {
+  return (
+    <span
+      className={cn(
+        "relative flex items-center justify-center border-[1.5px] border-neutral-500 transition-[transform,border-color,background-color] duration-200 ease-out motion-reduce:transition-none",
+        "group-enabled/tile:can-hover:group-hover/tile:-translate-y-0.5 group-enabled/tile:can-hover:group-hover/tile:border-accent group-enabled/tile:can-hover:group-hover/tile:bg-accent/15",
+        opening && "border-accent bg-accent/15",
+        formFactor === "phone" ? "h-14 w-7 rounded-[7px]" : formFactor === "tablet" ? "h-14 w-[2.625rem] rounded-md" : "h-[3.125rem] w-12 rounded-md"
+      )}
+    >
+      {/* An iPhone's island, an Android's camera hole. */}
+      {formFactor === "tablet" ? null : (
+        <span className={cn("absolute top-1 rounded-full bg-neutral-500", platform === "ios" ? "h-[3px] w-2" : "h-[3px] w-[3px]", formFactor === "foldable" && "right-2")} />
+      )}
+      {formFactor === "foldable" ? <span className="absolute inset-y-0 left-1/2 w-px bg-neutral-700" /> : null}
+      {opening ? <ActivityPulse size={12} /> : null}
+    </span>
   );
 }
 
