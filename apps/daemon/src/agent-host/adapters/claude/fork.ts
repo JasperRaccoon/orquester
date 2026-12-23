@@ -20,10 +20,18 @@
 
 import type { ClaudeHistoryReader } from "./history.ts";
 import {
+  buildClaudeResumeCursor,
   claudeTurnBoundariesFromCursor,
-  type ClaudeResumeCursor
+  type ClaudeResumeCursor,
+  type ClaudeTurnBoundary
 } from "./cursor.ts";
-import { planClaudeRollbackById, type ClaudeHistoryMessage } from "./rollback.ts";
+import {
+  planClaudeRollbackById,
+  remapClaudeForkTurnBoundaries,
+  ROLLBACK_BOUNDARY_UNAVAILABLE,
+  ROLLBACK_FORK_MISALIGNED,
+  type ClaudeHistoryMessage
+} from "./rollback.ts";
 
 export const CLAUDE_FORK_EMPTY_HISTORY =
   "Claude has no saved conversation for this thread yet, so there is nothing to fork.";
@@ -35,11 +43,12 @@ export const CLAUDE_FORK_EMPTY_HISTORY =
  */
 function visibleMessages(
   messages: readonly ClaudeHistoryMessage[],
-  cursor: ClaudeResumeCursor
+  cursor: Pick<ClaudeResumeCursor, "resumeSessionAt">
 ): readonly ClaudeHistoryMessage[] {
   if (cursor.resumeSessionAt === undefined) return messages;
   const index = messages.findIndex((message) => message.uuid === cursor.resumeSessionAt);
-  return index === -1 ? messages : messages.slice(0, index + 1);
+  if (index === -1) throw new Error(ROLLBACK_BOUNDARY_UNAVAILABLE);
+  return messages.slice(0, index + 1);
 }
 
 /**
@@ -57,29 +66,83 @@ export async function forkClaudeConversation(input: {
   /** The live source session's compaction record, when one is live; else undefined. */
   preservedUuids?: readonly string[] | undefined;
 }): Promise<ClaudeResumeCursor> {
-  const sessionId = input.cursor.resume;
-  const messages = visibleMessages(
-    await input.history.readMessages({ sessionId, cwd: input.cwd }),
-    input.cursor
-  );
-  let upToMessageId: string | undefined;
-  if (input.firstRemovedTurnId === null) {
-    upToMessageId = messages.at(-1)?.uuid;
-  } else {
-    if (messages.length === 0) throw new Error(CLAUDE_FORK_EMPTY_HISTORY);
-    const plan = planClaudeRollbackById({
-      messages,
-      boundaries: claudeTurnBoundariesFromCursor(input.cursor),
-      firstRemovedTurnId: input.firstRemovedTurnId,
-      preservedUuids: input.preservedUuids
-    });
-    upToMessageId = plan.rollbackAt;
-  }
-  if (upToMessageId === undefined) {
-    throw new Error(CLAUDE_FORK_EMPTY_HISTORY);
-  }
-  const fork = await input.history.fork({ sessionId, upToMessageId, cwd: input.cwd });
-  // The minimal form a create-time resume uses (§6.1): the child's first
-  // session start refreshes every other field itself.
+  const fork = await forkClaudeAtTurn(input.history, {
+    sessionId: input.cursor.resume,
+    cwd: input.cwd,
+    resumeSessionAt: input.cursor.resumeSessionAt,
+    boundaries: claudeTurnBoundariesFromCursor(input.cursor),
+    firstRemovedTurnId: input.firstRemovedTurnId,
+    preservedUuids: input.preservedUuids
+  });
+  if (fork.sessionId === null) throw new Error(CLAUDE_FORK_EMPTY_HISTORY);
+  // A new child projects its own turn ids on resume. A rewind needs the pairs below.
   return { threadId: input.threadId, resume: fork.sessionId };
+}
+
+export interface ClaudeForkRequest {
+  sessionId: string;
+  cwd: string;
+  resumeSessionAt?: string;
+  boundaries: readonly ClaudeTurnBoundary[];
+  firstRemovedTurnId: string | null;
+  preservedUuids?: readonly string[];
+}
+
+export interface ClaudeForkResult {
+  /** Explicitly null only for a rewind that removed every turn. */
+  sessionId: string | null;
+  retained: ClaudeTurnBoundary[];
+  droppedTurnIds: string[];
+}
+
+/** A rewind preserves the host's ids across the fork, including on a cold start. */
+export function claudeRewindCursor(threadId: string, fork: ClaudeForkResult): ClaudeResumeCursor | undefined {
+  if (fork.sessionId === null) return undefined;
+  return buildClaudeResumeCursor({
+    threadId,
+    sessionId: fork.sessionId,
+    turnStartMessageIds: fork.retained.map((boundary) => boundary.uuid),
+    turnBoundaries: fork.retained
+  });
+}
+
+/**
+ * The same cut and validation for a rewind and a child tab. Run beside the
+ * transcript when possible so only the turn ids go through the worker pipe.
+ */
+export async function forkClaudeAtTurn(
+  history: ClaudeHistoryReader,
+  input: ClaudeForkRequest
+): Promise<ClaudeForkResult> {
+  const local = await history.forkAtTurn?.(input);
+  if (local !== undefined) return local;
+  const { sessionId, cwd, firstRemovedTurnId } = input;
+  const messages = visibleMessages(await history.readMessages({ sessionId, cwd }), input);
+  if (messages.length === 0) throw new Error(CLAUDE_FORK_EMPTY_HISTORY);
+  const plan = firstRemovedTurnId === null
+    ? undefined
+    : planClaudeRollbackById({
+        messages,
+        boundaries: input.boundaries,
+        firstRemovedTurnId,
+        preservedUuids: input.preservedUuids
+      });
+  const droppedTurnIds = plan?.dropped.map((boundary) => boundary.turnId) ?? [];
+  const upToMessageId = plan === undefined ? messages.at(-1)!.uuid : plan.rollbackAt;
+  if (upToMessageId === undefined) return { sessionId: null, retained: [], droppedTurnIds };
+
+  const fork = await history.fork({ sessionId, upToMessageId, cwd });
+  const retained = plan?.retained ?? [];
+  const remapped = remapClaudeForkTurnBoundaries(
+    messages,
+    await history.readMessages({ sessionId: fork.sessionId, cwd }),
+    plan?.firstRemoved ?? messages.length,
+    retained.map((boundary) => boundary.uuid)
+  );
+  if (!remapped) throw new Error(ROLLBACK_FORK_MISALIGNED);
+  return {
+    sessionId: fork.sessionId,
+    retained: retained.map(({ turnId }, index) => ({ turnId, uuid: remapped[index]! })),
+    droppedTurnIds
+  };
 }

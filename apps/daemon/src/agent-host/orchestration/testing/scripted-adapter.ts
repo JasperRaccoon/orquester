@@ -327,7 +327,7 @@ export function createScriptedAdapter(options: ScriptedAdapterOptions = {}): Scr
       threadId: string,
       numTurns: number,
       target?: RollbackTarget
-    ): Promise<ThreadSnapshot> {
+    ): Promise<void> {
       // `target` is the cut by turn id (§5.5) — recorded whole, because naming
       // the right turns is the whole point of it.
       calls.push({
@@ -335,7 +335,6 @@ export function createScriptedAdapter(options: ScriptedAdapterOptions = {}): Scr
         threadId,
         detail: { numTurns, ...(target !== undefined ? { target } : {}) }
       });
-      return { threadId, turns: [] };
     },
 
     listSessions(): ProviderSession[] {

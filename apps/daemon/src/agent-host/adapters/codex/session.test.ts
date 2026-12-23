@@ -1917,13 +1917,50 @@ describe("codex session — compaction", () => {
 });
 
 describe("codex session — rollback", () => {
+  it("does not replace a conversation with a fresh one if a rewind cannot resume it", async () => {
+    const r = rig({ failResume: true }, { resumeCursor: { threadId: "gone" }, requireResume: true });
+    await assert.rejects(() => r.session.start(), /thread not found/);
+    assert.equal(sentFrames(r.received(), "thread/start").length, 0);
+  });
+
+  it("rewinds a legacy thread through a verified fork and continues on its new cursor", async () => {
+    const r = rig({
+      threadId: "old",
+      historyMode: "legacy",
+      historyTurnIds: ["t3", "t2", "t1"],
+      turnsPageSize: 2,
+      forkThreadId: "cut",
+      forkHistoryTurnIds: ["t1"]
+    }, { resumeCursor: { threadId: "old" } });
+    await r.session.start();
+    const replacement = await r.session.rollbackThread(2, {
+      firstRemovedTurnId: "t2", droppedTurnIds: ["t2", "t3"], retainedTurnIds: ["t1"]
+    });
+    assert.deepEqual(replacement?.resumeCursor, { threadId: "cut" });
+    assert.deepEqual((await r.session.readThread()).turns.map((turn) => turn.id), ["t1"]);
+    assert.equal(sentFrames(r.received(), "thread/revert").length, 0);
+    const [fork] = sentFrames(r.received(), "thread/fork");
+    assert.equal(fork?.beforeTurnId, "t2");
+    assert.equal(fork?.deferGoalContinuation, true);
+    assert.deepEqual(sentFrames(r.received(), "thread/unsubscribe"), [{ threadId: "old" }]);
+  });
+
+  it("keeps the original legacy thread when a fork ignored the cut", async () => {
+    const r = rig({ threadId: "old", historyMode: "legacy", historyTurnIds: ["t2", "t1"], forkThreadId: "uncut" });
+    await r.session.start();
+    await assert.rejects(() => r.session.rollbackThread(1), /did not preserve/);
+    assert.deepEqual(r.session.summary().resumeCursor, { threadId: "old" });
+    await r.session.readThread();
+    assert.deepEqual(sentFrames(r.received(), "thread/unsubscribe"), [{ threadId: "uncut" }]);
+  });
+
   it("never calls the dead thread/rollback; it lists turns then reverts", async () => {
     const r = rig({
       historyTurnIds: ["turn-newest", "turn-older", "turn-oldest"],
       turns: [{ kind: "text", text: "a" }]
     });
     await r.session.start();
-    const snapshot = await r.session.rollbackThread(1);
+    await r.session.rollbackThread(1);
 
     assert.equal(sentFrames(r.received(), "thread/rollback").length, 0, "that endpoint is dead");
     const [list] = sentFrames(r.received(), "thread/turns/list");
@@ -1934,8 +1971,8 @@ describe("codex session — rollback", () => {
       "turn-newest",
       "rolling back one turn reverts before the newest"
     );
-    // The revert response's `turns` is always empty; the snapshot is
-    // re-hydrated through thread/turns/list.
+    // History is still available to an explicit reader.
+    const snapshot = await r.session.readThread();
     assert.equal(snapshot.threadId, "thread-1");
     assert.equal(snapshot.turns.length, 3);
     assert.equal(snapshot.turns[0]!.id, "turn-oldest", "the snapshot reads oldest-first");
@@ -1957,7 +1994,7 @@ describe("codex session — rollback", () => {
       turns: [{ kind: "text", text: "a" }]
     });
     await r.session.start();
-    const snapshot = await r.session.rollbackThread(2, {
+    await r.session.rollbackThread(2, {
       firstRemovedTurnId: "turn-2",
       droppedTurnIds: ["turn-2", "turn-3"],
       retainedTurnIds: ["turn-1"]
@@ -1970,10 +2007,9 @@ describe("codex session — rollback", () => {
       "turn-2",
       "the id wins; a count of 2 would have reverted before turn-compact"
     );
-    // Re-hydrated through thread/turns/list AFTER the revert, as on the count path.
+    // Nothing after the acknowledgement can turn a committed revert into a failure.
     const methods = r.received().map((frame) => frame.method);
-    assert.ok(methods.lastIndexOf("thread/turns/list") > methods.indexOf("thread/revert"));
-    assert.equal(snapshot.threadId, "thread-1");
+    assert.ok(methods.lastIndexOf("thread/turns/list") < methods.indexOf("thread/revert"));
   });
 
   it("refuses a turn the thread no longer holds, and reverts nothing", async () => {

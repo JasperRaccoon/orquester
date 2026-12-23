@@ -454,6 +454,7 @@ export const createCodexAdapter: AdapterFactory = async (
       runtimeMode: input.runtimeMode,
       modelSelection: input.modelSelection,
       ...(input.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
+      ...(input.requireResume ? { requireResume: true } : {}),
       // Goals §4.6, §6.2.2: the fold's goal, so only a real change is a row,
       // and whether this start is an account switch that must carry it.
       ...(input.knownGoal !== undefined ? { knownGoal: input.knownGoal } : {}),
@@ -562,7 +563,7 @@ export const createCodexAdapter: AdapterFactory = async (
       threadId: string,
       numTurns: number,
       target?: RollbackTarget
-    ): Promise<ThreadSnapshot> {
+    ): Promise<ProviderSession | void> {
       appContexts.delete(threadId);
       return requireSession(threadId).rollbackThread(numTurns, target);
     },

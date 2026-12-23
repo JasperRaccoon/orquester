@@ -135,9 +135,11 @@ const NATIVE_FILE_PART_MAX_BYTES = 20 * 1024 * 1024;
 interface OpenCodeResumeCursor {
   schemaVersion: typeof OPENCODE_RESUME_VERSION;
   sessionId: string;
+  /** Original turn id and its current message id after a rewind. */
+  forkedMessageIds?: Array<[string, string]>;
 }
 
-export function parseOpenCodeResume(raw: unknown): { sessionId: string } | undefined {
+export function parseOpenCodeResume(raw: unknown): OpenCodeResumeCursor | undefined {
   if (!isRecord(raw)) {
     return undefined;
   }
@@ -147,7 +149,14 @@ export function parseOpenCodeResume(raw: unknown): { sessionId: string } | undef
   if (typeof raw.sessionId !== "string" || raw.sessionId.trim().length === 0) {
     return undefined;
   }
-  return { sessionId: raw.sessionId.trim() };
+  const cursor: OpenCodeResumeCursor = { schemaVersion: OPENCODE_RESUME_VERSION, sessionId: raw.sessionId.trim() };
+  if (Array.isArray(raw.forkedMessageIds)) {
+    cursor.forkedMessageIds = raw.forkedMessageIds.filter(
+      (pair): pair is [string, string] =>
+        Array.isArray(pair) && pair.length === 2 && pair.every((id) => typeof id === "string" && id.length > 0)
+    );
+  }
+  return cursor;
 }
 
 /** `msg_` + 48-bit sortable time + 14 random alnum — OpenCode's own shape. */
@@ -232,6 +241,7 @@ interface StartOpenCodeSessionInput {
   modelSelection: ModelSelection;
   runtimeMode: RuntimeMode;
   resumeCursor?: unknown;
+  requireResume?: boolean;
   /**
    * `provider/model → limit.context` off the server's catalogue (§7.6). Passed
    * whole rather than as the one resolved number so an in-session model switch
@@ -292,8 +302,7 @@ export class OpenCodeThreadSession {
    * the session this thread points at now. A rollback fork re-mints every
    * message id (fixtures README observation 17) while the fold keeps the ids
    * it saw, so a later rewind to a turn an earlier one kept must be
-   * translated. Filled by `rememberFork`; in memory only, so after a host
-   * restart such a rewind refuses rather than guesses.
+   * translated. Filled by `rememberFork` and restored with the cursor.
    */
   private forkedMessageIds = new Map<string, string>();
   /** The thread's session-tool server, revoked when this session ends. */
@@ -377,7 +386,7 @@ export class OpenCodeThreadSession {
           timeoutMs: AGENT_HOST_DEADLINES.sessionOpenMs
         });
       } catch (error) {
-        if (!isOpenCodeNotFound(error)) {
+        if (input.requireResume || !isOpenCodeNotFound(error)) {
           throw error;
         }
         deps.ctx.logger.warn("opencode resume session is gone; starting fresh", {
@@ -387,6 +396,10 @@ export class OpenCodeThreadSession {
       }
     }
 
+    if (input.requireResume && (adopted === undefined || !sameDirectory(adopted.directory, input.cwd))) {
+      // The usual directory-move fork would replace every id the cut names.
+      throw new Error("Cannot rewind without the saved OpenCode conversation in this directory.");
+    }
     let sessionInfo: OpenCodeSessionInfo;
     let resumed = false;
     if (adopted !== undefined && sameDirectory(adopted.directory, input.cwd)) {
@@ -443,13 +456,14 @@ export class OpenCodeThreadSession {
       runtimeMode: input.runtimeMode,
       ...(contextMaxTokens !== undefined ? { contextMaxTokens } : {})
     });
+    const restoredCursor = resumed && resume?.sessionId === sessionInfo.id ? resume : undefined;
     const record: ProviderSession = {
       threadId: input.threadId,
       status: "starting",
       runtimeMode: input.runtimeMode,
       cwd: input.cwd,
       model: input.modelSelection.model,
-      resumeCursor: {
+      resumeCursor: restoredCursor ?? {
         schemaVersion: OPENCODE_RESUME_VERSION,
         sessionId: sessionInfo.id
       } satisfies OpenCodeResumeCursor,
@@ -470,6 +484,9 @@ export class OpenCodeThreadSession {
       deniedRules,
       deniedServers
     });
+    if (restoredCursor?.forkedMessageIds) {
+      session.forkedMessageIds = new Map(restoredCursor.forkedMessageIds);
+    }
 
     session.emit({
       ...session.base({}),
@@ -540,7 +557,11 @@ export class OpenCodeThreadSession {
   }
 
   get resumeCursor(): OpenCodeResumeCursor {
-    return { schemaVersion: OPENCODE_RESUME_VERSION, sessionId: this.state.openCodeSessionId };
+    return {
+      schemaVersion: OPENCODE_RESUME_VERSION,
+      sessionId: this.state.openCodeSessionId,
+      ...(this.forkedMessageIds.size > 0 ? { forkedMessageIds: [...this.forkedMessageIds] } : {})
+    };
   }
 
   // -- event plumbing -----------------------------------------------------
@@ -2594,7 +2615,7 @@ export class OpenCodeThreadSession {
         throw error;
       }
 
-      this.rememberFork(list, forked);
+      this.rememberFork(list, forked, target?.retainedTurnIds);
       await this.settlePendingRequests().catch(() => undefined);
       // The fork leaves the source session's children behind, and their work
       // with the abandoned branch: closed on our books first — every open
@@ -2674,7 +2695,8 @@ export class OpenCodeThreadSession {
    */
   private rememberFork(
     source: readonly OpenCodeMessageWithParts[],
-    fork: readonly OpenCodeMessageWithParts[]
+    fork: readonly OpenCodeMessageWithParts[],
+    retainedTurnIds: readonly string[] | undefined
   ): void {
     const moved = new Map<string, string>();
     const aligned = fork.every((entry, index) => {
@@ -2698,6 +2720,14 @@ export class OpenCodeThreadSession {
     }
     for (const [from, to] of moved) {
       carried.set(from, to);
+    }
+    // Keep only ids the host can name, avoiding every intermediate tool
+    // message in the persisted cursor. Legacy count-only callers lack this list.
+    if (retainedTurnIds !== undefined) {
+      const retained = new Set(retainedTurnIds);
+      for (const id of carried.keys()) {
+        if (!retained.has(id)) carried.delete(id);
+      }
     }
     this.forkedMessageIds = carried;
   }

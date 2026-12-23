@@ -36,9 +36,9 @@ import type {
 } from "../../adapter.ts";
 import { AsyncEventQueue } from "./async-queue.ts";
 import { claudeConfigDir, claudeJsonPath } from "./config-dir.ts";
-import { readClaudeResumeCursor, type ClaudeResumeCursor } from "./cursor.ts";
+import { claudeTurnBoundariesFromCursor, readClaudeResumeCursor, type ClaudeResumeCursor } from "./cursor.ts";
 import { defaultClaudeAdapterDeps, type ClaudeAdapterDeps } from "./deps.ts";
-import { CLAUDE_FORK_EMPTY_HISTORY, forkClaudeConversation } from "./fork.ts";
+import { CLAUDE_FORK_EMPTY_HISTORY, claudeRewindCursor, forkClaudeAtTurn, forkClaudeConversation } from "./fork.ts";
 import { createClaudeHistoryReader } from "./history.ts";
 import {
   claudeVersionGateMessage,
@@ -263,6 +263,9 @@ export async function createClaudeAdapterWith(
     // `launchEnv`); the adapter passes it through untouched (§4.5).
     const env = context.buildEnv({ threadId: input.threadId, home: input.home });
     const cursor = readClaudeResumeCursor(input.resumeCursor, input.threadId);
+    if (input.requireResume && cursor === undefined) {
+      throw new Error("Cannot rewind without a saved Claude conversation.");
+    }
 
     // An Agent Profile thread launches from its prepared directory; one that cannot be read
     // fails the start here — never a Global launch (spec 2026-10-18 §2).
@@ -450,11 +453,40 @@ export async function createClaudeAdapterWith(
     sessions.clear();
   }
 
+  function historyFor(threadId: string, home: AccountHome, cwd: string) {
+    return createClaudeHistoryReader({
+      env: context.buildEnv({ threadId, home }),
+      cwd,
+      hostConfigDir: deps.hostConfigDir,
+      spawn: deps.spawn,
+      nodePath: deps.nodePath
+    });
+  }
+
   const adapter: AgentAdapter = {
     id: "claude",
     capabilities: CLAUDE_CAPABILITIES,
 
     startSession,
+    async startRewoundSession(input, target) {
+      const { threadId, home, cwd } = input;
+      const cursor = readClaudeResumeCursor(input.resumeCursor, threadId);
+      if (!cursor) throw new Error(CLAUDE_FORK_EMPTY_HISTORY);
+      const fork = await forkClaudeAtTurn(historyFor(threadId, home, cwd), {
+        sessionId: cursor.resume,
+        resumeSessionAt: cursor.resumeSessionAt,
+        cwd,
+        boundaries: claudeTurnBoundariesFromCursor(cursor),
+        firstRemovedTurnId: target.firstRemovedTurnId
+      });
+      return startSession({
+        ...input,
+        requireResume: fork.sessionId !== null,
+        resumeCursor: claudeRewindCursor(threadId, fork),
+        prefetchHistory: false
+      });
+    },
+
     sendTurn,
 
     async interruptTurn(threadId, turnId) {
@@ -539,19 +571,19 @@ export async function createClaudeAdapterWith(
       // A rewind never touches the thread's goal (goals §4.4), so the forked
       // session compares the transcript it resumes with the goal the stopped
       // one last reported — a cut before the `/goal` ends it (§6.1.5).
-      const input: StartSessionInput = { ...start.input, knownGoal: session.trackedGoal };
-      const restarted = await startSession({
-        ...input,
-        ...(plan.cursor !== undefined ? { resumeCursor: plan.cursor } : { resumeCursor: undefined })
+      await startSession({
+        ...start.input,
+        knownGoal: session.trackedGoal,
+        requireResume: plan.cursor !== undefined,
+        resumeCursor: plan.cursor,
+        prefetchHistory: false
       });
-      void restarted;
       const next = sessions.get(threadId);
       if (next === undefined) {
         throw new Error("The Claude session could not be restarted after the rewind.");
       }
       next.seedTurns(plan.retainedTurns);
-      starts.set(threadId, { input, cursor: plan.cursor });
-      return next.readThread();
+      return next.session;
     },
 
     /**
@@ -569,15 +601,8 @@ export async function createClaudeAdapterWith(
       if (cursor === undefined) {
         throw new Error(CLAUDE_FORK_EMPTY_HISTORY);
       }
-      const history = createClaudeHistoryReader({
-        env: context.buildEnv({ threadId: input.sourceThreadId, home: input.home }),
-        cwd: input.cwd,
-        hostConfigDir: deps.hostConfigDir,
-        spawn: deps.spawn,
-        nodePath: deps.nodePath
-      });
       const resumeCursor = await forkClaudeConversation({
-        history,
+        history: historyFor(input.sourceThreadId, input.home, input.cwd),
         cursor,
         threadId: input.threadId,
         cwd: input.cwd,

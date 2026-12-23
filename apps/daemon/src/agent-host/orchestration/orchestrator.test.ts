@@ -28,6 +28,7 @@ import {
 import type { SendTurnInput } from "../adapter.ts";
 import { createLivenessRegistry } from "./liveness.ts";
 import { createIngestion } from "../ingestion/index.ts";
+import { runtimeEvent } from "../ingestion/test-harness.ts";
 import type { AppendableDomainEvent } from "../services.ts";
 import { isAgentChatCommandError } from "./errors.ts";
 import { applyEventsChunked } from "./fold-ops.ts";
@@ -1409,6 +1410,87 @@ function turnBoundary(
 }
 
 describe("orchestrator — revert (§5.5)", () => {
+  it("resumes a stopped conversation from its binding before the first rewind after a restart", async () => {
+    const first = createTestHost({ adapters: { codex: createScriptedAdapter({ id: "codex" }) } });
+    const threadId = await first.createThread();
+    await first.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "one" });
+    await first.settle();
+    await first.orchestrator.command(threadId, "session/stop", { commandId: cmd() });
+    await first.settle();
+    await first.stop();
+
+    const codex = createScriptedAdapter({ id: "codex" });
+    const host = createTestHost({ store: first.store, adapters: { codex } });
+    const rollback = codex.rollbackThread.bind(codex);
+    codex.rollbackThread = async (...args) => {
+      if (!codex.hasSession(threadId)) throw new Error("no live session");
+      return rollback(...args);
+    };
+    await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 0 });
+    await host.settle();
+    assert.deepEqual(revertedTargets(host), [0]);
+    assert.deepEqual(codex.lastStart?.resumeCursor, { cursor: "turn-1" });
+    assert.equal(codex.lastStart?.requireResume, true);
+    assert.equal(codex.lastTurn, null, "a rewind never sends a prompt");
+    await host.stop();
+  });
+
+  it("keeps the fork's cursor when the session exits and the host restarts after rewinding", async () => {
+    const host = createTestHost();
+    Object.assign(host.ingestion, createIngestion({
+      sink: host.orchestrator.ingestionSink,
+      threadContext: (id) => host.orchestrator.threadContext(id),
+      liveness: createLivenessRegistry({ clock: host.clock }),
+      clock: host.clock
+    }));
+    const threadId = await host.createThread({ resume: { home: "account", conversationId: "source" } });
+    await host.settle();
+    await host.ingestion.ingest(runtimeEvent("session.started", { resume: { threadId, resume: "source" } }, { threadId }));
+    await host.settle();
+    await seedTurn(host, "p-1");
+    await seedTurn(host, "p-2");
+    const resumeCursor = { threadId, resume: "fork" };
+    host.adapter.rollbackThread = async () => ({ ...host.adapter.listSessions()[0]!, resumeCursor });
+    await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 1 });
+    await host.settle();
+    assert.deepEqual(revertedTargets(host), [1]);
+    await host.ingestion.ingest(runtimeEvent("session.exited", { exitKind: "graceful", recoverable: true }, { threadId }));
+    await host.settle();
+    assert.deepEqual((await snapshotRead(host)).head.session.resumeCursor, resumeCursor);
+    await host.stop();
+
+    const next = createTestHost({ store: host.store });
+    await next.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "continue" });
+    await next.settle();
+    assert.deepEqual(next.adapter.lastStart?.resumeCursor, resumeCursor);
+    await next.stop();
+  });
+
+  it("can resume a stopped chat directly at the cut without opening the old conversation", async () => {
+    const host = createTestHost();
+    const threadId = await host.createThread({ resume: { home: "account", conversationId: "source" } });
+    await host.settle();
+    await seedTurn(host, "p-1");
+    await seedTurn(host, "p-2");
+    await host.orchestrator.command(threadId, "session/stop", { commandId: cmd() });
+    await host.settle();
+    const starts = host.adapter.calls.length;
+    const resumeCursor = { threadId, resume: "cut" };
+    host.adapter.startRewoundSession = (input, target) => {
+      assert.equal(target.firstRemovedTurnId, "p-2");
+      assert.equal((input.resumeCursor as { resume: string }).resume, "source");
+      return host.adapter.startSession({ ...input, resumeCursor });
+    };
+    await host.orchestrator.command(threadId, "revert", { commandId: cmd(), targetTurnCount: 1 });
+    await host.settle();
+    assert.deepEqual(revertedTargets(host), [1]);
+    assert.deepEqual(host.adapter.lastStart?.resumeCursor, resumeCursor);
+    const operations = host.adapter.calls.slice(starts).map((call) => call.kind);
+    assert.equal(operations.filter((kind) => kind === "startSession").length, 1);
+    assert.ok(!operations.includes("rollbackThread"));
+    await host.stop();
+  });
+
   it("refuses a revert target above the started turns even when checkpoint counts are higher", async () => {
     const host = createTestHost();
     const threadId = await host.createThread();

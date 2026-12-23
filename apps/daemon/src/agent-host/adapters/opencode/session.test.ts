@@ -375,6 +375,7 @@ async function startSession(
   harness: Harness,
   options: {
     resumeCursor?: unknown;
+    requireResume?: boolean;
     runtimeMode?: "approval-required" | "full-access";
     cwd?: string;
     /** The thread's session-tool server (design 2026-10-14 §1.2). */
@@ -397,6 +398,7 @@ async function startSession(
       modelSelection: { model: "openrouter/google/gemini-2.5-flash-lite" },
       runtimeMode: options.runtimeMode ?? "approval-required",
       ...(options.resumeCursor !== undefined ? { resumeCursor: options.resumeCursor } : {}),
+      ...(options.requireResume ? { requireResume: true } : {}),
       server: harness.server,
       ...(options.sessionTools !== undefined ? { sessionTools: options.sessionTools } : {}),
       ...(options.isolateSessionTools !== undefined ? { isolateSessionTools: options.isolateSessionTools } : {}),
@@ -567,6 +569,15 @@ test("resume against a confirmed 404 falls through to a fresh session", async ()
     resumeCursor: { schemaVersion: 1, sessionId: "ses_gone" }
   });
   assert.ok(harness.fake.find("POST", "/session") !== undefined);
+});
+
+test("a rewind cannot replace a missing session with a fresh one", async () => {
+  const harness = makeHarness();
+  await assert.rejects(startSession(harness, {
+    resumeCursor: { schemaVersion: 1, sessionId: "ses_gone" },
+    requireResume: true
+  }));
+  assert.equal(harness.fake.find("POST", "/session"), undefined);
 });
 
 test("resume against a 500 PROPAGATES — a blip must never reset a live thread", async () => {
@@ -1327,6 +1338,30 @@ test("rollback refuses a turn ID the session no longer holds, before forking any
     "no fork and no ruleset patch: an unresolvable id is never a count-based guess"
   );
   assert.equal(session.sessionId, before, "a refused rollback must not re-point the thread");
+});
+
+test("a rewind after reopening the chat still finds the original turn ids", async () => {
+  const harness = makeHarness();
+  harness.fake.faithfulForks = true;
+  harness.fake.messages = threeExchanges();
+  const session = await startSession(harness);
+  await session.rollbackThread(1, {
+    firstRemovedTurnId: "msg_p3",
+    droppedTurnIds: ["msg_p3"],
+    retainedTurnIds: ["msg_p1", "msg_p2"]
+  });
+  const resumeCursor = session.session.resumeCursor;
+  const expected = session.forkSource("msg_p2");
+  await session.stop({ reason: "stop", hostInitiated: true });
+
+  const resumed = await startSession(harness, { resumeCursor, requireResume: true });
+  assert.deepEqual(resumed.forkSource("msg_p2"), expected);
+  await resumed.rollbackThread(1, {
+    firstRemovedTurnId: "msg_p2",
+    droppedTurnIds: ["msg_p2"],
+    retainedTurnIds: ["msg_p1"]
+  });
+  assert.equal(harness.fake.messagesOf(resumed.sessionId).length, 2);
 });
 
 test("a second rewind finds a turn the first one kept, under the fork's re-minted ids", async () => {

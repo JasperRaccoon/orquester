@@ -1317,14 +1317,16 @@ export function createIngestion(options: IngestionOptions): Ingestion {
                 : {})
             }
           : undefined;
+      state.session = next;
       if (!sameSessionState(previous, next) || turnResult !== undefined) {
-        state.session = next;
+        // A rewind can switch the provider conversation between lifecycle
+        // events. Let the fold keep that cursor until the provider supplies
+        // a new one, even if ingestion still remembers the pre-rewind one.
+        const { resumeCursor: _cursor, ...status } = next;
         emit(state, threadId, event, now, "thread.session-set", {
-          session: next,
+          session: event.type === "session.started" && event.payload.resume !== undefined ? next : status,
           ...(turnResult !== undefined ? { turn: turnResult } : {})
         });
-      } else {
-        state.session = next;
       }
     }
 

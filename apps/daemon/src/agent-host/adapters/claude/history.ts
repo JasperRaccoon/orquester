@@ -4,8 +4,8 @@
  * `getSessionMessages` / `forkSession` read `process.env` for
  * `CLAUDE_CONFIG_DIR`, so they are run **in a child process** whenever the
  * thread's account home differs from the host's own — otherwise one thread's
- * rollback would read another account's transcripts. When the two agree, the
- * in-process helpers are used directly.
+ * rollback would read another account's transcripts. Forks always run in
+ * the worker: the SDK parses and rewrites even very large transcripts.
  *
  * Every wait on that child has a deadline (§3.1); an expired one kills it.
  */
@@ -13,10 +13,13 @@
 import * as nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { forkSession, getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
+import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 
 import { withDeadline } from "../../support/deadline.ts";
 import { spawnProviderChild } from "../../support/spawn.ts";
+import { claudeConfigDir } from "./config-dir.ts";
+import type { ClaudeForkRequest, ClaudeForkResult } from "./fork.ts";
+import { locateClaudeTranscript } from "./goal-transcript.ts";
 import type { ClaudeHistoryMessage } from "./rollback.ts";
 
 const HISTORY_WORKER_PATH = nodePath.resolve(
@@ -28,6 +31,8 @@ const HISTORY_WORKER_PATH = nodePath.resolve(
 const HISTORY_DEADLINE_MS = 30_000;
 
 export interface ClaudeHistoryReader {
+  /** One local worker can do the whole operation on one snapshot. */
+  forkAtTurn?(input: ClaudeForkRequest): Promise<ClaudeForkResult | undefined>;
   readMessages(input: {
     sessionId: string;
     cwd?: string;
@@ -88,7 +93,12 @@ export function createClaudeHistoryReader(
   const spawn = options.spawn ?? spawnProviderChild;
   const inProcess = options.env.CLAUDE_CONFIG_DIR === options.hostConfigDir;
 
-  const runWorker = async (method: string, sessionId: string, args: object): Promise<string> => {
+  const runWorker = async (
+    method: "getSessionMessages" | "forkSession" | "forkAtTurn",
+    sessionId: string,
+    args: object,
+    request?: ClaudeForkRequest
+  ): Promise<string> => {
     const child = spawn({
       command: options.nodePath ?? process.execPath,
       args: [
@@ -102,22 +112,52 @@ export function createClaudeHistoryReader(
     });
     const stdout = collect(child.stdout);
     const stderr = collect(child.stderr);
-    const reason = await withDeadline(child.exited, {
+    if (request !== undefined) {
+      // The boundary pairs of a long thread can exceed the OS argv limit.
+      child.stdin.on("error", () => {}); // an early exit is reported below
+      child.stdin.end(JSON.stringify(request));
+    }
+    const [reason, out, err] = await withDeadline(Promise.all([child.exited, stdout, stderr]), {
       label: `claude/history/${method}`,
       timeoutMs: HISTORY_DEADLINE_MS,
       onTimeout: () => {
         void child.kill();
       }
     });
-    const out = await stdout;
-    const err = await stderr;
     if (reason.kind !== "exit" || reason.code !== 0) {
       throw new Error(err.trim().length > 0 ? err.trim() : `Claude history command failed.`);
     }
     return out;
   };
 
+  const projectDirFor = async (sessionId: string, cwd: string) => {
+    const file = await locateClaudeTranscript({ configDir: claudeConfigDir(options.env), cwd, sessionId });
+    return file === undefined ? undefined : nodePath.dirname(file);
+  };
+
   return {
+    async forkAtTurn(input) {
+      const projectDir = await projectDirFor(input.sessionId, input.cwd);
+      if (projectDir === undefined) return undefined;
+      const raw = await runWorker("forkAtTurn", input.sessionId, { projectDir, dir: input.cwd }, input);
+      const result = parseWorkerPayload(raw, "fork the Claude conversation") as ClaudeForkResult;
+      if (
+        !Array.isArray(result?.retained) ||
+        !Array.isArray(result.droppedTurnIds) ||
+        result.retained.some((pair) =>
+          typeof pair?.turnId !== "string" || !pair.turnId || typeof pair.uuid !== "string" || !pair.uuid
+        ) ||
+        result.droppedTurnIds.some((id) => typeof id !== "string" || !id) ||
+        (result.droppedTurnIds[0] ?? null) !== input.firstRemovedTurnId ||
+        (result.sessionId === null
+          ? input.firstRemovedTurnId === null || result.retained.length !== 0
+          : typeof result.sessionId !== "string" || !result.sessionId || result.sessionId === input.sessionId)
+      ) {
+        throw new Error("Claude returned an invalid fork result.");
+      }
+      return result;
+    },
+
     async readMessages({ sessionId, cwd }) {
       const readOptions = {
         ...(cwd !== undefined ? { dir: cwd } : {}),
@@ -136,25 +176,20 @@ export function createClaudeHistoryReader(
     },
 
     async fork({ sessionId, upToMessageId, cwd }) {
+      const projectDir = await projectDirFor(sessionId, cwd ?? options.cwd);
       const forkOptions = {
-        ...(cwd !== undefined ? { dir: cwd } : {}),
+        dir: cwd ?? options.cwd,
+        projectDir,
         upToMessageId
       };
-      if (inProcess) {
-        const result = await withDeadline(forkSession(sessionId, forkOptions), {
-          label: "claude/history/forkSession",
-          timeoutMs: HISTORY_DEADLINE_MS
-        });
-        return { sessionId: result.sessionId };
-      }
       const raw = await runWorker("forkSession", sessionId, forkOptions);
       const parsed = parseWorkerPayload(raw, "fork the Claude conversation");
       const forked =
         parsed !== null && typeof parsed === "object"
           ? (parsed as { sessionId?: unknown }).sessionId
           : undefined;
-      if (typeof forked !== "string" || forked.length === 0) {
-        throw new Error("Claude fork did not return a session id.");
+      if (typeof forked !== "string" || forked.length === 0 || forked === sessionId) {
+        throw new Error("Claude fork did not return a new session id.");
       }
       return { sessionId: forked };
     }

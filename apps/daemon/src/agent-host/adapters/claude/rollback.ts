@@ -4,7 +4,7 @@
  *
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/ClaudeAdapter.ts:146-225`
- * (`isClaudeHumanTurnStart`, `conversationIndexForUuid`,
+ * (`isClaudeHumanTurnStart`,
  * `remapClaudeForkTurnBoundaries`) and `:5306-5486` (the rollback itself).
  *
  * The pure half lives here so the alignment rules — which are the part that
@@ -41,7 +41,7 @@ export interface ClaudeHistoryMessage {
   isCompactSummary?: boolean;
 }
 
-const ROLLBACK_BOUNDARY_UNAVAILABLE =
+export const ROLLBACK_BOUNDARY_UNAVAILABLE =
   "The exact Claude turn boundary is unavailable, possibly after compaction or recovery of older history. Start a new thread instead.";
 export const ROLLBACK_FORK_MISALIGNED =
   "Claude fork history did not preserve the retained turn boundaries. Start a new thread instead.";
@@ -110,23 +110,6 @@ export function groupClaudeHistoryTurns(
   return turns;
 }
 
-function conversationIndexForUuid(
-  messages: readonly ClaudeHistoryMessage[],
-  uuid: string
-): number {
-  let index = -1;
-  for (const message of messages) {
-    if (!isClaudeConversationMessage(message)) {
-      continue;
-    }
-    index += 1;
-    if (message.uuid === uuid) {
-      return index;
-    }
-  }
-  return -1;
-}
-
 /**
  * Re-align the retained turn boundaries onto the fork's rewritten uuids.
  * Returns `undefined` when the fork did not preserve them — the caller turns
@@ -146,35 +129,19 @@ export function remapClaudeForkTurnBoundaries(
   }
 
   const offset = forkConversation.length - retainedConversation.length;
-  if (
-    offset < 0 ||
-    retainedConversation.some((message, index) => {
-      const forkMessage = forkConversation[index + offset];
-      return (
-        forkMessage === undefined ||
-        forkMessage.type !== message.type ||
-        !isDeepStrictEqual(forkMessage.message, message.message)
-      );
-    })
-  ) {
-    return undefined;
+  if (offset < 0) return undefined;
+  // Index only the verified prefix. Looking up each boundary by scanning
+  // both histories again made a long conversation quadratic to rewind.
+  const forkIds = new Map<string, string>();
+  for (const [index, message] of retainedConversation.entries()) {
+    const copy = forkConversation[index + offset];
+    if (copy === undefined || copy.type !== message.type || !isDeepStrictEqual(copy.message, message.message)) {
+      return undefined;
+    }
+    if (!forkIds.has(message.uuid)) forkIds.set(message.uuid, copy.uuid);
   }
 
-  const remapped = retainedBoundaries.map((originalId) => {
-    if (originalId === null) {
-      return null;
-    }
-    const originalIndex = conversationIndexForUuid(messages, originalId);
-    const forkIndex = originalIndex + offset;
-    const forkMessage =
-      originalIndex >= 0 && forkIndex >= 0 ? forkConversation[forkIndex] : undefined;
-    const originalMessage = messages.find((message) => message.uuid === originalId);
-    return forkMessage !== undefined &&
-      originalMessage !== undefined &&
-      forkMessage.type === originalMessage.type
-      ? forkMessage.uuid
-      : null;
-  });
+  const remapped = retainedBoundaries.map((id) => id === null ? null : forkIds.get(id) ?? null);
   return remapped.some((id) => id === null) ? undefined : remapped;
 }
 

@@ -142,7 +142,9 @@ import type {
   ApprovalResponseOptions,
   GoalCommandOptions,
   GoalCommandResult,
-  HostGoalCommand
+  HostGoalCommand,
+  RollbackTarget,
+  StartSessionInput
 } from "../adapter.ts";
 import {
   AUTO_CONTINUE_LOOP_MESSAGE,
@@ -2030,7 +2032,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
    */
   const ensureSession = async (
     runtime: ThreadRuntime,
-    opts: { pendingTurnStart?: boolean } = {}
+    opts: { pendingTurnStart?: boolean; rewind?: RollbackTarget } = {}
   ): Promise<ProviderSession> => {
     const head = requireHead(runtime);
     const adapter = adapterFor(head.adapter);
@@ -2102,7 +2104,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       return startSession(runtime, head, desired, cursor, pendingTurnStart, {
         // goals §5.3: the goal may live in the OLD account's home (Codex's
         // `goals_1.sqlite`), which the new session cannot see.
-        carryGoal: decision.reasons.includes("account")
+        carryGoal: decision.reasons.includes("account"),
+        rewind: opts.rewind
       });
     }
 
@@ -2117,7 +2120,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       desired,
       persistedResumeCursor(runtime, head),
       pendingTurnStart,
-      { carryGoal: accountMovedSinceLastSession(runtime, desired) }
+      { carryGoal: accountMovedSinceLastSession(runtime, desired), rewind: opts.rewind }
     );
   };
 
@@ -2173,13 +2176,18 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     return profile;
   };
 
+  interface SessionRecovery {
+    carryGoal: boolean;
+    rewind?: RollbackTarget;
+  }
+
   const startSession = async (
     runtime: ThreadRuntime,
     head: ThreadHead,
     desired: DesiredSessionShape,
     resumeCursor: unknown,
     pendingTurnStart: boolean,
-    goal: { carryGoal: boolean } = { carryGoal: false }
+    recovery: SessionRecovery
   ): Promise<ProviderSession> => {
     // Host updates (P2.5 I4): never a provider start for a runtime this host let go of.
     if (!servesRuntime(runtime)) throw threadNotOwned(runtime.id);
@@ -2188,11 +2196,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // replay below is over, however it ends.
     const replaying = resumeCursor !== undefined && runtime.historyPending;
     if (!replaying) {
-      return startSessionNow(runtime, head, desired, resumeCursor, pendingTurnStart, goal);
+      return startSessionNow(runtime, head, desired, resumeCursor, pendingTurnStart, recovery);
     }
     reportHistoryImport(runtime, { phase: "reading", done: 0, total: null });
     try {
-      return await startSessionNow(runtime, head, desired, resumeCursor, pendingTurnStart, goal);
+      return await startSessionNow(runtime, head, desired, resumeCursor, pendingTurnStart, recovery);
     } finally {
       const total = runtime.historyImport?.total ?? 0;
       reportHistoryImport(runtime, { phase: "done", done: total, total });
@@ -2327,7 +2335,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     desired: DesiredSessionShape,
     resumeCursor: unknown,
     pendingTurnStart: boolean,
-    goal: { carryGoal: boolean }
+    recovery: SessionRecovery
   ): Promise<ProviderSession> => {
     adapterFor(head.adapter);
     // §3.2: an out-of-range CLI is refused with the required version in the
@@ -2348,7 +2356,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const profile = launchProfileOf(runtime, head);
     if (profile !== undefined) startingProfileDirs.set(runtime.id, profile.preparedDir);
     try {
-      return await startProfiledSession(runtime, head, desired, resumeCursor, pendingTurnStart, goal, profile);
+      return await startProfiledSession(runtime, head, desired, resumeCursor, pendingTurnStart, recovery, profile);
     } finally {
       startingProfileDirs.delete(runtime.id);
     }
@@ -2360,7 +2368,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     desired: DesiredSessionShape,
     resumeCursor: unknown,
     pendingTurnStart: boolean,
-    goal: { carryGoal: boolean },
+    recovery: SessionRecovery,
     profile: HostThreadProfile | undefined
   ): Promise<ProviderSession> => {
     const adapter = adapterFor(head.adapter);
@@ -2377,7 +2385,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       accountId: head.accountId,
       home: head.home
     });
-    const session = await adapter.startSession({
+    const input: StartSessionInput = {
       threadId: runtime.id,
       // R4-6: the PROJECT ROOT, not the thread's `cwd`. OpenCode pools one
       // `opencode serve` per project (§3.2) and keys that pool on this field;
@@ -2403,11 +2411,15 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // goals §5.3: on EVERY start, so an adapter emits only real changes — a
       // resumed provider repeating the goal the thread already shows is not one.
       knownGoal: knownGoalOf(runtime),
-      ...(goal.carryGoal ? { carryGoal: true } : {}),
+      ...(recovery.carryGoal ? { carryGoal: true } : {}),
+      ...(recovery.rewind ? { requireResume: true } : {}),
       // `projectHistoryIfEmpty` below reads the history right after the start;
       // let the adapter overlap that read with its own start-up.
       ...(resumeCursor !== undefined && runtime.historyPending ? { prefetchHistory: true } : {})
-    });
+    };
+    const session = recovery.rewind && adapter.startRewoundSession
+      ? await adapter.startRewoundSession(input, recovery.rewind)
+      : await adapter.startSession(input);
     runtime.bound = { ...desired, session, ...(profile !== undefined ? { preparedDir: profile.preparedDir } : {}) };
     runtime.sessionStartedAt = clock.now().getTime();
     // The binding is written BEFORE the session is announced and before any
@@ -3525,6 +3537,27 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       0
     );
 
+  const rewindProvider = async (runtime: ThreadRuntime, head: ThreadHead, target: RollbackTarget): Promise<void> => {
+    const adapter = adapterFor(head.adapter);
+    // A stopped tab or a new host has the conversation on disk only.
+    // Load it in its own account. A file-backed adapter can open directly
+    // on the cut, saving a provider launch and shutdown.
+    if (!adapter.hasSession(runtime.id) && persistedResumeCursor(runtime, head) !== undefined) {
+      await ensureSession(runtime, { rewind: target });
+      if (adapter.startRewoundSession) return;
+    }
+    const bound = runtime.bound;
+    const replacement = await adapter.rollbackThread(runtime.id, target.droppedTurnIds.length, target);
+    // A native fork moves the conversation even if no further turn is
+    // sent. Claude also closes the old process, which clears runtime.bound.
+    if (!replacement) return;
+    if (bound && adapter.hasSession(runtime.id)) runtime.bound = { ...bound, session: replacement };
+    if (replacement.resumeCursor !== undefined) {
+      await upsertBinding(runtime, { resumeCursor: replacement.resumeCursor });
+      await persistSession(runtime, { ...currentSession(runtime), resumeCursor: replacement.resumeCursor });
+    }
+  };
+
   /**
    * §5.5, cut by turn ORDER. `targetTurnCount` is the number of started turns
    * kept; the rest are named to the adapter by id (`RollbackTarget`), and
@@ -3544,7 +3577,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       const retained = started.slice(0, targetTurnCount);
       const droppedTurnIds = dropped.map((turn) => turn.turnId);
       if (dropped.length > 0) {
-        await adapterFor(head.adapter).rollbackThread(runtime.id, dropped.length, {
+        await rewindProvider(runtime, head, {
           firstRemovedTurnId: dropped[0]!.turnId,
           droppedTurnIds,
           retainedTurnIds: retained.map((turn) => turn.turnId)

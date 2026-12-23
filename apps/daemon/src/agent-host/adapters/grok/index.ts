@@ -613,7 +613,7 @@ class GrokAdapter implements AgentAdapter {
     threadId: string,
     numTurns: number,
     _target?: RollbackTarget
-  ): Promise<ThreadSnapshot> {
+  ): Promise<never> {
     this.requireSession(threadId);
     if (!Number.isInteger(numTurns) || numTurns < 1) {
       throw new Error("grok: numTurns must be an integer >= 1");

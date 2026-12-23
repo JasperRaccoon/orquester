@@ -208,6 +208,9 @@ export interface MockConfig {
   turns?: MockTurnScript[];
   /** Turn ids handed back by `thread/turns/list`, newest first. */
   historyTurnIds?: string[];
+  /** Older rollouts can only rewind by forking before the target turn. */
+  historyMode?: "paginated" | "legacy";
+  forkHistoryTurnIds?: string[];
   /**
    * Page `thread/turns/list` like the real server: at most this many turns
    * (fewer when the request's `limit` is smaller) and a `nextCursor` while
@@ -416,7 +419,7 @@ if (typeof config.exitAfterMs === "number") {
 
 const threadObject = () => ({
   id: threadId, sessionId: threadId, forkedFromId: null, parentThreadId: null,
-  preview: "", ephemeral: false, historyMode: "paginated", modelProvider: "openai",
+  preview: "", ephemeral: false, historyMode: config.historyMode ?? "paginated", modelProvider: "openai",
   model: "gpt-5.5", reasoningEffort: "medium", status: { type: "idle" }, path: null,
   cwd: process.cwd(), cliVersion: "0.154.0", originator: "orquester", source: "vscode",
   canAcceptDirectInput: true, gitInfo: null, name: null, turns: [],
@@ -687,6 +690,9 @@ function handle(frame) {
       if (config.failFork) { send({ id, error: { code: -32600, message: "no rollout found for thread id " + params.threadId } }); return; }
       send({ id, result: { ...threadResponse(), thread: { ...threadObject(), id: config.forkThreadId ?? "thread-mock-fork", forkedFromId: params.threadId } } });
       return;
+    case "thread/unsubscribe":
+      send({ id, result: { status: "unsubscribed" } });
+      return;
     case "thread/resume":
       if (config.failResume) { send({ id, error: { code: -32600, message: "thread not found" } }); return; }
       send({ id, result: { ...threadResponse(), initialTurnsPage: null, turnsBackwardsCursor: null, itemsBackwardsCursor: null } });
@@ -820,7 +826,8 @@ function handle(frame) {
         if (line.trim()) send(JSON.parse(line));
       }
       notificationOffset = queued.length;
-      const all = historyTurnIds.map((tid) => ({ ...turnObject(tid, "completed"), items: [{ type: "agentMessage", id: "i-" + tid, text: tid, phase: "final_answer", memoryCitation: null, delivery: null, questions: null }], itemsView: "full" }));
+      const ids = params.threadId === config.forkThreadId && config.forkHistoryTurnIds ? config.forkHistoryTurnIds : historyTurnIds;
+      const all = ids.map((tid) => ({ ...turnObject(tid, "completed"), items: [{ type: "agentMessage", id: "i-" + tid, text: tid, phase: "final_answer", memoryCitation: null, delivery: null, questions: null }], itemsView: "full" }));
       if (typeof config.turnsPageSize !== "number") {
         send({ id, result: { data: all, nextCursor: null, backwardsCursor: null } });
         return;
@@ -833,6 +840,10 @@ function handle(frame) {
       return;
     }
     case "thread/revert":
+      if (config.historyMode === "legacy") {
+        send({ id, error: { code: -32600, message: "thread/revert only supports paginated threads" } });
+        return;
+      }
       send({ id, result: { thread: threadObject(), turnsBackwardsCursor: null, itemsBackwardsCursor: null } });
       send({ method: "thread/reverted", params: { threadId } });
       return;

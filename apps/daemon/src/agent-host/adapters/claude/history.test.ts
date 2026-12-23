@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it, type TestContext } from "node:test";
 
+import { forkClaudeAtTurn } from "./fork.ts";
 import { createClaudeHistoryReader } from "./history.ts";
 
 const SESSION_ID = "11111111-1111-4111-8111-111111111111";
@@ -75,6 +76,70 @@ function operationFailure(operation: RegExp): (error: unknown) => boolean {
 }
 
 describe("claude history worker — the payload survives the pipe", () => {
+  it("can rewind an ordinary conversation twice by its original turn ids", async () => {
+    const history = reader();
+    const first = await forkClaudeAtTurn(history, {
+      sessionId: SESSION_ID, cwd: root, firstRemovedTurnId: "uuid-6", boundaries: []
+    });
+    assert.ok(first.sessionId);
+    const second = await forkClaudeAtTurn(history, {
+      sessionId: first.sessionId, cwd: root, firstRemovedTurnId: "uuid-2", boundaries: first.retained
+    });
+    assert.ok(second.sessionId);
+    const copy = await history.readMessages({ sessionId: second.sessionId, cwd: root });
+    assert.deepEqual(copy.map((message) => message.type), ["user", "assistant"]);
+    assert.deepEqual(second.retained, [{ turnId: "uuid-0", uuid: copy[0]!.uuid }]);
+    assert.deepEqual(second.droppedTurnIds, ["uuid-2", "uuid-4"]);
+  });
+
+  it("never interprets a missing fork id as a rewind to an empty conversation", async (t) => {
+    await workerOutput(t, JSON.stringify({ retained: [], droppedTurnIds: ["uuid-2"] }));
+    await assert.rejects(
+      forkClaudeAtTurn(reader(), {
+        sessionId: SESSION_ID, cwd: root, firstRemovedTurnId: "uuid-2", boundaries: []
+      }),
+      /invalid fork/
+    );
+  });
+
+  it("keeps the messages Claude linked back into the conversation across a compaction", async () => {
+    const sessionId = "22222222-2222-4222-8222-222222222222";
+    const project = join(configDir, "projects", root.replace(/[^a-zA-Z0-9]/g, "-"));
+    const rows = [
+      { type: "user", uuid: "old", parentUuid: null, message: { role: "user", content: "old" } },
+      { type: "assistant", uuid: "kept", parentUuid: "old", message: { role: "assistant", content: "kept" } },
+      {
+        type: "system", subtype: "compact_boundary", uuid: "boundary", parentUuid: null,
+        compactMetadata: {
+          preservedMessages: { anchorUuid: "summary", uuids: ["kept"] },
+          preservedSegment: { anchorUuid: "summary", headUuid: "kept", tailUuid: "kept" }
+        }
+      },
+      { type: "user", uuid: "summary", parentUuid: "boundary", isCompactSummary: true, message: { role: "user", content: "summary" } },
+      { type: "user", uuid: "first", parentUuid: "summary", message: { role: "user", content: "first" } },
+      { type: "assistant", uuid: "reply", parentUuid: "first", message: { role: "assistant", content: "reply" } },
+      { type: "user", uuid: "second", parentUuid: "reply", message: { role: "user", content: "second" } }
+    ];
+    const source = rows.map((row) => JSON.stringify({ ...row, sessionId, cwd: root })).join("\n") + "\n";
+    const file = join(project, `${sessionId}.jsonl`);
+    await fs.writeFile(file, source);
+    const history = reader();
+    const messages = await history.readMessages({ sessionId, cwd: root });
+    assert.deepEqual(messages.map((m) => m.uuid), ["boundary", "summary", "kept", "first", "reply", "second"]);
+    const fork = await forkClaudeAtTurn(history, { sessionId, cwd: root, firstRemovedTurnId: "second", boundaries: [] });
+    assert.ok(fork.sessionId);
+    const copied = await history.readMessages({ sessionId: fork.sessionId, cwd: root });
+    assert.deepEqual(copied.map((m) => m.message), messages.slice(0, -1).map((m) => m.message));
+    assert.equal(fork.retained.find((pair) => pair.turnId === "first")?.uuid, copied[3]!.uuid);
+    const earlier = await forkClaudeAtTurn(history, {
+      sessionId: fork.sessionId, cwd: root, firstRemovedTurnId: "first", boundaries: fork.retained
+    });
+    assert.ok(earlier.sessionId);
+    const prefix = await history.readMessages({ sessionId: earlier.sessionId, cwd: root });
+    assert.deepEqual(prefix.map((m) => m.message), messages.slice(0, 3).map((m) => m.message));
+    assert.equal(await fs.readFile(file, "utf8"), source);
+  });
+
   it("reads a transcript far larger than the pipe buffer", async () => {
     const messages = await reader().readMessages({ sessionId: SESSION_ID, cwd: root });
     assert.equal(messages.length, 512);

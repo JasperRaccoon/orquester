@@ -1939,7 +1939,8 @@ describe("claude adapter — rollback", () => {
     fork[0]!.uuid = "fork-a";
 
     const optionsBefore = harness.queryOptions.length;
-    const snapshot = await harness.adapter.rollbackThread(START.threadId, 1);
+    await harness.adapter.rollbackThread(START.threadId, 1);
+    const snapshot = await harness.adapter.readThread(START.threadId);
     assert.equal(snapshot.threadId, START.threadId);
     assert.equal(snapshot.turns.length, 1, "one turn is kept");
     const resumed = harness.queryOptions.slice(optionsBefore).at(-1)!;
@@ -1951,7 +1952,8 @@ describe("claude adapter — rollback", () => {
     const harness = await makeHarness({ historyStdout: () => JSON.stringify(history) });
     await twoTurns(harness);
     const optionsBefore = harness.queryOptions.length;
-    const snapshot = await harness.adapter.rollbackThread(START.threadId, 2);
+    await harness.adapter.rollbackThread(START.threadId, 2);
+    const snapshot = await harness.adapter.readThread(START.threadId);
     assert.deepEqual(snapshot.turns, []);
     const restarted = harness.queryOptions.slice(optionsBefore).at(-1)!;
     assert.equal(restarted.resume, undefined);
@@ -2011,6 +2013,27 @@ describe("claude adapter — rollback", () => {
   const liveCursor = (harness: Harness): CursorView =>
     harness.adapter.listSessions()[0]!.resumeCursor as CursorView;
 
+  it("opens a stopped chat on the verified fork in a single launch", async () => {
+    const first = [userRow("x1", "one"), assistantRow("a1")];
+    const harness = await makeHarness({
+      historyStdout: (method, args) => {
+        if (method === "forkSession") return JSON.stringify({ sessionId: FORK_SESSION });
+        return JSON.stringify(historySession(args) === FORK_SESSION
+          ? first.map((row) => ({ ...row, uuid: "fork-" + row.uuid }))
+          : [...first, userRow("x2", "two")]);
+      }
+    });
+    const result = await harness.adapter.startRewoundSession!(
+      {
+        ...START,
+        resumeCursor: { resume: "source", turnBoundaries: [{ turnId: "t1", uuid: "x1" }, { turnId: "t2", uuid: "x2" }] }
+      },
+      { firstRemovedTurnId: "t2", retainedTurnIds: ["t1"], droppedTurnIds: ["t2"] }
+    );
+    assert.deepEqual(harness.queryOptions.filter((o) => o.persistSession !== false).map((o) => o.resume), [FORK_SESSION]);
+    assert.deepEqual((result.resumeCursor as CursorView).turnBoundaries, [{ turnId: "t1", uuid: "fork-x1" }]);
+  });
+
   async function runTurn(
     harness: Harness,
     peer: ScriptedQuery,
@@ -2050,11 +2073,12 @@ describe("claude adapter — rollback", () => {
     history[2]!.uuid = second!;
 
     const optionsBefore = harness.queryOptions.length;
-    const snapshot = await harness.adapter.rollbackThread(START.threadId, 1, {
+    await harness.adapter.rollbackThread(START.threadId, 1, {
       firstRemovedTurnId: second!,
       droppedTurnIds: [second!],
       retainedTurnIds: [first!]
     });
+    const snapshot = await harness.adapter.readThread(START.threadId);
     assert.deepEqual(
       snapshot.turns.map((turn) => turn.id),
       [first],
@@ -2092,11 +2116,12 @@ describe("claude adapter — rollback", () => {
     // Two over this session's two boundaries is "every turn" — a fresh session
     // on the count path. The id says only the second turn goes.
     const optionsBefore = harness.queryOptions.length;
-    const snapshot = await harness.adapter.rollbackThread(START.threadId, 2, {
+    await harness.adapter.rollbackThread(START.threadId, 2, {
       firstRemovedTurnId: second!,
       droppedTurnIds: [second!],
       retainedTurnIds: [first!]
     });
+    const snapshot = await harness.adapter.readThread(START.threadId);
     assert.deepEqual(snapshot.turns.map((turn) => turn.id), [first]);
     assert.equal(harness.queryOptions.slice(optionsBefore).at(-1)!.resume, FORK_SESSION);
     assert.ok(
@@ -2149,11 +2174,12 @@ describe("claude adapter — rollback", () => {
     // two. This session recorded ONE boundary: a count of two over it is
     // "every turn", a fresh session that would have lost `hist-1` as well.
     const optionsBefore = harness.queryOptions.length;
-    const snapshot = await harness.adapter.rollbackThread(START.threadId, 2, {
+    await harness.adapter.rollbackThread(START.threadId, 2, {
       firstRemovedTurnId: "hist-2",
       droppedTurnIds: ["hist-2", liveTurnId],
       retainedTurnIds: ["hist-1"]
     });
+    const snapshot = await harness.adapter.readThread(START.threadId);
     assert.deepEqual(forks, [{ sessionId: conversationId, cut: "hist-a1" }]);
     const resumed = harness.queryOptions.slice(optionsBefore).at(-1)!;
     assert.equal(resumed.resume, FORK_SESSION);
@@ -2233,11 +2259,12 @@ describe("claude adapter — rollback", () => {
 
     // `b` now starts at `f1-b`, a uuid the host never saw: only the pair the
     // first fork wrote can resolve it.
-    const snapshot = await harness.adapter.rollbackThread(START.threadId, 2, {
+    await harness.adapter.rollbackThread(START.threadId, 2, {
       firstRemovedTurnId: b!,
       droppedTurnIds: [b!, fourth.turnId],
       retainedTurnIds: [a!]
     });
+    const snapshot = await harness.adapter.readThread(START.threadId);
     assert.deepEqual(forks.slice(1), [{ sessionId: FORK_SESSION, cut: "f1-aa" }]);
     assert.equal(harness.queryOptions.at(-1)!.resume, secondFork);
     assert.equal(forkedPeer.closed, true);
@@ -2507,7 +2534,8 @@ describe("claude adapter — fix-wave regressions", () => {
     );
     assert.equal(boundaries.length, 3);
 
-    const snapshot = await harness.adapter.rollbackThread(START.threadId, 1);
+    await harness.adapter.rollbackThread(START.threadId, 1);
+    const snapshot = await harness.adapter.readThread(START.threadId);
     // Three boundaries minus one rewound turn = two retained. The old code
     // sliced `turns.length - numTurns` = 1 and seeded one turn fewer than the
     // cursor claimed, so every later rewind targeted the wrong boundary.

@@ -28,8 +28,10 @@ const TRANSCRIPT = [human("t1", "one"), reply("a1"), human("t2", "two"), reply("
 function fakeHistory(messages: ClaudeHistoryMessage[] = TRANSCRIPT) {
   const forks: Array<{ sessionId: string; upToMessageId: string; cwd?: string }> = [];
   const history: ClaudeHistoryReader = {
-    async readMessages() {
-      return messages;
+    async readMessages({ sessionId }) {
+      if (sessionId !== "forked-session") return messages;
+      const end = messages.findIndex((message) => message.uuid === forks.at(-1)?.upToMessageId);
+      return messages.slice(0, end + 1).map((message) => ({ ...message, uuid: "fork-" + message.uuid }));
     },
     async fork(input) {
       forks.push(input);
@@ -83,6 +85,40 @@ describe("forkClaudeConversation", () => {
       firstRemovedTurnId: null
     });
     assert.equal(forks[0]!.upToMessageId, "a2");
+  });
+
+  it("does not copy past a missing resume point", async () => {
+    const { history, forks } = fakeHistory();
+    await assert.rejects(
+      forkClaudeConversation({
+        history,
+        cursor: { resume: "s", resumeSessionAt: "missing" },
+        threadId: "child",
+        cwd: "/w",
+        firstRemovedTurnId: null
+      }),
+      /boundary is unavailable/
+    );
+    assert.deepEqual(forks, []);
+  });
+
+  it("rejects a child whose conversation drops a retained reply", async () => {
+    const { history } = fakeHistory();
+    const read = history.readMessages;
+    history.readMessages = async (input) => {
+      const messages = await read(input);
+      return input.sessionId === "forked-session" ? messages.slice(0, -1) : messages;
+    };
+    await assert.rejects(
+      forkClaudeConversation({
+        history,
+        cursor: { resume: "s" },
+        threadId: "child",
+        cwd: "/w",
+        firstRemovedTurnId: "t3"
+      }),
+      /did not preserve/
+    );
   });
 
   it("refuses a turn the transcript cannot place, before any fork exists", async () => {

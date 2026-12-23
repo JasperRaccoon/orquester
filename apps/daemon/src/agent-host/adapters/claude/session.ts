@@ -76,6 +76,7 @@ import { transcriptGoalFromLastRow } from "./goal.ts";
 import { BoxProjectFs } from "../../../boxes/remote/fs/project-fs.ts";
 import { claudeConfigDir } from "./config-dir.ts";
 import { ClaudeGoalTranscript, locateClaudeTranscript } from "./goal-transcript.ts";
+import { claudeRewindCursor, forkClaudeAtTurn } from "./fork.ts";
 import { createClaudeHistoryReader, type ClaudeHistoryReader } from "./history.ts";
 import { buildClaudeQueryOptions } from "./launch.ts";
 // boxes:
@@ -112,7 +113,6 @@ import {
   groupClaudeHistoryTurns,
   isAnchorReachableAfterCompaction,
   planClaudeRollback,
-  planClaudeRollbackById,
   remapClaudeForkTurnBoundaries,
   type ClaudeHistoryMessage
 } from "./rollback.ts";
@@ -2433,13 +2433,7 @@ export class ClaudeSession {
   }
 
   private readHistoryMessages(sessionId: string): Promise<ClaudeHistoryMessage[]> {
-    return createClaudeHistoryReader({
-      env: this.options.env,
-      cwd: this.options.cwd,
-      hostConfigDir: this.options.deps.hostConfigDir,
-      spawn: this.options.deps.spawn,
-      nodePath: this.options.deps.nodePath
-    }).readMessages({ sessionId, cwd: this.options.cwd });
+    return this.historyReader().readMessages({ sessionId, cwd: this.options.cwd });
   }
 
   /**
@@ -2525,13 +2519,7 @@ export class ClaudeSession {
       return { cursor: undefined, retainedTurns: [] };
     }
 
-    const history = createClaudeHistoryReader({
-      env: this.options.env,
-      cwd: this.options.cwd,
-      hostConfigDir: this.options.deps.hostConfigDir,
-      spawn: this.options.deps.spawn,
-      nodePath: this.options.deps.nodePath
-    });
+    const history = this.historyReader();
     const messages = await history.readMessages({
       sessionId,
       cwd: this.options.cwd
@@ -2618,63 +2606,22 @@ export class ClaudeSession {
     cursor: ClaudeResumeCursor | undefined;
     retainedTurns: Array<{ id: string; items: unknown[] }>;
   }> {
-    const history = this.historyReader();
-    const messages = await history.readMessages({ sessionId, cwd: this.options.cwd });
-    // Everything that can refuse — an id the transcript cannot place, an
-    // anchor a compaction dropped — refuses here, before any fork exists.
-    const plan = planClaudeRollbackById({
-      messages,
+    const fork = await forkClaudeAtTurn(this.historyReader(), {
+      sessionId,
+      cwd: this.options.cwd,
       boundaries: this.normalizer.turnBoundaries,
       firstRemovedTurnId: target.firstRemovedTurnId,
       preservedUuids: this.normalizer.preservedMessageUuids
     });
-    if (plan.dropped.length !== numTurns) {
+    if (fork.droppedTurnIds.length !== numTurns) {
       this.options.context.logger.debug(
-        `claude: the rewind of thread ${this.threadId} cuts at turn ${target.firstRemovedTurnId}, which drops ${plan.dropped.length} turn(s) of the native history; the host counted ${numTurns}. The id wins.`,
-        {
-          droppedHere: plan.dropped.map((boundary) => boundary.turnId),
-          droppedByHost: target.droppedTurnIds
-        }
+        `claude: the rewind of thread ${this.threadId} cuts at turn ${target.firstRemovedTurnId}, which drops ${fork.droppedTurnIds.length} turn(s) of the native history; the host counted ${numTurns}. The id wins.`,
+        { droppedHere: fork.droppedTurnIds, droppedByHost: target.droppedTurnIds }
       );
     }
-
-    // Nothing of the conversation precedes the cut: a fresh session (§4.5).
-    if (plan.rollbackAt === undefined) {
-      return { cursor: undefined, retainedTurns: [] };
-    }
-
-    const fork = await history.fork({
-      sessionId,
-      upToMessageId: plan.rollbackAt,
-      cwd: this.options.cwd
-    });
-    const forkMessages = await history.readMessages({
-      sessionId: fork.sessionId,
-      cwd: this.options.cwd
-    });
-    const remapped = remapClaudeForkTurnBoundaries(
-      messages,
-      forkMessages,
-      plan.firstRemoved,
-      plan.retained.map((boundary) => boundary.uuid)
-    );
-    if (!remapped) {
-      throw new Error(ROLLBACK_FORK_MISALIGNED);
-    }
-
-    // The fork rewrote every uuid: each kept turn keeps its OWN id, paired with
-    // its fork uuid, so it stays rewindable by id in the forked session.
-    const retainedIds = new Set(plan.retained.map((boundary) => boundary.turnId));
+    const retainedIds = new Set(fork.retained.map((boundary) => boundary.turnId));
     return {
-      cursor: buildClaudeResumeCursor({
-        threadId: this.threadId,
-        sessionId: fork.sessionId,
-        turnStartMessageIds: remapped,
-        turnBoundaries: plan.retained.map((boundary, index) => ({
-          turnId: boundary.turnId,
-          uuid: remapped[index] ?? null
-        }))
-      }),
+      cursor: claudeRewindCursor(this.threadId, fork),
       retainedTurns: this.normalizer.turns.filter((turn) => retainedIds.has(turn.id))
     };
   }

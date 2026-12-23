@@ -96,10 +96,11 @@ export interface StartSessionInput {
   /**
    * The adapter's own cursor from `meta.json`. `unknown` by contract — each
    * adapter owns its shape and it is the only thing persisted for resume. A
-   * cursor that fails its own shape check means "no resume", **never** an
-   * error.
+   * cursor that fails its own shape check means "no resume".
    */
   resumeCursor?: unknown;
+  /** Opening for rewind: starting a fresh conversation cannot satisfy this operation. */
+  requireResume?: boolean;
   /**
    * The goal the host's fold holds for this thread, without its `updatedAt`
    * (goals §4.6, §5.3). An adapter seeds the goal it tracks from it, so it
@@ -356,6 +357,8 @@ export interface AgentAdapter {
   readonly capabilities: AdapterCapabilities;
 
   startSession(input: StartSessionInput): Promise<ProviderSession>;
+  /** File-backed providers can cut a stopped chat before launching its replacement. */
+  startRewoundSession?(input: StartSessionInput, target: RollbackTarget): Promise<ProviderSession>;
   sendTurn(input: SendTurnInput): Promise<SendTurnResult>;
 
   interruptTurn(threadId: string, turnId?: string): Promise<void>;
@@ -475,12 +478,16 @@ export interface AgentAdapter {
    * extra rows) would land a count-based cut on the wrong turn without
    * refusing. An id it cannot resolve is a refusal, never a guess. `target`
    * is absent only from a caller that predates it.
+   *
+   * Return the replacement session when the provider forked, so its cursor
+   * survives an immediate restart. An in-place rewind needs no further read:
+   * the host already holds the retained history.
    */
   rollbackThread(
     threadId: string,
     numTurns: number,
     target?: RollbackTarget
-  ): Promise<ThreadSnapshot>;
+  ): Promise<ProviderSession | void>;
 
   /**
    * Thread lineage (spec 2026-10-14 §6): copy a thread's provider conversation,

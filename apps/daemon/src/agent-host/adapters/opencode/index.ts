@@ -869,6 +869,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
           modelSelection: input.modelSelection,
           runtimeMode: input.runtimeMode,
           ...(input.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
+          ...(input.requireResume ? { requireResume: true } : {}),
           contextLimits,
           server,
           // The isolation rules whenever the host has session tools — this
@@ -1062,12 +1063,13 @@ class OpenCodeAdapterImpl implements AgentAdapter {
     threadId: string,
     numTurns: number,
     target?: RollbackTarget
-  ): Promise<ThreadSnapshot> {
+  ): Promise<ProviderSession> {
     return await this.withSession(threadId, async (session) => {
       if (!Number.isInteger(numTurns) || numTurns <= 0) {
         throw new Error("OpenCode rollback needs a positive number of turns.");
       }
-      return await session.rollbackThread(numTurns, target);
+      await session.rollbackThread(numTurns, target);
+      return session.session;
     });
   }
 
@@ -1086,9 +1088,11 @@ class OpenCodeAdapterImpl implements AgentAdapter {
     }
     await assertProfileServerPool(input);
     const live = this.sessions.get(input.sourceThreadId);
-    const source = live?.forkSource(input.cut.firstRemovedTurnId) ?? {
-      sessionId: parseOpenCodeResume(input.sourceResumeCursor)?.sessionId ?? null,
-      messageId: input.cut.firstRemovedTurnId
+    const saved = live === undefined ? parseOpenCodeResume(input.sourceResumeCursor) : undefined;
+    const cut = input.cut.firstRemovedTurnId;
+    const source = live?.forkSource(cut) ?? {
+      sessionId: saved?.sessionId ?? null,
+      messageId: saved?.forkedMessageIds?.find(([id]) => id === cut)?.[1] ?? cut
     };
     if (source.sessionId === null) {
       throw new Error(OPENCODE_FORK_NO_SESSION);
@@ -1156,8 +1160,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
   /**
    * Runs `op` on the thread's live session. A thread whose idle session a
    * server recycle let go of (agent profile §4.8) is brought back first, as
-   * `sendTurn`'s backstop does: the host calls `rollbackThread`, `compact` and
-   * `readThread` without an `ensureSession` of its own. The whole call counts
+   * `sendTurn`'s backstop does. The whole call counts
    * as work in flight, so a recycle defers rather than stopping the server
    * under it, and re-checks once it ends.
    */

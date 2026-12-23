@@ -20,9 +20,8 @@ export const CODEX_REF_IDS: readonly string[] = ["codex"] as const;
  *   switching models needs no RPC of its own and never restarts the session.
  * - `promptlessTurnContinuation: true` — Codex is the one provider that can
  *   start a turn with no user text (§4.1).
- * - `supportsConversationRollback: true` — via `thread/turns/list` →
- *   `thread/revert`; `thread/rollback` itself is dead on every thread this CLI
- *   creates (fixtures README observation 7).
+ * - `supportsConversationRollback: true` — `thread/revert` on paginated
+ *   threads (fixtures README observation 7), `thread/fork` on legacy ones.
  * - `compaction: {type:"native"}` — `thread/compact/start`.
  * - `goals` (goals §4.5) — the host parses `/goal` and this adapter maps it
  *   onto `thread/goal/*` (`goalCommand`), because the app-server has no slash

@@ -255,6 +255,7 @@ export interface CodexSessionOptions {
   runtimeMode: RuntimeMode;
   modelSelection: ModelSelection;
   resumeCursor?: unknown;
+  requireResume?: boolean;
   /**
    * The fold's goal for this thread (goals §4.6 `knownGoal`), so only a real
    * change becomes a `thread.goal.updated` — a resume that finds the goal the
@@ -455,6 +456,7 @@ export class CodexSession {
   private leftovers: ProviderLeftovers | null = null;
   private peer: CodexPeer | null = null;
   private providerThreadId: string | null = null;
+  private historyMode: CodexProtocol.v2.ThreadHistoryMode = "paginated";
   private announcedThreadId: string | null = null;
   private status: ProviderSessionStatus = "starting";
   private lastError: string | undefined;
@@ -1099,10 +1101,9 @@ export class CodexSession {
   /**
    * Roll the conversation back (§5.5).
    *
-   * `thread/rollback {numTurns}` is **dead** on every thread this CLI creates
-   * (`-32600 "paginated threads do not support thread/rollback"`, plus a
-   * deprecation notice). The working path is `thread/turns/list` →
-   * `thread/revert {beforeTurnId}` (fixtures README observation 7), and
+   * Paginated threads use `thread/turns/list` → `thread/revert {beforeTurnId}`
+   * (fixtures README observation 7). Legacy rollouts refuse that endpoint
+   * and newer CLIs have removed `thread/rollback`, so fork them at the same id.
    * `beforeTurnId` is the first turn that goes: "excluded from the replacement
    * history, together with every later turn".
    *
@@ -1119,31 +1120,27 @@ export class CodexSession {
    * Neither endpoint touches the working tree — "This only changes persisted
    * conversation history" — so §5.5's checkpoint restore stays Orquester's job.
    */
-  async rollbackThread(numTurns: number, target?: RollbackTarget): Promise<ThreadSnapshot> {
+  async rollbackThread(numTurns: number, target?: RollbackTarget): Promise<ProviderSession | void> {
     const peer = this.requirePeer();
     const providerThreadId = this.requireProviderThreadId();
 
-    let beforeTurnId: string;
-    if (target !== undefined) {
-      const wanted = target.firstRemovedTurnId;
-      const turns = await this.listTurns(Number.POSITIVE_INFINITY, {
-        until: (turn) => turn.id === wanted,
-        withItems: false
-      });
-      if (!turns.some((turn) => turn.id === wanted)) {
-        throw new Error("codex: the turn to rewind to is no longer in this thread");
-      }
-      beforeTurnId = wanted;
-    } else {
-      // Newest-first, so the turn to revert *before* is the `numTurns`-th one.
-      const turns = await this.listTurns(numTurns + 1);
-      const boundary = turns[numTurns - 1];
-      if (boundary === undefined) {
-        throw new Error(
-          `codex: cannot roll back ${numTurns} turn(s); the thread has ${turns.length}`
-        );
-      }
-      beforeTurnId = boundary.id;
+    const legacy = this.historyMode === "legacy";
+    const turns = await this.listTurns(target ? Number.POSITIVE_INFINITY : numTurns + (legacy ? 1 : 0), {
+      through: target?.firstRemovedTurnId,
+      includePrevious: legacy,
+      withItems: false
+    });
+    const index = target ? turns.findIndex((turn) => turn.id === target.firstRemovedTurnId) : numTurns - 1;
+    const beforeTurnId = turns[index]?.id;
+    if (beforeTurnId === undefined) {
+      throw new Error(
+        target
+          ? "codex: the turn to rewind to is no longer in this thread"
+          : `codex: cannot roll back ${numTurns} turn(s); the thread has ${turns.length}`
+      );
+    }
+    if (legacy) {
+      return this.forkLegacyThread(beforeTurnId, turns[index + 1]?.id);
     }
 
     await this.bounded(
@@ -1151,8 +1148,50 @@ export class CodexSession {
       AGENT_HOST_DEADLINES.sessionOpenMs,
       "thread/revert"
     );
-    // The response's `turns` is ALWAYS empty by documented design; re-hydrate.
-    return this.readThread();
+    // The revert is durable now. Fetching the full history here could time
+    // out and report failure after Codex had already discarded the turns.
+  }
+
+  /** Verify the last retained id before moving the session off the old rollout. */
+  private async forkLegacyThread(beforeTurnId: string, lastKeptId: string | undefined): Promise<ProviderSession> {
+    const peer = this.requirePeer();
+    const threadId = this.requireProviderThreadId();
+    const config = runtimeModeToThreadConfig(this.runtimeMode);
+    const { thread } = await this.bounded(
+      () => peer.request("thread/fork", {
+        threadId,
+        beforeTurnId,
+        cwd: this.options.cwd,
+        ...this.sessionToolsThreadConfig(),
+        approvalPolicy: config.approvalPolicy,
+        approvalsReviewer: config.approvalsReviewer,
+        sandbox: config.sandbox,
+        model: this.modelSelection.model,
+        excludeTurns: true,
+        deferGoalContinuation: true
+      }),
+      AGENT_HOST_DEADLINES.sessionOpenMs,
+      "thread/fork"
+    );
+    if (!isUsableConversationId(thread.id) || thread.id === threadId) {
+      throw new Error("Codex did not return a new thread for this rewind.");
+    }
+    try {
+      const [last] = await this.listTurns(1, { threadId: thread.id, withItems: false });
+      if (last?.id !== lastKeptId) throw new Error("Codex did not preserve the requested rewind boundary.");
+      this.providerThreadId = thread.id;
+      this.historyMode = thread.historyMode;
+      this.announceThread(thread.id);
+      return this.summary();
+    } finally {
+      // Only the chosen thread should remain loaded. An unsubscribe failure
+      // must not undo the switch or kill the process serving the new thread.
+      const unused = this.providerThreadId === thread.id ? threadId : thread.id;
+      void withDeadline(() => peer.request("thread/unsubscribe", { threadId: unused }), {
+        label: "codex thread/unsubscribe",
+        timeoutMs: AGENT_HOST_DEADLINES.cancelMs
+      }).catch((error) => this.options.context.logger.warn("codex: could not unsubscribe after rewind", error));
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1860,6 +1899,9 @@ export class CodexSession {
     const peer = this.requirePeer();
     const config = runtimeModeToThreadConfig(this.runtimeMode);
     const cursor = parseResumeCursor(this.options.resumeCursor);
+    if (cursor === null && this.options.requireResume) {
+      throw new Error("Cannot rewind without a saved Codex conversation.");
+    }
 
     if (cursor !== null) {
       // Every resume sends the thread's goal as a snapshot right after its
@@ -1885,12 +1927,14 @@ export class CodexSession {
           "thread/resume"
         );
         this.providerThreadId = resumed.thread.id;
+        this.historyMode = resumed.thread.historyMode;
         this.announceThread(resumed.thread.id);
         // A carry the snapshot asked for before this reply was read goes now.
         this.maybeCarryGoal();
         return;
       } catch (error) {
         this.goals.cancelResumeSnapshot();
+        if (this.options.requireResume) throw error;
         // A resume that fails falls back to a FRESH thread rather than failing
         // the session (§4.5). T3 decides this with an English-substring
         // matcher over the error message; that matcher was never exercised on
@@ -1939,6 +1983,7 @@ export class CodexSession {
     });
     // NOT `{threadId}` — `result.thread.id` (fixtures README observation 1).
     this.providerThreadId = started.thread.id;
+    this.historyMode = started.thread.historyMode;
     this.announceThread(started.thread.id);
     // A new thread has no goal and sends no snapshot, so whatever goal the
     // fold still shows is gone — or, on an account switch, carried (goals
@@ -1950,19 +1995,18 @@ export class CodexSession {
 
   /**
    * Page `thread/turns/list` newest-first — the server's default direction —
-   * until `limit` turns are in hand, the history runs out, or `until` matched
-   * a turn on the page just read (a rewind's id lookup reads back only as far
-   * as its turn). Never more than `MAX_TURN_PAGES` pages.
+   * through the requested turn (and its predecessor for a legacy fork),
+   * or until the limit or the end of history. At most `MAX_TURN_PAGES` pages.
    *
    * `withItems: false` leaves `itemsView` out, so the server answers its
    * default `summary` view (fixture 12): the ids without every item's payload.
    */
   private async listTurns(
     limit = TURNS_PAGE_SIZE,
-    options: { until?: (turn: CodexProtocol.v2.Turn) => boolean; withItems?: boolean } = {}
+    options: { through?: string; includePrevious?: boolean; withItems?: boolean; threadId?: string } = {}
   ): Promise<CodexProtocol.v2.Turn[]> {
     const peer = this.requirePeer();
-    const providerThreadId = this.requireProviderThreadId();
+    const providerThreadId = options.threadId ?? this.requireProviderThreadId();
     const withItems = options.withItems ?? true;
     const turns: CodexProtocol.v2.Turn[] = [];
     let cursor: string | null = null;
@@ -1979,8 +2023,9 @@ export class CodexSession {
         "thread/turns/list"
       );
       turns.push(...response.data);
-      if (options.until !== undefined && response.data.some(options.until)) {
-        break;
+      if (options.through !== undefined) {
+        const index = turns.findIndex((turn) => turn.id === options.through);
+        if (index >= 0 && (!options.includePrevious || index + 1 < turns.length)) break;
       }
       cursor = response.nextCursor;
       if (cursor === null) {
