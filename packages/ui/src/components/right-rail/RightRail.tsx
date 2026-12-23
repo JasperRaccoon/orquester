@@ -31,7 +31,7 @@ export const RightRail: React.FC<RightRailProps> = ({
   <div
     role="group"
     aria-label="Side panels"
-    className="flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto border-l border-neutral-800 bg-neutral-900/40 py-2 short:py-1"
+    className="flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto pb-2"
   >
     {panels.map((id) => {
       const { title, Icon } = RIGHT_RAIL_PANEL_REGISTRY[id];
@@ -47,9 +47,9 @@ export const RightRail: React.FC<RightRailProps> = ({
           onClick={() => onToggle(id)}
           className={cn(
             "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[color,background-color,transform] duration-150 coarse:h-10 coarse:w-10",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 active:scale-95 motion-reduce:active:scale-100",
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent active:scale-95 motion-reduce:active:scale-100",
             active
-              ? "bg-neutral-800 text-neutral-100 ring-1 ring-neutral-700"
+              ? "bg-accent-solid/15 text-accent"
               : "text-neutral-500 can-hover:hover:bg-neutral-800/60 can-hover:hover:text-neutral-200"
           )}
         >

@@ -158,7 +158,7 @@ export function RewindConfirmPanel({
         if (event.key === "Enter" && event.repeat) event.preventDefault();
       }}
     >
-      <div className="px-1 text-[11px] text-neutral-500">Rewind to here</div>
+      <div className="px-1 text-micro text-neutral-500">Rewind to here</div>
       <blockquote
         className={cn(
           "line-clamp-3 whitespace-pre-wrap border-l-2 border-neutral-700 pl-2",
@@ -167,7 +167,7 @@ export function RewindConfirmPanel({
       >
         {quote}
       </blockquote>
-      <p className="px-1 text-[11px] leading-snug text-neutral-400">
+      <p className="px-1 text-micro leading-snug text-neutral-400">
         {rewindConfirmSentence(droppedTurnCount)}
       </p>
       <div className="flex items-center justify-end gap-1.5">
@@ -177,7 +177,7 @@ export function RewindConfirmPanel({
           className={cn(
             "ac-press inline-flex h-7 items-center rounded-md px-2.5 text-xs text-neutral-300",
             "hover:bg-neutral-800 hover:text-neutral-100",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
           )}
         >
           Back
@@ -193,7 +193,7 @@ export function RewindConfirmPanel({
           className={cn(
             "ac-press inline-flex h-7 items-center rounded-md bg-neutral-200 px-3 text-xs font-medium",
             "text-neutral-900 hover:bg-neutral-50",
-            "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500",
+            "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
             "focus-visible:ring-offset-1 focus-visible:ring-offset-neutral-900",
             // Keeps the pointer (no `pointer-events-none`), so the title says why.
             "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-neutral-200"
@@ -277,14 +277,14 @@ function RewindTargetList({
 
   return (
     <div data-rewind-picker="true">
-      <div className="flex items-center justify-between gap-2 px-2 pt-1 text-[11px] text-neutral-500">
+      <div className="flex items-center justify-between gap-2 px-2 pt-1 text-micro text-neutral-500">
         <span>Rewind to an earlier message</span>
         <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
           <Kbd>Esc</Kbd>
           <Kbd>Esc</Kbd>
         </span>
       </div>
-      <p className="px-2 pb-1.5 pt-0.5 text-[11px] leading-snug text-neutral-500">
+      <p className="px-2 pb-1.5 pt-0.5 text-micro leading-snug text-neutral-500">
         The chat goes back to just before the message you pick. Files are not changed.
       </p>
       <div ref={listRef} onKeyDown={onKeyDown}>
@@ -298,7 +298,7 @@ function RewindTargetList({
               trailing={
                 target.attachmentCount > 0 ? (
                   <span
-                    className="ac-tabular inline-flex items-center gap-0.5 text-[11px] text-neutral-500"
+                    className="ac-tabular inline-flex items-center gap-0.5 text-micro text-neutral-500"
                     title={`${target.attachmentCount} attachment${target.attachmentCount === 1 ? "" : "s"}`}
                   >
                     <Paperclip size={11} aria-hidden />

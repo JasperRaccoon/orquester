@@ -406,7 +406,7 @@ const KnowledgeGraphCanvas: React.FC<KnowledgeGraphCanvasProps> = ({
     <div className="relative h-full w-full">
       <div ref={containerRef} className={cn("absolute inset-0 transition-opacity duration-200 ease-out motion-reduce:transition-none", arranging ? "opacity-0" : "opacity-100")} />
       {layoutError && (
-        <p className="pointer-events-none absolute bottom-3 right-3 max-w-[min(20rem,calc(100%-5rem))] text-right text-[11px] text-neutral-500">
+        <p className="pointer-events-none absolute bottom-3 right-3 max-w-[min(20rem,calc(100%-5rem))] text-right text-micro text-neutral-500">
           Could not arrange the graph ({layoutError}); showing a grid.
         </p>
       )}

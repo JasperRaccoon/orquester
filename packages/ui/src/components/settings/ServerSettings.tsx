@@ -384,7 +384,7 @@ export const ServerSettings: React.FC = () => {
                     type="button"
                     aria-label="Dismiss"
                     onClick={() => setResult(null)}
-                    className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:p-2.5"
+                    className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:p-2.5"
                   >
                     <X size={13} />
                   </button>

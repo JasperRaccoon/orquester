@@ -107,7 +107,7 @@ export const HookFormView: React.FC<{
           </Field>
         ) : null}
       </div>
-      {!withMatcher ? <p className="text-[11px] text-neutral-500">{form.event} hooks run every time; they take no matcher.</p> : null}
+      {!withMatcher ? <p className="text-micro text-neutral-500">{form.event} hooks run every time; they take no matcher.</p> : null}
       <Field
         id={`${ids}-command`}
         label="Command"

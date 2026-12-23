@@ -91,7 +91,7 @@ export const TopBar: React.FC = () => {
 
   if (!isDesktop) {
     return (
-      <header className="flex shrink-0 flex-col border-b border-neutral-800 bg-neutral-900/60">
+      <header className="flex shrink-0 flex-col border-b border-neutral-800/80 bg-neutral-900/60">
         <div className="flex h-11 min-w-0 items-center gap-0.5 px-1">
           <IconButton label="Open menu" className={PHONE_ICON_BUTTON} onClick={() => setSidebarDrawer(true)}>
             <Menu size={19} />
@@ -105,7 +105,7 @@ export const TopBar: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSidebarDrawer(true)}
-                className="min-w-0 truncate rounded-md px-1.5 py-2 text-left text-sm text-neutral-500 transition-colors hover:text-neutral-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                className="min-w-0 truncate rounded-md px-1.5 py-2 text-left text-sm text-neutral-500 transition-colors hover:text-neutral-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
               >
                 Select a project
               </button>
@@ -128,7 +128,7 @@ export const TopBar: React.FC = () => {
   }
 
   return (
-    <header className="app-drag flex h-11 shrink-0 items-stretch border-b border-neutral-800 bg-neutral-900/60">
+    <header className="app-drag flex h-11 shrink-0 items-stretch">
       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden pl-2">
         {serverHeader ? (
           serverHeader
@@ -151,7 +151,7 @@ export const TopBar: React.FC = () => {
           <button
             type="button"
             onClick={showProjectsPanel}
-            className="app-no-drag min-w-0 truncate rounded-md px-2 py-1 text-left text-sm text-neutral-500 transition-colors coarse:py-2.5 hover:text-neutral-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            className="app-no-drag min-w-0 truncate rounded-md px-2 py-1 text-left text-sm text-neutral-500 transition-colors coarse:py-2.5 hover:text-neutral-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
           >
             Select a project to begin
           </button>

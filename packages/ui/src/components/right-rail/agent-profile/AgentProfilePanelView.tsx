@@ -183,7 +183,7 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
               onClick={props.onRetry}
               className={cn(
                 "shrink-0 rounded px-1 text-neutral-300 underline-offset-2 hover:underline",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                 sheet ? "min-h-10" : "coarse:min-h-10"
               )}
             >
@@ -253,7 +253,7 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
             width="w-56"
             title={`Add to ${label}`}
             focusOnOpen
-            triggerClassName="flex w-full rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            triggerClassName="flex w-full rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
             trigger={
               // A span dressed as the primary button: the menu wraps it in its own <button>.
               <span
@@ -281,7 +281,7 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
           </Button>
         )}
         {/* Wraps rather than clips: OpenCode's hint is two lines in a narrow dock. */}
-        <p className="text-balance text-center text-[11px] leading-4 text-neutral-500">
+        <p className="text-balance text-center text-micro leading-4 text-neutral-500">
           {props.agent === "opencode"
             ? "Applies to new sessions · OpenCode servers restart when idle"
             : "Changes apply to new sessions"}
@@ -322,7 +322,7 @@ const NoticeRow: React.FC<{ notice: AgentProfileNotice; sheet: boolean; onDismis
       onClick={onDismiss}
       className={cn(
         "-my-1 inline-flex shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
         sheet ? "h-10 w-10" : "h-6 w-6 coarse:h-10 coarse:w-10"
       )}
     >
@@ -349,10 +349,10 @@ const FileErrorsBanner: React.FC<{ snapshot: AgentProfileSnapshot }> = ({ snapsh
     <ul className="space-y-1 pl-5">
       {snapshot.fileErrors.map((error) => (
         <li key={error.path} className="min-w-0">
-          <span title={error.path} className="block font-mono text-[11px] text-neutral-200 [overflow-wrap:anywhere]">
+          <span title={error.path} className="block font-mono text-micro text-neutral-200 [overflow-wrap:anywhere]">
             {error.path}
           </span>
-          <span className="block break-words text-[11px] leading-4 text-neutral-400">{error.message}</span>
+          <span className="block break-words text-micro leading-4 text-neutral-400">{error.message}</span>
         </li>
       ))}
     </ul>

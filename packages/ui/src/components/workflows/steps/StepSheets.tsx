@@ -130,7 +130,7 @@ export const RenameSheet: React.FC<{
         <button
           type="button"
           onClick={submit}
-          className="flex h-12 w-full items-center justify-center rounded-xl bg-neutral-100 text-[15px] font-semibold text-neutral-900 transition-colors hover:bg-neutral-50 active:bg-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950 short:h-11"
+          className="flex h-12 w-full items-center justify-center rounded-xl bg-neutral-100 text-read font-semibold text-neutral-900 transition-colors hover:bg-neutral-50 active:bg-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950 short:h-11"
         >
           Save
         </button>
@@ -162,7 +162,7 @@ export const RenameSheet: React.FC<{
           )}
         />
         {error ? (
-          <p role="alert" className="mt-1.5 text-[12.5px] text-danger [overflow-wrap:anywhere]">
+          <p role="alert" className="mt-1.5 text-xs text-danger [overflow-wrap:anywhere]">
             {error}
           </p>
         ) : null}
@@ -184,7 +184,7 @@ const PickRow: React.FC<{
     aria-current={current ? "true" : undefined}
     className={cn(
       "flex min-h-14 w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors",
-      "hover:bg-neutral-900 active:bg-neutral-800 focus:outline-none focus-visible:bg-neutral-900 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-600",
+      "hover:bg-neutral-900 active:bg-neutral-800 focus:outline-none focus-visible:bg-neutral-900 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
       "disabled:pointer-events-none",
       current && "bg-neutral-900 ring-1 ring-inset ring-neutral-700"
     )}
@@ -211,7 +211,7 @@ export const OutputPickSheet: React.FC<{
           return (
             <PickRow key={handle} onClick={() => onPick(handle)}>
               <span aria-hidden className={cn("ml-1 h-2.5 w-2.5 shrink-0 rounded-full", TONE_DOT[tone])} />
-              <span className={cn("min-w-0 text-[15px] font-medium [overflow-wrap:anywhere]", handle === "success" ? "text-neutral-100" : TONE_CHIP[tone])}>
+              <span className={cn("min-w-0 text-read font-medium [overflow-wrap:anywhere]", handle === "success" ? "text-neutral-100" : TONE_CHIP[tone])}>
                 {handle === "success" ? "When it succeeds" : handle === "error" ? "When it fails" : label}
               </span>
             </PickRow>
@@ -253,7 +253,7 @@ export const ConnectSheet: React.FC<{
                 <BlockTile type={candidate.type} agent={candidate.agent} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className={cn("block truncate text-[15px] font-medium", candidate.refusal ? "text-neutral-500" : "text-neutral-100")}>
+                <span className={cn("block truncate text-read font-medium", candidate.refusal ? "text-neutral-500" : "text-neutral-100")}>
                   {candidate.name}
                 </span>
                 {candidate.refusal ? <span className="block text-xs leading-4 text-neutral-500 [overflow-wrap:anywhere]">{candidate.refusal}</span> : null}
@@ -298,7 +298,7 @@ export const MoveSheet: React.FC<{
             <div key={group.nodeId} className={cn("rounded-2xl px-1 py-1", blocked && "opacity-45")}>
               <div className="flex items-center gap-2.5 px-2 pb-1 pt-1.5">
                 <BlockTile type={group.type} agent={group.agent} size="sm" />
-                <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-neutral-200" title={group.name}>
+                <span className="min-w-0 flex-1 truncate text-ui font-semibold text-neutral-200" title={group.name}>
                   {group.name}
                 </span>
               </div>
@@ -311,8 +311,8 @@ export const MoveSheet: React.FC<{
                     title={output.refusal ?? undefined}
                     onClick={() => onPick({ nodeId: output.nodeId, handle: output.handle })}
                     className={cn(
-                      "inline-flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-medium transition-colors",
-                      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                      "inline-flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-full border px-3.5 text-ui font-medium transition-colors",
+                      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                       output.current
                         ? "border-neutral-500 bg-neutral-800 text-neutral-50"
                         : "border-neutral-800 hover:border-neutral-700 active:bg-neutral-800 disabled:opacity-50",
@@ -321,18 +321,18 @@ export const MoveSheet: React.FC<{
                   >
                     <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", TONE_DOT[output.tone])} />
                     <span className="min-w-0 truncate">{output.label}</span>
-                    {output.current ? <span className="shrink-0 text-[11px] font-normal text-neutral-400">· now</span> : null}
+                    {output.current ? <span className="shrink-0 text-micro font-normal text-neutral-400">· now</span> : null}
                   </button>
                 ))}
               </div>
               {blocked && group.outputs[0]?.refusal ? (
-                <p className="pb-1 pl-[46px] pr-2 text-[11.5px] text-neutral-500 [overflow-wrap:anywhere]">{group.outputs[0].refusal}</p>
+                <p className="pb-1 pl-[46px] pr-2 text-micro text-neutral-500 [overflow-wrap:anywhere]">{group.outputs[0].refusal}</p>
               ) : !blocked ? (
                 // A finger has no tooltip: why an output is refused is written out under it.
                 group.outputs
                   .filter((output) => output.refusal !== null && !output.current)
                   .map((output) => (
-                    <p key={`why-${output.handle}`} className="pb-1 pl-[46px] pr-2 text-[11.5px] text-neutral-500 [overflow-wrap:anywhere]">
+                    <p key={`why-${output.handle}`} className="pb-1 pl-[46px] pr-2 text-micro text-neutral-500 [overflow-wrap:anywhere]">
                       {output.label}: {output.refusal}
                     </p>
                   ))

@@ -448,7 +448,7 @@ export function McpAppFrame(props: {
         <span className="min-w-0 truncate" title={`The ${app.server} app was closed`}>The {app.server} app was closed</span>
         <button
           type="button"
-          className="ac-press shrink-0 rounded-md px-2 py-0.5 text-neutral-300 hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-3 coarse:py-2"
+          className="ac-press shrink-0 rounded-md px-2 py-0.5 text-neutral-300 hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-3 coarse:py-2"
           onClick={() => {
             loads.current = { generation: documentGeneration + 1, count: 0 };
             setSrc(null);

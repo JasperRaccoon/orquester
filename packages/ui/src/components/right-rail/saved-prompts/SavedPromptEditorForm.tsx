@@ -188,7 +188,7 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs text-neutral-300">Pinned</div>
-            <div className="text-[11px] text-neutral-500">Pinned prompts are listed first.</div>
+            <div className="text-micro text-neutral-500">Pinned prompts are listed first.</div>
           </div>
           <Switch checked={draft.pinned} label="Pinned" onChange={(pinned) => onChange({ pinned })} />
         </div>
@@ -215,8 +215,8 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
               "block w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-2",
               // 16px on touch screens (iOS zooms into smaller fields); shorter
               // on a landscape phone, where twelve rows would hide the rest.
-              "font-mono text-[13px] leading-5 text-neutral-100 placeholder:text-neutral-500 coarse:text-base short:h-32",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              "font-mono text-ui leading-5 text-neutral-100 placeholder:text-neutral-500 coarse:text-base short:h-32",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
             )}
           />
         </Field>
@@ -233,9 +233,9 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => insertVariable(spec.name)}
                 className={cn(
-                  "rounded-md border border-neutral-700/80 px-1.5 py-px font-mono text-[11px] leading-4 text-neutral-300 coarse:px-2.5 coarse:py-2",
+                  "rounded-md border border-neutral-700/80 px-1.5 py-px font-mono text-micro leading-4 text-neutral-300 coarse:px-2.5 coarse:py-2",
                   "transition-colors hover:border-neutral-500 hover:text-neutral-100",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
                 )}
               >
                 {`{${spec.name}}`}
@@ -247,7 +247,7 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
               Uses: {used.map((name) => `{${name}}`).join(", ")}
             </p>
           ) : null}
-          <p className="text-[11px] leading-4 text-neutral-500">{VARIABLES_HINT}</p>
+          <p className="text-micro leading-4 text-neutral-500">{VARIABLES_HINT}</p>
         </div>
 
         {props.error !== null ? (
@@ -258,7 +258,7 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
       </div>
 
       <div className="flex shrink-0 items-center justify-end gap-2 border-t border-neutral-800 px-4 py-3 short:py-2">
-        <span className="mr-auto hidden items-center gap-1.5 text-[11px] text-neutral-500 sm:inline-flex">
+        <span className="mr-auto hidden items-center gap-1.5 text-micro text-neutral-500 sm:inline-flex">
           <Kbd combo="mod+enter" /> to save
         </span>
         {/* Never disabled: closing mid-save is allowed — the save still lands. */}
@@ -304,7 +304,7 @@ const Field: React.FC<{
       {max !== undefined && length !== undefined ? (
         <span
           className={cn(
-            "text-[11px] tabular-nums",
+            "text-micro tabular-nums",
             length > max ? "text-danger" : "text-neutral-500"
           )}
         >

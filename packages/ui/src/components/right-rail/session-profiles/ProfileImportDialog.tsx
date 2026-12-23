@@ -361,21 +361,21 @@ const PickList: React.FC<{
                 />
                 <span className="min-w-0 flex-1">
                   <span className="flex min-w-0 items-start gap-2">
-                    <span className="min-w-0 font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={row.name}>
+                    <span className="min-w-0 font-mono text-ui leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={row.name}>
                       {row.name}
                     </span>
-                    <span className="mt-0.5 shrink-0 rounded border border-neutral-700 px-1 text-[10px] uppercase tracking-wide text-neutral-400">
+                    <span className="mt-0.5 shrink-0 rounded border border-neutral-700 px-1 text-micro text-neutral-400">
                       {PROFILE_KIND_LABELS[row.kind].short}
                     </span>
-                    {row.exists ? <span className="mt-0.5 shrink-0 rounded border border-warn-500/40 px-1 text-[10px] text-warn">exists</span> : null}
+                    {row.exists ? <span className="mt-0.5 shrink-0 rounded border border-warn-500/40 px-1 text-micro text-warn">exists</span> : null}
                   </span>
                   {row.description ? <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{row.description}</span> : null}
                   {row.detail ? (
-                    <span title={row.detail} className="block truncate text-[11px] text-neutral-500">
+                    <span title={row.detail} className="block truncate text-micro text-neutral-500">
                       {row.detail}
                     </span>
                   ) : null}
-                  {row.disabled ? <span className="block text-[11px] text-neutral-500 [overflow-wrap:anywhere]">{row.disabled}</span> : null}
+                  {row.disabled ? <span className="block text-micro text-neutral-500 [overflow-wrap:anywhere]">{row.disabled}</span> : null}
                 </span>
               </label>
             </li>
@@ -533,7 +533,7 @@ const GlobalBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
           {needsScope ? (
             <div>
               <AgentScopePicker id={`${ids}-scope`} kind="skill" value={scope} touch={touch} onChange={setScope} />
-              <p className="mt-1 text-[11px] leading-4 text-neutral-500">
+              <p className="mt-1 text-micro leading-4 text-neutral-500">
                 For skills, commands and MCP servers. Hooks and plugins stay {agentLabel(agent)}-only.
                 {scope !== "all" && scope.length === 1 && scope[0] !== agent ? ` Frontmatter is converted for ${agentLabel(scope[0]!)}.` : ""}
               </p>
@@ -752,7 +752,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
           <CandidateChecklist candidates={scan.candidates} picks={picks} notes={scan.notes} onChange={setPicks} />
           <div>
             <AgentScopePicker id={`${ids}-scope`} kind="skill" value={scope} touch={touch} onChange={setScope} />
-            <p className="mt-1 text-[11px] leading-4 text-neutral-500">Commands stay commands; Codex gets them as skills.</p>
+            <p className="mt-1 text-micro leading-4 text-neutral-500">Commands stay commands; Codex gets them as skills.</p>
           </div>
         </>
       ) : null}
@@ -980,7 +980,7 @@ const PluginBody: React.FC = () => {
         <SelectInput id={`${ids}-agent`} value={agent} describedBy={`${ids}-agent-hint`} options={AGENT_OPTIONS} onChange={(value) => setAgent(value as SessionProfileAgentId)} />
       </Field>
       {agent === "opencode" ? (
-        <p className="text-[11px] leading-4 text-neutral-500">OpenCode has no marketplaces: pick one of its plugin files.</p>
+        <p className="text-micro leading-4 text-neutral-500">OpenCode has no marketplaces: pick one of its plugin files.</p>
       ) : (
         <Segmented<PluginSourceMode>
           label="Plugin source"
@@ -1055,10 +1055,10 @@ const PluginRadioList: React.FC<{
                 />
                 <span className="min-w-0 flex-1">
                   <span className="flex min-w-0 items-start gap-2">
-                    <span title={choice.name} className="min-w-0 font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]">
+                    <span title={choice.name} className="min-w-0 font-mono text-ui leading-5 text-neutral-100 [overflow-wrap:anywhere]">
                       {choice.name}
                     </span>
-                    {choice.detail ? <span className="ml-auto shrink-0 pt-px text-[11px] text-neutral-500">{choice.detail}</span> : null}
+                    {choice.detail ? <span className="ml-auto shrink-0 pt-px text-micro text-neutral-500">{choice.detail}</span> : null}
                   </span>
                   {choice.description ? <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{choice.description}</span> : null}
                 </span>

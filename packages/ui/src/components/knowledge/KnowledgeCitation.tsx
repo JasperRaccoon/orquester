@@ -119,7 +119,7 @@ function CardBody({
       <>
         <p className="flex items-baseline gap-1.5 text-sm text-neutral-500">
           <span className="min-w-0 truncate line-through">{label}</span>
-          <span className="shrink-0 text-[0.6875rem] uppercase tracking-wide">deleted</span>
+          <span className="shrink-0 text-[0.6875rem]">deleted</span>
         </p>
         <p className="mt-1 text-xs text-neutral-500">This knowledge entry was deleted.</p>
       </>
@@ -244,7 +244,7 @@ export function KnowledgeCitation({ entryId, children }: { entryId: string; chil
         }}
         className={cn(
           "mx-0.5 inline-flex max-w-full items-baseline gap-1 rounded-md border px-1.5 py-px align-baseline text-[0.8125rem] leading-[1.35]",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           deleted
             ? "border-neutral-800 text-neutral-500"
             : "border-neutral-700 bg-neutral-900/70 text-neutral-200 hover:border-neutral-500 hover:text-neutral-50"
@@ -252,7 +252,7 @@ export function KnowledgeCitation({ entryId, children }: { entryId: string; chil
       >
         <Waypoints size={11} aria-hidden className="shrink-0 self-center text-info-300" />
         <span className={cn("min-w-0 truncate", deleted && "line-through")}>{children}</span>
-        {deleted && <span className="shrink-0 text-[0.6875rem] uppercase tracking-wide text-neutral-500">deleted</span>}
+        {deleted && <span className="shrink-0 text-[0.6875rem] text-neutral-500">deleted</span>}
       </button>
       {open && typeof document !== "undefined"
         ? createPortal(
@@ -270,13 +270,13 @@ export function KnowledgeCitation({ entryId, children }: { entryId: string; chil
                 maxWidth: position?.maxWidth,
                 visibility: position ? "visible" : "hidden"
               }}
-              className="z-[120] max-h-[min(24rem,calc(100dvh-1rem))] w-80 overflow-y-auto overscroll-contain rounded-lg border border-neutral-800 bg-neutral-900 p-3 text-left shadow-xl shadow-black/40 animate-fade-in motion-reduce:animate-none"
+              className="z-[120] max-h-[min(24rem,calc(100dvh-1rem))] w-80 overflow-y-auto overscroll-contain rounded-lg border border-neutral-800 bg-neutral-900 p-3 text-left shadow-xl animate-fade-in motion-reduce:animate-none"
             >
-              <p className="mb-1 flex items-center gap-1 text-[11px] text-neutral-500">
+              <p className="mb-1 flex items-center gap-1 text-micro text-neutral-500">
                 <Waypoints size={11} aria-hidden className="text-info-300" /> Knowledge
               </p>
               <CardBody answer={answer} pending={pending} label={children} collections={collections} />
-              {!deleted && <p className="mt-2 text-[11px] text-neutral-600">Click to open in Knowledge</p>}
+              {!deleted && <p className="mt-2 text-micro text-neutral-600">Click to open in Knowledge</p>}
             </div>,
             portalContainer
           )

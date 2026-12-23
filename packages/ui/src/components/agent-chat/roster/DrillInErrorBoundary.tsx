@@ -65,7 +65,7 @@ export class DrillInErrorBoundary extends React.Component<DrillInErrorBoundaryPr
         <button
           type="button"
           onClick={this.props.onBack}
-          className="ac-press flex min-h-10 items-center gap-1.5 rounded-md border border-neutral-700 px-3 text-sm text-neutral-200 transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          className="ac-press flex min-h-10 items-center gap-1.5 rounded-md border border-neutral-700 px-3 text-sm text-neutral-200 transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
         >
           <ArrowLeft size={14} aria-hidden />
           Back to the thread

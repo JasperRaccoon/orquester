@@ -50,7 +50,7 @@ function pathClass(data: EdgeData | undefined): string {
 
 // A touch screen reaches past the 24 px button: `after:` widens the hit area, not the drawing.
 const TOOL_BUTTON =
-  "relative flex h-6 w-6 items-center justify-center rounded-md border border-neutral-700 bg-neutral-900 text-neutral-300 shadow-md shadow-black/30 transition-colors active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 coarse:after:absolute coarse:after:-inset-2 coarse:after:content-['']";
+  "relative flex h-6 w-6 items-center justify-center rounded-md border border-neutral-700 bg-neutral-900 text-neutral-300 shadow-md transition-colors active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:after:absolute coarse:after:-inset-2 coarse:after:content-['']";
 
 /** "+" (insert a block on the edge) and "×" (delete it), while it is hovered or selected. */
 const EdgeTools: React.FC<{ id: string; loop: boolean }> = ({ id, loop }) => {
@@ -95,7 +95,7 @@ export const ProblemMarker: React.FC<{ id: string; problem: NonNullable<EdgeData
   const error = problem.severity === "error";
   const Icon = error ? AlertCircle : AlertTriangle;
   const dot = cn(
-    "flex h-5 w-5 items-center justify-center rounded-full shadow-md shadow-black/30",
+    "flex h-5 w-5 items-center justify-center rounded-full shadow-md",
     error ? "bg-danger-600 text-white" : "bg-warn-500 text-neutral-950"
   );
   const label = `${error ? "Problem" : "Warning"}: ${problem.message}`;
@@ -191,7 +191,7 @@ function ForwardEdgeView({
             {label !== null ? (
               <span
                 className={cn(
-                  "select-none rounded-md border px-1.5 py-px text-[10.5px] font-medium leading-4",
+                  "select-none rounded-md border px-1.5 py-px text-micro font-medium leading-4",
                   data?.handle === "error"
                     ? "border-danger/40 bg-neutral-950 text-danger"
                     : "border-neutral-700 bg-neutral-950 text-neutral-300"
@@ -263,10 +263,10 @@ function LoopEdgeView({
     </>
   );
   const chipClass = cn(
-    "select-none whitespace-nowrap rounded-md border bg-neutral-950 px-1.5 py-px text-[10.5px] font-medium leading-4 shadow-sm shadow-black/30",
+    "select-none whitespace-nowrap rounded-md border bg-neutral-950 px-1.5 py-px text-micro font-medium leading-4 shadow-sm",
     "transition-opacity duration-150 motion-reduce:transition-none",
     tone,
-    actions.touch && "px-2 py-1 text-[12px]",
+    actions.touch && "px-2 py-1 text-xs",
     counter?.exhausted && "opacity-55",
     selected && "ring-1 ring-neutral-300"
   );
@@ -378,7 +378,7 @@ export function WorkflowConnectionLine<N extends Node = Node>({
           <div
             role="status"
             className={cn(
-              "inline-block max-w-[280px] rounded-md border bg-neutral-950/95 px-2 py-1 text-[11px] font-medium leading-4 shadow-lg shadow-black/40",
+              "inline-block max-w-[280px] rounded-md border bg-neutral-950/95 px-2 py-1 text-micro font-medium leading-4 shadow-lg",
               loop ? "border-info/40 text-info" : "border-danger/40 text-danger"
             )}
           >

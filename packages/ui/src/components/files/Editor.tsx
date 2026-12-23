@@ -78,7 +78,7 @@ export const Editor: React.FC<EditorProps> = ({ filename, value, readOnly, jumpT
   return (
     <div
       // 16px under a finger: iOS zooms the page into any smaller editable text.
-      className="h-full min-h-0 overflow-hidden text-[13px] coarse:text-base"
+      className="h-full min-h-0 overflow-hidden text-ui coarse:text-base"
       onKeyDown={(e) => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
           e.preventDefault();

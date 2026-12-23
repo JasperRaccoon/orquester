@@ -201,7 +201,7 @@ function ControlPill({ handoff, narrow }: { handoff: DesktopHandoff; narrow: boo
   return (
     <div
       className={cn(
-        "inline-flex h-7 min-w-0 max-w-[18rem] shrink items-center gap-1.5 rounded-full py-0.5 pl-2 pr-0.5 text-[11.5px] ring-1 coarse:h-9",
+        "inline-flex h-7 min-w-0 max-w-[18rem] shrink items-center gap-1.5 rounded-full py-0.5 pl-2 pr-0.5 text-micro ring-1 coarse:h-9",
         agent ? "bg-warn-500/10 text-warn ring-warn-500/35" : "bg-neutral-800/70 text-neutral-200 ring-neutral-700/70"
       )}
       role="status"
@@ -219,7 +219,7 @@ function ControlPill({ handoff, narrow }: { handoff: DesktopHandoff; narrow: boo
         aria-label={pill.action.ariaLabel}
         onClick={() => handoff.changeControl(pill.action.controller)}
         className={cn(
-          "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 disabled:opacity-50 coarse:px-3 coarse:py-1.5",
+          "shrink-0 rounded-full px-2 py-0.5 text-micro font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 coarse:px-3 coarse:py-1.5",
           agent ? "bg-warn/90 text-neutral-950 hover:bg-warn" : "bg-neutral-700 text-neutral-100 hover:bg-neutral-600"
         )}
       >
@@ -242,12 +242,12 @@ function ActivityButton({ handoff }: { handoff: DesktopHandoff }) {
       align="right"
       width="w-[22rem]"
       focusOnOpen
-      triggerClassName="shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+      triggerClassName="shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
       trigger={
         <span className={TRIGGER_CLASS} title={label} aria-label={label}>
           <ListTree size={14} />
           {badge ? (
-            <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-warn px-[3px] text-[9px] font-semibold leading-none text-neutral-950 tabular-nums">
+            <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-warn px-[3px] text-micro font-semibold leading-none text-neutral-950 tabular-nums">
               {badge}
             </span>
           ) : null}
@@ -270,7 +270,7 @@ function SizeLock({ handoff, narrow }: { handoff: DesktopHandoff; narrow: boolea
         ariaLabel="Display size locked"
         align="right"
         width="w-64"
-        triggerClassName="shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        triggerClassName="shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
         trigger={
           <span role="note" aria-label={notice} title={notice} className="inline-flex h-7 w-7 shrink-0 items-center justify-center text-neutral-500 coarse:h-10 coarse:w-10">
             <Lock size={13} aria-hidden />
@@ -285,7 +285,7 @@ function SizeLock({ handoff, narrow }: { handoff: DesktopHandoff; narrow: boolea
     );
   }
   return (
-    <span role="note" title={notice} className="inline-flex h-7 min-w-0 shrink items-center gap-1 truncate px-1 text-[11px] text-neutral-500">
+    <span role="note" title={notice} className="inline-flex h-7 min-w-0 shrink items-center gap-1 truncate px-1 text-micro text-neutral-500">
       <Lock size={12} aria-hidden className="shrink-0" />
       <span className="truncate">{notice}</span>
     </span>
@@ -338,7 +338,7 @@ function TakeoverToast({ handoff }: { handoff: DesktopHandoff }) {
   if (!toast) return null;
   return (
     <div
-      className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full bg-neutral-900/95 py-1 pl-2.5 pr-1 text-[11.5px] text-neutral-200 shadow-lg ring-1 ring-neutral-700"
+      className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full bg-neutral-900/95 py-1 pl-2.5 pr-1 text-micro text-neutral-200 shadow-lg ring-1 ring-neutral-700"
       role="status"
       data-desktop-handoff=""
     >
@@ -349,7 +349,7 @@ function TakeoverToast({ handoff }: { handoff: DesktopHandoff }) {
           type="button"
           disabled={handoff.busy}
           onClick={() => handoff.changeControl("agent")}
-          className="shrink-0 rounded-full bg-neutral-800 px-2 py-0.5 text-[11px] font-medium text-neutral-200 hover:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 disabled:opacity-50 coarse:px-3 coarse:py-1.5"
+          className="shrink-0 rounded-full bg-neutral-800 px-2 py-0.5 text-micro font-medium text-neutral-200 hover:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 coarse:px-3 coarse:py-1.5"
         >
           Give back
         </button>
@@ -357,7 +357,7 @@ function TakeoverToast({ handoff }: { handoff: DesktopHandoff }) {
         <button
           type="button"
           onClick={handoff.dismissToast}
-          className="shrink-0 rounded-full px-2 py-0.5 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400"
+          className="shrink-0 rounded-full px-2 py-0.5 text-micro text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
         >
           Dismiss
         </button>

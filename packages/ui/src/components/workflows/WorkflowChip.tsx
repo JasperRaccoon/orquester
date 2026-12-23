@@ -34,7 +34,7 @@ export const WorkflowChip: React.FC<{
       }}
       className={cn(
         "inline-flex shrink-0 items-center gap-1 rounded bg-info-500/15 text-info-300 hover:bg-info-500/25",
-        compact ? "h-9 w-9 justify-center" : "px-1 text-[10px] leading-4",
+        compact ? "h-9 w-9 justify-center" : "px-1 text-micro leading-4",
         className
       )}
     >

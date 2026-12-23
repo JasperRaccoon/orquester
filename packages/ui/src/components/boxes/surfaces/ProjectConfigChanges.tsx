@@ -33,7 +33,7 @@ export const ProjectConfigChanges: React.FC<{ view: ProjectBoxView; projectName:
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="ml-[1.875rem] flex max-w-[calc(100%-2.25rem)] items-center gap-1 rounded px-1 py-0.5 text-left text-[11px] text-warn hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          className="ml-[1.875rem] flex max-w-[calc(100%-2.25rem)] items-center gap-1 rounded px-1 py-0.5 text-left text-micro text-warn hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
           title="Changes the VM made to agent configuration outside a chat turn"
         >
           <FileCog size={11} aria-hidden className="shrink-0" />

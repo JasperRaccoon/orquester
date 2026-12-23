@@ -106,7 +106,7 @@ export function useRunsOn(open: boolean): RunsOn {
 
 const selectClass =
   "h-10 w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-base text-neutral-100 transition-colors " +
-  "hover:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50 sm:h-8 sm:text-xs";
+  "hover:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 sm:h-8 sm:text-xs";
 
 const LocationCard: React.FC<{
   title: string;
@@ -131,7 +131,7 @@ const LocationCard: React.FC<{
     }}
     className={cn(
       "flex min-w-0 flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors coarse:py-2.5",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
       dashed && "border-dashed",
       selected
         ? "border-info/60 bg-info-soft/20"
@@ -148,7 +148,7 @@ const LocationCard: React.FC<{
         {title}
       </span>
     </span>
-    <span className="line-clamp-2 w-full min-w-0 text-[11px] leading-snug text-neutral-500">{description}</span>
+    <span className="line-clamp-2 w-full min-w-0 text-micro leading-snug text-neutral-500">{description}</span>
   </button>
 );
 
@@ -229,7 +229,7 @@ export const RunsOnRow: React.FC<{
         <div className="space-y-2">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <label className="min-w-0 space-y-1">
-              <span className="block text-[11px] text-neutral-500">Provider</span>
+              <span className="block text-micro text-neutral-500">Provider</span>
               <select
                 aria-label="Provider"
                 className={selectClass}
@@ -245,7 +245,7 @@ export const RunsOnRow: React.FC<{
               </select>
             </label>
             <label className="min-w-0 space-y-1">
-              <span className="block text-[11px] text-neutral-500">Size</span>
+              <span className="block text-micro text-neutral-500">Size</span>
               <select
                 aria-label="Size"
                 className={selectClass}
@@ -264,7 +264,7 @@ export const RunsOnRow: React.FC<{
             </label>
             {placement.region && (
               <label className="min-w-0 space-y-1">
-                <span className="block text-[11px] text-neutral-500">Region</span>
+                <span className="block text-micro text-neutral-500">Region</span>
                 <select
                   aria-label="Region"
                   className={selectClass}
@@ -283,7 +283,7 @@ export const RunsOnRow: React.FC<{
             )}
             {placement.image && (
               <label className="min-w-0 space-y-1">
-                <span className="block text-[11px] text-neutral-500">OS version</span>
+                <span className="block text-micro text-neutral-500">OS version</span>
                 <select
                   aria-label="OS version"
                   className={selectClass}
@@ -302,31 +302,31 @@ export const RunsOnRow: React.FC<{
           </div>
 
           {offersLoading && (
-            <p className="flex items-center gap-1.5 text-[11px] text-neutral-500">
+            <p className="flex items-center gap-1.5 text-micro text-neutral-500">
               <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> Loading sizes and prices…
             </p>
           )}
           {state.offers.status === "error" && (
-            <div role="alert" className="flex items-center gap-2 text-[11px] text-danger">
+            <div role="alert" className="flex items-center gap-2 text-micro text-danger">
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{state.offers.message}</span>
               <button
                 type="button"
                 onClick={() => dispatch({ type: "retry-offers" })}
-                className="-my-1 flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5"
+                className="-my-1 flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2.5"
               >
                 <RefreshCw size={11} /> Retry
               </button>
             </div>
           )}
           {state.offers.status === "ready" && sizes.length === 0 && (
-            <p className="text-[11px] text-warn">This provider offers no sizes for this kind right now.</p>
+            <p className="text-micro text-warn">This provider offers no sizes for this kind right now.</p>
           )}
 
           {summary && (
             <div
               role="note"
               className={cn(
-                "flex gap-2 rounded-md border px-2.5 py-2 text-[11px] leading-relaxed",
+                "flex gap-2 rounded-md border px-2.5 py-2 text-micro leading-relaxed",
                 summary.tone === "warn"
                   ? "border-warn-900/60 bg-warn-soft/20 text-warn"
                   : "border-neutral-800 bg-neutral-950 text-neutral-400"

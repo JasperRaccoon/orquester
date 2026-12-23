@@ -43,11 +43,11 @@ const ActivityButton: React.FC<{
     aria-pressed={active}
     onClick={onClick}
     className={cn(
-      "relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors",
+      "relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-[color,background-color,transform] duration-150",
       "active:scale-95 motion-reduce:active:scale-100",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
       active
-        ? "bg-neutral-800 text-neutral-50 ring-1 ring-inset ring-neutral-600"
+        ? "bg-accent-solid/15 text-accent"
         : "text-neutral-500 hover:bg-neutral-800/60 hover:text-neutral-200"
     )}
   >
@@ -56,7 +56,7 @@ const ActivityButton: React.FC<{
       <span
         aria-hidden
         className={cn(
-          "absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ring-neutral-950",
+          "absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ring-neutral-900",
           badge === "warn" ? "bg-warn" : "bg-danger"
         )}
       />
@@ -105,10 +105,10 @@ export const ActivityBar: React.FC<{ overlay: boolean }> = ({ overlay }) => {
       className={cn(
         // The shell already pads the safe-area insets (a landscape notch on
         // this edge included), so the bar itself stays 3.5rem.
-        "flex w-14 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-r border-neutral-800 bg-neutral-950/50 py-3",
+        "flex w-14 shrink-0 flex-col items-center gap-1.5 overflow-y-auto py-2",
         "[scrollbar-width:none] short:gap-1 short:py-2 [&::-webkit-scrollbar]:hidden",
         // Over the overlay panel's backdrop, so it stays the way to close it.
-        overlay && "relative z-50"
+        overlay && "relative z-50 bg-neutral-900"
       )}
     >
       {ITEMS.map(({ id, title, Icon }) => {

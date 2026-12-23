@@ -18,7 +18,7 @@ const VIEWPORT = { desktop: { w: 1280, h: 800 }, mobile: { w: 390, h: 844 } } as
 
 /** Toolbar icon button: compact for a mouse, a 40px target for touch. */
 const TOOL_CLASS =
-  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-neutral-400 transition-colors enabled:hover:bg-neutral-800 enabled:hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40 coarse:h-10 coarse:w-10";
+  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-neutral-400 transition-colors enabled:hover:bg-neutral-800 enabled:hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-40 coarse:h-10 coarse:w-10";
 
 /** CDP Input modifier bits: 1=Alt, 2=Ctrl, 4=Meta, 8=Shift. */
 function modifiersOf(e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): number {
@@ -437,7 +437,7 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
           <button type="button" title="Chromium runs in the VM" aria-label="Chromium runs in the VM" data-browser-runs-in="box"
             aria-expanded={notice === "vm"}
             onClick={() => setNotice((n) => (n === "vm" ? null : "vm"))}
-            className="inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full bg-neutral-800 px-1.5 text-[10px] font-medium text-neutral-400 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-7 coarse:px-2.5">
+            className="inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full bg-neutral-800 px-1.5 text-micro font-medium text-neutral-400 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-7 coarse:px-2.5">
             <Server size={11} />
             VM
           </button>
@@ -458,7 +458,7 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
             {notice === "sandbox" ? unsandboxedTitle(browser.runsIn) : "Chromium runs in the VM: localhost here is the VM's, not this host's."}
           </span>
           <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)}
-            className="-my-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-8 coarse:w-8">
+            className="-my-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-8 coarse:w-8">
             <X size={13} />
           </button>
         </div>
@@ -480,7 +480,7 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
             <ShieldAlert size={20} className="shrink-0 text-danger" aria-hidden />
             <span className="max-w-md [overflow-wrap:anywhere]">{state.status === "crashed" ? "Browser crashed" : (browser.errorMessage ?? "Browser failed to start")}</span>
             <button type="button" onClick={() => navigate("reload")}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-neutral-700 px-3 text-xs text-neutral-200 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:px-4">
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-neutral-700 px-3 text-xs text-neutral-200 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:px-4">
               <RotateCw size={13} aria-hidden />
               Relaunch
             </button>

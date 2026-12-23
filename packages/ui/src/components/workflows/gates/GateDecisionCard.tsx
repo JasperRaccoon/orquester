@@ -65,7 +65,7 @@ const COLOR: Record<WorkflowGateChoiceColor, string> = {
   danger: "bg-danger/15 text-danger ring-1 ring-inset ring-danger/40 hover:bg-danger/25"
 };
 
-const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-1 focus-visible:ring-offset-neutral-950";
+const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-neutral-950";
 
 const systemClock = (): number => Date.now();
 
@@ -207,12 +207,12 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
       >
         <div className="space-y-2.5">
           {deciderNote ? (
-            <p className={cn("flex items-start gap-1.5 leading-4 text-info", node ? "text-[11px]" : "text-[12px]")}>
+            <p className={cn("flex items-start gap-1.5 leading-4 text-info", node ? "text-micro" : "text-xs")}>
               <Loader2 size={12} aria-hidden className="mt-0.5 shrink-0 motion-safe:animate-spin" />
               <span className="min-w-0">{deciderNote}</span>
             </p>
           ) : gate.escalated && !node ? (
-            <p className="flex items-start gap-1.5 text-[12px] leading-4 text-neutral-400">
+            <p className="flex items-start gap-1.5 text-xs leading-4 text-neutral-400">
               <UserRound size={12} aria-hidden className="mt-0.5 shrink-0" />
               <span className="min-w-0 break-words">
                 {gate.decider.label} handed this to you{escalationReason ? `: ${escalationReason}` : "."}
@@ -228,7 +228,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
                 aria-controls={detailsOpen ? `${ids}-details` : undefined}
                 onClick={() => setDetailsOpen(!detailsOpen)}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-1 text-[12px] font-medium text-neutral-300 hover:text-neutral-100",
+                  "inline-flex items-center gap-1 rounded-md px-1 text-xs font-medium text-neutral-300 hover:text-neutral-100",
                   FOCUS,
                   sheet ? "min-h-10" : "min-h-6 coarse:min-h-10"
                 )}
@@ -241,7 +241,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
                   id={`${ids}-details`}
                   className="mt-1.5 max-h-72 overflow-y-auto rounded-lg border border-neutral-800 bg-neutral-950/50 px-3 py-2"
                 >
-                  <ChatMarkdown text={details} remoteImages="click" className="text-[12.5px] text-neutral-200" />
+                  <ChatMarkdown text={details} remoteImages="click" className="text-xs text-neutral-200" />
                 </div>
               ) : null}
             </div>
@@ -253,7 +253,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
             className={cn("flex gap-1.5", sheet ? "flex-col" : "flex-wrap")}
           >
             {gate.choices.length === 0 ? (
-              <p className="text-[12px] text-neutral-500">This gate offers no choice to make.</p>
+              <p className="text-xs text-neutral-500">This gate offers no choice to make.</p>
             ) : null}
             {gate.choices.map((choice) => {
               const destination = destinations[choice.id];
@@ -284,7 +284,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
                     FOCUS,
                     COLOR[choice.color ?? "default"],
                     on && "ring-2 ring-neutral-300",
-                    node ? "min-h-8 px-2.5 text-[11px]" : sheet ? "min-h-11 w-full justify-between px-3.5 text-[13.5px]" : "min-h-8 px-3 text-xs coarse:min-h-10"
+                    node ? "min-h-8 px-2.5 text-micro" : sheet ? "min-h-11 w-full justify-between px-3.5 text-ui" : "min-h-8 px-3 text-xs coarse:min-h-10"
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-1.5">
@@ -292,7 +292,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
                     <span className="truncate">{choice.label}</span>
                   </span>
                   {destination ? (
-                    <span aria-hidden className={cn("min-w-0 truncate font-normal opacity-75", node ? "text-[10px]" : "text-[11px]")}>
+                    <span aria-hidden className={cn("min-w-0 truncate font-normal opacity-75", node ? "text-micro" : "text-micro")}>
                       {destination.text}
                     </span>
                   ) : null}
@@ -303,7 +303,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
 
           {selectedChoice && rule ? (
             <div id={`${ids}-comment`} className="space-y-1.5">
-              <label htmlFor={`${ids}-comment-input`} className={cn("block font-medium text-neutral-300", node ? "text-[11px]" : "text-[12px]")}>
+              <label htmlFor={`${ids}-comment-input`} className={cn("block font-medium text-neutral-300", node ? "text-micro" : "text-xs")}>
                 {rule.required ? `Why “${selectedChoice.label}”? (required)` : `Add a comment to “${selectedChoice.label}” (optional)`}
               </label>
               <textarea
@@ -328,7 +328,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
                 className={cn(
                   "w-full resize-y rounded-md border border-neutral-800 bg-neutral-950/60 px-2.5 py-1.5 text-neutral-100",
                   "placeholder:text-neutral-600 hover:border-neutral-700 focus:border-neutral-600 focus:outline-none",
-                  node ? "text-[11.5px]" : sheet ? "text-[16px]" : "text-[13px] coarse:text-[16px]"
+                  node ? "text-micro" : sheet ? "text-base" : "text-ui coarse:text-base"
                 )}
               />
               <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -372,7 +372,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
           ) : null}
 
           {error ? (
-            <p role="alert" className="text-[12px] leading-4 text-danger [overflow-wrap:anywhere]">
+            <p role="alert" className="text-xs leading-4 text-danger [overflow-wrap:anywhere]">
               {error}
             </p>
           ) : null}

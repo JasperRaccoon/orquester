@@ -73,7 +73,7 @@ export interface WorkflowCardProps {
   gates?: React.ReactNode;
 }
 
-const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 /** The dot's paint per tone — the semantic tokens only, so every scheme reads native. */
 const RUN_TONE_DOT: Record<RunTone, string> = {
@@ -184,7 +184,7 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
               <span
                 title={expanded ? undefined : workflow.name}
                 className={cn(
-                  "min-w-0 text-[13px] font-medium leading-5",
+                  "min-w-0 text-ui font-medium leading-5",
                   expanded ? "[overflow-wrap:anywhere]" : "truncate",
                   workflow.enabled ? "text-neutral-100" : "text-neutral-300"
                 )}
@@ -437,7 +437,7 @@ const ProblemsChip: React.FC<{
         title={problemsHoverText(workflow)}
         onClick={() => (open ? close("dismiss") : setOpen(true))}
         className={cn(
-          "inline-flex max-w-full items-center gap-1 truncate rounded-md border border-danger-900/60 px-1.5 py-px text-[11px] leading-4 text-danger",
+          "inline-flex max-w-full items-center gap-1 truncate rounded-md border border-danger-900/60 px-1.5 py-px text-micro leading-4 text-danger",
           "transition-colors hover:bg-danger-soft/30",
           FOCUS_RING,
           sheet ? "min-h-10 px-2.5" : "coarse:min-h-10 coarse:px-2.5",
@@ -457,12 +457,12 @@ const ProblemsChip: React.FC<{
         className="w-[300px] max-w-[calc(100vw-16px)]"
       >
         <div className="border-b border-neutral-800 px-3 py-2">
-          <div className="text-[13px] font-medium text-neutral-100">{count}</div>
-          <p className="text-[11px] leading-4 text-neutral-500">Fix them in the editor to enable this workflow.</p>
+          <div className="text-ui font-medium text-neutral-100">{count}</div>
+          <p className="text-micro leading-4 text-neutral-500">Fix them in the editor to enable this workflow.</p>
         </div>
         <div ref={listRef} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto p-2 focus:outline-none">
           {errors.length === 0 ? (
-            <p className="px-1 py-1 text-[12px] leading-[18px] text-neutral-400">
+            <p className="px-1 py-1 text-xs leading-[18px] text-neutral-400">
               The editor lists {workflow.errorCount === 1 ? "it" : "them"} and marks each block in red.
             </p>
           ) : (
@@ -470,13 +470,13 @@ const ProblemsChip: React.FC<{
               {errors.map((problem, index) => (
                 <li
                   key={`${problem.code}:${problem.nodeId ?? ""}:${problem.field ?? ""}:${index}`}
-                  className="flex items-start gap-2 rounded-lg bg-danger-soft/25 px-2.5 py-1.5 text-[12px] leading-[18px] text-danger"
+                  className="flex items-start gap-2 rounded-lg bg-danger-soft/25 px-2.5 py-1.5 text-xs leading-[18px] text-danger"
                 >
                   <AlertCircle size={13} aria-hidden className="mt-[3px] shrink-0" />
                   <span className="min-w-0 break-words">{problem.message}</span>
                 </li>
               ))}
-              {more > 0 ? <li className="px-2.5 text-[11px] text-neutral-500">+{more} more in the editor</li> : null}
+              {more > 0 ? <li className="px-2.5 text-micro text-neutral-500">+{more} more in the editor</li> : null}
             </ul>
           )}
         </div>
@@ -516,7 +516,7 @@ const RecentRuns: React.FC<{
   const loading = !list || list.status === "idle" || list.status === "loading";
   return (
     <div className="border-t border-neutral-800/80 bg-neutral-950/30 px-1.5 py-1.5">
-      <div className="px-1.5 pb-1 pt-0.5 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
+      <div className="px-1.5 pb-1 pt-0.5 text-micro font-medium text-neutral-500">
         Recent runs
       </div>
       {runs.length === 0 ? (

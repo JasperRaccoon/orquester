@@ -78,7 +78,7 @@ const Frame: React.FC<FullScreenEditorProps> = ({ open, onClose, title, subtitle
     >
       <div className="flex shrink-0 items-center gap-3 border-b border-neutral-800 px-4" style={{ height: HEADER }}>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[15px] font-semibold leading-5" title={title}>
+          <div className="truncate text-read font-semibold leading-5" title={title}>
             {title}
           </div>
           {subtitle ? (
@@ -90,7 +90,7 @@ const Frame: React.FC<FullScreenEditorProps> = ({ open, onClose, title, subtitle
         <button
           type="button"
           onClick={onClose}
-          className="-mr-1 inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-neutral-100 px-4 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-50 active:bg-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950"
+          className="-mr-1 inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-neutral-100 px-4 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-50 active:bg-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950"
         >
           <Check size={15} aria-hidden />
           Done

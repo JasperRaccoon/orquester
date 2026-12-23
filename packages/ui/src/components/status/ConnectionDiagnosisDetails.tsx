@@ -98,7 +98,7 @@ export const ConnectionDiagnosisDetails: React.FC<{
   };
 
   return (
-    <div className="w-full space-y-2.5 rounded-xl border border-neutral-700 bg-neutral-900/95 p-3 text-xs shadow-xl shadow-black/40 backdrop-blur">
+    <div className="w-full space-y-2.5 rounded-xl border border-neutral-700 bg-neutral-900/95 p-3 text-xs shadow-xl backdrop-blur">
       {diagnosis ? (
         <>
           <p className="text-sm font-medium text-neutral-100">{diagnosis.headline}</p>
@@ -125,7 +125,7 @@ export const ConnectionDiagnosisDetails: React.FC<{
           {diagnosis.facts.map(([label, value]) => (
             <React.Fragment key={label}>
               <dt className="text-neutral-500">{label}</dt>
-              <dd className="min-w-0 break-words font-mono text-[11px] text-neutral-300">{value}</dd>
+              <dd className="min-w-0 break-words font-mono text-micro text-neutral-300">{value}</dd>
             </React.Fragment>
           ))}
         </dl>

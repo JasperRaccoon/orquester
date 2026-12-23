@@ -258,7 +258,7 @@ function PreviewDetails({ preview }: { preview: GitHubLinkPreview }): React.Reac
       {preview.kind === "pull" && preview.baseRef && preview.headRef ? (
         <p className="mt-2 flex min-w-0 items-center gap-1 text-xs text-neutral-400">
           <GitBranch size={12} aria-hidden className="shrink-0 text-neutral-500" />
-          <span className="min-w-0 truncate font-mono text-[11px]" title={`${preview.headLabel ?? preview.headRef} into ${preview.baseRef}`}>
+          <span className="min-w-0 truncate font-mono text-micro" title={`${preview.headLabel ?? preview.headRef} into ${preview.baseRef}`}>
             {preview.baseRef} ← {preview.headLabel ?? preview.headRef}
           </span>
         </p>
@@ -325,7 +325,7 @@ function CardBody({
             : null;
   return (
     <>
-      <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
+      <div className="flex min-w-0 items-center gap-1.5 text-micro text-neutral-500">
         <span className="min-w-0 truncate">{repoName}</span>
         {reference ? <span className="ac-tabular shrink-0">{reference}</span> : null}
         {presentation.stateLabel ? (
@@ -356,7 +356,7 @@ function CardBody({
           ) : null}
         </>
       )}
-      <p className="mt-2 truncate font-mono text-[10.5px] text-neutral-600" title={link.url}>
+      <p className="mt-2 truncate font-mono text-micro text-neutral-600" title={link.url}>
         {link.url}
       </p>
     </>
@@ -381,7 +381,7 @@ export interface ForgeLinkPillProps {
 const PILL_BASE =
   "rounded-md border border-neutral-700/70 bg-neutral-800/50 text-neutral-200 no-underline " +
   "transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-neutral-50 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 export function ForgeLinkPill({ link, children, projectPath, variant = "inline", className }: ForgeLinkPillProps): React.ReactElement {
   const scope = useForgeLinkScope(projectPath);
@@ -540,7 +540,7 @@ export function ForgeLinkPill({ link, children, projectPath, variant = "inline",
               }}
               className={cn(
                 "z-[120] w-80 rounded-lg border border-neutral-800 bg-neutral-900 p-3 text-left",
-                "shadow-xl shadow-black/40"
+                "shadow-xl"
               )}
             >
               <CardBody link={link} state={state} fetchable={fetchable} />

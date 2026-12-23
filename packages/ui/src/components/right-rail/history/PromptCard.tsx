@@ -102,15 +102,15 @@ function PromptCardView(props: PromptCardViewProps): React.ReactElement {
           onClick={props.onToggle}
           className={cn(
             "block w-full rounded-xl px-3 text-left",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
             sheet ? "py-3" : "py-2.5"
           )}
         >
-          <span className="line-clamp-2 text-[13px] leading-5 text-neutral-200 [overflow-wrap:anywhere]">
+          <span className="line-clamp-2 text-ui leading-5 text-neutral-200 [overflow-wrap:anywhere]">
             {previewText(prompt.text)}
           </span>
           <span className="mt-1 flex items-center gap-2">
-            <span className="ac-tabular min-w-0 flex-1 truncate text-[11px] text-neutral-500">{meta}</span>
+            <span className="ac-tabular min-w-0 flex-1 truncate text-micro text-neutral-500">{meta}</span>
             {chip}
           </span>
         </button>
@@ -140,30 +140,30 @@ function PromptCardView(props: PromptCardViewProps): React.ReactElement {
       <div className="px-3 pt-2.5">
         <div
           className={cn(
-            "max-h-[40dvh] select-text overflow-y-auto overscroll-contain whitespace-pre-wrap text-[13px] leading-5 [overflow-wrap:anywhere] short:max-h-[30vh]",
+            "max-h-[40dvh] select-text overflow-y-auto overscroll-contain whitespace-pre-wrap text-ui leading-5 [overflow-wrap:anywhere] short:max-h-[30vh]",
             wholeText !== null ? "text-neutral-100" : "text-neutral-400"
           )}
         >
           {wholeText ?? prompt.text}
         </div>
         {whole.status === "loading" ? (
-          <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-neutral-500">
+          <p className="mt-1.5 flex items-center gap-1.5 text-micro text-neutral-500">
             <Spinner size={11} />
             {WHOLE_TEXT_LOADING}
           </p>
         ) : whole.status === "failed" ? (
-          <p role="alert" className="mt-1.5 text-[11px] leading-4 text-danger">
+          <p role="alert" className="mt-1.5 text-micro leading-4 text-danger">
             {whole.error}{" "}
             <button
               type="button"
               onClick={props.onRetryWhole}
-              className="rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-1 coarse:py-2"
+              className="rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-1 coarse:py-2"
             >
               Retry
             </button>
           </p>
         ) : whole.hostCut ? (
-          <p className="mt-1.5 text-[11px] leading-4 text-neutral-500">{HOST_CUT_NOTE}</p>
+          <p className="mt-1.5 text-micro leading-4 text-neutral-500">{HOST_CUT_NOTE}</p>
         ) : null}
       </div>
       <button
@@ -173,11 +173,11 @@ function PromptCardView(props: PromptCardViewProps): React.ReactElement {
         onClick={props.onToggle}
         title="Collapse"
         className={cn(
-          "flex w-full items-center gap-2 px-3 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+          "flex w-full items-center gap-2 px-3 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
           sheet ? "min-h-10 py-2" : "py-1.5 coarse:min-h-10"
         )}
       >
-        <span className="ac-tabular min-w-0 flex-1 truncate text-[11px] text-neutral-500">{meta}</span>
+        <span className="ac-tabular min-w-0 flex-1 truncate text-micro text-neutral-500">{meta}</span>
         {chip}
         <ChevronUp size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
         <span className="sr-only">Collapse</span>

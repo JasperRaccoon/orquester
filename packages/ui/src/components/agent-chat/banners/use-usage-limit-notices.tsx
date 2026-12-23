@@ -9,7 +9,7 @@ import type { DockNotice } from "./ChatBannerDock";
 
 const BUTTON =
   "ac-press inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium coarse:h-10 coarse:px-3.5 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent " +
   "disabled:pointer-events-none disabled:opacity-50";
 const PRIMARY = "bg-neutral-200 text-neutral-900 hover:bg-neutral-50";
 const SECONDARY = "border border-neutral-700 text-neutral-200 hover:bg-neutral-800";
@@ -148,7 +148,7 @@ export function useUsageLimitNotices(input: {
               ) : null}
             </div>
             {error ? (
-              <p role="alert" className="text-[11px] text-danger [overflow-wrap:anywhere]">
+              <p role="alert" className="text-micro text-danger [overflow-wrap:anywhere]">
                 {error}
               </p>
             ) : null}

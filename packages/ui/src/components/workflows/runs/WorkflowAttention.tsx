@@ -56,7 +56,7 @@ const WorkflowAttentionRows: React.FC<WorkflowAttentionRowsProps> = ({
   if (entries.length === 0) return null;
   return (
     <div className="pb-1">
-      <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-neutral-600">
+      <div className="px-2 pb-1 pt-2 text-micro font-medium text-neutral-600">
         Workflow failed
       </div>
       <ul>
@@ -67,7 +67,7 @@ const WorkflowAttentionRows: React.FC<WorkflowAttentionRowsProps> = ({
               onClick={() => onOpen(entry)}
               title={`${entry.workflowName} — ${entry.detail}`}
               className={cn(
-                "flex min-w-0 flex-1 items-center gap-2 rounded px-2 text-left text-sm text-neutral-300 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                "flex min-w-0 flex-1 items-center gap-2 rounded px-2 text-left text-sm text-neutral-300 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                 touch ? "min-h-10" : "py-1.5"
               )}
             >
@@ -81,16 +81,16 @@ const WorkflowAttentionRows: React.FC<WorkflowAttentionRowsProps> = ({
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{entry.workflowName}</span>
-                <span className="block truncate text-[11px] leading-4 text-danger/90">{entry.detail}</span>
+                <span className="block truncate text-micro leading-4 text-danger/90">{entry.detail}</span>
               </span>
-              <span className="shrink-0 text-[10px] text-neutral-500">{formatAgo(entry.at, now)}</span>
+              <span className="shrink-0 text-micro text-neutral-500">{formatAgo(entry.at, now)}</span>
             </button>
             <button
               type="button"
               aria-label={`Dismiss ${entry.workflowName}`}
               onClick={() => onDismiss(entry.runId)}
               className={cn(
-                "inline-flex shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-700 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                "inline-flex shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-700 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                 touch ? "h-10 w-10" : "h-6 w-6 coarse:h-10 coarse:w-10"
               )}
             >

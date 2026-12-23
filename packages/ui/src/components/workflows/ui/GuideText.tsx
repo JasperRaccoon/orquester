@@ -66,7 +66,7 @@ export const GuideSections: React.FC<{
   <div className={cn("space-y-2.5", className)}>
     {sections.map((section) => (
       <section key={section.title} className="space-y-1">
-        <h4 className="text-[10.5px] font-semibold uppercase tracking-wide text-neutral-500">{section.title}</h4>
+        <h4 className="text-micro font-semibold text-neutral-500">{section.title}</h4>
         <GuideItems items={section.items} termLabel={termLabel} />
       </section>
     ))}

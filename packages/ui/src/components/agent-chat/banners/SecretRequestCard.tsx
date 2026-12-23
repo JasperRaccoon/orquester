@@ -98,11 +98,11 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
         <div className="ac-scroll-thin max-h-[min(12rem,28dvh)] min-w-0 overflow-y-auto">
           <p className="whitespace-pre-wrap text-sm text-neutral-200 [overflow-wrap:anywhere]">{request.prompt}</p>
           {request.purpose ? (
-            <p className="mt-1 whitespace-pre-wrap text-[11px] text-neutral-500 [overflow-wrap:anywhere]">
+            <p className="mt-1 whitespace-pre-wrap text-micro text-neutral-500 [overflow-wrap:anywhere]">
               For: {request.purpose}
             </p>
           ) : null}
-          <p className="mt-1 break-words text-[11px] text-neutral-500">{SECRET_REQUEST_SHARING_NOTE}</p>
+          <p className="mt-1 break-words text-micro text-neutral-500">{SECRET_REQUEST_SHARING_NOTE}</p>
         </div>
         <div className="mt-2 flex min-w-0 items-center gap-2">
           <input
@@ -124,14 +124,14 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
           />
         </div>
         {error !== null ? (
-          <p role="alert" className="mt-1.5 text-[11px] text-danger-300 [overflow-wrap:anywhere]">
+          <p role="alert" className="mt-1.5 text-micro text-danger-300 [overflow-wrap:anywhere]">
             {error}
           </p>
         ) : null}
         {/* A narrow card stacks the note over the buttons: side by side, the
             buttons squeezed the note into a column a word wide. */}
         <div className="mt-3 flex min-w-0 flex-col gap-2.5 [@container(min-width:30rem)]:flex-row [@container(min-width:30rem)]:items-center [@container(min-width:30rem)]:justify-between">
-          <p id={noteId} className="flex min-w-0 items-start gap-1.5 text-[11px] leading-snug text-neutral-500">
+          <p id={noteId} className="flex min-w-0 items-start gap-1.5 text-micro leading-snug text-neutral-500">
             <ShieldCheck size={12} className="mt-px shrink-0" aria-hidden />
             <span className="min-w-0">{SECRET_REQUEST_PRIVACY_NOTE}</span>
           </p>
@@ -143,7 +143,7 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
               className={cn(
                 "ac-press inline-flex h-7 items-center rounded-full border border-neutral-700 px-3 coarse:h-10 coarse:px-4",
                 "text-xs text-neutral-200 hover:bg-neutral-800",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                 "disabled:pointer-events-none disabled:opacity-50"
               )}
             >
@@ -156,7 +156,7 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
               className={cn(
                 "ac-press inline-flex h-7 items-center rounded-full bg-neutral-200 px-4 coarse:h-10 coarse:px-5",
                 "text-xs font-medium text-neutral-900 hover:bg-neutral-50",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                 "disabled:pointer-events-none disabled:opacity-50"
               )}
             >

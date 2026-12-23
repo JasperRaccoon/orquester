@@ -26,7 +26,7 @@ const CHIP =
   "coarse:h-10 coarse:gap-1.5 coarse:px-2.5 " +
   "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800 " +
   "aria-expanded:bg-neutral-800 aria-expanded:text-neutral-100 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent " +
   "disabled:pointer-events-none disabled:opacity-40";
 
 const BUSY_TITLE = "Available when the agent is idle";
@@ -47,7 +47,7 @@ export interface ProfileChipProps {
 }
 
 const glyph = (icon: string | undefined, size = 12): React.ReactNode =>
-  icon ? <span className="text-[12px] leading-none">{icon}</span> : <Layers size={size} aria-hidden />;
+  icon ? <span className="text-xs leading-none">{icon}</span> : <Layers size={size} aria-hidden />;
 
 export function ProfileChip({
   agent,
@@ -87,7 +87,7 @@ export function ProfileChip({
     >
       {(close) => (
         <>
-          <div className="px-2 py-1 text-[11px] text-neutral-500">Agent Profile</div>
+          <div className="px-2 py-1 text-micro text-neutral-500">Agent Profile</div>
           <ComposerMenuRow
             icon={<Globe size={13} aria-hidden />}
             selected={!selectedId}
@@ -104,9 +104,9 @@ export function ProfileChip({
           </ComposerMenuRow>
           <div role="separator" className="my-1 h-px bg-neutral-800" />
           {profiles === null ? (
-            <div className="px-2 py-1.5 text-[12px] text-neutral-500">Loading profiles…</div>
+            <div className="px-2 py-1.5 text-xs text-neutral-500">Loading profiles…</div>
           ) : entries.length === 0 ? (
-            <div className="px-2 py-1.5 text-[12px] text-neutral-500">No profiles yet — create one in Agent Profiles.</div>
+            <div className="px-2 py-1.5 text-xs text-neutral-500">No profiles yet — create one in Agent Profiles.</div>
           ) : (
             entries.map((entry) => (
               <ComposerMenuRow
@@ -126,7 +126,7 @@ export function ProfileChip({
               </ComposerMenuRow>
             ))
           )}
-          <p className="px-2 pb-1 pt-1.5 text-[11px] leading-snug text-neutral-500">{PROFILE_SWITCH_NOTE}</p>
+          <p className="px-2 pb-1 pt-1.5 text-micro leading-snug text-neutral-500">{PROFILE_SWITCH_NOTE}</p>
         </>
       )}
     </ComposerPopover>

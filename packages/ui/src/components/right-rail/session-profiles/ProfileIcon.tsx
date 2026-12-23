@@ -18,7 +18,7 @@ export const ProfileIcon: React.FC<{
   size?: "sm" | "md" | "lg";
   className?: string;
 }> = ({ icon, global = false, size = "md", className }) => {
-  const box = size === "sm" ? "h-5 w-5 text-[12px]" : size === "lg" ? "h-9 w-9 text-[18px]" : "h-8 w-8 text-[15px]";
+  const box = size === "sm" ? "h-5 w-5 text-xs" : size === "lg" ? "h-9 w-9 text-title" : "h-8 w-8 text-read";
   const glyph = size === "sm" ? 12 : size === "lg" ? 17 : 15;
   return (
     <span

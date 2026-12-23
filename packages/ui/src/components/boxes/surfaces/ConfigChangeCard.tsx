@@ -36,7 +36,7 @@ const DIFF_TONE: Record<DiffLineTone, string> = {
 
 const BUTTON =
   "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent " +
   "disabled:pointer-events-none disabled:opacity-50";
 
 export const ConfigChangeCard: React.FC<{
@@ -87,9 +87,9 @@ export const ConfigChangeCard: React.FC<{
       <div className="flex min-w-0 items-center gap-2">
         <FileCog size={14} aria-hidden className="shrink-0 text-warn-300" />
         <span className="min-w-0 flex-1 truncate font-medium text-warn-300">{model.title}</span>
-        <span className="shrink-0 text-[11px] text-neutral-500">{model.summary}</span>
+        <span className="shrink-0 text-micro text-neutral-500">{model.summary}</span>
       </div>
-      <p className="mt-1 text-[11px] leading-snug text-neutral-400">
+      <p className="mt-1 text-micro leading-snug text-neutral-400">
         Approve to write these files to this host and every other VM; deny to revert the VM's copy. They stay in
         effect in this VM until you decide.
       </p>
@@ -105,26 +105,26 @@ export const ConfigChangeCard: React.FC<{
                 aria-expanded={expandable ? expanded : undefined}
                 disabled={!expandable && row.note === null}
                 onClick={() => toggle(row.path)}
-                className="flex w-full min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-left hover:bg-neutral-900 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                className="flex w-full min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-left hover:bg-neutral-900 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
               >
                 <ChevronRight
                   size={12}
                   aria-hidden
                   className={cn("shrink-0 text-neutral-500 transition-transform", expanded && "rotate-90")}
                 />
-                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-neutral-200" title={row.path}>
+                <span className="min-w-0 flex-1 truncate font-mono text-micro text-neutral-200" title={row.path}>
                   {row.path}
                 </span>
                 {row.executable ? (
                   <span
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warn-soft/60 px-1.5 text-[10px] font-medium text-warn"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warn-soft/60 px-1.5 text-micro font-medium text-warn"
                     title="Runs code on this host once approved: a hook, an MCP server command, a plugin or skill script, or an executable file"
                   >
                     <ShieldAlert size={10} aria-hidden />
                     executable
                   </span>
                 ) : null}
-                <span className="shrink-0 rounded-full bg-neutral-800 px-1.5 text-[10px] text-neutral-400">
+                <span className="shrink-0 rounded-full bg-neutral-800 px-1.5 text-micro text-neutral-400">
                   {row.changeLabel}
                 </span>
               </button>
@@ -135,7 +135,7 @@ export const ConfigChangeCard: React.FC<{
                       tabIndex={0}
                       role="region"
                       aria-label={`Changes to ${row.path}`}
-                      className="max-h-72 overflow-auto rounded-md border border-neutral-800 bg-neutral-950 px-2 py-1.5 font-mono text-[11px] leading-snug"
+                      className="max-h-72 overflow-auto rounded-md border border-neutral-800 bg-neutral-950 px-2 py-1.5 font-mono text-micro leading-snug"
                     >
                       {row.diff.split("\n").map((line, index) => (
                         <span key={index} className={cn("block whitespace-pre", DIFF_TONE[diffLineTone(line)])}>
@@ -144,10 +144,10 @@ export const ConfigChangeCard: React.FC<{
                       ))}
                     </pre>
                   ) : null}
-                  {row.note ? <p className="pt-1 text-[11px] italic text-neutral-500">{row.note}</p> : null}
+                  {row.note ? <p className="pt-1 text-micro italic text-neutral-500">{row.note}</p> : null}
                 </div>
               ) : row.diff === null && row.note ? (
-                <p className="px-2 pb-1 pl-[1.625rem] text-[11px] italic text-neutral-500">{row.note}</p>
+                <p className="px-2 pb-1 pl-[1.625rem] text-micro italic text-neutral-500">{row.note}</p>
               ) : null}
             </li>
           );
@@ -155,7 +155,7 @@ export const ConfigChangeCard: React.FC<{
       </ul>
 
       {model.executableCount > 0 && change.state === "pending" ? (
-        <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-snug text-warn-300">
+        <p className="mt-2 flex items-start gap-1.5 text-micro leading-snug text-warn-300">
           <ShieldAlert size={12} aria-hidden className="mt-px shrink-0" />
           {model.executableCount === 1 ? "One file runs code" : `${model.executableCount} files run code`} on this host
           once approved. Read their diffs first.
@@ -164,14 +164,14 @@ export const ConfigChangeCard: React.FC<{
 
       {model.outcome ? (
         <div className="mt-2 flex items-center gap-2">
-          <p className="min-w-0 flex-1 text-[11px] text-neutral-400" role="status">
+          <p className="min-w-0 flex-1 text-micro text-neutral-400" role="status">
             {model.outcome}
           </p>
           {onDismiss ? (
             <button
               type="button"
               onClick={onDismiss}
-              className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              className="shrink-0 rounded px-1.5 py-0.5 text-micro text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
             >
               Dismiss
             </button>
@@ -180,7 +180,7 @@ export const ConfigChangeCard: React.FC<{
       ) : (
         <div className="mt-2 flex items-center justify-end gap-1.5">
           {error ? (
-            <span role="alert" className="mr-auto min-w-0 truncate text-[11px] text-danger" title={error}>
+            <span role="alert" className="mr-auto min-w-0 truncate text-micro text-danger" title={error}>
               {error}
             </span>
           ) : null}

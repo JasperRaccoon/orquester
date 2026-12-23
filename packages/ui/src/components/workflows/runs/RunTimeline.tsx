@@ -190,7 +190,7 @@ const TimelineRow: React.FC<{
             <span className="flex min-w-0 items-baseline gap-2">
               <span
                 className={cn(
-                  "min-w-0 truncate text-[13px] font-medium leading-5",
+                  "min-w-0 truncate text-ui font-medium leading-5",
                   muted ? "text-neutral-500" : "text-neutral-100",
                   item.disabled && "line-through decoration-neutral-600"
                 )}
@@ -200,7 +200,7 @@ const TimelineRow: React.FC<{
               {item.hopCount > 0 ? (
                 <span
                   title={item.hopsSummary}
-                  className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-warn/30 bg-warn/5 px-1.5 text-[10px] leading-4 text-warn"
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-warn/30 bg-warn/5 px-1.5 text-micro leading-4 text-warn"
                 >
                   <Repeat2 size={10} aria-hidden />
                   {item.hopCount === 1 ? "1 hop" : `${item.hopCount} hops`}
@@ -222,7 +222,7 @@ const TimelineRow: React.FC<{
               </span>
             </span>
             <span
-              className={cn("block truncate text-[11px] leading-4", muted ? "text-neutral-600" : "text-neutral-500")}
+              className={cn("block truncate text-micro leading-4", muted ? "text-neutral-600" : "text-neutral-500")}
             >
               {meta.join(" · ")}
             </span>
@@ -243,7 +243,7 @@ const TimelineRow: React.FC<{
               </span>
             ) : null}
             {item.skippedReason && item.status === "skipped" ? (
-              <span className="mt-0.5 block truncate text-[11px] italic leading-4 text-neutral-600">
+              <span className="mt-0.5 block truncate text-micro italic leading-4 text-neutral-600">
                 {item.skippedReason}
               </span>
             ) : null}
@@ -272,7 +272,7 @@ const TimelinePasses: React.FC<{
         title={chip.description}
         onClick={() => onSelect(nodeId, chip.pass)}
         className={cn(
-          "inline-flex items-center gap-1 rounded-full border border-neutral-800 bg-neutral-950 px-2 text-[11px] font-medium tabular-nums text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800/50",
+          "inline-flex items-center gap-1 rounded-full border border-neutral-800 bg-neutral-950 px-2 text-micro font-medium tabular-nums text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800/50",
           FOCUS_RING,
           sheet ? "h-10 min-w-12 px-3 text-xs" : "h-6 coarse:h-9"
         )}
@@ -285,7 +285,7 @@ const TimelinePasses: React.FC<{
 );
 
 const BranchLabel: React.FC<{ label: string }> = ({ label }) => (
-  <div className="flex items-center gap-1.5 pb-0.5 pl-2 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
+  <div className="flex items-center gap-1.5 pb-0.5 pl-2 pt-1.5 text-micro font-medium text-neutral-500">
     <span aria-hidden className="h-px w-2.5 bg-neutral-700" />
     on {label}
   </div>

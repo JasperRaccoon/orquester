@@ -949,8 +949,8 @@ export const TerminalView: React.FC<{
           termRef.current?.focus();
         }}
         className={cn(
-          "absolute bottom-3 right-4 z-10 inline-flex h-8 items-center gap-1.5 rounded-full border border-neutral-700 bg-neutral-900/95 px-3 text-xs text-neutral-200 shadow-lg shadow-black/30",
-          "transition-[opacity,transform,background-color] duration-200 ease-out hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 motion-reduce:transition-none coarse:h-10 coarse:px-4",
+          "absolute bottom-3 right-4 z-10 inline-flex h-8 items-center gap-1.5 rounded-full border border-neutral-700 bg-neutral-900/95 px-3 text-xs text-neutral-200 shadow-lg",
+          "transition-[opacity,transform,background-color] duration-200 ease-out hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent motion-reduce:transition-none coarse:h-10 coarse:px-4",
           scrolledBack && !dragging ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0"
         )}
       >
@@ -958,7 +958,7 @@ export const TerminalView: React.FC<{
         Latest
       </button>
       {status && status.kind === "uploading" ? (
-        <div className="pointer-events-none absolute bottom-2 left-2 w-80 max-w-[calc(100%-1rem)] rounded-md border border-neutral-700/80 bg-neutral-900/95 px-3 py-2 shadow-lg shadow-black/30">
+        <div className="pointer-events-none absolute bottom-2 left-2 w-80 max-w-[calc(100%-1rem)] rounded-md border border-neutral-700/80 bg-neutral-900/95 px-3 py-2 shadow-lg">
           <UploadProgressBar progress={status.progress} label="Attaching" />
         </div>
       ) : status ? (

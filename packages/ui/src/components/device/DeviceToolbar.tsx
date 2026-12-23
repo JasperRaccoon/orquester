@@ -59,7 +59,7 @@ function Tip({ layout, text, shown }: { layout: ToolbarLayout; text: string; sho
     <span
       role="tooltip"
       className={cn(
-        "pointer-events-none absolute z-30 w-max max-w-[min(15rem,calc(100vw-1.5rem))] rounded-md border border-neutral-700/70 bg-neutral-900 px-2 py-1 text-[11px] leading-snug text-neutral-100 shadow-lg",
+        "pointer-events-none absolute z-30 w-max max-w-[min(15rem,calc(100vw-1.5rem))] rounded-md border border-neutral-700/70 bg-neutral-900 px-2 py-1 text-micro leading-snug text-neutral-100 shadow-lg",
         // Hover only where hovering exists: a touch screen's sticky :hover would
         // leave the tip up after a tap. A touch gets `shown` instead (see ToolbarButton).
         "opacity-0 transition-opacity duration-100 can-hover:group-hover/tip:opacity-100 group-focus-within/tip:opacity-100 motion-reduce:transition-none",
@@ -107,7 +107,7 @@ export function ToolbarButton(props: {
         onPointerDown={(event) => event.preventDefault()}
         className={cn(
           "inline-flex h-8 w-8 items-center justify-center rounded-full text-neutral-300 transition-colors coarse:h-10 coarse:w-10",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           enabled ? "hover:bg-neutral-800 hover:text-neutral-50" : "cursor-default opacity-35",
           props.pressed && "bg-neutral-700/80 text-neutral-50",
           props.danger && enabled && "hover:text-danger"
@@ -193,7 +193,7 @@ export function DeviceToolbar(props: DeviceToolbarProps): React.ReactElement {
           title="Device"
           align="right"
           width="w-52"
-          triggerClassName="rounded-full focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          triggerClassName="rounded-full focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
           trigger={
             <span className="group/tip relative inline-flex">
               <span
@@ -249,7 +249,7 @@ export function DeviceToolbar(props: DeviceToolbarProps): React.ReactElement {
         </div>
       ) : null}
       {props.fold?.error ? (
-        <span role="alert" className="max-w-[8rem] text-center text-[10px] leading-tight text-danger">
+        <span role="alert" className="max-w-[8rem] text-center text-micro leading-tight text-danger">
           {props.fold.error}
         </span>
       ) : null}

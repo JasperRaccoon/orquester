@@ -212,7 +212,7 @@ const SetupDialog: React.FC<{
           </p>
           <QrImage value={step.setup.otpauthUri} />
           <div className="space-y-1">
-            <p className="text-[11px] text-neutral-500">Can't scan? Enter this key</p>
+            <p className="text-micro text-neutral-500">Can't scan? Enter this key</p>
             <div className="flex items-start gap-2 rounded-md border border-neutral-800 bg-neutral-950 px-2.5 py-1.5">
               <code className="min-w-0 flex-1 break-all font-mono text-xs text-neutral-200" data-testid="second-factor-secret">
                 {step.setup.secret}

@@ -33,11 +33,11 @@ export const SidebarPanel: React.FC<{ id: Exclude<SidebarView, "projects"> }> = 
       tabIndex={-1}
       onKeyDown={dockKeyDownHandler(otherLayerOpen)}
       {...KEYBOARD_SURFACE_PROPS}
-      className="flex min-h-0 flex-1 flex-col outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+      className="flex min-h-0 flex-1 flex-col outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
     >
       <header className="flex h-12 shrink-0 items-center gap-2 px-3 short:h-10">
         <Icon size={16} aria-hidden className="shrink-0 text-neutral-300" />
-        <h2 id={titleId} className="min-w-0 truncate text-[15px] font-medium text-neutral-100">
+        <h2 id={titleId} className="min-w-0 truncate text-read font-medium text-neutral-100">
           {title}
         </h2>
       </header>

@@ -62,8 +62,8 @@ export const HostCard: React.FC<HostCardProps> = ({ host, leaseCount, now, api }
           <h3 className="max-w-full shrink-0 truncate text-sm font-medium text-neutral-100" title={host.label}>
             {host.label}
           </h3>
-          <span className="shrink-0 rounded-md bg-neutral-800/70 px-1.5 py-0.5 text-[11px] text-neutral-400">{hostKindLabel(host)}</span>
-          {host.pool?.warm ? <span className="shrink-0 text-[11px] text-neutral-500">· kept warm</span> : null}
+          <span className="shrink-0 rounded-md bg-neutral-800/70 px-1.5 py-0.5 text-micro text-neutral-400">{hostKindLabel(host)}</span>
+          {host.pool?.warm ? <span className="shrink-0 text-micro text-neutral-500">· kept warm</span> : null}
           <StatusPill tone={status.tone} label={status.label} pulse={pulse} />
         </div>
 
@@ -130,7 +130,7 @@ export const HostCard: React.FC<HostCardProps> = ({ host, leaseCount, now, api }
         {uptime ? (
           <Stat label="Uptime">
             {uptime}
-            {deadline ? <span className={cn("block text-[11px] sm:ml-1.5 sm:inline", deadline === "Time limit reached" ? "text-warn" : "text-neutral-500")}>{deadline}</span> : null}
+            {deadline ? <span className={cn("block text-micro sm:ml-1.5 sm:inline", deadline === "Time limit reached" ? "text-warn" : "text-neutral-500")}>{deadline}</span> : null}
           </Stat>
         ) : null}
       </div>

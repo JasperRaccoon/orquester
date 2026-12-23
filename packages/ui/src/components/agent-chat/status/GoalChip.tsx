@@ -56,7 +56,7 @@ const CHIP_TONE: Record<GoalChipTone, string> = {
  * count and the context meter off screen — and it shows the repo's focus ring.
  */
 const TRIGGER_CLASS =
-  "min-w-0 shrink rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+  "min-w-0 shrink rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 export interface GoalChipProps {
   /**
@@ -167,7 +167,7 @@ function Fact({
   title?: string | undefined;
 }): React.ReactElement {
   return (
-    <div className="flex items-baseline justify-between gap-3 text-[11px] leading-4">
+    <div className="flex items-baseline justify-between gap-3 text-micro leading-4">
       <span className="shrink-0 text-neutral-500">{label}</span>
       <span className="ac-tabular min-w-0 text-right text-neutral-300" title={title}>
         {children}
@@ -195,7 +195,7 @@ function GoalPanel({
           <Target size={12} aria-hidden />
           Goal
         </div>
-        <div className="min-w-0 text-right text-[11px] leading-4 text-neutral-400">
+        <div className="min-w-0 text-right text-micro leading-4 text-neutral-400">
           {panel.statusLabel}
           {panel.phase !== null ? (
             <>
@@ -213,7 +213,7 @@ function GoalPanel({
 
       {panel.rounds !== null ? <Fact label="Rounds">{panel.rounds}</Fact> : null}
       {panel.lastCheck !== null ? (
-        <div className="flex flex-col gap-0.5 text-[11px] leading-4">
+        <div className="flex flex-col gap-0.5 text-micro leading-4">
           <span className="text-neutral-500">Last check</span>
           <span className="select-text whitespace-pre-wrap break-words text-neutral-300">
             {panel.lastCheck}
@@ -249,7 +249,7 @@ function GoalPanel({
           ))}
         </div>
       ) : actionsNote !== null ? (
-        <p className="text-[11px] leading-4 text-neutral-500">{actionsNote}</p>
+        <p className="text-micro leading-4 text-neutral-500">{actionsNote}</p>
       ) : null}
     </div>
   );

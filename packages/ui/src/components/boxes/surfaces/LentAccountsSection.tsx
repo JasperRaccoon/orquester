@@ -31,8 +31,8 @@ const TEXT_TONE: Record<LentAccountTone, string> = {
 };
 
 const END_BUTTON =
-  "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-neutral-300 hover:bg-neutral-800 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:pointer-events-none disabled:opacity-40";
+  "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-micro font-medium text-neutral-300 hover:bg-neutral-800 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40";
 
 const END_TITLE = "Take this login off the VM now. A token already copied off it works until it expires.";
 const END_ALL_TITLE = "Take every login off this VM now. A token already copied off it works until it expires.";
@@ -57,7 +57,7 @@ const LentAccountRowView: React.FC<{
           {row.label}
         </span>
       </span>
-      <span className="flex min-w-0 max-w-full items-center gap-1.5 text-[11px]">
+      <span className="flex min-w-0 max-w-full items-center gap-1.5 text-micro">
         <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", DOT_TONE[row.tone])} />
         {row.needsLogin ? (
           <button
@@ -65,7 +65,7 @@ const LentAccountRowView: React.FC<{
             onClick={() => openSettings("accounts")}
             title="Open Settings → Agent accounts"
             className={cn(
-              "min-w-0 truncate rounded underline underline-offset-2 hover:opacity-80 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+              "min-w-0 truncate rounded underline underline-offset-2 hover:opacity-80 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
               TEXT_TONE[row.tone]
             )}
           >
@@ -75,7 +75,7 @@ const LentAccountRowView: React.FC<{
           <span className={cn("min-w-0", TEXT_TONE[row.tone])}>{row.statusText}</span>
         )}
       </span>
-      {row.until ? <span className="shrink-0 text-[11px] tabular-nums text-neutral-500">{row.until}</span> : null}
+      {row.until ? <span className="shrink-0 text-micro tabular-nums text-neutral-500">{row.until}</span> : null}
       {row.canEnd ? (
         <button
           type="button"
@@ -89,7 +89,7 @@ const LentAccountRowView: React.FC<{
           End
         </button>
       ) : null}
-      {row.statusMessage ? <p className="min-w-0 basis-full break-words text-[11px] text-neutral-500">{row.statusMessage}</p> : null}
+      {row.statusMessage ? <p className="min-w-0 basis-full break-words text-micro text-neutral-500">{row.statusMessage}</p> : null}
     </li>
   );
 };
@@ -127,7 +127,7 @@ export const LentAccountsSection: React.FC<{
   return (
     <section aria-label="Lent logins" data-lent-accounts={box.id} className={cn("min-w-0 space-y-1 text-xs", className)}>
       <div className="flex min-h-6 items-center justify-between gap-2">
-        <span className="truncate text-[11px] font-medium text-neutral-400">Lent logins</span>
+        <span className="truncate text-micro font-medium text-neutral-400">Lent logins</span>
         {model.canEndAll ? (
           <button type="button" disabled={ending !== null} onClick={() => void end(ALL)} title={END_ALL_TITLE} className={END_BUTTON}>
             {ending === ALL ? <Loader2 size={11} aria-hidden className="animate-spin" /> : <X size={11} aria-hidden />}
@@ -147,7 +147,7 @@ export const LentAccountsSection: React.FC<{
         ))}
       </ul>
       {error ? (
-        <p role="alert" className="text-[11px] text-danger">
+        <p role="alert" className="text-micro text-danger">
           {error}
         </p>
       ) : null}

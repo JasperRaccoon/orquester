@@ -41,7 +41,7 @@ export type WorkflowRunsApi = WorkflowsApi &
 
 export type RunsVariant = "docked" | "sheet";
 
-export const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+export const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 export const TONE_TEXT: Record<RunTone, string> = {
   ok: "text-ok",
@@ -117,7 +117,7 @@ export const RunSectionLabel: React.FC<{ children: React.ReactNode; className?: 
   aside
 }) => (
   <div className={cn("flex items-center gap-2 px-0.5", className)}>
-    <span className="text-[10px] font-medium uppercase tracking-wider text-neutral-500">{children}</span>
+    <span className="text-micro font-medium text-neutral-500">{children}</span>
     {aside ? <span className="ml-auto flex items-center gap-1">{aside}</span> : null}
   </div>
 );

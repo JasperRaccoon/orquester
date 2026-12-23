@@ -303,7 +303,7 @@ const AccountPicker: React.FC<{
           onClick={() => onChange(option.value)}
           className={cn(
             "flex min-w-0 items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors coarse:py-3",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:cursor-not-allowed",
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-not-allowed",
             selected ? "border-info/60 bg-info-soft/20" : "border-neutral-800 bg-neutral-900 enabled:hover:border-neutral-600"
           )}
         >

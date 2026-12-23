@@ -88,7 +88,7 @@ function FileList({ files }: { files: readonly CheckpointFile[] }): React.ReactE
             <li
               key={file.path}
               title={file.path}
-              className="flex min-w-0 items-center gap-1.5 py-0.5 font-mono text-[11px] leading-4"
+              className="flex min-w-0 items-center gap-1.5 py-0.5 font-mono text-micro leading-4"
             >
               <span className="max-w-[65%] shrink-0 truncate text-neutral-200">{name}</span>
               <span className="min-w-0 flex-1 truncate text-neutral-500">{dir}</span>
@@ -98,7 +98,7 @@ function FileList({ files }: { files: readonly CheckpointFile[] }): React.ReactE
         })}
       </ul>
       {hidden > 0 ? (
-        <p className="mt-0.5 text-[11px] text-neutral-500">{moreFilesLabel(hidden)}</p>
+        <p className="mt-0.5 text-micro text-neutral-500">{moreFilesLabel(hidden)}</p>
       ) : null}
     </div>
   );
@@ -155,7 +155,7 @@ function CheckpointCardView(props: CheckpointCardViewProps): React.ReactElement 
         onClick={props.onToggle}
         className={cn(
           "block w-full rounded-xl px-3 text-left",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           sheet ? "py-3" : "py-2.5"
         )}
       >

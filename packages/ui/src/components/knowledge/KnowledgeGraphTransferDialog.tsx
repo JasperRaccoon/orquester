@@ -62,7 +62,7 @@ export const KnowledgeGraphTransferDialog: React.FC<KnowledgeGraphTransferDialog
               />
             )}
             <Steps steps={["Upload the file", "Unpack and check it"]} at={transfer.total > 0 && transfer.sent >= transfer.total ? 1 : 0} />
-            <p role="status" className="text-[11px] leading-relaxed text-neutral-500">
+            <p role="status" className="text-micro leading-relaxed text-neutral-500">
               The graph arrives with its concepts and links: nothing is linked again.
             </p>
           </div>
@@ -124,7 +124,7 @@ const Working: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 
 /** The transfer's steps, the current one marked: "Step 2 of 2 · Download it". */
 const Steps: React.FC<{ steps: readonly string[]; at: number }> = ({ steps, at }) => (
-  <p className="text-[11px] tabular-nums text-neutral-500">
+  <p className="text-micro tabular-nums text-neutral-500">
     Step {at + 1} of {steps.length} · {steps[at]}
   </p>
 );

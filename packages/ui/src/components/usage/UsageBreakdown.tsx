@@ -67,7 +67,7 @@ export const UsageBreakdown: React.FC<{
 const HeadRow: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className }) => (
   <tr
     className={cn(
-      "border-b border-neutral-800 bg-neutral-900/60 text-right text-[10px] uppercase tracking-wider text-neutral-500",
+      "border-b border-neutral-800 bg-neutral-900/60 text-right text-micro  text-neutral-500",
       className
     )}
   >
@@ -156,7 +156,7 @@ const PeriodTable: React.FC<{
     role="region"
     aria-label={resolution === "hour" ? "Usage by hour" : "Usage by day"}
     tabIndex={0}
-    className="max-h-[min(28rem,70dvh)] overflow-auto overscroll-x-contain outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+    className="max-h-[min(28rem,70dvh)] overflow-auto overscroll-x-contain outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
   >
     <table className="w-full whitespace-nowrap text-left">
       <thead className="sticky top-0 z-[1]">
@@ -233,7 +233,7 @@ const ProjectTable: React.FC<{ view: UsageView; figures: string }> = ({ view, fi
                     <span className="italic text-neutral-400">Outside workspaces</span>
                   ) : (
                     <>
-                      {p.workspace ? <span className="block text-[11px] text-neutral-500 sm:inline sm:text-xs">{p.workspace}/</span> : null}
+                      {p.workspace ? <span className="block text-micro text-neutral-500 sm:inline sm:text-xs">{p.workspace}/</span> : null}
                       <span className="font-medium text-neutral-100">{p.name}</span>
                     </>
                   )}

@@ -70,7 +70,7 @@ export function ComposerTokenMenu({
         // Never taller than a third of the screen: on a phone on its side, or
         // with the keyboard up, 16rem above the composer ran off the top.
         "ac-scroll-thin ac-banner-enter mb-1 max-h-[min(16rem,35dvh)] overflow-y-auto overscroll-contain rounded-xl border",
-        "border-neutral-800 bg-neutral-900 p-1 shadow-xl shadow-black/40"
+        "border-neutral-800 bg-neutral-900 p-1 shadow-xl"
       )}
     >
       {loading ? (
@@ -106,7 +106,7 @@ export function ComposerTokenMenu({
                   // `/goal` is typed on, so what may follow it is the point.
                   <span className="flex min-w-0 items-baseline gap-2">
                     <span className="shrink-0 text-sm">{item.label}</span>
-                    <span className="min-w-0 truncate font-mono text-[11px] text-neutral-500">
+                    <span className="min-w-0 truncate font-mono text-micro text-neutral-500">
                       {item.hint}
                     </span>
                   </span>
@@ -114,11 +114,11 @@ export function ComposerTokenMenu({
                   <span className="truncate text-sm">{item.label}</span>
                 )}
                 {item.description ? (
-                  <span className="truncate text-[11px] text-neutral-500">{item.description}</span>
+                  <span className="truncate text-micro text-neutral-500">{item.description}</span>
                 ) : null}
               </span>
               {item.type === "skill" && item.skill.scope ? (
-                <span className="shrink-0 rounded border border-neutral-800 px-1 font-mono text-[10px] text-neutral-500">
+                <span className="shrink-0 rounded border border-neutral-800 px-1 font-mono text-micro text-neutral-500">
                   {item.skill.scope}
                 </span>
               ) : null}

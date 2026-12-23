@@ -172,7 +172,7 @@ const BoxRow: React.FC<{
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded((value) => !value)}
-            className="-mx-1 flex max-w-full items-center gap-1.5 rounded px-1 text-left text-xs text-neutral-400 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+            className="-mx-1 flex max-w-full items-center gap-1.5 rounded px-1 text-left text-xs text-neutral-400 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
           >
             {expanded ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />}
             Setup {progress.done}/{progress.total}
@@ -263,7 +263,7 @@ const SetupLogDialog: React.FC<{ box: BoxSummary; onClose: () => void }> = ({ bo
               <Loader2 size={12} className="animate-spin" /> Loading…
             </p>
           ) : (
-            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-neutral-300">
+            <pre className="whitespace-pre-wrap break-words font-mono text-micro leading-relaxed text-neutral-300">
               {log || "The log is empty."}
             </pre>
           )}

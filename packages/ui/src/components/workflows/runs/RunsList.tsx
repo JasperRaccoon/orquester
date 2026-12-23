@@ -212,12 +212,12 @@ const RunRow: React.FC<{
         <StatusGlyph icon={view.icon} tone={view.tone} size={sheet ? 16 : 14} />
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className={cn("truncate text-[13px] leading-5", skipped ? "text-neutral-400" : "text-neutral-200")}>
+            <span className={cn("truncate text-ui leading-5", skipped ? "text-neutral-400" : "text-neutral-200")}>
               {runTriggerText(run)}
             </span>
             {run.test ? <FlaskConical size={12} aria-label="Test run" className="shrink-0 text-neutral-400" /> : null}
           </span>
-          <span className="flex min-w-0 items-center gap-1 text-[11px] leading-4 text-neutral-500">
+          <span className="flex min-w-0 items-center gap-1 text-micro leading-4 text-neutral-500">
             {held ? (
               <span className="truncate">{runOutcomeText(run, now)}</span>
             ) : (
@@ -226,7 +226,7 @@ const RunRow: React.FC<{
             {gateBadge ? (
               <span
                 className={cn(
-                  "inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-[10.5px] font-medium leading-4",
+                  "inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-micro font-medium leading-4",
                   gateBadge.tone === "warn" ? "bg-warn/15 text-warn" : "bg-info/15 text-info"
                 )}
               >

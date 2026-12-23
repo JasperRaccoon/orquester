@@ -35,7 +35,7 @@ const MODE_HINT: Record<ThemeMode, string> = {
 
 /** Shared keyboard focus ring for the picker tiles (offset against the card). */
 const TILE_FOCUS =
-  "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-900";
+  "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-900";
 
 /**
  * A miniature of the app painted with a theme's own variables — the same
@@ -119,7 +119,7 @@ export const AppearanceSettings: React.FC = () => {
                       {m.label}
                     </span>
                     <span
-                      className="block truncate text-[11px] text-neutral-500"
+                      className="block truncate text-micro text-neutral-500"
                       title={selected && follows ? `Now ${resolvedMode}` : MODE_HINT[m.id]}
                     >
                       {selected && follows ? `Now ${resolvedMode}` : MODE_HINT[m.id]}
@@ -178,7 +178,7 @@ export const AppearanceSettings: React.FC = () => {
                   </span>
                   <span
                     className={cn(
-                      "max-w-full truncate text-[11px]",
+                      "max-w-full truncate text-micro",
                       selected ? "font-medium text-neutral-100" : "text-neutral-400 group-hover:text-neutral-200"
                     )}
                   >

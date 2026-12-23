@@ -22,7 +22,7 @@ import { cn } from "../../../lib/cn";
 import { agentLabel } from "../../../lib/session-profiles/logic";
 import { agentIcon } from "../agent-profile/AgentPicker";
 
-const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500";
+const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 /** The agents `kind` may name. */
 export function scopeAgentsFor(kind: SessionProfileItemKind): readonly SessionProfileAgentId[] {
@@ -111,7 +111,7 @@ export const AgentScopePicker: React.FC<{
         })}
       </div>
       {single && kind === "hook" ? (
-        <p className="text-[11px] leading-4 text-neutral-500">
+        <p className="text-micro leading-4 text-neutral-500">
           A hook is written in one agent's own events. OpenCode has none — add an OpenCode plugin instead.
         </p>
       ) : null}

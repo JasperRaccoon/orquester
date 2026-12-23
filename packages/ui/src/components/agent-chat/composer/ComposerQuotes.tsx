@@ -79,14 +79,14 @@ export function ComposerQuotes({
                 onClick={() => toggle(quote.id)}
                 className={cn(
                   "flex min-w-0 flex-1 items-start gap-1.5 rounded text-left coarse:py-1",
-                  "hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                  "hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
                 )}
               >
                 <Icon size={12} strokeWidth={1.8} aria-hidden className="mt-[3px] shrink-0 text-neutral-500" />
                 <span
                   className={cn(
                     "min-w-0 flex-1 text-neutral-300 [overflow-wrap:anywhere]",
-                    code ? "font-mono text-[11px] leading-[1.125rem]" : "text-xs leading-[1.125rem]",
+                    code ? "font-mono text-micro leading-[1.125rem]" : "text-xs leading-[1.125rem]",
                     // Collapsed it is the excerpt; open, the panel below says the rest.
                     "line-clamp-2"
                   )}
@@ -112,7 +112,7 @@ export function ComposerQuotes({
                 id={panelId}
                 className="ac-unfold ac-scroll-thin max-h-[min(15rem,35dvh)] overflow-y-auto overscroll-contain border-t border-neutral-800 px-2.5 py-2"
               >
-                <ChatMarkdown text={quote.text} className="text-[13px]" />
+                <ChatMarkdown text={quote.text} className="text-ui" />
               </div>
             ) : null}
           </li>

@@ -102,7 +102,7 @@ class LazyErrorBoundary extends React.Component<
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="rounded-md border border-neutral-700 px-3 py-1 text-xs transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-4 coarse:py-2.5 coarse:text-sm"
+          className="rounded-md border border-neutral-700 px-3 py-1 text-xs transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-4 coarse:py-2.5 coarse:text-sm"
         >
           Reload
         </button>

@@ -104,7 +104,7 @@ const Bar: React.FC<{ bar: UsageBar; threshold?: number; now: number }> = ({ bar
   const name = bar.label === "5h" ? "5-hour" : bar.label === "Week" ? "Weekly" : bar.label;
   return (
     <div
-      className="grid grid-cols-[42px_1fr_auto] items-center gap-2 text-[10.5px] leading-4"
+      className="grid grid-cols-[42px_1fr_auto] items-center gap-2 text-micro leading-4"
       title={`${name}: ${Math.round(bar.percent)}% used${threshold !== undefined ? ` · your limit ${formatPercent(threshold)}` : ""}${reset ? ` · resets in ${reset}` : ""}`}
     >
       <span className="truncate text-neutral-500">{bar.label}</span>
@@ -151,22 +151,22 @@ const AccountRow: React.FC<{
             className="h-3.5 w-3.5 shrink-0 accent-neutral-300 [.wf-touch_&]:h-5 [.wf-touch_&]:w-5"
           />
           {ordered && checked ? (
-            <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded bg-neutral-800 px-1 text-[10.5px] font-semibold tabular-nums text-neutral-300">
+            <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded bg-neutral-800 px-1 text-micro font-semibold tabular-nums text-neutral-300">
               {ordered.index + 1}
             </span>
           ) : null}
-          <span className={cn("min-w-0 flex-1 truncate text-[12.5px]", checked ? "text-neutral-200" : "text-neutral-500")} title={row.label}>
+          <span className={cn("min-w-0 flex-1 truncate text-xs", checked ? "text-neutral-200" : "text-neutral-500")} title={row.label}>
             {row.label}
           </span>
         </label>
         {row.needsReauth ? (
-          <span className="shrink-0 rounded bg-danger-soft/60 px-1.5 text-[10px] font-medium leading-4 text-danger" title="Its sign-in expired: it is skipped until you sign in again (Settings → Accounts)">
+          <span className="shrink-0 rounded bg-danger-soft/60 px-1.5 text-micro font-medium leading-4 text-danger" title="Its sign-in expired: it is skipped until you sign in again (Settings → Accounts)">
             <KeyRound size={9} className="mr-0.5 inline" aria-hidden />
             sign in again
           </span>
         ) : null}
         {row.unknown && !row.needsReauth ? (
-          <span className="shrink-0 text-[10px] text-neutral-500" title="No usage reading, or none in the last 20 minutes">
+          <span className="shrink-0 text-micro text-neutral-500" title="No usage reading, or none in the last 20 minutes">
             usage unknown
           </span>
         ) : null}
@@ -207,7 +207,7 @@ const ThresholdRow: React.FC<{
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-neutral-200 [.wf-touch_&]:min-h-10">
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-neutral-200 [.wf-touch_&]:min-h-10">
           <input
             type="checkbox"
             checked={on}
@@ -216,7 +216,7 @@ const ThresholdRow: React.FC<{
           />
           {label}
         </label>
-        {on ? <span className="text-[11px] tabular-nums text-neutral-400">skipped at {formatPercent(value)} or more</span> : null}
+        {on ? <span className="text-micro tabular-nums text-neutral-400">skipped at {formatPercent(value)} or more</span> : null}
       </div>
       {on ? (
         <div className="flex items-center gap-2.5 pl-[22px] [.wf-touch_&]:pl-7">
@@ -242,7 +242,7 @@ const ThresholdRow: React.FC<{
           />
         </div>
       ) : (
-        <p className="pl-[22px] [.wf-touch_&]:pl-7 text-[11px] leading-4 text-neutral-500">{offText}</p>
+        <p className="pl-[22px] [.wf-touch_&]:pl-7 text-micro leading-4 text-neutral-500">{offText}</p>
       )}
       {children ? <div className="pl-[22px] [.wf-touch_&]:pl-7">{children}</div> : null}
     </div>
@@ -277,9 +277,9 @@ const ScopedModels: React.FC<{
             onValues={(next) => onChange(next.length > 0 ? next : undefined)}
           />
         ) : (
-          <p className="text-[11px] leading-4 text-neutral-500">This agent's models haven't loaded yet.</p>
+          <p className="text-micro leading-4 text-neutral-500">This agent's models haven't loaded yet.</p>
         )}
-        <p className="text-[11px] leading-4 text-neutral-500">
+        <p className="text-micro leading-4 text-neutral-500">
           None picked: checked whatever model this choice runs. Picked: checked only when it runs one of them — and a used-up {label} window then stops
           those models even without a limit.
           {value && !value.includes(entryModel) ? <span className="text-warn [overflow-wrap:anywhere]"> This choice runs “{entryModel}”, which isn't picked, so this limit is not checked.</span> : null}
@@ -359,7 +359,7 @@ export const AccountPolicyEditor: React.FC<{
       {policyProblems.length > 0 ? (
         <div className="space-y-0.5">
           {policyProblems.map((problem, index) => (
-            <p key={index} className={cn("text-[11px] leading-4", problem.severity === "error" ? "text-danger" : "text-warn")}>
+            <p key={index} className={cn("text-micro leading-4", problem.severity === "error" ? "text-danger" : "text-warn")}>
               {problem.message.replace(/^[A-Za-z][A-Za-z0-9_]*: /, "")}
             </p>
           ))}
@@ -489,7 +489,7 @@ export const AccountPolicyEditor: React.FC<{
               </p>
             </HelpTip>
           </div>
-          <span className="flex items-center gap-2 text-[11px] text-neutral-500">
+          <span className="flex items-center gap-2 text-micro text-neutral-500">
             {loaded ? accountsCountText(counts.allowed, counts.total) : null}
             {loaded && managed.some((account) => !view.candidates.includes(account.id)) ? (
               <SmallButton variant="ghost" className="h-6 px-1.5 [.wf-touch_&]:h-9" onClick={() => apply(allowAllAccounts(policy, managed, policy.strategy))}>
@@ -512,9 +512,9 @@ export const AccountPolicyEditor: React.FC<{
           </Callout>
         ) : null}
         {!loaded ? (
-          <p className="text-[11.5px] text-neutral-500">Loading accounts…</p>
+          <p className="text-micro text-neutral-500">Loading accounts…</p>
         ) : shownRows.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-neutral-800 px-3 py-2.5 text-[11.5px] leading-4 text-neutral-500">
+          <p className="rounded-lg border border-dashed border-neutral-800 px-3 py-2.5 text-micro leading-4 text-neutral-500">
             No {agentLabel} accounts are set up here. Add one in Settings → Accounts, or use the daemon's own sign-in below.
           </p>
         ) : (

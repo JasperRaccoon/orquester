@@ -157,11 +157,11 @@ const SheetSurface: React.FC<Omit<BottomSheetProps, "open">> = ({ onClose, title
           )}
         >
           {title && (
-            <p className="truncate px-4 pb-1 text-[11px] font-medium uppercase tracking-wider text-neutral-500" title={title}>
+            <p className="truncate px-4 pb-1 text-micro font-medium text-neutral-500" title={title}>
               {title}
             </p>
           )}
-          <div className="px-2 pb-2 text-[15px]">
+          <div className="px-2 pb-2 text-read">
             <DropdownContext.Provider value={{ close: onClose }}>{children}</DropdownContext.Provider>
           </div>
         </div>

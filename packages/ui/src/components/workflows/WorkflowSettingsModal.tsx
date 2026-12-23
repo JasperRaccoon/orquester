@@ -60,7 +60,7 @@ const TimeZonePicker: React.FC<{ value: string; onChange: (zone: string) => void
       </div>
       <div ref={listRef} role="listbox" aria-label="Time zones" className="relative max-h-40 overflow-y-auto rounded-md border border-neutral-800 bg-neutral-950/40 p-1">
         {!zones.includes(value) ? (
-          <div className="px-2 py-1 text-[12px] text-danger">“{value}” is not a zone this browser knows.</div>
+          <div className="px-2 py-1 text-xs text-danger">“{value}” is not a zone this browser knows.</div>
         ) : null}
         {shown.map((zone) => (
           <button
@@ -70,15 +70,15 @@ const TimeZonePicker: React.FC<{ value: string; onChange: (zone: string) => void
             aria-selected={zone === value}
             onClick={() => onChange(zone)}
             className={cn(
-              "flex w-full min-w-0 items-center justify-between gap-2 rounded px-2 py-1 text-left text-[12px] focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10",
+              "flex w-full min-w-0 items-center justify-between gap-2 rounded px-2 py-1 text-left text-xs focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-10",
               zone === value ? "bg-neutral-800 text-neutral-50" : "text-neutral-300 hover:bg-neutral-900"
             )}
           >
             <span className="truncate">{zone.replace(/_/g, " ")}</span>
-            {zone === local ? <span className="shrink-0 text-[10.5px] text-neutral-500">this device</span> : null}
+            {zone === local ? <span className="shrink-0 text-micro text-neutral-500">this device</span> : null}
           </button>
         ))}
-        {shown.length === 0 ? <div className="px-2 py-1.5 text-[12px] text-neutral-500">No zone matches.</div> : null}
+        {shown.length === 0 ? <div className="px-2 py-1.5 text-xs text-neutral-500">No zone matches.</div> : null}
       </div>
     </div>
   );
@@ -159,7 +159,7 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
               onChange={(event) => setDescription(event.target.value)}
               rows={2}
               placeholder="What this workflow is for"
-              className="w-full resize-y rounded-md border border-neutral-800 bg-neutral-950/60 px-2.5 py-2 text-[13px] text-neutral-100 placeholder:text-neutral-600 hover:border-neutral-700 focus:border-neutral-600 focus:outline-none coarse:text-[16px]"
+              className="w-full resize-y rounded-md border border-neutral-800 bg-neutral-950/60 px-2.5 py-2 text-ui text-neutral-100 placeholder:text-neutral-600 hover:border-neutral-700 focus:border-neutral-600 focus:outline-none coarse:text-base"
             />
           </Field>
         </Section>
@@ -219,7 +219,7 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
                   <WorkspaceRepoPicker
                     workspace={project.workspace}
                     value={project.source.url}
-                    urlInputClassName="font-mono text-[12px]"
+                    urlInputClassName="font-mono text-xs"
                     onChange={(url) => {
                       const source = project.source as { kind: "clone"; url: string; ref?: string };
                       setProject({ ...project, source: { ...source, url } }, "url");
@@ -229,7 +229,7 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
                     <TextInput
                       value={project.source.ref ?? ""}
                       placeholder="default branch"
-                      className="font-mono text-[12px]"
+                      className="font-mono text-xs"
                       onValue={(ref) => {
                         const source = project.source as { kind: "clone"; url: string };
                         setProject({ ...project, source: ref ? { kind: "clone", url: source.url, ref } : { kind: "clone", url: source.url } }, "ref");
@@ -281,7 +281,7 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
               />
             </Field>
           ) : (
-            <p className="text-[11px] leading-4 text-neutral-500">
+            <p className="text-micro leading-4 text-neutral-500">
               {settings.overlap === "skip"
                 ? "A trigger that fires mid-run is recorded as skipped. Run now can still run it anyway."
                 : "At most one fire waits; it starts when the running one ends."}
@@ -320,11 +320,11 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
         </Section>
 
         <Section title="Secrets">
-          <p className="text-[12px] leading-5 text-neutral-400">
+          <p className="text-xs leading-5 text-neutral-400">
             Values the blocks read as <code className="text-neutral-300">{"{{ secrets.NAME }}"}</code> — write-only, and replaced by a
             placeholder in every stored output and log.
           </p>
-          <SmallButton icon={<KeyRound size={12} aria-hidden />} onClick={onOpenSecrets} className="coarse:h-10 coarse:px-3.5 coarse:text-[13px]">
+          <SmallButton icon={<KeyRound size={12} aria-hidden />} onClick={onOpenSecrets} className="coarse:h-10 coarse:px-3.5 coarse:text-ui">
             Manage this workflow's secrets
           </SmallButton>
         </Section>

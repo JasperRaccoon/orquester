@@ -296,7 +296,7 @@ export const RunInputsDialog: React.FC<RunInputsDialogProps> = ({ open, onClose,
       className={cn("space-y-4", phone ? "px-4 pb-4 pt-1" : "p-4")}
     >
       <div className="flex items-start justify-between gap-3">
-        <p className={cn("leading-4 text-neutral-500", phone ? "text-[13px] leading-5" : "text-[11.5px]")}>
+        <p className={cn("leading-4 text-neutral-500", phone ? "text-ui leading-5" : "text-micro")}>
           Read as <code className="text-neutral-400">{"{{ trigger.input.<name> }}"}</code>. Runs even while the workflow is disabled.
           {required ? (
             <>
@@ -313,7 +313,7 @@ export const RunInputsDialog: React.FC<RunInputsDialogProps> = ({ open, onClose,
           icon={mode === "form" ? <Braces size={12} /> : <ListChecks size={12} />}
           onClick={mode === "form" ? toJson : toForm}
           aria-pressed={mode === "json"}
-          className={cn("shrink-0", phone && "h-10 px-3 text-[13px]")}
+          className={cn("shrink-0", phone && "h-10 px-3 text-ui")}
         >
           {mode === "form" ? "Edit as JSON" : "Edit as form"}
         </SmallButton>
@@ -343,7 +343,7 @@ export const RunInputsDialog: React.FC<RunInputsDialogProps> = ({ open, onClose,
                     label={<InputLabel decl={decl} />}
                     description={decl.description}
                   />
-                  {error ? <p className="text-[11px] leading-4 text-danger">{error}</p> : null}
+                  {error ? <p className="text-micro leading-4 text-danger">{error}</p> : null}
                 </div>
               );
             }
@@ -382,9 +382,9 @@ export const RunInputsDialog: React.FC<RunInputsDialogProps> = ({ open, onClose,
         </Field>
       )}
 
-      {problem ? <p className="text-[11px] leading-4 text-danger">{problem}</p> : null}
+      {problem ? <p className="text-micro leading-4 text-danger">{problem}</p> : null}
       {blockingErrors > 0 ? (
-        <p className="flex items-start gap-1.5 text-[11px] leading-4 text-warn">
+        <p className="flex items-start gap-1.5 text-micro leading-4 text-warn">
           <AlertTriangle size={12} className="mt-0.5 shrink-0" />
           {blockingErrors === 1 ? "1 problem" : `${blockingErrors} problems`} may stop the run — see the red badges.
         </p>
@@ -411,7 +411,7 @@ export const RunInputsDialog: React.FC<RunInputsDialogProps> = ({ open, onClose,
       variant="solid"
       icon={busy ? <Loader2 size={12} className="motion-safe:animate-spin" /> : <Play size={12} />}
       disabled={busy}
-      className={cn(phone && "h-10 flex-1 text-[14px]")}
+      className={cn(phone && "h-10 flex-1 text-sm")}
     >
       Run
     </SmallButton>
@@ -451,7 +451,7 @@ export const RunInputsDialog: React.FC<RunInputsDialogProps> = ({ open, onClose,
         {body}
       </div>
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-neutral-800 px-4 py-3">
-        <span className="text-[10.5px] text-neutral-600">⌘/Ctrl Enter</span>
+        <span className="text-micro text-neutral-600">⌘/Ctrl Enter</span>
         <div className="flex items-center gap-2">
           <SmallButton variant="ghost" onClick={onClose}>
             Cancel

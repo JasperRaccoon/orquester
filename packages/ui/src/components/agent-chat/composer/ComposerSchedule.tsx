@@ -22,7 +22,7 @@ const FIELD =
   "placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none";
 const TAB =
   "ac-press flex-1 rounded-md px-2 py-1 text-xs font-medium coarse:py-2 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 /**
  * "Send later": the clock beside Send. Its panel takes a delay ("in 1h 24m", with quick picks) or
@@ -49,7 +49,7 @@ export function ComposerSchedule({ disabledReason, onSchedule, returnFocusTo }: 
           title={disabledReason ?? "Send later"}
           className={cn(
             "ac-press inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-neutral-400 fine:sm:h-8 fine:sm:w-8 coarse:h-10 coarse:w-10",
-            "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800 aria-expanded:bg-neutral-800 aria-expanded:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+            "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800 aria-expanded:bg-neutral-800 aria-expanded:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
             "disabled:pointer-events-none disabled:opacity-30"
           )}
         >
@@ -145,7 +145,7 @@ function SchedulePanel({ onSchedule, close }: { onSchedule: (sendAt: Date) => Pr
                 type="button"
                 onClick={() => setDelayText(pick)}
                 className={cn(
-                  "ac-press rounded-md border px-2 py-0.5 text-[11px] focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "ac-press rounded-md border px-2 py-0.5 text-micro focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                   "coarse:px-0 coarse:py-2 coarse:text-xs",
                   delayText.trim() === pick
                     ? "border-neutral-500 bg-neutral-800 text-neutral-100"
@@ -168,7 +168,7 @@ function SchedulePanel({ onSchedule, close }: { onSchedule: (sendAt: Date) => Pr
         />
       )}
 
-      <p className="ac-tabular text-[11px] text-neutral-400" aria-live="polite">
+      <p className="ac-tabular text-micro text-neutral-400" aria-live="polite">
         {sendAt ? sendsAtText(sendAt, now) : mode === "in" ? "Type a delay, like 45m or 1h 24m." : "Pick a time."}
       </p>
 
@@ -177,7 +177,7 @@ function SchedulePanel({ onSchedule, close }: { onSchedule: (sendAt: Date) => Pr
         disabled={!sendAt || busy}
         className={cn(
           "ac-press h-8 rounded-md bg-neutral-200 text-xs font-medium text-neutral-900 hover:bg-neutral-50 coarse:h-10 coarse:text-sm",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:pointer-events-none disabled:opacity-40"
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40"
         )}
       >
         {busy ? "Scheduling…" : "Schedule"}

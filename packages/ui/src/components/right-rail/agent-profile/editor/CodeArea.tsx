@@ -54,7 +54,7 @@ export const CodeArea: React.FC<{
           <Editor filename="SKILL.md" value={value} onChange={onChange} onSave={onSave} />
         </div>
       ) : (
-        <pre className="m-0 whitespace-pre-wrap break-words p-3 font-mono text-[13px] text-neutral-400">
+        <pre className="m-0 whitespace-pre-wrap break-words p-3 font-mono text-ui text-neutral-400">
           {value || placeholder || ""}
         </pre>
       )}

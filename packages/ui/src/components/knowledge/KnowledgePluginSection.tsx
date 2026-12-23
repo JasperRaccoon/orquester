@@ -156,14 +156,14 @@ const GraphRows: React.FC<{ graphs: readonly KnowledgeGraphView[]; graphId: stri
               onClick={() => onShow(graph.id)}
               className={cn(
                 "flex w-full flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-neutral-800/60 coarse:py-2.5",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                 graph.id === graphId && "bg-neutral-800/80"
               )}
             >
               <span className="min-w-0 truncate text-neutral-200" title={graph.name}>
                 {graph.name}
               </span>
-              {!graph.globalChats && <span className="shrink-0 text-[11px] text-neutral-500">private</span>}
+              {!graph.globalChats && <span className="shrink-0 text-micro text-neutral-500">private</span>}
               <span className="ml-auto min-w-0 text-right text-xs tabular-nums text-neutral-500">
                 {knowledgeCountsText(graph)} ·{" "}
                 <span className={cn((linking.tone === "paused" || linking.tone === "failed" || graph.error !== null) && "text-warn")}>
@@ -284,13 +284,13 @@ const WorkerRow: React.FC<{ worker: KnowledgeWorkerView; onOpenTranscript: (sess
           type="button"
           onClick={() => onOpenTranscript(worker.sessionId)}
           aria-label={`Open the transcript of worker ${worker.sessionId}`}
-          className="inline-flex items-center gap-1 rounded text-info-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-1 coarse:px-1 coarse:py-2"
+          className="inline-flex items-center gap-1 rounded text-info-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-1 coarse:px-1 coarse:py-2"
         >
           <ScrollText size={11} /> Transcript
         </button>
       ) : (
         <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
-          <code title="This worker chat has closed" className="min-w-0 select-all break-all font-mono text-[11px] text-neutral-500">
+          <code title="This worker chat has closed" className="min-w-0 select-all break-all font-mono text-micro text-neutral-500">
             {worker.sessionId}
           </code>
           <button
@@ -298,7 +298,7 @@ const WorkerRow: React.FC<{ worker: KnowledgeWorkerView; onOpenTranscript: (sess
             onClick={copy}
             aria-label={`Copy the session id of worker ${worker.sessionId}`}
             title={copied ? "Copied" : "Copy session id"}
-            className="inline-flex shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-8 coarse:w-8"
+            className="inline-flex shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-8 coarse:w-8"
           >
             <Copy size={11} />
           </button>

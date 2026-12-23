@@ -77,7 +77,7 @@ export function ContextMeter({
       hoverOpenDelay={150}
       hoverCloseDelay={150}
       // The repo's focus ring on the trigger `<button>` itself.
-      triggerClassName="rounded-full focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+      triggerClassName="rounded-full focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
       // Its Compact button is bound to this thread: close when the tab is left.
       dismissOn={dismissOn}
       trigger={
@@ -120,7 +120,7 @@ function ContextMeterPanel({
     <div className="flex flex-col gap-2 p-3">
       <div className="flex items-center justify-between gap-3">
         <div className="text-xs font-medium text-neutral-400">Context window</div>
-        <div className="ac-tabular text-[11px] leading-4 text-neutral-400">
+        <div className="ac-tabular text-micro leading-4 text-neutral-400">
           {model.maxTokens !== null && percent !== null ? (
             <>
               <span className={cn(overloaded && "text-danger-300")}>{percent}</span>
@@ -155,13 +155,13 @@ function ContextMeterPanel({
         </div>
       ) : (
         // Say why there is no ring. A silent absence reads as a bug.
-        <p className="text-[11px] leading-4 text-neutral-500">
+        <p className="text-micro leading-4 text-neutral-500">
           This agent does not report a context window, so only the token count is known.
         </p>
       )}
 
       {model.totalProcessedTokens !== null ? (
-        <div className="flex items-center justify-between gap-3 text-[11px] leading-4">
+        <div className="flex items-center justify-between gap-3 text-micro leading-4">
           <span className="text-neutral-500">Total processed</span>
           <span className="ac-tabular font-medium text-neutral-400">
             {formatContextTokens(model.totalProcessedTokens)}
@@ -172,7 +172,7 @@ function ContextMeterPanel({
       {model.autoCompactAtTokens !== null ||
       model.maxTokens !== null ||
       model.compactsAutomatically === false ? (
-        <p className="text-[11px] leading-4 text-neutral-500">
+        <p className="text-micro leading-4 text-neutral-500">
           {formatAutoCompactionSentence(
             modelLabel,
             model.autoCompactAtTokens,
@@ -192,7 +192,7 @@ function ContextMeterPanel({
         Compact context
       </Button>
       {compactDisabled && compactDisabledReason ? (
-        <p className="text-[11px] leading-4 text-neutral-500">{compactDisabledReason}</p>
+        <p className="text-micro leading-4 text-neutral-500">{compactDisabledReason}</p>
       ) : null}
     </div>
   );

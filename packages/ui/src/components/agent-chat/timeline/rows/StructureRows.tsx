@@ -66,7 +66,7 @@ export const CompactionRow = React.memo(function CompactionRow({
               type="button"
               aria-expanded={expanded}
               onClick={() => ctx.setExpanded(row.id, !expanded)}
-              className="shrink-0 whitespace-nowrap rounded px-1 text-[11px] text-neutral-500 underline-offset-2 transition-colors hover:text-neutral-200 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-2 coarse:py-2"
+              className="shrink-0 whitespace-nowrap rounded px-1 text-micro text-neutral-500 underline-offset-2 transition-colors hover:text-neutral-200 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-2 coarse:py-2"
             >
               {expanded ? "Hide summary" : "Show summary"}
             </button>
@@ -85,7 +85,7 @@ export const CompactionRow = React.memo(function CompactionRow({
             <button
               type="button"
               onClick={() => ctx.onLoadFullOutput?.(row.id)}
-              className="-mx-1 mt-1 rounded px-1 py-1 text-[11px] text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+              className="-mx-1 mt-1 rounded px-1 py-1 text-micro text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
             >
               Load the full summary
             </button>
@@ -130,7 +130,7 @@ export const GoalMarkerRow = React.memo(function GoalMarkerRow({
         </span>
       </div>
       {stats !== null ? (
-        <p className="ac-tabular pb-0.5 text-center text-[11px] leading-4 text-neutral-500">{stats}</p>
+        <p className="ac-tabular pb-0.5 text-center text-micro leading-4 text-neutral-500">{stats}</p>
       ) : null}
     </div>
   );
@@ -185,7 +185,7 @@ export const TurnFoldRow = React.memo(function TurnFoldRow({
         type="button"
         aria-expanded={row.expanded}
         onClick={() => ctx.setTurnExpanded(row.turnId, !row.expanded)}
-        className="ac-tabular flex min-h-6 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-8 coarse:pe-2"
+        className="ac-tabular flex min-h-6 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-8 coarse:pe-2"
       >
         <span>{row.label}</span>
         <DisclosureChevron open={row.expanded} size={14} />
@@ -338,7 +338,7 @@ export const ProposedPlanRow = React.memo(function ProposedPlanRow({
           away, and the plan's own heading right below), the actions stay put. */}
       <div className="flex items-center justify-between gap-2 sm:gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="inline-flex shrink-0 items-center gap-1 rounded border border-neutral-800 px-1 font-mono text-[10px] uppercase tracking-wider text-neutral-500">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded border border-neutral-800 px-1 font-mono text-micro text-neutral-500">
             <ClipboardList size={11} strokeWidth={1.8} aria-hidden />
             Plan
           </span>
@@ -346,7 +346,7 @@ export const ProposedPlanRow = React.memo(function ProposedPlanRow({
             {title}
           </h3>
           {row.implementedAt !== null ? (
-            <span className="shrink-0 text-[11px] leading-4 text-neutral-500">implemented</span>
+            <span className="shrink-0 text-micro leading-4 text-neutral-500">implemented</span>
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
@@ -372,7 +372,7 @@ export const ProposedPlanRow = React.memo(function ProposedPlanRow({
               type="button"
               onClick={() => setExpanded((value) => !value)}
               aria-expanded={expanded}
-              className="ac-press rounded-md border border-neutral-700 px-2 py-1 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-3 coarse:py-2"
+              className="ac-press rounded-md border border-neutral-700 px-2 py-1 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-3 coarse:py-2"
             >
               {expanded ? "Collapse plan" : "Expand plan"}
             </button>

@@ -275,7 +275,7 @@ const ProjectBar: React.FC<{
             aria-label="Dismiss"
             title="Hide until this changes again"
             onClick={() => dismiss(dismissal)}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-9 coarse:w-9"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-9 coarse:w-9"
           >
             <X size={14} />
           </button>

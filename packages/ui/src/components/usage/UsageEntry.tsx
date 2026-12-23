@@ -41,7 +41,7 @@ export const UsageDrawerEntry: React.FC = () => {
         onClick={() => openUsageView()}
         className={cn(
           "flex h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           open ? "bg-neutral-800 text-neutral-50" : "text-neutral-300 hover:bg-neutral-800/60 hover:text-neutral-100"
         )}
       >

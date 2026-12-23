@@ -100,7 +100,7 @@ const ACTIONS_REM = 5;
 
 /** A row action: 28px for a mouse, a finger-sized 36×40 on touch (two fit the actions column). */
 const ROW_ACTION =
-  "relative inline-flex h-7 w-7 items-center justify-center rounded text-neutral-500 hover:bg-neutral-700/60 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-9";
+  "relative inline-flex h-7 w-7 items-center justify-center rounded text-neutral-500 hover:bg-neutral-700/60 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:w-9";
 
 /**
  * The Process column's floor: on a phone it stays pinned at the left while the
@@ -189,7 +189,7 @@ const StatePill: React.FC<{ state: SystemProcessState | undefined }> = ({ state 
   state ? (
     <span
       title="State at the moment of the scan. CPU is the average since the previous scan, so a busy process can read Sleeping."
-      className={cn("inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium", STATE_META[state].className)}
+      className={cn("inline-flex rounded-full px-2 py-0.5 text-micro font-medium", STATE_META[state].className)}
     >
       {STATE_META[state].label}
     </span>
@@ -344,14 +344,14 @@ const ProcessRow: React.FC<
             {proc.name}
           </span>
           {row.childCount > 0 && !row.expanded && (
-            <span className="shrink-0 text-[10px] tabular-nums text-neutral-500">+{row.childCount}</span>
+            <span className="shrink-0 text-micro tabular-nums text-neutral-500">+{row.childCount}</span>
           )}
           {proc.role && (
             <Badge tone="info" className="hidden py-0 sm:inline-flex">
               {ROLE_LABEL[proc.role]}
             </Badge>
           )}
-          <span className="hidden min-w-0 flex-1 truncate text-[11px] text-neutral-500 sm:inline" title={proc.cmdline}>
+          <span className="hidden min-w-0 flex-1 truncate text-micro text-neutral-500 sm:inline" title={proc.cmdline}>
             {proc.cmdline}
           </span>
           {/* The chip gives way before the name does; the expanded row names the session in full. */}
@@ -457,7 +457,7 @@ const GroupRow: React.FC<{
         <span className="truncate text-xs font-medium text-neutral-100" title={row.name}>
           {row.name}
         </span>
-        <span className="shrink-0 rounded bg-neutral-800 px-1.5 text-[10px] tabular-nums text-neutral-400">
+        <span className="shrink-0 rounded bg-neutral-800 px-1.5 text-micro tabular-nums text-neutral-400">
           {row.procs.length}
         </span>
       </div>
@@ -465,7 +465,7 @@ const GroupRow: React.FC<{
     {metricCells(row.metrics, columns, memoryTotal, now).map((cell, index) =>
       // A group has many pids; its lowest one would read as the group's own.
       columns[index] === "pid" ? (
-        <td key="pid" className="px-2 py-1.5 text-right text-[11px] text-neutral-600">
+        <td key="pid" className="px-2 py-1.5 text-right text-micro text-neutral-600">
           {row.procs.length} pids
         </td>
       ) : (
@@ -495,8 +495,8 @@ const SortHeader: React.FC<{
         type="button"
         onClick={() => onSort(column)}
         className={cn(
-          "flex w-full min-w-0 items-center gap-1 whitespace-nowrap px-2 py-2 text-[11px] transition-colors coarse:py-3",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+          "flex w-full min-w-0 items-center gap-1 whitespace-nowrap px-2 py-2 text-micro transition-colors coarse:py-3",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
           numeric ? "justify-end" : "justify-start",
           active ? "text-neutral-100" : "text-neutral-500 hover:text-neutral-200"
         )}
@@ -519,12 +519,12 @@ const SortHeader: React.FC<{
 // 16px text on a phone, which iOS would otherwise zoom into on focus; compact from `sm` up.
 const selectClass = cn(
   "h-10 min-w-0 rounded-md border border-neutral-800 bg-neutral-900 px-2 text-base text-neutral-300 sm:h-8 sm:text-xs",
-  "transition-colors hover:border-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+  "transition-colors hover:border-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
 );
 
 const Detail: React.FC<{ label: string; title?: string; children: React.ReactNode }> = ({ label, title, children }) => (
   <div className="min-w-0">
-    <dt className="text-[10px] text-neutral-500">{label}</dt>
+    <dt className="text-micro text-neutral-500">{label}</dt>
     <dd className="truncate text-xs tabular-nums text-neutral-200" title={title}>
       {children}
     </dd>
@@ -543,12 +543,12 @@ const CopyLine: React.FC<{ label: string; value: string | null; placeholder: Rea
   useEffect(() => setCopied(false), [value]);
   return (
     <div className="min-w-0">
-      <div className="text-[10px] text-neutral-500">{label}</div>
+      <div className="text-micro text-neutral-500">{label}</div>
       <div className="mt-0.5 flex items-start gap-2 rounded-lg bg-neutral-950/60 px-2.5 py-1.5">
         {value === null ? (
-          <span className="min-w-0 flex-1 text-[11px] text-neutral-500">{placeholder}</span>
+          <span className="min-w-0 flex-1 text-micro text-neutral-500">{placeholder}</span>
         ) : (
-          <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-neutral-300">
+          <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-micro leading-relaxed text-neutral-300">
             {value}
           </code>
         )}
@@ -561,7 +561,7 @@ const CopyLine: React.FC<{ label: string; value: string | null; placeholder: Rea
             }}
             aria-label={`Copy ${label.toLowerCase()}`}
             title={`Copy ${label.toLowerCase()}`}
-            className="-my-0.5 flex shrink-0 items-center justify-center rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-2 coarse:-mr-1.5 coarse:h-10 coarse:w-10 coarse:p-0"
+            className="-my-0.5 flex shrink-0 items-center justify-center rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-2 coarse:-mr-1.5 coarse:h-10 coarse:w-10 coarse:p-0"
           >
             {copied ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
           </button>
@@ -686,14 +686,14 @@ const ProcessDetails: React.FC<{
           </Badge>
         )}
         {ancestors.length > 0 && (
-          <nav aria-label="Parent processes" className="flex min-w-0 flex-wrap items-center gap-1 text-[11px] text-neutral-500">
+          <nav aria-label="Parent processes" className="flex min-w-0 flex-wrap items-center gap-1 text-micro text-neutral-500">
             {ancestors.map((ancestor) => (
               <React.Fragment key={ancestor.pid}>
                 <button
                   type="button"
                   onClick={() => onSelect(ancestor.pid)}
                   title={ancestor.cmdline}
-                  className="rounded px-1 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-1.5 coarse:py-2.5"
+                  className="rounded px-1 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-1.5 coarse:py-2.5"
                 >
                   {ancestor.name} <span className="tabular-nums text-neutral-600">{ancestor.pid}</span>
                 </button>
@@ -733,7 +733,7 @@ const ProcessDetails: React.FC<{
             type="button"
             onClick={onClose}
             aria-label="Close details"
-            className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:p-2.5"
+            className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:p-2.5"
           >
             <X size={14} />
           </button>
@@ -742,8 +742,8 @@ const ProcessDetails: React.FC<{
 
       {owner && proc.sessionId && (
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-          <span className="text-[10px] text-neutral-500">Belongs to</span>
-          <SessionChip sessionId={proc.sessionId} className="max-w-full text-[11px] sm:max-w-[24rem] coarse:py-1.5" />
+          <span className="text-micro text-neutral-500">Belongs to</span>
+          <SessionChip sessionId={proc.sessionId} className="max-w-full text-micro sm:max-w-[24rem] coarse:py-1.5" />
           <span className="min-w-0 text-neutral-500 [overflow-wrap:anywhere]">
             {KIND_LABEL[owner.kind] ?? owner.kind} in {owner.project.workspace ? `${owner.project.workspace}/` : ""}
             {owner.project.name}
@@ -784,7 +784,7 @@ const ProcessDetails: React.FC<{
 
       {subtree.children.length > 0 && (
         <div className="min-w-0">
-          <div className="text-[10px] text-neutral-500">
+          <div className="text-micro text-neutral-500">
             Subprocesses · {subtree.children.length} direct
             {subtree.descendants > subtree.children.length ? `, ${subtree.descendants} in all` : ""}
           </div>
@@ -801,17 +801,17 @@ const ProcessDetails: React.FC<{
                   >
                     <ProcessIcon proc={child} />
                     <span className="min-w-[2.5rem] max-w-[65%] shrink-0 truncate text-xs font-medium text-neutral-200">{child.name}</span>
-                    {under > 0 && <span className="shrink-0 text-[10px] tabular-nums text-neutral-500">+{under}</span>}
-                    <span className="hidden min-w-0 flex-1 truncate font-mono text-[10px] text-neutral-500 sm:inline">
+                    {under > 0 && <span className="shrink-0 text-micro tabular-nums text-neutral-500">+{under}</span>}
+                    <span className="hidden min-w-0 flex-1 truncate font-mono text-micro text-neutral-500 sm:inline">
                       {child.cmdline}
                     </span>
-                    <span className="ml-auto w-12 shrink-0 text-right text-[11px] tabular-nums text-neutral-400 sm:ml-0 sm:w-14">
+                    <span className="ml-auto w-12 shrink-0 text-right text-micro tabular-nums text-neutral-400 sm:ml-0 sm:w-14">
                       {formatCpu(child.cpuPercent)}
                     </span>
-                    <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-neutral-400 sm:w-16">
+                    <span className="w-14 shrink-0 text-right text-micro tabular-nums text-neutral-400 sm:w-16">
                       {formatBytes(child.rssBytes)}
                     </span>
-                    <span className="hidden w-16 shrink-0 text-right text-[11px] tabular-nums text-neutral-500 sm:inline">
+                    <span className="hidden w-16 shrink-0 text-right text-micro tabular-nums text-neutral-500 sm:inline">
                       {child.pid}
                     </span>
                   </button>
@@ -820,7 +820,7 @@ const ProcessDetails: React.FC<{
             })}
           </ul>
           {subtree.children.length > CHILDREN_SHOWN && (
-            <p className="mt-1 text-[10px] text-neutral-500">
+            <p className="mt-1 text-micro text-neutral-500">
               and {subtree.children.length - CHILDREN_SHOWN} more — the parent → child tree lists them all
             </p>
           )}
@@ -1052,7 +1052,7 @@ export const TaskManager: React.FC<{
             placeholder="Search name, command, user or PID"
             className={cn(
               "h-10 w-full rounded-md border border-neutral-800 bg-neutral-900 pl-8 pr-2.5 text-base text-neutral-100 sm:h-8 sm:text-xs",
-              "transition-colors placeholder:text-neutral-500 hover:border-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              "transition-colors placeholder:text-neutral-500 hover:border-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
             )}
           />
         </label>
@@ -1138,7 +1138,7 @@ export const TaskManager: React.FC<{
       {error && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-md border border-danger-900/60 bg-danger-soft/30 px-2.5 py-2 text-[11px] text-danger-300"
+          className="flex items-start gap-2 rounded-md border border-danger-900/60 bg-danger-soft/30 px-2.5 py-2 text-micro text-danger-300"
         >
           <p className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</p>
           <button
@@ -1244,7 +1244,7 @@ export const TaskManager: React.FC<{
             No process matches these filters.{" "}
             <button
               type="button"
-              className="rounded text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-1 coarse:py-2"
+              className="rounded text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-1 coarse:py-2"
               onClick={clearFilters}
             >
               Clear filters

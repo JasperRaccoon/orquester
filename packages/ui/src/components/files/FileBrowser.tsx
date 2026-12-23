@@ -686,7 +686,7 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
             <p
               role={upload.status.error ? "alert" : "status"}
               className={cn(
-                "border-b border-neutral-800 px-3 py-1 text-[11px] [overflow-wrap:anywhere]",
+                "border-b border-neutral-800 px-3 py-1 text-micro [overflow-wrap:anywhere]",
                 upload.status.error ? "text-danger" : "text-neutral-400"
               )}
             >
@@ -754,7 +754,7 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
                   }}
                   onBlur={() => setCreating(null)}
                 />
-                <p className="truncate px-1 pt-1 text-[10px] text-neutral-600" title={activeDir}>
+                <p className="truncate px-1 pt-1 text-micro text-neutral-600" title={activeDir}>
                   in {baseName(activeDir)}/ · Enter to create, Esc to cancel
                 </p>
               </div>
@@ -978,7 +978,7 @@ const TreeLevel: React.FC<TreeLevelProps> = (props) => {
                   />
                 </div>
                 {props.renameError && (
-                  <p role="alert" className="pl-[27px] text-[11px] text-danger [overflow-wrap:anywhere]">{props.renameError}</p>
+                  <p role="alert" className="pl-[27px] text-micro text-danger [overflow-wrap:anywhere]">{props.renameError}</p>
                 )}
               </div>
               {isDir && isOpen && <TreeLevel {...props} dir={entry.path} depth={props.depth + 1} />}
@@ -1050,7 +1050,7 @@ const TreeLevel: React.FC<TreeLevelProps> = (props) => {
                 style={{ paddingLeft: 8 + props.depth * props.indent }}
                 className={cn(
                   "flex min-w-0 flex-1 select-none items-center gap-1.5 py-1 pr-1 text-left text-sm [-webkit-touch-callout:none] coarse:py-2",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
                 )}
               >
                 {isDir ? (
@@ -1095,7 +1095,7 @@ const TreeLevel: React.FC<TreeLevelProps> = (props) => {
                 }}
                 className={cn(
                   "mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 transition-opacity",
-                  "hover:bg-neutral-700/60 hover:text-neutral-100 focus:outline-none focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "hover:bg-neutral-700/60 hover:text-neutral-100 focus:outline-none focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-accent",
                   "coarse:h-10 coarse:w-10 no-hover:opacity-100",
                   isActive ? "opacity-100" : "opacity-0 can-hover:group-hover:opacity-100"
                 )}

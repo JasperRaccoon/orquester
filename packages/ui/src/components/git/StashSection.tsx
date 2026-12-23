@@ -106,7 +106,7 @@ export const StashSection: React.FC<StashSectionProps> = ({
           className={cn(
             "flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded px-1 py-1 text-left text-xs text-neutral-400",
             "transition-colors hover:text-neutral-200",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
           )}
         >
           <ChevronRight

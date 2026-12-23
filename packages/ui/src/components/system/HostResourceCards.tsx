@@ -41,7 +41,7 @@ const Card: React.FC<{
       <div className="min-w-0 flex-1">{spark}</div>
     </div>
     {/* Wraps rather than truncating: a narrow card still says how much is free. */}
-    <p className="text-[11px] leading-snug tabular-nums text-neutral-500 [overflow-wrap:anywhere]">{detail}</p>
+    <p className="text-micro leading-snug tabular-nums text-neutral-500 [overflow-wrap:anywhere]">{detail}</p>
     {bar && (
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-800">
         <div
@@ -54,7 +54,7 @@ const Card: React.FC<{
       </div>
     )}
     {footer && (
-      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] tabular-nums text-neutral-400">{footer}</div>
+      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-0.5 text-micro tabular-nums text-neutral-400">{footer}</div>
     )}
   </div>
 );

@@ -21,7 +21,7 @@ const TRIGGER_CLASS =
 const TOUCH_ICON = "shrink-0 coarse:h-10 coarse:w-10";
 
 /** A menu's trigger button gets the toolbar's focus ring (the span inside carries the look). */
-const MENU_TRIGGER_BUTTON = "shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+const MENU_TRIGGER_BUTTON = "shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 function windowInitial(win: DesktopWindow): string {
   const source = win.wmClass?.trim() || win.title.trim();
@@ -88,13 +88,13 @@ const WindowPill: React.FC<{
       onPointerUp={cancelPress}
       onPointerCancel={cancelPress}
       className={cn(
-        "flex h-7 min-w-0 max-w-[12rem] shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-9",
+        "flex h-7 min-w-0 max-w-[12rem] shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-9",
         active
           ? "border-neutral-600 bg-neutral-800 text-neutral-100"
           : "border-transparent text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
       )}
     >
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-neutral-700 text-[10px] font-semibold text-neutral-200">
+      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-neutral-700 text-micro font-semibold text-neutral-200">
         {windowInitial(win)}
       </span>
       <span className="truncate">{windowLabel(win)}</span>
@@ -120,7 +120,7 @@ const DesktopWindows: React.FC<{
           disabled={windows.length === 0}
           aria-label={`Windows (${windows.length})`}
           title="Windows"
-          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50 coarse:h-10 coarse:px-3"
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 coarse:h-10 coarse:px-3"
         >
           <LayoutGrid size={14} />
           {/* The word goes first when the bar is at its tightest (a 320px phone). */}
@@ -137,7 +137,7 @@ const DesktopWindows: React.FC<{
                   setSheetOpen(false);
                 }}
                 className={cn(
-                  "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2.5 text-left transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2.5 text-left transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                   win.id === desktop.activeWindowId ? "bg-neutral-800 text-neutral-100" : "text-neutral-300 hover:bg-neutral-800"
                 )}
               >
@@ -227,7 +227,7 @@ const DesktopSound: React.FC<{
         // start an AudioContext.
         onClick={() => void audio.unlock()}
         aria-label="Enable sound"
-        className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:min-w-10 coarse:justify-center"
+        className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:min-w-10 coarse:justify-center"
       >
         <Volume2 size={14} />
         {!compact && <span>Enable sound</span>}
@@ -370,7 +370,7 @@ const DesktopViewMenu: React.FC<{
           >
             <span className="flex min-w-0 flex-col">
               <span>Fast (H.264)</span>
-              {video.fastUnavailable && <span className="truncate text-[11px] text-neutral-500">{video.fastUnavailable}</span>}
+              {video.fastUnavailable && <span className="truncate text-micro text-neutral-500">{video.fastUnavailable}</span>}
             </span>
           </DropdownItem>
           <DropdownItem icon={mark(video.current === "rfb")} disabled={video.busy} onClick={() => video.onChange("rfb")}>
@@ -397,7 +397,7 @@ const ClipboardPanel: React.FC<{
   return (
     <div className="flex flex-col gap-2 p-1 text-xs">
       <div className="flex items-center justify-between">
-        <span className="font-medium uppercase tracking-wider text-neutral-500">From desktop</span>
+        <span className="font-medium text-neutral-500">From desktop</span>
         <button
           type="button"
           disabled={!remoteText}
@@ -408,16 +408,16 @@ const ClipboardPanel: React.FC<{
               () => setCopied(false)
             );
           }}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40 coarse:min-h-9 coarse:px-2.5"
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-40 coarse:min-h-9 coarse:px-2.5"
         >
           {copied ? <Check size={12} /> : <Copy size={12} />}
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
-      <pre className="max-h-32 min-h-[2.5rem] overflow-auto whitespace-pre-wrap break-words rounded border border-neutral-800 bg-neutral-950 p-2 font-mono text-[11px] text-neutral-300 [overflow-wrap:anywhere]">
+      <pre className="max-h-32 min-h-[2.5rem] overflow-auto whitespace-pre-wrap break-words rounded border border-neutral-800 bg-neutral-950 p-2 font-mono text-micro text-neutral-300 [overflow-wrap:anywhere]">
         {remoteText || <span className="italic text-neutral-600">Nothing copied on the desktop yet.</span>}
       </pre>
-      <span className="font-medium uppercase tracking-wider text-neutral-500">Send to desktop</span>
+      <span className="font-medium text-neutral-500">Send to desktop</span>
       <textarea
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
@@ -425,7 +425,7 @@ const ClipboardPanel: React.FC<{
         aria-label="Text to send to the desktop's clipboard"
         placeholder="Text for the desktop's clipboard"
         // 16px on phones: a smaller field makes iOS zoom the page on focus.
-        className="w-full resize-y rounded border border-neutral-700 bg-neutral-900 p-2 font-mono text-base text-neutral-200 outline-none transition-colors focus:border-neutral-500 sm:text-[11px]"
+        className="w-full resize-y rounded border border-neutral-700 bg-neutral-900 p-2 font-mono text-base text-neutral-200 outline-none transition-colors focus:border-neutral-500 sm:text-micro"
       />
       <div className="flex items-center justify-between gap-2">
         <span className="min-w-0 text-neutral-500">
@@ -438,7 +438,7 @@ const ClipboardPanel: React.FC<{
             onSend(draft);
             setCopied(false);
           }}
-          className="shrink-0 rounded-md bg-neutral-200 px-2.5 py-1 font-medium text-neutral-900 transition-colors hover:bg-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40 coarse:min-h-9 coarse:px-4"
+          className="shrink-0 rounded-md bg-neutral-200 px-2.5 py-1 font-medium text-neutral-900 transition-colors hover:bg-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-40 coarse:min-h-9 coarse:px-4"
         >
           Send
         </button>

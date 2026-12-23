@@ -43,7 +43,7 @@ const ROW_GRID = cn(
 
 const ACTIVITY_LINE = "col-start-2 col-end-4 row-start-2 block truncate text-xs";
 const METRICS_LINE =
-  "ac-tabular col-start-2 col-end-4 row-start-3 truncate font-mono text-[11px] text-neutral-500";
+  "ac-tabular col-start-2 col-end-4 row-start-3 truncate font-mono text-micro text-neutral-500";
 
 export interface AgentRosterRowProps {
   agent: RuntimeSubagent;
@@ -131,7 +131,7 @@ export function AgentRosterRow({
           ROW_GRID,
           "transition-opacity duration-300 motion-reduce:transition-none",
           "hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1",
-          "focus-visible:ring-inset focus-visible:ring-neutral-500",
+          "focus-visible:ring-inset focus-visible:ring-accent",
           active && "bg-neutral-800",
           fading ? "pointer-events-none opacity-0" : isTerminalSubagentStatus(agent.status) && "opacity-70 hover:opacity-100"
         )}
@@ -144,13 +144,13 @@ export function AgentRosterRow({
           <Icon size={13} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
           <span className="min-w-0 truncate text-sm font-medium text-neutral-200">{agent.title}</span>
           {role ? (
-            <span className="max-w-28 shrink-0 truncate rounded-sm border border-neutral-800 px-1 font-mono text-[10px] text-neutral-500">
+            <span className="max-w-28 shrink-0 truncate rounded-sm border border-neutral-800 px-1 font-mono text-micro text-neutral-500">
               {role}
             </span>
           ) : null}
         </span>
 
-        <span className="col-start-3 row-start-1 flex items-center gap-1 text-right font-mono text-[11px] text-neutral-500">
+        <span className="col-start-3 row-start-1 flex items-center gap-1 text-right font-mono text-micro text-neutral-500">
           <span className="inline-flex min-w-14 items-center justify-end gap-1">
             <ElapsedTicker
               startedAt={agent.startedAt}
@@ -227,7 +227,7 @@ export function BackgroundShellRow({
           SHELL_ROW_GRID,
           "transition-opacity duration-300 motion-reduce:transition-none",
           "hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1",
-          "focus-visible:ring-inset focus-visible:ring-neutral-500",
+          "focus-visible:ring-inset focus-visible:ring-accent",
           active && "bg-neutral-800",
           fading ? "pointer-events-none opacity-0" : isTerminalSubagentStatus(agent.status) && "opacity-70 hover:opacity-100"
         )}
@@ -246,13 +246,13 @@ export function BackgroundShellRow({
           <span className="min-w-0 truncate text-sm text-neutral-300">{agent.title}</span>
         </span>
 
-        <span className="col-start-3 row-start-1 flex items-center gap-1 font-mono text-[11px] text-neutral-500">
+        <span className="col-start-3 row-start-1 flex items-center gap-1 font-mono text-micro text-neutral-500">
           <span className="inline-flex min-w-14 items-center justify-end gap-1.5">
             {exit !== null ? (
               <span
                 data-shell-exit={exit}
                 className={cn(
-                  "rounded-sm px-1 text-[10px] leading-4",
+                  "rounded-sm px-1 text-micro leading-4",
                   exit === 0 ? "bg-ok-soft/40 text-ok" : "bg-danger-soft/40 text-danger-300"
                 )}
               >
@@ -268,7 +268,7 @@ export function BackgroundShellRow({
 
         <span
           className={cn(
-            "col-start-2 col-end-4 row-start-2 block truncate font-mono text-[11px]",
+            "col-start-2 col-end-4 row-start-2 block truncate font-mono text-micro",
             agent.status === "failed" ? "text-danger-300" : "text-neutral-500",
             stop && "col-end-3"
           )}
@@ -327,7 +327,7 @@ export function RosterMainRow({
       className={cn(
         ROW_GRID,
         onOpen
-          ? "cursor-pointer rounded-md text-left transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+          ? "cursor-pointer rounded-md text-left transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
           : "cursor-default"
       )}
       data-roster-main="true"
@@ -338,7 +338,7 @@ export function RosterMainRow({
       <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5">
         <span className="min-w-0 truncate text-sm font-medium text-neutral-200">{title}</span>
       </span>
-      <span className="col-start-3 row-start-1 flex items-center gap-1 font-mono text-[11px] text-neutral-500">
+      <span className="col-start-3 row-start-1 flex items-center gap-1 font-mono text-micro text-neutral-500">
         <span className="inline-flex min-w-14 items-center justify-end">
           <ElapsedTicker startedAt={startedAt} endedAt={endedAt} live={live} />
         </span>

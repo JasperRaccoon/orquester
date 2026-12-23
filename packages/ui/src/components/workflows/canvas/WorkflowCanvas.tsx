@@ -793,7 +793,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
           <div className="pointer-events-none absolute inset-x-0 bottom-14 z-20 flex justify-center px-4">
             <div
               role="status"
-              className="wf-toast max-w-md rounded-lg border border-danger/40 bg-neutral-900/95 px-3 py-1.5 text-[12.5px] text-danger shadow-lg shadow-black/40 [overflow-wrap:anywhere]"
+              className="wf-toast max-w-md rounded-lg border border-danger/40 bg-neutral-900/95 px-3 py-1.5 text-xs text-danger shadow-lg [overflow-wrap:anywhere]"
             >
               {refusal}
             </div>

@@ -2306,13 +2306,13 @@ function ChatComposerView({
           />
 
           {statusText ? (
-            <p className="pt-1 text-[11px] leading-snug text-warn-300 [overflow-wrap:anywhere]" role="status">
+            <p className="pt-1 text-micro leading-snug text-warn-300 [overflow-wrap:anywhere]" role="status">
               {statusText}
             </p>
           ) : pendingWording ? (
             <p
               data-composer-pending-hint="true"
-              className="pt-1 text-[11px] leading-snug text-neutral-500"
+              className="pt-1 text-micro leading-snug text-neutral-500"
               role="status"
             >
               {pendingWording.hint}
@@ -2380,7 +2380,7 @@ function ChatComposerView({
         </form>
 
         {activePlan && activePlan.steps.length > 0 ? (
-          <p className="ac-tabular flex items-center gap-1 px-2 pt-1 text-[11px] text-neutral-500">
+          <p className="ac-tabular flex items-center gap-1 px-2 pt-1 text-micro text-neutral-500">
             <Wand2 size={11} aria-hidden />
             Plan: {activePlan.steps.filter((step) => step.status === "completed").length}/
             {activePlan.steps.length} steps

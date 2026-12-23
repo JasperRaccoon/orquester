@@ -52,7 +52,7 @@ export const SimilarityLegend: React.FC<{
         type="button"
         aria-expanded={false}
         onClick={toggle}
-        className="pointer-events-auto inline-flex h-7 items-center gap-1.5 self-start rounded-full border border-neutral-800 bg-neutral-900/90 px-2.5 text-[11.5px] text-neutral-300 shadow-sm transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-9 coarse:px-3"
+        className="pointer-events-auto inline-flex h-7 items-center gap-1.5 self-start rounded-full border border-neutral-800 bg-neutral-900/90 px-2.5 text-micro text-neutral-300 shadow-sm transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-9 coarse:px-3"
       >
         <Palette size={12} aria-hidden className="shrink-0 text-neutral-500" />
         Legend
@@ -66,7 +66,7 @@ export const SimilarityLegend: React.FC<{
     <div className="pointer-events-auto flex max-h-full w-56 max-w-full flex-col gap-2 rounded-lg border border-neutral-800 bg-neutral-900/90 p-2 shadow-sm animate-fade-in motion-reduce:animate-none">
       {/* With a finger the options grow, so they take a line of their own under the label and the hide button. */}
       <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5">
-        <span className="min-w-0 flex-1 whitespace-nowrap text-[11px] text-neutral-500">Colour by</span>
+        <span className="min-w-0 flex-1 whitespace-nowrap text-micro text-neutral-500">Colour by</span>
         <SegmentedControl
           value={colorBy}
           options={COLOR_BY_OPTIONS}
@@ -81,7 +81,7 @@ export const SimilarityLegend: React.FC<{
           aria-label="Hide the legend"
           title="Hide the legend"
           onClick={toggle}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-8 coarse:w-8"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-8 coarse:w-8"
         >
           <ChevronUp size={13} />
         </button>
@@ -96,8 +96,8 @@ export const SimilarityLegend: React.FC<{
                 title={picked === item.key ? "Stop marking these entries" : "Mark these entries"}
                 onClick={() => onPick(picked === item.key ? null : item.key)}
                 className={cn(
-                  "flex w-full items-center gap-2 rounded px-1.5 py-0.5 text-left text-[11.5px] transition-colors coarse:py-2",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "flex w-full items-center gap-2 rounded px-1.5 py-0.5 text-left text-micro transition-colors coarse:py-2",
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                   picked === item.key ? "bg-neutral-800 text-neutral-100" : "text-neutral-300 hover:bg-neutral-800/60"
                 )}
               >
@@ -114,7 +114,7 @@ export const SimilarityLegend: React.FC<{
                       data-cluster-concept={concept.id}
                       title={`${concept.type}: show it in the Concepts layer`}
                       onClick={() => onConcept(concept)}
-                      className="max-w-full truncate rounded-full border border-neutral-800 px-1.5 py-px text-[10.5px] text-neutral-400 transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-2.5 coarse:py-2"
+                      className="max-w-full truncate rounded-full border border-neutral-800 px-1.5 py-px text-micro text-neutral-400 transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-2.5 coarse:py-2"
                     >
                       {concept.name}
                     </button>
@@ -126,12 +126,12 @@ export const SimilarityLegend: React.FC<{
         </ul>
       )}
       {legend.more > 0 && (
-        <p className="px-1.5 text-[11px] text-neutral-500">
+        <p className="px-1.5 text-micro text-neutral-500">
           and {legend.more.toLocaleString("en-US")} more {legend.more === 1 ? "cluster" : "clusters"}
         </p>
       )}
       {contradictions > 0 && (
-        <p data-legend-contradictions className="flex items-center gap-2 px-1.5 text-[11px] text-neutral-400">
+        <p data-legend-contradictions className="flex items-center gap-2 px-1.5 text-micro text-neutral-400">
           <span aria-hidden className="inline-block h-0.5 w-3 shrink-0 rounded-full bg-danger" />
           {contradictions.toLocaleString("en-US")} {contradictions === 1 ? "pair disagrees" : "pairs disagree"}
         </p>

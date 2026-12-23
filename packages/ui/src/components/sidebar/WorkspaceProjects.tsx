@@ -81,7 +81,7 @@ export const ProjectRow: React.FC<{
         onClick={onOpen}
         aria-current={active ? "page" : undefined}
         title={project.name}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5"
+        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-ui focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2.5"
       >
         <Box size={15} className={cn("shrink-0", active ? "text-neutral-300" : "text-neutral-500")} />
         {/* boxes: the name keeps at least 40% of the row; the badge's detail truncates first. */}
@@ -290,7 +290,7 @@ export const WorkspaceProjects: React.FC<{
           {/* "Other" only reads right after the repo groups or above the to-do lists. */}
           {(groups.length > 0 || creating === "todo" || todoLists.length > 0) && (
             <div className="flex items-center gap-2 px-2 pb-1 pt-1.5">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+              <span className="text-micro font-semibold text-neutral-500">
                 Other projects
               </span>
               <span aria-hidden className="h-px flex-1 bg-neutral-800/80" />
@@ -339,7 +339,7 @@ export const WorkspaceProjects: React.FC<{
                   type="button"
                   onClick={() => openTodo(todo)}
                   title={todo.name}
-                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5"
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-ui focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2.5"
                 >
                   <ListTodo size={15} className="shrink-0 text-neutral-500" />
                   <span className="min-w-0 flex-1 truncate">{todo.name}</span>

@@ -54,8 +54,8 @@ const CHAT_TONE: Record<BoxTone, ChatTone> = {
 };
 
 const SMALL_BUTTON =
-  "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-medium " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
+  "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-micro font-medium " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent " +
   "disabled:pointer-events-none disabled:opacity-40";
 
 /** One temporary box the chat created. */
@@ -97,11 +97,11 @@ const TemporaryBoxCard: React.FC<{ box: BoxSummary; now: number }> = ({ box, now
         <span className="truncate text-neutral-100" title={model.title}>
           {model.title}
         </span>
-        <span className="truncate text-[11px] text-neutral-500" title={model.subtitle}>
+        <span className="truncate text-micro text-neutral-500" title={model.subtitle}>
           {model.subtitle}
         </span>
       </span>
-      <span className="flex min-w-0 max-w-full flex-col items-end text-[11px] tabular-nums">
+      <span className="flex min-w-0 max-w-full flex-col items-end text-micro tabular-nums">
         <span className={cn("max-w-full truncate", BOX_TEXT_TONE[model.tone])} title={box.stateReason ?? undefined}>
           {model.stateText}
         </span>
@@ -110,7 +110,7 @@ const TemporaryBoxCard: React.FC<{ box: BoxSummary; now: number }> = ({ box, now
       {model.countdown ? (
         <span
           className={cn(
-            "inline-flex h-5 shrink-0 items-center rounded-full px-1.5 text-[10px] font-medium tabular-nums",
+            "inline-flex h-5 shrink-0 items-center rounded-full px-1.5 text-micro font-medium tabular-nums",
             BOX_PILL_TONE[model.countdown.urgency === "normal" ? "warn" : "danger"]
           )}
           title="Destroyed automatically when its time limit ends"
@@ -143,7 +143,7 @@ const TemporaryBoxCard: React.FC<{ box: BoxSummary; now: number }> = ({ box, now
         </span>
       ) : null}
       {error ? (
-        <p role="alert" className="basis-full text-[11px] text-danger">
+        <p role="alert" className="basis-full text-micro text-danger">
           {error}
         </p>
       ) : null}
@@ -245,9 +245,9 @@ export const BoxChatPanel: React.FC<{ sessionId: string; view: ProjectBoxView | 
             aria-expanded={!collapsed}
             title={collapsed ? "Show the VMs" : "Hide the VMs"}
             className={cn(
-              "-ml-1 inline-flex min-w-0 items-center gap-1 rounded px-1 py-0.5 text-[11px] text-neutral-500",
+              "-ml-1 inline-flex min-w-0 items-center gap-1 rounded px-1 py-0.5 text-micro text-neutral-500",
               "hover:bg-neutral-800/40 hover:text-neutral-300 focus:outline-none",
-              "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+              "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
             )}
           >
             {collapsed ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
@@ -265,7 +265,7 @@ export const BoxChatPanel: React.FC<{ sessionId: string; view: ProjectBoxView | 
             title={chip.title}
             data-box-chip={chip.tone}
             className={cn(
-              "inline-flex h-5 min-w-0 items-center truncate rounded-full px-2 text-[11px] font-medium tabular-nums",
+              "inline-flex h-5 min-w-0 items-center truncate rounded-full px-2 text-micro font-medium tabular-nums",
               BOX_PILL_TONE[chip.tone]
             )}
           >

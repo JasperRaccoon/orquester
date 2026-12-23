@@ -57,13 +57,13 @@ const MATCH_HINT =
 // Fields are 16px on a touch screen (iOS zooms the page into anything smaller)
 // and finger-tall; so are the forms' buttons.
 const TEXTAREA =
-  "w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:text-base";
+  "w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:text-base";
 const SELECT =
-  "h-8 w-full rounded-md border border-neutral-700 bg-neutral-900 px-2 text-sm text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:text-base";
+  "h-8 w-full rounded-md border border-neutral-700 bg-neutral-900 px-2 text-sm text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:text-base";
 const TOUCH_INPUT = "coarse:h-10 coarse:text-base";
 const TOUCH_BUTTON = "coarse:h-10 coarse:px-3.5";
 const ICON_BUTTON =
-  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-1 coarse:h-9 coarse:w-9";
+  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-1 coarse:h-9 coarse:w-9";
 
 type Scope = "project" | "global";
 
@@ -122,7 +122,7 @@ export const SecretsPanel: React.FC<RightRailPanelProps> = ({ projectPath, varia
             <button
               type="button"
               onClick={invalidateSecrets}
-              className="-my-1 shrink-0 rounded px-1.5 py-1 text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10"
+              className="-my-1 shrink-0 rounded px-1.5 py-1 text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-10"
             >
               Retry
             </button>
@@ -295,11 +295,11 @@ const SecretCard: React.FC<{
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="flex w-full min-w-0 items-center gap-2 rounded-xl px-2.5 py-2 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-11"
+        className="flex w-full min-w-0 items-center gap-2 rounded-xl px-2.5 py-2 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-11"
       >
         <Chevron size={13} aria-hidden className="shrink-0 text-neutral-500" />
         <KeyRound size={13} aria-hidden className="shrink-0 text-neutral-400" />
-        <span title={secret.name} className="min-w-0 flex-1 truncate font-mono text-[13px] text-neutral-100">
+        <span title={secret.name} className="min-w-0 flex-1 truncate font-mono text-ui text-neutral-100">
           {secret.name}
         </span>
         <span aria-hidden className="shrink-0 text-xs tracking-widest text-neutral-500">
@@ -444,10 +444,10 @@ const AllowedCommandRow: React.FC<{ secret: SecretSummary; entry: SecretAllowedC
   ].join(" · ");
   return (
     <li className="rounded-lg border border-neutral-800 bg-neutral-950/40 px-2 py-1.5">
-      <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-4 text-neutral-200">{entry.command}</pre>
+      <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-micro leading-4 text-neutral-200">{entry.command}</pre>
       {/* The meta wraps rather than cuts: a phone has no hover to read a tooltip with. */}
       <div className="mt-1 flex items-start gap-1">
-        <span className="min-w-0 flex-1 break-words py-0.5 text-[11px] leading-4 text-neutral-500">
+        <span className="min-w-0 flex-1 break-words py-0.5 text-micro leading-4 text-neutral-500">
           {meta}
         </span>
         <button
@@ -523,7 +523,7 @@ const AllowedCommandForm: React.FC<{
           onChange={(event) => setCommand(event.target.value)}
         />
       </label>
-      <p className="text-[11px] leading-4 text-neutral-500">{STAR_HINT}</p>
+      <p className="text-micro leading-4 text-neutral-500">{STAR_HINT}</p>
       <label className="block space-y-1">
         <span className="text-xs text-neutral-400">Runs on</span>
         <select
@@ -546,7 +546,7 @@ const AllowedCommandForm: React.FC<{
         <span className="text-xs text-neutral-400">Variables it may set (optional)</span>
         <Input value={envNames} spellCheck={false} autoComplete="off" className={cn("font-mono", TOUCH_INPUT)} placeholder="W, PROTECTED" onChange={(event) => setEnvNames(event.target.value)} />
       </label>
-      <p className="text-[11px] leading-4 text-neutral-500">{MATCH_HINT}</p>
+      <p className="text-micro leading-4 text-neutral-500">{MATCH_HINT}</p>
       <ErrorLine text={error} />
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={onDone} className={TOUCH_BUTTON}>

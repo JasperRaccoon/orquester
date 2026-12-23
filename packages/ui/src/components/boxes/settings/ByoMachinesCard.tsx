@@ -140,7 +140,7 @@ const MachineRow: React.FC<{ box: BoxSummary; now: number; onPairing: (pairing: 
           Device simulators, and what agents may do on {name}, are set in Settings → Machines.
           <button
             type="button"
-            className="inline-flex items-center gap-1 rounded text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+            className="inline-flex items-center gap-1 rounded text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
             aria-label={`Open ${name} in Settings → Machines`}
             onClick={() => openSettings("machines")}
           >
@@ -335,7 +335,7 @@ const PairingCommand: React.FC<{ command: string; windows: boolean }> = ({ comma
           {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "Copied" : "Copy"}
         </Button>
       </div>
-      <pre className="max-h-48 overflow-auto overscroll-contain rounded-md border border-neutral-800 bg-neutral-950 px-3 py-2 text-[11px] leading-relaxed text-neutral-200">
+      <pre className="max-h-48 overflow-auto overscroll-contain rounded-md border border-neutral-800 bg-neutral-950 px-3 py-2 text-micro leading-relaxed text-neutral-200">
         <code>{command}</code>
       </pre>
     </div>

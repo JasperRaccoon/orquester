@@ -70,7 +70,7 @@ export const UsageChart: React.FC<UsageChartProps> = ({
           {scale.ticks.map((tick) => (
             <span
               key={tick}
-              className="absolute right-0 -translate-y-1/2 whitespace-nowrap text-[10px] tabular-nums text-neutral-500"
+              className="absolute right-0 -translate-y-1/2 whitespace-nowrap text-micro tabular-nums text-neutral-500"
               style={{ top: `${(valueToY(tick, scale.max) / CHART_HEIGHT) * 100}%` }}
             >
               {tick === 0 ? "0" : formatTick ? formatTick(tick, scale.step) : format(tick)}
@@ -122,7 +122,7 @@ export const UsageChart: React.FC<UsageChartProps> = ({
       </div>
       <div
         aria-hidden
-        className="flex justify-between pl-14 text-[10px] uppercase tracking-wide tabular-nums text-neutral-500 sm:pl-16"
+        className="flex justify-between pl-14 text-micro tabular-nums text-neutral-500 sm:pl-16"
       >
         {xLabels.map((p, i) => (
           <span key={`${i}:${p}`}>{formatPeriod(p, resolution, timeZone)}</span>

@@ -9,7 +9,7 @@ const CHIP =
   "coarse:h-10 coarse:gap-1.5 coarse:px-2.5 " +
   "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800 " +
   "aria-expanded:bg-neutral-800 aria-expanded:text-neutral-100 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent " +
   "disabled:pointer-events-none disabled:opacity-40";
 
 export interface ResumeCompactionChipProps {

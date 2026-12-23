@@ -149,7 +149,7 @@ export const CodeBlock = React.memo(function CodeBlock({
       className="my-[0.65rem] overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/60 first:mt-0 last:mb-0"
     >
       <div className="flex select-none items-center justify-between gap-2 pb-0 pl-3 pr-1.5 pt-1.5">
-        <span className="min-w-0 truncate font-mono text-[11px] leading-4 text-neutral-500">
+        <span className="min-w-0 truncate font-mono text-micro leading-4 text-neutral-500">
           {label || "text"}
         </span>
         <span className="flex items-center gap-0.5" role="toolbar" aria-label="Code block actions">

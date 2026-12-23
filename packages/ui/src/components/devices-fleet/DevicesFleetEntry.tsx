@@ -29,7 +29,7 @@ export const DevicesFleetHeader: React.FC = () => {
         <TabletSmartphone size={15} aria-hidden className="shrink-0 text-neutral-400" />
         Devices
         {count > 0 ? (
-          <span className="rounded-full bg-neutral-800 px-1.5 py-px text-[11px] font-normal tabular-nums text-neutral-400" aria-label={`${count} leased`}>
+          <span className="rounded-full bg-neutral-800 px-1.5 py-px text-micro font-normal tabular-nums text-neutral-400" aria-label={`${count} leased`}>
             {count}
           </span>
         ) : null}
@@ -57,7 +57,7 @@ export const DevicesDrawerEntry: React.FC = () => {
         onClick={openFleet}
         className={cn(
           "flex h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           open ? "bg-neutral-800 text-neutral-50" : "text-neutral-300 hover:bg-neutral-800/60 hover:text-neutral-100"
         )}
       >

@@ -156,9 +156,9 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
                 placeholder="Legal documents of my company: contracts, bylaws, powers of attorney. Parties, obligations, dates, amounts, governing law."
                 value={form.subject}
                 onChange={(e) => setForm((f) => ({ ...f, subject: e.target.value }))}
-                className="w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-2 text-[13px] leading-relaxed text-neutral-100 transition-colors placeholder:text-neutral-500 hover:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 max-sm:text-base"
+                className="w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-2 text-ui leading-relaxed text-neutral-100 transition-colors placeholder:text-neutral-500 hover:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent max-sm:text-base"
               />
-              <p className="text-[11px] leading-relaxed text-neutral-500">
+              <p className="text-micro leading-relaxed text-neutral-500">
                 What the material is and what is worth modelling in it. Its entries are indexed for this subject.
                 {graph ? " A change applies to entries linked from now on; Rebuild graph in Settings → Plugins applies it to all." : ""} {form.subject.trim().length}/
                 {KNOWLEDGE_GRAPH_SUBJECT_MAX}
@@ -169,7 +169,7 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
             <Switch checked={form.globalChats} onChange={(globalChats) => setForm((f) => ({ ...f, globalChats }))} label="Visible to chats without a profile" />
             <div className="min-w-0 space-y-0.5">
               <p className="text-xs font-medium text-neutral-300">Visible to chats without a profile</p>
-              <p className="text-[11px] leading-relaxed text-neutral-500">
+              <p className="text-micro leading-relaxed text-neutral-500">
                 {form.globalChats
                   ? "Every chat without an Agent Profile searches it, and any chat may save into it."
                   : "Private: only chats whose Agent Profile selects this graph know it exists."}
@@ -193,7 +193,7 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
               </Button>
             )}
             {/* The disabled button's reason, where no tooltip can be hovered. */}
-            {graph && graphs.length <= 1 && <span className="text-[11px] text-neutral-500 can-hover:hidden">The last graph cannot be deleted.</span>}
+            {graph && graphs.length <= 1 && <span className="text-micro text-neutral-500 can-hover:hidden">The last graph cannot be deleted.</span>}
             <span className="flex-1" />
             <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={busy}>
               Cancel

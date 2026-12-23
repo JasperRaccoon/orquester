@@ -33,7 +33,7 @@ import {
 /** Every field path this section holds, so a picked problem on one opens it. */
 const ANCHORS = ["disabled", "retry", "timeoutMinutes", "projectOverride", "notes"] as const;
 
-const SENTENCE = "flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px] leading-5 text-neutral-300";
+const SENTENCE = "flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs leading-5 text-neutral-300";
 
 const RetryFields: React.FC = () => {
   const { node } = useInspector();
@@ -75,7 +75,7 @@ const RetryFields: React.FC = () => {
             />
             <span>between tries.</span>
           </div>
-          <p className="text-[11px] leading-4 text-neutral-500">
+          <p className="text-micro leading-4 text-neutral-500">
             The first try counts: 3 means the first try and up to 2 more. A timeout counts as a failure and is tried again.
             {node.type === "agent"
               ? " A usage limit doesn't use a try — the next account or agent takes over; when every account is out of quota, it isn't retried."
@@ -201,8 +201,8 @@ const TimeoutField: React.FC = () => {
   return (
     <FieldAnchor field="timeoutMinutes" className="space-y-1">
       {callout}
-      {messages.error ? <p className="text-[11px] leading-4 text-danger">{messages.error}</p> : null}
-      {messages.warning ? <p className="text-[11px] leading-4 text-warn">{messages.warning}</p> : null}
+      {messages.error ? <p className="text-micro leading-4 text-danger">{messages.error}</p> : null}
+      {messages.warning ? <p className="text-micro leading-4 text-warn">{messages.warning}</p> : null}
     </FieldAnchor>
   );
 };

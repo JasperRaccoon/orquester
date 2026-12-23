@@ -119,7 +119,7 @@ export function VisualFrame(props: { sessionId: string; htmlRender: HtmlRenderRe
           />
           {/* Hover-revealed where something can hover; always there on touch. */}
           <div className="absolute end-1 top-1 flex items-center gap-1 transition-opacity duration-150 can-hover:opacity-0 can-hover:focus-within:opacity-100 can-hover:group-hover/visual:opacity-100 [@media(pointer:coarse)]:opacity-100">
-            {expandFailed ? <span className="rounded bg-neutral-900/90 px-1.5 py-0.5 text-[11px] text-danger">Page unavailable</span> : null}
+            {expandFailed ? <span className="rounded bg-neutral-900/90 px-1.5 py-0.5 text-micro text-danger">Page unavailable</span> : null}
             <ChatIconButton
               label="Open full screen"
               className="bg-neutral-900/80 backdrop-blur"

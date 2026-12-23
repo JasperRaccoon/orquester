@@ -263,9 +263,9 @@ const ChainCard: React.FC<{
         <ViewButton
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="flex min-w-0 flex-1 items-start gap-1.5 rounded text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 [.wf-touch_&]:min-h-9"
+          className="flex min-w-0 flex-1 items-start gap-1.5 rounded text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-accent [.wf-touch_&]:min-h-9"
         >
-          <span className="mt-[1px] flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-neutral-800 px-1 text-[10.5px] font-semibold tabular-nums text-neutral-300">
+          <span className="mt-[1px] flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-neutral-800 px-1 text-micro font-semibold tabular-nums text-neutral-300">
             {index + 1}
           </span>
           <span className="min-w-0 flex-1">
@@ -277,7 +277,7 @@ const ChainCard: React.FC<{
               />
               {title}
             </span>
-            {!open ? <span className="block break-words pb-0.5 pl-[17px] text-[11.5px] leading-4 text-neutral-500">{summary}</span> : null}
+            {!open ? <span className="block break-words pb-0.5 pl-[17px] text-micro leading-4 text-neutral-500">{summary}</span> : null}
           </span>
         </ViewButton>
         <ProblemBadge problems={counts} className="mt-[3px]" />
@@ -416,14 +416,14 @@ const ChainCard: React.FC<{
                   Clear
                 </SmallButton>
               </div>
-              <ul className="space-y-0.5 text-[11.5px] leading-4 text-neutral-300">
+              <ul className="space-y-0.5 text-micro leading-4 text-neutral-300">
                 {stray.options.map((option) => (
                   <li key={option.id}>
                     {option.label}: <code className="text-neutral-400">{option.value}</code>
                   </li>
                 ))}
               </ul>
-              <p className={cn("text-[11px] leading-4", stray.refused ? "text-warn" : "text-neutral-500")}>
+              <p className={cn("text-micro leading-4", stray.refused ? "text-warn" : "text-neutral-500")}>
                 {stray.refused
                   ? `${modelLabel} doesn't take ${stray.options.length === 1 ? "this option" : "these options"}: runs skip this choice until you clear ${stray.options.length === 1 ? "it" : "them"}.`
                   : exactModel
@@ -436,7 +436,7 @@ const ChainCard: React.FC<{
           ) : null}
 
           {cardProblems.map((problem, at) => (
-            <p key={at} className={cn("text-[11px] leading-4", problem.severity === "error" ? "text-danger" : "text-warn")}>
+            <p key={at} className={cn("text-micro leading-4", problem.severity === "error" ? "text-danger" : "text-warn")}>
               {stripName(problem.message)}
             </p>
           ))}
@@ -446,7 +446,7 @@ const ChainCard: React.FC<{
               <ViewButton
                 aria-expanded={accountsOpen}
                 onClick={() => setAccountsOpen(!accountsOpen)}
-                className="flex w-full items-start gap-1.5 rounded-lg px-2.5 py-2 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 [.wf-touch_&]:min-h-10"
+                className="flex w-full items-start gap-1.5 rounded-lg px-2.5 py-2 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-accent [.wf-touch_&]:min-h-10"
               >
                 <ChevronRight
                   size={13}
@@ -456,7 +456,7 @@ const ChainCard: React.FC<{
                 <span className="min-w-0">
                   <span className="block text-xs font-medium text-neutral-300">Accounts</span>
                   {!accountsOpen ? (
-                    <span className="block text-[11px] leading-4 text-neutral-500">
+                    <span className="block text-micro leading-4 text-neutral-500">
                       {policySummary(policy, { model: entry.model, ...(accountsLoaded ? { accounts: allowedCounts(policy, managed) } : {}) })}
                     </span>
                   ) : null}
@@ -478,7 +478,7 @@ const ChainCard: React.FC<{
               ) : null}
             </FieldAnchor>
           ) : (
-            <p className="text-[11px] leading-4 text-neutral-500">{agentLabel} has no accounts to pick: it always runs on the daemon's own sign-in.</p>
+            <p className="text-micro leading-4 text-neutral-500">{agentLabel} has no accounts to pick: it always runs on the daemon's own sign-in.</p>
           )}
         </div>
       ) : null}
@@ -518,9 +518,9 @@ const DecisionView: React.FC<{
   stale: boolean;
   onRefresh: () => void;
 }> = ({ decision, names, now, stale, onRefresh }) => (
-  <div className={cn("space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/50 p-2.5 text-[12px]", stale && "opacity-70")} data-chain-decision="">
+  <div className={cn("space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/50 p-2.5 text-xs", stale && "opacity-70")} data-chain-decision="">
     {stale ? (
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-warn">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-warn">
         <span>Out of date: the choices changed since this check.</span>
         <SmallButton variant="ghost" className="h-6 px-1.5 [.wf-touch_&]:h-9" onClick={onRefresh}>
           Check again
@@ -532,7 +532,7 @@ const DecisionView: React.FC<{
         <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-ok" />
         <div className="min-w-0">
           <div className="font-medium text-neutral-100">{choiceLine(decision.chosen, names)}</div>
-          <div className="text-[11px] leading-4 text-neutral-500" title={decision.reason}>
+          <div className="text-micro leading-4 text-neutral-500" title={decision.reason}>
             {decisionReasonText(decision, names, now)}
           </div>
         </div>
@@ -542,7 +542,7 @@ const DecisionView: React.FC<{
         <CircleSlash size={14} className="mt-0.5 shrink-0 text-danger" />
         <div className="min-w-0">
           <div className="font-medium text-danger">Nobody could run it right now</div>
-          <div className="text-[11px] leading-4 text-neutral-500" title={decision.reason}>
+          <div className="text-micro leading-4 text-neutral-500" title={decision.reason}>
             {decisionReasonText(decision, names, now)}
           </div>
         </div>
@@ -550,12 +550,12 @@ const DecisionView: React.FC<{
     )}
     {decision.skipped.length > 0 ? (
       <div className="space-y-1 border-t border-neutral-800 pt-2">
-        <div className="text-[11px] font-medium text-neutral-400">Passed over</div>
+        <div className="text-micro font-medium text-neutral-400">Passed over</div>
         <ul className="space-y-1">
           {decision.skipped.map((skip, index) => {
             const line = skipLine(skip, names);
             return (
-              <li key={`${skip.agent}:${skip.accountId}:${index}`} className="text-[11px] leading-4 text-neutral-500" title={skip.detail}>
+              <li key={`${skip.agent}:${skip.accountId}:${index}`} className="text-micro leading-4 text-neutral-500" title={skip.detail}>
                 <span className="text-neutral-300">{line.who}</span>: {line.text}
               </li>
             );
@@ -683,7 +683,7 @@ export const ChainEditor: React.FC<{
         />
       ))}
       {listProblems.map((problem, at) => (
-        <p key={at} className={cn("text-[11px] leading-4", problem.severity === "error" ? "text-danger" : "text-warn")}>
+        <p key={at} className={cn("text-micro leading-4", problem.severity === "error" ? "text-danger" : "text-warn")}>
           {problem.code === "chain_too_long"
             ? `At most ${WORKFLOW_LIMITS.maxAgentChain} choices: remove ${chain.length - WORKFLOW_LIMITS.maxAgentChain} before the workflow can be turned on.`
             : stripName(problem.message)}
@@ -700,12 +700,12 @@ export const ChainEditor: React.FC<{
         >
           Who would run now?
         </SmallButton>
-        {full ? <span className="text-[11px] text-neutral-500">At most {WORKFLOW_LIMITS.maxAgentChain} choices.</span> : null}
+        {full ? <span className="text-micro text-neutral-500">At most {WORKFLOW_LIMITS.maxAgentChain} choices.</span> : null}
       </div>
       {preview.state === "done" ? (
         <DecisionView decision={preview.decision} names={names} now={preview.at} stale={preview.key !== chainKey} onRefresh={() => void whoRuns()} />
       ) : null}
-      {preview.state === "error" ? <p className="text-[11px] text-danger">Couldn't check: {preview.message}</p> : null}
+      {preview.state === "error" ? <p className="text-micro text-danger">Couldn't check: {preview.message}</p> : null}
     </div>
   );
 };

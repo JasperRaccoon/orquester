@@ -45,7 +45,7 @@ const Scopes: React.FC<{ items: string[] }> = ({ items }) => (
     {items.map((s) => (
       <code
         key={s}
-        className="mx-0.5 inline-block rounded bg-neutral-800 px-1 py-px font-mono text-[10px] text-neutral-300"
+        className="mx-0.5 inline-block rounded bg-neutral-800 px-1 py-px font-mono text-micro text-neutral-300"
       >
         {s}
       </code>
@@ -128,7 +128,7 @@ const daysUntilExpiry = (iso?: string): number | null => {
 };
 
 const TEXTAREA_CLASS =
-  "w-full rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+  "w-full rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 type TestState = { ok: boolean; text: string } | "busy";
 
@@ -457,7 +457,7 @@ const RepoTokenForm: React.FC<{
           </FormField>
         )}
       </div>
-      <p className="text-[11px] leading-relaxed text-neutral-500">
+      <p className="text-micro leading-relaxed text-neutral-500">
         Stored securely on the daemon to list and create repositories. It is never displayed again and never
         used on a clone command line.
       </p>
@@ -545,7 +545,7 @@ const ConnectAccountForm: React.FC<{
                     onClick={() => setProvider(p.id)}
                     className={cn(
                       "flex min-w-0 items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors active:bg-neutral-800/60",
-                      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                       selected
                         ? "border-neutral-500 bg-neutral-800/70"
                         : "border-neutral-800 hover:border-neutral-700 hover:bg-neutral-800/30"
@@ -561,7 +561,7 @@ const ConnectAccountForm: React.FC<{
                     </span>
                     <span className="min-w-0">
                       <span className="block text-sm font-medium text-neutral-100">{p.label}</span>
-                      <span className="block text-[11px] leading-snug text-neutral-500">{p.description}</span>
+                      <span className="block text-micro leading-snug text-neutral-500">{p.description}</span>
                     </span>
                   </button>
                 );
@@ -653,7 +653,7 @@ const ConnectAccountForm: React.FC<{
 
             {provider === "bitbucket-server" && (
               <details className="group rounded-lg border border-neutral-800">
-                <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium text-neutral-400 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-3 [&::-webkit-details-marker]:hidden">
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium text-neutral-400 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-3 [&::-webkit-details-marker]:hidden">
                   <ChevronRight size={13} className="transition-transform group-open:rotate-90" />
                   Advanced
                   {caCertPem.trim() && <Badge className="ml-1">CA bundle set</Badge>}
@@ -678,7 +678,7 @@ const ConnectAccountForm: React.FC<{
               </details>
             )}
 
-            <p className="text-[11px] leading-relaxed text-neutral-500">
+            <p className="text-micro leading-relaxed text-neutral-500">
               {provider === "github" ? (
                 <>
                   The token uploads an SSH key and reads your identity. With the <Scopes items={["repo"]} /> and{" "}

@@ -31,7 +31,7 @@ export const ViewModeToggle: React.FC = () => {
             onClick={() => setViewMode(mode)}
             className={cn(
               "inline-flex h-6 w-6 items-center justify-center rounded transition-colors coarse:h-9 coarse:w-9",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
               active
                 ? "bg-neutral-800 text-neutral-100"
                 : "text-neutral-500 hover:text-neutral-200"

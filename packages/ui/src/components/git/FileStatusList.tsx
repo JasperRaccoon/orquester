@@ -127,7 +127,7 @@ export const FileStatusList: React.FC<FileStatusListProps> = ({
               }}
               className={cn(
                 "group flex w-full cursor-pointer select-none items-center gap-2 py-1 pl-2.5 pr-2 text-left text-sm [-webkit-touch-callout:none] coarse:py-0.5",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+                "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
                 isActive ? "bg-neutral-800 text-neutral-100" : "text-neutral-300 can-hover:hover:bg-neutral-900"
               )}
             >

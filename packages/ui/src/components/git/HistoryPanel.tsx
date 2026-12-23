@@ -420,7 +420,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, reloadT
                   "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
                   split && "hidden",
                   "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700 coarse:h-10 coarse:w-10",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
                 )}
               >
                 <ArrowLeft size={16} />
@@ -479,7 +479,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, reloadT
                   "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
                   split && "hidden",
                   "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700 coarse:h-10 coarse:w-10",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
                 )}
               >
                 <ArrowLeft size={16} />
@@ -518,7 +518,7 @@ const CopyHashButton: React.FC<{ sha: string }> = ({ sha }) => {
       className={cn(
         "flex h-5 w-5 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors coarse:-my-2.5 coarse:h-10 coarse:w-10",
         "hover:bg-neutral-800 hover:text-neutral-200",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
       )}
     >
       {copied ? <Check size={12} className="text-ok-500" /> : <Copy size={12} />}
@@ -642,7 +642,7 @@ const CommitRow: React.FC<{
         // is `self-stretch`, which only fills the content box, so row padding
         // would leave a gap between consecutive rows' lane lines.
         "flex w-full cursor-pointer items-stretch pr-3 text-left",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
         graph > 0 ? "pl-1" : "pl-3",
         active ? "bg-neutral-800" : "can-hover:hover:bg-neutral-900"
       )}
@@ -665,7 +665,7 @@ const CommitRow: React.FC<{
             {commit.refs.map((ref) => (
               <span
                 key={ref}
-                className="min-w-0 rounded border border-neutral-700 bg-neutral-900 px-1 text-[10px] text-neutral-400 [overflow-wrap:anywhere]"
+                className="min-w-0 rounded border border-neutral-700 bg-neutral-900 px-1 text-micro text-neutral-400 [overflow-wrap:anywhere]"
               >
                 {ref}
               </span>
@@ -696,7 +696,7 @@ const CommitFileRow: React.FC<{ file: GitCommitFile; active: boolean; onSelect: 
       aria-current={active || undefined}
       className={cn(
         "flex w-full cursor-pointer items-center gap-2 py-1 pl-2.5 pr-2 text-left text-sm coarse:py-2.5",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
         active ? "bg-neutral-800 text-neutral-100" : "text-neutral-300 can-hover:hover:bg-neutral-900"
       )}
     >

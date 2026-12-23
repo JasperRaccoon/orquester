@@ -41,7 +41,7 @@ const SpendMeter: React.FC<{ view: PoolView }> = ({ view }) => (
     {view.capUsd !== null ? (
       <>
         <Meter fill={Math.min(1, view.spendRatio)} tone={view.spendTone} label="Hourly spend against the cap" className="min-w-10 flex-1" />
-        <span className="shrink-0 text-[11px] text-neutral-500">of {formatHourlyRate(view.capUsd)}</span>
+        <span className="shrink-0 text-micro text-neutral-500">of {formatHourlyRate(view.capUsd)}</span>
       </>
     ) : null}
   </div>
@@ -54,7 +54,7 @@ const SettingsLink: React.FC<{ onClick: () => void; compact?: boolean }> = ({ on
     aria-label="Fleet settings"
     className={cn(
       "inline-flex shrink-0 items-center gap-1.5 rounded-md text-xs text-neutral-400 transition-colors",
-      "hover:bg-neutral-800/70 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+      "hover:bg-neutral-800/70 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
       compact ? "h-7 w-7 justify-center coarse:h-10 coarse:w-10" : "px-2 py-1 coarse:py-2.5"
     )}
   >
@@ -75,7 +75,7 @@ export const PoolHeader: React.FC<{ view: PoolView; onOpenSettings: () => void }
           <SpendMeter view={view} />
         </Stat>
       </div>
-      <div className="mt-1.5 flex items-start gap-2 text-[11px] text-neutral-500">
+      <div className="mt-1.5 flex items-start gap-2 text-micro text-neutral-500">
         {/* Wraps rather than truncating: nothing the desktop row shows is lost on a phone. */}
         <p className="min-w-0 flex-1 leading-relaxed tabular-nums">
           {view.placementLabel} · <span className={view.queue > 0 ? TONE_TEXT.warn : undefined}>{queueText(view.queue)}</span> ·{" "}

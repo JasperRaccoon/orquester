@@ -62,7 +62,7 @@ export interface PhoneTopBarProps {
 }
 
 /** Visible keyboard focus (a tablet with a keyboard), quiet for a finger. */
-const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500";
+const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 const SaveLine: React.FC<{ state: EditorSaveState; onRetry: () => void }> = ({ state, onRetry }) => {
   if (state === "error") {
@@ -139,9 +139,9 @@ export const PhoneTopBar: React.FC<PhoneTopBarProps> = (props) => {
               (event.target as HTMLInputElement).blur();
             }
           }}
-          className="block h-7 w-full min-w-0 truncate rounded-md border border-transparent bg-transparent px-1 text-[16px] font-semibold text-neutral-50 transition-colors focus:border-neutral-700 focus:bg-neutral-900 focus:text-clip focus:outline-none"
+          className="block h-7 w-full min-w-0 truncate rounded-md border border-transparent bg-transparent px-1 text-base font-semibold text-neutral-50 transition-colors focus:border-neutral-700 focus:bg-neutral-900 focus:text-clip focus:outline-none"
         />
-        <div className="truncate px-1 text-[11px] leading-4 text-neutral-500">
+        <div className="truncate px-1 text-micro leading-4 text-neutral-500">
           <SaveLine state={props.saveState} onRetry={props.onRetrySave} />
         </div>
       </div>
@@ -233,9 +233,9 @@ export const PhoneViewSwitch: React.FC<{
             aria-checked={active}
             onClick={() => onView(id)}
             className={cn(
-              "flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg text-[13.5px] font-medium transition-colors duration-150 short:h-8",
+              "flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg text-ui font-medium transition-colors duration-150 short:h-8",
               FOCUS,
-              active ? "bg-neutral-800 text-neutral-50 shadow-sm shadow-black/25" : "text-neutral-400 hover:text-neutral-200 active:text-neutral-200"
+              active ? "bg-neutral-800 text-neutral-50 shadow-sm" : "text-neutral-400 hover:text-neutral-200 active:text-neutral-200"
             )}
           >
             {label}
@@ -266,7 +266,7 @@ const ToolButton: React.FC<{
     onClick={onClick}
     disabled={disabled}
     className={cn(
-      "flex h-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl text-[10.5px] font-medium transition-[background-color,transform] duration-150 active:scale-95 disabled:pointer-events-none disabled:opacity-35 motion-reduce:transition-none short:h-10",
+      "flex h-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl text-micro font-medium transition-[background-color,transform] duration-150 active:scale-95 disabled:pointer-events-none disabled:opacity-35 motion-reduce:transition-none short:h-10",
       wide ? "px-3.5" : "w-12 short:w-11",
       FOCUS,
       primary ? "bg-neutral-100 text-neutral-900 hover:bg-neutral-50 active:bg-neutral-300" : "text-neutral-300 hover:bg-neutral-800/60 active:bg-neutral-800"
@@ -293,7 +293,7 @@ export const PhoneToolbar: React.FC<{
     <div
       role="toolbar"
       aria-label="Editor"
-      className="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl border border-neutral-800 bg-neutral-900/95 p-1 shadow-xl shadow-black/40 backdrop-blur [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl border border-neutral-800 bg-neutral-900/95 p-1 shadow-xl backdrop-blur [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       <ToolButton label="Add a step" onClick={props.onAdd} disabled={props.readOnly} wide>
         <Plus size={18} aria-hidden />

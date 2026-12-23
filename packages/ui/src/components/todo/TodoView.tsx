@@ -226,7 +226,7 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
 
   const headerButton =
     "flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200 " +
-    "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:pointer-events-none disabled:opacity-40 coarse:h-9 coarse:min-w-9 coarse:justify-center coarse:px-2";
+    "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40 coarse:h-9 coarse:min-w-9 coarse:justify-center coarse:px-2";
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-neutral-950">
@@ -333,7 +333,7 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
                 onClick={() => remove(item.id)}
                 className={cn(
                   "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded text-neutral-600 transition-opacity hover:bg-neutral-700 hover:text-neutral-100 coarse:mt-0",
-                  "focus:outline-none focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "focus:outline-none focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-accent",
                   "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 no-hover:opacity-100 coarse:h-9 coarse:w-9"
                 )}
               >

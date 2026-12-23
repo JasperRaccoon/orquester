@@ -64,7 +64,7 @@ export const EntryBody: React.FC<{ body: string }> = ({ body }) => {
           aria-pressed={plain}
           onClick={() => setPlainTextBody(!plain)}
           className={cn(
-            "rounded px-1.5 py-0.5 text-[11px] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-8 coarse:px-2.5",
+            "rounded px-1.5 py-0.5 text-micro transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-8 coarse:px-2.5",
             plain ? "bg-neutral-800 text-neutral-200" : "text-neutral-500 hover:text-neutral-300"
           )}
         >
@@ -74,19 +74,19 @@ export const EntryBody: React.FC<{ body: string }> = ({ body }) => {
       {plain ? (
         <div
           data-knowledge-body="plain"
-          className={cn(BODY_BOX, "whitespace-pre-wrap break-words text-[13px] leading-relaxed text-neutral-200")}
+          className={cn(BODY_BOX, "whitespace-pre-wrap break-words text-ui leading-relaxed text-neutral-200")}
         >
           {body}
         </div>
       ) : (
         <div data-knowledge-body="markdown" className={BODY_BOX}>
           {/* Saved posts are third-party text: their remote images wait for a click (no tracking pixel fires on open). */}
-          <ChatMarkdown text={preview.text} remoteImages="click" className="text-[13px] text-neutral-200" />
+          <ChatMarkdown text={preview.text} remoteImages="click" className="text-ui text-neutral-200" />
           {preview.rest > 0 && (
             <button
               type="button"
               onClick={() => setFull(true)}
-              className="mt-2 rounded text-left text-xs text-info-300 hover:underline hover:decoration-dotted focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-1.5"
+              className="mt-2 rounded text-left text-xs text-info-300 hover:underline hover:decoration-dotted focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-1.5"
             >
               Show the rest ({preview.rest.toLocaleString("en-US")} more characters)
             </button>
@@ -203,7 +203,7 @@ const ConceptChip: React.FC<{ concept: KnowledgeConceptRef; onOpen: (id: string)
     type="button"
     title={concept.type}
     onClick={() => onOpen(concept.id)}
-    className="max-w-full truncate rounded-full border border-neutral-800 px-1.5 py-px text-[10.5px] text-neutral-300 transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-2.5 coarse:py-1"
+    className="max-w-full truncate rounded-full border border-neutral-800 px-1.5 py-px text-micro text-neutral-300 transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-2.5 coarse:py-1"
   >
     {concept.name}
   </button>
@@ -228,12 +228,12 @@ export const Disagreements: React.FC<{
               type="button"
               onClick={() => onOpen(item.entry.id)}
               title={item.entry.title || undefined}
-              className="flex w-full items-start gap-1.5 rounded text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              className="flex w-full items-start gap-1.5 rounded text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
             >
               <Swords size={12} aria-hidden className="mt-0.5 shrink-0 text-danger" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs text-neutral-200 hover:underline">{item.entry.title || "Untitled"}</span>
-                {entryByline(item.entry) && <span className="block truncate text-[11px] text-neutral-500">{entryByline(item.entry)}</span>}
+                {entryByline(item.entry) && <span className="block truncate text-micro text-neutral-500">{entryByline(item.entry)}</span>}
               </span>
             </button>
             {item.note && <p className="pl-[18px] text-xs leading-relaxed text-neutral-300">{item.note}</p>}
@@ -242,7 +242,7 @@ export const Disagreements: React.FC<{
                 {item.pairs.map((pair) => (
                   <li key={`${pair.from.id}|${pair.to.id}`} className="flex min-w-0 flex-wrap items-center gap-1">
                     <ConceptChip concept={pair.from} onOpen={onOpenConcept} />
-                    <span aria-label="contradicts" className="text-[10.5px] text-danger">
+                    <span aria-label="contradicts" className="text-micro text-danger">
                       ≠
                     </span>
                     <ConceptChip concept={pair.to} onOpen={onOpenConcept} />
@@ -250,11 +250,11 @@ export const Disagreements: React.FC<{
                 ))}
               </ul>
             )}
-            <p className="pl-[18px] text-[10.5px] text-neutral-500">{contradictionSourceText(item.source)}</p>
+            <p className="pl-[18px] text-micro text-neutral-500">{contradictionSourceText(item.source)}</p>
           </li>
         ))}
       </ul>
-      {more > 0 && <p className="mt-1 text-[11px] text-neutral-500">+{more.toLocaleString("en-US")} more (Insights lists every contradiction)</p>}
+      {more > 0 && <p className="mt-1 text-micro text-neutral-500">+{more.toLocaleString("en-US")} more (Insights lists every contradiction)</p>}
     </section>
   );
 };
@@ -263,7 +263,7 @@ export const Disagreements: React.FC<{
 export const NoveltyLine: React.FC<{ novelty: KnowledgeNovelty | undefined; onOpenConcept: (id: string) => void }> = ({ novelty, onOpenConcept }) => {
   if (!novelty || (novelty.newConcepts.length === 0 && !novelty.cluster)) return null;
   return (
-    <div data-knowledge-novelty className="mt-2 flex flex-wrap items-center gap-1 text-[11px] text-neutral-400">
+    <div data-knowledge-novelty className="mt-2 flex flex-wrap items-center gap-1 text-micro text-neutral-400">
       {novelty.newConcepts.length > 0 && (
         <>
           <span className="inline-flex items-center gap-1 text-neutral-300">
@@ -318,10 +318,10 @@ export const SimilarEntries: React.FC<{
                 data-knowledge-similar={item.entry.id}
                 onClick={() => onOpen(item.entry.id)}
                 title={item.entry.title || undefined}
-                className="w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+                className="w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
               >
                 <span className="block truncate text-xs text-neutral-200">{item.entry.title || "Untitled"}</span>
-                {entryByline(item.entry) && <span className="block truncate text-[11px] text-neutral-500">{entryByline(item.entry)}</span>}
+                {entryByline(item.entry) && <span className="block truncate text-micro text-neutral-500">{entryByline(item.entry)}</span>}
                 {item.reasons.length > 0 && (
                   <span className="mt-1 flex flex-wrap gap-1">
                     {item.reasons.map((reason) => (
@@ -329,7 +329,7 @@ export const SimilarEntries: React.FC<{
                         <span
                           title={reasonTitle(reason)}
                           className={cn(
-                            "max-w-full truncate rounded-full border px-1.5 py-px text-[10.5px]",
+                            "max-w-full truncate rounded-full border px-1.5 py-px text-micro",
                             reason.kind === "contradicts" ? "border-danger/40 text-danger" : "border-neutral-800 text-neutral-400"
                           )}
                         >
@@ -340,7 +340,7 @@ export const SimilarEntries: React.FC<{
                             key={`distinctive:${concept.id}`}
                             data-knowledge-distinctive={concept.id}
                             title={`${concept.type}: few entries share it`}
-                            className="inline-flex max-w-full items-center gap-0.5 truncate rounded-full border border-info/40 px-1.5 py-px text-[10.5px] text-info"
+                            className="inline-flex max-w-full items-center gap-0.5 truncate rounded-full border border-info/40 px-1.5 py-px text-micro text-info"
                           >
                             <Gem size={9} aria-hidden className="shrink-0" />
                             <span className="truncate">{label}</span>

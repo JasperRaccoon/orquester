@@ -201,7 +201,7 @@ export function AgentAccountsSettings() {
             <p className="text-sm text-neutral-300">
               {busy ? "Importing…" : dragOver ? "Drop to import" : "Drop a credentials file here"}
             </p>
-            <p className="max-w-sm text-[11px] leading-relaxed text-neutral-500">
+            <p className="max-w-sm text-micro leading-relaxed text-neutral-500">
               Claude <code className="font-mono">~/.claude/.credentials.json</code>, Codex{" "}
               <code className="font-mono">~/.codex/auth.json</code> or Grok{" "}
               <code className="font-mono">~/.grok/auth.json</code>

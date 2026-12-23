@@ -243,19 +243,19 @@ const CollectionRow: React.FC<{
       title={name}
       className={cn(
         "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors coarse:py-2.5",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
         active ? "bg-neutral-800/80 text-neutral-100" : "text-neutral-300 hover:bg-neutral-900 active:bg-neutral-800/60"
       )}
     >
       {color !== undefined && <CollectionDot color={color} className="mt-1.5" />}
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px]">{name}</span>
-        {profiles && <span className="block truncate text-[10.5px] text-neutral-500" title={profiles}>{profiles}</span>}
+        <span className="block truncate text-ui">{name}</span>
+        {profiles && <span className="block truncate text-micro text-neutral-500" title={profiles}>{profiles}</span>}
       </span>
       {/* With a mouse the edit button takes the count's place on hover; without one both stay. */}
       <span
         className={cn(
-          "mt-px shrink-0 text-[11px] tabular-nums text-neutral-500",
+          "mt-px shrink-0 text-micro tabular-nums text-neutral-500",
           onEdit ? "can-hover:group-focus-within:invisible can-hover:group-hover:invisible" : null
         )}
       >
@@ -445,7 +445,7 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
     const hits = search.page.items;
     body = (
       <>
-        <p aria-live="polite" className="mx-auto mb-2 max-w-3xl text-[11.5px] text-neutral-500">
+        <p aria-live="polite" className="mx-auto mb-2 max-w-3xl text-micro text-neutral-500">
           {resultsCountText(search.page.total, hits.length)}
         </p>
         {hits.length === 0 ? (
@@ -531,7 +531,7 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
     <div className="flex h-full min-h-0 w-full">
       {/* Where the view is narrow the sidebar gives way to a row of collection chips under the top bar. */}
       <nav aria-label="Collections" className="flex w-56 shrink-0 flex-col border-r border-neutral-800 [@container(width<40rem)]:hidden">
-        <div className="flex h-11 shrink-0 items-center px-3 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Collections</div>
+        <div className="flex h-11 shrink-0 items-center px-3 text-micro font-medium text-neutral-500">Collections</div>
         <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-1.5 pb-2">
           <CollectionRow name="All" count={collections?.totalEntries ?? 0} active={collection === "all"} onClick={() => onCollection("all")} />
           {list.map((c) => (
@@ -592,7 +592,7 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
           <button
             type="button"
             onClick={onNewCollection}
-            className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-dashed border-neutral-700 px-3 text-[11px] text-neutral-400 transition-colors hover:border-neutral-600 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-dashed border-neutral-700 px-3 text-micro text-neutral-400 transition-colors hover:border-neutral-600 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
           >
             <Plus size={12} /> New collection
           </button>

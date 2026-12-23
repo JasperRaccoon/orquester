@@ -471,7 +471,7 @@ const ProjectMain: React.FC<{ hidden: boolean }> = ({ hidden }) => {
                   }}
                   className={cn(
                     "-mr-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors",
-                    "hover:bg-neutral-700 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                    "hover:bg-neutral-700 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                     "coarse:h-8 coarse:w-8"
                   )}
                 >

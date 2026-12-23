@@ -105,7 +105,7 @@ const ProviderRow: React.FC<{
           aria-expanded={open}
           aria-label={`${provider.label} credentials`}
           onClick={onToggle}
-          className="flex min-w-0 flex-1 basis-48 items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          className="flex min-w-0 flex-1 basis-48 items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
         >
           <ProviderTile provider={provider} />
           <span className="min-w-0 flex-1">
@@ -157,7 +157,7 @@ const ProviderRow: React.FC<{
 
 // 16px text on a phone, which iOS would otherwise zoom into on focus.
 const inputClass =
-  "w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-base text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 sm:text-sm";
+  "w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-base text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent sm:text-sm";
 
 /**
  * A provider's credentials form. Fields start empty and secrets are masked:
@@ -294,7 +294,7 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
               href={provider.credentialsUrl}
               target="_blank"
               rel="noreferrer"
-              className="ml-auto inline-flex items-center gap-1 rounded text-xs text-neutral-400 underline underline-offset-2 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5"
+              className="ml-auto inline-flex items-center gap-1 rounded text-xs text-neutral-400 underline underline-offset-2 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2.5"
             >
               Get a key <ExternalLink size={11} />
             </a>

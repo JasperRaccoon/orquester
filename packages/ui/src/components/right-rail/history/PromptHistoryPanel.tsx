@@ -451,7 +451,7 @@ function FallbackNote({
       data-history-fallback=""
       role="status"
       title={detail ?? undefined}
-      className="flex items-center gap-1.5 px-0.5 pb-0.5 text-[11px] leading-4 text-neutral-500"
+      className="flex items-center gap-1.5 px-0.5 pb-0.5 text-micro leading-4 text-neutral-500"
     >
       {busy ? <Spinner size={11} /> : null}
       <span className="min-w-0 flex-1">{note}</span>
@@ -459,7 +459,7 @@ function FallbackNote({
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex shrink-0 items-center gap-1 rounded px-1 text-neutral-400 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-2 coarse:min-h-10 coarse:px-2"
+          className="inline-flex shrink-0 items-center gap-1 rounded px-1 text-neutral-400 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-2 coarse:min-h-10 coarse:px-2"
         >
           <RotateCw size={11} aria-hidden />
           Retry
@@ -470,7 +470,7 @@ function FallbackNote({
 }
 
 const QUIET_BUTTON =
-  "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-neutral-500 transition-colors hover:bg-neutral-900 hover:text-neutral-200 coarse:min-h-10 coarse:px-3 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-neutral-500";
+  "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-neutral-500 transition-colors hover:bg-neutral-900 hover:text-neutral-200 coarse:min-h-10 coarse:px-3 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-neutral-500";
 
 /**
  * The list's end: the first page on its way, a search paging the rest of the
@@ -488,7 +488,7 @@ function PromptListEnd({
 }): React.ReactElement | null {
   if (index.kind === "loading") {
     return hasPrompts ? (
-      <p className="flex items-center justify-center gap-1.5 py-2 text-[11px] text-neutral-500">
+      <p className="flex items-center justify-center gap-1.5 py-2 text-micro text-neutral-500">
         <Spinner size={11} />
         Loading older prompts…
       </p>
@@ -500,7 +500,7 @@ function PromptListEnd({
       <p
         role="status"
         data-history-search-paging=""
-        className="flex items-center justify-center gap-1.5 py-2 text-[11px] text-neutral-500"
+        className="flex items-center justify-center gap-1.5 py-2 text-micro text-neutral-500"
       >
         <Spinner size={11} />
         {SEARCHING_OLDER}
@@ -521,7 +521,7 @@ function PromptListEnd({
         {index.loadingOlder ? "Loading older prompts…" : "Load older prompts"}
       </button>
       {index.olderError !== null && !index.loadingOlder ? (
-        <p role="alert" className="max-w-full px-2 text-center text-[11px] leading-4 text-danger [overflow-wrap:anywhere]">
+        <p role="alert" className="max-w-full px-2 text-center text-micro leading-4 text-danger [overflow-wrap:anywhere]">
           {index.olderError}
         </p>
       ) : null}

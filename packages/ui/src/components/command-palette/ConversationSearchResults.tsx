@@ -80,7 +80,7 @@ export function ConversationSearchResults({
               tabIndex={-1}
               onMouseDown={(event) => event.preventDefault()}
               onClick={onRetry}
-              className="rounded-md border border-neutral-800 px-2 py-0.5 text-[11px] text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 focus:outline-none coarse:px-3 coarse:py-2"
+              className="rounded-md border border-neutral-800 px-2 py-0.5 text-micro text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 focus:outline-none coarse:px-3 coarse:py-2"
             >
               Try again
             </button>
@@ -88,7 +88,7 @@ export function ConversationSearchResults({
         </div>
       ) : null}
       {!blocking && rows.length > 0 ? (
-        <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-neutral-600">
+        <p className="px-2.5 pb-1 pt-1.5 text-micro font-medium text-neutral-600">
           Conversations
         </p>
       ) : null}
@@ -125,12 +125,12 @@ export function ConversationSearchResults({
                     <span className="min-w-0 shrink truncate text-xs text-neutral-500">
                       {row.project.name}
                     </span>
-                    <time dateTime={row.hit.at} className="shrink-0 text-[11px] text-neutral-600">
+                    <time dateTime={row.hit.at} className="shrink-0 text-micro text-neutral-600">
                       {relativeTime(row.hit.at)}
                     </time>
                   </span>
                   <span className="flex min-w-0 items-baseline gap-1.5 text-xs text-neutral-400">
-                    <span className="shrink-0 rounded bg-neutral-800/80 px-1 text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+                    <span className="shrink-0 rounded bg-neutral-800/80 px-1 text-micro font-medium text-neutral-500">
                       {searchHitKindLabel(row.hit)}
                     </span>
                     <span className="min-w-0 truncate">
@@ -142,7 +142,7 @@ export function ConversationSearchResults({
             );
           })}
       {notice?.kind === "truncated" ? (
-        <p data-search-notice="truncated" className="px-2.5 pb-1 pt-2 text-[10px] text-neutral-600">
+        <p data-search-notice="truncated" className="px-2.5 pb-1 pt-2 text-micro text-neutral-600">
           {notice.text}
         </p>
       ) : null}
@@ -173,7 +173,7 @@ export function ConversationSearchChip({
       onMouseDown={(event) => event.preventDefault()}
       onClick={onToggle}
       className={cn(
-        "flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] transition-colors focus:outline-none coarse:h-9 coarse:px-2.5",
+        "flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-micro transition-colors focus:outline-none coarse:h-9 coarse:px-2.5",
         active
           ? "border-neutral-600 bg-neutral-800 text-neutral-100"
           : "border-neutral-800 text-neutral-500 hover:border-neutral-700 hover:text-neutral-300"

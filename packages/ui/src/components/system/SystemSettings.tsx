@@ -66,7 +66,7 @@ export function useHostStatus(): HostStatus {
 export const HostStatusControls: React.FC<{ status: HostStatus }> = ({ status }) => (
   <>
     {status.updatedAt && (
-      <span className="hidden text-[11px] tabular-nums text-neutral-500 sm:inline">
+      <span className="hidden text-micro tabular-nums text-neutral-500 sm:inline">
         Updated {status.updatedAt.toLocaleTimeString()}
       </span>
     )}
@@ -87,7 +87,7 @@ export const HostStatusControls: React.FC<{ status: HostStatus }> = ({ status })
       onClick={status.refreshAll}
       aria-label="Refresh host status"
       title="Refresh now"
-      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 active:bg-neutral-700 disabled:opacity-50 coarse:h-10 coarse:w-10"
+      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent active:bg-neutral-700 disabled:opacity-50 coarse:h-10 coarse:w-10"
     >
       {status.refreshing ? (
         <Loader2 size={14} className="animate-spin motion-reduce:animate-none" />
@@ -180,7 +180,7 @@ const HostFooter: React.FC<{
   }
   if (items.length === 0) return null;
   return (
-    <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-800 pt-3 text-[11px] tabular-nums text-neutral-500">
+    <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-800 pt-3 text-micro tabular-nums text-neutral-500">
       {items.map((item, index) => (
         // `pre-wrap` keeps the load figures' double spaces yet lets a long hostname wrap.
         <span key={index} className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">

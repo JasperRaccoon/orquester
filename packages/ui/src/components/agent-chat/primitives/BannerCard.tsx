@@ -131,7 +131,7 @@ export function BannerCard({
             ) : null}
           </div>
           {counter ? (
-            <span className="ac-tabular shrink-0 text-[11px] text-neutral-500">
+            <span className="ac-tabular shrink-0 text-micro text-neutral-500">
               {counter}
             </span>
           ) : null}

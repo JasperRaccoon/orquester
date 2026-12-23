@@ -113,7 +113,7 @@ export const CARD_FOCUS_ATTRIBUTE = "data-card-focus";
 /** How much of a body the card previews when the prompt has no description. */
 const BODY_PREVIEW_CHARS = 600;
 
-const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 /** Looks and acts disabled while a delivery resolves, yet keeps its focus (see `busy`). */
 const BUSY_DISABLED = "aria-disabled:pointer-events-none aria-disabled:opacity-50";
@@ -222,13 +222,13 @@ export const SavedPromptItem: React.FC<SavedPromptItemProps> = (props) => {
           }}
           className={cn(
             "group flex w-full min-w-0 items-center text-left",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
             feedback ? "rounded-t-xl" : "rounded-xl"
           )}
         >
           <span className={cn("min-w-0 flex-1 pl-3 pr-1", sheet ? "py-3" : "py-2.5")}>
             <span className="flex min-w-0 items-center gap-1.5">
-              <span title={prompt.title} className="min-w-0 truncate text-[13px] font-medium text-neutral-100">
+              <span title={prompt.title} className="min-w-0 truncate text-ui font-medium text-neutral-100">
                 {prompt.title}
               </span>
               {prompt.pinned ? (
@@ -293,7 +293,7 @@ export const SavedPromptItem: React.FC<SavedPromptItemProps> = (props) => {
             props.onCollapse();
           }}
           className={cn(
-            "min-w-0 flex-1 break-words rounded text-left text-[13px] font-medium leading-5 text-neutral-100",
+            "min-w-0 flex-1 break-words rounded text-left text-ui font-medium leading-5 text-neutral-100",
             FOCUS_RING
           )}
         >
@@ -375,7 +375,7 @@ export const SavedPromptItem: React.FC<SavedPromptItemProps> = (props) => {
       </div>
 
       {prompt.description ? (
-        <p className="break-words text-[13px] leading-5 text-neutral-300">{prompt.description}</p>
+        <p className="break-words text-ui leading-5 text-neutral-300">{prompt.description}</p>
       ) : (
         <p className="line-clamp-4 whitespace-pre-wrap break-words font-mono text-xs leading-5 text-neutral-400">
           {prompt.body.slice(0, BODY_PREVIEW_CHARS)}
@@ -518,7 +518,7 @@ function CreatorBadge({ prompt, className }: { prompt: SavedPrompt; className?: 
     <span
       title={badge.title}
       className={cn(
-        "inline-flex shrink-0 items-center gap-0.5 rounded-full bg-info-soft/40 px-1.5 py-px text-[10px] font-medium text-info-300",
+        "inline-flex shrink-0 items-center gap-0.5 rounded-full bg-info-soft/40 px-1.5 py-px text-micro font-medium text-info-300",
         className
       )}
     >

@@ -99,7 +99,7 @@ const FacetOptions: React.FC<{
                   aria-pressed={on}
                   onClick={() => onQueryChange(toggleFilterValue(query, field, option.value))}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12.5px] transition-colors coarse:py-2.5",
+                    "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors coarse:py-2.5",
                     "focus:outline-none focus-visible:bg-neutral-800",
                     on ? "text-neutral-100" : "text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100"
                   )}
@@ -113,7 +113,7 @@ const FacetOptions: React.FC<{
                   <span className="min-w-0 flex-1 truncate" title={option.label}>
                     {option.label}
                   </span>
-                  <span className="shrink-0 text-[11px] tabular-nums text-neutral-500">{option.count}</span>
+                  <span className="shrink-0 text-micro tabular-nums text-neutral-500">{option.count}</span>
                 </button>
               </li>
             );
@@ -155,7 +155,7 @@ const FilterChip: React.FC<{
       trigger={
         <span
           className={cn(
-            "inline-flex max-w-[12rem] items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11.5px] transition-colors coarse:min-h-8 coarse:px-3",
+            "inline-flex max-w-[12rem] items-center gap-1 rounded-full border px-2.5 py-0.5 text-micro transition-colors coarse:min-h-8 coarse:px-3",
             active ? "border-neutral-500 bg-neutral-800 text-neutral-100" : "border-neutral-700 text-neutral-400 hover:border-neutral-600 hover:text-neutral-200"
           )}
         >
@@ -172,7 +172,7 @@ const FilterChip: React.FC<{
 const ExampleChip: React.FC<{ label: string; title: string | null | undefined; onRemove: () => void }> = ({ label, title, onRemove }) => {
   const name = title === undefined ? "…" : title === null ? "an entry that cannot be read" : title || "Untitled";
   return (
-    <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-neutral-700 bg-neutral-900 py-0.5 pl-2.5 pr-1 text-[11.5px] text-neutral-300 sm:max-w-[18rem]">
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-neutral-700 bg-neutral-900 py-0.5 pl-2.5 pr-1 text-micro text-neutral-300 sm:max-w-[18rem]">
       <span className="min-w-0 truncate" title={`${label} ${name}`}>
         <span className="text-neutral-500">{label}</span> {name}
       </span>
@@ -180,7 +180,7 @@ const ExampleChip: React.FC<{ label: string; title: string | null | undefined; o
         type="button"
         aria-label={`Remove “${label} ${name}”`}
         onClick={onRemove}
-        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-700 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-7 coarse:w-7"
+        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-700 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-7 coarse:w-7"
       >
         <X size={10} />
       </button>
@@ -294,7 +294,7 @@ export const KnowledgeQueryBar: React.FC<KnowledgeQueryBarProps> = ({ api, colle
               }
             }}
             // 16 px text on a phone: iOS zooms into a smaller field.
-            className="h-8 w-full text-ellipsis rounded-md border border-neutral-700 bg-neutral-900 pl-8 pr-8 text-[13px] text-neutral-100 transition-colors placeholder:text-neutral-500 hover:border-neutral-600 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-1 focus-visible:ring-neutral-500 max-sm:text-base coarse:h-10"
+            className="h-8 w-full text-ellipsis rounded-md border border-neutral-700 bg-neutral-900 pl-8 pr-8 text-ui text-neutral-100 transition-colors placeholder:text-neutral-500 hover:border-neutral-600 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-1 focus-visible:ring-accent max-sm:text-base coarse:h-10"
           />
           {text && (
             <button
@@ -304,7 +304,7 @@ export const KnowledgeQueryBar: React.FC<KnowledgeQueryBarProps> = ({ api, colle
                 commit("");
                 inputRef.current?.focus();
               }}
-              className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:right-0.5 coarse:h-9 coarse:w-9"
+              className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:right-0.5 coarse:h-9 coarse:w-9"
             >
               <X size={12} />
             </button>

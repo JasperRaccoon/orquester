@@ -126,7 +126,7 @@ export const ConnectionStatusToast: React.FC = () => {
 
   return (
     <div className="pointer-events-auto flex w-full max-w-md flex-col items-center gap-1.5">
-      <div role="status" className="flex max-w-full items-center gap-2.5 rounded-2xl border border-neutral-700 bg-neutral-900/95 py-1.5 pl-3 pr-2 text-sm shadow-xl shadow-black/40 backdrop-blur">
+      <div role="status" className="flex max-w-full items-center gap-2.5 rounded-2xl border border-neutral-700 bg-neutral-900/95 py-1.5 pl-3 pr-2 text-sm shadow-xl backdrop-blur">
         {reconnecting ? (
           <Loader2 size={15} className="shrink-0 animate-spin text-neutral-300" />
         ) : warning && diagnosis.kind === "app-updated" ? (

@@ -33,12 +33,12 @@ export const KnowledgeGraphMenu: React.FC<KnowledgeGraphMenuProps> = ({ graphs, 
       width="w-72"
       focusOnOpen
       // May shrink in a crowded toolbar, never below a few letters of the name and the chevron.
-      triggerClassName="min-w-[5.5rem] max-w-full shrink rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+      triggerClassName="min-w-[5.5rem] max-w-full shrink rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
       trigger={
         <span
           data-knowledge-graph-trigger
           title={current.description ? `${current.name}: ${current.description}` : current.name}
-          className="inline-flex h-7 w-full min-w-0 max-w-[14rem] items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-900 px-2 text-[12.5px] text-neutral-200 transition-colors hover:border-neutral-600 coarse:h-10 coarse:px-3"
+          className="inline-flex h-7 w-full min-w-0 max-w-[14rem] items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-900 px-2 text-xs text-neutral-200 transition-colors hover:border-neutral-600 coarse:h-10 coarse:px-3"
         >
           {current.globalChats ? <Waypoints size={12} aria-hidden className="shrink-0 text-neutral-500" /> : <Lock size={12} aria-hidden className="shrink-0 text-neutral-500" />}
           <span className="sr-only">Knowledge graph: </span>
@@ -57,7 +57,7 @@ export const KnowledgeGraphMenu: React.FC<KnowledgeGraphMenuProps> = ({ graphs, 
         >
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-neutral-100">{graph.name}</span>
-            <span className="flex items-center gap-1 truncate text-[11px] text-neutral-500">
+            <span className="flex items-center gap-1 truncate text-micro text-neutral-500">
               {graph.linking.state === "running" && <Loader2 size={10} aria-hidden className="shrink-0 motion-safe:animate-spin" />}
               <span className="truncate">{graphLineText(graph)}</span>
             </span>

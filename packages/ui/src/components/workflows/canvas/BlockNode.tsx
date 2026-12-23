@@ -113,7 +113,7 @@ const OutputHandle: React.FC<{
       />
       {label !== null && connected ? (
         <span
-          className={cn("pointer-events-none absolute bottom-[3px] select-none whitespace-nowrap text-[10.5px] font-medium leading-none", tone.text)}
+          className={cn("pointer-events-none absolute bottom-[3px] select-none whitespace-nowrap text-micro font-medium leading-none", tone.text)}
           style={{ left: HANDLE_HIT / 2 + 2 }}
         >
           {label}
@@ -130,7 +130,7 @@ const OutputHandle: React.FC<{
           style={{ left: HANDLE_HIT / 2 }}
         >
           {label !== null ? (
-            <span className={cn("select-none whitespace-nowrap px-1 text-[10.5px] font-medium", tone.text)}>{label}</span>
+            <span className={cn("select-none whitespace-nowrap px-1 text-micro font-medium", tone.text)}>{label}</span>
           ) : null}
           <span aria-hidden className="h-px w-4 bg-neutral-700" />
           <button
@@ -150,7 +150,7 @@ const OutputHandle: React.FC<{
               "relative flex h-6 w-6 items-center justify-center rounded-md border border-neutral-700 bg-neutral-900 text-neutral-400",
               "coarse:after:absolute coarse:after:-inset-2 coarse:after:content-['']",
               "transition-colors hover:border-neutral-500 hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
               hint && "wf-add-hint border-neutral-500 text-neutral-100"
             )}
           >
@@ -180,7 +180,7 @@ function OverlayLine({ overlay }: { overlay: OverlayNodeState }): React.ReactEle
   if (overlay.hopCount && overlay.hopCount > 1) bits.push(`${overlay.hopCount} hops`);
   const detail = overlay.status === "failed" ? overlay.errorMessage : overlay.activity;
   return (
-    <div className="mt-2 flex min-w-0 items-center gap-1.5 border-t border-neutral-800/80 pt-2 text-[11px]" title={detail ?? undefined}>
+    <div className="mt-2 flex min-w-0 items-center gap-1.5 border-t border-neutral-800/80 pt-2 text-micro" title={detail ?? undefined}>
       <Icon size={12} className={cn("shrink-0", view.tone, overlay.status === "running" && "motion-safe:animate-spin")} />
       <span className={cn("shrink-0 font-medium", view.tone)}>{view.label}</span>
       {bits.length > 0 ? <span className="min-w-0 truncate text-neutral-500">{bits.join(" · ")}</span> : null}
@@ -196,7 +196,7 @@ function OutcomeChip({ outcome }: { outcome: NonNullable<OverlayNodeState["outco
   return (
     <span
       className={cn(
-        "ml-auto max-w-[45%] shrink-0 truncate rounded-full px-1.5 text-[10.5px] font-medium leading-4",
+        "ml-auto max-w-[45%] shrink-0 truncate rounded-full px-1.5 text-micro font-medium leading-4",
         outcome.final ? "bg-info-soft/40 text-info" : "border border-dashed border-info/40 text-info"
       )}
       title={text}
@@ -224,7 +224,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockFlowNode>): React.
   return (
     <div
       className={cn(
-        "wf-block group/block relative w-[240px] rounded-xl border bg-neutral-900 shadow-lg shadow-black/25 transition-[box-shadow,border-color,opacity]",
+        "wf-block group/block relative w-[240px] rounded-xl border bg-neutral-900 shadow-lg transition-[box-shadow,border-color,opacity]",
         accentClass(node.type),
 
         selected ? "is-selected border-neutral-400" : "border-neutral-800 hover:border-neutral-700",
@@ -261,22 +261,22 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockFlowNode>): React.
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="min-w-0 truncate text-[13px] font-semibold leading-5 text-neutral-50" title={node.name}>
+            <span className="min-w-0 truncate text-ui font-semibold leading-5 text-neutral-50" title={node.name}>
               {node.name}
             </span>
             {node.disabled ? (
-              <span className="shrink-0 rounded bg-neutral-800 px-1 text-[10px] font-medium leading-4 text-neutral-400">Off</span>
+              <span className="shrink-0 rounded bg-neutral-800 px-1 text-micro font-medium leading-4 text-neutral-400">Off</span>
             ) : null}
             {pinned && !overlay ? <Pin size={11} className="shrink-0 text-neutral-500" aria-label="Pinned output" /> : null}
           </div>
-          <div className="truncate text-[11.5px] leading-4 text-neutral-400" title={summary}>
+          <div className="truncate text-micro leading-4 text-neutral-400" title={summary}>
             {summary || " "}
           </div>
           {overlay ? <OverlayLine overlay={overlay} /> : null}
           {runView ? <GateNodeSlot nodeId={id} gateBlock={node.type === "gate"} /> : null}
           {triggerError && !overlay ? (
             <div
-              className="mt-1 flex min-w-0 items-center gap-1 text-[11px] leading-4 text-warn"
+              className="mt-1 flex min-w-0 items-center gap-1 text-micro leading-4 text-warn"
               title={`Last check failed: ${triggerError}`}
               aria-label={`Last check failed: ${triggerError}`}
             >
@@ -290,7 +290,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockFlowNode>): React.
       {first ? (
         <span
           className={cn(
-            "absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full px-1 text-[10.5px] font-semibold shadow-md shadow-black/30",
+            "absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full px-1 text-micro font-semibold shadow-md",
             errors.length > 0 ? "bg-danger-600 text-white" : "bg-warn-500 text-neutral-950"
           )}
           title={first.message}

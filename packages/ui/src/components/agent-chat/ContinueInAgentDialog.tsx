@@ -55,8 +55,8 @@ function ChoiceChip({
       onClick={onSelect}
       title={title}
       className={cn(
-        "ac-press max-w-full truncate rounded px-1.5 py-0.5 text-[11px] coarse:px-2.5 coarse:py-2 coarse:text-xs",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+        "ac-press max-w-full truncate rounded px-1.5 py-0.5 text-micro coarse:px-2.5 coarse:py-2 coarse:text-xs",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
         selected
           ? tone === "warn"
             ? "bg-warn-500/15 text-warn-300 ring-1 ring-warn-500/40"
@@ -75,7 +75,7 @@ function Section({ label, children }: { label: string; children: React.ReactNode
   const id = React.useId();
   return (
     <section aria-labelledby={id} className="flex flex-col gap-1.5">
-      <h3 id={id} className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">
+      <h3 id={id} className="text-micro font-medium text-neutral-500">
         {label}
       </h3>
       <div role="radiogroup" aria-labelledby={id} className="flex flex-wrap gap-1">
@@ -267,7 +267,7 @@ function ContinueInAgentPanel({
                 }}
                 className={cn(
                   "ac-press inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs coarse:px-3 coarse:py-2.5",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                   option.refId === refId
                     ? "bg-neutral-700 text-neutral-100 ring-1 ring-neutral-500"
                     : "bg-neutral-800 text-neutral-300 ring-1 ring-transparent hover:bg-neutral-700 hover:text-neutral-100"
@@ -278,7 +278,7 @@ function ContinueInAgentPanel({
                 </span>
                 <span className="truncate">{option.name}</span>
                 {option.same ? (
-                  <span className="shrink-0 text-[10px] text-neutral-500">
+                  <span className="shrink-0 text-micro text-neutral-500">
                     same agent{option.adapter === "grok" || option.adapter === "antigravity" ? "" : " · native fork"}
                   </span>
                 ) : null}
@@ -287,7 +287,7 @@ function ContinueInAgentPanel({
           </Section>
 
           <section className="flex flex-col gap-1.5" aria-label="Model">
-            <h3 className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">Model</h3>
+            <h3 className="text-micro font-medium text-neutral-500">Model</h3>
             {models.length === 0 ? (
               <p className="flex items-center gap-1.5 text-xs text-neutral-500">
                 <LoaderCircle size={12} className="animate-spin" aria-hidden />
@@ -321,7 +321,7 @@ function ContinueInAgentPanel({
                     );
                   })}
                   {modelList.hidden > 0 ? (
-                    <span className="px-1 py-0.5 text-[11px] text-neutral-500">…and {modelList.hidden} more</span>
+                    <span className="px-1 py-0.5 text-micro text-neutral-500">…and {modelList.hidden} more</span>
                   ) : null}
                 </div>
               </>

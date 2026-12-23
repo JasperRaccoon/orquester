@@ -211,10 +211,10 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
       {...KEYBOARD_SURFACE_PROPS}
       data-floating={floating ? "" : undefined}
       className={cn(
-        "flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-neutral-800 bg-neutral-950 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+        "flex min-h-0 shrink-0 flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
         floating
           ? cn(
-              "absolute inset-y-0 right-11 z-30 shadow-2xl shadow-black/50",
+              "absolute bottom-0 right-[3.125rem] top-0 z-30 shadow-2xl md:bottom-1.5 short:!bottom-0",
               "transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none",
               entered ? "translate-x-0 opacity-100" : "translate-x-3 opacity-0"
             )
@@ -264,7 +264,7 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
       )}
       <header className="flex h-12 shrink-0 items-center gap-2 px-3 short:h-10">
         <Icon size={16} aria-hidden className="shrink-0 text-neutral-300" />
-        <h2 id={TITLE_ID} title={title} className="min-w-0 flex-1 truncate text-[15px] font-medium text-neutral-100">
+        <h2 id={TITLE_ID} title={title} className="min-w-0 flex-1 truncate text-read font-medium text-neutral-100">
           {title}
         </h2>
         {floating && onClose ? (
@@ -273,7 +273,7 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
             aria-label={`Close ${title}`}
             title="Close"
             onClick={onClose}
-            className="-mr-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10"
+            className="-mr-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:w-10"
           >
             <X size={16} aria-hidden />
           </button>

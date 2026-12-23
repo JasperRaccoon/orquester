@@ -26,7 +26,7 @@ const Field: React.FC<{ label: string; htmlFor: string; children: React.ReactNod
   className
 }) => (
   <div className={cn("space-y-1", className)}>
-    <label htmlFor={htmlFor} className="block text-[11px] font-medium text-neutral-400">
+    <label htmlFor={htmlFor} className="block text-micro font-medium text-neutral-400">
       {label}
     </label>
     {children}
@@ -83,7 +83,7 @@ export const KnowledgeEntryEditor: React.FC<{
           onChange={(e) => set("body", e.target.value)}
           rows={10}
           // 16 px text on a phone: iOS zooms into a smaller field.
-          className="w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-2 text-[13px] leading-relaxed text-neutral-100 transition-colors hover:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 max-sm:text-base"
+          className="w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-2 text-ui leading-relaxed text-neutral-100 transition-colors hover:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent max-sm:text-base"
         />
       </Field>
       <div className="grid grid-cols-2 gap-2">
@@ -109,7 +109,7 @@ export const KnowledgeEntryEditor: React.FC<{
         <Input id={`${id}-url`} placeholder="https://" value={form.url} onChange={(e) => set("url", e.target.value)} />
       </Field>
       <fieldset className="space-y-1">
-        <legend className="text-[11px] font-medium text-neutral-400">Collections</legend>
+        <legend className="text-micro font-medium text-neutral-400">Collections</legend>
         {collections.length === 0 ? (
           <p className="text-xs text-neutral-500">No collections yet.</p>
         ) : (
@@ -119,13 +119,13 @@ export const KnowledgeEntryEditor: React.FC<{
             ))}
           </div>
         )}
-        {form.collections.length === 0 && <p className="text-[11px] text-neutral-500">With none it is Unfiled: only Global chats see it.</p>}
+        {form.collections.length === 0 && <p className="text-micro text-neutral-500">With none it is Unfiled: only Global chats see it.</p>}
       </fieldset>
 
       {"error" in result && <ErrorLine>{result.error}</ErrorLine>}
       {error && <ErrorLine>{error}</ErrorLine>}
       {patch && changed && patchNeedsLinking(patch) && (
-        <p className="text-[11px] text-neutral-500">Saving re-links this entry in the background.</p>
+        <p className="text-micro text-neutral-500">Saving re-links this entry in the background.</p>
       )}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={onDone} disabled={saving}>

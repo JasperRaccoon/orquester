@@ -80,10 +80,10 @@ const QuickStartButton: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
       }}
       title={`New ${agent.name} chat`}
       className={cn(
-        "flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-neutral-800 px-2.5 py-1.5 text-[12px] text-neutral-400",
+        "flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-neutral-800 px-2.5 py-1.5 text-xs text-neutral-400",
         "transition-colors hover:border-neutral-700 hover:bg-neutral-900 hover:text-neutral-200 active:bg-neutral-800",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-        "coarse:min-h-10 coarse:px-3 coarse:text-[13px]"
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
+        "coarse:min-h-10 coarse:px-3 coarse:text-ui"
       )}
     >
       <Plus size={12} className="shrink-0" aria-hidden />
@@ -149,17 +149,17 @@ const ResumeRow: React.FC<{
       className={cn(
         "flex w-full min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors",
         "hover:bg-neutral-900 active:bg-neutral-800/70",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
       )}
     >
       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-neutral-900 text-neutral-400">
         {getRegistryIcon("agent", conversation.agentRefId, 15)}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] text-neutral-200">{conversation.title}</span>
-        <span className="block truncate text-[11px] text-neutral-500">{agentName}</span>
+        <span className="block truncate text-ui text-neutral-200">{conversation.title}</span>
+        <span className="block truncate text-micro text-neutral-500">{agentName}</span>
       </span>
-      <span className="shrink-0 text-[11px] tabular-nums text-neutral-500">
+      <span className="shrink-0 text-micro tabular-nums text-neutral-500">
         {relativeTime(conversation.updatedAt)}
       </span>
     </button>
@@ -241,9 +241,9 @@ export const RecentConversationsList: React.FC<{
           type="button"
           onClick={() => setShown((count) => count + limit)}
           className={cn(
-            "mt-1 flex w-full items-center justify-center rounded-lg border border-neutral-800 px-3 py-2 text-[12px] text-neutral-400",
+            "mt-1 flex w-full items-center justify-center rounded-lg border border-neutral-800 px-3 py-2 text-xs text-neutral-400",
             "transition-colors hover:border-neutral-700 hover:bg-neutral-900 hover:text-neutral-200 active:bg-neutral-800",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10"
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-10"
           )}
         >
           Load more conversations ({hidden} more)

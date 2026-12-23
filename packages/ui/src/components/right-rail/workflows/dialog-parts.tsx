@@ -42,7 +42,7 @@ export const Field: React.FC<{
     {error ? (
       <p className="text-xs text-danger">{error}</p>
     ) : hint ? (
-      <p className="text-[11px] leading-4 text-neutral-500">{hint}</p>
+      <p className="text-micro leading-4 text-neutral-500">{hint}</p>
     ) : null}
   </div>
 );
@@ -55,7 +55,7 @@ export const SelectField: React.FC<
       {...props}
       className={cn(
         "w-full appearance-none rounded-md border border-neutral-700 bg-neutral-900 pl-2.5 pr-8 text-sm text-neutral-100",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50",
         touch ? "h-10 text-base" : "h-8",
         className
       )}

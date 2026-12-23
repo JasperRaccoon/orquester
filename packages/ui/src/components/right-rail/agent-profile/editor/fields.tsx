@@ -16,7 +16,7 @@ import type { ProfileFieldSpec } from "@orquester/api";
 import { cn } from "../../../../lib/cn";
 import { useEditorWide, useTouch } from "./env";
 
-export const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500";
+export const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 // ---------------------------------------------------------------------------
 // Field
@@ -54,7 +54,7 @@ export const Field: React.FC<{
         {error}
       </p>
     ) : hint ? (
-      <p id={`${id}-hint`} className="text-[11px] leading-4 text-neutral-500">
+      <p id={`${id}-hint`} className="text-micro leading-4 text-neutral-500">
         {hint}
       </p>
     ) : null}
@@ -79,7 +79,7 @@ const inputBase = (touch: boolean, invalid: boolean, mono: boolean): string =>
     // A touch tablet gets the desktop dialog: still finger-sized, still 16 px (no iOS zoom on focus).
     touch ? "h-10 text-base" : "h-8 text-sm coarse:h-10 coarse:text-base",
     mono && "font-mono",
-    mono && !touch && "text-[13px] coarse:text-base",
+    mono && !touch && "text-ui coarse:text-base",
     invalid ? "border-danger-500/70" : "border-neutral-700"
   );
 
@@ -116,7 +116,7 @@ export const TextArea = React.forwardRef<
         FOCUS_RING,
         touch ? "text-base" : "text-sm coarse:text-base",
         mono && "font-mono",
-        mono && !touch && "text-[13px] coarse:text-base",
+        mono && !touch && "text-ui coarse:text-base",
         invalid ? "border-danger-500/70" : "border-neutral-700",
         className
       )}
@@ -238,7 +238,7 @@ export const SwitchRow: React.FC<{
         <label htmlFor={id} className="text-xs font-medium text-neutral-300">
           {label}
         </label>
-        {help ? <p className="text-[11px] leading-4 text-neutral-500">{help}</p> : null}
+        {help ? <p className="text-micro leading-4 text-neutral-500">{help}</p> : null}
       </div>
       <button
         id={id}
@@ -365,7 +365,7 @@ export const Banner: React.FC<{
 /** A section heading inside a form ("Environment", "Advanced"). */
 export const SectionHeading: React.FC<{ children: React.ReactNode; aside?: React.ReactNode }> = ({ children, aside }) => (
   <div className="flex items-center justify-between gap-2 pt-1">
-    <h3 className="text-[11px] font-medium uppercase tracking-wider text-neutral-500">{children}</h3>
+    <h3 className="text-micro font-medium text-neutral-500">{children}</h3>
     {aside}
   </div>
 );

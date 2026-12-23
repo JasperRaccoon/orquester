@@ -264,7 +264,7 @@ export function AgentDrillIn({
           className={cn(
             "ac-press inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs coarse:h-10 coarse:px-2.5",
             "text-neutral-500 hover:bg-neutral-800 hover:text-neutral-100",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
           )}
         >
           <ArrowLeft size={12} aria-hidden />
@@ -281,7 +281,7 @@ export function AgentDrillIn({
         </nav>
         {current && agent && visuals ? (
           <span
-            className="ml-auto flex min-w-0 max-w-[50%] shrink items-center gap-2 font-mono text-[11px] text-neutral-500"
+            className="ml-auto flex min-w-0 max-w-[50%] shrink items-center gap-2 font-mono text-micro text-neutral-500"
             data-drill-in-status=""
           >
             <StatusDot tone={visuals.tone} size="xs" pulse={visuals.pulse} label={statusText} />
@@ -301,7 +301,7 @@ export function AgentDrillIn({
             <p className="truncate text-sm leading-relaxed text-neutral-300" title={line}>
               {line}
             </p>
-            <p className="ac-tabular mt-1 truncate font-mono text-[11px] text-neutral-500">
+            <p className="ac-tabular mt-1 truncate font-mono text-micro text-neutral-500">
               {rosterRowMetrics(agent).join(" · ")}
             </p>
           </div>

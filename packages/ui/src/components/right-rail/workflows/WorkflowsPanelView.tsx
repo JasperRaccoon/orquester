@@ -138,7 +138,7 @@ export const WorkflowsPanelView: React.FC<WorkflowsPanelViewProps> = (props) => 
             <button
               type="button"
               onClick={props.onRetry}
-              className="-my-1 shrink-0 rounded px-1.5 py-1 text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10"
+              className="-my-1 shrink-0 rounded px-1.5 py-1 text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-10"
             >
               Retry
             </button>
@@ -205,7 +205,7 @@ export const WorkflowsPanelView: React.FC<WorkflowsPanelViewProps> = (props) => 
         >
           <KeyRound size={14} aria-hidden className="shrink-0" />
           <span className="shrink-0">Secrets</span>
-          <span className="ml-auto min-w-0 truncate text-[11px] font-normal text-neutral-500">write-only values</span>
+          <span className="ml-auto min-w-0 truncate text-micro font-normal text-neutral-500">write-only values</span>
         </Button>
       </div>
     </div>
@@ -255,7 +255,7 @@ const StarterEmptyState: React.FC<{
         <Workflow size={22} />
       </span>
     </div>
-    <h3 className="text-[15px] font-medium text-neutral-100">Automate this project</h3>
+    <h3 className="text-read font-medium text-neutral-100">Automate this project</h3>
     <p className="mt-1.5 max-w-[17rem] text-xs leading-5 text-neutral-500">
       Chain agents, scripts and checks — on a schedule, on a git event, or whenever you press Run.
     </p>
@@ -265,7 +265,7 @@ const StarterEmptyState: React.FC<{
     </Button>
 
     <div className="mt-6 w-full space-y-1.5 text-left short:mt-4">
-      <div className="px-0.5 text-[10px] font-medium uppercase tracking-wider text-neutral-500">Starters</div>
+      <div className="px-0.5 text-micro font-medium text-neutral-500">Starters</div>
       {WORKFLOW_TEMPLATES.map((template) => {
         const Icon = TEMPLATE_ICONS[template.id];
         const busy = creating === template.id;
@@ -279,7 +279,7 @@ const StarterEmptyState: React.FC<{
             className={cn(
               "group flex w-full items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-900/40 px-3 text-left transition-colors",
               "can-hover:hover:border-neutral-700 can-hover:hover:bg-neutral-900/80 active:bg-neutral-900/80 disabled:cursor-not-allowed disabled:opacity-50",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
               sheet ? "min-h-14 py-2.5" : "min-h-12 py-2"
             )}
           >
@@ -290,7 +290,7 @@ const StarterEmptyState: React.FC<{
               {busy ? <Loader2 size={15} className="animate-spin" /> : <Icon size={15} />}
             </span>
             <span className="min-w-0 flex-1">
-              <span title={template.title} className="block truncate text-[13px] font-medium text-neutral-100">
+              <span title={template.title} className="block truncate text-ui font-medium text-neutral-100">
                 {template.title}
               </span>
               <span className="line-clamp-2 block text-xs leading-4 text-neutral-500">{template.description}</span>
@@ -320,7 +320,7 @@ const NoticeCard: React.FC<{
     <div
       role={notice.tone === "error" ? "alert" : "status"}
       className={cn(
-        "flex items-start gap-2 rounded-xl border bg-neutral-900 py-2 pl-3 pr-1.5 text-xs shadow-lg shadow-black/20",
+        "flex items-start gap-2 rounded-xl border bg-neutral-900 py-2 pl-3 pr-1.5 text-xs shadow-lg",
         notice.tone === "error" ? "border-danger-900/60" : "border-neutral-700"
       )}
     >
@@ -346,7 +346,7 @@ const NoticeCard: React.FC<{
         title="Dismiss"
         className={cn(
           "inline-flex shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           sheet ? "h-10 w-10" : "h-6 w-6 coarse:-my-2 coarse:h-10 coarse:w-10"
         )}
       >

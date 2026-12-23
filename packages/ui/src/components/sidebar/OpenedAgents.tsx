@@ -99,7 +99,7 @@ const AgentCard: React.FC<{
           "flex w-full min-w-0 items-center gap-3 rounded-xl border px-3 py-2 text-left active:bg-neutral-800",
           LONG_PRESS_SURFACE,
           "transition-[background-color,border-color,opacity]",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           onScreen
             ? "border-neutral-600 bg-neutral-800/80"
             : "border-neutral-800 bg-neutral-900/60 hover:border-neutral-700 hover:bg-neutral-800/50",
@@ -113,7 +113,7 @@ const AgentCard: React.FC<{
           <span className="flex min-w-0 items-center gap-1">
             {/* A fork or a delegated task (spec 2026-10-14 §6), titled with its parent. */}
             <LineageMark lineage={entry.session.lineage} parentTitle={parentTitle} />
-            <span className="min-w-0 truncate text-[13px] text-neutral-100" title={entry.session.title}>
+            <span className="min-w-0 truncate text-ui text-neutral-100" title={entry.session.title}>
               {entry.session.title}
             </span>
           </span>

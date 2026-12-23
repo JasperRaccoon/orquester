@@ -51,8 +51,8 @@ export function DeviceShowButton({ link, sessionId }: { link: DeviceToolReferenc
       onKeyDown={(event) => event.stopPropagation()}
       title={live ? `Show ${lease.name || "the device"} in the Device panel` : "That device was released"}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded px-1 text-[11px] text-neutral-400 transition-colors coarse:min-h-8 coarse:px-2",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+        "inline-flex shrink-0 items-center gap-1 rounded px-1 text-micro text-neutral-400 transition-colors coarse:min-h-8 coarse:px-2",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
         live ? "hover:bg-neutral-800/60 hover:text-neutral-100" : "cursor-default text-neutral-600"
       )}
     >
@@ -77,7 +77,7 @@ export function DeviceScreenshotThumb({ link, name }: { link: DeviceToolReferenc
   const label = `Screenshot of ${name ?? link.name ?? "the device"}`;
   if (failed) {
     return (
-      <div className="ms-7 mt-1 inline-flex items-center gap-1 text-[11px] text-neutral-600" data-device-screenshot="unavailable">
+      <div className="ms-7 mt-1 inline-flex items-center gap-1 text-micro text-neutral-600" data-device-screenshot="unavailable">
         <ImageOff size={11} aria-hidden />
         Screenshot unavailable
       </div>
@@ -94,7 +94,7 @@ export function DeviceScreenshotThumb({ link, name }: { link: DeviceToolReferenc
           setOpen(true);
         }}
         onKeyDown={(event) => event.stopPropagation()}
-        className="ms-7 mt-1 block w-fit rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        className="ms-7 mt-1 block w-fit rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
         data-device-screenshot={screenshotId}
       >
         <img

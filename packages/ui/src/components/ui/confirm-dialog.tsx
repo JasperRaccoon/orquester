@@ -60,7 +60,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         <div className="mb-3 flex items-center gap-2.5">
           <span
             className={cn(
-              "flex h-8 w-8 shrink-0 items-center justify-center rounded-md",
+              "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
               danger ? "bg-danger-500/10 text-danger" : "bg-neutral-800 text-neutral-300"
             )}
           >

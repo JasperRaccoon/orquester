@@ -109,7 +109,7 @@ const LogViewerView: React.FC<LogViewerViewProps> = ({
                 aria-pressed={stream === option}
                 onClick={() => onStreamChange(option)}
                 className={cn(
-                  "rounded px-2.5 font-mono text-[11px] transition-colors",
+                  "rounded px-2.5 font-mono text-micro transition-colors",
                   FOCUS_RING,
                   sheet ? "h-10" : "h-6 coarse:h-10",
                   stream === option ? "bg-neutral-700/70 text-neutral-50" : "text-neutral-400 hover:text-neutral-200"
@@ -124,7 +124,7 @@ const LogViewerView: React.FC<LogViewerViewProps> = ({
           })}
         </div>
         {following ? (
-          <span className="inline-flex items-center gap-1.5 text-[11px] text-info">
+          <span className="inline-flex items-center gap-1.5 text-micro text-info">
             <span aria-hidden className="relative inline-flex h-1.5 w-1.5">
               <span className="absolute inset-0 rounded-full bg-info opacity-60 motion-safe:animate-ping" />
               <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-info" />
@@ -168,13 +168,13 @@ const LogViewerView: React.FC<LogViewerViewProps> = ({
           className={cn("h-full overflow-auto px-3 py-2", sheet ? "min-h-[40vh]" : "min-h-40")}
         >
           {droppedText ? (
-            <p className="mb-1.5 text-[11px] italic text-neutral-500">
+            <p className="mb-1.5 text-micro italic text-neutral-500">
               {droppedText}
               {onDownload ? " Download the full log to read them." : ""}
             </p>
           ) : null}
           {lines.length > 0 ? (
-            <pre className="whitespace-pre-wrap break-words font-mono text-[12px] leading-[1.55] text-neutral-200">
+            <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-[1.55] text-neutral-200">
               {lines.join("\n")}
             </pre>
           ) : loading ? (
@@ -198,7 +198,7 @@ const LogViewerView: React.FC<LogViewerViewProps> = ({
               setPinned(true);
             }}
             className={cn(
-              "absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-neutral-700 bg-neutral-900/95 px-3 text-xs text-neutral-200 shadow-lg shadow-black/30 backdrop-blur hover:bg-neutral-800",
+              "absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-neutral-700 bg-neutral-900/95 px-3 text-xs text-neutral-200 shadow-lg backdrop-blur hover:bg-neutral-800",
               FOCUS_RING,
               sheet ? "h-10" : "h-7 coarse:h-10"
             )}

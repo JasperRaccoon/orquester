@@ -41,7 +41,7 @@ import { GuideItems, GuideSections, GuideText } from "../ui/GuideText";
 import { fieldMessages, useInspector } from "./inspector-context";
 import { GateRunSection } from "../gates/GateDecision";
 
-const MUTED = "text-[12px] leading-5 text-neutral-500";
+const MUTED = "text-xs leading-5 text-neutral-500";
 
 /** "an If", "a Switch" (`capital`: "An If"). */
 function withArticle(title: string, capital = false): string {
@@ -112,7 +112,7 @@ const UseItsData: React.FC = () => {
             </HelpTip>
           ) : null}
         </div>
-        <p className="break-words text-[12px] leading-5 text-neutral-300">
+        <p className="break-words text-xs leading-5 text-neutral-300">
           <GuideText text={entry.output} />
         </p>
       </div>
@@ -207,11 +207,11 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
               aria-label="Pinned output as JSON"
             />
             {draft !== null && !draft.ok ? (
-              <p className="text-[11px] leading-4 text-danger">{draft.error}</p>
+              <p className="text-micro leading-4 text-danger">{draft.error}</p>
             ) : (
-              <p className="text-[11px] leading-4 text-neutral-500">Valid JSON. A test of a later block gets exactly this.</p>
+              <p className="text-micro leading-4 text-neutral-500">Valid JSON. A test of a later block gets exactly this.</p>
             )}
-            {pinError ? <p className="text-[11px] leading-4 text-danger">{pinError}</p> : null}
+            {pinError ? <p className="text-micro leading-4 text-danger">{pinError}</p> : null}
             <div className="flex flex-wrap gap-2">
               <SmallButton
                 variant="solid"
@@ -266,9 +266,9 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
                   : `Tests take ${withArticle(WORKFLOW_BLOCK_CATALOG[node.type].title)} block's result from a recent run instead of a pinned output.`}
               </Callout>
             )}
-            {pinnedMessages.error ? <p className="text-[11px] leading-4 text-danger">{pinnedMessages.error}</p> : null}
-            {pinnedMessages.warning ? <p className="text-[11px] leading-4 text-warn">{pinnedMessages.warning}</p> : null}
-            {pinError ? <p className="text-[11px] leading-4 text-danger">{pinError}</p> : null}
+            {pinnedMessages.error ? <p className="text-micro leading-4 text-danger">{pinnedMessages.error}</p> : null}
+            {pinnedMessages.warning ? <p className="text-micro leading-4 text-warn">{pinnedMessages.warning}</p> : null}
+            {pinError ? <p className="text-micro leading-4 text-danger">{pinError}</p> : null}
             <JsonTree value={pinned} rootLabel="output" rootPath={outputPath} variant={variant} />
           </div>
         ) : pinnable ? (
@@ -306,7 +306,7 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
           <p className={MUTED}>No run yet. Run the workflow, or test this block below, to see what it receives and returns.</p>
         ) : (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
               <StatusGlyph icon={runView.icon} tone={runView.tone} size={13} />
               <span className="text-neutral-200">{runView.label}</span>
               <span className="text-neutral-500">· {formatAgo(latest.startedAt ?? latest.queuedAt, now)}</span>
@@ -333,7 +333,7 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
               </p>
             ) : (
               <>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                   <span className="text-neutral-500">This block:</span>
                   <StatusGlyph icon={blockView.icon} tone={blockView.tone} size={13} />
                   <span className="text-neutral-200">{blockView.label}</span>
@@ -368,7 +368,7 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
                       <p className={MUTED}>It received no input in that run.</p>
                     ) : (
                       <div className="space-y-1">
-                        <p className="text-[11px] text-neutral-500">
+                        <p className="text-micro text-neutral-500">
                           {input.kind === "single" ? `From ${input.from}` : "Several blocks arrived: their outputs, by block name"}
                         </p>
                         <JsonTree value={input.value} rootLabel="input" rootPath="input" variant={variant} />
@@ -381,10 +381,10 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
                   {block.error ? <Callout tone="danger">{block.error.message}</Callout> : null}
                   {block.output !== undefined ? (
                     <div className="space-y-2">
-                      {block.pinned ? <p className="text-[11px] text-neutral-500">Its pinned output, used by that test run</p> : null}
+                      {block.pinned ? <p className="text-micro text-neutral-500">Its pinned output, used by that test run</p> : null}
                       <JsonTree value={block.output} rootLabel="output" rootPath={outputPath} variant={variant} />
                       {block.outputTruncated ? (
-                        <p className="text-[11px] leading-4 text-neutral-500">Only a preview is shown here; the run view loads the whole output.</p>
+                        <p className="text-micro leading-4 text-neutral-500">Only a preview is shown here; the run view loads the whole output.</p>
                       ) : null}
                       {!readOnly && pinnable && pinnableValue(block.output) ? (
                         <>
@@ -396,7 +396,7 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
                           >
                             {hasPin ? "Pin this output instead" : "Pin this output"}
                           </SmallButton>
-                          {pinError && editing === null && !hasPin ? <p className="text-[11px] leading-4 text-danger">{pinError}</p> : null}
+                          {pinError && editing === null && !hasPin ? <p className="text-micro leading-4 text-danger">{pinError}</p> : null}
                         </>
                       ) : null}
                     </div>
@@ -417,7 +417,7 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
           {trigger ? (
             <p className={MUTED}>
               Runs only this trigger, as a manual test, and opens the test run. It outputs what a manual start would —{" "}
-              <code className="font-mono text-[11.5px]">{'{ kind: "manual", input: null }'}</code> — not a real event.
+              <code className="font-mono text-micro">{'{ kind: "manual", input: null }'}</code> — not a real event.
             </p>
           ) : (
             <p className={MUTED}>
@@ -434,7 +434,7 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
           >
             Test block
           </SmallButton>
-          {testNote ? <p className="text-[11px] leading-4 text-neutral-400">{testNote}</p> : null}
+          {testNote ? <p className="text-micro leading-4 text-neutral-400">{testNote}</p> : null}
           {/* Mounted only while asked (closing unmounts it, which hands focus back the same way). */}
           {confirmAgent ? (
             <ConfirmDialog

@@ -47,7 +47,7 @@ function toneOf(mark: { failed: boolean }, button: "left" | "middle" | "right" =
 }
 
 function Chip({ text, className }: { text: string; className: string }) {
-  return <span className={cn("max-w-[16rem] truncate whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium shadow-md ring-1", className)}>{text}</span>;
+  return <span className={cn("max-w-[16rem] truncate whitespace-nowrap rounded-full px-2 py-0.5 text-micro font-medium shadow-md ring-1", className)}>{text}</span>;
 }
 
 function ClickMark({ mark }: { mark: Extract<DesktopOverlayMark, { kind: "click" | "press" }> }) {
@@ -66,7 +66,7 @@ function ClickMark({ mark }: { mark: Extract<DesktopOverlayMark, { kind: "click"
   return (
     <div ref={root} className="absolute" style={{ left: mark.at.x, top: mark.at.y }}>
       <span className={cn("absolute left-0 top-0 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2", tone.ring, !hollow && tone.fill)}>
-        {count ? <span className={cn("text-[10px] font-semibold leading-none", tone.text)}>{count}</span> : null}
+        {count ? <span className={cn("text-micro font-semibold leading-none", tone.text)}>{count}</span> : null}
       </span>
       <span ref={ring} className={cn("absolute left-0 top-0 h-10 w-10 rounded-full border opacity-70", tone.ring)} style={{ transform: "translate(-50%, -50%)" }} />
       <span className="absolute bottom-4 left-0 -translate-x-1/2">
@@ -140,7 +140,7 @@ function BubbleMark({ mark, icon, text }: { mark: DesktopOverlayMark; icon: stri
     >
       <span
         className={cn(
-          "inline-flex max-w-[20rem] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-[12px] shadow-lg ring-1",
+          "inline-flex max-w-[20rem] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs shadow-lg ring-1",
           mark.failed ? "bg-danger-soft text-danger ring-danger/40" : "bg-neutral-950/90 text-neutral-100 ring-warn-500/40"
         )}
       >

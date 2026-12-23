@@ -81,13 +81,13 @@ export interface ToolApprovalCardProps {
 
 const BUTTON =
   "ac-press inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium coarse:h-10 coarse:px-3.5 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent " +
   "disabled:pointer-events-none disabled:opacity-50";
 const PRIMARY = "bg-neutral-200 text-neutral-900 hover:bg-neutral-50";
 const SECONDARY = "border border-neutral-700 text-neutral-200 hover:bg-neutral-800";
 const LINK =
-  "rounded text-[11px] text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline coarse:px-1 coarse:py-2 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+  "rounded text-micro text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline coarse:px-1 coarse:py-2 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 function useTicker(now: () => number, intervalMs: number): number {
   const [time, setTime] = React.useState(now);
@@ -295,7 +295,7 @@ export function ToolApprovalCard({
           {loadingFull ? "Loading the full preview…" : "View all — load the whole preview"}
         </button>
       ) : null}
-      {fullError ? <p className="mt-1 text-[11px] text-danger-300">{fullError}</p> : null}
+      {fullError ? <p className="mt-1 text-micro text-danger-300">{fullError}</p> : null}
     </>
   );
 
@@ -336,7 +336,7 @@ export function ToolApprovalCard({
             here and the decision row below stays in view. */}
         <div className="ac-scroll-thin max-h-[min(28rem,45dvh)] min-w-0 overflow-y-auto" data-tool-approval-body="">
           <p className="break-words text-sm font-medium text-neutral-100">{card.title}</p>
-          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-[11px]">
+          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-micro">
             <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-neutral-300" data-scope-badge="">
               {card.scope.label}
             </span>
@@ -402,7 +402,7 @@ export function ToolApprovalCard({
                 const inputId = `${card.approvalId}-secret-${field.key}`;
                 return (
                   <div key={field.key} className="min-w-0">
-                    <label htmlFor={inputId} className="mb-1 flex items-center gap-1.5 text-[11px] text-neutral-400">
+                    <label htmlFor={inputId} className="mb-1 flex items-center gap-1.5 text-micro text-neutral-400">
                       <KeyRound size={11} aria-hidden />
                       {field.label}
                     </label>
@@ -422,7 +422,7 @@ export function ToolApprovalCard({
                   </div>
                 );
               })}
-              <p className="text-[11px] text-neutral-500">
+              <p className="text-micro text-neutral-500">
                 Typed here, sent with your approval for this one change; never shown to the agent or kept in the chat.
               </p>
             </div>
@@ -430,7 +430,7 @@ export function ToolApprovalCard({
 
           {denyOpen ? (
             <div className="mt-3 min-w-0">
-              <label htmlFor={denyReasonId} className="mb-1 block text-[11px] text-neutral-400">
+              <label htmlFor={denyReasonId} className="mb-1 block text-micro text-neutral-400">
                 Why not? Sent to the agent as your words (optional)
               </label>
               <textarea
@@ -448,20 +448,20 @@ export function ToolApprovalCard({
         </div>
 
         {error !== null ? (
-          <p role="alert" className="mt-2 text-[11px] text-danger-300">
+          <p role="alert" className="mt-2 text-micro text-danger-300">
             {error}
           </p>
         ) : null}
 
         {/* Phones have no hover tooltip: why Approve is disabled is said next to it. */}
         {isMobile && approveBlocked !== null && !submitting ? (
-          <p className="mt-2 text-[11px] text-warn-300" data-approve-blocked="">
+          <p className="mt-2 text-micro text-warn-300" data-approve-blocked="">
             {previewComplete ? approveBlocked : "Open Review to load the whole preview before approving."}
           </p>
         ) : null}
 
         <div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-neutral-500">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-micro text-neutral-500">
             <span className="ac-tabular" data-expiry="">
               {toolApprovalExpiryText(card.expiresAt, time)}
             </span>

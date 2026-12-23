@@ -159,7 +159,7 @@ const TemplateMark: React.FC<{ icon: string; size?: "sm" | "md" }> = ({ icon, si
       aria-hidden
       className={cn(
         "flex shrink-0 items-center justify-center rounded-lg bg-neutral-800/80 font-semibold",
-        size === "sm" ? "h-7 w-7 text-[11px]" : "h-10 w-10 text-sm",
+        size === "sm" ? "h-7 w-7 text-micro" : "h-10 w-10 text-sm",
         mark.className
       )}
     >
@@ -178,8 +178,8 @@ const CategoryChip: React.FC<{ label: string; selected: boolean; onClick: () => 
     onClick={onClick}
     aria-pressed={selected}
     className={cn(
-      "rounded-full border px-2.5 py-1 text-[11px] transition-colors coarse:px-3 coarse:py-2 coarse:text-xs",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+      "rounded-full border px-2.5 py-1 text-micro transition-colors coarse:px-3 coarse:py-2 coarse:text-xs",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
       selected
         ? "border-neutral-500 bg-neutral-700 text-neutral-100"
         : "border-neutral-800 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200"
@@ -204,13 +204,13 @@ const TemplateCard: React.FC<{
     title={disabledReason ?? name}
     className={cn(
       "flex min-w-0 flex-col items-center gap-2 rounded-lg border border-neutral-800 px-2 py-3 text-center transition-colors",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
       disabled ? "cursor-not-allowed opacity-40" : "hover:border-neutral-600 hover:bg-neutral-800/40 active:bg-neutral-800/70"
     )}
   >
     <TemplateMark icon={icon} />
     <span className="w-full truncate text-xs text-neutral-100">{name}</span>
-    {subtitle && <span className="w-full text-[10px] text-neutral-500 [overflow-wrap:anywhere]">{subtitle}</span>}
+    {subtitle && <span className="w-full text-micro text-neutral-500 [overflow-wrap:anywhere]">{subtitle}</span>}
   </button>
 );
 
@@ -557,7 +557,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
    */
   const nameCollision = Boolean(intendedName) && projects.some((p) => p.name === intendedName);
   const collisionNote = nameCollision ? (
-    <p className="text-[11px] text-warn">
+    <p className="text-micro text-warn">
       This workspace already has a project called{" "}
       <span className="text-warn-300">{intendedName}</span>. Pick another name.
     </p>
@@ -858,7 +858,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
                   }}
                   className={cn(
                     "flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors coarse:py-2",
-                    "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                    "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                     "disabled:cursor-not-allowed disabled:opacity-40",
                     mode === t.id ? "bg-neutral-700 text-neutral-100" : "text-neutral-400 hover:text-neutral-200"
                   )}
@@ -872,14 +872,14 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
 
           {/* Gating hints for the account-backed repo modes. */}
           {mode === "create" && !account && (
-            <p className="text-[11px] text-neutral-500">
+            <p className="text-micro text-neutral-500">
               Link this workspace to a git account to create repositories. Empty, cloned and
               templated projects are always available.
             </p>
           )}
           {(mode === "clone" || mode === "create") && account && !repoAccess && (
             <div className="flex items-center justify-between gap-3 rounded-md border border-neutral-800 bg-neutral-950 p-3">
-              <p className="text-[11px] text-neutral-400">
+              <p className="text-micro text-neutral-400">
                 Repo access is off for <span className="text-neutral-200">{account.label}</span>. Add a{" "}
                 {account.provider === "github" ? "GitHub" : "Bitbucket"} token to browse and create
                 repositories.
@@ -920,7 +920,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
                 onKeyDown={onEnter}
               />
               {collisionNote}
-              <p className="text-[11px] text-neutral-500">
+              <p className="text-micro text-neutral-500">
                 {runsOn.inBox
                   ? "A fresh clone of the repo's default branch, in a new VM."
                   : typedFallback
@@ -1021,7 +1021,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
                   onKeyDown={onEnter}
                 />
                 {!canServerClone && !runsOn.inBox && (
-                  <p className="text-[11px] text-neutral-500">
+                  <p className="text-micro text-neutral-500">
                     No git account is linked to this workspace, so the clone runs in a terminal tab
                     with the server's own git credentials. Public repositories work as-is.
                   </p>
@@ -1056,7 +1056,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
               >
                 <ArrowLeft size={12} /> Back
               </button>
-              <p className="text-[11px] text-neutral-500">
+              <p className="text-micro text-neutral-500">
                 <span className="text-neutral-300">{name}</span> will be created, then this runs in a
                 terminal tab so you can watch it and answer any prompts:
               </p>

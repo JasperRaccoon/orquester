@@ -17,7 +17,7 @@ export const linkErrorMessage = (e: unknown): string =>
 /** One numbered step of a sign-in. */
 export const LinkStep: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <li className="min-w-0 space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/60 p-3">
-    <p className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">{title}</p>
+    <p className="text-micro font-medium text-neutral-500">{title}</p>
     {children}
   </li>
 );

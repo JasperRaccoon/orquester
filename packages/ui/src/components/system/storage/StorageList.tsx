@@ -127,7 +127,7 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
         aria-hidden="true"
         className={cn(
           COLUMNS,
-          "border-b border-neutral-800 bg-neutral-900/60 px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-neutral-500"
+          "border-b border-neutral-800 bg-neutral-900/60 px-3 py-1.5 text-micro font-medium  text-neutral-500"
         )}
       >
         <span />
@@ -187,7 +187,7 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
               className={cn(
                 COLUMNS,
                 "group px-3 py-1.5 text-xs outline-none transition-colors motion-reduce:transition-none coarse:py-2.5",
-                "hover:bg-neutral-800/50 focus-visible:bg-neutral-800/70 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+                "hover:bg-neutral-800/50 focus-visible:bg-neutral-800/70 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
                 "active:bg-neutral-800/70 coarse:select-none coarse:[-webkit-touch-callout:none]",
                 openable && "cursor-pointer"
               )}
@@ -213,7 +213,7 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
               </span>
               <span className="text-right tabular-nums">
                 <span className="block text-neutral-200">{formatBytes(node.sizeBytes)}</span>
-                {share && <span className="block text-[10px] text-neutral-500 sm:hidden">{share}</span>}
+                {share && <span className="block text-micro text-neutral-500 sm:hidden">{share}</span>}
               </span>
               <span className="hidden text-right tabular-nums text-neutral-400 sm:block">{share ?? "—"}</span>
               <span className="hidden text-right tabular-nums text-neutral-500 sm:block">

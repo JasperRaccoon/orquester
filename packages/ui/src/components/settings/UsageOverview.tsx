@@ -97,7 +97,7 @@ const AgentCard: React.FC<{
             <p className="truncate text-sm font-medium text-neutral-100">{labelForAgent(agent.id)}</p>
             {agent.plan && <Badge>{agent.plan}</Badge>}
           </div>
-          <p className="truncate text-[11px] text-neutral-500">
+          <p className="truncate text-micro text-neutral-500">
             {!hasData
               ? "Signed in — usage updating…"
               : agent.asOf
@@ -173,7 +173,7 @@ const AgentCard: React.FC<{
             showPace={showPace}
           />
         ) : (
-          <p className="py-1 text-center text-[11px] text-neutral-500">No quota windows reported yet.</p>
+          <p className="py-1 text-center text-micro text-neutral-500">No quota windows reported yet.</p>
         )}
       </div>
     </article>
@@ -191,7 +191,7 @@ const MissingCard: React.FC<{ id: string }> = ({ id }) => (
           <p className="truncate text-sm font-medium text-neutral-400">{labelForAgent(id)}</p>
           <Badge>Not logged in</Badge>
         </div>
-        <p className="mt-0.5 text-[11px] leading-snug text-neutral-500">To see its quota, {usageLoginHint(id)}.</p>
+        <p className="mt-0.5 text-micro leading-snug text-neutral-500">To see its quota, {usageLoginHint(id)}.</p>
       </div>
     </div>
   </article>

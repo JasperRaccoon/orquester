@@ -88,13 +88,13 @@ export const LoopLimitStepper: React.FC<{
         className={cn(
           "w-14 rounded-md border border-neutral-800 bg-neutral-950/60 text-center tabular-nums text-neutral-100",
           "hover:border-neutral-700 focus:border-neutral-600 focus:outline-none disabled:opacity-50",
-          sheet ? "h-11 text-base" : "h-8 text-[13px]"
+          sheet ? "h-11 text-base" : "h-8 text-ui"
         )}
       />
       <button type="button" aria-label="One loop more" disabled={disabled || value >= max} onClick={() => onValue(clampMaxLoops(value + 1))} className={button}>
         <Plus size={sheet ? 18 : 14} aria-hidden />
       </button>
-      <span className={cn("min-w-0 pl-1 text-neutral-500", sheet ? "text-[13px]" : "text-[12px]")}>
+      <span className={cn("min-w-0 pl-1 text-neutral-500", sheet ? "text-ui" : "text-xs")}>
         {value === 1 ? "time per run" : "times per run"} · {min}–{max}
       </span>
     </div>
@@ -115,24 +115,24 @@ export const LoopSettingsForm: React.FC<{
   return (
     <div className="space-y-4">
       <div className="space-y-1.5">
-        <div id={limitId} className={cn("font-medium text-neutral-200", sheet ? "text-[14px]" : "text-[12.5px]")}>
+        <div id={limitId} className={cn("font-medium text-neutral-200", sheet ? "text-sm" : "text-xs")}>
           Loop at most
         </div>
         <LoopLimitStepper value={loop.maxLoops} onValue={(maxLoops) => onChange({ maxLoops })} sheet={sheet} labelId={limitId} />
-        <p className="text-[11.5px] leading-4 text-neutral-500">
+        <p className="text-micro leading-4 text-neutral-500">
           {resetNames.length > 0 ? <>Runs again: {listWords(resetNames, "and")}. </> : null}
           {LOOP_HINT}
         </p>
       </div>
       <div className="space-y-1.5">
-        <div className={cn("font-medium text-neutral-200", sheet ? "text-[14px]" : "text-[12.5px]")}>Each agent step it runs again</div>
+        <div className={cn("font-medium text-neutral-200", sheet ? "text-sm" : "text-xs")}>Each agent step it runs again</div>
         <RadioCards
           ariaLabel="Each agent step the loop runs again"
           value={loop.session}
           onValue={(session) => onChange({ session })}
           options={LOOP_SESSION_OPTIONS.map((option) => ({ value: option.id, label: option.label, description: option.hint }))}
         />
-        <p className="text-[11.5px] leading-4 text-neutral-500">
+        <p className="text-micro leading-4 text-neutral-500">
           {agentNames.length > 0
             ? `Applies to ${listWords(agentNames, "and")}. If a chat can't be continued, that step starts a new one and its pass says why.`
             : "No agent step runs again in this loop, so this changes nothing yet."}
@@ -170,11 +170,11 @@ export const EdgeDetails: React.FC<EdgeDetailsProps> = ({ workflow, edgeId, prob
   const action = cn(
     "inline-flex max-w-full items-center justify-center gap-1.5 rounded-md px-3 font-medium transition-colors disabled:pointer-events-none disabled:opacity-40",
     FOCUS_RING,
-    sheet ? "h-11 text-[14px]" : "h-8 text-xs"
+    sheet ? "h-11 text-sm" : "h-8 text-xs"
   );
 
   return (
-    <div className={cn("space-y-4", sheet ? "text-[14px]" : "text-[12.5px]")}>
+    <div className={cn("space-y-4", sheet ? "text-sm" : "text-xs")}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-neutral-400">
         {name(edge.source, source?.name ?? edge.source)}
         {handleLabel !== "success" ? <span className="text-neutral-500">· {handleLabel}</span> : null}
@@ -230,7 +230,7 @@ export const EdgeDetails: React.FC<EdgeDetailsProps> = ({ workflow, edgeId, prob
                 <IterationCcw size={sheet ? 16 : 13} aria-hidden />
                 Make it a loop (max {WORKFLOW_LIMITS.defaultLoop.maxLoops})
               </button>
-              {conversion.toLoop ? <p className="text-[11.5px] leading-4 text-neutral-400">{conversion.toLoop}</p> : null}
+              {conversion.toLoop ? <p className="text-micro leading-4 text-neutral-400">{conversion.toLoop}</p> : null}
             </div>
           </Callout>
         ) : null}
@@ -270,7 +270,7 @@ export const EdgeInspector: React.FC<
         >
           {edge?.loop ? <IterationCcw size={14} /> : <ArrowRight size={14} />}
         </span>
-        <h2 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-neutral-100">{edge?.loop ? "Loop" : "Connection"}</h2>
+        <h2 className="min-w-0 flex-1 truncate text-ui font-semibold text-neutral-100">{edge?.loop ? "Loop" : "Connection"}</h2>
         <IconButton label="Close" onClick={onClose}>
           <X size={15} />
         </IconButton>

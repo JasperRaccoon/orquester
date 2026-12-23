@@ -27,7 +27,7 @@ export interface ComposerPrimaryActionsProps {
 
 const ROUND =
   "ac-press inline-flex shrink-0 items-center justify-center rounded-full " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent " +
   "disabled:pointer-events-none disabled:opacity-30";
 
 /**

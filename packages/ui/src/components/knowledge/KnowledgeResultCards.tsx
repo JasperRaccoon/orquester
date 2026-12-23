@@ -41,17 +41,17 @@ const MatchLine: React.FC<{ match: KnowledgeEntryMatch }> = ({ match }) => {
         {BAND_LABEL[match.band]}
       </Badge>
       {viaBadges(match).map((badge) => (
-        <span key={badge.key} className="inline-flex max-w-[14rem] items-center truncate rounded-full border border-neutral-800 px-1.5 py-px text-[10px] text-neutral-400">
+        <span key={badge.key} className="inline-flex max-w-[14rem] items-center truncate rounded-full border border-neutral-800 px-1.5 py-px text-micro text-neutral-400">
           {badge.label}
         </span>
       ))}
-      {passage && <span className="text-[10.5px] text-neutral-500">{passage}</span>}
+      {passage && <span className="text-micro text-neutral-500">{passage}</span>}
     </span>
   );
 };
 
 const LinkState: React.FC<{ entry: KnowledgeEntrySummary }> = ({ entry }) => (
-  <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-neutral-500">
+  <span className="ml-auto inline-flex items-center gap-1 text-micro text-neutral-500">
     {entry.linkState === "pending" ? (
       "Not linked yet"
     ) : entry.linkState === "failed" ? (
@@ -88,14 +88,14 @@ export const EntryCard: React.FC<{
         {...RESULT_PROPS}
         className={cn(
           "w-full space-y-1.5 rounded-lg border px-3.5 py-3 text-left transition-colors duration-150",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           selected ? "border-neutral-600 bg-neutral-900" : "border-neutral-800 hover:border-neutral-700 hover:bg-neutral-900/60 active:bg-neutral-900"
         )}
       >
-        <span className={cn("block text-[13px] font-medium leading-snug text-neutral-100 [overflow-wrap:anywhere]", onLessLike ? "pr-7 coarse:pr-10" : null)}>
+        <span className={cn("block text-ui font-medium leading-snug text-neutral-100 [overflow-wrap:anywhere]", onLessLike ? "pr-7 coarse:pr-10" : null)}>
           <Highlighted text={title} terms={terms} />
         </span>
-        {(byline || date) && <span className="block text-[11.5px] text-neutral-500 [overflow-wrap:anywhere]">{[byline, date].filter(Boolean).join(" · ")}</span>}
+        {(byline || date) && <span className="block text-micro text-neutral-500 [overflow-wrap:anywhere]">{[byline, date].filter(Boolean).join(" · ")}</span>}
         {entry.snippet && (
           <span className="line-clamp-2 block text-xs leading-relaxed text-neutral-400">
             <Highlighted text={entry.snippet} terms={terms} />
@@ -137,17 +137,17 @@ export const ConceptHitCard: React.FC<{
         {...RESULT_PROPS}
         className={cn(
           "w-full space-y-1 rounded-lg border border-dashed px-3.5 py-2.5 text-left transition-colors duration-150",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           selected ? "border-neutral-600 bg-neutral-900" : "border-neutral-800 hover:border-neutral-700 hover:bg-neutral-900/60 active:bg-neutral-900"
         )}
       >
-        <span className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-wide text-neutral-500">
+        <span className="flex items-center gap-1.5 text-micro font-medium text-neutral-500">
           <Waypoints size={11} /> Concept · {hit.concept.type}
         </span>
-        <span className="block text-[13px] font-medium leading-snug text-neutral-100 [overflow-wrap:anywhere]">{hit.concept.name}</span>
+        <span className="block text-ui font-medium leading-snug text-neutral-100 [overflow-wrap:anywhere]">{hit.concept.name}</span>
         {hit.concept.description && <span className="line-clamp-2 block text-xs leading-relaxed text-neutral-400">{hit.concept.description}</span>}
         {count > 0 && (
-          <span className="line-clamp-2 block text-[11px] text-neutral-500 [overflow-wrap:anywhere]">
+          <span className="line-clamp-2 block text-micro text-neutral-500 [overflow-wrap:anywhere]">
             {from.length > 0 ? `From ${from.join(", ")}` : `From ${count} ${count === 1 ? "entry" : "entries"}`}
           </span>
         )}
@@ -167,8 +167,8 @@ export const RediscoverStrip: React.FC<{
     {/* The hint beside the title where there is room, under it where narrow (it would truncate to a word). */}
     <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5">
       <History size={13} className="shrink-0 text-neutral-500" />
-      <h3 className="text-[12px] font-medium text-neutral-200">Rediscover</h3>
-      <span className="min-w-0 flex-1 truncate text-[11px] text-neutral-500 [@container(width<40rem)]:order-last [@container(width<40rem)]:basis-full [@container(width<40rem)]:whitespace-normal">
+      <h3 className="text-xs font-medium text-neutral-200">Rediscover</h3>
+      <span className="min-w-0 flex-1 truncate text-micro text-neutral-500 [@container(width<40rem)]:order-last [@container(width<40rem)]:basis-full [@container(width<40rem)]:whitespace-normal">
         Older entries close to what you saved this week
       </span>
       <IconButton label="Dismiss Rediscover" onClick={onDismiss} className="ml-auto h-6 w-6 shrink-0 coarse:-my-2">
@@ -186,12 +186,12 @@ export const RediscoverStrip: React.FC<{
               onClick={() => onSelect(entry.id)}
               className={cn(
                 "h-full w-full space-y-0.5 rounded-md border px-2.5 py-2 text-left transition-colors duration-150",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                 selectedId === entry.id ? "border-neutral-600 bg-neutral-900" : "border-neutral-800 hover:border-neutral-700 hover:bg-neutral-900/60"
               )}
             >
-              <span className="line-clamp-2 block text-[12px] font-medium leading-snug text-neutral-100">{entry.title || "Untitled"}</span>
-              {meta && <span className="block truncate text-[10.5px] text-neutral-500">{meta}</span>}
+              <span className="line-clamp-2 block text-xs font-medium leading-snug text-neutral-100">{entry.title || "Untitled"}</span>
+              {meta && <span className="block truncate text-micro text-neutral-500">{meta}</span>}
             </button>
           </li>
         );

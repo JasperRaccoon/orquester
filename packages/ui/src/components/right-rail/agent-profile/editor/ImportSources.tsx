@@ -170,20 +170,20 @@ export const CandidateChecklist: React.FC<{
                 />
                 <span className="min-w-0 flex-1">
                   <span className="flex min-w-0 items-start gap-2">
-                    <span className="min-w-0 font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={candidate.name}>
+                    <span className="min-w-0 font-mono text-ui leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={candidate.name}>
                       {candidate.name}
                     </span>
-                    <span className="mt-0.5 shrink-0 rounded border border-neutral-700 px-1 text-[10px] uppercase tracking-wide text-neutral-400">
+                    <span className="mt-0.5 shrink-0 rounded border border-neutral-700 px-1 text-micro text-neutral-400">
                       {candidate.kind}
                     </span>
                     {candidate.exists ? (
-                      <span className="mt-0.5 shrink-0 rounded border border-warn-500/40 px-1 text-[10px] text-warn">exists</span>
+                      <span className="mt-0.5 shrink-0 rounded border border-warn-500/40 px-1 text-micro text-warn">exists</span>
                     ) : null}
                   </span>
                   {candidate.description ? (
                     <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{candidate.description}</span>
                   ) : null}
-                  <span className="block truncate text-[11px] text-neutral-600" title={candidate.ref}>
+                  <span className="block truncate text-micro text-neutral-600" title={candidate.ref}>
                     {candidate.ref}
                   </span>
                 </span>
@@ -198,7 +198,7 @@ export const CandidateChecklist: React.FC<{
 };
 
 const NotesList: React.FC<{ notes: readonly string[] }> = ({ notes }) => (
-  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-neutral-500 [overflow-wrap:anywhere]">
+  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-micro text-neutral-500 [overflow-wrap:anywhere]">
     {notes.map((note) => (
       <li key={note}>{note}</li>
     ))}
@@ -431,7 +431,7 @@ export const UploadSource: React.FC<{
         <SmallButton onClick={pick} disabled={uploading} aria-describedby={`${ids}-file-hint`}>
           {fileName ? "Choose another file" : "Choose a file"}
         </SmallButton>
-        <p id={`${ids}-file-hint`} className="text-[11px] text-neutral-500">
+        <p id={`${ids}-file-hint`} className="text-micro text-neutral-500">
           A zip may hold several SKILL.md folders or command files; you pick which to import.
         </p>
         {fileName ? (
@@ -580,7 +580,7 @@ export const CopySource: React.FC<{
           legend={`${agentLabel(from)}'s ${noun}`}
         />
       ) : null}
-      <p className="text-[11px] leading-4 text-neutral-500">
+      <p className="text-micro leading-4 text-neutral-500">
         Frontmatter keys {agentLabel(agent)} does not know are dropped, and the copy says which.
       </p>
     </EditorShell>
@@ -622,7 +622,7 @@ const CopyItemList: React.FC<{
                   className={cn("mt-0.5 shrink-0 accent-neutral-300", touch ? "h-5 w-5" : "h-4 w-4", FOCUS_RING)}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="block font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={item.name}>
+                  <span className="block font-mono text-ui leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={item.name}>
                     {item.name}
                   </span>
                   {item.description ? (

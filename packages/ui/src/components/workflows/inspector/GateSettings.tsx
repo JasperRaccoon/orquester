@@ -214,7 +214,7 @@ const ChoiceCard: React.FC<{
             <Trash2 size={12} />
           </IconButton>
         </div>
-        {label.error ? <p className="px-1 text-[11px] leading-4 text-danger">{label.error}</p> : null}
+        {label.error ? <p className="px-1 text-micro leading-4 text-danger">{label.error}</p> : null}
 
         <ConfigField
           path={`${field}.id`}
@@ -239,10 +239,10 @@ const ChoiceCard: React.FC<{
               setDraft(next);
               if (next !== choice.id && WORKFLOW_CHOICE_ID_PATTERN.test(next) && !others.includes(next)) onId(next);
             }}
-            className="font-mono text-[12.5px]"
+            className="font-mono text-xs"
           />
         </ConfigField>
-        {draftError ? <p className="-mt-1.5 text-[11px] leading-4 text-danger">{draftError}</p> : null}
+        {draftError ? <p className="-mt-1.5 text-micro leading-4 text-danger">{draftError}</p> : null}
 
         <ConfigField path={`${field}.color`} label="Colour">
           <Segmented<WorkflowGateChoiceColor>
@@ -358,11 +358,11 @@ const ChoicesSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
           Add a choice
         </SmallButton>
         {choices.length >= LIMIT.gateChoices.max ? (
-          <span className="text-[11px] text-neutral-500">At most {LIMIT.gateChoices.max} choices.</span>
+          <span className="text-micro text-neutral-500">At most {LIMIT.gateChoices.max} choices.</span>
         ) : null}
       </div>
       {unwired.length > 0 && unwired.length < choices.length ? (
-        <p className="text-[11px] leading-4 text-neutral-500">
+        <p className="text-micro leading-4 text-neutral-500">
           {unwired.map((choice) => `“${choice.label || choice.id}”`).join(", ")} {unwired.length === 1 ? "is" : "are"} not wired: choosing{" "}
           {unwired.length === 1 ? "it" : "one"} ends that path.
         </p>
@@ -664,7 +664,7 @@ const TimeoutSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
                     ) : null}
                   </SelectInput>
                 </ConfigField>
-                {!known ? <p className="text-[11px] leading-4 text-danger">That choice was removed: pick another, or fail.</p> : null}
+                {!known ? <p className="text-micro leading-4 text-danger">That choice was removed: pick another, or fail.</p> : null}
               </div>
             ) : null
           }

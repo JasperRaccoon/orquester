@@ -12,7 +12,7 @@ export const CountPill: React.FC<{
   <span
     title={title}
     className={cn(
-      "inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center gap-1 rounded-full px-1.5 text-[11px] font-medium tabular-nums",
+      "inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center gap-1 rounded-full px-1.5 text-micro font-medium tabular-nums",
       tone === "warn" && "bg-warn-soft/60 text-warn",
       tone === "danger" && "bg-danger-soft/60 text-danger",
       tone === "default" && "bg-neutral-800 text-neutral-400",
@@ -30,7 +30,7 @@ export const SectionHeader: React.FC<{
   children?: React.ReactNode;
 }> = ({ title, count, children }) => (
   <div className="flex h-8 items-center gap-2 px-1">
-    <h3 className="min-w-0 truncate text-[13px] font-medium text-neutral-200">{title}</h3>
+    <h3 className="min-w-0 truncate text-ui font-medium text-neutral-200">{title}</h3>
     {count}
     <div className="flex-1" />
     {children}
@@ -59,7 +59,7 @@ export const RowActionsButton: React.FC<{
     className={cn(
       "mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-500 coarse:mr-0 coarse:h-9 coarse:w-9",
       "transition-[color,background-color,opacity] duration-150 hover:bg-neutral-700 hover:text-neutral-200",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
       "opacity-100 can-hover:opacity-0 can-hover:group-focus-within:opacity-100 can-hover:group-hover:opacity-100 can-hover:focus-visible:opacity-100"
     )}
   >

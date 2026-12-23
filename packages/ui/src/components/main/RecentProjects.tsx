@@ -80,7 +80,7 @@ export const RecentProjects: React.FC = () => {
               className={cn(
                 "group flex w-full min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors",
                 "hover:bg-neutral-900 active:bg-neutral-800/70",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
               )}
             >
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-neutral-900 text-neutral-500 transition-colors group-hover:bg-neutral-800 group-hover:text-neutral-300">
@@ -88,9 +88,9 @@ export const RecentProjects: React.FC = () => {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm text-neutral-200">{project.name}</span>
-                <span className="block truncate text-[11px] text-neutral-500">{project.workspace}</span>
+                <span className="block truncate text-micro text-neutral-500">{project.workspace}</span>
               </span>
-              <span className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-neutral-500">
+              <span className="flex shrink-0 items-center gap-1 text-micro tabular-nums text-neutral-500">
                 <Clock3 size={12} aria-hidden />
                 {relativeTime(project.lastInteractedAt)}
               </span>

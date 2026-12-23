@@ -44,7 +44,7 @@ function MarkLabel({ text, failed, className }: { text: string; failed: boolean;
   return (
     <span
       className={cn(
-        "max-w-[14rem] truncate rounded-full px-2 py-0.5 text-[11px] font-medium shadow-md ring-1",
+        "max-w-[14rem] truncate rounded-full px-2 py-0.5 text-micro font-medium shadow-md ring-1",
         failed ? "bg-danger-soft text-danger ring-danger/40" : "bg-neutral-950/90 text-warn ring-warn-500/40",
         className
       )}
@@ -124,7 +124,7 @@ function BubbleMark({ placed, text, icon }: { placed: Placed; text: string; icon
     >
       <span
         className={cn(
-          "inline-flex max-w-[16rem] items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] shadow-lg ring-1",
+          "inline-flex max-w-[16rem] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs shadow-lg ring-1",
           placed.mark.failed ? "bg-danger-soft text-danger ring-danger/40" : "bg-neutral-950/90 text-neutral-100 ring-warn-500/40"
         )}
       >

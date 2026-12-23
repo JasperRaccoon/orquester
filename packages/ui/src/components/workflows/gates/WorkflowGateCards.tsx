@@ -36,8 +36,8 @@ export interface WorkflowGateCardsProps {
 }
 
 const LINK =
-  "inline-flex items-center gap-1 rounded-md px-1.5 text-[11.5px] text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:pointer-events-none disabled:opacity-50";
+  "inline-flex items-center gap-1 rounded-md px-1.5 text-micro text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-50";
 
 const OpenRunButton: React.FC<{ onClick: () => void; disabledReason: string | null; sheet: boolean }> = ({ onClick, disabledReason, sheet }) => (
   <button
@@ -45,7 +45,7 @@ const OpenRunButton: React.FC<{ onClick: () => void; disabledReason: string | nu
     onClick={onClick}
     disabled={disabledReason !== null}
     title={disabledReason ?? "Open the run, this decision selected"}
-    className={cn(LINK, sheet ? "min-h-11 px-3 text-[13px]" : "min-h-7 coarse:min-h-10")}
+    className={cn(LINK, sheet ? "min-h-11 px-3 text-ui" : "min-h-7 coarse:min-h-10")}
   >
     <ArrowUpRight size={12} aria-hidden />
     Open run
@@ -93,16 +93,16 @@ const SheetGate: React.FC<{
         onClick={() => setOpen(true)}
         className={cn(
           "flex min-h-12 w-full min-w-0 items-center gap-2.5 rounded-lg px-3 py-1.5 text-left ring-1 ring-inset transition-colors",
-          "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400",
+          "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
           person ? "bg-warn/10 ring-warn/30 active:bg-warn/15" : "bg-info/10 ring-info/30 active:bg-info/15"
         )}
       >
         <ShieldCheck size={16} aria-hidden className={cn("shrink-0", person ? "text-warn" : "text-info")} />
         <span className="min-w-0 flex-1">
-          <span className={cn("block text-[11px] font-medium uppercase tracking-wider", person ? "text-warn" : "text-info")}>
+          <span className={cn("block text-micro font-medium ", person ? "text-warn" : "text-info")}>
             {person ? "Needs your decision" : `${gate.decider.label} is deciding`}
           </span>
-          <span className="block truncate text-[13.5px] text-neutral-100">{title}</span>
+          <span className="block truncate text-ui text-neutral-100">{title}</span>
         </span>
         <ChevronRight size={16} aria-hidden className="shrink-0 text-neutral-500" />
       </button>
@@ -162,7 +162,7 @@ export const WorkflowGateCards: React.FC<WorkflowGateCardsProps> = ({ workflow, 
             const next = gates[SHOWN];
             if (next) onOpenRun(next);
           }}
-          className={cn(LINK, variant === "sheet" ? "min-h-11 px-3 text-[13px]" : "min-h-7 coarse:min-h-10")}
+          className={cn(LINK, variant === "sheet" ? "min-h-11 px-3 text-ui" : "min-h-7 coarse:min-h-10")}
         >
           +{more} more {more === 1 ? "decision" : "decisions"}
         </button>

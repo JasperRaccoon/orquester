@@ -326,7 +326,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
         ref={triggerRef}
         type="button"
         className={cn(
-          "inline-flex app-no-drag rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "inline-flex app-no-drag rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           // A finger gets at least a 40px target; the trigger itself keeps its look.
           "coarse:min-h-10 coarse:min-w-10 coarse:items-center",
           triggerClassName
@@ -373,8 +373,8 @@ export const Dropdown: React.FC<DropdownProps> = ({
             className={cn(
               // z-[120] so the panel sits above Modal (z-[100]) / BottomSheet
               // (z-[110]) when composed inside one — matches ContextMenu.
-              "z-[120] overflow-y-auto overscroll-contain rounded-md border border-neutral-800",
-              "bg-neutral-900 p-1 shadow-xl shadow-black/40 app-no-drag",
+              "z-[120] overflow-y-auto overscroll-contain rounded-lg border border-neutral-800",
+              "bg-neutral-900 p-1 shadow-xl app-no-drag",
               position.up ? "animate-menu-in-up" : "animate-menu-in",
               "motion-reduce:animate-none",
               focusOnOpen && "focus:outline-none",
@@ -410,7 +410,7 @@ export const DropdownItem: React.FC<DropdownItemProps> = ({
       type="button"
       role="menuitem"
       className={cn(
-        "flex w-full min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-neutral-300",
+        "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui text-neutral-300",
         // A finger gets a 40px row.
         "coarse:py-2.5",
         "transition-colors hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700",
@@ -433,7 +433,7 @@ export const DropdownItem: React.FC<DropdownItemProps> = ({
 };
 
 export const DropdownLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
+  <div className="px-2 pb-1 pt-2 text-micro font-medium text-neutral-500">
     {children}
   </div>
 );
@@ -443,5 +443,5 @@ export const DropdownSeparator: React.FC = () => (
 );
 
 export const DropdownEmpty: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="px-2 py-1.5 text-sm italic text-neutral-500">{children}</div>
+  <div className="px-2 py-1.5 text-ui text-neutral-500">{children}</div>
 );

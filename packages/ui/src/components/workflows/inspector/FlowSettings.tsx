@@ -108,7 +108,7 @@ const RulesGuide: React.FC = () => (
     <GuideItems items={WORKFLOW_RULE_GUIDE} termLabel={ruleTermLabel} />
     {OPERATOR_GROUPS.map((group) => (
       <section key={group.label} className="space-y-1">
-        <h4 className="text-[10.5px] font-semibold uppercase tracking-wide text-neutral-500">{group.label} checks</h4>
+        <h4 className="text-micro font-semibold text-neutral-500">{group.label} checks</h4>
         <GuideItems items={group.ops.map((op) => ({ term: op, text: WORKFLOW_RULE_OPERATOR_GUIDE[op] }))} termLabel={ruleTermLabel} />
       </section>
     ))}
@@ -116,7 +116,7 @@ const RulesGuide: React.FC = () => (
 );
 
 const RulesHelp: React.FC = () => (
-  <span className="flex items-center gap-1 text-[11px] text-neutral-500">
+  <span className="flex items-center gap-1 text-micro text-neutral-500">
     How rules compare
     <HelpTip label="how rules compare" align="end">
       <RulesGuide />
@@ -136,8 +136,8 @@ function ruleMessages(problems: Parameters<typeof problemsAt>[0], field: string)
 
 const Note: React.FC<{ error?: string | null; warning?: string | null }> = ({ error, warning }) => (
   <>
-    {error ? <p className="text-[11px] leading-4 text-danger">{error}</p> : null}
-    {warning ? <p className="text-[11px] leading-4 text-warn">{warning}</p> : null}
+    {error ? <p className="text-micro leading-4 text-danger">{error}</p> : null}
+    {warning ? <p className="text-micro leading-4 text-warn">{warning}</p> : null}
   </>
 );
 
@@ -153,13 +153,13 @@ const RuleRow: React.FC<{
   const messages = ruleMessages(problems, field);
   const unary = isUnaryOperator(rule.op);
   const name = count > 1 ? `Rule ${index + 1}` : "Rule";
-  const label = "pt-1.5 text-[11px] leading-4 text-neutral-500";
+  const label = "pt-1.5 text-micro leading-4 text-neutral-500";
   return (
     <FieldAnchor field={field}>
       <div className="space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/30 p-2.5">
         {count > 1 ? (
           <div className="-mt-0.5 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-neutral-400">{name}</span>
+            <span className="text-micro font-medium text-neutral-400">{name}</span>
             {onRemove ? (
               <IconButton label={`Remove rule ${index + 1}`} tone="danger" size="sm" onClick={onRemove}>
                 <Trash2 size={12} />
@@ -227,7 +227,7 @@ const RuleRow: React.FC<{
             </>
           ) : null}
         </div>
-        <p className="break-words text-[11px] leading-4 text-neutral-500">
+        <p className="break-words text-micro leading-4 text-neutral-500">
           Checks <code className="font-mono text-neutral-400">{ruleText(rule)}</code>
         </p>
         <Note error={messages.rule.error} warning={messages.rule.warning} />
@@ -247,7 +247,7 @@ const RuleList: React.FC<{
 }> = ({ rules, combine, fieldPrefix, lead, onRules, onCombine }) => (
   <div className="space-y-2">
     {rules.length > 1 ? (
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-neutral-400">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-neutral-400">
         <span>{lead}</span>
         <Segmented
           label={`${lead}: all or any rule`}
@@ -264,7 +264,7 @@ const RuleList: React.FC<{
     ) : null}
     {rules.map((rule, index) => (
       <React.Fragment key={index}>
-        {index > 0 ? <div className="pl-2 text-[10.5px] font-medium text-neutral-500">{combine === "all" ? "and" : "or"}</div> : null}
+        {index > 0 ? <div className="pl-2 text-micro font-medium text-neutral-500">{combine === "all" ? "and" : "or"}</div> : null}
         <RuleRow
           rule={rule}
           index={index}
@@ -354,7 +354,7 @@ const CaseCard: React.FC<{
               aria-hidden
               className={cn("transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")}
             />
-            <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-info-soft/40 px-1 text-[10.5px] font-semibold tabular-nums text-info">
+            <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-info-soft/40 px-1 text-micro font-semibold tabular-nums text-info">
               {index + 1}
             </span>
           </ViewButton>
@@ -381,9 +381,9 @@ const CaseCard: React.FC<{
         </div>
         <div className="space-y-1 px-2.5 pb-2">
           <Note error={labelMessages.error} warning={labelMessages.warning ?? note.warning} />
-          {note.hint ? <p className="text-[11px] leading-4 text-neutral-500">{note.hint}</p> : null}
+          {note.hint ? <p className="text-micro leading-4 text-neutral-500">{note.hint}</p> : null}
           {!open ? (
-            <p className="break-words text-[11.5px] leading-4 text-neutral-500">
+            <p className="break-words text-micro leading-4 text-neutral-500">
               When <code className="font-mono text-neutral-400">{rulesSummary(entry.combine, entry.rules)}</code>
             </p>
           ) : null}
@@ -594,15 +594,15 @@ export const MergeSettings: React.FC = () => {
       </FieldAnchor>
       <div className="space-y-1.5">
         <div className="text-xs font-medium text-neutral-400">Its output</div>
-        <p className="text-[11px] leading-4 text-neutral-500">
+        <p className="text-micro leading-4 text-neutral-500">
           One entry per branch that arrived, by block name
           {config.mode === "first" ? " — with “first”, only what had arrived when it ran, usually one" : ""}:
         </p>
-        <pre className="overflow-x-auto rounded-md bg-neutral-950/60 px-2 py-1.5 font-mono text-[11.5px] leading-4 text-neutral-300 ring-1 ring-inset ring-neutral-800">
+        <pre className="overflow-x-auto rounded-md bg-neutral-950/60 px-2 py-1.5 font-mono text-micro leading-4 text-neutral-300 ring-1 ring-inset ring-neutral-800">
           {mergeOutputExample(names)}
         </pre>
-        {names.length < 2 ? <p className="text-[11px] leading-4 text-neutral-500">Wire two or more branches into it.</p> : null}
-        <p className="text-[11px] leading-4 text-neutral-500">A later block reads one branch as</p>
+        {names.length < 2 ? <p className="text-micro leading-4 text-neutral-500">Wire two or more branches into it.</p> : null}
+        <p className="text-micro leading-4 text-neutral-500">A later block reads one branch as</p>
         <CopyChip text={reference} />
       </div>
     </InspectorSection>
@@ -815,7 +815,7 @@ export const SubWorkflowSettings: React.FC = () => {
               onClick={() => useAppStore.getState().openWorkflowTab(currentProjectPath, target.id, { title: target.name })}
               title={`Open “${target.name}” in a tab`}
               className={cn(
-                "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700/70",
+                "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-micro font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700/70",
                 "[.wf-touch_&]:-my-1.5 [.wf-touch_&]:h-9 [.wf-touch_&]:px-2.5",
                 FOCUS_RING
               )}
@@ -836,7 +836,7 @@ export const SubWorkflowSettings: React.FC = () => {
         </SelectInput>
       </ConfigField>
       {target && target.errorCount > 0 ? (
-        <p className="-mt-2 text-[11px] leading-4 text-warn">
+        <p className="-mt-2 text-micro leading-4 text-warn">
           “{target.name}” has {target.errorCount === 1 ? "an error" : `${target.errorCount} errors`}; it won't start until {target.errorCount === 1 ? "it's" : "they're"} fixed.
         </p>
       ) : null}
@@ -860,7 +860,7 @@ export const SubWorkflowSettings: React.FC = () => {
           monospace
           invalid={input.error !== null}
         />
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] leading-4 text-neutral-500">
+        <div className="flex flex-wrap items-center gap-1.5 text-micro leading-4 text-neutral-500">
           <span>That workflow reads it as</span>
           <CopyChip text="{{ trigger.input }}" />
         </div>

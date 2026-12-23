@@ -7,7 +7,7 @@ import { Button, Switch } from "../ui";
 import { SegmentedControl, SettingRow, SettingsSection } from "./primitives";
 
 const field =
-  "w-full min-w-0 max-w-full rounded-lg border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-sm text-neutral-100 transition-colors focus:border-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+  "w-full min-w-0 max-w-full rounded-lg border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-sm text-neutral-100 transition-colors focus:border-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 const shortcutOptions = [
   { value: "auto", label: "Auto" }, { value: "hold", label: "Hold" }, { value: "toggle", label: "Toggle" }
 ] as const;

@@ -50,7 +50,7 @@ export const KnowledgeStatusBar: React.FC<{ status: KnowledgeStatus }> = ({ stat
     <div
       role="status"
       aria-label="Knowledge status"
-      className="flex h-7 shrink-0 items-stretch border-t border-neutral-800 bg-neutral-950 text-[11.5px] text-neutral-500 coarse:h-9"
+      className="flex h-7 shrink-0 items-stretch border-t border-neutral-800 bg-neutral-950 text-micro text-neutral-500 coarse:h-9"
     >
       <Dropdown
         role="dialog"

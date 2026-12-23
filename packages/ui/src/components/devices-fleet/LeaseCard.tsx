@@ -88,19 +88,19 @@ const Thumbnail: React.FC<{
           ) : (
             <DeviceGlyph platform={lease.platform} formFactor={formFactor} size={22} />
           )}
-          {live && unavailable ? <span className="text-[10px] leading-tight">{unavailable}</span> : null}
+          {live && unavailable ? <span className="text-micro leading-tight">{unavailable}</span> : null}
         </div>
       )}
       {note ? (
         <div className="absolute inset-x-1.5 bottom-1.5 flex justify-center">
-          <span className={cn("line-clamp-2 max-w-full rounded-md bg-neutral-950/85 px-1.5 py-0.5 text-center text-[10px] font-medium leading-tight", TONE_TEXT[note.tone])} title={note.label}>
+          <span className={cn("line-clamp-2 max-w-full rounded-md bg-neutral-950/85 px-1.5 py-0.5 text-center text-micro font-medium leading-tight", TONE_TEXT[note.tone])} title={note.label}>
             {lease.state === "starting" ? <Loader2 size={9} aria-hidden className="mr-1 inline animate-spin align-[-1px]" /> : null}
             {note.label}
           </span>
         </div>
       ) : thumb.status === "error" && thumb.error ? (
         <div className="absolute inset-x-1.5 bottom-1.5 flex justify-center">
-          <span className="max-w-full truncate rounded-md bg-neutral-950/85 px-1.5 py-0.5 text-[10px] text-warn" title={thumb.error}>
+          <span className="max-w-full truncate rounded-md bg-neutral-950/85 px-1.5 py-0.5 text-micro text-warn" title={thumb.error}>
             {thumb.error}
           </span>
         </div>
@@ -134,7 +134,7 @@ export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat
         aria-label={open ? `Show ${name} in “${chat.title}”` : `${name} (its chat is not open)`}
         className={cn(
           "flex h-40 w-28 shrink-0 items-center justify-center bg-neutral-950/60 p-2 md:h-56 md:w-full md:p-3 short:md:h-40",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
           open ? "cursor-pointer" : "cursor-default"
         )}
       >
@@ -144,10 +144,10 @@ export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 border-l border-neutral-800/70 p-3 md:border-l-0 md:border-t">
         <div className="flex min-w-0 items-center gap-1.5">
           <DeviceGlyph platform={lease.platform} formFactor={leaseFormFactor(lease)} className="text-neutral-400" />
-          <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-neutral-100" title={name}>
+          <span className="min-w-0 flex-1 truncate text-ui font-medium text-neutral-100" title={name}>
             {name}
           </span>
-          <span className="shrink-0 text-[11px] text-neutral-500">{platformText(lease.platform, lease.osVersion)}</span>
+          <span className="shrink-0 text-micro text-neutral-500">{platformText(lease.platform, lease.osVersion)}</span>
         </div>
 
         <button
@@ -156,7 +156,7 @@ export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat
           disabled={!open}
           className={cn(
             "-mx-1 flex min-w-0 items-center gap-1.5 rounded px-1 text-left text-xs coarse:py-1.5",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
             open ? "text-neutral-300 hover:text-neutral-50" : "text-neutral-500"
           )}
           title={open ? "Open the chat with this device in its Device panel" : "This chat is not open on this server"}
@@ -166,7 +166,7 @@ export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat
           {open ? <ArrowUpRight size={11} aria-hidden className="shrink-0 text-neutral-500" /> : null}
         </button>
 
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-neutral-400">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-micro text-neutral-400">
           {chat.agentName ? <span className="min-w-0 truncate">{chat.agentName}</span> : null}
           <StatusPill
             tone={userDrives ? "info" : "muted"}
@@ -175,7 +175,7 @@ export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat
           />
         </div>
 
-        <div className="flex min-w-0 items-center gap-1.5 text-[11px]" title={lastAction ? `${lastAction.summary} — ${new Date(lastAction.at).toLocaleString()}` : undefined}>
+        <div className="flex min-w-0 items-center gap-1.5 text-micro" title={lastAction ? `${lastAction.summary} — ${new Date(lastAction.at).toLocaleString()}` : undefined}>
           {lastAction ? (
             <>
               {lastAction.ok ? (
@@ -195,7 +195,7 @@ export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat
           )}
         </div>
 
-        <div className="mt-auto flex items-center justify-between gap-2 pt-1 text-[11px] tabular-nums text-neutral-500">
+        <div className="mt-auto flex items-center justify-between gap-2 pt-1 text-micro tabular-nums text-neutral-500">
           <span className="flex items-center gap-1" title="Leased for">
             <Clock size={11} aria-hidden />
             {formatUptime(msSince(lease.createdAt, now))}

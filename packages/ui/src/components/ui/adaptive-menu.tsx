@@ -78,7 +78,7 @@ export const AdaptiveMenu: React.FC<AdaptiveMenuProps> = ({
         aria-haspopup="dialog"
         aria-expanded={open}
         className={cn(
-          "app-no-drag inline-flex rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "app-no-drag inline-flex rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           // A finger gets at least a 40px target; the trigger itself keeps its look.
           "coarse:min-h-10 coarse:min-w-10 coarse:items-center",
           triggerClassName

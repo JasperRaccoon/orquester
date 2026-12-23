@@ -60,7 +60,7 @@ export const ChatLoadingScreen: React.FC<{
             const done = index < current;
             const active = index === current;
             return (
-              <li key={step.kind} className="flex items-center gap-2.5 text-[13px]">
+              <li key={step.kind} className="flex items-center gap-2.5 text-ui">
                 <span className="flex h-4 w-4 shrink-0 items-center justify-center">
                   {done ? (
                     <Check size={14} className="text-ok" />
@@ -93,7 +93,7 @@ export const ChatLoadingScreen: React.FC<{
               <div className="upload-sheen absolute inset-y-0 left-0 w-1/4 rounded-full bg-neutral-500" />
             )}
           </div>
-          <p className="mt-1.5 text-right text-[11px] tabular-nums text-neutral-500">
+          <p className="mt-1.5 text-right text-micro tabular-nums text-neutral-500">
             {stage.kind === "importing"
               ? `${stage.done} / ${stage.total} events · ${percent ?? 0}%`
               : "Long conversations can take a few seconds"}

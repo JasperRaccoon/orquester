@@ -17,22 +17,22 @@ function Row({ row, style }: { row: ActionLogRow; style?: React.CSSProperties })
   return (
     <li
       style={style}
-      className="flex h-[26px] items-center gap-2 px-3 text-[12px] leading-5"
+      className="flex h-[26px] items-center gap-2 px-3 text-xs leading-5"
       title={row.error ? `${row.text} — ${row.error}` : row.text}
       data-actor={row.actor}
       data-failed={row.failed || undefined}
     >
-      <span className="w-[52px] shrink-0 font-mono text-[10.5px] tabular-nums text-neutral-500">{row.time}</span>
+      <span className="w-[52px] shrink-0 font-mono text-micro tabular-nums text-neutral-500">{row.time}</span>
       <span
         className={cn(
-          "w-12 shrink-0 truncate text-[11px]",
+          "w-12 shrink-0 truncate text-micro",
           row.actor === "agent" ? "text-warn" : "text-info"
         )}
       >
         {row.who}
       </span>
       <span className={cn("min-w-0 flex-1 truncate", row.failed ? "text-danger" : "text-neutral-300")}>{row.text}</span>
-      {row.failed ? <span className="max-w-[40%] shrink-0 truncate text-[11px] text-danger/80">{row.error}</span> : null}
+      {row.failed ? <span className="max-w-[40%] shrink-0 truncate text-micro text-danger/80">{row.error}</span> : null}
     </li>
   );
 }
@@ -70,7 +70,7 @@ export function DeviceActionLog(props: {
         type="button"
         onClick={props.onToggle}
         aria-expanded={open}
-        className="flex h-9 w-full items-center gap-2 px-3 text-left text-[12px] text-neutral-400 transition-colors hover:bg-neutral-900/70 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+        className="flex h-9 w-full items-center gap-2 px-3 text-left text-xs text-neutral-400 transition-colors hover:bg-neutral-900/70 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
       >
         <ListTree size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
         <span className="shrink-0 font-medium text-neutral-300">Activity</span>
@@ -98,7 +98,7 @@ export function DeviceActionLog(props: {
           }}
         >
           {rows.length === 0 ? (
-            <p className="px-3 py-3 text-[12px] text-neutral-500">
+            <p className="px-3 py-3 text-xs text-neutral-500">
               {props.loading ? "Loading…" : props.error ? props.error : "Nothing yet. The agent's taps, typing and screenshots show here, and so do yours."}
             </p>
           ) : windowed ? (

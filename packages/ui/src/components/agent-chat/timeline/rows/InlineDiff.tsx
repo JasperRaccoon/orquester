@@ -29,7 +29,7 @@ export const InlineDiff = React.memo(function InlineDiff({
   const files = React.useMemo(() => splitUnifiedDiff(diff), [diff]);
   if (files.length === 0) {
     return (
-      <pre className="ac-scroll-thin max-h-64 select-text overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-neutral-400">
+      <pre className="ac-scroll-thin max-h-64 select-text overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono text-micro leading-relaxed text-neutral-400">
         {diff}
       </pre>
     );
@@ -45,7 +45,7 @@ export const InlineDiff = React.memo(function InlineDiff({
             <span className="min-w-0 flex-1 truncate font-mono text-xs text-neutral-300" title={file.path}>
               {shortenPath(file.path, workspaceRoot)}
             </span>
-            <span className="ac-tabular shrink-0 font-mono text-[10px]">
+            <span className="ac-tabular shrink-0 font-mono text-micro">
               <span className="text-[color:var(--diff-add-fg)]">+{stat.additions}</span>{" "}
               <span className="text-[color:var(--diff-del-fg)]">−{stat.deletions}</span>
             </span>
@@ -57,7 +57,7 @@ export const InlineDiff = React.memo(function InlineDiff({
               <button
                 type="button"
                 onClick={() => onOpenFile(file.path)}
-                className="flex w-full min-w-0 items-center gap-2 bg-neutral-900/60 px-2 py-1 text-left transition-colors hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-9"
+                className="flex w-full min-w-0 items-center gap-2 bg-neutral-900/60 px-2 py-1 text-left transition-colors hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-9"
               >
                 {heading}
               </button>
@@ -67,7 +67,7 @@ export const InlineDiff = React.memo(function InlineDiff({
             {file.binary ? (
               <div className="px-2 py-1 text-xs italic text-neutral-600">Binary file</div>
             ) : (
-              <div className="ac-scroll-thin max-h-64 select-text overflow-auto overscroll-contain font-mono text-[11px] leading-5 short:max-h-48">
+              <div className="ac-scroll-thin max-h-64 select-text overflow-auto overscroll-contain font-mono text-micro leading-5 short:max-h-48">
                 {parsed.hunks.map((hunk, hunkIndex) => (
                   // A hunk's position within one patch is stable.
                   // eslint-disable-next-line react/no-array-index-key

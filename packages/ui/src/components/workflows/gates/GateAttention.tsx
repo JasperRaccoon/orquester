@@ -31,7 +31,7 @@ export const GateAttentionRows: React.FC<GateAttentionRowsProps> = ({ rows, now,
   if (rows.length === 0) return null;
   return (
     <div className="pb-1">
-      <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-neutral-600">Needs you</div>
+      <div className="px-2 pb-1 pt-2 text-micro font-medium text-neutral-600">Needs you</div>
       <ul>
         {rows.map((row) => {
           const age = formatAgo(row.openedAt, now);
@@ -44,7 +44,7 @@ export const GateAttentionRows: React.FC<GateAttentionRowsProps> = ({ rows, now,
                 aria-label={`${row.workflowName} needs your decision: ${row.question}${row.projectName ? `, in ${row.projectName}` : ""}${age ? `, asked ${age}` : ""}`}
                 className={cn(
                   "flex w-full min-w-0 items-center gap-2 rounded px-2 text-left text-sm text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                   touch ? "min-h-11 py-1" : "py-1.5"
                 )}
               >
@@ -54,10 +54,10 @@ export const GateAttentionRows: React.FC<GateAttentionRowsProps> = ({ rows, now,
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{row.workflowName}</span>
-                  <span className="block truncate text-[11px] leading-4 text-warn/90">{row.question}</span>
-                  {row.projectName ? <span className="block truncate text-[10.5px] leading-4 text-neutral-500">{row.projectName}</span> : null}
+                  <span className="block truncate text-micro leading-4 text-warn/90">{row.question}</span>
+                  {row.projectName ? <span className="block truncate text-micro leading-4 text-neutral-500">{row.projectName}</span> : null}
                 </span>
-                {age ? <span className="shrink-0 self-start pt-0.5 text-[10px] text-neutral-500">{age}</span> : null}
+                {age ? <span className="shrink-0 self-start pt-0.5 text-micro text-neutral-500">{age}</span> : null}
               </button>
             </li>
           );

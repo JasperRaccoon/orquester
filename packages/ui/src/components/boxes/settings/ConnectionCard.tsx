@@ -325,7 +325,7 @@ export const ConnectionCard: React.FC = () => {
           {settings.tailscale.policySnippet && (
             <div className="space-y-1.5">
               <CopyBlock label="Tailnet policy" ariaLabel="Copy the policy snippet" text={settings.tailscale.policySnippet} />
-              <p className="text-[11px] leading-relaxed text-neutral-500">
+              <p className="text-micro leading-relaxed text-neutral-500">
                 Paste it into your tailnet policy (Access controls). It lets boxes tagged tag:orq-box reach only this server's port.
               </p>
             </div>
@@ -401,7 +401,7 @@ const CopyBlock: React.FC<{ label: string; ariaLabel: string; text: string }> = 
           {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "Copied" : "Copy"}
         </Button>
       </div>
-      <pre className="max-h-48 overflow-auto overscroll-contain rounded-md border border-neutral-800 bg-neutral-950 px-3 py-2 text-[11px] leading-relaxed text-neutral-300">
+      <pre className="max-h-48 overflow-auto overscroll-contain rounded-md border border-neutral-800 bg-neutral-950 px-3 py-2 text-micro leading-relaxed text-neutral-300">
         <code>{text}</code>
       </pre>
     </div>

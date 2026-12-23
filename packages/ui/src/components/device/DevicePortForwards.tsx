@@ -82,25 +82,25 @@ export function DevicePortForwards(props: {
   };
 
   const inputClass =
-    "h-6 w-[4.5rem] rounded border border-neutral-700 bg-neutral-900 px-1.5 text-base text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none sm:text-[11.5px] coarse:h-9 coarse:w-20";
+    "h-6 w-[4.5rem] rounded border border-neutral-700 bg-neutral-900 px-1.5 text-base text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none sm:text-micro coarse:h-9 coarse:w-20";
 
   return (
     <section className="shrink-0 border-t border-neutral-800/80 px-3 py-1.5" aria-label="Port forwards">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-neutral-500" title="Ports of this chat's project the device reaches on its own localhost">
+        <span className="inline-flex shrink-0 items-center gap-1 text-micro text-neutral-500" title="Ports of this chat's project the device reaches on its own localhost">
           <Cable size={12} aria-hidden />
           Ports
         </span>
-        {forwards.length === 0 && !adding ? <span className="text-[11px] text-neutral-600">none</span> : null}
+        {forwards.length === 0 && !adding ? <span className="text-micro text-neutral-600">none</span> : null}
         {forwards.map((forward) => (
-          <span key={forward.devicePort} className="inline-flex items-center gap-1 rounded-full bg-neutral-800/80 py-0.5 pl-2 pr-0.5 text-[11px] text-neutral-300" title={`localhost:${forward.devicePort} on the device → the project's port ${forward.targetPort}${forward.auto ? " (added by Orquester)" : ""}`}>
+          <span key={forward.devicePort} className="inline-flex items-center gap-1 rounded-full bg-neutral-800/80 py-0.5 pl-2 pr-0.5 text-micro text-neutral-300" title={`localhost:${forward.devicePort} on the device → the project's port ${forward.targetPort}${forward.auto ? " (added by Orquester)" : ""}`}>
             {forwardLabel(forward)}
             <button
               type="button"
               onClick={() => remove(forward.devicePort)}
               disabled={saving !== null}
               aria-label={`Stop forwarding port ${forward.devicePort}`}
-              className="flex h-4 w-4 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-700 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50 coarse:h-7 coarse:w-7"
+              className="flex h-4 w-4 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-700 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 coarse:h-7 coarse:w-7"
             >
               {saving === forward.devicePort ? <Loader2 size={10} className="animate-spin" aria-hidden /> : <X size={10} aria-hidden />}
             </button>
@@ -110,7 +110,7 @@ export function DevicePortForwards(props: {
           <button
             type="button"
             onClick={() => setAdding(true)}
-            className="inline-flex items-center gap-0.5 rounded px-1 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-8 coarse:px-2"
+            className="inline-flex items-center gap-0.5 rounded px-1 text-micro text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-8 coarse:px-2"
           >
             <Plus size={11} aria-hidden />
             Add port
@@ -120,12 +120,12 @@ export function DevicePortForwards(props: {
       {adding ? (
         <form onSubmit={add} className="mt-1.5 flex flex-wrap items-center gap-1.5">
           <input aria-label="Port on the device" inputMode="numeric" placeholder="Device" value={devicePort} onChange={(event) => setDevicePort(event.target.value)} className={inputClass} autoFocus />
-          <span className="text-[11px] text-neutral-500">→ project</span>
+          <span className="text-micro text-neutral-500">→ project</span>
           <input aria-label="Port of the project (default: the same)" inputMode="numeric" placeholder="Same" value={targetPort} onChange={(event) => setTargetPort(event.target.value)} className={inputClass} />
           <button
             type="submit"
             disabled={saving !== null}
-            className="inline-flex h-6 items-center gap-1 rounded bg-neutral-100 px-2 text-[11px] font-medium text-neutral-900 transition-colors hover:bg-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 disabled:opacity-50 coarse:h-9 coarse:px-3"
+            className="inline-flex h-6 items-center gap-1 rounded bg-neutral-100 px-2 text-micro font-medium text-neutral-900 transition-colors hover:bg-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 coarse:h-9 coarse:px-3"
           >
             {saving === "add" ? <Loader2 size={11} className="animate-spin" aria-hidden /> : null}
             Forward
@@ -136,12 +136,12 @@ export function DevicePortForwards(props: {
               setAdding(false);
               setError(null);
             }}
-            className="h-6 rounded px-1.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-9 coarse:px-3"
+            className="h-6 rounded px-1.5 text-micro text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-9 coarse:px-3"
           >
             Cancel
           </button>
           {error ? (
-            <p role="alert" className="w-full text-[11px] text-danger [overflow-wrap:anywhere]">
+            <p role="alert" className="w-full text-micro text-danger [overflow-wrap:anywhere]">
               {error}
             </p>
           ) : null}

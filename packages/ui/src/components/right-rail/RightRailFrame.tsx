@@ -108,7 +108,11 @@ export const RightRailRow: React.FC<RightRailRowProps> = ({
     <div
       ref={setRow}
       className={cn(
-        "relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
+        "relative flex min-h-0 min-w-0 flex-1 overflow-hidden md:gap-1.5 md:pb-1.5 short:!pb-0",
+        // With no rail beside it, the pane keeps the frame's margin itself.
+        projectPath === null && "md:pr-1.5",
+        // The tab content is a pane on the shell's frame; a phone gives it the whole screen.
+        "md:[&>:first-child]:rounded-xl md:[&>:first-child]:border md:[&>:first-child]:border-neutral-800",
         isolateContent && "[&>:first-child]:isolate"
       )}
     >
@@ -121,7 +125,7 @@ export const RightRailRow: React.FC<RightRailRowProps> = ({
           aria-hidden
           data-right-rail-scrim=""
           onClick={closeDock}
-          className="absolute inset-y-0 left-0 right-11 z-20 bg-black/50 animate-fade-in motion-reduce:animate-none"
+          className="absolute inset-y-0 left-0 right-11 z-20 rounded-xl bg-black/50 animate-fade-in motion-reduce:animate-none"
         />
       ) : null}
       {projectPath !== null && open !== null ? (

@@ -98,9 +98,9 @@ const DraftNameInput: React.FC<{
           setDraft(applied ? null : text);
         }}
         onBlur={() => setDraft(null)}
-        className="font-mono text-[12px]"
+        className="font-mono text-xs"
       />
-      {refused ? <p className="mt-0.5 text-[11px] leading-4 text-warn">{refusal}</p> : null}
+      {refused ? <p className="mt-0.5 text-micro leading-4 text-warn">{refusal}</p> : null}
     </div>
   );
 };
@@ -142,7 +142,7 @@ const OutcomeRow: React.FC<{ outcome: WorkflowOutcomeDecl; index: number; count:
     <FieldAnchor field={field}>
       <div className="space-y-2 rounded-xl border border-neutral-800 bg-neutral-900/60 p-2.5">
         <div className="flex items-start gap-1">
-          <span className="mt-1.5 flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-info-soft/40 px-1 text-[10.5px] font-semibold tabular-nums text-info">{index + 1}</span>
+          <span className="mt-1.5 flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-info-soft/40 px-1 text-micro font-semibold tabular-nums text-info">{index + 1}</span>
           <TextInput
             value={outcome.label ?? ""}
             aria-label={`Outcome ${index + 1} label`}
@@ -295,7 +295,7 @@ const OutputRow: React.FC<{ output: WorkflowOutputDecl; index: number; count: nu
             <Trash2 size={12} />
           </IconButton>
         </div>
-        {nameMessages.error ? <p className="text-[11px] leading-4 text-danger">{nameMessages.error}</p> : null}
+        {nameMessages.error ? <p className="text-micro leading-4 text-danger">{nameMessages.error}</p> : null}
         <Field label="Type">
           <SelectInput value={output.type} onValue={(type) => replace((current) => withOutputType(current, type as WorkflowOutputType), "output-type")}>
             {WORKFLOW_OUTPUT_TYPES.map((type) => (
@@ -390,7 +390,7 @@ export const AgentReportSection: React.FC<{ config: AgentBlockConfig }> = ({ con
       />
       {hasOutcomes ? (
         <FieldAnchor field="config.outcomes" className="space-y-2">
-          {outcomesMessages.error ? <p className="text-[11px] leading-4 text-danger">{outcomesMessages.error}</p> : null}
+          {outcomesMessages.error ? <p className="text-micro leading-4 text-danger">{outcomesMessages.error}</p> : null}
           {outcomes.map((outcome, index) => (
             <OutcomeRow
               key={outcomeKeys.keys[index] ?? `extra-${index}`}
@@ -414,8 +414,8 @@ export const AgentReportSection: React.FC<{ config: AgentBlockConfig }> = ({ con
       ) : null}
       <FieldAnchor field="config.outputs" className="space-y-2">
         <div className="text-xs font-medium text-neutral-400">Outputs</div>
-        {outputsMessages.error ? <p className="text-[11px] leading-4 text-danger">{outputsMessages.error}</p> : null}
-        {outputs.length === 0 ? <p className="text-[11px] leading-4 text-neutral-500 [overflow-wrap:anywhere]">None. Read them later as nodes.{node.name}.output.outputs.&lt;name&gt;.</p> : null}
+        {outputsMessages.error ? <p className="text-micro leading-4 text-danger">{outputsMessages.error}</p> : null}
+        {outputs.length === 0 ? <p className="text-micro leading-4 text-neutral-500 [overflow-wrap:anywhere]">None. Read them later as nodes.{node.name}.output.outputs.&lt;name&gt;.</p> : null}
         {outputs.map((output, index) => (
           <OutputRow
             key={outputKeys.keys[index] ?? `extra-${index}`}

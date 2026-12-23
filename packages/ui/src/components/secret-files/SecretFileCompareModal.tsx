@@ -130,7 +130,7 @@ const CompareBody: React.FC<{
                   <span className="min-w-0 flex-1 truncate font-mono text-xs text-neutral-200" title={target}>
                     {target}
                   </span>
-                  {file && <span className="shrink-0 text-[11px] text-neutral-500">{secretFileStateText(file)}</span>}
+                  {file && <span className="shrink-0 text-micro text-neutral-500">{secretFileStateText(file)}</span>}
                   {canOpen && targets.length > 1 && (
                     <Button size="sm" variant="ghost" className="h-6 px-2 coarse:h-9 coarse:px-3" onClick={() => openFile(target)}>
                       Open
@@ -199,7 +199,7 @@ const CompareResult: React.FC<{ result: FileCompare }> = ({ result }) => {
                 </span>
                 <span
                   title={badge.title}
-                  className={cn("shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium", badge.className)}
+                  className={cn("shrink-0 rounded-full px-1.5 py-px text-micro font-medium", badge.className)}
                 >
                   {badge.label}
                 </span>
@@ -209,7 +209,7 @@ const CompareResult: React.FC<{ result: FileCompare }> = ({ result }) => {
         </ul>
       )}
       {same > 0 && (
-        <p className="text-[11px] text-neutral-500">
+        <p className="text-micro text-neutral-500">
           {same} {same === 1 ? "variable is" : "variables are"} the same
         </p>
       )}

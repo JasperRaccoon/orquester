@@ -123,7 +123,7 @@ export const ProofPrompt: React.FC<ProofPromptProps> = ({
 
   const fieldError = (field: ProofField) =>
     failure?.field === field ? (
-      <p id={`${id}-${field}-error`} className="text-[11px] text-danger">
+      <p id={`${id}-${field}-error`} className="text-micro text-danger">
         {failure.message}
       </p>
     ) : null;

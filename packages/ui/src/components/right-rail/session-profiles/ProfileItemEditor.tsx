@@ -579,7 +579,7 @@ const MarkdownBody: React.FC<{ kind: MarkdownKind; base?: ItemSaveBase; detail?:
             }}
           />
           {kind === "command" && (scope === "all" || scope.includes("codex")) ? (
-            <p className="mt-1 text-[11px] leading-4 text-neutral-500">Codex has no commands: it gets this one as a skill.</p>
+            <p className="mt-1 text-micro leading-4 text-neutral-500">Codex has no commands: it gets this one as a skill.</p>
           ) : null}
         </div>
         <MarkdownWriteView
@@ -768,7 +768,7 @@ const InstructionsBody: React.FC = () => {
       ) : null}
       {loaded ? (
         <>
-          <p className="shrink-0 text-[11px] leading-4 text-neutral-500">
+          <p className="shrink-0 text-micro leading-4 text-neutral-500">
             Every agent in a chat with this profile reads these instead of its own global instruction file. Empty
             removes them.
           </p>

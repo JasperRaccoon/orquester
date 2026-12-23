@@ -84,7 +84,7 @@ export function DelegateAvatars({ refIds }: { refIds: readonly (string | null)[]
         <DelegateAvatar key={index} refId={refId} />
       ))}
       {rest > 0 ? (
-        <span className="ac-tabular inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-neutral-800 px-1 text-[10px] font-medium text-neutral-400 ring-2 ring-neutral-950">
+        <span className="ac-tabular inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-neutral-800 px-1 text-micro font-medium text-neutral-400 ring-2 ring-neutral-950">
           +{rest}
         </span>
       ) : null}

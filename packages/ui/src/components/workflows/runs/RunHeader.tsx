@@ -99,12 +99,12 @@ export const RunHeader: React.FC<RunHeaderProps> = ({
           {view.label}
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium leading-5 text-neutral-100">
+          <h3 className="flex min-w-0 items-center gap-1.5 text-ui font-medium leading-5 text-neutral-100">
             <span className="truncate" title={showWorkflowName ? run.workflowName : runTriggerText(run)}>
               {showWorkflowName ? run.workflowName : runTriggerText(run)}
             </span>
             {run.test ? (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-neutral-700/80 px-1.5 text-[11px] font-normal text-neutral-400">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-neutral-700/80 px-1.5 text-micro font-normal text-neutral-400">
                 <FlaskConical size={11} aria-hidden />
                 Test
               </span>
@@ -129,7 +129,7 @@ export const RunHeader: React.FC<RunHeaderProps> = ({
               </>
             ) : null}
             <span aria-hidden>·</span>
-            <span className="font-mono text-[11px]" title={run.id}>
+            <span className="font-mono text-micro" title={run.id}>
               #{run.id.slice(0, 8)}
             </span>
           </p>

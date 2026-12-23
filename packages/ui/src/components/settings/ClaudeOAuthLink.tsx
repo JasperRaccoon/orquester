@@ -136,7 +136,7 @@ export const ClaudeOAuthLink: React.FC = () => {
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] text-neutral-500">
+        <p className="text-micro text-neutral-500">
           {link ? `Link expires ${formatStamp(link.expiresAt)}. ` : ""}The account appears above once the code is
           accepted.
         </p>

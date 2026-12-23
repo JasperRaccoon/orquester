@@ -35,7 +35,7 @@ export const PassChips: React.FC<{
   if (chips.length === 0) return null;
   return (
     <div className={cn("space-y-1.5", className)}>
-      <RunSectionLabel aside={<span className="text-[11px] tabular-nums text-neutral-500">{chips.length} passes</span>}>
+      <RunSectionLabel aside={<span className="text-micro tabular-nums text-neutral-500">{chips.length} passes</span>}>
         Passes
       </RunSectionLabel>
       <div role="group" aria-label="Passes" className="flex flex-wrap gap-1.5">
@@ -72,7 +72,7 @@ const PassChipButton: React.FC<{ chip: PassChip; selected: boolean; onSelect: (p
     >
       <StatusGlyph icon={chip.view.icon} tone={chip.view.tone} size={sheet ? 14 : 12} />
       {chip.label}
-      {chip.latest ? <span className={cn("text-[10px] font-normal", selected ? "text-neutral-400" : "text-neutral-500")}>latest</span> : null}
+      {chip.latest ? <span className={cn("text-micro font-normal", selected ? "text-neutral-400" : "text-neutral-500")}>latest</span> : null}
     </button>
   );
 };
@@ -91,7 +91,7 @@ export const PassNotes: React.FC<{ block: WorkflowBlockRun | undefined; classNam
       ) : null}
       {notes.feedback ? (
         <figure className="rounded-lg border border-info/25 bg-info/5 px-3 py-2">
-          <figcaption className={cn("flex items-center gap-1.5 text-[11px] font-medium", TONE_TEXT.info)}>
+          <figcaption className={cn("flex items-center gap-1.5 text-micro font-medium", TONE_TEXT.info)}>
             <IterationCcw size={12} aria-hidden />
             Feedback from the loop
           </figcaption>

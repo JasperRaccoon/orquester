@@ -107,7 +107,7 @@ export function TurnDiffBody({ request }: { request: TurnDiffRequest }): React.R
       onClick={() => setIgnoreWhitespace((value) => !value)}
       title={ignoreWhitespace ? "Whitespace-only changes are hidden" : "Hide whitespace-only changes"}
       className={cn(
-        "ac-press h-6 shrink-0 rounded px-1.5 text-[11px] focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-9 coarse:px-2.5",
+        "ac-press h-6 shrink-0 rounded px-1.5 text-micro focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-9 coarse:px-2.5",
         ignoreWhitespace
           ? "bg-neutral-700 text-neutral-100 hover:bg-neutral-600"
           : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"

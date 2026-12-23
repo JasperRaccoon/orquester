@@ -48,7 +48,7 @@ export const PortsTable: React.FC<{ snapshot: SystemPortsResponse }> = ({ snapsh
           table fits without scrolling sideways. */}
       <table className="w-full text-left sm:min-w-[30rem]">
         <thead>
-          <tr className="border-b border-neutral-800 bg-neutral-900/60 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
+          <tr className="border-b border-neutral-800 bg-neutral-900/60 text-micro font-medium text-neutral-500">
             <th className="px-2 py-1.5 font-medium">Port</th>
             <th className="hidden px-2 py-1.5 font-medium sm:table-cell">Address</th>
             {/* Takes the slack on a phone, so the process name gets the room the port doesn't need. */}
@@ -68,7 +68,7 @@ export const PortsTable: React.FC<{ snapshot: SystemPortsResponse }> = ({ snapsh
               <tr key={key} className="border-b border-neutral-800/60 transition-colors last:border-b-0 hover:bg-neutral-800/40">
                 <td className="whitespace-nowrap px-2 py-1.5 align-top text-xs tabular-nums text-neutral-100 coarse:py-2.5">
                   {entry.port}
-                  <span className="block text-[11px] text-neutral-500 [overflow-wrap:anywhere] sm:hidden">{entry.address}</span>
+                  <span className="block text-micro text-neutral-500 [overflow-wrap:anywhere] sm:hidden">{entry.address}</span>
                 </td>
                 <td className="hidden px-2 py-1.5 text-xs tabular-nums text-neutral-400 [overflow-wrap:anywhere] sm:table-cell">
                   {entry.address}
@@ -92,7 +92,7 @@ export const PortsTable: React.FC<{ snapshot: SystemPortsResponse }> = ({ snapsh
                     onClick={() => copy(key, target)}
                     aria-label={`Copy ${target}`}
                     title={done ? "Copied" : `Copy ${target}`}
-                    className="rounded p-1.5 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:p-2.5"
+                    className="rounded p-1.5 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:p-2.5"
                   >
                     {done ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
                   </button>

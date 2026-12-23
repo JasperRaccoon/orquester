@@ -206,7 +206,7 @@ export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ projectPat
                         }}
                       />
                       {fieldError("cloneUrl") ? (
-                        <p role="alert" className="text-[11px] text-danger">
+                        <p role="alert" className="text-micro text-danger">
                           {fieldError("cloneUrl")}
                         </p>
                       ) : null}
@@ -223,7 +223,7 @@ export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ projectPat
                       </Field>
                     </div>
                   ) : (
-                    <p className="flex items-center gap-1.5 text-[11px] text-neutral-500">
+                    <p className="flex items-center gap-1.5 text-micro text-neutral-500">
                       <FolderGit2 size={12} aria-hidden />
                       An empty directory, fresh for every run.
                     </p>

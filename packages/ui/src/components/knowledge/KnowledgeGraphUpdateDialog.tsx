@@ -126,7 +126,7 @@ const UpdateDialog: React.FC<KnowledgeGraphUpdateDialogProps & { offer: Knowledg
           <Figures outcome={outcome} />
           <FileChanges preview={preview} outcome={outcome} />
           <LocalChanges preview={preview} outcome={outcome} mirror={mirror} />
-          <p className="text-[11px] leading-relaxed text-neutral-500">
+          <p className="text-micro leading-relaxed text-neutral-500">
             Stays as it is here: the name {quoted(copyName)}, who can see it, and the Agent Profiles that select it.
           </p>
         </div>
@@ -213,7 +213,7 @@ const ModeCard: React.FC<{ selected: boolean; disabled: boolean; danger?: boolea
     onClick={onSelect}
     className={cn(
       "flex flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:opacity-60",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
       selected
         ? danger
           ? "border-danger/60 bg-danger-soft/40"
@@ -233,7 +233,7 @@ const ModeCard: React.FC<{ selected: boolean; disabled: boolean; danger?: boolea
       </span>
       {title}
     </span>
-    <span className={cn("text-[11px] leading-snug", selected && danger ? "text-danger" : "text-neutral-500")}>{description}</span>
+    <span className={cn("text-micro leading-snug", selected && danger ? "text-danger" : "text-neutral-500")}>{description}</span>
   </button>
 );
 
@@ -252,14 +252,14 @@ const Figures: React.FC<{ outcome: KnowledgeGraphUpdateOutcome }> = ({ outcome }
 
 const Figure: React.FC<{ label: string; value: string }> = ({ label, value }) => (
   <div className="rounded-md border border-neutral-800 bg-neutral-950/40 px-2.5 py-2 max-sm:flex max-sm:items-baseline max-sm:justify-between max-sm:gap-3 max-sm:py-1.5">
-    <dt className="text-[11px] text-neutral-500">{label}</dt>
+    <dt className="text-micro text-neutral-500">{label}</dt>
     <dd className="text-xs tabular-nums text-neutral-100 max-sm:text-right">{value}</dd>
   </div>
 );
 
 const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <section aria-label={title} className="space-y-1">
-    <h3 className="text-[10.5px] font-medium uppercase tracking-wider text-neutral-500">{title}</h3>
+    <h3 className="text-micro font-medium text-neutral-500">{title}</h3>
     <div className="divide-y divide-neutral-800/70 rounded-md border border-neutral-800">{children}</div>
   </section>
 );
@@ -273,7 +273,7 @@ const Row: React.FC<{ label: string; fate: string; danger?: boolean; children?: 
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-start gap-1.5 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:py-2.5"
+        className="flex w-full items-start gap-1.5 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:py-2.5"
       >
         <ChevronRight size={13} aria-hidden className={cn("mt-px shrink-0 text-neutral-500 transition-transform", open && "rotate-90")} />
         <span className="min-w-0 flex-1 text-neutral-200 [overflow-wrap:anywhere]">{label}</span>
@@ -304,7 +304,7 @@ function Titles<T extends KnowledgeGraphUpdateDoc>({ list, render }: { list: Kno
         (shown.length < list.items.length ? (
           <button
             type="button"
-            className="rounded text-neutral-500 underline-offset-2 hover:text-neutral-300 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-1.5"
+            className="rounded text-neutral-500 underline-offset-2 hover:text-neutral-300 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-1.5"
             onClick={() => setAll(true)}
           >
             …and {fmt(more)} more
@@ -331,7 +331,7 @@ const ChangedDoc: React.FC<{ doc: KnowledgeGraphUpdateChangedDoc; note?: string 
 );
 
 const BodyDiff: React.FC<{ diff: KnowledgeTextDiff }> = ({ diff }) => (
-  <div data-diff className="max-h-56 space-y-1 overflow-y-auto rounded-md border border-neutral-800 bg-neutral-950/60 p-2 font-mono text-[11px] leading-relaxed">
+  <div data-diff className="max-h-56 space-y-1 overflow-y-auto rounded-md border border-neutral-800 bg-neutral-950/60 p-2 font-mono text-micro leading-relaxed">
     {diff.parts.map((part, i) =>
       part.kind === "same" ? (
         <p key={i} className="text-neutral-600">

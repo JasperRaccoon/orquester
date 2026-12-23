@@ -173,7 +173,7 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
         <button
           type="button"
           onClick={onNewWorkspace}
-          className="flex w-full items-center gap-2 rounded-lg border border-dashed border-neutral-800 px-3 py-2.5 text-left text-[13px] text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-3"
+          className="flex w-full items-center gap-2 rounded-lg border border-dashed border-neutral-800 px-3 py-2.5 text-left text-ui text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-3"
         >
           <FolderPlus size={15} className="shrink-0" />
           Create your first workspace
@@ -209,7 +209,7 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
                 aria-expanded={isOpen}
                 onClick={() => (isOpen ? closeWorkspace() : void openWorkspace(workspace.name))}
                 title={workspace.name}
-                className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-2 text-left text-[13px] font-medium focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5"
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-2 text-left text-ui font-medium focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2.5"
               >
                 <ChevronRight
                   size={14}
@@ -222,7 +222,7 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
                 <FolderIcon size={16} aria-hidden className="shrink-0 text-neutral-400" />
                 <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
                 {label && (
-                  <span className="min-w-0 max-w-[40%] truncate text-[11px] font-normal text-neutral-500" title={`git account: ${label}`}>
+                  <span className="min-w-0 max-w-[40%] truncate text-micro font-normal text-neutral-500" title={`git account: ${label}`}>
                     {label}
                   </span>
                 )}

@@ -225,10 +225,10 @@ export function SegmentedControl<T extends string>({
               // `flex-auto`: when a narrow row wraps the group, each line fills
               // the width instead of leaving ragged pills.
               "inline-flex flex-auto items-center justify-center gap-1.5 rounded-md font-medium transition-colors duration-150",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
               // Finger-sized on touch: the pill grows, the group's look stays.
               size === "xs"
-                ? "px-2 py-0.5 text-[11px] coarse:min-h-8 coarse:px-2.5"
+                ? "px-2 py-0.5 text-micro coarse:min-h-8 coarse:px-2.5"
                 : "px-2.5 py-1 text-xs coarse:min-h-9 coarse:px-3",
               selected
                 ? "bg-neutral-700 text-neutral-100 shadow-sm"
@@ -265,7 +265,7 @@ export const Badge: React.FC<{
   <span
     title={title}
     className={cn(
-      "inline-flex max-w-full shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium [&>svg]:shrink-0",
+      "inline-flex max-w-full shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-micro font-medium [&>svg]:shrink-0",
       BADGE_TONE[tone],
       className
     )}
@@ -348,6 +348,6 @@ export const FormField: React.FC<{
       {label}
     </label>
     {children}
-    {hint && <p className="text-[11px] leading-relaxed text-neutral-500">{hint}</p>}
+    {hint && <p className="text-micro leading-relaxed text-neutral-500">{hint}</p>}
   </div>
 );

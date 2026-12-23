@@ -45,7 +45,7 @@ export const BinaryCard: React.FC<BinaryCardProps> = ({ path, name, size, mime, 
           {busy ? "Downloading…" : "Download"}
         </Button>
       ) : (
-        <p className="text-[11px] text-neutral-600">Too large for in-app download — use a terminal.</p>
+        <p className="text-micro text-neutral-600">Too large for in-app download — use a terminal.</p>
       )}
     </div>
   );

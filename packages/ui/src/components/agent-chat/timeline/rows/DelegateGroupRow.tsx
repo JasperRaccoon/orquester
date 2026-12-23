@@ -80,20 +80,20 @@ export const DelegateGroupRow = React.memo(function DelegateGroupRow({
         onClick={() => ctx.setExpanded(row.groupId, !expanded)}
         className={cn(
           "flex w-full min-w-0 items-center gap-2 px-2.5 py-2 text-left transition-colors sm:gap-3",
-          "hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+          "hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
         )}
       >
         <DelegateAvatars refIds={views.map((view) => view.refId)} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-xs font-semibold text-neutral-200">{label}</span>
           {summary !== null ? (
-            <span className={cn("block truncate text-[11px]", delegateSummaryTone(statuses))} title={summary}>
+            <span className={cn("block truncate text-micro", delegateSummaryTone(statuses))} title={summary}>
               {summary}
             </span>
           ) : null}
         </span>
         {showTimer ? (
-          <span className="shrink-0 font-mono text-[11px] text-neutral-500">
+          <span className="shrink-0 font-mono text-micro text-neutral-500">
             <ElapsedTicker startedAt={timing.startedAt} endedAt={timing.endedAt} live={timing.live} />
           </span>
         ) : null}
@@ -141,7 +141,7 @@ function DelegateChildLine({ view, recorded }: { view: DelegateChildView; record
           {recorded ? null : (
             <span
               className={cn(
-                "shrink-0 text-[11px]",
+                "shrink-0 text-micro",
                 view.status === "needs-input"
                   ? "text-warn-300"
                   : view.status === "failed"
@@ -154,7 +154,7 @@ function DelegateChildLine({ view, recorded }: { view: DelegateChildView; record
           )}
         </span>
         {meta ? (
-          <span className="block truncate font-mono text-[11px] text-neutral-500" title={meta}>
+          <span className="block truncate font-mono text-micro text-neutral-500" title={meta}>
             {meta}
           </span>
         ) : null}
@@ -174,8 +174,8 @@ function DelegateChildLine({ view, recorded }: { view: DelegateChildView; record
           title={openable ? `Open “${view.title}”` : view.status === "closed" ? "That chat's tab was closed" : "Opening the chat…"}
           aria-label={openable ? `Open ${view.title}` : `${view.title} cannot be opened`}
           className={cn(
-            "inline-flex h-6 shrink-0 items-center gap-0.5 rounded px-1.5 text-[11px] transition-colors coarse:h-8 coarse:px-2.5",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+            "inline-flex h-6 shrink-0 items-center gap-0.5 rounded px-1.5 text-micro transition-colors coarse:h-8 coarse:px-2.5",
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
             openable
               ? "text-neutral-400 hover:bg-neutral-800/60 hover:text-neutral-100"
               : "cursor-not-allowed text-neutral-600"

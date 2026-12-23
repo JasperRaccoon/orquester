@@ -87,7 +87,7 @@ export function ControllerPill(props: { lease: DeviceLeaseSummary; agentName: st
   return (
     <div
       className={cn(
-        "pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full py-1 pl-2.5 pr-1 text-[12px] shadow-sm ring-1 backdrop-blur",
+        "pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full py-1 pl-2.5 pr-1 text-xs shadow-sm ring-1 backdrop-blur",
         agent ? "bg-warn-500/10 text-warn ring-warn-500/35" : "bg-neutral-900/85 text-neutral-200 ring-neutral-700/70"
       )}
       role="status"
@@ -104,7 +104,7 @@ export function ControllerPill(props: { lease: DeviceLeaseSummary; agentName: st
         onClick={() => props.onChange(pill.action.controller)}
         onPointerDown={(event) => event.preventDefault()}
         className={cn(
-          "shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 disabled:opacity-50 coarse:px-3 coarse:py-1.5",
+          "shrink-0 rounded-full px-2.5 py-0.5 text-micro font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 coarse:px-3 coarse:py-1.5",
           agent ? "bg-warn/90 text-neutral-950 hover:bg-warn" : "bg-neutral-800 text-neutral-200 hover:bg-neutral-700"
         )}
       >
@@ -549,18 +549,18 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
                 {stream.state === "error" ? (
                   <div className="mx-6 flex max-w-xs flex-col items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-950/90 px-4 py-3">
                     <VideoOff size={18} aria-hidden className="text-danger" />
-                    <p className="text-[12px] leading-relaxed text-neutral-300 [overflow-wrap:anywhere]">{stream.error?.message ?? "The video stopped."}</p>
+                    <p className="text-xs leading-relaxed text-neutral-300 [overflow-wrap:anywhere]">{stream.error?.message ?? "The video stopped."}</p>
                     <button
                       type="button"
                       onClick={() => setRestarting(true)}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-2.5 py-1 text-[12px] font-medium text-neutral-900 transition-colors hover:bg-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 coarse:min-h-10 coarse:px-4"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-900 transition-colors hover:bg-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-10 coarse:px-4"
                     >
                       <RefreshCw size={12} aria-hidden />
                       Retry
                     </button>
                   </div>
                 ) : (
-                  <div className="inline-flex items-center gap-2 rounded-full bg-neutral-950/80 px-3 py-1.5 text-[12px] text-neutral-400 ring-1 ring-neutral-800">
+                  <div className="inline-flex items-center gap-2 rounded-full bg-neutral-950/80 px-3 py-1.5 text-xs text-neutral-400 ring-1 ring-neutral-800">
                     <Loader2 size={13} aria-hidden className="animate-spin motion-reduce:animate-none" />
                     {docVisible ? "Connecting video…" : "Paused while the page is hidden"}
                   </div>
@@ -569,7 +569,7 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
             ) : null}
             {live && route ? (
               <div
-                className="pointer-events-none absolute bottom-2 right-3 z-10 text-[10.5px] text-neutral-500"
+                className="pointer-events-none absolute bottom-2 right-3 z-10 text-micro text-neutral-500"
                 data-stream-route={route.kind}
                 title={direct ? "The video comes straight from the machine." : "The video comes through the Orquester server."}
               >
@@ -577,33 +577,33 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
               </div>
             ) : null}
             {stream.state === "stalled" ? (
-              <div className="absolute left-1/2 top-2 z-20 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-neutral-950/85 px-2.5 py-1 text-[11px] text-neutral-400 ring-1 ring-neutral-800">
+              <div className="absolute left-1/2 top-2 z-20 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-neutral-950/85 px-2.5 py-1 text-micro text-neutral-400 ring-1 ring-neutral-800">
                 Waiting for device video…
               </div>
             ) : null}
             {inputBlocked ? (
               <div
-                className="absolute left-1/2 top-2 z-20 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-neutral-950/85 px-2.5 py-1 text-[11px] text-warn ring-1 ring-warn-500/30"
+                className="absolute left-1/2 top-2 z-20 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-neutral-950/85 px-2.5 py-1 text-micro text-warn ring-1 ring-warn-500/30"
                 title="Another viewer holds this simulator's input"
               >
                 Another viewer holds this simulator's input
               </div>
             ) : null}
             {toast ? (
-              <div className="absolute bottom-3 left-1/2 z-20 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full bg-neutral-900/95 py-1 pl-2.5 pr-1 text-[11.5px] text-neutral-200 shadow-lg ring-1 ring-neutral-700" role="status">
+              <div className="absolute bottom-3 left-1/2 z-20 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full bg-neutral-900/95 py-1 pl-2.5 pr-1 text-micro text-neutral-200 shadow-lg ring-1 ring-neutral-700" role="status">
                 <Hand size={12} aria-hidden className="shrink-0 text-info" />
                 <span className="min-w-0 truncate" title={toast}>{toast}</span>
                 <button
                   type="button"
                   onClick={() => changeController("agent", "button")}
                   onPointerDown={(event) => event.preventDefault()}
-                  className="shrink-0 rounded-full bg-neutral-800 px-2 py-0.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 coarse:px-3 coarse:py-1.5"
+                  className="shrink-0 rounded-full bg-neutral-800 px-2 py-0.5 text-micro font-medium text-neutral-200 transition-colors hover:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-3 coarse:py-1.5"
                 >
                   Give back
                 </button>
               </div>
             ) : focused && live ? (
-              <div className="pointer-events-none absolute bottom-3 left-1/2 z-20 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-neutral-950/80 px-2.5 py-1 text-[11px] text-neutral-400 ring-1 ring-neutral-800 transition-opacity group-hover/device:opacity-100">
+              <div className="pointer-events-none absolute bottom-3 left-1/2 z-20 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-neutral-950/80 px-2.5 py-1 text-micro text-neutral-400 ring-1 ring-neutral-800 transition-opacity group-hover/device:opacity-100">
                 Typing goes to {props.name}
               </div>
             ) : null}

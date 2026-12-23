@@ -27,10 +27,10 @@ export const CollectionChip: React.FC<{
   className?: string;
 }> = ({ name, color, active, onClick, title, dot = true, className }) => {
   const classes = cn(
-    "inline-flex max-w-[12rem] shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px]",
+    "inline-flex max-w-[12rem] shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-micro",
     active ? "border-neutral-500 bg-neutral-800 text-neutral-100" : "border-neutral-800 text-neutral-400",
     onClick
-      ? "transition-colors duration-150 hover:border-neutral-600 hover:text-neutral-200 active:bg-neutral-800/70 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+      ? "transition-colors duration-150 hover:border-neutral-600 hover:text-neutral-200 active:bg-neutral-800/70 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
       : null,
     className
   );
@@ -100,9 +100,9 @@ export const Centered: React.FC<{ children: React.ReactNode; className?: string 
 
 /** The small uppercase line above a title ("Thread · Pending"). */
 export const Eyebrow: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <p className="text-[10.5px] font-medium uppercase tracking-wide text-neutral-500">{children}</p>
+  <p className="text-micro font-medium text-neutral-500">{children}</p>
 );
 
 export const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <h3 className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-neutral-500">{children}</h3>
+  <h3 className="mb-1.5 text-micro font-medium text-neutral-500">{children}</h3>
 );

@@ -76,7 +76,7 @@ export const RunNowPopover: React.FC<RunNowPopoverProps> = ({ open, anchor, onCl
       icon={busy ? <Loader2 size={12} aria-hidden className="motion-safe:animate-spin" /> : <Play size={12} aria-hidden />}
       onClick={() => void run(false)}
       disabled={busy}
-      className={cn(phone ? "h-11 flex-1 text-[14px]" : "coarse:h-10 coarse:px-3.5")}
+      className={cn(phone ? "h-11 flex-1 text-sm" : "coarse:h-10 coarse:px-3.5")}
     >
       {busy ? "Starting…" : "Run"}
     </SmallButton>
@@ -106,17 +106,17 @@ export const RunNowPopover: React.FC<RunNowPopoverProps> = ({ open, anchor, onCl
         placeholder={'{ "ticket": "PROJ-123" }'}
         className={cn(
           "w-full resize-y rounded-md border bg-neutral-950/60 px-2.5 py-2 font-mono leading-5 text-neutral-100 placeholder:text-neutral-600 focus:outline-none",
-          phone ? "min-h-32 text-[16px]" : "text-[12px] coarse:text-[16px]",
+          phone ? "min-h-32 text-base" : "text-xs coarse:text-base",
           error ? "border-danger/60" : "border-neutral-800 focus:border-neutral-600"
         )}
       />
       {error ? (
-        <p role="alert" className="text-[11px] leading-4 text-danger [overflow-wrap:anywhere]">
+        <p role="alert" className="text-micro leading-4 text-danger [overflow-wrap:anywhere]">
           {error}
         </p>
       ) : null}
       {blockingErrors > 0 ? (
-        <p className="flex items-start gap-1.5 text-[11px] leading-4 text-warn">
+        <p className="flex items-start gap-1.5 text-micro leading-4 text-warn">
           <AlertTriangle size={12} aria-hidden className="mt-0.5 shrink-0" />
           <span className="min-w-0">
             {blockingErrors === 1 ? "1 problem" : `${blockingErrors} problems`} may stop the run — see the red badges.
@@ -124,10 +124,10 @@ export const RunNowPopover: React.FC<RunNowPopoverProps> = ({ open, anchor, onCl
         </p>
       ) : null}
       {skipped ? (
-        <div role="status" className="rounded-lg border border-warn/40 bg-warn-soft/20 px-2.5 py-2 text-[11.5px] leading-4 text-warn [overflow-wrap:anywhere]">
+        <div role="status" className="rounded-lg border border-warn/40 bg-warn-soft/20 px-2.5 py-2 text-micro leading-4 text-warn [overflow-wrap:anywhere]">
           {skipped.detail ? `This run was skipped: ${skipped.detail}.` : "It is already running, so this run was skipped (overlap: skip)."}
           <div className="mt-2">
-            <SmallButton onClick={() => void run(true)} disabled={busy} className={cn(phone ? "h-10 px-3 text-[13px]" : "coarse:h-10")}>
+            <SmallButton onClick={() => void run(true)} disabled={busy} className={cn(phone ? "h-10 px-3 text-ui" : "coarse:h-10")}>
               Run anyway
             </SmallButton>
           </div>
@@ -137,7 +137,7 @@ export const RunNowPopover: React.FC<RunNowPopoverProps> = ({ open, anchor, onCl
   );
 
   const intro = (
-    <p className={cn("text-neutral-500", phone ? "text-[13px] leading-5" : "text-[11.5px] leading-4")}>
+    <p className={cn("text-neutral-500", phone ? "text-ui leading-5" : "text-micro leading-4")}>
       Optional input, read as <code className="text-neutral-400">{"{{ trigger.input }}"}</code>. Runs even while the workflow is disabled.
     </p>
   );
@@ -164,12 +164,12 @@ export const RunNowPopover: React.FC<RunNowPopoverProps> = ({ open, anchor, onCl
     >
       <div className="min-h-0 space-y-3 overflow-y-auto p-3">
         <div>
-          <div className="text-[13px] font-medium text-neutral-100">Run now</div>
+          <div className="text-ui font-medium text-neutral-100">Run now</div>
           {intro}
         </div>
         {fields}
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[10.5px] text-neutral-600 coarse:invisible">⌘/Ctrl Enter</span>
+          <span className="text-micro text-neutral-600 coarse:invisible">⌘/Ctrl Enter</span>
           {runButton}
         </div>
       </div>

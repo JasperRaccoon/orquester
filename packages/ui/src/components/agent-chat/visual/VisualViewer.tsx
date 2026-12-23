@@ -52,7 +52,7 @@ export function VisualViewer(props: {
             aria-label="Reset zoom"
             title="Reset zoom"
             onClick={() => setZoom(1)}
-            className="ac-press ac-tabular h-7 min-w-12 shrink-0 rounded-md px-1.5 text-xs text-neutral-300 hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-9"
+            className="ac-press ac-tabular h-7 min-w-12 shrink-0 rounded-md px-1.5 text-xs text-neutral-300 hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-9"
           >
             {Math.round(zoom * 100)}%
           </button>

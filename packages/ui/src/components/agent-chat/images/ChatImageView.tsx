@@ -60,7 +60,7 @@ export function ChatImageView(props: {
         type="button"
         onClick={props.onOpen}
         aria-label={`Enlarge image: ${label}`}
-        className="block size-full cursor-zoom-in focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        className="block size-full cursor-zoom-in focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
       >
         {url !== null ? (
           <img

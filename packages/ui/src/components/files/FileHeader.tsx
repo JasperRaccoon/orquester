@@ -44,7 +44,7 @@ export const FileHeader: React.FC<{
           "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
           stacked === null ? "md:hidden" : !stacked && "hidden",
           "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700 coarse:h-10 coarse:w-10",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
         )}
       >
         <ArrowLeft size={16} />
@@ -77,7 +77,7 @@ export const SaveErrorNote: React.FC<{ compact: boolean; message: string }> = ({
   return (
     <span
       role="alert"
-      className="flex min-w-0 shrink items-center gap-1 text-[11px] text-danger"
+      className="flex min-w-0 shrink items-center gap-1 text-micro text-danger"
       title={full}
     >
       <AlertCircle size={12} className="shrink-0" aria-hidden />
@@ -102,7 +102,7 @@ export const HeaderNote: React.FC<{ compact: boolean; short: string; children: s
   short,
   children
 }) => (
-  <span className="shrink-0 whitespace-nowrap text-[10px] text-neutral-600" title={children}>
+  <span className="shrink-0 whitespace-nowrap text-micro text-neutral-600" title={children}>
     {compact ? (
       <>
         <span aria-hidden>{short}</span>

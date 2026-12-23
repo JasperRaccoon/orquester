@@ -162,7 +162,7 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
                     <KeyRound size={13} aria-hidden className="shrink-0 text-neutral-500" />
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <span title={secret.name} className="truncate font-mono text-[13px] text-neutral-100">
+                        <span title={secret.name} className="truncate font-mono text-ui text-neutral-100">
                           {secret.name}
                         </span>
                         {secret.short ? (
@@ -176,7 +176,7 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
                         ) : null}
                       </div>
                       {secret.updatedAt ? (
-                        <div className="text-[11px] text-neutral-500">
+                        <div className="text-micro text-neutral-500">
                           Updated {formatAgo(secret.updatedAt, Date.now()) || "—"}
                         </div>
                       ) : null}

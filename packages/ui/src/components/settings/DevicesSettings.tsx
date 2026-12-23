@@ -93,7 +93,7 @@ import { Badge, EmptyState, Notice, SegmentedControl, SettingRow, SettingsPage, 
 const ANDROID_LICENCE_URL = "https://developer.android.com/studio/terms";
 
 const selectClass =
-  "h-7 min-w-0 max-w-full rounded-md border border-neutral-700 bg-neutral-900 px-1.5 text-base text-neutral-100 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50 sm:text-xs";
+  "h-7 min-w-0 max-w-full rounded-md border border-neutral-700 bg-neutral-900 px-1.5 text-base text-neutral-100 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 sm:text-xs";
 
 /** What the page's controls share: the saver, and which control is saving now. */
 interface SaveContext {
@@ -166,7 +166,7 @@ const NumberField: React.FC<{
         {busy && <Loader2 size={12} className="animate-spin text-neutral-500" aria-label="Saving" />}
       </div>
       {error && (
-        <span role="alert" className="text-[11px] text-danger">
+        <span role="alert" className="text-micro text-danger">
           {error}
         </span>
       )}
@@ -245,7 +245,7 @@ const ProfilesRow: React.FC<{ platform: DevicePlatform; settings: DevicesSetting
               onClick={() => ctx.save(key, profilesPatch(settings, platform, profile.id, !on))}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors coarse:min-h-9 coarse:px-3",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50",
+                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50",
                 on
                   ? "border-neutral-600 bg-neutral-800 text-neutral-100"
                   : "border-neutral-800 text-neutral-500 hover:border-neutral-700 hover:text-neutral-300"
@@ -253,7 +253,7 @@ const ProfilesRow: React.FC<{ platform: DevicePlatform; settings: DevicesSetting
             >
               {on ? <CheckCircle2 size={12} className="text-ok" /> : <Circle size={12} />}
               {profile.label}
-              <span className="text-[10px] text-neutral-500">{profile.os}</span>
+              <span className="text-micro text-neutral-500">{profile.os}</span>
             </button>
           );
         })}
@@ -315,7 +315,7 @@ const SetupProgress: React.FC<{ platform: DevicePlatform }> = ({ platform }) => 
         </ol>
       )}
       {view.logLine && (
-        <p className="truncate rounded-md bg-neutral-950/60 px-2 py-1 font-mono text-[11px] text-neutral-400" title={view.logLine}>
+        <p className="truncate rounded-md bg-neutral-950/60 px-2 py-1 font-mono text-micro text-neutral-400" title={view.logLine}>
           {view.logLine}
         </p>
       )}
@@ -458,7 +458,7 @@ const HostsSection: React.FC<{ hosts: readonly DeviceHostSummary[]; settings: De
             key={row.id}
             label={
               <span className="inline-flex min-w-0 items-center gap-1.5">
-                {row.order !== null ? <span className="shrink-0 text-[11px] tabular-nums text-neutral-500">{row.order}.</span> : null}
+                {row.order !== null ? <span className="shrink-0 text-micro tabular-nums text-neutral-500">{row.order}.</span> : null}
                 <span className="truncate" title={row.label}>
                   {row.label}
                 </span>
@@ -477,7 +477,7 @@ const HostsSection: React.FC<{ hosts: readonly DeviceHostSummary[]; settings: De
                       {problem.fix ? (
                         <>
                           {" "}
-                          <span className="text-neutral-500">Fix:</span> <span className="select-text font-mono text-[11px] text-neutral-200">{problem.fix}</span>
+                          <span className="text-neutral-500">Fix:</span> <span className="select-text font-mono text-micro text-neutral-200">{problem.fix}</span>
                         </>
                       ) : null}
                     </span>
@@ -859,7 +859,7 @@ const AgentsSection: React.FC<{ settings: DevicesSettingsValue; ctx: SaveContext
             Agent chats get the device tools (list, open, drive, screenshot, close) while a platform is on.{" "}
             <button
               type="button"
-              className="rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              className="rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
               onClick={() => openSettings("agent-tools")}
             >
               Agent tools settings
@@ -940,7 +940,7 @@ const FleetSection: React.FC<{ settings: DevicesSettingsValue; ctx: SaveContext 
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="-mx-1 flex items-center gap-1.5 rounded px-1 text-sm font-medium text-neutral-200 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10"
+        className="-mx-1 flex items-center gap-1.5 rounded px-1 text-sm font-medium text-neutral-200 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-10"
       >
         <ChevronRight size={14} className={cn("text-neutral-500 transition-transform", open && "rotate-90")} aria-hidden />
         Fleet (preview)

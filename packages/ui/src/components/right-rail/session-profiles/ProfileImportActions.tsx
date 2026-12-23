@@ -49,7 +49,7 @@ export const ProfileImportActions: React.FC<{
           className={cn(
             "inline-flex min-w-0 items-center gap-1.5 rounded-md border border-neutral-800 px-2 text-xs text-neutral-300 transition-colors",
             "hover:border-neutral-700 hover:bg-neutral-800/60 hover:text-neutral-100 active:bg-neutral-800",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
             sheet ? "h-10" : "h-7 coarse:h-10"
           )}
         >

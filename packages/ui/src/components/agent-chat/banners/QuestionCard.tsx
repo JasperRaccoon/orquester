@@ -459,7 +459,7 @@ export function QuestionCard({
           onClick={() => setCollapsedQuestionId(isCollapsed ? null : activeQuestion.id)}
           className={cn(
             "-mx-0.5 flex min-w-0 items-center gap-1 rounded px-0.5 text-left",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
           )}
         >
           {/* R8-m2: without this, nothing signals the header is a toggle. */}
@@ -489,7 +489,7 @@ export function QuestionCard({
             className="text-neutral-200"
           />
           {activeQuestion.multiSelect ? (
-            <p className="mt-1 text-[11px] text-neutral-500">Select one or more options.</p>
+            <p className="mt-1 text-micro text-neutral-500">Select one or more options.</p>
           ) : null}
 
           <div
@@ -522,7 +522,7 @@ export function QuestionCard({
                     onMouseEnter={() => inspect(optionValue)}
                     className={cn(
                       "group flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left",
-                      "transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+                      "transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
                       selected
                         ? "bg-neutral-800/60 text-neutral-100"
                         : previewed
@@ -538,7 +538,7 @@ export function QuestionCard({
                       {option.description && option.description !== option.label ? (
                         <ChatInlineMarkdown
                           text={option.description}
-                          className="text-[11px] leading-snug text-neutral-500"
+                          className="text-micro leading-snug text-neutral-500"
                         />
                       ) : null}
                     </span>
@@ -644,8 +644,8 @@ export function QuestionCard({
                 onClick={() => fileInputRef.current?.click()}
                 className={cn(
                   "ac-press inline-flex h-6 items-center gap-1 rounded-md border border-neutral-800 coarse:h-9 coarse:px-3",
-                  "px-2 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "px-2 text-micro text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100",
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                   "disabled:pointer-events-none disabled:opacity-40"
                 )}
               >
@@ -656,7 +656,7 @@ export function QuestionCard({
                 <span
                   key={attachment.key}
                   className={cn(
-                    "inline-flex h-6 min-w-0 max-w-48 items-center gap-1 rounded-md border px-2 text-[11px] coarse:h-9 coarse:pe-0.5",
+                    "inline-flex h-6 min-w-0 max-w-48 items-center gap-1 rounded-md border px-2 text-micro coarse:h-9 coarse:pe-0.5",
                     attachment.status === "failed"
                       ? "border-danger-900/50 bg-danger-soft/40 text-danger-300"
                       : "border-neutral-800 bg-neutral-900/60 text-neutral-300"
@@ -689,7 +689,7 @@ export function QuestionCard({
                 className={cn(
                   "ac-press inline-flex h-7 items-center gap-1 rounded-full border border-neutral-700 coarse:h-10 coarse:px-4",
                   "px-3 text-xs text-neutral-200 hover:bg-neutral-800",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                   "disabled:pointer-events-none disabled:opacity-50"
                 )}
               >
@@ -704,7 +704,7 @@ export function QuestionCard({
               className={cn(
                 "ac-press inline-flex h-7 items-center rounded-full bg-neutral-200 px-4 coarse:h-10 coarse:px-5",
                 "text-xs font-medium text-neutral-900 hover:bg-neutral-50",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                 "disabled:pointer-events-none disabled:opacity-50"
               )}
             >

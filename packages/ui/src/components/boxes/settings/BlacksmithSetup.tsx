@@ -104,7 +104,7 @@ export const BlacksmithRow: React.FC<{ provider: BoxProviderInfo }> = ({ provide
           aria-expanded={open}
           aria-label={`${provider.label} setup`}
           onClick={() => setOpen((value) => !value)}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
         >
           <ProviderTile provider={provider} />
           <span className="min-w-0 flex-1">
@@ -239,7 +239,7 @@ const BlacksmithChecklist: React.FC<{ setup: BlacksmithSetupResponse | null }> =
             {busy === "save" ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} Retry
           </Button>
         ) : setup.repo ? (
-          <span className="font-mono text-[11px] text-neutral-400 [overflow-wrap:anywhere]">{setup.repo}</span>
+          <span className="font-mono text-micro text-neutral-400 [overflow-wrap:anywhere]">{setup.repo}</span>
         ) : null;
       case "test":
         return step.state === "running" ? (

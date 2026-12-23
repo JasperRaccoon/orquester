@@ -71,7 +71,7 @@ const ValuesEditor: React.FC<{ values: readonly string[]; onValues: (values: str
       autosize
       invalid={invalid}
       placeholder={"staging\nproduction"}
-      className="font-mono text-[12px]"
+      className="font-mono text-xs"
     />
   );
 };
@@ -189,8 +189,8 @@ const InputCard: React.FC<{
           </IconButton>
         </div>
         <div className="space-y-1 px-2.5 pb-2">
-          {name.error ? <p className="text-[11px] leading-4 text-danger">{name.error}</p> : null}
-          {!open ? <p className="text-[11.5px] leading-4 text-neutral-500">{inputDeclSummary(decl)}</p> : null}
+          {name.error ? <p className="text-micro leading-4 text-danger">{name.error}</p> : null}
+          {!open ? <p className="text-micro leading-4 text-neutral-500">{inputDeclSummary(decl)}</p> : null}
         </div>
         {open ? (
           <div id={bodyId} className="space-y-3 border-t border-neutral-800/80 p-2.5">
@@ -213,7 +213,7 @@ const InputCard: React.FC<{
               </FieldAnchor>
             ) : values.warning ? (
               <FieldAnchor field={`${field}.values`}>
-                <p className="text-[11px] leading-4 text-warn">{values.warning}</p>
+                <p className="text-micro leading-4 text-warn">{values.warning}</p>
               </FieldAnchor>
             ) : null}
             <ToggleRow
@@ -230,7 +230,7 @@ const InputCard: React.FC<{
                   label="Multi-line"
                   description="A text box instead of a single line."
                 />
-                {multiline.error ? <p className="mt-1 text-[11px] leading-4 text-danger">{multiline.error}</p> : null}
+                {multiline.error ? <p className="mt-1 text-micro leading-4 text-danger">{multiline.error}</p> : null}
               </FieldAnchor>
             ) : null}
             <FieldAnchor field={`${field}.default`}>
@@ -248,8 +248,8 @@ const InputCard: React.FC<{
                 />
               </Field>
             </FieldAnchor>
-            <p className="text-[11px] leading-4 text-neutral-500">
-              Read as <CopyChip text={`{{ trigger.input.${decl.name || "name"} }}`} className="align-middle text-[10.5px]" />
+            <p className="text-micro leading-4 text-neutral-500">
+              Read as <CopyChip text={`{{ trigger.input.${decl.name || "name"} }}`} className="align-middle text-micro" />
             </p>
           </div>
         ) : null}
@@ -291,9 +291,9 @@ export const InputsSection: React.FC = () => {
     >
       <FieldAnchor field="config.inputs">
         <div className="space-y-2">
-          {listError ? <p className="text-[11px] leading-4 text-danger">{listError}</p> : null}
+          {listError ? <p className="text-micro leading-4 text-danger">{listError}</p> : null}
           {inputs.length === 0 ? (
-            <p className="text-[11.5px] leading-4 text-neutral-500">None: a run takes any JSON, prefilled from the example input.</p>
+            <p className="text-micro leading-4 text-neutral-500">None: a run takes any JSON, prefilled from the example input.</p>
           ) : null}
           {inputs.map((decl, index) => {
             const key = keys[index] ?? index;

@@ -95,8 +95,8 @@ const CLAMPED = "max-h-40 overflow-hidden";
 const OPEN = "max-h-[40dvh] overflow-auto overscroll-contain";
 
 const VIEW_ALL_BUTTON =
-  "ac-press mt-1 inline-flex h-6 items-center rounded-md px-1.5 text-[11px] text-info-300 hover:bg-neutral-800 coarse:h-9 coarse:px-2.5 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50";
+  "ac-press mt-1 inline-flex h-6 items-center rounded-md px-1.5 text-micro text-info-300 hover:bg-neutral-800 coarse:h-9 coarse:px-2.5 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50";
 
 export function ToolApprovalPreview({
   sections,
@@ -133,7 +133,7 @@ export function ToolApprovalPreview({
               </button>
             ) : null}
             {open && needsFetch ? (
-              <p className="mt-1 text-[11px] text-warn-300">
+              <p className="mt-1 text-micro text-warn-300">
                 {loadingFull ? "Loading the rest of this section…" : "This section is cut here; the full preview has the rest."}
               </p>
             ) : null}
@@ -151,7 +151,7 @@ export function previewBlockLabel(name: string, open: boolean): string {
 
 function SectionTitle({ children, extra }: { children: React.ReactNode; extra?: React.ReactNode }): React.ReactElement {
   return (
-    <div className="mb-1 flex min-w-0 items-baseline gap-2 text-[11px]">
+    <div className="mb-1 flex min-w-0 items-baseline gap-2 text-micro">
       <span className="min-w-0 truncate font-medium text-neutral-300">{children}</span>
       {extra}
     </div>
@@ -236,10 +236,10 @@ function PreviewSection({ section, open }: { section: ApprovalPreviewSection; op
                   <span className={cn("min-w-0 whitespace-pre-wrap break-all font-mono", row.state === "flagged" ? "text-danger-300" : "text-neutral-200")}>
                     {row.value}
                   </span>
-                  {row.state === "set" ? <span className="shrink-0 text-[10px] text-neutral-500">set</span> : null}
-                  {row.state === "asked" ? <span className="shrink-0 text-[10px] text-info-300">you type it below</span> : null}
+                  {row.state === "set" ? <span className="shrink-0 text-micro text-neutral-500">set</span> : null}
+                  {row.state === "asked" ? <span className="shrink-0 text-micro text-info-300">you type it below</span> : null}
                   {row.state === "flagged" ? (
-                    <span className="shrink-0 text-[10px] font-medium text-danger-300">looks like a secret, sent in plain text</span>
+                    <span className="shrink-0 text-micro font-medium text-danger-300">looks like a secret, sent in plain text</span>
                   ) : null}
                 </dd>
               </React.Fragment>
@@ -283,12 +283,12 @@ function PreviewSection({ section, open }: { section: ApprovalPreviewSection; op
           <FileWarning size={13} className={cn("mt-0.5 shrink-0", section.flag ? "text-danger-300" : "text-neutral-500")} aria-hidden />
           <span className="min-w-0 flex-1">
             <span className="block break-all font-mono text-neutral-200">{section.path}</span>
-            <span className="block text-[11px] text-neutral-500">
+            <span className="block text-micro text-neutral-500">
               {formatPreviewBytes(section.size)} · <span className="break-all font-mono">sha256 {section.sha256}</span>
             </span>
           </span>
           {section.flag ? (
-            <span className="shrink-0 rounded-full bg-danger-soft/50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-danger-300">
+            <span className="shrink-0 rounded-full bg-danger-soft/50 px-2 py-0.5 text-micro font-semibold text-danger-300">
               {section.flag === "executable" ? "Executable" : "Binary"}
             </span>
           ) : null}

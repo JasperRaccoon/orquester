@@ -328,7 +328,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                 className={cn(
                   "flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 coarse:-my-1 coarse:h-10 coarse:w-10",
                   "transition-[color,background-color,opacity] hover:bg-neutral-700/60 hover:text-neutral-200",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                   // Always reachable where nothing can hover (phones, tablets); with
                   // a mouse it shows for the hovered, focused or selected row,
                   // keeping the list uncluttered.
@@ -370,7 +370,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
               // sideways leaves little height.
               "w-full resize-none rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-sm max-sm:h-[4.25rem] max-sm:text-base",
               "text-neutral-100 placeholder:text-neutral-500 transition-colors short:h-14",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
             )}
           />
           <Button
@@ -421,7 +421,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                   "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
                   split && "hidden",
                   "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700 coarse:h-10 coarse:w-10",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
                 )}
               >
                 <ArrowLeft size={16} />
@@ -440,7 +440,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                     "ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
                     split && "hidden",
                     "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700 coarse:h-10 coarse:w-10",
-                    "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                    "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
                   )}
                 >
                   <MoreVertical size={15} />

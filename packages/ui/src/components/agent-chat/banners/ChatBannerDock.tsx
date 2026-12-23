@@ -472,9 +472,9 @@ export function ChatBannerDock({
             aria-expanded={stackExpanded}
             onClick={() => setStackExpanded((value) => !value)}
             className={cn(
-              "ac-press self-end rounded-md px-2 py-0.5 text-[11px] text-neutral-500 coarse:px-3 coarse:py-2",
+              "ac-press self-end rounded-md px-2 py-0.5 text-micro text-neutral-500 coarse:px-3 coarse:py-2",
               "hover:bg-neutral-800 hover:text-neutral-300",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
             )}
           >
             {stackExpanded ? "Show less" : `${restItems.length} more`}

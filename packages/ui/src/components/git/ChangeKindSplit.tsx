@@ -27,7 +27,7 @@ export function ChangeKindSplit({
       role="note"
       aria-label={title.replaceAll("\n", "; ")}
       title={title}
-      className={cn("inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-normal", className)}
+      className={cn("inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-micro font-normal", className)}
     >
       {rows.map((row) => (
         <span key={row.kind} aria-hidden className="inline-flex items-center gap-1 whitespace-nowrap">

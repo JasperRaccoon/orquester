@@ -96,7 +96,7 @@ const SecretPicker: React.FC<{ onPick: (reference: string) => void }> = ({ onPic
       ariaLabel="Insert a secret"
       triggerClassName="rounded-md"
       trigger={
-        <span className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 [.wf-touch_&]:h-9 [.wf-touch_&]:px-2.5">
+        <span className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-micro font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 [.wf-touch_&]:h-9 [.wf-touch_&]:px-2.5">
           <KeyRound size={11} />
           Secret
         </span>
@@ -106,7 +106,7 @@ const SecretPicker: React.FC<{ onPick: (reference: string) => void }> = ({ onPic
       {secretNames.length === 0 ? <DropdownEmpty>No secrets yet</DropdownEmpty> : null}
       {secretNames.map((name) => (
         <DropdownItem key={name} onClick={() => onPick(`{{ secrets.${name} }}`)}>
-          <span className="font-mono text-[12px]">{name}</span>
+          <span className="font-mono text-xs">{name}</span>
         </DropdownItem>
       ))}
       <DropdownSeparator />
@@ -183,7 +183,7 @@ const CodeBox: React.FC<{
           {/* The code, then its footer in a row of its own: a short script stays fully
               readable instead of sitting under the Edit pill; a long one fades out. */}
           <span className="relative block">
-            <pre className="max-h-[168px] overflow-hidden px-3 py-2.5 font-mono text-[12px] leading-5 text-neutral-300">
+            <pre className="max-h-[168px] overflow-hidden px-3 py-2.5 font-mono text-xs leading-5 text-neutral-300">
               {value.trim() ? lines.slice(0, 8).join("\n") : <span className="text-neutral-600">Empty</span>}
             </pre>
             {lines.length > 8 && (
@@ -191,8 +191,8 @@ const CodeBox: React.FC<{
             )}
           </span>
           <span className="flex items-center justify-between gap-3 border-t border-neutral-800/70 px-3 py-2">
-            <span className="text-[11.5px] text-neutral-500">{lines.length} {lines.length === 1 ? "line" : "lines"}</span>
-            <span className="inline-flex h-9 items-center gap-1.5 rounded-full bg-neutral-100 px-3.5 text-[13px] font-semibold text-neutral-900">
+            <span className="text-micro text-neutral-500">{lines.length} {lines.length === 1 ? "line" : "lines"}</span>
+            <span className="inline-flex h-9 items-center gap-1.5 rounded-full bg-neutral-100 px-3.5 text-ui font-semibold text-neutral-900">
               <Maximize2 size={13} aria-hidden /> {readOnly ? "View" : "Edit"}
             </span>
           </span>
@@ -235,18 +235,18 @@ const CodeBox: React.FC<{
 
 const CODE_EXAMPLE = "export default async function ({ input, nodes, log }) {\n  log(\"got\", input);\n  return { count: input.items.length };\n}";
 
-const HELP_BOX = "rounded-lg border border-neutral-800 bg-neutral-950/40 px-3 py-2.5 text-[11px] leading-4 text-neutral-400";
+const HELP_BOX = "rounded-lg border border-neutral-800 bg-neutral-950/40 px-3 py-2.5 text-micro leading-4 text-neutral-400";
 
 /** What a Code block's default export is called with: the signature, each argument (the shared guide) and an example. */
 const CodeArgumentsHelp: React.FC = () => (
   <div className={HELP_BOX}>
-    <CopyChip text={WORKFLOW_CODE_SIGNATURE} label="Copy the function signature" className="text-[11px]" />
+    <CopyChip text={WORKFLOW_CODE_SIGNATURE} label="Copy the function signature" className="text-micro" />
     <GuideItems
       className="mt-2.5"
       items={WORKFLOW_CODE_ARGUMENT_NAMES.map((name) => ({ term: name, text: WORKFLOW_CODE_ARGUMENTS[name] }))}
     />
     <p className="mt-2.5 text-neutral-500">For example:</p>
-    <pre className="mt-1 overflow-x-auto whitespace-pre font-mono text-[11px] leading-4 text-neutral-300">{CODE_EXAMPLE}</pre>
+    <pre className="mt-1 overflow-x-auto whitespace-pre font-mono text-micro leading-4 text-neutral-300">{CODE_EXAMPLE}</pre>
   </div>
 );
 
@@ -427,12 +427,12 @@ const ShellEnvHelper: React.FC<{ config: ShellBlockConfig; onAdd: () => void }> 
         <ul className="space-y-1">
           {plan.variables.map((variable) => (
             <li key={variable.name} className="flex flex-wrap items-center gap-1.5">
-              <code className="min-w-0 break-all font-mono text-[11.5px] text-neutral-400">{variable.expression}</code>
+              <code className="min-w-0 break-all font-mono text-micro text-neutral-400">{variable.expression}</code>
               <span aria-hidden className="text-neutral-500">
                 →
               </span>
               <CopyChip text={`"$${variable.name}"`} label={`Copy "$${variable.name}"`} />
-              {variable.added ? <span className="text-[10.5px] text-neutral-500">new</span> : null}
+              {variable.added ? <span className="text-micro text-neutral-500">new</span> : null}
             </li>
           ))}
         </ul>
@@ -465,7 +465,7 @@ export const ShellSettings: React.FC = () => {
         summary={`${config.shell} · ${nodeSummary(node)}`}
         aside={
           <FieldAnchor field="config.shell" className="flex items-center gap-1.5">
-            <span className="text-[11px] text-neutral-500" aria-hidden>
+            <span className="text-micro text-neutral-500" aria-hidden>
               Shell
             </span>
             <Segmented
@@ -611,11 +611,11 @@ const RequestRows: React.FC<{
         onOpenChange={setOpen}
       >
         {kind === "header" ? (
-          <p className="text-[11px] leading-4 text-neutral-500">
+          <p className="text-micro leading-4 text-neutral-500">
             Content-Type is set from the body unless you set it here. Use Secret to insert a token without writing it down.
           </p>
         ) : (
-          <p className="text-[11px] leading-4 text-neutral-500">Added to the URL, encoded for you.</p>
+          <p className="text-micro leading-4 text-neutral-500">Added to the URL, encoded for you.</p>
         )}
         <KeyValueTable
           rows={rows}

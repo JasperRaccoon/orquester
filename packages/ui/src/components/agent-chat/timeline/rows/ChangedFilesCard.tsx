@@ -27,7 +27,7 @@ import {
 function DiffStatLabel({ stat }: { stat: DiffStat }): React.ReactElement | null {
   if (!hasNonZeroStat(stat)) return null;
   return (
-    <span className="ac-tabular ml-auto shrink-0 font-mono text-[10px]">
+    <span className="ac-tabular ml-auto shrink-0 font-mono text-micro">
       {stat.additions > 0 ? (
         <span className="text-[color:var(--diff-add-fg)]">+{stat.additions}</span>
       ) : null}
@@ -98,7 +98,7 @@ export const ChangedFilesCard = React.memo(function ChangedFilesCard({
             style={{ paddingLeft: `${paddingLeft}px` }}
             onClick={() => toggleDirectory(node.path)}
             title={node.path}
-            className="group flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pr-2 text-left transition-colors hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-9"
+            className="group flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pr-2 text-left transition-colors hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-9"
           >
             <ChevronRight
               size={14}
@@ -112,7 +112,7 @@ export const ChangedFilesCard = React.memo(function ChangedFilesCard({
             ) : (
               <FolderClosed size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
             )}
-            <span className="min-w-0 truncate font-mono text-[11px] text-neutral-400 group-hover:text-neutral-200">
+            <span className="min-w-0 truncate font-mono text-micro text-neutral-400 group-hover:text-neutral-200">
               {node.name}
             </span>
             <DiffStatLabel stat={node.stat} />
@@ -152,7 +152,7 @@ export const ChangedFilesCard = React.memo(function ChangedFilesCard({
         style={{ paddingLeft: `${paddingLeft}px` }}
         title={node.path}
         onClick={() => onOpenFile(node.path)}
-        className="group flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pr-2 text-left transition-colors hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-9"
+        className="group flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pr-2 text-left transition-colors hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-9"
       >
         {fileLine}
       </button>
@@ -171,7 +171,7 @@ export const ChangedFilesCard = React.memo(function ChangedFilesCard({
           type="button"
           aria-expanded={listOpen}
           onClick={() => setListOpen((value) => !value)}
-          className="group -ml-1 flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-1 py-0.5 text-left text-xs font-medium text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-8"
+          className="group -ml-1 flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-1 py-0.5 text-left text-xs font-medium text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-8"
         >
           <span className="flex items-center gap-1.5">
             <ChevronRight
@@ -184,7 +184,7 @@ export const ChangedFilesCard = React.memo(function ChangedFilesCard({
             {files.length} changed file{files.length === 1 ? "" : "s"}
           </span>
           {hasNonZeroStat(summary) ? (
-            <span className="ac-tabular font-mono text-[10px]">
+            <span className="ac-tabular font-mono text-micro">
               <span className="text-[color:var(--diff-add-fg)]">+{summary.additions}</span>{" "}
               <span className="text-[color:var(--diff-del-fg)]">−{summary.deletions}</span>
             </span>

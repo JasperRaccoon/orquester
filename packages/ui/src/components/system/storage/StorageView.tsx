@@ -120,7 +120,7 @@ const VolumeChip: React.FC<{ volume: StorageVolume; active: boolean; onSelect: (
       className={cn(
         "flex min-w-[9rem] max-w-full flex-1 flex-col gap-1.5 rounded-lg border px-3 py-2 text-left transition-colors sm:flex-none",
         "active:bg-neutral-800/80",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
         active ? "border-neutral-500 bg-neutral-800/70" : "border-neutral-800 bg-neutral-900/40 hover:border-neutral-700"
       )}
     >
@@ -130,7 +130,7 @@ const VolumeChip: React.FC<{ volume: StorageVolume; active: boolean; onSelect: (
           {volume.mountPoint}
         </span>
       </span>
-      <span className="text-[11px] tabular-nums text-neutral-500">
+      <span className="text-micro tabular-nums text-neutral-500">
         {formatBytes(volume.usedBytes)} / {formatBytes(volume.totalBytes)}
       </span>
       <span className="h-1 w-full overflow-hidden rounded-full bg-neutral-800">
@@ -147,7 +147,7 @@ const VolumeChip: React.FC<{ volume: StorageVolume; active: boolean; onSelect: (
 };
 
 const DISMISS =
-  "-m-1 shrink-0 rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-m-2 coarse:p-2.5";
+  "-m-1 shrink-0 rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-m-2 coarse:p-2.5";
 
 /** Elapsed vs the previous scan's duration (gdu reports no live progress); indeterminate without one. */
 const ScanProgress: React.FC<{ scan: Extract<StorageStatusResponse["scan"], { state: "scanning" }>; now: number }> = ({
@@ -187,7 +187,7 @@ const ScanProgress: React.FC<{ scan: Extract<StorageStatusResponse["scan"], { st
         />
       </div>
       {scan.queued.length > 0 && (
-        <p className="text-[11px] text-neutral-500">
+        <p className="text-micro text-neutral-500">
           Queued: {scan.queued.map((v) => <code key={v} className="mr-1.5 text-neutral-400">{v}</code>)}
         </p>
       )}
@@ -652,7 +652,7 @@ export const StorageView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => navigate(crumb.path)}
-                    className="rounded px-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-1.5 coarse:py-1.5"
+                    className="rounded px-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-1.5 coarse:py-1.5"
                   >
                     {crumb.name}
                   </button>
@@ -676,7 +676,7 @@ export const StorageView: React.FC = () => {
             <StorageList {...mapProps} className="w-full" />
           </div>
 
-          <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-800 pt-3 text-[11px] tabular-nums text-neutral-500">
+          <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-800 pt-3 text-micro tabular-nums text-neutral-500">
             {shown.root.path !== volume.id && (
               <span>
                 This folder: {formatBytes(shown.root.sizeBytes)} · {shown.root.items.toLocaleString()} items

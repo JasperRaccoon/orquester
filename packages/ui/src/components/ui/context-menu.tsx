@@ -185,8 +185,8 @@ const ContextMenuPopover: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
       }}
       onMouseDown={(e) => e.stopPropagation()}
       className={cn(
-        "z-[120] overflow-y-auto overscroll-contain rounded-md border border-neutral-800 bg-neutral-900 p-1",
-        "shadow-xl shadow-black/40 outline-none animate-fade-in motion-reduce:animate-none"
+        "z-[120] overflow-y-auto overscroll-contain rounded-lg border border-neutral-800 bg-neutral-900 p-1",
+        "shadow-xl outline-none animate-fade-in motion-reduce:animate-none"
       )}
     >
       {items.map((item) => (
@@ -200,7 +200,7 @@ const ContextMenuPopover: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
             onClose();
           }}
           className={cn(
-            "flex w-full gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors coarse:py-2.5",
+            "flex w-full gap-2 rounded-md px-2 py-1.5 text-left text-ui transition-colors coarse:py-2.5",
             "focus:outline-none",
             // A described item dims only its icon and label: its reason stays readable.
             item.description ? "items-start" : "items-center disabled:opacity-40",
@@ -225,7 +225,7 @@ const ContextMenuPopover: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
           {item.description ? (
             <span className="min-w-0 flex-1">
               <span className={cn("block truncate", item.disabled && "opacity-40")}>{item.label}</span>
-              <span className="block whitespace-normal break-words text-[11px] leading-snug text-neutral-500">
+              <span className="block whitespace-normal break-words text-micro leading-snug text-neutral-500">
                 {item.description}
               </span>
             </span>

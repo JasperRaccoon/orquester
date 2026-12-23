@@ -66,7 +66,7 @@ const AgentFilter: React.FC<{
       title="Agents"
       align="left"
       width="w-56"
-      triggerClassName="rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+      triggerClassName="rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
       trigger={
         <span
           className="flex h-7 min-w-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-800 coarse:h-10 coarse:px-2.5"
@@ -291,7 +291,7 @@ export const UsageView: React.FC = () => {
               title="Usage"
               align="right"
               width="w-48"
-              triggerClassName="rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              triggerClassName="rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
               trigger={
                 // A span, not a button: the menu wraps its trigger in its own <button>.
                 <span
@@ -313,7 +313,7 @@ export const UsageView: React.FC = () => {
           {metricTab && updating ? (
             <div
               role="status"
-              className="pointer-events-none absolute -top-5 right-0 z-10 flex items-center gap-1.5 text-[11px] text-neutral-400"
+              className="pointer-events-none absolute -top-5 right-0 z-10 flex items-center gap-1.5 text-micro text-neutral-400"
             >
               <Loader2 size={12} aria-hidden className="motion-safe:animate-spin" />
               Updating…

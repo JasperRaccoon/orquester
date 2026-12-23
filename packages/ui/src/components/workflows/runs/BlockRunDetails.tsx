@@ -341,10 +341,10 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
           ) : (
             <>
               {earlierPass ? (
-                <p className="pb-1.5 text-[11px] text-neutral-500">What the latest pass read; an earlier pass's input is not kept.</p>
+                <p className="pb-1.5 text-micro text-neutral-500">What the latest pass read; an earlier pass's input is not kept.</p>
               ) : null}
               {input.from.length > 0 ? (
-                <p className="pb-1.5 text-[11px] text-neutral-500">
+                <p className="pb-1.5 text-micro text-neutral-500">
                   {input.kind === "merge" ? "Merged from " : "From "}
                   {input.from.map((source) => source.name).join(", ")}
                   {input.truncated ? " · a preview (an upstream output is large)" : ""}
@@ -371,7 +371,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
               {blockErrorKindHint(block.error.kind) ? (
                 <p className="mt-1 text-xs leading-5 text-neutral-300">{blockErrorKindHint(block.error.kind)}</p>
               ) : null}
-              <p className="mt-1 whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-neutral-200">
+              <p className="mt-1 whitespace-pre-wrap break-words font-mono text-xs leading-5 text-neutral-200">
                 {block.error.message}
               </p>
             </div>
@@ -425,7 +425,7 @@ const ReportPanel: React.FC<{ node: WorkflowNode | undefined; block: WorkflowBlo
       <div className="flex flex-wrap items-center gap-1.5">
         <RunSectionLabel>{report.provisional ? "Reported so far" : "Reported result"}</RunSectionLabel>
         {report.outcome ? (
-          <span className="rounded-full bg-info-soft/40 px-2 text-[11px] font-medium leading-5 text-info">{report.outcome}</span>
+          <span className="rounded-full bg-info-soft/40 px-2 text-micro font-medium leading-5 text-info">{report.outcome}</span>
         ) : null}
       </div>
       <p className="whitespace-pre-wrap break-words text-xs leading-5 text-neutral-200">{report.summary}</p>
@@ -576,7 +576,7 @@ const AgentSection: React.FC<{
                   aria-expanded={showSkips}
                   onClick={() => setShowSkips((open) => !open)}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded px-1 text-[11px] text-neutral-400 hover:text-neutral-100",
+                    "inline-flex items-center gap-1 rounded px-1 text-micro text-neutral-400 hover:text-neutral-100",
                     FOCUS_RING,
                     sheet && "min-h-10"
                   )}
@@ -621,7 +621,7 @@ const AgentSection: React.FC<{
         <div className="space-y-1.5">
           <RunSectionLabel>{hops.length > 1 ? `Hops · ${hops.length - 1}` : "Agent"}</RunSectionLabel>
           {hops.length > 1 ? (
-            <p className="text-[11px] leading-4 text-neutral-500">{hopsText(hops, { status: block.status, now })}</p>
+            <p className="text-micro leading-4 text-neutral-500">{hopsText(hops, { status: block.status, now })}</p>
           ) : null}
           <ol className="space-y-1">
             {hops.map((hop, index) => (
@@ -661,19 +661,19 @@ const HopRow: React.FC<{
           <span className="truncate text-xs font-medium text-neutral-200">
             {accountText(hop.agent, hop.accountId, hop.accountLabel)}
           </span>
-          <span className="shrink-0 text-[11px] text-neutral-500">{index === 0 ? "started" : hopViaText(hop.via)}</span>
+          <span className="shrink-0 text-micro text-neutral-500">{index === 0 ? "started" : hopViaText(hop.via)}</span>
         </span>
-        <span className="block truncate text-[11px] leading-4 text-neutral-500">
+        <span className="block truncate text-micro leading-4 text-neutral-500">
           {[hop.model, range].filter(Boolean).join(" · ")}
         </span>
         {reason ? (
-          <span className="mt-1 inline-flex items-center gap-1 rounded-full border border-warn/30 bg-warn/5 px-1.5 text-[10px] leading-4 text-warn">
+          <span className="mt-1 inline-flex items-center gap-1 rounded-full border border-warn/30 bg-warn/5 px-1.5 text-micro leading-4 text-warn">
             <TriangleAlert size={10} aria-hidden />
             {reason}
           </span>
         ) : last && (status === "succeeded" || status === "running") ? (
           <span
-            className={cn("mt-1 inline-flex text-[10px] leading-4", status === "running" ? "text-info" : "text-ok")}
+            className={cn("mt-1 inline-flex text-micro leading-4", status === "running" ? "text-info" : "text-ok")}
           >
             {status === "running" ? "working" : "finished"}
           </span>

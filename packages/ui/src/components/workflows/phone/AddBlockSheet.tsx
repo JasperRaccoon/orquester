@@ -31,7 +31,7 @@ export interface AddBlockSheetProps {
 function withCode(text: string): React.ReactNode {
   return text.split(/`([^`]+)`/).map((part, index) =>
     index % 2 === 1 ? (
-      <code key={index} className="rounded bg-neutral-800/80 px-1 font-mono text-[11.5px] text-neutral-300">
+      <code key={index} className="rounded bg-neutral-800/80 px-1 font-mono text-micro text-neutral-300">
         {part}
       </code>
     ) : (
@@ -92,7 +92,7 @@ export const AddBlockSheet: React.FC<AddBlockSheetProps> = ({ open, onClose, con
         ) : (
           groups.map((group) => (
             <div key={group.id} className="pt-2">
-              <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-neutral-500">{group.label}</div>
+              <div className="px-3 pb-1 text-micro font-semibold text-neutral-500">{group.label}</div>
               {group.types.map((type) => {
                 const entry = WORKFLOW_BLOCK_CATALOG[type];
                 return (
@@ -107,13 +107,13 @@ export const AddBlockSheet: React.FC<AddBlockSheetProps> = ({ open, onClose, con
                     }}
                     className={cn(
                       "flex min-h-[60px] w-full items-center gap-3.5 rounded-xl px-3 py-2 text-left transition-colors",
-                      "hover:bg-neutral-900 active:bg-neutral-800 focus:outline-none focus-visible:bg-neutral-900 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-600"
+                      "hover:bg-neutral-900 active:bg-neutral-800 focus:outline-none focus-visible:bg-neutral-900 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
                     )}
                   >
                     <BlockTile type={type} />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[15px] font-medium leading-5 text-neutral-100">{entry.title}</span>
-                      <span className="line-clamp-2 text-[12.5px] leading-[18px] text-neutral-500">{withCode(entry.description)}</span>
+                      <span className="block text-read font-medium leading-5 text-neutral-100">{entry.title}</span>
+                      <span className="line-clamp-2 text-xs leading-[18px] text-neutral-500">{withCode(entry.description)}</span>
                     </span>
                   </button>
                 );

@@ -237,7 +237,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
                   onClick={() => applyRecent(launch)}
                   title={launch.cwd ? `${launch.command}\nin ${launch.cwd}` : launch.command}
                   className={cn(
-                    "flex max-w-full items-center gap-1 truncate rounded bg-neutral-800 px-1.5 py-0.5 text-[11px] text-neutral-300 ring-1 ring-transparent transition-colors hover:bg-neutral-700 hover:text-neutral-100 focus:outline-none focus-visible:ring-neutral-500",
+                    "flex max-w-full items-center gap-1 truncate rounded bg-neutral-800 px-1.5 py-0.5 text-micro text-neutral-300 ring-1 ring-transparent transition-colors hover:bg-neutral-700 hover:text-neutral-100 focus:outline-none focus-visible:ring-accent",
                     touch && "min-h-8 px-2 text-xs"
                   )}
                 >
@@ -280,7 +280,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
                 <ul
                   id={`${ids}-suggestions`}
                   role="listbox"
-                  className="absolute left-0 right-0 top-full z-10 mt-1 max-h-64 overflow-y-auto overscroll-contain short:max-h-40 rounded-md border border-neutral-800 bg-neutral-900 p-1 shadow-xl shadow-black/40"
+                  className="absolute left-0 right-0 top-full z-10 mt-1 max-h-64 overflow-y-auto overscroll-contain short:max-h-40 rounded-md border border-neutral-800 bg-neutral-900 p-1 shadow-xl"
                 >
                   {ranked.map((item, index) => (
                     <li
@@ -300,11 +300,11 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
                       )}
                     >
                       <span className="shrink-0 text-neutral-500">{SUGGESTION_ICONS[item.kind]}</span>
-                      <span className={cn("min-w-0 flex-1 truncate", item.kind !== "entry" && "font-mono text-[13px]")}>
+                      <span className={cn("min-w-0 flex-1 truncate", item.kind !== "entry" && "font-mono text-ui")}>
                         {item.label}
                       </span>
                       {item.detail ? (
-                        <span className="max-w-[45%] shrink-0 truncate font-mono text-[11px] text-neutral-500">
+                        <span className="max-w-[45%] shrink-0 truncate font-mono text-micro text-neutral-500">
                           {item.detail}
                         </span>
                       ) : null}
@@ -346,7 +346,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
               </Button>
             </div>
             {envRows.length === 0 ? (
-              <p className="text-[11px] text-neutral-500">No extra variables.</p>
+              <p className="text-micro text-neutral-500">No extra variables.</p>
             ) : (
               envRows.map((row) => {
                 const masked = !revealed.has(row.id) && editingValue !== row.id && row.value !== "";
@@ -393,7 +393,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
                           })
                         }
                         className={cn(
-                          "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                          "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                           touch && "h-10 w-10"
                         )}
                       >
@@ -405,7 +405,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
                         title="Remove variable"
                         onClick={() => setEnvRows((rows) => rows.filter((r) => r.id !== row.id))}
                         className={cn(
-                          "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-danger focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                          "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-danger focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                           touch && "h-10 w-10"
                         )}
                       >
@@ -445,7 +445,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
                 aria-expanded={advancedOpen}
                 onClick={() => setAdvancedOpen((open) => !open)}
                 className={cn(
-                  "flex items-center gap-1 rounded text-xs text-neutral-400 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "flex items-center gap-1 rounded text-xs text-neutral-400 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                   touch && "-mx-1 min-h-10 px-1"
                 )}
               >

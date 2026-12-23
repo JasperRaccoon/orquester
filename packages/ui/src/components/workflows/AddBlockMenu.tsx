@@ -91,7 +91,7 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
     <Popover open={open} anchor={{ point }} onClose={onClose} role="dialog" ariaLabel="Add a block" className="w-[320px] max-w-[calc(100vw-16px)]">
       <div className="border-b border-neutral-800 p-2">
         {context ? (
-          <div className="mb-1.5 truncate px-1 text-[11px] text-neutral-500" title={context}>
+          <div className="mb-1.5 truncate px-1 text-micro text-neutral-500" title={context}>
             {context}
           </div>
         ) : null}
@@ -122,7 +122,7 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
             role="combobox"
             aria-expanded="true"
             aria-controls="wf-add-block-list"
-            className="h-9 w-full rounded-lg border border-neutral-800 bg-neutral-950/60 pl-8 pr-2 text-[13px] text-neutral-100 placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none coarse:h-10 coarse:text-[16px]"
+            className="h-9 w-full rounded-lg border border-neutral-800 bg-neutral-950/60 pl-8 pr-2 text-ui text-neutral-100 placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none coarse:h-10 coarse:text-base"
           />
         </div>
       </div>
@@ -132,7 +132,7 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
         ) : (
           groups.map((group) => (
             <div key={group.id} className="mb-1 last:mb-0">
-              <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-neutral-500">{group.label}</div>
+              <div className="px-2 pb-1 pt-1.5 text-micro font-medium text-neutral-500">{group.label}</div>
               {group.types.map((type) => {
                 index += 1;
                 const current = index;
@@ -148,14 +148,14 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
                     onClick={() => onPick(type)}
                     className={cn(
                       "flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors coarse:py-2.5",
-                      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                       current === active ? "bg-neutral-800/80" : "hover:bg-neutral-800/50"
                     )}
                   >
                     <BlockTile type={type} size="sm" />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-medium leading-5 text-neutral-100">{entry.title}</span>
-                      <span className="line-clamp-2 text-[11px] leading-4 text-neutral-500">{entry.description}</span>
+                      <span className="block text-ui font-medium leading-5 text-neutral-100">{entry.title}</span>
+                      <span className="line-clamp-2 text-micro leading-4 text-neutral-500">{entry.description}</span>
                     </span>
                   </button>
                 );
@@ -165,7 +165,7 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
         )}
       </div>
       {/* Keys only help where there is a keyboard; a touch screen keeps the room for blocks. */}
-      <div className="flex shrink-0 items-center gap-3 border-t border-neutral-800 px-3 py-1.5 text-[10.5px] text-neutral-500 coarse:hidden short:hidden">
+      <div className="flex shrink-0 items-center gap-3 border-t border-neutral-800 px-3 py-1.5 text-micro text-neutral-500 coarse:hidden short:hidden">
         <span>
           <kbd className="font-sans text-neutral-400">↑↓</kbd> move
         </span>

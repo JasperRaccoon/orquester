@@ -187,7 +187,7 @@ export const RepoPicker: React.FC<RepoPickerProps> = ({
           onChange={(event) => onChange(event.target.value, null)}
           className={cn(touch && "h-10", urlInputClassName)}
         />
-        {!canList && noAccountHint ? <p className="text-[11px] leading-snug text-neutral-500">{noAccountHint}</p> : null}
+        {!canList && noAccountHint ? <p className="text-micro leading-snug text-neutral-500">{noAccountHint}</p> : null}
       </div>
     </div>
   );

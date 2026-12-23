@@ -40,7 +40,7 @@ export const KnowledgeDrawerEntry: React.FC = () => {
         onClick={openKnowledge}
         className={cn(
           "flex h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           open ? "bg-neutral-800 text-neutral-50" : "text-neutral-300 hover:bg-neutral-800/60 hover:text-neutral-100"
         )}
       >
@@ -186,7 +186,7 @@ export const Sidebar: React.FC = () => {
             aria-label="Sidebar"
             {...(overlayShowing ? {} : { inert: "", "aria-hidden": true })}
             className={cn(
-              "fixed inset-y-0 left-[calc(3.5rem+env(safe-area-inset-left))] z-50 flex flex-col border-r border-neutral-800 bg-neutral-900 shadow-xl",
+              "fixed inset-y-0 left-[calc(3.5rem+env(safe-area-inset-left))] z-50 flex flex-col rounded-r-xl border-r border-neutral-800 bg-neutral-900 shadow-2xl",
               "pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]",
               "transition-[transform,visibility] duration-200 ease-out motion-reduce:transition-none",
               overlayShowing ? "visible translate-x-0" : "invisible -translate-x-[calc(100%+3.5rem)]"
@@ -210,7 +210,7 @@ export const Sidebar: React.FC = () => {
           <>
             <aside
               aria-label="Sidebar"
-              className="flex shrink-0 flex-col border-r border-neutral-800 bg-neutral-900/40"
+              className="flex shrink-0 flex-col"
               style={{ width: sidebarWidth, maxWidth: `calc(100% - ${PANE_FLEX_RESERVE}px)` }}
             >
               {panel}

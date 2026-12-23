@@ -97,7 +97,7 @@ export const PasswordVerify: React.FC<PasswordVerifyProps> = ({
         }}
         aria-label="Password"
         aria-invalid={error ? true : undefined}
-        className="h-8 w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 max-sm:text-base coarse:h-10"
+        className="h-8 w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent max-sm:text-base coarse:h-10"
       />
       {error && (
         <p role="alert" className="text-xs text-danger">

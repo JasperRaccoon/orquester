@@ -241,7 +241,7 @@ export function AgentRoster({
           <div
             data-roster-delegates="true"
             className={cn(
-              "flex items-center gap-1.5 px-1.5 pb-0.5 pt-2 text-[10px] font-medium uppercase tracking-wider text-neutral-500",
+              "flex items-center gap-1.5 px-1.5 pb-0.5 pt-2 text-micro font-medium  text-neutral-500",
               (main || agentRows.length > 0 || hasWorkflows) && "mt-1 border-t border-neutral-800/80"
             )}
           >
@@ -260,7 +260,7 @@ export function AgentRoster({
           <div
             data-roster-shells="true"
             className={cn(
-              "flex items-center gap-1.5 px-1.5 pb-0.5 pt-2 text-[10px] font-medium uppercase tracking-wider text-neutral-500",
+              "flex items-center gap-1.5 px-1.5 pb-0.5 pt-2 text-micro font-medium  text-neutral-500",
               (main || agentRows.length > 0 || hasWorkflows || delegateRows.length > 0) && "mt-1 border-t border-neutral-800/80"
             )}
           >
@@ -288,7 +288,7 @@ export function AgentRoster({
       )}
 
       {showFooter ? (
-        <footer className="flex h-6 min-w-0 shrink-0 items-center gap-2 px-2 font-mono text-[11px] text-neutral-500 coarse:h-10">
+        <footer className="flex h-6 min-w-0 shrink-0 items-center gap-2 px-2 font-mono text-micro text-neutral-500 coarse:h-10">
           {onCollapsedChange ? (
             <button
               type="button"
@@ -298,7 +298,7 @@ export function AgentRoster({
               className={cn(
                 "ac-press -ml-1 inline-flex min-w-0 items-center gap-1 rounded px-1 py-0.5 coarse:px-2 coarse:py-2.5",
                 "hover:bg-neutral-800/40 hover:text-neutral-300 focus:outline-none",
-                "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+                "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
               )}
             >
               {collapsed ? <ChevronUp size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
@@ -332,7 +332,7 @@ export function AgentRoster({
               className={cn(
                 "ac-press -ml-1 inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 coarse:px-2 coarse:py-2.5",
                 "hover:bg-neutral-800/40 hover:text-neutral-300 focus:outline-none",
-                "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+                "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
               )}
             >
               {expanded ? (
@@ -351,7 +351,7 @@ export function AgentRoster({
                 data-delegate-pill="true"
                 title={delegatePill.live ? "Delegated chats still working" : "Every delegated chat has finished"}
                 className={cn(
-                  "ac-tabular inline-flex h-4 items-center gap-1 rounded-full border px-1.5 text-[10px]",
+                  "ac-tabular inline-flex h-4 items-center gap-1 rounded-full border px-1.5 text-micro",
                   delegatePill.live ? "border-info/40 text-info-300" : "border-neutral-800 text-neutral-500"
                 )}
               >

@@ -152,8 +152,8 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
         // 16 px text on a phone (iOS zooms into a smaller field); the browser's own clear button
         // gives way to the one below (two would show side by side).
         className={cn(
-          "h-8 w-full text-ellipsis rounded-md border border-neutral-700 bg-neutral-900 pl-8 pr-8 text-[13px] text-neutral-100 transition-colors placeholder:text-neutral-500 max-sm:text-base coarse:h-10",
-          "hover:border-neutral-600 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "h-8 w-full text-ellipsis rounded-md border border-neutral-700 bg-neutral-900 pl-8 pr-8 text-ui text-neutral-100 transition-colors placeholder:text-neutral-500 max-sm:text-base coarse:h-10",
+          "hover:border-neutral-600 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-1 focus-visible:ring-accent",
           "[&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
         )}
       />
@@ -165,7 +165,7 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
             onText("");
             onOpen(false);
           }}
-          className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:right-0.5 coarse:h-9 coarse:w-9"
+          className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:right-0.5 coarse:h-9 coarse:w-9"
         >
           <X size={12} />
         </button>
@@ -176,10 +176,10 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
           className={cn(
             "absolute top-full",
             room?.fromRight ? "right-0" : "left-0",
-            "z-30 mt-1 flex max-h-[min(60dvh,32rem)] w-[28rem] max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-neutral-800 bg-neutral-900 shadow-xl shadow-black/30 animate-menu-in motion-reduce:animate-none short:max-h-[min(70dvh,32rem)]"
+            "z-30 mt-1 flex max-h-[min(60dvh,32rem)] w-[28rem] max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-neutral-800 bg-neutral-900 shadow-xl animate-menu-in motion-reduce:animate-none short:max-h-[min(70dvh,32rem)]"
           )}
         >
-          {narrowed && <p className="shrink-0 border-b border-neutral-800 px-3 py-1.5 text-[11px] text-neutral-500">Narrowed by the List view's filters.</p>}
+          {narrowed && <p className="shrink-0 border-b border-neutral-800 px-3 py-1.5 text-micro text-neutral-500">Narrowed by the List view's filters.</p>}
           <ul ref={listRef} id={listId} role="listbox" aria-label="Search results" className="min-h-0 flex-1 overflow-y-auto p-1">
             {state.status === "searching" || state.status === "idle" ? (
               <li role="presentation" className="flex items-center gap-2 px-3 py-2 text-xs text-neutral-500">
@@ -282,20 +282,20 @@ const SearchOption: React.FC<{
       <span className="min-w-0 flex-1">
         {hit.kind === "entry" ? (
           <>
-            <span className="block truncate text-[13px] text-neutral-100">
+            <span className="block truncate text-ui text-neutral-100">
               <Highlighted text={hit.entry.title || "Untitled"} terms={terms} />
             </span>
             {match && (
               <span className="mt-0.5 flex flex-wrap items-center gap-1">
-                <span className={cn("rounded border px-1 text-[10px] font-medium leading-4", BAND_CLASS[match.band])}>{bandLabel(match.band)}</span>
+                <span className={cn("rounded border px-1 text-micro font-medium leading-4", BAND_CLASS[match.band])}>{bandLabel(match.band)}</span>
                 {viaBadges(match).map((badge) => (
-                  <span key={badge.key} className="max-w-[10rem] truncate rounded bg-neutral-800 px-1 text-[10px] leading-4 text-neutral-400">
+                  <span key={badge.key} className="max-w-[10rem] truncate rounded bg-neutral-800 px-1 text-micro leading-4 text-neutral-400">
                     {badge.label}
                   </span>
                 ))}
               </span>
             )}
-            <span className="block truncate text-[11px] text-neutral-500">
+            <span className="block truncate text-micro text-neutral-500">
               {[entryByline(hit.entry), ...hit.entry.collections.map((cid) => collections.find((c) => c.id === cid)?.name).filter(Boolean)].filter(Boolean).join(" · ")}
             </span>
             {hit.entry.snippet && (
@@ -306,15 +306,15 @@ const SearchOption: React.FC<{
           </>
         ) : (
           <>
-            <span className="block truncate text-[13px] text-neutral-100" title={hit.concept.name}>
+            <span className="block truncate text-ui text-neutral-100" title={hit.concept.name}>
               {hit.concept.name}
             </span>
-            <span className="block truncate text-[11px] text-neutral-500">
+            <span className="block truncate text-micro text-neutral-500">
               {hit.concept.type}
               {hit.concept.description ? ` · ${hit.concept.description}` : ""}
             </span>
             {hit.entries && hit.entries.length > 0 && (
-              <span className="block truncate text-[11px] text-neutral-500">In: {hit.entries.map((e) => e.title || "Untitled").join(", ")}</span>
+              <span className="block truncate text-micro text-neutral-500">In: {hit.entries.map((e) => e.title || "Untitled").join(", ")}</span>
             )}
           </>
         )}

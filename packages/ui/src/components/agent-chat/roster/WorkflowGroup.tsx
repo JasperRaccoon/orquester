@@ -71,7 +71,7 @@ function PhaseRail({ group }: { group: AgentPanelWorkflowGroup }): React.ReactEl
           >
             <span
               className={cn(
-                "font-mono text-[10px]",
+                "font-mono text-micro",
                 phase.state === "running"
                   ? "text-info-300"
                   : phase.state === "done"
@@ -84,7 +84,7 @@ function PhaseRail({ group }: { group: AgentPanelWorkflowGroup }): React.ReactEl
             </span>
             <span className="flex items-center gap-0.5">
               {phase.members.length === 0 ? (
-                <span className="font-mono text-[10px] text-neutral-600">–</span>
+                <span className="font-mono text-micro text-neutral-600">–</span>
               ) : (
                 phase.members.map((member) => (
                   <StatusDot
@@ -129,8 +129,8 @@ function PhaseSection({
         aria-expanded={open}
         className={cn(
           "ac-press mt-2 flex w-full min-w-0 items-center gap-1.5 rounded-sm px-1.5 text-left coarse:py-2",
-          "text-[10px] font-medium uppercase tracking-wider hover:bg-neutral-800/40",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+          "text-micro font-medium  hover:bg-neutral-800/40",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
           phase.state === "done"
             ? "text-ok-300"
             : phase.state === "running"
@@ -191,7 +191,7 @@ function ExpandedWorkflow({
   const workflowActive = group.workflow.id === activeAgentId;
   return (
     <section className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-1.5">
-      <div className="flex items-center gap-2 px-1.5 pt-0.5 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
+      <div className="flex items-center gap-2 px-1.5 pt-0.5 text-micro font-medium text-neutral-500">
         <StatusDot tone={rosterStatusVisual(group.workflow.status).tone} size="xs" />
         {/* The coordinator's drill-in: the script it runs, as its prompt. */}
         <button
@@ -199,8 +199,8 @@ function ExpandedWorkflow({
           onClick={() => onOpenAgent(group.workflow.id)}
           title="Open the workflow and its script"
           className={cn(
-            "ac-press min-w-0 truncate rounded-sm text-left uppercase tracking-wider coarse:py-2",
-            "hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+            "ac-press min-w-0 truncate rounded-sm text-left  coarse:py-2",
+            "hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
             workflowActive && "text-neutral-200"
           )}
         >
@@ -281,7 +281,7 @@ function CollapsedWorkflow({
         className={cn(
           "ac-press flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left",
           "hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1",
-          "focus-visible:ring-inset focus-visible:ring-neutral-500"
+          "focus-visible:ring-inset focus-visible:ring-accent"
         )}
       >
         <StatusDot
@@ -289,7 +289,7 @@ function CollapsedWorkflow({
           size="xs"
         />
         <span className="min-w-0 truncate text-sm text-neutral-200">{workflowLabel(workflow)}</span>
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-neutral-500">
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-micro text-neutral-500">
           {failed > 0 ? <span className="text-danger-300">{failed} failed ·</span> : null}
           {agents > 0 ? <span>{agents} {agents === 1 ? "agent" : "agents"} ·</span> : null}
           <span className="ac-tabular">{formatSubagentTokenCount(totalTokens)} tok</span>

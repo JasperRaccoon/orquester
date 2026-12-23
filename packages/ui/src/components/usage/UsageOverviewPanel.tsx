@@ -133,7 +133,7 @@ const Hero: React.FC<{ view: UsageView; metric: UsageMetric; figures: string }> 
               tabIndex={0}
               aria-label={unpricedNote}
               title={unpricedNote}
-              className="inline-flex cursor-help rounded text-neutral-500 outline-none hover:text-neutral-300 focus-visible:ring-1 focus-visible:ring-neutral-500"
+              className="inline-flex cursor-help rounded text-neutral-500 outline-none hover:text-neutral-300 focus-visible:ring-1 focus-visible:ring-accent"
             >
               <Info size={12} aria-hidden />
             </span>
@@ -207,7 +207,7 @@ const Totals: React.FC<{ view: UsageView; hourly: boolean; figures: string }> = 
           <div key={c.label} className="flex min-w-0 flex-col gap-0.5">
             <dt className="truncate text-xs text-neutral-500">{c.label}</dt>
             <dd className={cn("text-base font-semibold tabular-nums text-neutral-100", figures)}>{c.value}</dd>
-            <dd className={cn("text-[11px] leading-snug text-neutral-500", figures)}>
+            <dd className={cn("text-micro leading-snug text-neutral-500", figures)}>
               {c.detail}
             </dd>
           </div>

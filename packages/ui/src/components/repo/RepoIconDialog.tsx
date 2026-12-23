@@ -227,7 +227,7 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
             onClick={() => switchTab(item.id)}
             className={cn(
               "flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors coarse:h-10",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50",
               tab === item.id ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:text-neutral-200"
             )}
           >

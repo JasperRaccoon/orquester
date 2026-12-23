@@ -22,11 +22,11 @@ export interface KbdProps {
 
 const CAP =
   "inline-flex h-5 min-w-5 select-none items-center justify-center rounded px-1 " +
-  "bg-neutral-800 font-medium text-[11px] leading-none text-neutral-400 ac-tabular";
+  "bg-neutral-800 font-medium text-micro leading-none text-neutral-400 ac-tabular";
 
 const PLAIN =
   "inline-flex h-5 w-5 select-none items-center justify-center " +
-  "text-[10px] font-medium text-neutral-500 ac-tabular";
+  "text-micro font-medium text-neutral-500 ac-tabular";
 
 /**
  * A keyboard hint.

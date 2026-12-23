@@ -141,7 +141,7 @@ const Row: React.FC<RowProps> = (props) => {
         }}
         style={indent}
         className={cn(
-          "flex w-full min-w-0 items-center gap-1.5 rounded-md pr-2 text-left font-mono text-[12px] leading-5 transition-colors",
+          "flex w-full min-w-0 items-center gap-1.5 rounded-md pr-2 text-left font-mono text-xs leading-5 transition-colors",
           FOCUS_RING,
           sheet ? "min-h-10" : "min-h-[26px] coarse:min-h-10",
           selected ? "bg-neutral-800 ring-1 ring-inset ring-neutral-700" : "hover:bg-neutral-800/50"
@@ -217,7 +217,7 @@ const LongString: React.FC<{ text: string; full: boolean; onFull: () => void; in
       style={{ marginLeft: `${indent}px` }}
       className="my-1 mr-1 rounded-md border border-neutral-800 bg-neutral-950/60"
     >
-      <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words px-2.5 py-2 font-mono text-[12px] leading-5 text-neutral-200">
+      <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words px-2.5 py-2 font-mono text-xs leading-5 text-neutral-200">
         {clipped.text}
       </pre>
       {clipped.clipped ? (
@@ -277,7 +277,7 @@ export const JsonTree: React.FC<JsonTreeProps> = ({
           className
         )}
       >
-        <span className={cn("min-w-0 flex-1 break-words font-mono text-[12px]", valueClass(value))}>
+        <span className={cn("min-w-0 flex-1 break-words font-mono text-xs", valueClass(value))}>
           {value === undefined ? "No value" : jsonPreview(value, 400)}
         </span>
         {value !== undefined ? <CopyAction label="Copy" value={() => jsonCopyText(value)} sheet={sheet} /> : null}
@@ -308,7 +308,7 @@ export const JsonTree: React.FC<JsonTreeProps> = ({
           <>
             <code
               title={selectedEntry.path || rootLabel}
-              className="min-w-0 flex-1 truncate font-mono text-[11px] text-neutral-400"
+              className="min-w-0 flex-1 truncate font-mono text-micro text-neutral-400"
             >
               {selectedEntry.path || rootLabel}
             </code>
@@ -319,7 +319,7 @@ export const JsonTree: React.FC<JsonTreeProps> = ({
           </>
         ) : (
           <>
-            <span className="min-w-0 flex-1 text-[11px] text-neutral-500">Select a row to copy its value or path</span>
+            <span className="min-w-0 flex-1 text-micro text-neutral-500">Select a row to copy its value or path</span>
             <CopyAction label="Copy all" value={() => jsonCopyText(value)} sheet={sheet} />
           </>
         )}

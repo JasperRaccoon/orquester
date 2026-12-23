@@ -45,7 +45,7 @@ export interface ApprovalCardProps {
 
 const PRIMARY_BUTTON =
   "ac-press inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium coarse:h-10 coarse:px-3.5 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent " +
   "disabled:pointer-events-none disabled:opacity-50";
 
 /**
@@ -192,7 +192,7 @@ export function ApprovalCard({
           // what let a whole diff be read without leaving the banner.
           "ac-scroll-thin block max-h-20 w-full min-w-0 overflow-auto rounded-md",
           "bg-neutral-900/50 px-2 py-1.5 text-xs text-neutral-200",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
           prose ? "whitespace-pre-wrap break-words font-sans" : "whitespace-pre font-mono"
         )}
       >
@@ -213,7 +213,7 @@ export function ApprovalCard({
       {approval.reason ? (
         <p
           data-approval-reason="true"
-          className="mt-1.5 min-w-0 whitespace-pre-wrap break-words text-[11px] leading-snug text-neutral-400"
+          className="mt-1.5 min-w-0 whitespace-pre-wrap break-words text-micro leading-snug text-neutral-400"
         >
           {approval.reason}
         </p>

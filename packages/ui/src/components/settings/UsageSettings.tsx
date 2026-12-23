@@ -125,7 +125,7 @@ export const UsageSettings: React.FC = () => {
         bare
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-neutral-500">Resets as</span>
+            <span className="text-micro text-neutral-500">Resets as</span>
             <SegmentedControl
               size="xs"
               ariaLabel="Show reset times as"

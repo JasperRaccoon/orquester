@@ -221,7 +221,7 @@ const DiscardConfirm: React.FC<{ onKeepEditing: () => void; onDiscard: () => voi
           onClick={onKeepEditing}
           className={cn(
             "inline-flex items-center justify-center rounded-md border border-neutral-700 px-3 text-sm font-medium text-neutral-200 hover:bg-neutral-800",
-            "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500",
+            "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
             touch ? "h-10" : "h-8 coarse:h-10"
           )}
         >
@@ -232,7 +232,7 @@ const DiscardConfirm: React.FC<{ onKeepEditing: () => void; onDiscard: () => voi
           onClick={onDiscard}
           className={cn(
             "inline-flex items-center justify-center rounded-md bg-danger-600 px-3 text-sm font-medium text-white hover:bg-danger-500",
-            "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500",
+            "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
             touch ? "h-10" : "h-8 coarse:h-10"
           )}
         >

@@ -144,7 +144,7 @@ const ErrorLine: React.FC<{ error: string | null }> = ({ error }) =>
 const Section: React.FC<{ title: string; hint?: string; children: React.ReactNode }> = ({ title, hint, children }) => (
   <section className="space-y-2">
     <div>
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">{title}</h3>
+      <h3 className="text-xs font-semibold text-neutral-400">{title}</h3>
       {hint && <p className="mt-0.5 text-xs text-neutral-500">{hint}</p>}
     </div>
     {children}
@@ -263,7 +263,7 @@ const SourcePicker: React.FC<{
             />
             <span className="min-w-0 flex-1">
               <span className="font-medium text-neutral-200">{copyLabel(index)}</span>
-              {variant === newest && <span className="ml-1.5 text-[11px] text-ok">newest</span>}
+              {variant === newest && <span className="ml-1.5 text-micro text-ok">newest</span>}
               <span className="block text-neutral-400">
                 {listText(variant.projectPaths.map((path) => cloneName(clones, path)))}
               </span>
@@ -316,7 +316,7 @@ const SourcePicker: React.FC<{
       {rows.length > 0 && (
         <div className="space-y-1">
           <div className="overflow-x-auto rounded border border-neutral-800">
-            <table className="w-full text-left text-[11px]">
+            <table className="w-full text-left text-micro">
               <thead className="bg-neutral-900 text-neutral-400">
                 <tr>
                   <th scope="col" className="px-2 py-1 font-medium">
@@ -351,7 +351,7 @@ const SourcePicker: React.FC<{
               </tbody>
             </table>
           </div>
-          <p className="text-[11px] text-neutral-500">
+          <p className="text-micro text-neutral-500">
             Same letter in a row = same value; — = not set. Values are never shown.
           </p>
         </div>
@@ -551,8 +551,8 @@ const SetupView: React.FC<{ api: SecretFilesAdminApi; workspace: string; repoKey
                     />
                     <span className="min-w-0 flex-1">
                       <span className="break-all font-mono text-xs text-neutral-100">{candidate.path}</span>
-                      {!candidate.conventional && <span className="ml-1.5 text-[11px] text-neutral-500">added</span>}
-                      {candidate.excluded && <span className="ml-1.5 text-[11px] text-neutral-500">excluded before</span>}
+                      {!candidate.conventional && <span className="ml-1.5 text-micro text-neutral-500">added</span>}
+                      {candidate.excluded && <span className="ml-1.5 text-micro text-neutral-500">excluded before</span>}
                       <span className="block text-xs text-neutral-500">
                         {holders.length > 0
                           ? `In ${listText(holders.map((path) => cloneName(clones, path)))}`

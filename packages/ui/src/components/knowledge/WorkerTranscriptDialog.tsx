@@ -27,7 +27,7 @@ export const WorkerTranscriptDialog: React.FC<{ sessionId: string | null; onClos
         <header className="flex shrink-0 items-center gap-2 border-b border-neutral-800 px-4 py-2.5">
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-medium text-neutral-100">Worker transcript</h2>
-            <code className="block select-all break-all font-mono text-[11px] text-neutral-500">{sessionId}</code>
+            <code className="block select-all break-all font-mono text-micro text-neutral-500">{sessionId}</code>
           </div>
           <ModalCloseButton onClose={onClose} />
         </header>

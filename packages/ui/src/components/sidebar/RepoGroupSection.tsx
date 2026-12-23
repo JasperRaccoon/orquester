@@ -99,7 +99,7 @@ const RepoLabelInput: React.FC<{
           }}
         />
       </div>
-      {problem && <p role="alert" className="px-1 pt-1 text-[11px] text-danger [overflow-wrap:anywhere]">{problem}</p>}
+      {problem && <p role="alert" className="px-1 pt-1 text-micro text-danger [overflow-wrap:anywhere]">{problem}</p>}
     </div>
   );
 };
@@ -190,7 +190,7 @@ export const RepoGroupSection: React.FC<{
             onClick={() => {
               if (!group.pinnedOpen) setRepoGroupCollapsed(group.repoKey, expanded);
             }}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1.5 text-left text-[13px] font-medium focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1.5 text-left text-ui font-medium focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
           >
             <ChevronRight
               size={13}
@@ -223,7 +223,7 @@ export const RepoGroupSection: React.FC<{
               className={cn(
                 "flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-500 coarse:h-9 coarse:w-9",
                 "transition-[color,background-color,opacity] duration-150 hover:bg-neutral-700 hover:text-neutral-200",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                 "opacity-100 can-hover:opacity-0 can-hover:group-focus-within:opacity-100 can-hover:group-hover:opacity-100 can-hover:focus-visible:opacity-100"
               )}
             >
@@ -233,7 +233,7 @@ export const RepoGroupSection: React.FC<{
           <RowActionsButton label={`Actions for ${group.label}`} onOpen={setMenu} />
         </div>
       )}
-      {error && <p role="alert" className="px-2 pt-0.5 text-[11px] text-danger [overflow-wrap:anywhere]">{error}</p>}
+      {error && <p role="alert" className="px-2 pt-0.5 text-micro text-danger [overflow-wrap:anywhere]">{error}</p>}
 
       {expanded && <div className="space-y-px pl-5">{children}</div>}
 

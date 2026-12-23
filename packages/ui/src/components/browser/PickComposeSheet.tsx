@@ -130,9 +130,9 @@ export const PickComposeSheet: React.FC<{
   return (
     // Capped to the tab's height and scrollable as a whole: on a phone in
     // landscape the browser area is ~250px tall, less than the sheet's content.
-    <div className="absolute inset-x-0 bottom-0 z-10 flex max-h-full flex-col overflow-y-auto overscroll-contain border-t border-neutral-800 bg-neutral-900 shadow-2xl shadow-black/40">
+    <div className="absolute inset-x-0 bottom-0 z-10 flex max-h-full flex-col overflow-y-auto overscroll-contain border-t border-neutral-800 bg-neutral-900 shadow-2xl">
       <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5 pt-2">
-        <span className="min-w-0 truncate text-[10px] font-medium uppercase tracking-wider text-neutral-500">
+        <span className="min-w-0 truncate text-micro font-medium text-neutral-500">
           Design feedback{payloads.length > 1 ? ` · ${payloads.length} elements` : ""}
         </span>
         <div className="flex-1" />
@@ -157,9 +157,9 @@ export const PickComposeSheet: React.FC<{
             <div className="min-w-0 flex-1">
               <div className="truncate font-mono text-xs text-neutral-200" title={payload.target.selector}>{payload.target.selector}</div>
               {payload.target.reactSource && (
-                <div className="truncate font-mono text-[11px] text-neutral-500" title={payload.target.reactSource}>{payload.target.reactSource}</div>
+                <div className="truncate font-mono text-micro text-neutral-500" title={payload.target.reactSource}>{payload.target.reactSource}</div>
               )}
-              <div className="truncate text-[11px] text-neutral-500" title={payload.target.elementPath}>{payload.target.elementPath}</div>
+              <div className="truncate text-micro text-neutral-500" title={payload.target.elementPath}>{payload.target.elementPath}</div>
             </div>
             {payloads.length > 1 && (
               <button
@@ -167,7 +167,7 @@ export const PickComposeSheet: React.FC<{
                 aria-label="Remove element"
                 title="Remove element"
                 onClick={() => onRemove(i)}
-                className="-m-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10"
+                className="-m-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:w-10"
               >
                 <X size={13} />
               </button>
@@ -189,7 +189,7 @@ export const PickComposeSheet: React.FC<{
             // 16px on phones: a smaller field makes iOS zoom the page on focus.
             "w-full resize-none rounded-md border border-neutral-700 bg-neutral-950 px-2.5 py-1.5 text-base sm:text-sm",
             "text-neutral-100 placeholder:text-neutral-500",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
           )}
         />
       </div>
@@ -203,7 +203,7 @@ export const PickComposeSheet: React.FC<{
               aria-pressed={intent === i}
               onClick={() => setIntent(i)}
               className={cn(
-                "rounded px-2.5 py-1 text-xs capitalize transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-3 coarse:py-2",
+                "rounded px-2.5 py-1 text-xs capitalize transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-3 coarse:py-2",
                 intent === i ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:text-neutral-200"
               )}
             >
@@ -222,7 +222,7 @@ export const PickComposeSheet: React.FC<{
           onChange={(e) => setTargetId(e.target.value)}
           className={cn(
             "h-9 min-w-0 flex-1 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-base text-neutral-200 sm:h-7 sm:max-w-[40%] sm:flex-none sm:text-xs",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
           )}
         >
           {agents.length === 0 && <option value="">No agent session</option>}

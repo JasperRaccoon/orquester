@@ -52,7 +52,7 @@ const EmptyFleet: React.FC<{ onOpenSettings: () => void }> = ({ onOpenSettings }
     </div>
     <h2 className="mt-3 text-sm font-medium text-neutral-100">No devices are leased</h2>
     <p className="mt-1.5 max-w-md text-xs leading-relaxed text-neutral-400">
-      An agent gets an iOS simulator or Android emulator by calling <code className="rounded bg-neutral-900 px-1 py-0.5 text-[11px] text-neutral-300">open_device</code> in its chat, and you can open one
+      An agent gets an iOS simulator or Android emulator by calling <code className="rounded bg-neutral-900 px-1 py-0.5 text-micro text-neutral-300">open_device</code> in its chat, and you can open one
       from a chat's Device panel. Each leased device shows up here with a live thumbnail, under the host it runs on — this host first, then rented pool hosts as demand grows.
     </p>
     <Button variant="outline" size="sm" className="mt-4" onClick={onOpenSettings}>

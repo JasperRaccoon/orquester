@@ -260,21 +260,21 @@ export const MarkdownWriteView: React.FC<MarkdownWriteViewProps> = ({
           </div>
         ) : null}
         {model.keptKeys.length > 0 ? (
-          <p className="text-[11px] leading-4 text-neutral-500">
+          <p className="text-micro leading-4 text-neutral-500">
             Other keys kept as they are: <span className="font-mono text-neutral-400 [overflow-wrap:anywhere]">{model.keptKeys.join(", ")}</span>
           </p>
         ) : null}
         {files && files.length > 0 ? (
           <div className="space-y-1">
             <p className="text-xs font-medium text-neutral-300">Other files in this skill</p>
-            <ul className="max-h-28 overflow-y-auto rounded-md border border-neutral-800 px-2.5 py-1.5 font-mono text-[12px] leading-5 text-neutral-400">
+            <ul className="max-h-28 overflow-y-auto rounded-md border border-neutral-800 px-2.5 py-1.5 font-mono text-xs leading-5 text-neutral-400">
               {files.map((file) => (
                 <li key={file} className="truncate" title={file}>
                   {file}
                 </li>
               ))}
             </ul>
-            <p className="text-[11px] text-neutral-500">Kept as they are — only SKILL.md is edited here.</p>
+            <p className="text-micro text-neutral-500">Kept as they are — only SKILL.md is edited here.</p>
           </div>
         ) : null}
       </div>
@@ -285,7 +285,7 @@ export const MarkdownWriteView: React.FC<MarkdownWriteViewProps> = ({
             {kind === "skill" ? "Instructions (SKILL.md)" : "Prompt"}
             <span className="text-neutral-500"> *</span>
           </span>
-          <span className="text-[11px] text-neutral-500">Markdown</span>
+          <span className="text-micro text-neutral-500">Markdown</span>
         </div>
         <CodeArea
           id={`${ids}-body`}

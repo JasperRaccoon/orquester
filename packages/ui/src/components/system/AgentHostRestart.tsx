@@ -109,7 +109,7 @@ export const AgentHostRestart: React.FC<{ live: boolean }> = ({ live }) => {
                     )}
                     {age !== null && <span className="tabular-nums text-neutral-500">{formatDuration(age)}</span>}
                     {blocker.command !== undefined && blocker.command !== name && (
-                      <code className="max-w-full truncate rounded bg-neutral-950 px-1.5 py-0.5 text-[11px] text-neutral-400">
+                      <code className="max-w-full truncate rounded bg-neutral-950 px-1.5 py-0.5 text-micro text-neutral-400">
                         {blocker.command}
                       </code>
                     )}

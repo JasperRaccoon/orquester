@@ -225,7 +225,7 @@ function MarkdownAnchor({
   const linkClass =
     "text-[color:var(--ac-ub-fg,rgb(var(--sem-info-300)))] [text-decoration:var(--ac-ub-link-decoration,none)] " +
     "underline-offset-2 hover:underline hover:decoration-dotted " +
-    "rounded-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+    "rounded-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
   if (onOpenFile !== undefined && looksLikeWorkspacePath(target)) {
     // With no opener, a workspace path is not a link: there is nowhere to go.
     if (onOpenFile === null) return <span data-workspace-link-text={target}>{children}</span>;
@@ -290,7 +290,7 @@ function ClickToLoadImage({ src, alt }: { src: string; alt: string }): React.Rea
       type="button"
       title={src}
       onClick={() => setLoad(true)}
-      className="inline-flex max-w-full items-center gap-1 rounded border border-neutral-800 px-1.5 py-0.5 align-middle text-xs text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-1.5"
+      className="inline-flex max-w-full items-center gap-1 rounded border border-neutral-800 px-1.5 py-0.5 align-middle text-xs text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-1.5"
     >
       <ImageIcon size={12} className="shrink-0" />
       <span className="truncate">Load image{label ? `: ${label}` : ""}</span>

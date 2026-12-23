@@ -54,7 +54,7 @@ function NoteNodeView({ id, data, selected }: NodeProps<NoteFlowNode>): React.Re
   return (
     <div
       className={cn(
-        "relative flex h-full w-full flex-col rounded-xl border shadow-md shadow-black/15",
+        "relative flex h-full w-full flex-col rounded-xl border shadow-md",
         `wf-note-${config.color}`,
         "border-[rgb(var(--wf-note)/0.35)] bg-[rgb(var(--wf-note)/var(--wf-note-alpha))]",
         selected && "border-[rgb(var(--wf-note)/0.75)]"
@@ -98,10 +98,10 @@ function NoteNodeView({ id, data, selected }: NodeProps<NoteFlowNode>): React.Re
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) commit();
           }}
           aria-label={`Edit ${node.name}`}
-          className="nodrag nowheel h-full w-full resize-none rounded-xl bg-transparent p-3 text-[13px] leading-5 text-neutral-100 focus:outline-none"
+          className="nodrag nowheel h-full w-full resize-none rounded-xl bg-transparent p-3 text-ui leading-5 text-neutral-100 focus:outline-none"
         />
       ) : (
-        <div className="h-full w-full overflow-hidden whitespace-pre-wrap break-words p-3 text-[13px] leading-5 text-neutral-200">
+        <div className="h-full w-full overflow-hidden whitespace-pre-wrap break-words p-3 text-ui leading-5 text-neutral-200">
           {config.text || <span className="text-neutral-500">Double-click to write a note</span>}
         </div>
       )}

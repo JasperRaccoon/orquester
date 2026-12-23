@@ -23,9 +23,9 @@ const PopoverHeader: React.FC = () => {
   const openHostStatus = useOpenHostStatus();
   return (
     <div className="flex items-center gap-2 px-1">
-      <p className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">Host resources</p>
+      <p className="text-micro font-medium text-neutral-400">Host resources</p>
       <span
-        className="inline-flex items-center gap-1 rounded-full bg-ok-soft/40 px-2 py-0.5 text-[10px] font-medium text-ok"
+        className="inline-flex items-center gap-1 rounded-full bg-ok-soft/40 px-2 py-0.5 text-micro font-medium text-ok"
         title={`Refreshed every ${Math.round(SYSTEM_POLL_MS / 1000)}s`}
       >
         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ok motion-reduce:animate-none" />
@@ -36,7 +36,7 @@ const PopoverHeader: React.FC = () => {
         onClick={openHostStatus}
         aria-label="Open Host status in Settings"
         title="Open Host status"
-        className="ml-auto rounded-md p-1 text-neutral-500 transition-colors coarse:p-2.5 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        className="ml-auto rounded-md p-1 text-neutral-500 transition-colors coarse:p-2.5 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
       >
         <ExternalLink size={14} />
       </button>
@@ -48,14 +48,14 @@ const PopoverFooter: React.FC<{ path: string }> = ({ path }) => {
   const openHostStatus = useOpenHostStatus();
   return (
     <div className="space-y-1 border-t border-neutral-800 px-1 pt-2.5">
-      <p className="flex min-w-0 items-center gap-2 text-[11px] text-neutral-500" title={path}>
+      <p className="flex min-w-0 items-center gap-2 text-micro text-neutral-500" title={path}>
         <Folder size={13} className="shrink-0" />
         <span className="truncate font-mono">{path}</span>
       </p>
       <button
         type="button"
         onClick={openHostStatus}
-        className="group flex w-full items-center gap-2 rounded-md py-1 text-left text-[11px] coarse:py-2.5 text-neutral-400 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        className="group flex w-full items-center gap-2 rounded-md py-1 text-left text-micro coarse:py-2.5 text-neutral-400 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
       >
         <span className="flex-1">Processes and listening ports in Settings → Host status</span>
         <ChevronRight size={14} className="shrink-0 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />

@@ -203,7 +203,7 @@ const ModalSurface: React.FC<{
       style={height ? { height } : undefined}
       className={cn(
         "app-no-drag fixed inset-x-0 top-0 z-[100] flex h-[100dvh] justify-center overflow-y-auto overscroll-contain",
-        "bg-black/60 animate-fade-in motion-reduce:animate-none",
+        "bg-black/60 backdrop-blur-[3px] animate-fade-in motion-reduce:animate-none",
         // Vertical room scales with the height (≈15px on a landscape phone,
         // ≈36px on a desktop); sideways it is a phone's 12px or 24px.
         "pb-[max(env(safe-area-inset-bottom),clamp(0.5rem,4dvh,3rem))]",
@@ -222,7 +222,7 @@ const ModalSurface: React.FC<{
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={trapTab}
         className={cn(
-          "my-auto flex max-h-full w-full max-w-3xl overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900 shadow-2xl",
+          "my-auto flex max-h-full w-full max-w-3xl overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-900 shadow-2xl",
           "outline-none animate-pop-in motion-reduce:animate-none",
           className
         )}
@@ -243,7 +243,7 @@ export const ModalCloseButton: React.FC<{ onClose: () => void }> = ({ onClose })
       "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
       // No sticky hover after a tap on a touch screen; `active:` is the press.
       "can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 active:bg-neutral-700",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
       // A finger gets a 40px target; the header keeps its height (negative margin).
       "coarse:-m-1.5 coarse:h-10 coarse:w-10"
     )}

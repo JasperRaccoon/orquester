@@ -92,7 +92,7 @@ export const ProfileKindBar: React.FC<{
             onClick={() => onChange(kind)}
             className={cn(
               "flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg transition-colors duration-150",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
               sheet ? "h-14" : "h-12 coarse:h-14",
               selected
                 ? "bg-neutral-700/70 text-neutral-50 shadow-sm ring-1 ring-neutral-600/60"
@@ -101,9 +101,9 @@ export const ProfileKindBar: React.FC<{
           >
             <span className="flex items-center gap-1">
               <Icon size={sheet ? 15 : 13} aria-hidden className={selected ? "text-neutral-200" : "text-neutral-500"} />
-              <span className="text-[12px] font-semibold tabular-nums">{counts[kind]}</span>
+              <span className="text-xs font-semibold tabular-nums">{counts[kind]}</span>
             </span>
-            <span className="w-full truncate px-0.5 text-center text-[10px] leading-3">{label}</span>
+            <span className="w-full truncate px-0.5 text-center text-micro leading-3">{label}</span>
           </button>
         );
       })}

@@ -42,9 +42,9 @@ export const RailSearchInput: React.FC<{
       }}
       className={cn(
         // 16px on touch screens: iOS zooms the page into any smaller field.
-        "h-9 w-full rounded-lg border border-neutral-800 bg-neutral-900/60 pl-8 pr-8 text-[13px] coarse:h-10 coarse:pr-10 coarse:text-base",
+        "h-9 w-full rounded-lg border border-neutral-800 bg-neutral-900/60 pl-8 pr-8 text-ui coarse:h-10 coarse:pr-10 coarse:text-base",
         "text-ellipsis text-neutral-100 placeholder:text-neutral-500 transition-colors",
-        "focus:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-600",
+        "focus:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
         // The native clear button duplicates ours and ignores the theme.
         "[&::-webkit-search-cancel-button]:appearance-none"
       )}
@@ -55,7 +55,7 @@ export const RailSearchInput: React.FC<{
         aria-label="Clear search"
         title="Clear search"
         onClick={() => onChange("")}
-        className="absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:right-0.5 coarse:h-9 coarse:w-9"
+        className="absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:right-0.5 coarse:h-9 coarse:w-9"
       >
         <X size={13} />
       </button>
@@ -105,7 +105,7 @@ export function RailSegmented<T extends string>({
               // panel the longest one ("This project") takes what it needs
               // and the others share the rest, instead of it being cut.
               "h-7 min-w-fit flex-1 whitespace-nowrap rounded-md px-1.5 text-xs font-medium transition-colors coarse:h-9",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
               // Hoverable while disabled, so its tooltip can say why ("Open a
               // project to list its prompts"); the browser ignores the click.
               "disabled:cursor-not-allowed disabled:opacity-40",
@@ -129,7 +129,7 @@ export const RailSectionLabel: React.FC<{ children: React.ReactNode; className?:
 }) => (
   <div
     className={cn(
-      "px-0.5 text-[10px] font-medium uppercase tracking-wider text-neutral-500",
+      "px-0.5 text-micro font-medium  text-neutral-500",
       className
     )}
   >
@@ -146,7 +146,7 @@ export const RailChip: React.FC<{
   <span
     title={title}
     className={cn(
-      "inline-flex max-w-full items-center gap-1 truncate rounded-md border border-neutral-700/80 px-1.5 py-px text-[11px] leading-4 text-neutral-300",
+      "inline-flex max-w-full items-center gap-1 truncate rounded-md border border-neutral-700/80 px-1.5 py-px text-micro leading-4 text-neutral-300",
       className
     )}
   >
@@ -161,7 +161,7 @@ export const RailEmptyState: React.FC<{
   action?: React.ReactNode;
 }> = ({ title, hint, action }) => (
   <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
-    <div className="max-w-full text-[13px] text-neutral-300 [overflow-wrap:anywhere]">{title}</div>
+    <div className="max-w-full text-ui text-neutral-300 [overflow-wrap:anywhere]">{title}</div>
     {hint ? <div className="max-w-full text-xs leading-5 text-neutral-500 [overflow-wrap:anywhere]">{hint}</div> : null}
     {action ?? null}
   </div>
@@ -198,7 +198,7 @@ export const RailSwitch: React.FC<{
     }}
     className={cn(
       "group inline-flex shrink-0 items-center justify-center rounded-md",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
       "disabled:cursor-not-allowed aria-disabled:cursor-progress",
       sheet ? "h-10 w-12" : "h-7 w-10 coarse:h-10 coarse:w-12",
       className

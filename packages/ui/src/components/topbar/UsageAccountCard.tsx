@@ -119,9 +119,9 @@ const WindowCell: React.FC<{
       )}
       {/* Both lines are omitted rather than rendered empty — a window with no
           absolute numbers and no reset time must not leave a gap under its bar. */}
-      {capacity && <p className="mt-1 truncate text-[11px] tabular-nums text-neutral-400">{capacity}</p>}
+      {capacity && <p className="mt-1 truncate text-micro tabular-nums text-neutral-400">{capacity}</p>}
       {reset && (
-        <p className="mt-1.5 flex items-start gap-1 text-[11px] leading-4 text-neutral-500">
+        <p className="mt-1.5 flex items-start gap-1 text-micro leading-4 text-neutral-500">
           <Clock size={11} className="mt-[2.5px] shrink-0" aria-hidden />
           <span className="min-w-0 tabular-nums">{reset}</span>
         </p>
@@ -129,7 +129,7 @@ const WindowCell: React.FC<{
       {pace && PaceIcon && (
         <p
           className={cn(
-            "mt-1 flex items-center gap-1 text-[11px] leading-4",
+            "mt-1 flex items-center gap-1 text-micro leading-4",
             pace.status === "ahead" ? "text-warn" : "text-neutral-500"
           )}
         >
@@ -197,13 +197,13 @@ export const UsageAccountCard: React.FC<{
   <div className="rounded-lg border border-neutral-800 bg-neutral-900/60 px-3 py-2.5">
     {name != null && (
       <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-neutral-800/70 pb-2">
-        <p className="min-w-0 truncate text-[13px] font-medium text-neutral-100">{name}</p>
+        <p className="min-w-0 truncate text-ui font-medium text-neutral-100">{name}</p>
         {meta && <div className="flex shrink-0 items-center gap-1">{meta}</div>}
       </div>
     )}
     {login && <LoginExpiryWarning login={login} now={now} className="mb-2" />}
     {lastKnown && windows.length > 0 && (
-      <p className="mb-2 text-[11px] text-warn" title={asOf ? new Date(asOf).toLocaleString() : undefined}>
+      <p className="mb-2 text-micro text-warn" title={asOf ? new Date(asOf).toLocaleString() : undefined}>
         Last known usage{asOf ? ` · ${formatAgo(asOf, now)}` : ""}
       </p>
     )}
@@ -218,7 +218,7 @@ export const UsageAccountCard: React.FC<{
         showPace={showPace}
       />
     ) : (
-      <p className="text-[11px] text-neutral-500">No reading yet.</p>
+      <p className="text-micro text-neutral-500">No reading yet.</p>
     )}
   </div>
 );

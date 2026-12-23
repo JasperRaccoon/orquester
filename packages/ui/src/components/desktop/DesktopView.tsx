@@ -810,7 +810,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
       type="button"
       onClick={restart}
       disabled={busy !== null || !api}
-      className="flex items-center gap-1.5 rounded-md border border-neutral-700 px-3 py-1.5 text-xs text-neutral-200 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50 coarse:min-h-10 coarse:px-4"
+      className="flex items-center gap-1.5 rounded-md border border-neutral-700 px-3 py-1.5 text-xs text-neutral-200 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 coarse:min-h-10 coarse:px-4"
     >
       {busy === "restart" ? <Loader2 size={14} className="animate-spin" /> : <RotateCw size={14} />}
       Restart
@@ -818,7 +818,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
   );
   // Why it stopped or failed (a host exit, a VM that restarted or went away).
   const errorNote = desktop.error && (
-    <pre className="max-h-40 w-full max-w-lg overflow-auto whitespace-pre-wrap break-words rounded border border-neutral-800 bg-neutral-900 p-2 text-left font-mono text-[11px] text-neutral-300">
+    <pre className="max-h-40 w-full max-w-lg overflow-auto whitespace-pre-wrap break-words rounded border border-neutral-800 bg-neutral-900 p-2 text-left font-mono text-micro text-neutral-300">
       {desktop.error}
     </pre>
   );
@@ -850,7 +850,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
         {installHint && (
           <div className="flex w-full max-w-lg flex-col gap-1 text-left">
             <span className="text-xs text-neutral-500">{desktop.box ? "In the VM:" : "Missing host tools — install with:"}</span>
-            <code className="select-all break-all rounded border border-neutral-800 bg-neutral-900 p-2 font-mono text-[11px] text-neutral-300">
+            <code className="select-all break-all rounded border border-neutral-800 bg-neutral-900 p-2 font-mono text-micro text-neutral-300">
               {installHint}
             </code>
           </div>

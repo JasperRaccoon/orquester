@@ -144,7 +144,7 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
               value={form.description}
               onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
             />
-            <p className="text-[11px] text-neutral-500">
+            <p className="text-micro text-neutral-500">
               {form.description.trim().length}/{KNOWLEDGE_COLLECTION_DESCRIPTION_MAX}
             </p>
           </div>
@@ -160,7 +160,7 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
                 onClick={() => setForm((f) => ({ ...f, color }))}
                 className={cn(
                   "h-5 w-5 rounded-full ring-offset-2 ring-offset-neutral-900 transition-shadow coarse:h-8 coarse:w-8",
-                  "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400",
+                  "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
                   form.color === color ? "ring-2 ring-neutral-300" : "hover:ring-1 hover:ring-neutral-600"
                 )}
                 style={{ backgroundColor: knowledgeColorCss(color) }}

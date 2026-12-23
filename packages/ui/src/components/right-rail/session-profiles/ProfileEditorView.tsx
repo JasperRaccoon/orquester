@@ -53,7 +53,7 @@ import { ProfileImportActions, type ProfileImportActionHandlers } from "./Profil
 import { profileKindTabId, ProfileKindBar } from "./ProfileKindBar";
 import { SessionProfileItemRow } from "./SessionProfileItemRow";
 
-const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 export interface ProfileEditorActions {
   back: () => void;
@@ -125,7 +125,7 @@ export const ProfileEditorView: React.FC<ProfileEditorViewProps> = (props) => {
           </button>
           <ProfileIcon icon={icon} size="sm" />
           {/* Two lines before it ellipsizes: a long name stays readable without a tooltip (touch has none). */}
-          <h3 title={name} className="line-clamp-2 min-w-0 flex-1 text-[13px] font-semibold leading-5 text-neutral-100 [overflow-wrap:anywhere]">
+          <h3 title={name} className="line-clamp-2 min-w-0 flex-1 text-ui font-semibold leading-5 text-neutral-100 [overflow-wrap:anywhere]">
             {name}
           </h3>
           <button
@@ -195,7 +195,7 @@ export const ProfileEditorView: React.FC<ProfileEditorViewProps> = (props) => {
                 <FileText size={14} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[13px] font-medium text-neutral-100">Instructions</span>
+                <span className="block text-ui font-medium text-neutral-100">Instructions</span>
                 <span className="line-clamp-2 text-xs leading-4 text-neutral-500">
                   {profile.hasInstructions ? "Every agent reads them in this profile's chats" : "None yet — write what every chat should know"}
                 </span>
@@ -250,7 +250,7 @@ export const ProfileEditorView: React.FC<ProfileEditorViewProps> = (props) => {
         ) : (
           <>
             <div className="flex items-center gap-2 px-0.5 pt-0.5">
-              <span data-enabled-line="" className="min-w-0 flex-1 text-[11px] tabular-nums text-neutral-500">
+              <span data-enabled-line="" className="min-w-0 flex-1 text-micro tabular-nums text-neutral-500">
                 {enabledLine(shown)}
               </span>
               {addable ? (
@@ -296,7 +296,7 @@ export const ProfileEditorView: React.FC<ProfileEditorViewProps> = (props) => {
                     on disk, never loaded.
                   </span>
                 </p>
-                <ul className="space-y-0.5 pl-5 text-[11px] text-neutral-400">
+                <ul className="space-y-0.5 pl-5 text-micro text-neutral-400">
                   {profile.itemErrors.map((error, index) => (
                     <li key={`${error.itemId ?? "item"}:${index}`} className="[overflow-wrap:anywhere]">
                       {error.itemId ? <span className="font-mono text-neutral-300">{error.itemId}: </span> : null}
@@ -339,7 +339,7 @@ export const ReadinessLine: React.FC<{ preparation: readonly SessionProfilePrepa
     <div className="space-y-1">
       <ReadinessDots preparation={preparation} />
       {failures.length > 0 ? (
-        <ul aria-hidden className="space-y-0.5 px-0.5 text-[11px] leading-4 text-danger">
+        <ul aria-hidden className="space-y-0.5 px-0.5 text-micro leading-4 text-danger">
           {failures.map((status) => (
             <li key={status.agent} className="line-clamp-3 [overflow-wrap:anywhere]">
               {agentLabel(status.agent)}: {status.reason}
@@ -352,7 +352,7 @@ export const ReadinessLine: React.FC<{ preparation: readonly SessionProfilePrepa
 };
 
 const ReadinessDots: React.FC<{ preparation: readonly SessionProfilePrepareStatus[] }> = ({ preparation }) => (
-  <ul aria-label="Readiness per agent" className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-0.5 text-[11px] text-neutral-400">
+  <ul aria-label="Readiness per agent" className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-0.5 text-micro text-neutral-400">
     {preparation.map((status) => (
       <li
         key={status.agent}

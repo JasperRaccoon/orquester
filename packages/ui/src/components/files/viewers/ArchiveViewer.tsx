@@ -53,7 +53,7 @@ export const ArchiveViewer: React.FC<{
   return (
     <div className="h-full min-h-0 overflow-auto p-2 text-sm">
       {state.data.truncated && (
-        <p className="px-2 py-1 text-[11px] text-warn-muted-500/80">
+        <p className="px-2 py-1 text-micro text-warn-muted-500/80">
           Listing truncated to {state.data.entries.length.toLocaleString()} entries.
         </p>
       )}
@@ -70,7 +70,7 @@ export const ArchiveViewer: React.FC<{
               {entry.name}
             </span>
             {!entry.dir && (
-              <span className="shrink-0 text-[11px] tabular-nums text-neutral-600">{entry.size.toLocaleString()} B</span>
+              <span className="shrink-0 text-micro tabular-nums text-neutral-600">{entry.size.toLocaleString()} B</span>
             )}
           </li>
         ))}

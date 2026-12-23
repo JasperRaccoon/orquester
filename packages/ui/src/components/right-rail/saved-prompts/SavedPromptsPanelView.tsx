@@ -178,7 +178,7 @@ export const SavedPromptsPanelView: React.FC<SavedPromptsPanelViewProps> = (prop
               type="button"
               title="Dismiss"
               onClick={props.onDismissNotice}
-              className="-my-1 -mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-2.5 coarse:h-10 coarse:w-10"
+              className="-my-1 -mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-2.5 coarse:h-10 coarse:w-10"
             >
               <X size={12} aria-hidden />
               <span className="sr-only">Dismiss</span>
@@ -191,7 +191,7 @@ export const SavedPromptsPanelView: React.FC<SavedPromptsPanelViewProps> = (prop
             <button
               type="button"
               onClick={props.onRetry}
-              className="-my-1 shrink-0 rounded px-1.5 py-1 text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10"
+              className="-my-1 shrink-0 rounded px-1.5 py-1 text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-10"
             >
               Retry
             </button>
@@ -211,7 +211,7 @@ export const SavedPromptsPanelView: React.FC<SavedPromptsPanelViewProps> = (prop
           New prompt
         </Button>
         {/* A landscape phone keeps every row it can for the list. */}
-        <p className="text-center text-[11px] text-neutral-500 short:hidden">Open a prompt to insert or send it</p>
+        <p className="text-center text-micro text-neutral-500 short:hidden">Open a prompt to insert or send it</p>
       </div>
 
       {/* The Insert / Send outcome, read out: always mounted, so a new text is

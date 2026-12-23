@@ -152,8 +152,8 @@ const ToggleButton: React.FC<{
     title={label}
     onClick={onClick}
     className={cn(
-      "flex h-7 items-center gap-1 px-2 text-[11px] transition-colors coarse:h-9 coarse:px-3",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+      "flex h-7 items-center gap-1 px-2 text-micro transition-colors coarse:h-9 coarse:px-3",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
       active ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200"
     )}
   >

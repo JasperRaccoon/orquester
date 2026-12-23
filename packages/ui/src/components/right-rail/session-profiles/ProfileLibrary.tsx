@@ -24,7 +24,7 @@ import { RailChip, RailEmptyState, RailSearchInput, railCardClass } from "../pri
 import { NoticeLine } from "./NoticeLine";
 import { ProfileIcon } from "./ProfileIcon";
 
-const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 export interface ProfileLibraryProps {
   sheet: boolean;
@@ -55,7 +55,7 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
       <div className="shrink-0 space-y-2 px-3 pb-2 pt-1">
         {sheet ? (
           <div className="flex items-center gap-2">
-            <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-neutral-100">Agent Profiles</h3>
+            <h3 className="min-w-0 flex-1 truncate text-ui font-semibold text-neutral-100">Agent Profiles</h3>
             <NewButton sheet onNew={props.onNew} onImportFile={props.onImportFile} />
           </div>
         ) : null}
@@ -128,7 +128,7 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
                 kept on disk and never loaded.
               </span>
             </p>
-            <ul className="space-y-0.5 pl-5 text-[11px] text-neutral-400">
+            <ul className="space-y-0.5 pl-5 text-micro text-neutral-400">
               {props.errors.map((error) => (
                 <li key={error.profileId} className="[overflow-wrap:anywhere]">
                   <span className="font-mono text-neutral-300">{error.profileId}</span>: {error.message}
@@ -185,7 +185,7 @@ const GlobalCard: React.FC<{ sheet: boolean; onOpenAgentConfig: () => void }> = 
   >
     <ProfileIcon global />
     <div className="min-w-0 flex-1">
-      <div className="text-[13px] font-medium text-neutral-100">Global</div>
+      <div className="text-ui font-medium text-neutral-100">Global</div>
       {/* A landscape phone keeps the profiles in view: two lines of this are enough there. */}
       <p className="mt-0.5 text-xs leading-4 text-neutral-400 short:line-clamp-2">
         Each agent's own setup: its global skills, MCP servers, plugins and instructions. Chats without a profile use it.
@@ -194,7 +194,7 @@ const GlobalCard: React.FC<{ sheet: boolean; onOpenAgentConfig: () => void }> = 
         type="button"
         onClick={onOpenAgentConfig}
         className={cn(
-          "mt-1 inline-flex items-center gap-1 rounded text-[11px] text-neutral-400 underline-offset-2 transition-colors hover:text-neutral-200 hover:underline",
+          "mt-1 inline-flex items-center gap-1 rounded text-micro text-neutral-400 underline-offset-2 transition-colors hover:text-neutral-200 hover:underline",
           FOCUS_RING,
           sheet ? "min-h-10" : "coarse:-my-2.5 coarse:min-h-10"
         )}
@@ -233,7 +233,7 @@ const ProfileCard: React.FC<{ profile: SessionProfileSummary; sheet: boolean; on
       <ProfileIcon icon={profile.icon} />
       <span className="min-w-0 flex-1">
         {/* Up to two lines, never pushing the chevron: a name without spaces breaks anywhere. */}
-        <span className="line-clamp-2 text-[13px] font-medium leading-5 text-neutral-100 [overflow-wrap:anywhere]">{profile.name}</span>
+        <span className="line-clamp-2 text-ui font-medium leading-5 text-neutral-100 [overflow-wrap:anywhere]">{profile.name}</span>
         {profile.description ? (
           // No `block` here: it would override line-clamp's own display and show the whole description.
           <span className="mt-0.5 line-clamp-2 text-xs leading-4 text-neutral-400 [overflow-wrap:anywhere]">{profile.description}</span>
@@ -249,7 +249,7 @@ const ProfileCard: React.FC<{ profile: SessionProfileSummary; sheet: boolean; on
               data-profile-status={pill.tone}
               title={pill.title}
               className={cn(
-                "inline-flex max-w-full items-center gap-1 truncate rounded-md border px-1.5 py-px text-[11px] leading-4",
+                "inline-flex max-w-full items-center gap-1 truncate rounded-md border px-1.5 py-px text-micro leading-4",
                 pill.tone === "busy"
                   ? "border-info-500/40 bg-info-soft/30 text-info-300"
                   : "border-danger-500/40 bg-danger-500/10 text-danger"

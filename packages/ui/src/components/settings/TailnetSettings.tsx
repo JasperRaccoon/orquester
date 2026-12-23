@@ -21,7 +21,7 @@ import { Badge, EmptyState, Notice, SettingRow, SettingsSection } from "./primit
 const withCode = (text: string): React.ReactNode =>
   text.split(/(`[^`]+`)/).map((part, index) =>
     part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
-      <code key={index} className="rounded bg-neutral-800 px-1 py-px font-mono text-[11px] text-neutral-200">
+      <code key={index} className="rounded bg-neutral-800 px-1 py-px font-mono text-micro text-neutral-200">
         {part.slice(1, -1)}
       </code>
     ) : (

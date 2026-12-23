@@ -44,7 +44,7 @@ const ResourceRow: React.FC<{
         <div className="min-w-0 flex-1" title={detailTitle}>
           <p className="truncate text-sm text-neutral-100">{label}</p>
           {/* A phone wraps the detail rather than cutting it to a few characters. */}
-          <p className="truncate text-[11px] tabular-nums text-neutral-500 max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]">{detail}</p>
+          <p className="truncate text-micro tabular-nums text-neutral-500 max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]">{detail}</p>
         </div>
         {/* The narrowest phones give the sparkline's room to the label; the bar below still shows the level. */}
         <div className="w-14 shrink-0 max-[359px]:hidden" title={historyTitle}>

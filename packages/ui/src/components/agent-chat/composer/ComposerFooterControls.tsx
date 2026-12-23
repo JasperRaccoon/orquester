@@ -242,7 +242,7 @@ export const ComposerFooterControls = React.memo(function ComposerFooterControls
           className={cn(
             "ac-press inline-flex h-7 w-7 items-center justify-center rounded-md coarse:h-10 coarse:w-10",
             "text-neutral-500 hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
             "disabled:pointer-events-none disabled:opacity-40"
           )}
         >

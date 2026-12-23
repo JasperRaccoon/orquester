@@ -35,7 +35,7 @@ export function QuestionOptionPreview({
       data-question-preview={format}
       className={cn("min-w-0 overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900/60", className)}
     >
-      <div className="flex min-w-0 items-center gap-1.5 border-b border-neutral-800 px-2.5 py-1 text-[11px] text-neutral-500">
+      <div className="flex min-w-0 items-center gap-1.5 border-b border-neutral-800 px-2.5 py-1 text-micro text-neutral-500">
         <Eye size={11} className="shrink-0" aria-hidden />
         <span className="truncate">{option.label}</span>
       </div>

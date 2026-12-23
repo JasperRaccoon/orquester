@@ -47,7 +47,7 @@ import {
   switchTitle
 } from "./list.logic";
 
-const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 const DANGER_ACTION = "text-danger hover:bg-danger-500/10 hover:text-danger";
 
 /** A question asked on the row itself (the sheet): delete it, or what to do about a name taken on a copy. */
@@ -121,7 +121,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
                 <span className="sr-only">(locked)</span>
               </span>
             ) : null}
-            <span title={item.name} className="min-w-0 truncate text-[13px] font-medium text-neutral-100">
+            <span title={item.name} className="min-w-0 truncate text-ui font-medium text-neutral-100">
               {profileItemDisplayName(item)}
             </span>
             {!item.enabled ? <span className="sr-only">(off)</span> : null}
@@ -129,7 +129,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
               <span
                 title={item.source.label}
                 // Shrinks first (a large shrink factor), down to a stub.
-                className="inline-block min-w-[2.5rem] shrink-[100] truncate rounded-md border border-neutral-700/80 px-1.5 py-px text-[10px] leading-4 text-neutral-400"
+                className="inline-block min-w-[2.5rem] shrink-[100] truncate rounded-md border border-neutral-700/80 px-1.5 py-px text-micro leading-4 text-neutral-400"
               >
                 {item.source.label}
               </span>
@@ -238,7 +238,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
             <span
               data-daemon-pointing={daemonPointing}
               title={daemonPointingTitle(daemonPointing)}
-              className="inline-flex min-w-0 max-w-full items-start gap-1 rounded-md border border-danger-500/40 bg-danger-500/10 px-1.5 py-px text-[11px] leading-4 text-danger"
+              className="inline-flex min-w-0 max-w-full items-start gap-1 rounded-md border border-danger-500/40 bg-danger-500/10 px-1.5 py-px text-micro leading-4 text-danger"
             >
               <ShieldAlert size={10} aria-hidden className="mt-[3px] shrink-0" />
               <span className="min-w-0 [overflow-wrap:anywhere]">{DAEMON_POINTING_LABEL}</span>
@@ -282,7 +282,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
               type="button"
               onClick={() => props.onManageIn(owner)}
               className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded text-[11px] text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline",
+                "inline-flex shrink-0 items-center gap-1 rounded text-micro text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline",
                 FOCUS_RING,
                 sheet ? "min-h-10 px-1" : "coarse:min-h-10 coarse:px-1"
               )}

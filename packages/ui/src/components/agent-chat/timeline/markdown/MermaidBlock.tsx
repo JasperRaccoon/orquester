@@ -267,7 +267,7 @@ function SourceWithNotice({
             <button
               type="button"
               onClick={onRetry}
-              className="ac-press shrink-0 rounded-md px-2 py-0.5 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+              className="ac-press shrink-0 rounded-md px-2 py-0.5 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
             >
               Retry
             </button>

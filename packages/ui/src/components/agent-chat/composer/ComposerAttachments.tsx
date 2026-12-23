@@ -188,7 +188,7 @@ export function ComposerAttachments({
             data-attachment-chip={isImage ? "image" : "file"}
             className={cn(
               "ac-unfold relative inline-flex h-7 min-w-0 max-w-56 items-center gap-1.5 overflow-hidden rounded-md coarse:h-9 coarse:pe-0.5",
-              "border px-2 text-[11px]",
+              "border px-2 text-micro",
               failed
                 ? "border-danger-900/50 bg-danger-soft/40 text-danger-300"
                 : "border-neutral-800 bg-neutral-900/60 text-neutral-300"
@@ -242,7 +242,7 @@ export function ComposerAttachments({
               )}
             </span>
             {ordinal !== null ? (
-              <span className="relative shrink-0 font-mono text-[10px] text-neutral-500">#{ordinal}</span>
+              <span className="relative shrink-0 font-mono text-micro text-neutral-500">#{ordinal}</span>
             ) : null}
             <span className="relative truncate">{attachment.name}</span>
             {failed ? (

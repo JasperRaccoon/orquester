@@ -83,7 +83,7 @@ export const DiffFilesView: React.FC<{
             <span>
               {files.length} changed file{files.length === 1 ? "" : "s"}
             </span>
-            <span className="font-mono text-[10px] tabular-nums">
+            <span className="font-mono text-micro tabular-nums">
               <span className="text-[color:var(--diff-add-fg)]">+{totals.additions}</span>{" "}
               <span className="text-[color:var(--diff-del-fg)]">−{totals.deletions}</span>
             </span>
@@ -98,7 +98,7 @@ export const DiffFilesView: React.FC<{
               onClick={() => setAll(!anyOpen)}
               aria-label={anyOpen ? "Collapse all files" : "Expand all files"}
               title={anyOpen ? "Collapse all files" : "Expand all files"}
-              className="flex h-6 w-6 items-center justify-center rounded text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10"
+              className="flex h-6 w-6 items-center justify-center rounded text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:w-10"
             >
               {anyOpen ? <ChevronsDownUp size={13} aria-hidden /> : <ChevronsUpDown size={13} aria-hidden />}
             </button>
@@ -146,7 +146,7 @@ const DiffFileSection: React.FC<{ file: DiffFile; open: boolean; onToggle: () =>
         aria-expanded={open}
         onClick={onToggle}
         title={title}
-        className="sticky top-0 z-10 flex w-full min-w-0 items-center gap-2 border-b border-neutral-800 bg-neutral-900 px-2 py-1 text-left font-sans transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:py-2.5"
+        className="sticky top-0 z-10 flex w-full min-w-0 items-center gap-2 border-b border-neutral-800 bg-neutral-900 px-2 py-1 text-left font-sans transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:py-2.5"
       >
         <ChevronRight
           size={13}
@@ -167,14 +167,14 @@ const DiffFileSection: React.FC<{ file: DiffFile; open: boolean; onToggle: () =>
           <span
             key={badge.label}
             className={cn(
-              "shrink-0 rounded border border-neutral-700 px-1 text-[10px] leading-4",
+              "shrink-0 rounded border border-neutral-700 px-1 text-micro leading-4",
               BADGE_TONE[badge.tone]
             )}
           >
             {badge.label}
           </span>
         ))}
-        <span className="shrink-0 font-mono text-[10px] tabular-nums">
+        <span className="shrink-0 font-mono text-micro tabular-nums">
           <span className="text-[color:var(--diff-add-fg)]">+{file.additions}</span>{" "}
           <span className="text-[color:var(--diff-del-fg)]">−{file.deletions}</span>
         </span>

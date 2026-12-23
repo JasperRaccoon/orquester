@@ -86,7 +86,7 @@ const MenuRow: React.FC<{
     disabled={disabled}
     onClick={onClick}
     className={cn(
-      "flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-[12.5px] text-neutral-200 transition-colors coarse:h-11 coarse:text-[14px]",
+      "flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-xs text-neutral-200 transition-colors coarse:h-11 coarse:text-sm",
       "hover:bg-neutral-800 active:bg-neutral-700/70 disabled:pointer-events-none disabled:opacity-35",
       FOCUS_RING
     )}
@@ -95,7 +95,7 @@ const MenuRow: React.FC<{
       {icon}
     </span>
     <span className="min-w-0 flex-1 truncate">{label}</span>
-    {hint ? <span className="shrink-0 text-[10.5px] text-neutral-500 coarse:hidden">{hint}</span> : null}
+    {hint ? <span className="shrink-0 text-micro text-neutral-500 coarse:hidden">{hint}</span> : null}
   </button>
 );
 
@@ -138,7 +138,7 @@ const SaveState: React.FC<{ state: EditorSaveState; error: string | null; onRetr
         onClick={onRetry}
         title={error ? `Couldn't save: ${error} — click to retry` : "Couldn't save — click to retry"}
         className={cn(
-          "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[11.5px] text-danger transition-colors hover:bg-danger-soft/30 coarse:h-10",
+          "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-micro text-danger transition-colors hover:bg-danger-soft/30 coarse:h-10",
           FOCUS_RING
         )}
       >
@@ -149,7 +149,7 @@ const SaveState: React.FC<{ state: EditorSaveState; error: string | null; onRetr
   }
   if (state === "conflict") {
     return (
-      <span title="Changed elsewhere" className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap px-1 text-[11.5px] text-warn">
+      <span title="Changed elsewhere" className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap px-1 text-micro text-warn">
         <AlertCircle size={13} aria-hidden />
         {words("Changed elsewhere")}
       </span>
@@ -159,7 +159,7 @@ const SaveState: React.FC<{ state: EditorSaveState; error: string | null; onRetr
   return (
     <span
       title={saving ? "Saving…" : "Saved"}
-      className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap px-1 text-[11.5px] text-neutral-500"
+      className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap px-1 text-micro text-neutral-500"
       aria-live="polite"
     >
       {saving ? <Loader2 size={12} aria-hidden className="motion-safe:animate-spin" /> : <Check size={12} aria-hidden className="text-neutral-500" />}
@@ -186,7 +186,7 @@ const NameInput: React.FC<{ name: string; onRename: (name: string) => void; read
       {/* The invisible twin sizes the field to its text. */}
       <span
         aria-hidden
-        className="invisible col-start-1 row-start-1 overflow-hidden whitespace-pre px-2 text-[14px] font-semibold coarse:text-[16px]"
+        className="invisible col-start-1 row-start-1 overflow-hidden whitespace-pre px-2 text-sm font-semibold coarse:text-base"
       >
         {text || " "}
       </span>
@@ -215,7 +215,7 @@ const NameInput: React.FC<{ name: string; onRename: (name: string) => void; read
           }
         }}
         className={cn(
-          "col-start-1 row-start-1 h-8 w-full min-w-0 truncate rounded-md border border-transparent bg-transparent px-2 text-[14px] font-semibold text-neutral-50 transition-colors coarse:h-10 coarse:text-[16px]",
+          "col-start-1 row-start-1 h-8 w-full min-w-0 truncate rounded-md border border-transparent bg-transparent px-2 text-sm font-semibold text-neutral-50 transition-colors coarse:h-10 coarse:text-base",
           "hover:border-neutral-800 focus:border-neutral-600 focus:bg-neutral-900 focus:text-clip focus:outline-none"
         )}
       />
@@ -266,7 +266,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = (props) => {
         disabled={readOnly || enableBlocked}
         onClick={() => props.onToggleEnabled(!props.enabled)}
         className={cn(
-          "group ml-1 inline-flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[12px] font-medium transition-colors coarse:h-10",
+          "group ml-1 inline-flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-xs font-medium transition-colors coarse:h-10",
           "hover:bg-neutral-900 disabled:cursor-not-allowed",
           FOCUS_RING
         )}
@@ -352,7 +352,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = (props) => {
               aria-label="Tidy up"
               title="Tidy up — lay the blocks out left to right"
               className={cn(
-                "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[12px] font-medium text-neutral-300 transition-colors coarse:h-10 coarse:min-w-10",
+                "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-medium text-neutral-300 transition-colors coarse:h-10 coarse:min-w-10",
                 "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700/70 disabled:pointer-events-none disabled:opacity-35",
                 FOCUS_RING
               )}
@@ -407,10 +407,10 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = (props) => {
           aria-label="Run now"
           title="Run now"
           className={cn(
-            "ml-1.5 inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-neutral-100 text-[12.5px]",
+            "ml-1.5 inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-neutral-100 text-xs",
             minimal ? "w-8 justify-center coarse:w-10" : "px-3",
             "font-semibold text-neutral-900 transition-colors hover:bg-neutral-50 active:bg-neutral-300 coarse:h-10",
-            "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950"
+            "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950"
           )}
         >
           <Play size={13} aria-hidden className="fill-current" />

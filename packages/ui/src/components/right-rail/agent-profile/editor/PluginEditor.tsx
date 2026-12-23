@@ -96,7 +96,7 @@ const SpecInstall: React.FC = () => {
               type="button"
               onClick={() => setSpec(example)}
               className={cn(
-                "max-w-full truncate rounded-md border border-neutral-700/80 px-2 font-mono text-[12px] text-neutral-300 hover:border-neutral-500 hover:text-neutral-100",
+                "max-w-full truncate rounded-md border border-neutral-700/80 px-2 font-mono text-xs text-neutral-300 hover:border-neutral-500 hover:text-neutral-100",
                 FOCUS_RING,
                 touch ? "h-10" : "h-6"
               )}
@@ -316,12 +316,12 @@ const PluginPicker: React.FC<{
                   />
                   <span className="min-w-0 flex-1">
                     <span className="flex min-w-0 items-start gap-2">
-                      <span className="min-w-0 font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={plugin.name}>
+                      <span className="min-w-0 font-mono text-ui leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={plugin.name}>
                         {plugin.name}
                       </span>
-                      {plugin.version ? <span className="shrink-0 pt-px text-[11px] text-neutral-500">{plugin.version}</span> : null}
+                      {plugin.version ? <span className="shrink-0 pt-px text-micro text-neutral-500">{plugin.version}</span> : null}
                       {plugin.installed ? (
-                        <span className="mt-0.5 shrink-0 rounded border border-neutral-700 px-1 text-[10px] text-neutral-400">Installed</span>
+                        <span className="mt-0.5 shrink-0 rounded border border-neutral-700 px-1 text-micro text-neutral-400">Installed</span>
                       ) : null}
                     </span>
                     {plugin.description ? (

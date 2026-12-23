@@ -99,7 +99,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         )}
       >
         <div className="min-w-0 flex-1">
-          <h2 title={title} className={cn("truncate font-semibold text-neutral-50", phone ? "text-[15px] leading-5" : "text-sm")}>
+          <h2 title={title} className={cn("truncate font-semibold text-neutral-50", phone ? "text-read leading-5" : "text-sm")}>
             {title}
           </h2>
           {sub ? (
@@ -112,7 +112,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
           <button
             type="button"
             onClick={env.requestClose}
-            className="-mr-2 inline-flex h-10 shrink-0 items-center rounded-md px-3 text-[15px] text-neutral-300 hover:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
+            className="-mr-2 inline-flex h-10 shrink-0 items-center rounded-md px-3 text-read text-neutral-300 hover:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             {cancelLabel}
           </button>
@@ -122,7 +122,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             aria-label={cancelLabel}
             title={cancelLabel}
             onClick={env.requestClose}
-            className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10"
+            className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:h-10 coarse:w-10"
           >
             <X size={16} aria-hidden />
           </button>
@@ -147,7 +147,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         {status ? <div className="mb-2.5 min-w-0">{status}</div> : null}
         <div className="flex items-center justify-end gap-2">
           {!phone && primary !== null ? (
-            <span className="mr-auto hidden items-center gap-1.5 text-[11px] text-neutral-500 md:inline-flex">
+            <span className="mr-auto hidden items-center gap-1.5 text-micro text-neutral-500 md:inline-flex">
               <Kbd combo="mod+enter" /> to save
             </span>
           ) : null}
@@ -156,7 +156,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             <button
               type="button"
               onClick={env.requestClose}
-              className="inline-flex h-8 items-center justify-center rounded-md border border-neutral-700 px-3 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 coarse:h-10"
+              className="inline-flex h-8 items-center justify-center rounded-md border border-neutral-700 px-3 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:h-10"
             >
               {cancelLabel}
             </button>
@@ -169,9 +169,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
               onClick={primary.onClick}
               className={cn(
                 "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors",
-                "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-1 focus-visible:ring-offset-neutral-900",
+                "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-neutral-900",
                 "disabled:cursor-not-allowed disabled:opacity-50",
-                phone ? "h-11 min-w-0 flex-1 px-4 text-[15px] short:h-10" : "h-8 px-3 text-xs coarse:h-10",
+                phone ? "h-11 min-w-0 flex-1 px-4 text-read short:h-10" : "h-8 px-3 text-xs coarse:h-10",
                 primary.tone === "danger"
                   ? "bg-danger-600 text-white hover:bg-danger-500"
                   : "bg-neutral-200 text-neutral-900 hover:bg-neutral-50"
@@ -190,7 +190,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             <button
               type="button"
               onClick={env.requestClose}
-              className="inline-flex h-11 flex-1 items-center justify-center rounded-md border border-neutral-700 text-[15px] font-medium text-neutral-200 transition-colors active:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 short:h-10"
+              className="inline-flex h-11 flex-1 items-center justify-center rounded-md border border-neutral-700 text-read font-medium text-neutral-200 transition-colors active:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent short:h-10"
             >
               {cancelLabel}
             </button>

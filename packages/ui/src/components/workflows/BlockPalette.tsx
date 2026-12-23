@@ -77,7 +77,7 @@ export const BlockPalette: React.FC<BlockPaletteProps> = ({ open, onToggle, onAd
   return (
     <aside aria-label="Blocks" className="flex w-[232px] shrink-0 flex-col border-r border-neutral-800 bg-neutral-950">
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 pl-3 pr-1.5">
-        <span className="text-[13px] font-medium text-neutral-100">Blocks</span>
+        <span className="text-ui font-medium text-neutral-100">Blocks</span>
         <button
           type="button"
           onClick={onToggle}
@@ -107,7 +107,7 @@ export const BlockPalette: React.FC<BlockPaletteProps> = ({ open, onToggle, onAd
             }}
             placeholder="Search blocks"
             aria-label="Search blocks"
-            className="h-8 w-full rounded-lg border border-neutral-800 bg-neutral-900/60 pl-7 pr-7 text-[12.5px] text-neutral-100 transition-colors placeholder:text-neutral-500 hover:border-neutral-700 focus:border-neutral-600 focus:outline-none coarse:h-10 coarse:text-[16px] [&::-webkit-search-cancel-button]:appearance-none"
+            className="h-8 w-full rounded-lg border border-neutral-800 bg-neutral-900/60 pl-7 pr-7 text-xs text-neutral-100 transition-colors placeholder:text-neutral-500 hover:border-neutral-700 focus:border-neutral-600 focus:outline-none coarse:h-10 coarse:text-base [&::-webkit-search-cancel-button]:appearance-none"
           />
           {query ? (
             <button
@@ -128,7 +128,7 @@ export const BlockPalette: React.FC<BlockPaletteProps> = ({ open, onToggle, onAd
         {groups.length === 0 ? <p className="px-2 py-4 text-xs text-neutral-500 [overflow-wrap:anywhere]">No block matches “{query}”.</p> : null}
         {groups.map((group) => (
           <div key={group.id} className="mb-2">
-            <div className="px-1.5 pb-1 pt-2 text-[11px] font-medium text-neutral-500">{group.label}</div>
+            <div className="px-1.5 pb-1 pt-2 text-micro font-medium text-neutral-500">{group.label}</div>
             {group.types.map((type) => {
               const entry = WORKFLOW_BLOCK_CATALOG[type];
               return (
@@ -147,7 +147,7 @@ export const BlockPalette: React.FC<BlockPaletteProps> = ({ open, onToggle, onAd
                   )}
                 >
                   <BlockTile type={type} size="sm" />
-                  <span className="min-w-0 flex-1 truncate text-[12.5px] text-neutral-200 group-hover:text-neutral-50">
+                  <span className="min-w-0 flex-1 truncate text-xs text-neutral-200 group-hover:text-neutral-50">
                     {entry.title}
                   </span>
                 </button>
@@ -156,7 +156,7 @@ export const BlockPalette: React.FC<BlockPaletteProps> = ({ open, onToggle, onAd
           </div>
         ))}
       </div>
-      <p className="border-t border-neutral-800 px-3 py-2 text-[10.5px] leading-4 text-neutral-500 short:hidden">
+      <p className="border-t border-neutral-800 px-3 py-2 text-micro leading-4 text-neutral-500 short:hidden">
         <span className="coarse:hidden">Drag onto the canvas, or press Tab over it.</span>
         <span className="hidden coarse:inline">Tap a block to add it, or drag it onto the canvas.</span>
       </p>

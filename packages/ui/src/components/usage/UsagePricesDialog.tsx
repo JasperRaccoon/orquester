@@ -37,7 +37,7 @@ type FocusTarget = { key: string; field: "model" | "mapTo" | RateField };
 // 16px text on a phone, which iOS would otherwise zoom into on focus; compact from `sm` up.
 const CELL_INPUT =
   "h-9 w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-base text-neutral-100 sm:h-7 sm:text-xs " +
-  "placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50";
+  "placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50";
 
 function errorText(error: unknown, fallback: string): string {
   if (error instanceof ApiError) return error.serverMessage ?? fallback;
@@ -263,7 +263,7 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                 )}
 
                 <div className="flex justify-end">
-                  <span className="text-[11px] text-neutral-500">USD / million tokens</span>
+                  <span className="text-micro text-neutral-500">USD / million tokens</span>
                 </div>
 
                 <div className="overflow-x-auto overscroll-x-contain rounded-lg border border-neutral-800">
@@ -277,7 +277,7 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                       <col className="w-10 coarse:w-12" />
                     </colgroup>
                     <thead>
-                      <tr className="border-b border-neutral-800 bg-neutral-900/60 text-left text-[10px] uppercase tracking-wider text-neutral-500">
+                      <tr className="border-b border-neutral-800 bg-neutral-900/60 text-left text-micro text-neutral-500">
                         <th scope="col" className="px-2 py-1.5 font-medium">
                           Model ID
                         </th>
@@ -416,7 +416,7 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                             {shownError && (
                               <tr className="border-b border-neutral-800/60">
                                 <td colSpan={8} className="px-2 pb-1.5">
-                                  <p role="alert" className="text-[11px] text-danger">
+                                  <p role="alert" className="text-micro text-danger">
                                     {shownError}
                                   </p>
                                 </td>
@@ -429,7 +429,7 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                   </table>
                 </div>
 
-                <p className="text-[11px] leading-relaxed text-neutral-500">
+                <p className="text-micro leading-relaxed text-neutral-500">
                   Blank cache rates use the model's built-in rate, else its input price. Enter 0 for free tokens. A
                   mapped model's usage counts as the model it maps to.
                 </p>

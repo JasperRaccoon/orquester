@@ -47,7 +47,7 @@ export const Meter: React.FC<{ fill: number; tone: FleetTone; label: string; cla
 
 /** A status in a soft pill with a dot (pulsing while something is under way). */
 export const StatusPill: React.FC<{ tone: FleetTone; label: string; pulse?: boolean; className?: string }> = ({ tone, label, pulse = false, className }) => (
-  <span className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset", TONE_PILL[tone], className)}>
+  <span className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-micro font-medium ring-1 ring-inset", TONE_PILL[tone], className)}>
     <span aria-hidden className={cn("h-1.5 w-1.5 rounded-full", TONE_DOT[tone], pulse && "animate-pulse")} />
     {label}
   </span>
@@ -56,8 +56,8 @@ export const StatusPill: React.FC<{ tone: FleetTone; label: string; pulse?: bool
 /** A label over a value, the header and host cards' unit. */
 export const Stat: React.FC<{ label: string; children: React.ReactNode; className?: string }> = ({ label, children, className }) => (
   <div className={cn("min-w-0", className)}>
-    <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">{label}</div>
-    <div className="mt-0.5 truncate text-[13px] tabular-nums text-neutral-200">{children}</div>
+    <div className="text-micro font-medium text-neutral-500">{label}</div>
+    <div className="mt-0.5 truncate text-ui tabular-nums text-neutral-200">{children}</div>
   </div>
 );
 

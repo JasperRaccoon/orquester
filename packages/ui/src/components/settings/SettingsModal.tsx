@@ -298,7 +298,7 @@ const SearchBox: React.FC<{
         // 16px text on touch so iOS does not zoom the page in on focus.
         "h-8 w-full rounded-md border border-neutral-800 bg-neutral-900 pl-8 pr-8 text-sm text-neutral-100 coarse:h-10 coarse:text-base coarse:placeholder:text-sm",
         "placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none",
-        "focus-visible:ring-1 focus-visible:ring-neutral-600 transition-colors",
+        "focus-visible:ring-1 focus-visible:ring-accent transition-colors",
         "[&::-webkit-search-cancel-button]:hidden"
       )}
     />
@@ -309,7 +309,7 @@ const SearchBox: React.FC<{
         onClick={() => onChange("")}
         className={cn(
           "absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500",
-          "hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           "coarse:h-8 coarse:w-8"
         )}
       >
@@ -394,7 +394,7 @@ export const SettingsModal: React.FC = () => {
             {grouped.length === 0 && <NoMatch query={query} />}
             {grouped.map((g) => (
               <div key={g.id} className="space-y-0.5">
-                <p className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
+                <p className="px-2 pb-1 text-micro font-medium text-neutral-500">
                   {g.label}
                 </p>
                 {g.sections.map((s) => {
@@ -408,7 +408,7 @@ export const SettingsModal: React.FC = () => {
                       title={s.desc}
                       className={cn(
                         "flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors duration-150 coarse:py-2.5 [@media(not_(pointer:coarse))_and_(max-height:800px)]:py-1",
-                        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                         active
                           ? "bg-neutral-800 text-neutral-100"
                           : "text-neutral-400 hover:bg-neutral-800/50 hover:text-neutral-200 active:bg-neutral-800/70"
@@ -497,7 +497,7 @@ export const SettingsModal: React.FC = () => {
               {grouped.length === 0 && <NoMatch query={query} />}
               {grouped.map((g) => (
                 <div key={g.id} className="space-y-1">
-                  <p className="px-2 text-[10px] font-medium uppercase tracking-wider text-neutral-500">{g.label}</p>
+                  <p className="px-2 text-micro font-medium text-neutral-500">{g.label}</p>
                   <div className="divide-y divide-neutral-800/80 overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/40">
                     {g.sections.map((s) => (
                       <button
@@ -507,7 +507,7 @@ export const SettingsModal: React.FC = () => {
                         className={cn(
                           "flex w-full items-center gap-3 px-3 py-3 text-left transition-colors duration-150",
                           "hover:bg-neutral-800/60 active:bg-neutral-800/80",
-                          "focus:outline-none focus-visible:bg-neutral-800/60 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+                          "focus:outline-none focus-visible:bg-neutral-800/60 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
                         )}
                       >
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral-800 text-neutral-300">
@@ -535,7 +535,7 @@ export const SettingsModal: React.FC = () => {
 const HEADER_BUTTON = cn(
   "flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors coarse:h-10 coarse:w-10",
   "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800",
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
 );
 
 /**

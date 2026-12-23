@@ -137,13 +137,13 @@ const CostTab: React.FC<{ summary: PopoverCostSummary | null; failed: boolean; l
     <div className="pb-2">
       <div className="flex items-end justify-between px-3 pt-2">
         <div>
-          <p className="text-[10px] font-medium uppercase tracking-wider text-neutral-500">Est. cost · today</p>
+          <p className="text-micro font-medium text-neutral-500">Est. cost · today</p>
           <p className="text-xl font-semibold leading-tight tabular-nums text-neutral-100" title={unpricedTitle(summary.today)}>
             {formatCostFigure(summary.today, "Unpriced")}
           </p>
         </div>
         <div className="text-right">
-          <p className="text-[10px] uppercase tracking-wider text-neutral-500">7 days</p>
+          <p className="text-micro text-neutral-500">7 days</p>
           <p className="text-xs font-medium tabular-nums text-neutral-300" title={unpricedTitle(summary.week)}>
             {formatCostFigure(summary.week, "Unpriced")}
           </p>
@@ -170,7 +170,7 @@ const CostTab: React.FC<{ summary: PopoverCostSummary | null; failed: boolean; l
             );
           })}
         </div>
-        <div className="flex justify-between pt-0.5 text-[9px] text-neutral-600">
+        <div className="flex justify-between pt-0.5 text-micro text-neutral-600">
           <span>{chart[0]?.label}</span>
           <span>Today</span>
         </div>
@@ -179,8 +179,8 @@ const CostTab: React.FC<{ summary: PopoverCostSummary | null; failed: boolean; l
         {days.map((d) => (
           <div key={d.day} className="pt-2">
             <div className="flex items-baseline justify-between border-b border-neutral-800/80 pb-1">
-              <span className="text-[10px] font-medium uppercase tracking-wider text-neutral-500">{d.label}</span>
-              <span className="text-[11px] font-medium tabular-nums text-neutral-300" title={unpricedTitle(d.total)}>
+              <span className="text-micro font-medium text-neutral-500">{d.label}</span>
+              <span className="text-micro font-medium tabular-nums text-neutral-300" title={unpricedTitle(d.total)}>
                 {formatCostFigure(d.total)}
               </span>
             </div>
@@ -219,7 +219,7 @@ const CostTab: React.FC<{ summary: PopoverCostSummary | null; failed: boolean; l
                       )}
                     </div>
                   )}
-                  <p className="mt-1 truncate text-[10px] tabular-nums text-neutral-500">
+                  <p className="mt-1 truncate text-micro tabular-nums text-neutral-500">
                     <span className="mr-0.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-700 align-middle" /> {formatTokens(r.input)} in
                     <span className="mx-1 text-neutral-700">·</span>
                     <span className="mr-0.5 inline-block h-1.5 w-1.5 rounded-full bg-fuchsia-500 align-middle" /> {formatTokens(r.output)} out
@@ -232,7 +232,7 @@ const CostTab: React.FC<{ summary: PopoverCostSummary | null; failed: boolean; l
           </div>
         ))}
       </div>
-      <p className="mx-3 mt-2 border-t border-neutral-800/80 pt-2 text-[10px] leading-relaxed text-neutral-600">
+      <p className="mx-3 mt-2 border-t border-neutral-800/80 pt-2 text-micro leading-relaxed text-neutral-600">
         API-equivalent estimate, including prompt-cache reads and writes. Subscription usage isn't billed per token.
         {summary.hasUnpriced && " — has no known price; a + marks a cost that leaves out usage with none."}
       </p>
@@ -266,7 +266,7 @@ const AccountRow: React.FC<{ agentId: string; account: UsageAccount }> = ({ agen
   return (
     <UsageAccountCard
       name={shortAccountLabel(account.label) || account.id}
-      meta={account.plan && <span className="text-[11px] text-neutral-500">{account.plan}</span>}
+      meta={account.plan && <span className="text-micro text-neutral-500">{account.plan}</span>}
       windows={windows}
       muted={account.stale || windows.length === 0}
       resetFormat={resetFormat}
@@ -303,7 +303,7 @@ const AgentSection: React.FC<{ agent: AgentUsage }> = ({ agent }) => {
         <span className="shrink-0">{getRegistryIcon("agent", agent.id, 16)}</span>
         <p className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-100">{label} Usage</p>
         {/* Per-account cards carry their own plan; only show it here when pooled. */}
-        {accounts.length === 0 && agent.plan && <span className="shrink-0 text-[11px] text-neutral-500">{agent.plan}</span>}
+        {accounts.length === 0 && agent.plan && <span className="shrink-0 text-micro text-neutral-500">{agent.plan}</span>}
         <button
           type="button"
           className="shrink-0 rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 coarse:p-2.5"
@@ -318,9 +318,9 @@ const AgentSection: React.FC<{ agent: AgentUsage }> = ({ agent }) => {
         </button>
       </header>
       {!hasData ? (
-        <p className="px-3 pb-2 text-[11px] text-warn">Signed in — usage updating…</p>
+        <p className="px-3 pb-2 text-micro text-warn">Signed in — usage updating…</p>
       ) : isOld ? (
-        <p className="px-3 pb-2 text-[11px] text-warn">Updated {formatAgo(agent.asOf, now)}</p>
+        <p className="px-3 pb-2 text-micro text-warn">Updated {formatAgo(agent.asOf, now)}</p>
       ) : null}
       <div className="space-y-2 px-2 pb-2">
         {accounts.length > 0 ? (
@@ -418,7 +418,7 @@ export const UsageWidget: React.FC<{ compact?: boolean }> = ({ compact = false }
         className={tab === "windows" ? "md:w-[min(var(--usage-panel-w),calc(100vw_-_2rem))] md:max-w-full" : undefined}
         style={{ "--usage-panel-w": windowsWidth } as React.CSSProperties}
       >
-        <div className="flex items-center justify-between gap-2 px-3 pt-2 text-[11px] text-neutral-500">
+        <div className="flex items-center justify-between gap-2 px-3 pt-2 text-micro text-neutral-500">
           <span className="min-w-0 truncate">{freshestAsOf ? `Updated ${formatClock(freshestAsOf)}` : "Updating…"}</span>
           <div className="flex items-center gap-0.5">
             <OpenUsageLink tab={tab} />

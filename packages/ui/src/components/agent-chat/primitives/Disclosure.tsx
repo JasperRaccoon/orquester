@@ -120,7 +120,7 @@ export function Disclosure({
           "flex min-h-6 w-full min-w-0 cursor-pointer select-none items-center gap-1.5 coarse:min-h-8",
           "rounded-md px-0.5 py-0.5 text-left text-sm leading-relaxed",
           "transition-colors hover:bg-neutral-800/40",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           headerClassName
         )}
       >

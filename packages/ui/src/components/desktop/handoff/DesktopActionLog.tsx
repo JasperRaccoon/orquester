@@ -22,7 +22,7 @@ function Thumb({ desktopId, screenshotId }: { desktopId: string; screenshotId: s
   if (!url) return null;
   if (failed) {
     return (
-      <span className="mt-1 inline-flex items-center gap-1 text-[10.5px] text-neutral-600">
+      <span className="mt-1 inline-flex items-center gap-1 text-micro text-neutral-600">
         <ImageOff size={11} aria-hidden />
         Screenshot no longer kept
       </span>
@@ -42,11 +42,11 @@ function Thumb({ desktopId, screenshotId }: { desktopId: string; screenshotId: s
 
 function Row({ row, desktopId }: { row: DesktopActionLogRow; desktopId: string }) {
   return (
-    <li className="flex gap-2 px-3 py-1 text-[12px] leading-5" data-failed={row.failed || undefined}>
-      <time dateTime={row.at} className="w-[52px] shrink-0 pt-px font-mono text-[10.5px] tabular-nums text-neutral-500">
+    <li className="flex gap-2 px-3 py-1 text-xs leading-5" data-failed={row.failed || undefined}>
+      <time dateTime={row.at} className="w-[52px] shrink-0 pt-px font-mono text-micro tabular-nums text-neutral-500">
         {row.time}
       </time>
-      <span className="w-14 shrink-0 truncate text-[11px] text-warn" title={row.who}>
+      <span className="w-14 shrink-0 truncate text-micro text-warn" title={row.who}>
         {row.who}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
@@ -54,7 +54,7 @@ function Row({ row, desktopId }: { row: DesktopActionLogRow; desktopId: string }
           {row.text}
         </span>
         {row.failed ? (
-          <span className="truncate text-[11px] text-danger/80" title={row.error ?? undefined}>
+          <span className="truncate text-micro text-danger/80" title={row.error ?? undefined}>
             {row.error}
           </span>
         ) : null}
@@ -88,7 +88,7 @@ export function DesktopActionLogPanel({
   const rows = React.useMemo(() => desktopActionLogRows(entries), [entries]);
   return (
     <div className="flex flex-col" tabIndex={-1}>
-      <div className="flex items-center gap-2 px-3 pb-1.5 pt-1 text-[12px]">
+      <div className="flex items-center gap-2 px-3 pb-1.5 pt-1 text-xs">
         <ListTree size={13} aria-hidden className="text-neutral-500" />
         <span className="font-medium text-neutral-200">Agent activity</span>
         <span className="text-neutral-600">·</span>
@@ -96,7 +96,7 @@ export function DesktopActionLogPanel({
       </div>
       <div className="ac-scroll-thin max-h-[min(22rem,60dvh)] overflow-y-auto border-t border-neutral-800/80 pb-1 pt-0.5">
         {rows.length === 0 ? (
-          <p className="px-3 py-3 text-[12px] text-neutral-500">
+          <p className="px-3 py-3 text-xs text-neutral-500">
             {error ?? (loaded ? "Nothing yet. An agent's clicks, typing and screenshots on this desktop show here." : "Loading…")}
           </p>
         ) : (

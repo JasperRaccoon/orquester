@@ -545,7 +545,7 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
                 "w-[380px] max-w-[45%] shrink-0 animate-fade-in motion-reduce:animate-none",
                 "[@container(width<50rem)]:absolute [@container(width<50rem)]:inset-y-0 [@container(width<50rem)]:right-0 [@container(width<50rem)]:z-20",
                 // Exclusive ranges: two container rules on one property would otherwise win by stylesheet order.
-                "[@container(40rem<=width<50rem)]:max-w-[85%] [@container(40rem<=width<50rem)]:shadow-2xl [@container(40rem<=width<50rem)]:shadow-black/50",
+                "[@container(40rem<=width<50rem)]:max-w-[85%] [@container(40rem<=width<50rem)]:shadow-2xl [@container(40rem<=width<50rem)]:",
                 "[@container(width<40rem)]:w-full [@container(width<40rem)]:max-w-none"
               )}
             >

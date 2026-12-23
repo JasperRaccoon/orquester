@@ -664,7 +664,7 @@ export const CommandPalette: React.FC = () => {
               {(() => {
                 const sessionsBlock = results.sessions.length > 0 && (
                   <React.Fragment key="sessions">
-                    <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-neutral-600">
+                    <p className="px-2.5 pb-1 pt-1.5 text-micro font-medium text-neutral-600">
                       Sessions
                     </p>
                     {results.sessions.map((item, at) =>
@@ -674,7 +674,7 @@ export const CommandPalette: React.FC = () => {
                 );
                 const projectsBlock = results.projects.length > 0 && (
                   <React.Fragment key="projects">
-                    <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-neutral-600">
+                    <p className="px-2.5 pb-1 pt-1.5 text-micro font-medium text-neutral-600">
                       {results.projectsLabel}
                     </p>
                     {results.projects.map((item, at) =>
@@ -687,7 +687,7 @@ export const CommandPalette: React.FC = () => {
               {/* One dead workspace shouldn't blank the palette, but silently
                   dropping its projects would look like they don't exist. */}
               {index?.incomplete && (
-                <p className="px-2.5 pb-1 pt-2 text-[10px] text-neutral-600">
+                <p className="px-2.5 pb-1 pt-2 text-micro text-neutral-600">
                   Some workspaces failed to load.
                 </p>
               )}

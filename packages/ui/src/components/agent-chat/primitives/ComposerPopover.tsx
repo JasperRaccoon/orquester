@@ -235,7 +235,7 @@ export function ComposerPopover({
                 // Above the app's Modal (z-100) and BottomSheet (z-110), like
                 // every other portaled panel in this codebase.
                 "ac-scroll-thin z-[120] overflow-y-auto rounded-lg border border-neutral-800",
-                "bg-neutral-900 p-1 shadow-xl shadow-black/40",
+                "bg-neutral-900 p-1 shadow-xl",
                 width
               )}
             >
@@ -274,7 +274,7 @@ export function ComposerMenuRow({
       data-selected={selected ? "true" : undefined}
       className={cn(
         "ac-press flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left coarse:py-2.5",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
         "disabled:pointer-events-none disabled:opacity-40",
         selected
           ? "bg-neutral-800/60 text-neutral-100"
@@ -290,7 +290,7 @@ export function ComposerMenuRow({
       ) : null}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-sm">{children}</span>
-        {hint ? <span className="truncate text-[11px] text-neutral-500">{hint}</span> : null}
+        {hint ? <span className="truncate text-micro text-neutral-500">{hint}</span> : null}
       </span>
       {trailing ? <span className="shrink-0">{trailing}</span> : null}
     </button>

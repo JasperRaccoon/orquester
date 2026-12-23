@@ -20,11 +20,11 @@ import { Dropdown } from "../../ui/dropdown";
 import { describeGrant } from "../../settings/agent-tools-settings.logic";
 import { deriveToolsChip } from "./tools-chip";
 
-const TRIGGER_CLASS = "min-w-0 shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+const TRIGGER_CLASS = "min-w-0 shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 const LINK =
-  "shrink-0 rounded px-1 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 coarse:px-2 coarse:py-2 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40";
+  "shrink-0 rounded px-1 text-micro text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 coarse:px-2 coarse:py-2 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-40";
 
 export function ToolsChip({ sessionId }: { sessionId: string }): React.ReactElement | null {
   const entry = useThreadAgentTools(sessionId);
@@ -100,10 +100,10 @@ function ToolsPanel({ sessionId, data }: { sessionId: string; data: ThreadAgentT
 
   return (
     <div className="flex max-h-[70dvh] flex-col gap-2 overflow-y-auto overscroll-contain p-3 text-xs" data-tools-panel={sessionId}>
-      <p className="text-[11px] leading-relaxed text-neutral-400">
+      <p className="text-micro leading-relaxed text-neutral-400">
         Every Orquester tool is available in this chat. Admin tools ask for your approval with a card.
       </p>
-      {model.note ? <p className="text-[11px] text-warn-300">{model.note}</p> : null}
+      {model.note ? <p className="text-micro text-warn-300">{model.note}</p> : null}
 
       <div className="mt-1 border-t border-neutral-800 pt-2">
         <div className="mb-1 flex items-center justify-between gap-2">
@@ -115,14 +115,14 @@ function ToolsPanel({ sessionId, data }: { sessionId: string; data: ThreadAgentT
           ) : null}
         </div>
         {grants.length === 0 ? (
-          <p className="text-[11px] text-neutral-500">None: every approval-gated call asks.</p>
+          <p className="text-micro text-neutral-500">None: every approval-gated call asks.</p>
         ) : (
           <ul className="flex flex-col gap-1" aria-label="Grants">
             {grants.map((grant) => (
               <li key={grant.id} className="flex min-w-0 items-center justify-between gap-2" data-grant-id={grant.id}>
                 <span className="min-w-0">
                   <span className="block truncate text-neutral-200">{grant.what}</span>
-                  <span className="block truncate text-[11px] text-neutral-500">
+                  <span className="block truncate text-micro text-neutral-500">
                     {grant.where}
                     {grant.detail ? ` · ${grant.detail}` : ""}
                   </span>
@@ -142,7 +142,7 @@ function ToolsPanel({ sessionId, data }: { sessionId: string; data: ThreadAgentT
       </div>
 
       {error ? (
-        <p role="alert" className="text-[11px] text-danger-300 [overflow-wrap:anywhere]">
+        <p role="alert" className="text-micro text-danger-300 [overflow-wrap:anywhere]">
           {error}
         </p>
       ) : null}

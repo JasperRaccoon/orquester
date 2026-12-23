@@ -159,7 +159,7 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
 
   const list = (
     <>
-      <div className="flex h-11 shrink-0 items-center gap-2 px-3 text-[13px] font-medium text-neutral-100">
+      <div className="flex h-11 shrink-0 items-center gap-2 px-3 text-ui font-medium text-neutral-100">
         <History size={14} aria-hidden className="text-neutral-500" />
         Runs
         <span className="text-xs font-normal tabular-nums text-neutral-500">{history.runs.length > 0 ? history.runs.length : ""}</span>
@@ -169,7 +169,7 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
             aria-label="Hide the runs"
             title="Hide the runs"
             onClick={() => setListOpen(false)}
-            className="ml-auto flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10"
+            className="ml-auto flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:w-10"
           >
             <PanelLeftClose size={15} aria-hidden />
           </button>
@@ -209,13 +209,13 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
             onClick={() => setListOpen((open) => !open)}
             className={cn(
               "relative flex h-8 w-8 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-10 coarse:w-10",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
               listOpen && "bg-neutral-800 text-neutral-100"
             )}
           >
             <History size={16} aria-hidden />
             {history.runs.length > 0 ? (
-              <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-neutral-800 px-1 text-center text-[9.5px] font-medium leading-4 tabular-nums text-neutral-300 ring-2 ring-neutral-950">
+              <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-neutral-800 px-1 text-center text-micro font-medium leading-4 tabular-nums text-neutral-300 ring-2 ring-neutral-950">
                 {history.runs.length > 99 ? "99+" : history.runs.length}
               </span>
             ) : null}
@@ -232,7 +232,7 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
           <aside
             aria-label="Runs"
             className={cn(
-              "wf-panel-in absolute bottom-0 left-0 top-0 z-30 flex max-w-[calc(100%-2rem)] flex-col border-r border-neutral-800 bg-neutral-950 shadow-2xl shadow-black/50",
+              "wf-panel-in absolute bottom-0 left-0 top-0 z-30 flex max-w-[calc(100%-2rem)] flex-col border-r border-neutral-800 bg-neutral-950 shadow-2xl",
               LIST_WIDTH.narrow
             )}
           >
@@ -304,7 +304,7 @@ const FrozenNote: React.FC<{ entry: WorkflowRunEntry; onEdit: () => void }> = ({
         type="button"
         onClick={onEdit}
         title="The run used the workflow as it was when it started"
-        className="pointer-events-auto inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-neutral-800 bg-neutral-900/90 px-2.5 text-xs text-neutral-400 shadow-lg shadow-black/20 backdrop-blur transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10"
+        className="pointer-events-auto inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-neutral-800 bg-neutral-900/90 px-2.5 text-xs text-neutral-400 shadow-lg backdrop-blur transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10"
       >
         <PencilRuler size={13} aria-hidden className="shrink-0" />
         <span className="truncate">
@@ -335,7 +335,7 @@ const NoRun: React.FC<{ loading: boolean; hasRuns: boolean; onEditor: () => void
     <button
       type="button"
       onClick={onEditor}
-      className="mt-1 inline-flex h-9 items-center gap-1.5 rounded-lg border border-neutral-800 px-3 text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-900 active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-11 coarse:px-4 coarse:text-[13px]"
+      className="mt-1 inline-flex h-9 items-center gap-1.5 rounded-lg border border-neutral-800 px-3 text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-900 active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-11 coarse:px-4 coarse:text-ui"
     >
       Back to the editor
     </button>
@@ -403,11 +403,11 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
         <button
           type="button"
           onClick={() => setListOpen(true)}
-          className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900 px-3 text-left transition-colors hover:border-neutral-700 active:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 short:h-10"
+          className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900 px-3 text-left transition-colors hover:border-neutral-700 active:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent short:h-10"
           aria-label="All runs"
         >
           {status ? <StatusGlyph icon={status.icon} tone={status.tone} size={15} /> : <History size={15} aria-hidden className="text-neutral-500" />}
-          <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-neutral-100">
+          <span className="min-w-0 flex-1 truncate text-ui font-medium text-neutral-100">
             {summary ? `${formatAgo(summary.startedAt ?? summary.queuedAt, now) || "now"} · ${status?.label}` : history.loading ? "Loading runs…" : "No runs yet"}
           </span>
           <span className="shrink-0 text-xs tabular-nums text-neutral-500">{history.runs.length > 0 ? `${history.runs.length} runs` : ""}</span>
@@ -431,7 +431,7 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
                 title={label}
                 className={cn(
                   "flex h-9 w-10 items-center justify-center rounded-lg transition-colors short:h-8",
-                  "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500",
+                  "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
                   pane === id ? "bg-neutral-800 text-neutral-50" : "text-neutral-500 hover:text-neutral-300 active:text-neutral-200"
                 )}
               >

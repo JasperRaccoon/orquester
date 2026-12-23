@@ -33,7 +33,7 @@ export const NoticeLine: React.FC<{ notice: SessionProfilesNotice; sheet: boolea
       onClick={onDismiss}
       className={cn(
         "-my-1 inline-flex shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
         sheet ? "h-10 w-10" : "h-6 w-6 coarse:h-10 coarse:w-10"
       )}
     >

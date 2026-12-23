@@ -239,7 +239,7 @@ const NO_IDS: ReadonlySet<string> = new Set();
 
 /** An action inside an overlay pill: a link-like button with a finger-sized hit area (the pill keeps its height). */
 const PILL_ACTION =
-  "rounded font-medium text-neutral-200 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-2 coarse:px-1 coarse:py-2";
+  "rounded font-medium text-neutral-200 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-2 coarse:px-1 coarse:py-2";
 
 /** Below this canvas width the similarity legend starts folded (it would cover most of the graph); a width of 0 is not laid out yet. */
 const narrowCanvas = (width: number) => width > 0 && width < 560;
@@ -591,7 +591,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         {searchNote && (
           <span
             role="status"
-            className="order-3 inline-flex min-w-0 flex-1 items-center gap-1.5 text-[11.5px] text-neutral-400 animate-fade-in motion-reduce:animate-none [@container(width<40rem)]:basis-full"
+            className="order-3 inline-flex min-w-0 flex-1 items-center gap-1.5 text-micro text-neutral-400 animate-fade-in motion-reduce:animate-none [@container(width<40rem)]:basis-full"
           >
             <span className="min-w-0 truncate" title={searchNote}>
               {searchNote}
@@ -676,7 +676,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
               <div className="pointer-events-none absolute left-3 right-3 top-3 flex items-start gap-2">
                 <div className="flex min-w-0 flex-1 flex-wrap items-start gap-2">
                   {note && (
-                    <span className="pointer-events-auto inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-2xl border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-[11.5px] leading-snug text-neutral-400 shadow-sm animate-fade-in motion-reduce:animate-none">
+                    <span className="pointer-events-auto inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-2xl border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-micro leading-snug text-neutral-400 shadow-sm animate-fade-in motion-reduce:animate-none">
                       <span className="min-w-0">{note}</span>
                       {layer === "concepts" && focus !== null && (
                         <button type="button" className={PILL_ACTION} onClick={() => setFocus(null)}>
@@ -693,7 +693,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
                   {layer === "similarity" && conceptMarks && similarity && (
                     <span
                       role="status"
-                      className="pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-[11.5px] text-neutral-400 shadow-sm"
+                      className="pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-micro text-neutral-400 shadow-sm"
                     >
                       <span className="min-w-0 truncate">{conceptMarksText(conceptMarks, markedConceptIds.length)}</span>
                       <button type="button" className={cn("shrink-0", PILL_ACTION)} onClick={() => setConceptMarks(null)}>
@@ -703,7 +703,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
                   )}
                   {current.status === "loading" && <Loader2 size={14} className="mt-1 text-neutral-500 motion-safe:animate-spin" />}
                   {current.status === "error" && (
-                    <span className="pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-2xl border border-danger-900/60 bg-neutral-900/90 px-3 py-1 text-[11.5px] text-danger">
+                    <span className="pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-2xl border border-danger-900/60 bg-neutral-900/90 px-3 py-1 text-micro text-danger">
                       <span className="min-w-0 [overflow-wrap:anywhere]">{current.message}</span>
                       <button type="button" className={cn("shrink-0", PILL_ACTION)} onClick={retry}>
                         Retry

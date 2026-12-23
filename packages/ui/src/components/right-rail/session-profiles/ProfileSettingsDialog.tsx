@@ -261,8 +261,8 @@ const SettingsBody: React.FC<{
                 aria-pressed={form.icon.trim() === preset}
                 onClick={() => change({ icon: preset })}
                 className={cn(
-                  "flex items-center justify-center rounded-md text-[15px] transition-colors",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "flex items-center justify-center rounded-md text-read transition-colors",
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                   sheet ? "h-10 w-10" : "h-8 w-8 coarse:h-10 coarse:w-10",
                   form.icon.trim() === preset ? "bg-neutral-700 ring-1 ring-neutral-500" : "hover:bg-neutral-800 active:bg-neutral-800"
                 )}
@@ -294,19 +294,19 @@ const SettingsBody: React.FC<{
             onChange={(event) => change({ description: event.target.value })}
             className={cn(
               "w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-sm text-neutral-100 placeholder:text-neutral-500",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
               sheet ? "text-base" : "coarse:text-base"
             )}
           />
         </div>
         <fieldset className="space-y-1">
           <legend className="text-xs font-medium text-neutral-300">Hide built-in skills</legend>
-          <p className="pb-1 text-[11px] leading-4 text-neutral-500">
+          <p className="pb-1 text-micro leading-4 text-neutral-500">
             The skills each agent CLI ships with cost context in every chat; hide them in this profile's chats.
           </p>
           {SESSION_PROFILE_AGENTS.map((agent) => (
             <div key={agent} className="flex items-center justify-between gap-3">
-              <span className="min-w-0 truncate text-[13px] text-neutral-200">{agentLabel(agent)}</span>
+              <span className="min-w-0 truncate text-ui text-neutral-200">{agentLabel(agent)}</span>
               <RailSwitch
                 checked={form.settings.hideBuiltinSkills[agent]}
                 sheet={sheet}
@@ -319,7 +319,7 @@ const SettingsBody: React.FC<{
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs font-medium text-neutral-300">Claude Workflow tool</div>
-            <p className="text-[11px] leading-4 text-neutral-500">Off saves about 1.5k tokens in every Claude chat.</p>
+            <p className="text-micro leading-4 text-neutral-500">Off saves about 1.5k tokens in every Claude chat.</p>
           </div>
           <RailSwitch
             checked={form.settings.claudeWorkflowTool}
@@ -368,8 +368,8 @@ const CollectionTick: React.FC<{ collection: KnowledgeCollectionView; checked: b
       />
       <CollectionDot color={collection.color} className="mt-[5px]" />
       <span className="min-w-0">
-        <span title={collection.name} className="block truncate text-[13px] text-neutral-200">{collection.name}</span>
-        {collection.description ? <span className="block text-[11px] leading-4 text-neutral-500 [overflow-wrap:anywhere]">{collection.description}</span> : null}
+        <span title={collection.name} className="block truncate text-ui text-neutral-200">{collection.name}</span>
+        {collection.description ? <span className="block text-micro leading-4 text-neutral-500 [overflow-wrap:anywhere]">{collection.description}</span> : null}
       </span>
     </label>
   </li>
@@ -386,8 +386,8 @@ const WholeGraphTick: React.FC<{ graph: KnowledgeGraphView; checked: boolean; on
       className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-neutral-300"
     />
     <span className="min-w-0">
-      <span className="block text-[13px] text-neutral-200">Whole graph</span>
-      <span className="block text-[11px] leading-4 text-neutral-500">Every collection, the ones created later too, and unfiled entries.</span>
+      <span className="block text-ui text-neutral-200">Whole graph</span>
+      <span className="block text-micro leading-4 text-neutral-500">Every collection, the ones created later too, and unfiled entries.</span>
     </span>
   </label>
 );
@@ -453,7 +453,7 @@ const KnowledgeSection: React.FC<{
     return (
       <fieldset className="space-y-2" aria-label="Knowledge">
         <legend className="text-xs font-medium text-neutral-300">Knowledge</legend>
-        <p className="text-[11px] leading-4 text-neutral-500">
+        <p className="text-micro leading-4 text-neutral-500">
           Chats with this profile search only what is ticked here. A private graph exists only for profiles that tick something in it; chats without a profile see every graph that
           is not private.
         </p>
@@ -462,22 +462,22 @@ const KnowledgeSection: React.FC<{
           const whole = tickedGraphs.has(graph.id);
           return (
             <section key={graph.id} data-knowledge-graph-group={graph.id} aria-label={graph.name} className="space-y-0.5">
-              <h3 className="flex items-baseline gap-1.5 px-1 text-[12px] font-medium text-neutral-300">
+              <h3 className="flex items-baseline gap-1.5 px-1 text-xs font-medium text-neutral-300">
                 <span title={graph.name} className="min-w-0 truncate">{graph.name}</span>
-                {!graph.globalChats && <span className="shrink-0 text-[11px] font-normal text-neutral-500">· private</span>}
+                {!graph.globalChats && <span className="shrink-0 text-micro font-normal text-neutral-500">· private</span>}
               </h3>
               <WholeGraphTick graph={graph} checked={whole} onChange={(value) => toggleGraph(graph.id, value)} />
               {list === undefined ? (
-                <p className="px-1 text-[12px] text-neutral-500">Loading collections…</p>
+                <p className="px-1 text-xs text-neutral-500">Loading collections…</p>
               ) : !Array.isArray(list) ? (
-                <div className="flex items-center gap-2 px-1 text-[12px] text-danger">
+                <div className="flex items-center gap-2 px-1 text-xs text-danger">
                   <span className="min-w-0 flex-1 break-words">Could not read the collections: {knowledgeErrorText(list.error)}</span>
                   <Button type="button" size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
                     Retry
                   </Button>
                 </div>
               ) : list.length === 0 ? (
-                <p className="px-1 text-[12px] text-neutral-500">No collections yet.</p>
+                <p className="px-1 text-xs text-neutral-500">No collections yet.</p>
               ) : (
                 <ul className="space-y-0.5">
                   {list.map((collection) => (
@@ -506,21 +506,21 @@ const KnowledgeSection: React.FC<{
   return (
     <fieldset className="space-y-1" aria-label="Knowledge">
       <legend className="text-xs font-medium text-neutral-300">Knowledge</legend>
-      <p className="pb-1 text-[11px] leading-4 text-neutral-500">
+      <p className="pb-1 text-micro leading-4 text-neutral-500">
         Chats with this profile can only search the ticked collections. Chats without a profile see everything.
       </p>
       {only !== null && <WholeGraphTick graph={only} checked={whole} onChange={(value) => toggleGraph(only.id, value)} />}
       {list === null && collectionsError ? (
-        <div className="flex items-center gap-2 text-[12px] text-danger">
+        <div className="flex items-center gap-2 text-xs text-danger">
           <span className="min-w-0 flex-1 break-words">Could not read the collections: {knowledgeErrorText(collectionsError)}</span>
           <Button type="button" size="sm" variant="outline" onClick={read}>
             Retry
           </Button>
         </div>
       ) : list === null ? (
-        <p className="text-[12px] text-neutral-500">Loading collections…</p>
+        <p className="text-xs text-neutral-500">Loading collections…</p>
       ) : list.length === 0 ? (
-        <p className="text-[12px] text-neutral-500">No collections yet. Create them in Knowledge.</p>
+        <p className="text-xs text-neutral-500">No collections yet. Create them in Knowledge.</p>
       ) : (
         <ul className="space-y-0.5">
           {list.map((collection) => (

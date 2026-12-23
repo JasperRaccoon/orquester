@@ -12,7 +12,7 @@ function errorText(err: unknown): string {
 }
 
 const ACTION_CLASS =
-  "flex h-7 items-center gap-1 rounded-md border border-neutral-700 px-2 text-xs text-neutral-200 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40 coarse:h-9 coarse:px-3";
+  "flex h-7 items-center gap-1 rounded-md border border-neutral-700 px-2 text-xs text-neutral-200 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-40 coarse:h-9 coarse:px-3";
 
 const AppLog: React.FC<{ api: ApiClient; desktopId: string; app: DesktopAppSummary; onBack: () => void }> = ({
   api,
@@ -50,10 +50,10 @@ const AppLog: React.FC<{ api: ApiClient; desktopId: string; app: DesktopAppSumma
         </button>
       </div>
       {error && <p className="text-xs text-danger">{error}</p>}
-      <pre className="min-h-[12rem] flex-1 overflow-auto whitespace-pre-wrap break-words rounded border border-neutral-800 bg-neutral-950 p-2 font-mono text-[11px] text-neutral-300">
+      <pre className="min-h-[12rem] flex-1 overflow-auto whitespace-pre-wrap break-words rounded border border-neutral-800 bg-neutral-950 p-2 font-mono text-micro text-neutral-300">
         {text === null && !error ? "Loading…" : text || "(empty log)"}
       </pre>
-      <p className="text-[11px] text-neutral-600">The last 64 KiB of the app's output.</p>
+      <p className="text-micro text-neutral-600">The last 64 KiB of the app's output.</p>
     </div>
   );
 };
@@ -118,11 +118,11 @@ export const DesktopAppsDialog: React.FC<{
                   <span className="min-w-0 flex-1 truncate font-mono text-xs text-neutral-200" title={app.command}>
                     {app.command}
                   </span>
-                  <span className="shrink-0 text-[11px] text-neutral-500">
+                  <span className="shrink-0 text-micro text-neutral-500">
                     {live ? app.status : `exited${app.exitCode === null ? "" : ` (${app.exitCode})`}`}
                   </span>
                 </div>
-                <div className="truncate text-[11px] text-neutral-500" title={app.cwd}>
+                <div className="truncate text-micro text-neutral-500" title={app.cwd}>
                   {app.cwd}
                 </div>
                 <div className="flex flex-wrap gap-1.5">

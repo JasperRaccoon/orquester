@@ -44,7 +44,7 @@ const KEYS: { id: string; label: React.ReactNode; aria?: string; key: TerminalKe
 
 /** The bar's own (non key) buttons, in the shared key look plus focus and disabled states. */
 const BAR_BUTTON_CLASS =
-  "flex h-9 shrink-0 items-center justify-center rounded-md bg-neutral-800 text-neutral-200 transition-colors active:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40";
+  "flex h-9 shrink-0 items-center justify-center rounded-md bg-neutral-800 text-neutral-200 transition-colors active:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-40";
 
 const ESC_KEY: TerminalKey = { kind: "special", key: "escape" };
 

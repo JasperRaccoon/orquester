@@ -125,7 +125,7 @@ export const NewWorkspaceModal: React.FC<{ open: boolean; onClose: () => void }>
                 Add account…
               </DropdownItem>
             </AdaptiveMenu>
-            <p className="text-[11px] text-neutral-500">
+            <p className="text-micro text-neutral-500">
               The git identity is bound to this workspace permanently. To change it, delete and recreate the workspace.
             </p>
           </div>

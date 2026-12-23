@@ -7,7 +7,7 @@ import { BannerCard } from "../primitives";
 
 const BUTTON =
   "ac-press inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium coarse:h-10 coarse:px-3.5 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 /**
  * An MCP App's request waiting on the user (spec 2026-10-14 §3): a tool its
@@ -60,7 +60,7 @@ export function McpAppConsentCard({
         className={cn(
           "ac-scroll-thin block max-h-20 w-full min-w-0 overflow-auto rounded-md",
           "bg-neutral-900/50 px-2 py-1.5 text-xs text-neutral-200",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
           request.kind === "message" ? "whitespace-pre-wrap break-words font-sans" : "whitespace-pre font-mono"
         )}
       >

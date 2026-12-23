@@ -41,7 +41,7 @@ const RemoveServerButton: React.FC<{ onRequest: () => void }> = ({ onRequest }) 
       // a landscape phone's desktop dropdown included.
       className={cn(
         "mx-1 flex h-8 w-8 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors",
-        "hover:bg-neutral-800 hover:text-danger focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10",
+        "hover:bg-neutral-800 hover:text-danger focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:w-10",
         "md:can-hover:opacity-0 md:can-hover:group-hover:opacity-100 md:can-hover:group-focus-within:opacity-100"
       )}
       onClick={() => {

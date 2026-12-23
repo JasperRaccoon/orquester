@@ -202,3 +202,12 @@ the operating system's distribution (`deploy/lib/remote-provision.sh`) and run a
 separate processes that the daemon talks to over sockets and pipes. Orquester
 neither ships nor links them, so their licences place no obligation on
 Orquester's code.
+
+---
+
+## Geist and Geist Mono — SIL Open Font License 1.1
+
+The interface's typefaces, bundled into the web and desktop clients as woff2
+through `@fontsource-variable/geist` and `@fontsource-variable/geist-mono`.
+Copyright 2024 [The Geist Project Authors](https://github.com/vercel/geist-font).
+The licence text ships in each package's `LICENSE`.

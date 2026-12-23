@@ -22,7 +22,7 @@ import { DropdownItem, DropdownSeparator } from "../../ui/dropdown";
 import { WarningChip } from "../agent-profile/InstructionsCard";
 import { RailSwitch, railCardClass } from "../primitives";
 
-const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 export const SessionProfileItemRow: React.FC<{
   item: SessionProfileItem;
@@ -65,7 +65,7 @@ export const SessionProfileItemRow: React.FC<{
         >
           {/* The name has the first line to itself; the scope tag leads the second. */}
           <span className="flex min-w-0 items-center gap-1.5">
-            <span title={item.name} className="min-w-0 truncate text-[13px] font-medium text-neutral-100">
+            <span title={item.name} className="min-w-0 truncate text-ui font-medium text-neutral-100">
               {item.name}
             </span>
             {!item.enabled ? <span className="sr-only">(off)</span> : null}
@@ -83,7 +83,7 @@ export const SessionProfileItemRow: React.FC<{
             <span
               data-scope-tag=""
               title={`Applies to ${scope}`}
-              className="mr-1.5 inline-block max-w-full truncate rounded-md border border-neutral-700/80 px-1.5 align-top text-[10px] leading-4 text-neutral-400"
+              className="mr-1.5 inline-block max-w-full truncate rounded-md border border-neutral-700/80 px-1.5 align-top text-micro leading-4 text-neutral-400"
             >
               {scope}
             </span>

@@ -11,7 +11,7 @@ interface ErrorBoundaryState {
 // so it leans on nothing beyond plain markup, an icon set and the clipboard.
 const BUTTON =
   "inline-flex h-9 items-center justify-center gap-2 rounded-md border px-3.5 text-sm font-medium transition-colors duration-150 " +
-  "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950 " +
+  "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950 " +
   "coarse:h-11 motion-reduce:transition-none";
 
 /**
@@ -100,7 +100,7 @@ export class ErrorBoundary extends React.Component<React.PropsWithChildren, Erro
               className={
                 "absolute right-1.5 top-1.5 flex h-8 w-8 items-center justify-center rounded-md text-neutral-400 " +
                 "transition-colors duration-150 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none " +
-                "focus-visible:ring-2 focus-visible:ring-neutral-400 coarse:h-10 coarse:w-10 motion-reduce:transition-none"
+                "focus-visible:ring-2 focus-visible:ring-accent coarse:h-10 coarse:w-10 motion-reduce:transition-none"
               }
             >
               {copied ? <Check size={15} className="text-ok" /> : <Copy size={15} />}
@@ -109,10 +109,10 @@ export class ErrorBoundary extends React.Component<React.PropsWithChildren, Erro
 
           {stack && (
             <details className="w-full min-w-0 text-xs text-neutral-500">
-              <summary className="cursor-pointer select-none rounded px-1 py-1 hover:text-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 coarse:py-2.5">
+              <summary className="cursor-pointer select-none rounded px-1 py-1 hover:text-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:py-2.5">
                 Stack trace
               </summary>
-              <pre className="mt-2 max-h-[30dvh] select-text overflow-auto whitespace-pre rounded-md border border-neutral-800 bg-neutral-900 p-3 font-mono text-[11px] leading-relaxed text-neutral-400">
+              <pre className="mt-2 max-h-[30dvh] select-text overflow-auto whitespace-pre rounded-md border border-neutral-800 bg-neutral-900 p-3 font-mono text-micro leading-relaxed text-neutral-400">
                 {stack}
               </pre>
             </details>

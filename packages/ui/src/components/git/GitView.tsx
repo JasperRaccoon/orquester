@@ -278,7 +278,7 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
             onClick={() => setTab(value)}
             className={cn(
               "inline-flex h-6 items-center justify-center rounded px-3 text-xs transition-colors coarse:h-9 coarse:px-4 coarse:text-sm",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
               selected ? "bg-neutral-800 text-neutral-100" : "text-neutral-500 hover:text-neutral-200"
             )}
           >

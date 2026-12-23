@@ -157,8 +157,8 @@ function splitSectionItems<T>(items: readonly T[]): {
 }
 
 const ITEM =
-  "group flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium " +
-  "transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500";
+  "group flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-micro font-medium " +
+  "transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent";
 
 /** A section's dot: something in it wants the user (a gate waiting for them, a failed run). */
 export type MobileSectionBadge = "warn" | "danger";

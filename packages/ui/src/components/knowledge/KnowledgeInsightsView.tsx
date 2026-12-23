@@ -194,12 +194,12 @@ export const KnowledgeInsightsView: React.FC<KnowledgeInsightsViewProps> = ({
             return (
               <section key={section.key} aria-label={section.title} data-insights-section={section.key}>
                 <div className="mb-0.5 flex flex-wrap items-baseline gap-x-2">
-                  <h3 className="text-[11px] font-medium uppercase tracking-wide text-neutral-400">{section.title}</h3>
-                  <span data-insights-count className="text-[11px] tabular-nums text-neutral-500">
+                  <h3 className="text-micro font-medium text-neutral-400">{section.title}</h3>
+                  <span data-insights-count className="text-micro tabular-nums text-neutral-500">
                     {insightsCountText(insights.totals[section.key], items.length)}
                   </span>
                 </div>
-                <p className="mb-2 text-[11.5px] leading-relaxed text-neutral-500">{section.hint}</p>
+                <p className="mb-2 text-micro leading-relaxed text-neutral-500">{section.hint}</p>
                 {items.length === 0 ? (
                   <p className="text-xs text-neutral-500">{section.none}</p>
                 ) : (
@@ -274,7 +274,7 @@ interface LinkProps {
 }
 
 const ITEM = "space-y-1.5 rounded-md border border-neutral-800 px-3 py-2";
-const META = "text-[11px] text-neutral-500";
+const META = "text-micro text-neutral-500";
 
 const EntryLink: React.FC<{ entry: KnowledgeEntrySummary; selected: string | null; onOpen: (id: string) => void; className?: string }> = ({
   entry,
@@ -293,13 +293,13 @@ const EntryLink: React.FC<{ entry: KnowledgeEntrySummary; selected: string | nul
       title={entry.title || undefined}
       className={cn(
         "block min-w-0 max-w-full rounded px-1 py-0.5 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 coarse:py-1.5",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
         current && "bg-neutral-800/70",
         className
       )}
     >
       <span className="block truncate text-xs font-medium text-neutral-200">{entry.title || "Untitled"}</span>
-      {byline && <span className="block truncate text-[11px] text-neutral-500">{byline}</span>}
+      {byline && <span className="block truncate text-micro text-neutral-500">{byline}</span>}
     </button>
   );
 };
@@ -317,7 +317,7 @@ const ConceptLink: React.FC<{ concept: KnowledgeConceptRef; selected: string | n
     aria-current={selected === `concept:${concept.id}` || undefined}
     onClick={() => onOpen(concept.id)}
     className={cn(
-      "max-w-full truncate rounded-full border px-2 py-0.5 text-[11px] transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-8 coarse:px-3",
+      "max-w-full truncate rounded-full border px-2 py-0.5 text-micro transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-8 coarse:px-3",
       strong ? "border-neutral-700 font-medium text-neutral-100" : "border-neutral-800 text-neutral-300",
       selected === `concept:${concept.id}` && "border-neutral-500 bg-neutral-800"
     )}
@@ -345,7 +345,7 @@ const EntryPair: React.FC<{ a: KnowledgeEntrySummary; b: KnowledgeEntrySummary; 
 }) => (
   <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 [@container(width<40rem)]:grid-cols-1 [@container(width<40rem)]:gap-0.5">
     <EntryLink entry={a} selected={selected} onOpen={openEntry} />
-    <span className="px-1 text-[11px] text-neutral-500">{between}</span>
+    <span className="px-1 text-micro text-neutral-500">{between}</span>
     <EntryLink entry={b} selected={selected} onOpen={openEntry} />
   </div>
 );
@@ -355,7 +355,7 @@ const ContradictionItem: React.FC<{ item: KnowledgeContradiction } & LinkProps> 
     <EntryPair a={item.a} b={item.b} between={<span className="text-danger">disagrees with</span>} {...link} />
     {item.note && <p className="text-xs leading-relaxed text-neutral-300">{item.note}</p>}
     {alsoRows(item).map((row) => (
-      <p key={row.key} data-insight-also={row.key} className="flex min-w-0 flex-wrap items-center gap-1 text-[11.5px] text-neutral-400">
+      <p key={row.key} data-insight-also={row.key} className="flex min-w-0 flex-wrap items-center gap-1 text-micro text-neutral-400">
         <span>{row.label}</span>
         {row.entries.map((entry) => (
           <EntryLink key={entry.id} entry={entry} selected={link.selected} onOpen={link.openEntry} />
@@ -367,7 +367,7 @@ const ContradictionItem: React.FC<{ item: KnowledgeContradiction } & LinkProps> 
         {item.pairs.map((pair) => (
           <li key={`${pair.from.id}|${pair.to.id}`} className="flex min-w-0 flex-wrap items-center gap-1">
             <ConceptLink concept={pair.from} selected={link.selected} onOpen={link.openConcept} />
-            <span aria-label="contradicts" className="text-[11px] text-danger">
+            <span aria-label="contradicts" className="text-micro text-danger">
               ≠
             </span>
             <ConceptLink concept={pair.to} selected={link.selected} onOpen={link.openConcept} />
@@ -386,7 +386,7 @@ const BridgeItem: React.FC<{ item: KnowledgeBridge } & LinkProps> = ({ item, ...
   <li data-insight="bridge" className={ITEM}>
     <EntryLink entry={item.entry} selected={link.selected} onOpen={link.openEntry} />
     {item.clusters.length > 0 && (
-      <p className="text-[11.5px] leading-relaxed text-neutral-400">
+      <p className="text-micro leading-relaxed text-neutral-400">
         Links {item.clusters.length.toLocaleString("en-US")} {item.clusters.length === 1 ? "cluster" : "clusters"}:{" "}
         {item.clusters.map((cluster) => clusterText(cluster)).join(", ")}
       </p>

@@ -113,10 +113,10 @@ export const KindTabs: React.FC<KindTabsProps> = ({ tabs, value, onChange, searc
               onClick={() => onChange(tab.id)}
               className={cn(
                 "inline-flex max-w-full shrink-0 items-center whitespace-nowrap rounded-full border font-medium transition-colors",
-                "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-1 focus-visible:ring-offset-neutral-950",
+                "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-neutral-950",
                 // A 40 px target on a phone (and on any touch screen); a comfortable
                 // 32 px in the dock, kept snug so the 260 px dock pairs the tabs up where it can.
-                sheet ? "h-10 gap-2 pl-3 pr-2 text-[13px]" : "h-8 gap-1 pl-2 pr-1.5 text-xs coarse:h-10",
+                sheet ? "h-10 gap-2 pl-3 pr-2 text-ui" : "h-8 gap-1 pl-2 pr-1.5 text-xs coarse:h-10",
                 filled
                   ? "border-neutral-100 bg-neutral-100 text-neutral-900"
                   : selected
@@ -134,7 +134,7 @@ export const KindTabs: React.FC<KindTabsProps> = ({ tabs, value, onChange, searc
               {tab.label}
               <span
                 className={cn(
-                  "ml-0.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full text-[10.5px] font-semibold leading-4 tabular-nums",
+                  "ml-0.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full text-micro font-semibold leading-4 tabular-nums",
                   sheet ? "px-1.5" : "px-1",
                   filled
                     ? "bg-neutral-900 text-neutral-100"
@@ -151,7 +151,7 @@ export const KindTabs: React.FC<KindTabsProps> = ({ tabs, value, onChange, searc
         })}
       </div>
       {searching ? (
-        <p className="flex items-center gap-1.5 px-0.5 text-[11px] leading-4 text-neutral-500">
+        <p className="flex items-center gap-1.5 px-0.5 text-micro leading-4 text-neutral-500">
           <Search size={11} aria-hidden className="shrink-0" />
           <span className="min-w-0 break-words">
             Searching all kinds — clear the search to return to {tabs.find((tab) => tab.id === value)?.label ?? "the tab"}

@@ -47,7 +47,7 @@ export function DelegateRosterRow({
         ROW_GRID,
         "transition-opacity duration-300 motion-reduce:transition-none",
         "hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1",
-        "focus-visible:ring-inset focus-visible:ring-neutral-500",
+        "focus-visible:ring-inset focus-visible:ring-accent",
         fading ? "pointer-events-none opacity-0" : !live && "opacity-70 hover:opacity-100"
       )}
     >
@@ -58,10 +58,10 @@ export function DelegateRosterRow({
       <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5">
         <DelegateAvatar refId={view.refId} className="h-4 w-4 bg-transparent ring-0" />
         <span className="min-w-0 truncate text-sm font-medium text-neutral-200">{view.title}</span>
-        <span className="shrink-0 rounded-sm border border-neutral-800 px-1 font-mono text-[10px] text-neutral-500">chat</span>
+        <span className="shrink-0 rounded-sm border border-neutral-800 px-1 font-mono text-micro text-neutral-500">chat</span>
       </span>
 
-      <span className="col-start-3 row-start-1 flex items-center gap-1 text-right font-mono text-[11px] text-neutral-500">
+      <span className="col-start-3 row-start-1 flex items-center gap-1 text-right font-mono text-micro text-neutral-500">
         <span className="inline-flex min-w-14 items-center justify-end gap-1">
           <ElapsedTicker startedAt={view.startedAt} endedAt={view.endedAt} live={live} />
           {view.status === "done" ? <Check size={12} aria-hidden className="shrink-0 text-ok" /> : null}
@@ -79,7 +79,7 @@ export function DelegateRosterRow({
       >
         {view.status === "needs-input" ? `Needs input${view.preview ? ` · ${view.preview}` : ""}` : (view.preview ?? visual.label)}
       </span>
-      <span className="ac-tabular col-start-2 col-end-4 row-start-3 truncate font-mono text-[11px] text-neutral-500">
+      <span className="ac-tabular col-start-2 col-end-4 row-start-3 truncate font-mono text-micro text-neutral-500">
         {meta || "delegated chat"}
       </span>
       <span className="sr-only">{visual.label}</span>

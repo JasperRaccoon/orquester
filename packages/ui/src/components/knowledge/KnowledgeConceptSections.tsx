@@ -62,7 +62,7 @@ export const MergedFrom: React.FC<{
   return (
     <section aria-label="Merged from">
       <SectionLabel>Merged from</SectionLabel>
-      <p className="mb-1.5 text-[11px] leading-relaxed text-neutral-500">Duplicates folded into this concept automatically; their names are its aliases.</p>
+      <p className="mb-1.5 text-micro leading-relaxed text-neutral-500">Duplicates folded into this concept automatically; their names are its aliases.</p>
       <ul className="space-y-0.5">
         {merged.map((ref) => (
           <li key={ref.id} data-knowledge-merged={ref.id} className="flex items-center gap-2 rounded-md px-2 py-1">
@@ -118,7 +118,7 @@ export const ConceptPositions: React.FC<{
           <li key={position.entryId} data-knowledge-position={position.entryId} className="rounded-md px-2 py-1">
             <button
               type="button"
-              className="block w-full truncate rounded text-left text-[11px] text-neutral-500 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+              className="block w-full truncate rounded text-left text-micro text-neutral-500 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
               onClick={() => onOpenEntry(position.entryId)}
             >
               {position.author ?? "Unknown author"} · {position.title || "Untitled"}
@@ -151,7 +151,7 @@ export const ConceptFamilySection: React.FC<{
       <p data-knowledge-family-name className="text-xs font-medium leading-relaxed text-neutral-200">
         {family.name}
       </p>
-      {family.summary && <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-400">{family.summary.text}</p>}
+      {family.summary && <p className="mt-0.5 text-micro leading-relaxed text-neutral-400">{family.summary.text}</p>}
       {others.length > 0 && (
         <ul className="mt-1.5 space-y-0.5">
           {others.map((member) => (
@@ -160,7 +160,7 @@ export const ConceptFamilySection: React.FC<{
                 type="button"
                 data-knowledge-family-member={member.id}
                 onClick={() => onOpen(member.id)}
-                className="block w-full truncate rounded-md px-2 py-1 text-left text-xs text-neutral-200 transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+                className="block w-full truncate rounded-md px-2 py-1 text-left text-xs text-neutral-200 transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
               >
                 {member.name}
               </button>
@@ -174,7 +174,7 @@ export const ConceptFamilySection: React.FC<{
             <li key={position.entryId} data-knowledge-family-position={position.entryId} className="rounded-md px-2 py-1">
               <button
                 type="button"
-                className="block w-full truncate rounded text-left text-[11px] text-neutral-500 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+                className="block w-full truncate rounded text-left text-micro text-neutral-500 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
                 onClick={() => onOpenEntry(position.entryId)}
               >
                 {position.author ?? "Unknown author"} · {position.title || "Untitled"}
@@ -205,10 +205,10 @@ export const SimilarConcepts: React.FC<{
               type="button"
               data-knowledge-similar-concept={concept.id}
               onClick={() => onOpen(concept.id)}
-              className="flex w-full items-baseline gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+              className="flex w-full items-baseline gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
             >
               <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">{concept.name}</span>
-              <span className="shrink-0 text-[10.5px] tabular-nums text-neutral-500">{similarityPercent(similarity)}%</span>
+              <span className="shrink-0 text-micro tabular-nums text-neutral-500">{similarityPercent(similarity)}%</span>
             </button>
           </li>
         ))}

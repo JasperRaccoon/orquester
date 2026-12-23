@@ -114,7 +114,7 @@ const ResumeSection: React.FC<{
             event.stopPropagation();
             setExpanded((v) => !v);
           }}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200 coarse:py-2 coarse:text-xs"
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-micro text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200 coarse:py-2 coarse:text-xs"
           aria-expanded={expanded}
         >
           {expanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
@@ -135,7 +135,7 @@ const ResumeSection: React.FC<{
           {shown.map((conversation) => (
             <DropdownItem
               key={conversation.id}
-              className="text-[12px]"
+              className="text-xs"
               title={`${conversation.title}${
                 conversation.preview ? `\n${conversation.preview}` : ""
               }`}
@@ -166,14 +166,14 @@ const ResumeSection: React.FC<{
             >
               <span className="flex min-w-0 items-baseline gap-2">
                 <span className="min-w-0 flex-1 truncate">{conversation.title || "Untitled conversation"}</span>
-                <span className="shrink-0 text-[10px] text-neutral-600">
+                <span className="shrink-0 text-micro text-neutral-600">
                   {relativeTime(conversation.updatedAt)}
                 </span>
               </span>
             </DropdownItem>
           ))}
           {hidden > 0 && (
-            <div className="px-2 py-1 text-[11px] text-neutral-600">…and {hidden} more</div>
+            <div className="px-2 py-1 text-micro text-neutral-600">…and {hidden} more</div>
           )}
         </div>
       )}
@@ -330,7 +330,7 @@ const AgentRow: React.FC<{ agent: RegistryEntry; projectPath?: string; inBox?: b
           event.stopPropagation();
           setOptionsOpen((open) => !open);
         }}
-        className="mb-1 ml-8 mr-2 flex max-w-[calc(100%-2.5rem)] items-center gap-1 rounded px-1 py-0.5 text-left text-[11px] text-neutral-500 transition-colors hover:bg-neutral-800/60 hover:text-neutral-300 coarse:py-2 coarse:text-xs"
+        className="mb-1 ml-8 mr-2 flex max-w-[calc(100%-2.5rem)] items-center gap-1 rounded px-1 py-0.5 text-left text-micro text-neutral-500 transition-colors hover:bg-neutral-800/60 hover:text-neutral-300 coarse:py-2 coarse:text-xs"
         title={optionsOpen ? "Hide launch options" : "Launch options"}
       >
         <SlidersHorizontal size={11} className="shrink-0" aria-hidden />
@@ -369,7 +369,7 @@ const AgentRow: React.FC<{ agent: RegistryEntry; projectPath?: string; inBox?: b
               onChange={(event) => setModelQuery(event.target.value)}
               placeholder="Search models…"
               aria-label={`Search ${agent.name} models`}
-              className="h-6 w-full rounded bg-neutral-900 px-1.5 text-[11px] text-neutral-200 outline-none ring-1 ring-neutral-700 placeholder:text-neutral-600 focus:ring-neutral-500 coarse:h-9 max-sm:text-base"
+              className="h-6 w-full rounded bg-neutral-900 px-1.5 text-micro text-neutral-200 outline-none ring-1 ring-neutral-700 placeholder:text-neutral-600 focus:ring-neutral-500 coarse:h-9 max-sm:text-base"
             />
           ) : null}
           <div className="flex flex-wrap gap-1">
@@ -379,7 +379,7 @@ const AgentRow: React.FC<{ agent: RegistryEntry; projectPath?: string; inBox?: b
                 type="button"
                 onClick={() => setPreferredModel(agent.id, choice.slug)}
                 className={cn(
-                  "max-w-full truncate rounded px-1.5 py-0.5 text-[11px] transition-colors coarse:px-2.5 coarse:py-1.5 coarse:text-xs",
+                  "max-w-full truncate rounded px-1.5 py-0.5 text-micro transition-colors coarse:px-2.5 coarse:py-1.5 coarse:text-xs",
                   choice.slug === selectedModel
                     ? "bg-warn-500/15 text-warn-300 ring-1 ring-warn-500/40"
                     : "bg-neutral-800 text-neutral-400 ring-1 ring-transparent hover:bg-neutral-700 hover:text-neutral-200"
@@ -392,7 +392,7 @@ const AgentRow: React.FC<{ agent: RegistryEntry; projectPath?: string; inBox?: b
               </button>
             ))}
             {catalogList.hidden > 0 ? (
-              <span className="px-1 py-0.5 text-[11px] text-neutral-600">
+              <span className="px-1 py-0.5 text-micro text-neutral-600">
                 …and {catalogList.hidden} more
               </span>
             ) : null}
@@ -413,7 +413,7 @@ const AgentRow: React.FC<{ agent: RegistryEntry; projectPath?: string; inBox?: b
             type="button"
             onClick={() => setPreferredRuntimeMode(agent.id, mode)}
             className={cn(
-              "max-w-full truncate rounded px-1.5 py-0.5 text-[11px] transition-colors coarse:px-2.5 coarse:py-1.5 coarse:text-xs",
+              "max-w-full truncate rounded px-1.5 py-0.5 text-micro transition-colors coarse:px-2.5 coarse:py-1.5 coarse:text-xs",
               mode === runtimeMode
                 ? mode === "full-access"
                   ? "bg-danger-500/15 text-danger-300 ring-1 ring-danger-500/40"
@@ -438,7 +438,7 @@ const AgentRow: React.FC<{ agent: RegistryEntry; projectPath?: string; inBox?: b
               type="button"
               onClick={() => setPreferredAccount(agent.id, o.id)}
               className={cn(
-                "max-w-full truncate rounded px-1.5 py-0.5 text-[11px] transition-colors coarse:px-2.5 coarse:py-1.5 coarse:text-xs",
+                "max-w-full truncate rounded px-1.5 py-0.5 text-micro transition-colors coarse:px-2.5 coarse:py-1.5 coarse:text-xs",
                 o.id === selectedAccount
                   ? "bg-info-500/15 text-info-300 ring-1 ring-info-500/40"
                   : "bg-neutral-800 text-neutral-400 ring-1 ring-transparent hover:bg-neutral-700 hover:text-neutral-200"
@@ -453,7 +453,7 @@ const AgentRow: React.FC<{ agent: RegistryEntry; projectPath?: string; inBox?: b
       {/* boxes: why the System chip is missing. */}
       {optionsOpen && inBox ? (
         <p
-          className="mb-1.5 ml-8 mr-2 text-[11px] text-neutral-500"
+          className="mb-1.5 ml-8 mr-2 text-micro text-neutral-500"
           title="The System account's login lives on this host and cannot be lent to a VM"
         >
           {BOX_MANAGED_ACCOUNTS_NOTE}
@@ -539,12 +539,12 @@ const DesktopEntries: React.FC<{ projectPath: string; inVm?: boolean }> = ({ pro
               {install.installing ? "Installing… this can take a few minutes" : "Install desktop tools"}
             </button>
             {install.error ? (
-              <span className="mt-1 block whitespace-pre-wrap break-words text-[11px] not-italic text-danger-300">{install.error}</span>
+              <span className="mt-1 block whitespace-pre-wrap break-words text-micro not-italic text-danger-300">{install.error}</span>
             ) : null}
           </>
         ) : hint ? (
           <span className="mt-1 flex items-start gap-1 not-italic">
-            <code className="min-w-0 flex-1 break-all rounded bg-neutral-950 px-1 py-0.5 font-mono text-[11px] text-neutral-400">
+            <code className="min-w-0 flex-1 break-all rounded bg-neutral-950 px-1 py-0.5 font-mono text-micro text-neutral-400">
               {hint}
             </code>
             <button
@@ -580,7 +580,7 @@ const DesktopEntries: React.FC<{ projectPath: string; inVm?: boolean }> = ({ pro
         <DropdownItem
           key={desktop.id}
           icon={<Plus size={12} />}
-          className="pl-4 text-[13px]"
+          className="pl-4 text-ui"
           title={`Open app in desktop “${desktop.title || "Desktop"}”`}
           onClick={() => openLaunchDialog({ projectPath, targetDesktopId: desktop.id })}
         >

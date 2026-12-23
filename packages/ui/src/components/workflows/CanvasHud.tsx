@@ -29,7 +29,7 @@ const SHORTCUTS: [string, string][] = [
 ];
 
 const PILL = cn(
-  "pointer-events-auto inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[12px] font-medium shadow-lg shadow-black/20 backdrop-blur transition-colors coarse:h-10 coarse:px-3",
+  "pointer-events-auto inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium shadow-lg backdrop-blur transition-colors coarse:h-10 coarse:px-3",
   FOCUS_RING
 );
 
@@ -102,12 +102,12 @@ export const CanvasHud: React.FC<{
         className="w-[360px] max-w-[calc(100vw-16px)]"
       >
         <div className="border-b border-neutral-800 px-3 py-2.5">
-          <div className="text-[13px] font-medium text-neutral-100">Problems</div>
-          <p className="text-[11px] leading-4 text-neutral-500">Errors block enabling (not saving); warnings never block.</p>
+          <div className="text-ui font-medium text-neutral-100">Problems</div>
+          <p className="text-micro leading-4 text-neutral-500">Errors block enabling (not saving); warnings never block.</p>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {labelled.length === 0 ? (
-            <p className="px-2 py-3 text-[12px] text-neutral-500">Nothing to fix.</p>
+            <p className="px-2 py-3 text-xs text-neutral-500">Nothing to fix.</p>
           ) : (
             <ProblemList
               problems={labelled}
@@ -129,7 +129,7 @@ export const CanvasHud: React.FC<{
         ariaLabel="Keyboard shortcuts"
         className="w-[300px] max-w-[calc(100vw-16px)]"
       >
-        <dl className="grid min-h-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 overflow-y-auto p-3 text-[11.5px] text-neutral-500">
+        <dl className="grid min-h-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 overflow-y-auto p-3 text-micro text-neutral-500">
           {SHORTCUTS.map(([keys, text]) => (
             <React.Fragment key={keys}>
               <dt className="font-medium text-neutral-300">{keys}</dt>

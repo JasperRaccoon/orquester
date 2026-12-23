@@ -22,11 +22,11 @@ export const NoticeToast: React.FC = () => {
   }
 
   return (
-    <div role="status" className="pointer-events-auto flex max-w-lg items-start gap-2.5 rounded-lg border border-neutral-700 bg-neutral-900/95 py-2 pl-3 pr-2 text-sm shadow-xl shadow-black/40 backdrop-blur">
+    <div role="status" className="pointer-events-auto flex max-w-lg items-start gap-2.5 rounded-lg border border-neutral-700 bg-neutral-900/95 py-2 pl-3 pr-2 text-sm shadow-xl backdrop-blur">
       <Info size={16} className="mt-0.5 shrink-0 text-neutral-400" />
       <div className="min-w-0 text-neutral-200">
         {notice.title && <div className="font-medium">{notice.title}</div>}
-        <div className={notice.title ? "text-[12px] text-neutral-400" : undefined}>
+        <div className={notice.title ? "text-xs text-neutral-400" : undefined}>
           {notice.message}
         </div>
       </div>
@@ -34,7 +34,7 @@ export const NoticeToast: React.FC = () => {
         type="button"
         onClick={dismiss}
         aria-label="Dismiss"
-        className="-my-0.5 shrink-0 rounded p-1 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-mr-1 coarse:p-2.5"
+        className="-my-0.5 shrink-0 rounded p-1 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-mr-1 coarse:p-2.5"
       >
         <X size={14} />
       </button>

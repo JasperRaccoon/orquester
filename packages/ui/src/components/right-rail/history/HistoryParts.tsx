@@ -36,7 +36,7 @@ export function DiffStat({
 }): React.ReactElement | null {
   if (additions <= 0 && deletions <= 0) return null;
   return (
-    <span className={cn("ac-tabular shrink-0 font-mono text-[10px]", className)}>
+    <span className={cn("ac-tabular shrink-0 font-mono text-micro", className)}>
       {additions > 0 ? <span className="text-[color:var(--diff-add-fg)]">+{additions}</span> : null}
       {additions > 0 && deletions > 0 ? " " : null}
       {deletions > 0 ? <span className="text-[color:var(--diff-del-fg)]">−{deletions}</span> : null}

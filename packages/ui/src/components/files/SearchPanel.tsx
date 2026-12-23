@@ -491,7 +491,7 @@ export const SearchPanel: React.FC<{
   };
 
   const rowFocusRing =
-    "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500";
+    "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent";
 
   const filesCache = filesCacheRef.current;
   const filesReady = !!filesCache && filesCache.root === root && filesCache.includeIgnored === includeIgnored;
@@ -556,7 +556,7 @@ export const SearchPanel: React.FC<{
                 onClick={() => setQuery("")}
                 className={cn(
                   "absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors",
-                  "hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                   "coarse:h-8 coarse:w-8"
                 )}
               >
@@ -631,7 +631,7 @@ export const SearchPanel: React.FC<{
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-2" aria-busy={contentBusy}>
           {filesError && <p role="alert" className="px-3 py-1 text-xs text-danger">{filesError}</p>}
           {filesTruncated && (
-            <p className="px-3 py-1 text-[11px] text-neutral-600">
+            <p className="px-3 py-1 text-micro text-neutral-600">
               Too many files: names are matched among {filesCache.prepared.length.toLocaleString()} of them,
               gitignored and deeper ones last.
             </p>
@@ -682,7 +682,7 @@ export const SearchPanel: React.FC<{
             <div className={cn(contentBusy && content && "opacity-70")}>
               {/* Fixed-height header so its appearance never shifts the list. */}
               <div className="flex h-8 items-center gap-1 px-2 coarse:h-11">
-                <p className="min-w-0 flex-1 truncate text-[11px] text-neutral-500">
+                <p className="min-w-0 flex-1 truncate text-micro text-neutral-500">
                   {content ? (
                     <>
                       {content.totalMatches} {content.totalMatches === 1 ? "result" : "results"} in{" "}
@@ -690,7 +690,7 @@ export const SearchPanel: React.FC<{
                       {content.limitHit && " (limited)"}
                     </>
                   ) : (
-                    <span className="uppercase tracking-wide text-neutral-600">Text matches</span>
+                    <span className=" text-neutral-600">Text matches</span>
                   )}
                 </p>
                 <IconButton label="Refresh search" className="h-6 w-6" onClick={onRefresh}>
@@ -747,7 +747,7 @@ export const SearchPanel: React.FC<{
                           <span className="text-neutral-200">{base}</span>
                           {dir && <span className="ml-2 text-xs text-neutral-500">{dir}</span>}
                         </span>
-                        <span className="ml-1 shrink-0 rounded bg-neutral-800 px-1.5 text-[10px] leading-4 text-neutral-400">
+                        <span className="ml-1 shrink-0 rounded bg-neutral-800 px-1.5 text-micro leading-4 text-neutral-400">
                           {file.matches.length}
                           {file.truncated && "+"}
                         </span>
@@ -818,7 +818,7 @@ const ToggleButton: React.FC<{
     disabled={disabled}
     className={cn(
       "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-xs font-semibold transition-colors coarse:h-10 coarse:w-10",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
       disabled
         ? "cursor-not-allowed text-neutral-600"
         : active
@@ -849,12 +849,12 @@ const GlobField: React.FC<{
       spellCheck={false}
       className={cn("h-7 text-base md:text-xs", error && "border-danger-500/60 ring-1 ring-danger-500/60")}
     />
-    {error && <p role="alert" className="px-1 pt-0.5 text-[10px] text-danger [overflow-wrap:anywhere]">{error}</p>}
+    {error && <p role="alert" className="px-1 pt-0.5 text-micro text-danger [overflow-wrap:anywhere]">{error}</p>}
   </div>
 );
 
 const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <p className="px-2 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-600">
+  <p className="px-2 pb-0.5 pt-1 text-micro font-semibold text-neutral-600">
     {children}
   </p>
 );

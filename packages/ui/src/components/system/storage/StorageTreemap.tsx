@@ -328,21 +328,21 @@ export const StorageTreemap: React.FC<StorageMapProps> = ({ root, onOpen, onCont
         ref={tooltipRef}
         aria-hidden="true"
         className={cn(
-          "pointer-events-none absolute left-0 top-0 z-10 w-max max-w-[min(22rem,calc(100%-8px))] rounded-lg border border-neutral-700/80 bg-neutral-900/95 px-2.5 py-2 text-xs shadow-xl shadow-black/30 backdrop-blur-sm",
+          "pointer-events-none absolute left-0 top-0 z-10 w-max max-w-[min(22rem,calc(100%-8px))] rounded-lg border border-neutral-700/80 bg-neutral-900/95 px-2.5 py-2 text-xs shadow-xl backdrop-blur-sm",
           !tip && "invisible"
         )}
       >
         {tip && (
           <>
             <div className="truncate font-medium text-neutral-100">{tip.name}</div>
-            {tipPath && <div className="mt-0.5 break-all font-mono text-[11px] leading-snug text-neutral-400">{tipPath}</div>}
+            {tipPath && <div className="mt-0.5 break-all font-mono text-micro leading-snug text-neutral-400">{tipPath}</div>}
             <div className="mt-1.5 flex items-baseline gap-2 tabular-nums">
               <span className="font-semibold text-neutral-100">{formatBytes(tip.sizeBytes)}</span>
               {share && <span className="text-neutral-400">{share} of {root.name}</span>}
               {tip.kind === "dir" && <span className="text-neutral-500">{formatItems(tip.items)}</span>}
             </div>
             {note && <p className="mt-1.5 max-w-[18rem] leading-snug text-neutral-400">{note}</p>}
-            {isOpenable(tip) && <p className="mt-1.5 text-[11px] text-neutral-500">Click to open · right-click for actions</p>}
+            {isOpenable(tip) && <p className="mt-1.5 text-micro text-neutral-500">Click to open · right-click for actions</p>}
           </>
         )}
       </div>

@@ -172,7 +172,7 @@ export const DeviceCodeLink: React.FC<{ agent: DeviceLinkAgent }> = ({ agent }) 
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] text-neutral-500">
+        <p className="text-micro text-neutral-500">
           {link ? `Code expires ${formatStamp(link.expiresAt)}. ` : ""}The account appears above once approved.
         </p>
         <Button

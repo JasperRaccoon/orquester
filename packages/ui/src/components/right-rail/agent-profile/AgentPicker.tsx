@@ -18,7 +18,7 @@ import { AdaptiveMenu } from "../../ui/adaptive-menu";
 import { DropdownItem } from "../../ui/dropdown";
 import type { AgentProfileAgentOption } from "./list.logic";
 
-const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 export function agentIcon(agent: AgentProfileAgentId, size = 14): React.ReactNode {
   return getRegistryIcon("agent", agent, size);
@@ -50,7 +50,7 @@ export const AgentPicker: React.FC<AgentPickerProps> = ({ agents, value, onChang
         trigger={
           <span
             className={cn(
-              "flex w-full min-w-0 items-center gap-2 rounded-lg bg-neutral-900/60 px-2.5 text-left text-[13px] font-medium text-neutral-100 ring-1 ring-neutral-800 transition-colors hover:ring-neutral-700",
+              "flex w-full min-w-0 items-center gap-2 rounded-lg bg-neutral-900/60 px-2.5 text-left text-ui font-medium text-neutral-100 ring-1 ring-neutral-800 transition-colors hover:ring-neutral-700",
               sheet ? "h-10" : "h-8 coarse:h-10"
             )}
           >
@@ -76,7 +76,7 @@ export const AgentPicker: React.FC<AgentPickerProps> = ({ agents, value, onChang
             <span className="flex items-center gap-2">
               <span className="min-w-0 flex-1 truncate">{option.label}</span>
               {option.installed === false ? (
-                <span className="shrink-0 text-[11px] text-neutral-500">Not installed</span>
+                <span className="shrink-0 text-micro text-neutral-500">Not installed</span>
               ) : option.id === value ? (
                 <Check size={13} aria-hidden className="shrink-0 text-neutral-300" />
               ) : null}

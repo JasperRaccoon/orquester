@@ -102,8 +102,8 @@ export { cronInWords };
 const Messages: React.FC<{ error?: string | null; warning?: string | null }> = ({ error, warning }) =>
   error || warning ? (
     <div className="space-y-0.5">
-      {error ? <p className="text-[11px] leading-4 text-danger">{error}</p> : null}
-      {warning ? <p className="text-[11px] leading-4 text-warn">{warning}</p> : null}
+      {error ? <p className="text-micro leading-4 text-danger">{error}</p> : null}
+      {warning ? <p className="text-micro leading-4 text-warn">{warning}</p> : null}
     </div>
   ) : null;
 
@@ -120,7 +120,7 @@ function leftoverMessages(
 }
 
 const Code: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <code className="rounded bg-neutral-800/80 px-1 font-mono text-[11px] text-neutral-200">{children}</code>
+  <code className="rounded bg-neutral-800/80 px-1 font-mono text-micro text-neutral-200">{children}</code>
 );
 
 // ---------------------------------------------------------------------------
@@ -267,17 +267,17 @@ export const ScheduleSettings: React.FC = () => {
     <div className="rounded-lg border border-neutral-800 bg-neutral-950/40 p-3">
       <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1.5">
         <div className="min-w-0">
-          <div className="text-[13px] font-medium text-neutral-100">{headline}</div>
-          {words && words !== headline ? <div className="text-[11.5px] leading-4 text-neutral-500">{words}</div> : null}
+          <div className="text-ui font-medium text-neutral-100">{headline}</div>
+          {words && words !== headline ? <div className="text-micro leading-4 text-neutral-500">{words}</div> : null}
         </div>
-        <CopyChip text={config.cron} label={`Copy the cron expression ${config.cron}`} className="text-[10.5px]" />
+        <CopyChip text={config.cron} label={`Copy the cron expression ${config.cron}`} className="text-micro" />
       </div>
       {next.length > 0 ? (
         <div className="mt-2.5 border-t border-neutral-800/80 pt-2">
-          <div className="mb-1 text-[10.5px] font-medium text-neutral-500">Next runs</div>
+          <div className="mb-1 text-micro font-medium text-neutral-500">Next runs</div>
           <ol className="space-y-0.5" aria-label="Next runs">
             {next.map((iso, index) => (
-              <li key={iso} className="flex items-center gap-2 text-[11.5px] tabular-nums">
+              <li key={iso} className="flex items-center gap-2 text-micro tabular-nums">
                 <span className="w-3 text-neutral-600">{index + 1}</span>
                 <span className="text-neutral-300">{formatFireTime(iso, timezone)}</span>
               </li>
@@ -285,7 +285,7 @@ export const ScheduleSettings: React.FC = () => {
           </ol>
         </div>
       ) : null}
-      <div className="mt-2 space-y-1 text-[11px] leading-4 text-neutral-500">
+      <div className="mt-2 space-y-1 text-micro leading-4 text-neutral-500">
         <div className="flex items-start gap-1.5">
           <Globe size={11} aria-hidden className="mt-[2.5px] shrink-0" />
           <span>
@@ -343,7 +343,7 @@ export const ScheduleSettings: React.FC = () => {
             warning={presetMessages.warning}
             hint="Only intervals that divide an hour evenly are offered."
           >
-            <div className="flex items-center gap-2 text-[13px] text-neutral-300">
+            <div className="flex items-center gap-2 text-ui text-neutral-300">
               Every
               <StepSelect
                 value={preset.every}
@@ -362,7 +362,7 @@ export const ScheduleSettings: React.FC = () => {
             warning={presetMessages.warning}
             hint={`Counted from midnight: ${hourlyStartsText(preset.every, preset.atMinute ?? 0)}`}
           >
-            <div className="flex flex-wrap items-center gap-2 text-[13px] text-neutral-300">
+            <div className="flex flex-wrap items-center gap-2 text-ui text-neutral-300">
               Every
               <StepSelect value={preset.every} steps={SCHEDULE_HOUR_STEPS} onValue={(every) => apply({ ...preset, every })} label="Hours between runs" />
               {preset.every === 1 ? "hour" : "hours"}, at minute
@@ -403,7 +403,7 @@ export const ScheduleSettings: React.FC = () => {
                         variant="ghost"
                         aria-pressed={active}
                         onClick={() => apply({ ...preset, days: [...pick.days] })}
-                        className={cn("h-6 px-2 text-[11px]", active && "bg-neutral-800 text-neutral-100")}
+                        className={cn("h-6 px-2 text-micro", active && "bg-neutral-800 text-neutral-100")}
                       >
                         {pick.label}
                       </SmallButton>
@@ -533,7 +533,7 @@ const ListInput: React.FC<{ value: readonly string[]; onChange: (value: string[]
       value={text}
       aria-label={label}
       placeholder={placeholder}
-      className="font-mono text-[12px]"
+      className="font-mono text-xs"
       onValue={(next) => {
         setText(next);
         onChange(splitList(next));
@@ -566,11 +566,11 @@ const EVENTS: readonly { id: GitTriggerEvent["kind"]; label: string }[] = [
 /** Where "This workflow's project" points, from the workflow's project (apps/daemon triggers/repo-resolve.ts). */
 const ProjectRepoNote: React.FC<{ project: Workflow["project"] }> = ({ project }) => {
   if (project.kind === "existing") {
-    return <p className="text-[11px] leading-4 text-neutral-500">Watches the project's origin remote, read with its workspace's git account.</p>;
+    return <p className="text-micro leading-4 text-neutral-500">Watches the project's origin remote, read with its workspace's git account.</p>;
   }
   if (project.source.kind === "clone") {
     return (
-      <p className="text-[11px] leading-4 text-neutral-500">
+      <p className="text-micro leading-4 text-neutral-500">
         Watches <span className="text-neutral-300">{repoDisplayName(project.source.url)}</span>, the repository this workflow clones, read with
         the {project.workspace} workspace's git account.
       </p>
@@ -675,7 +675,7 @@ export const GitSettings: React.FC = () => {
                     ? "This account has no API token, so its repositories can't be listed — paste the URL."
                     : "To pick from a list, choose an account under Access."
                 }
-                urlInputClassName="font-mono text-[12px]"
+                urlInputClassName="font-mono text-xs"
                 onChange={(url) => setConfig((current) => ({ ...current, repo: { ...(current.repo as { kind: "url"; url: string }), url } }), "repo-url")}
               />
               <Messages
@@ -742,7 +742,7 @@ export const GitSettings: React.FC = () => {
                 value={event.pattern ?? ""}
                 placeholder="v*"
                 aria-label="Tag pattern"
-                className="font-mono text-[12px]"
+                className="font-mono text-xs"
                 onValue={(pattern) => setEvent(tagWithPattern(event, pattern))}
               />
             </ConfigField>
@@ -756,7 +756,7 @@ export const GitSettings: React.FC = () => {
                 description="Drafts never start a run; a release counts once it is published."
               />
               {eventLeftover.warning || eventLeftover.error ? null : (
-                <p className="text-[11px] leading-4 text-neutral-500">GitHub only — on Bitbucket, use New tag.</p>
+                <p className="text-micro leading-4 text-neutral-500">GitHub only — on Bitbucket, use New tag.</p>
               )}
             </>
           ) : null}
@@ -864,14 +864,14 @@ const ExampleInputSection: React.FC = () => {
               variant="ghost"
               disabled={formatted === null || formatted === text}
               onClick={() => formatted !== null && setConfig({ inputExample: formatted }, "example")}
-              className="h-6 px-2 text-[11px]"
+              className="h-6 px-2 text-micro"
             >
               Format JSON
             </SmallButton>
           }
           hint={
             <>
-              JSON, prefilled in Run now (you can change it there). Later blocks read it as <CopyChip text="{{ trigger.input }}" className="align-middle text-[10.5px]" />
+              JSON, prefilled in Run now (you can change it there). Later blocks read it as <CopyChip text="{{ trigger.input }}" className="align-middle text-micro" />
             </>
           }
         >

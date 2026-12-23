@@ -220,7 +220,7 @@ export const PluginsSettings: React.FC = () => {
             className={cn(
               "h-8 w-full rounded-md border border-neutral-800 bg-neutral-900 pl-8 pr-8 text-sm text-neutral-100 coarse:h-10",
               "placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none coarse:placeholder:text-sm",
-              "focus-visible:ring-1 focus-visible:ring-neutral-600",
+              "focus-visible:ring-1 focus-visible:ring-accent",
               "[&::-webkit-search-cancel-button]:hidden"
             )}
           />
@@ -229,7 +229,7 @@ export const PluginsSettings: React.FC = () => {
               type="button"
               aria-label="Clear plugin search"
               onClick={() => setQuery("")}
-              className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-8 coarse:w-8"
+              className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-8 coarse:w-8"
             >
               <X size={12} />
             </button>
@@ -345,7 +345,7 @@ const PluginRow: React.FC<{
         aria-current={selected ? "true" : undefined}
         aria-label={`Show ${plugin.name}`}
         onClick={onOpen}
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
       >
         <PluginTile plugin={plugin} />
         <span className="min-w-0 flex-1">
@@ -440,7 +440,7 @@ const PluginDetail: React.FC<{
                 href={sourceHref}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex max-w-full items-center gap-1 rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-2.5 coarse:py-2.5"
+                className="inline-flex max-w-full items-center gap-1 rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-2.5 coarse:py-2.5"
               >
                 {plugin.source.label}
                 <ExternalLink size={11} />
@@ -577,7 +577,7 @@ const PluginDetail: React.FC<{
                   onClick={() => onEngine(option.id)}
                   className={cn(
                     "flex min-w-0 flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors",
-                    "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                    "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
                     option.selected
                       ? "border-info/60 bg-info-soft/20"
                       : "border-neutral-800 bg-neutral-900 enabled:hover:border-neutral-600",

@@ -44,7 +44,7 @@ export const UsageLimitsPanel: React.FC<UsageLimitsPanelProps> = ({ active }) =>
   return (
     <section className="flex flex-col gap-3" aria-label="Limits">
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <span className="text-[11px] text-neutral-500">Resets as</span>
+        <span className="text-micro text-neutral-500">Resets as</span>
         <SegmentedControl
           size="xs"
           ariaLabel="Show reset times as"

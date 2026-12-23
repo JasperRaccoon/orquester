@@ -3,17 +3,19 @@ import { Circle, Target } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { goalSummaryMarker } from "../../lib/agent-chat/goal.logic";
 import { useSessionActivity } from "../../store/app";
+import { ActivityPulse } from "./activity-pulse";
 import type { AgentChatBackgroundLiveness, AgentChatGoalSummary } from "@orquester/api";
 import type { SessionStatus } from "../../types";
 
 /**
  * Per-session status light shown on tabs and grid-cell headers, driven entirely
  * by the daemon's authoritative activity snapshot (see {@link useSessionActivity}):
- *   • gray         — the process has exited
- *   • amber        — working (agent/PTY busy)
+ *   • moving bars  — working (agent/PTY busy); still bars: only watching
  *   • amber pulse  — waiting / needs your input
- *   • green        — idle
  *   • green pulse  — finished, or a bell rang (awaiting the user)
+ *   • green        — finished, and read on this device
+ *   • gray         — idle: nothing to look at
+ *   • gray ring    — the process has exited
  *
  * Subscribes to just this session's activity slice, so only its own dot
  * re-renders when the session transitions.
@@ -84,7 +86,7 @@ export const SessionStatusDot: React.FC<{
       <Circle
         size={7}
         aria-label="Exited"
-        className={cn("shrink-0 fill-neutral-600 text-neutral-600", dotClassName)}
+        className={cn("shrink-0 fill-transparent text-neutral-600", dotClassName)}
       />
     ));
   }
@@ -115,21 +117,21 @@ export const SessionStatusDot: React.FC<{
             : state === "waiting"
               ? "Waiting"
               : "Idle";
+  // Working, or only watching: the pulse, moving or at rest. It is not a call to act.
+  if (attention === null && (state === "working" || monitoring)) {
+    return withGoal((dotClassName) => <ActivityPulse active={!monitoring} label={label} className={dotClassName} />);
+  }
+  const waiting = attention === "needs-input" || state === "waiting";
+  const settled = !waiting && attention === null;
   return withGoal((dotClassName) => (
     <Circle
       size={7}
       aria-label={label}
       className={cn(
         "shrink-0",
-        state === "working" || state === "waiting" || monitoring
-          ? "fill-warn text-warn"
-          : "fill-ok-vivid text-ok-vivid",
-        // Monitoring is deliberately NOT pulsed: the pulse means "act now" —
-        // and neither is a finished turn this client has already read.
-        !monitoring &&
-          !readFinished &&
-          (attention !== null || state === "waiting") &&
-          "animate-pulse",
+        waiting ? "fill-warn text-warn" : settled ? "fill-neutral-600 text-neutral-600" : "fill-ok-vivid text-ok-vivid",
+        // The pulse means "act now": never a turn this client has already read.
+        !settled && !readFinished && "animate-pulse",
         dotClassName
       )}
     />

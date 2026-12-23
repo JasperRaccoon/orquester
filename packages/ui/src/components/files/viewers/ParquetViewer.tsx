@@ -166,7 +166,7 @@ export const ParquetViewer: React.FC<{
             fetchBytes={fetchBytes}
           />
         </div>
-        {meta.reason && <p className="px-3 pb-3 text-center text-[11px] text-neutral-600">{meta.reason}</p>}
+        {meta.reason && <p className="px-3 pb-3 text-center text-micro text-neutral-600">{meta.reason}</p>}
       </div>
     );
   }
@@ -185,7 +185,7 @@ export const ParquetViewer: React.FC<{
         style={{ top: r * ROW_H, height: ROW_H, width: totalW }}
       >
         <div
-          className="sticky left-0 z-[1] flex shrink-0 items-center justify-end border-r border-neutral-800 bg-neutral-950 px-2 text-[10px] text-neutral-600"
+          className="sticky left-0 z-[1] flex shrink-0 items-center justify-end border-r border-neutral-800 bg-neutral-950 px-2 text-micro text-neutral-600"
           style={{ width: GUTTER_W }}
         >
           {(r + 1).toLocaleString()}
@@ -211,7 +211,7 @@ export const ParquetViewer: React.FC<{
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-7 shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap border-b border-neutral-800 px-3 text-[11px] tabular-nums text-neutral-500">
+      <div className="flex h-7 shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap border-b border-neutral-800 px-3 text-micro tabular-nums text-neutral-500">
         <span className="truncate">
           {meta.rowCount.toLocaleString()} rows × {cols.length} cols
         </span>
@@ -267,11 +267,11 @@ const HeaderCell: React.FC<{
       onClick={() =>
         onSort((prev) => (prev?.column !== name ? { column: name, desc: false } : prev.desc ? null : { column: name, desc: true }))
       }
-      className="flex shrink-0 items-center gap-1 overflow-hidden border-r border-neutral-800/60 px-2 text-left transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+      className="flex shrink-0 items-center gap-1 overflow-hidden border-r border-neutral-800/60 px-2 text-left transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
       style={{ width }}
     >
       <span className="truncate font-semibold text-neutral-300">{name}</span>
-      <span className="truncate text-[10px] text-neutral-600">{type}</span>
+      <span className="truncate text-micro text-neutral-600">{type}</span>
       {active &&
         (sortLoading ? (
           <Loader2 size={10} className="shrink-0 animate-spin text-neutral-400" />

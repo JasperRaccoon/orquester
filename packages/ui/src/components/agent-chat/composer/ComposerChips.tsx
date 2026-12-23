@@ -48,7 +48,7 @@ const CHIP =
   "coarse:h-10 coarse:gap-1.5 coarse:px-2.5 " +
   "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800 " +
   "aria-expanded:bg-neutral-800 aria-expanded:text-neutral-100 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent " +
   "disabled:pointer-events-none disabled:opacity-40";
 
 export interface ComposerChipProps {
@@ -127,7 +127,7 @@ export function ModelChip({
     >
       {(close) => (
         <>
-          <div className="flex items-center justify-between px-2 py-1 text-[11px] text-neutral-500">
+          <div className="flex items-center justify-between px-2 py-1 text-micro text-neutral-500">
             <span>Model</span>
             {combo ? <Kbd>{combo}</Kbd> : null}
           </div>
@@ -237,7 +237,7 @@ export function OptionChip({
     >
       {(close) => (
         <>
-          <div className="flex items-center justify-between px-2 py-1 text-[11px] text-neutral-500">
+          <div className="flex items-center justify-between px-2 py-1 text-micro text-neutral-500">
             <span>{descriptor.label}</span>
             {combo ? <Kbd>{combo}</Kbd> : null}
           </div>
@@ -314,7 +314,7 @@ export function RuntimeModeChip({
     >
       {(close) => (
         <>
-          <div className="flex items-center justify-between px-2 py-1 text-[11px] text-neutral-500">
+          <div className="flex items-center justify-between px-2 py-1 text-micro text-neutral-500">
             <span>Permissions</span>
             {combo ? <Kbd>{combo}</Kbd> : null}
           </div>
@@ -334,7 +334,7 @@ export function RuntimeModeChip({
               {RUNTIME_MODE_LABELS[candidate]}
             </ComposerMenuRow>
           ))}
-          <p className="px-2 pb-1 pt-1.5 text-[11px] leading-snug text-neutral-500">
+          <p className="px-2 pb-1 pt-1.5 text-micro leading-snug text-neutral-500">
             Changing this restarts the agent session. The conversation is kept.
           </p>
         </>
@@ -512,7 +512,7 @@ export function AccountChip({
       >
         {(close) => (
           <>
-            <div className="px-2 py-1 text-[11px] text-neutral-500">Account</div>
+            <div className="px-2 py-1 text-micro text-neutral-500">Account</div>
             {options.map((option) => (
               <ComposerMenuRow
                 key={option.id}
@@ -533,14 +533,14 @@ export function AccountChip({
             ))}
             {note ? (
               <p
-                className="px-2 pt-1.5 text-[11px] leading-snug text-neutral-500"
+                className="px-2 pt-1.5 text-micro leading-snug text-neutral-500"
                 title="The System account's login lives on this host and cannot be lent to a VM"
                 data-account-note=""
               >
                 {note}
               </p>
             ) : null}
-            <p className="px-2 pb-1 pt-1.5 text-[11px] leading-snug text-neutral-500">
+            <p className="px-2 pb-1 pt-1.5 text-micro leading-snug text-neutral-500">
               Applies to your next message. The conversation is kept.
             </p>
           </>

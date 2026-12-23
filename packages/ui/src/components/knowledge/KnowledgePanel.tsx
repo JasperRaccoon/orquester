@@ -324,7 +324,7 @@ const EntryActions: React.FC<{
             href={url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-neutral-700 px-2.5 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-800 active:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:px-3.5"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-neutral-700 px-2.5 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-800 active:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:px-3.5"
           >
             <ExternalLink size={12} /> Open post
           </a>
@@ -425,7 +425,7 @@ const EntryDetailView: React.FC<{
                 key={c.id}
                 type="button"
                 onClick={() => onSelect({ kind: "concept", id: c.id })}
-                className="max-w-full truncate rounded-full border border-neutral-800 px-2 py-0.5 text-[11px] text-neutral-300 transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-8 coarse:px-3"
+                className="max-w-full truncate rounded-full border border-neutral-800 px-2 py-0.5 text-micro text-neutral-300 transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-8 coarse:px-3"
                 title={`${c.type}: ${c.name}`}
               >
                 {c.name}
@@ -471,13 +471,13 @@ const ConceptDetailView: React.FC<{
             stated as the concept's (that entry's position says it): kept, folded, for checking. */}
         {detail.summary ? (
           <>
-            <p data-knowledge-summary className="text-[13px] leading-relaxed text-neutral-300">
+            <p data-knowledge-summary className="text-ui leading-relaxed text-neutral-300">
               {detail.summary.text}
             </p>
             {concept.description && (
-              <details data-knowledge-original className="text-[11px] leading-relaxed text-neutral-500">
+              <details data-knowledge-original className="text-micro leading-relaxed text-neutral-500">
                 <summary
-                  className="cursor-pointer select-none rounded transition-colors hover:text-neutral-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-1.5"
+                  className="cursor-pointer select-none rounded transition-colors hover:text-neutral-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-1.5"
                   title="Extracted from the entries; it may be one entry's claim"
                 >
                   Original extraction
@@ -489,7 +489,7 @@ const ConceptDetailView: React.FC<{
             )}
           </>
         ) : (
-          concept.description && <p className="text-[13px] leading-relaxed text-neutral-300">{concept.description}</p>
+          concept.description && <p className="text-ui leading-relaxed text-neutral-300">{concept.description}</p>
         )}
         {concept.aliases.length > 0 && <p className="text-xs text-neutral-500 [overflow-wrap:anywhere]">Also: {concept.aliases.join(", ")}</p>}
         {detail.collections.length > 0 && (
@@ -518,11 +518,11 @@ const ConceptDetailView: React.FC<{
               <li key={entry.id} className="space-y-1.5 rounded-md border border-neutral-800 px-3 py-2">
                 <button
                   type="button"
-                  className="block w-full rounded text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                  className="block w-full rounded text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
                   onClick={() => onSelect({ kind: "entry", id: entry.id })}
                 >
                   <span className="block text-xs font-medium text-neutral-200 [overflow-wrap:anywhere] hover:underline">{entry.title || "Untitled"}</span>
-                  {entryByline(entry) && <span className="block text-[11px] text-neutral-500 [overflow-wrap:anywhere]">{entryByline(entry)}</span>}
+                  {entryByline(entry) && <span className="block text-micro text-neutral-500 [overflow-wrap:anywhere]">{entryByline(entry)}</span>}
                 </button>
                 {entry.snippet && (
                   <blockquote className="border-l-2 border-neutral-700 pl-2 text-xs italic leading-relaxed text-neutral-400">
@@ -548,10 +548,10 @@ const ConceptDetailView: React.FC<{
                   type="button"
                   onClick={() => onSelect({ kind: "concept", id: other.id })}
                   title={other.name}
-                  className="flex w-full items-baseline gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+                  className="flex w-full items-baseline gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
                 >
                   <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">{other.name}</span>
-                  {edge.type && <span className="shrink-0 text-[10.5px] text-neutral-500">{edge.type.replace(/_/g, " ").toLowerCase()}</span>}
+                  {edge.type && <span className="shrink-0 text-micro text-neutral-500">{edge.type.replace(/_/g, " ").toLowerCase()}</span>}
                 </button>
               </li>
             ))}

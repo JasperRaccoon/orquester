@@ -307,7 +307,7 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
         <div
           role={notice.tone === "danger" ? "alert" : "status"}
           className={cn(
-            "absolute left-1/2 top-12 z-30 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1 text-[11.5px] shadow-lg ring-1",
+            "absolute left-1/2 top-12 z-30 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1 text-micro shadow-lg ring-1",
             notice.tone === "danger" ? "bg-danger-soft text-danger ring-danger/40" : "bg-neutral-900 text-neutral-200 ring-neutral-700"
           )}
         >
@@ -317,7 +317,7 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
             type="button"
             aria-label="Dismiss"
             onClick={() => setNotice(null)}
-            className="-mr-1 inline-flex shrink-0 items-center justify-center rounded-full p-0.5 opacity-70 transition-opacity hover:opacity-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-1.5 coarse:h-8 coarse:w-8"
+            className="-mr-1 inline-flex shrink-0 items-center justify-center rounded-full p-0.5 opacity-70 transition-opacity hover:opacity-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-1.5 coarse:h-8 coarse:w-8"
           >
             <X size={11} aria-hidden />
           </button>

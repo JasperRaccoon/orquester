@@ -368,7 +368,7 @@ export function QuoteSelectionToolbar({
   const BUTTON = cn(
     "ac-press inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-neutral-300 coarse:h-10 coarse:px-3",
     "hover:bg-neutral-800 hover:text-neutral-100",
-    "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+    "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
     "disabled:pointer-events-none disabled:opacity-50"
   );
 

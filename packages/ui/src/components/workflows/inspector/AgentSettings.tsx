@@ -199,7 +199,7 @@ const RootMessages: React.FC<{ field: string }> = ({ field }) => {
   return (
     <div className="space-y-0.5">
       {own.map((problem, index) => (
-        <p key={index} className={problem.severity === "error" ? "text-[11px] leading-4 text-danger" : "text-[11px] leading-4 text-warn"}>
+        <p key={index} className={problem.severity === "error" ? "text-micro leading-4 text-danger" : "text-micro leading-4 text-warn"}>
           {problem.message.replace(/^[A-Za-z][A-Za-z0-9_]*: /, "")}
         </p>
       ))}
@@ -362,14 +362,14 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
             </Field>
             {savedPrompt ? (
               <div className="space-y-1">
-                {savedPrompt.description ? <p className="text-[11px] leading-4 text-neutral-500">{savedPrompt.description}</p> : null}
+                {savedPrompt.description ? <p className="text-micro leading-4 text-neutral-500">{savedPrompt.description}</p> : null}
                 <div
-                  className="wf-cm max-h-44 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-neutral-800 bg-neutral-950/50 px-3 py-2 text-[12px] leading-5 text-neutral-400"
+                  className="wf-cm max-h-44 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-neutral-800 bg-neutral-950/50 px-3 py-2 text-xs leading-5 text-neutral-400"
                   aria-label={`What “${savedPrompt.title}” says`}
                 >
                   <SavedPromptBody body={savedPrompt.body} />
                 </div>
-                <p className="text-[11px] leading-4 text-neutral-500">
+                <p className="text-micro leading-4 text-neutral-500">
                   Edit it in the Saved prompts panel. Variables like <span className="wf-cm"><span className="cm-wf-var">{"{branch}"}</span></span> are filled in when the block starts.
                 </p>
               </div>

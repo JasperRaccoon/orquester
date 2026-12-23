@@ -327,7 +327,7 @@ export const McpFormView: React.FC<McpFormViewProps> = ({
             disabled={runInBox.disabled}
             onChange={runInBox.onChange}
           />
-          {runInBox.note ? <p className="mt-1 text-[11px] text-neutral-500">{runInBox.note}</p> : null}
+          {runInBox.note ? <p className="mt-1 text-micro text-neutral-500">{runInBox.note}</p> : null}
         </div>
       ) : null}
 
@@ -390,11 +390,11 @@ const ArgsEditor: React.FC<{ idPrefix: string; args: string[]; onChange: (args: 
     >
       Arguments
     </SectionHeading>
-    {args.length === 0 ? <p className="text-[11px] text-neutral-500">No arguments.</p> : null}
+    {args.length === 0 ? <p className="text-micro text-neutral-500">No arguments.</p> : null}
     <ol className="space-y-1.5">
       {args.map((arg, index) => (
         <li key={index} className="flex min-w-0 items-center gap-1.5">
-          <span aria-hidden className="w-5 shrink-0 text-right text-[11px] tabular-nums text-neutral-600">
+          <span aria-hidden className="w-5 shrink-0 text-right text-micro tabular-nums text-neutral-600">
             {index + 1}
           </span>
           <TextInput
@@ -460,7 +460,7 @@ const SecretRowsEditor: React.FC<{
       >
         {copy.heading}
       </SectionHeading>
-      {rows.length === 0 ? <p className="text-[11px] text-neutral-500">{copy.empty}</p> : null}
+      {rows.length === 0 ? <p className="text-micro text-neutral-500">{copy.empty}</p> : null}
       <ul className="space-y-2">
         {rows.map((row) => {
           const rowId = `${idPrefix}-${row.id}`;
@@ -477,7 +477,7 @@ const SecretRowsEditor: React.FC<{
                 onChange={(event) => update(row.id, { key: event.target.value })}
               />
             ) : (
-              <span className="block min-w-0 truncate font-mono text-[13px] text-neutral-100" title={row.key}>
+              <span className="block min-w-0 truncate font-mono text-ui text-neutral-100" title={row.key}>
                 {row.key}
               </span>
             );

@@ -191,7 +191,7 @@ const AllTabsMenu: React.FC<{ tabs: readonly ProjectTab[]; activeTabId: string |
       <span
         aria-label={`All tabs (${tabs.length})`}
         title={`All tabs (${tabs.length})`}
-        className="flex h-7 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[11px] font-medium tabular-nums text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-9 coarse:px-2"
+        className="flex h-7 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-micro font-medium tabular-nums text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-9 coarse:px-2"
       >
         {tabs.length}
         <ChevronDown size={13} aria-hidden />
@@ -449,7 +449,7 @@ export const TabStrip: React.FC = () => {
             }}
             className={cn(
               "group flex h-7 max-w-[15rem] shrink-0 items-center gap-1.5 rounded-md pl-2 pr-1 text-xs coarse:h-9",
-              "transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+              "transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
               editing ? "cursor-text" : "cursor-pointer",
               dragId === tab.id && "opacity-50",
               overId === tab.id && dragId !== tab.id && "ring-1 ring-neutral-500",
@@ -464,7 +464,7 @@ export const TabStrip: React.FC = () => {
               <span
                 title={tab.desktop.box.connected ? "Runs in the project's VM" : "Runs in the project's VM — not connected right now"}
                 className={cn(
-                  "rounded px-1 text-[9px] font-medium leading-4",
+                  "rounded px-1 text-micro font-medium leading-4",
                   tab.desktop.box.connected ? "bg-neutral-700/70 text-neutral-300" : "bg-warn-soft/40 text-warn"
                 )}
               >
@@ -493,7 +493,7 @@ export const TabStrip: React.FC = () => {
             )}
             {legacy ? (
               <span
-                className="ml-1 shrink-0 rounded bg-neutral-800 px-1 text-[10px] text-neutral-500"
+                className="ml-1 shrink-0 rounded bg-neutral-800 px-1 text-micro text-neutral-500"
                 title="A pre-chat agent terminal. It keeps running until you close it; new agent tabs open as chat."
               >
                 legacy terminal
@@ -501,7 +501,7 @@ export const TabStrip: React.FC = () => {
             ) : null}
             <WorkflowChip session={session} className="ml-1" />
             {accountLabel ? (
-              <span className="ml-1 max-w-[6rem] shrink-0 truncate rounded bg-neutral-800 px-1 text-[10px] text-neutral-400" title={accountLabel}>
+              <span className="ml-1 max-w-[6rem] shrink-0 truncate rounded bg-neutral-800 px-1 text-micro text-neutral-400" title={accountLabel}>
                 {accountLabel}
               </span>
             ) : null}

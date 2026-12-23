@@ -150,7 +150,7 @@ export const GitHeader: React.FC<GitHeaderProps> = ({
               </span>
               {(branch.ahead > 0 || branch.behind > 0) && (
                 <span
-                  className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-neutral-500"
+                  className="flex shrink-0 items-center gap-1 font-mono text-micro text-neutral-500"
                   title={`${branch.ahead} ahead, ${branch.behind} behind ${branch.upstream ?? "upstream"}`}
                 >
                   {branch.ahead > 0 && (
@@ -172,7 +172,7 @@ export const GitHeader: React.FC<GitHeaderProps> = ({
         ))}
         {/* The Fetch button's tooltip, for screens that have no hover. */}
         {status?.upstream && (
-          <p className="px-2 pb-1 pt-2 text-[11px] text-neutral-500 [overflow-wrap:anywhere]">
+          <p className="px-2 pb-1 pt-2 text-micro text-neutral-500 [overflow-wrap:anywhere]">
             Tracking {status.upstream}
             {ahead > 0 || behind > 0 ? ` · ${ahead} ahead, ${behind} behind` : ""} · {lastFetched}
           </p>

@@ -40,7 +40,7 @@ const DOT: Record<"ok" | "warn" | "danger", string> = {
 
 const Stat: React.FC<{ label: string; value: string }> = ({ label, value }) => (
   <div className="min-w-0">
-    <p className="text-[10px] text-neutral-500">{label}</p>
+    <p className="text-micro text-neutral-500">{label}</p>
     <p className="truncate text-xs font-medium tabular-nums text-neutral-200">{value}</p>
   </div>
 );
@@ -83,7 +83,7 @@ const CoreCard: React.FC<{
           <p className="truncate text-sm font-medium text-neutral-100" title={ROLE_LABEL[role]}>
             {ROLE_LABEL[role]}
           </p>
-          <p className="flex min-w-0 items-center gap-1.5 text-[10px] tabular-nums text-neutral-500">
+          <p className="flex min-w-0 items-center gap-1.5 text-micro tabular-nums text-neutral-500">
             <span className="truncate">{proc ? `PID ${proc.pid}` : "—"}</span>
             <span aria-hidden className="text-neutral-700">
               ·
@@ -144,7 +144,7 @@ export const OrquesterCore: React.FC<{
           </span>
           <div className="min-w-0">
             <p className="truncate text-sm font-medium text-neutral-100">Orquester total</p>
-            <p className="truncate text-[10px] text-neutral-500">Sessions, agents, children</p>
+            <p className="truncate text-micro text-neutral-500">Sessions, agents, children</p>
           </div>
         </div>
         <div className="grid grid-cols-3 gap-2">

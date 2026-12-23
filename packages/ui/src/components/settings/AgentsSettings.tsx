@@ -259,14 +259,14 @@ const HarnessRow: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
   ) : agent.enabled ? (
     agent.resolvedBin && (
       <>
-        <span className="block break-all font-mono text-[11px] sm:truncate" title={agent.resolvedBin}>
+        <span className="block break-all font-mono text-micro sm:truncate" title={agent.resolvedBin}>
           {agent.resolvedBin}
         </span>
         {agent.id === "agy" && <AntigravityLogin />}
       </>
     )
   ) : agent.installCmd ? (
-    <span className="block break-all font-mono text-[11px] sm:truncate" title={agent.installCmd}>
+    <span className="block break-all font-mono text-micro sm:truncate" title={agent.installCmd}>
       {agent.installCmd}
     </span>
   ) : (

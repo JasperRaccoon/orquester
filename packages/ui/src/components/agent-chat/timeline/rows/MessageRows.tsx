@@ -235,7 +235,7 @@ function QuotedBodyText({ text }: { text: string }): React.ReactElement {
           <ChatMarkdown
             text={quote}
             onOpenFile={onOpenFile}
-            className="text-[13px] text-[color:var(--ac-ub-muted,rgb(var(--n-300)))]"
+            className="text-ui text-[color:var(--ac-ub-muted,rgb(var(--n-300)))]"
           />
         </blockquote>
       ))}
@@ -366,7 +366,7 @@ function FoldedThreadMessage({
           headerTopRef.current = headerRef.current?.getBoundingClientRect().top ?? null;
           setExpanded((value) => !value);
         }}
-        className="flex min-h-9 w-full min-w-0 select-none items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm transition-colors hover:bg-neutral-700/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-11"
+        className="flex min-h-9 w-full min-w-0 select-none items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm transition-colors hover:bg-neutral-700/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-11"
       >
         <MessagesSquare size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
         <span className="max-w-[50%] shrink-0 truncate text-xs text-neutral-400">{caption}</span>
@@ -424,7 +424,7 @@ export const UserMessageRow = React.memo(function UserMessageRow({
     <div className="group flex flex-col items-end gap-1">
       {merged ? (
         <span
-          className="inline-flex min-w-0 max-w-[88%] items-center gap-1 pe-1 text-[11px] text-neutral-500 sm:max-w-[80%]"
+          className="inline-flex min-w-0 max-w-[88%] items-center gap-1 pe-1 text-micro text-neutral-500 sm:max-w-[80%]"
           title={mergedBackCaption(merged.relation, merged.childTitle)}
           data-merged-back="true"
         >
@@ -438,7 +438,7 @@ export const UserMessageRow = React.memo(function UserMessageRow({
         <>
           {fromThread ? (
             <span
-              className="max-w-[88%] truncate pe-1 text-[11px] text-neutral-500 sm:max-w-[80%]"
+              className="max-w-[88%] truncate pe-1 text-micro text-neutral-500 sm:max-w-[80%]"
               title={threadMessageCaption(fromThread)}
               data-from-thread={fromThread.origin}
             >
@@ -523,7 +523,7 @@ export const AgentPromptRow = React.memo(function AgentPromptRow({
   const caption = script ? "Workflow script" : "Prompt";
   return (
     <div className="group flex flex-col items-end gap-1" data-agent-prompt="true">
-      <span className="pe-1 text-[11px] text-neutral-500">{caption}</span>
+      <span className="pe-1 text-micro text-neutral-500">{caption}</span>
       <div
         className={cn(
           "relative rounded-2xl bg-neutral-800 p-3 text-neutral-100",
@@ -659,7 +659,7 @@ export const ReasoningRow = React.memo(function ReasoningRow({
   const header = (
     <>
       {row.message.reasoningKind === "summary" ? (
-        <span className="shrink-0 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
+        <span className="shrink-0 text-micro font-medium text-neutral-500">
           summary
         </span>
       ) : null}
@@ -676,7 +676,7 @@ export const ReasoningRow = React.memo(function ReasoningRow({
           type="button"
           aria-expanded={expanded}
           onClick={() => ctx.setReasoningExpanded(id, !expanded)}
-          className="flex min-h-6 w-fit max-w-full min-w-0 cursor-pointer select-none items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-sm leading-relaxed transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-8"
+          className="flex min-h-6 w-fit max-w-full min-w-0 cursor-pointer select-none items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-sm leading-relaxed transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-8"
         >
           {header}
           <DisclosureChevron open={expanded} />

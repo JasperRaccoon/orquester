@@ -22,7 +22,7 @@ import { instructionsLine } from "./list.logic";
 export const WarningChip: React.FC<{ message: string; className?: string }> = ({ message, className }) => (
   <span
     className={cn(
-      "inline-flex min-w-0 max-w-full items-start gap-1 rounded-md border border-warn-500/40 bg-warn-500/10 px-1.5 py-px text-[11px] leading-4 text-warn",
+      "inline-flex min-w-0 max-w-full items-start gap-1 rounded-md border border-warn-500/40 bg-warn-500/10 px-1.5 py-px text-micro leading-4 text-warn",
       className
     )}
   >
@@ -48,7 +48,7 @@ export const InstructionsCard: React.FC<{
       className={cn(
         railCardClass(false),
         "group flex w-full items-center gap-3 pl-3 pr-1 text-left active:bg-neutral-800/60",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
         sheet ? "min-h-14 py-2.5" : "min-h-12 py-2"
       )}
     >
@@ -61,7 +61,7 @@ export const InstructionsCard: React.FC<{
         </span>
       )}
       <span className="min-w-0 flex-1">
-        <span title={fileName} className="block truncate text-[13px] font-medium text-neutral-100">
+        <span title={fileName} className="block truncate text-ui font-medium text-neutral-100">
           {fileName}
           <span className="sr-only">, the agent's instructions</span>
         </span>

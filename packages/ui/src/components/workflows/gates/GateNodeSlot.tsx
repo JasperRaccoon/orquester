@@ -50,14 +50,14 @@ const PhoneDecideRow: React.FC<{ gate: WorkflowGateState; run: GateCanvasValue }
         onClick={() => setOpen(true)}
         className={cn(
           "nodrag nopan flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 text-left ring-1 ring-inset transition-colors",
-          "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400",
+          "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
           person ? "bg-warn/10 text-warn ring-warn/30 active:bg-warn/15" : "bg-info/10 text-info ring-info/30 active:bg-info/15"
         )}
       >
         <Icon size={14} aria-hidden className="shrink-0" />
         <span className="min-w-0 flex-1">
-          <span className="block text-[12px] font-medium leading-4">{person ? "Decide" : `${gate.decider.label} is deciding`}</span>
-          <span className="block truncate text-[11px] leading-4 text-neutral-300">{title}</span>
+          <span className="block text-xs font-medium leading-4">{person ? "Decide" : `${gate.decider.label} is deciding`}</span>
+          <span className="block truncate text-micro leading-4 text-neutral-300">{title}</span>
         </span>
         <ChevronRight size={14} aria-hidden className="shrink-0 text-neutral-500" />
       </button>

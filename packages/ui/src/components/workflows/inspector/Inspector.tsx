@@ -156,7 +156,7 @@ export const ProblemList: React.FC<{
       const Icon = SEVERITY_ICON[problem.severity];
       const canPick = pickable?.(problem) ?? true;
       const className = cn(
-        "flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] leading-[18px] transition-colors [.wf-touch_&]:min-h-10 [.wf-touch_&]:py-2.5",
+        "flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs leading-[18px] transition-colors [.wf-touch_&]:min-h-10 [.wf-touch_&]:py-2.5",
         problem.severity === "error" && "bg-danger-soft/25 text-danger",
         problem.severity === "warning" && "bg-warn-soft/20 text-warn",
         problem.severity === "info" && "bg-neutral-900 text-neutral-400",
@@ -225,14 +225,14 @@ const ProblemBar: React.FC<{
         aria-controls={open ? listId : undefined}
         onClick={() => setOpen(!open)}
         className={cn(
-          "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] leading-[18px] transition-colors [.wf-touch_&]:min-h-10",
+          "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs leading-[18px] transition-colors [.wf-touch_&]:min-h-10",
           errors > 0 ? "bg-danger-soft/25 text-danger hover:bg-danger-soft/40" : "bg-warn-soft/20 text-warn hover:bg-warn-soft/35",
           FOCUS_RING
         )}
       >
         <Icon size={13} aria-hidden className="shrink-0" />
         <span className="min-w-0 flex-1 font-medium">{words.join(" · ")}</span>
-        <span className="text-[11px] text-neutral-400">{open ? "Hide" : "Show"}</span>
+        <span className="text-micro text-neutral-400">{open ? "Hide" : "Show"}</span>
         <ChevronDown
           size={13}
           aria-hidden
@@ -336,17 +336,17 @@ const NameField: React.FC<{ editor: WorkflowEditor; node: WorkflowNode; workflow
           }
         }}
         className={cn(
-          "h-8 w-full min-w-0 text-ellipsis rounded-md border bg-transparent px-1.5 text-[15px] font-semibold text-neutral-50 transition-colors",
+          "h-8 w-full min-w-0 text-ellipsis rounded-md border bg-transparent px-1.5 text-read font-semibold text-neutral-50 transition-colors",
           "hover:border-neutral-800 focus:border-neutral-600 focus:bg-neutral-950/60 focus:outline-none",
           error ? "border-danger/60" : "border-transparent"
         )}
       />
       {error ? (
-        <p role="alert" className="px-1.5 text-[11px] leading-4 text-danger">
+        <p role="alert" className="px-1.5 text-micro leading-4 text-danger">
           {error}
         </p>
       ) : node.type !== "note" && node.type !== "stop" ? (
-        <p className="px-1.5 text-[11px] leading-4 text-neutral-500">
+        <p className="px-1.5 text-micro leading-4 text-neutral-500">
           Used in templates as <code className="font-mono text-neutral-400 [overflow-wrap:anywhere]">nodes.{node.name}</code>
           {readOnly ? null : " · renaming updates them"}
         </p>
@@ -438,7 +438,7 @@ export const Inspector: React.FC<InspectorProps> = ({
     return (
       <div className={cn("flex h-full min-h-0 flex-col", touch)}>
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 px-4">
-          <span className="min-w-0 truncate text-[14px] font-semibold text-neutral-100">{selectedIds.length} blocks selected</span>
+          <span className="min-w-0 truncate text-sm font-semibold text-neutral-100">{selectedIds.length} blocks selected</span>
           <IconButton label="Clear the selection" onClick={onClose}>
             <X size={15} />
           </IconButton>
@@ -461,10 +461,10 @@ export const Inspector: React.FC<InspectorProps> = ({
                   Delete
                 </SmallButton>
               </div>
-              <p className="text-[11px] leading-4 text-neutral-500">These act on every selected block. Pick one below to edit its settings.</p>
+              <p className="text-micro leading-4 text-neutral-500">These act on every selected block. Pick one below to edit its settings.</p>
             </div>
           ) : (
-            <p className="text-[11px] leading-4 text-neutral-500">Pick one to see its settings.</p>
+            <p className="text-micro leading-4 text-neutral-500">Pick one to see its settings.</p>
           )}
           <ul className="space-y-1">
             {chosen.map((candidate) => (
@@ -479,10 +479,10 @@ export const Inspector: React.FC<InspectorProps> = ({
                 >
                   <BlockTile type={candidate.type} agent={blockAgent(candidate)} size="sm" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] text-neutral-200" title={candidate.name}>
+                    <span className="block truncate text-ui text-neutral-200" title={candidate.name}>
                       {candidate.name}
                     </span>
-                    <span className="block truncate text-[11px] leading-4 text-neutral-500">{blockTitle(candidate.type)}</span>
+                    <span className="block truncate text-micro leading-4 text-neutral-500">{blockTitle(candidate.type)}</span>
                   </span>
                   {candidate.disabled ? <Pill>Disabled</Pill> : null}
                 </button>
@@ -499,15 +499,15 @@ export const Inspector: React.FC<InspectorProps> = ({
     return (
       <div className={cn("flex h-full min-h-0 flex-col", touch)}>
         <div className="flex h-12 shrink-0 items-center border-b border-neutral-800 px-4">
-          <span className="text-[14px] font-semibold text-neutral-100">Inspector</span>
+          <span className="text-sm font-semibold text-neutral-100">Inspector</span>
         </div>
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-4">
           <div className="flex flex-col items-center gap-2.5 rounded-xl border border-dashed border-neutral-800 px-4 py-7 text-center">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-900 text-neutral-400 ring-1 ring-neutral-800">
               <MousePointerClick size={18} />
             </span>
-            <div className="text-[13px] font-medium text-neutral-200">Select a block to see its settings</div>
-            <p className="max-w-[240px] text-[11.5px] leading-[18px] text-neutral-500">
+            <div className="text-ui font-medium text-neutral-200">Select a block to see its settings</div>
+            <p className="max-w-[240px] text-micro leading-[18px] text-neutral-500">
               Add blocks with the “+” after a block, from the palette, or by pressing Tab over the canvas.
             </p>
           </div>
@@ -525,7 +525,7 @@ export const Inspector: React.FC<InspectorProps> = ({
           {/* Keyboard shortcuts mean nothing without a keyboard and a pointer that hovers. */}
           <div className="space-y-2 [.wf-touch_&]:hidden">
             <div className="text-xs font-medium text-neutral-400">Shortcuts</div>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[11.5px] text-neutral-500">
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-micro text-neutral-500">
               {[
                 ["Tab", "add a block at the pointer"],
                 ["⌘/Ctrl C · V · D", "copy · paste · duplicate"],
@@ -575,7 +575,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             </IconButton>
           </div>
           <div className="mt-1.5 flex items-start gap-1.5 pl-[42px]">
-            <p className="min-w-0 flex-1 break-words text-[11.5px] leading-4 text-neutral-500">
+            <p className="min-w-0 flex-1 break-words text-micro leading-4 text-neutral-500">
               <span className="font-medium text-neutral-300">{entry.title}</span>
               {summary ? ` · ${summary}` : null}
             </p>

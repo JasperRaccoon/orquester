@@ -109,8 +109,8 @@ export const KeyBar: React.FC<{ templates?: boolean; indent?: string; className?
           title={key.title}
           onClick={() => insertKeyAtFocus(key.id, indent)}
           className={cn(
-            "flex h-10 shrink-0 items-center justify-center rounded-lg bg-neutral-800 font-mono text-[15px] text-neutral-100 shadow-sm shadow-black/20 active:bg-neutral-700",
-            key.id === "tab" || key.id === "expr" ? "min-w-[52px] px-2.5 font-sans text-[13px] font-medium" : "min-w-[38px] px-1"
+            "flex h-10 shrink-0 items-center justify-center rounded-lg bg-neutral-800 font-mono text-read text-neutral-100 shadow-sm active:bg-neutral-700",
+            key.id === "tab" || key.id === "expr" ? "min-w-[52px] px-2.5 font-sans text-ui font-medium" : "min-w-[38px] px-1"
           )}
         >
           {key.label}

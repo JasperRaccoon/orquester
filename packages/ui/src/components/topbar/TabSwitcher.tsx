@@ -132,7 +132,7 @@ export const TabSwitcher: React.FC = () => {
       <span className="shrink-0 text-neutral-500">{active ? tabIcon(active, 14) : <FolderTree size={14} />}</span>
       <span className="min-w-0 flex-1 truncate text-left">{active ? tabLabel(active) : "No tabs"}</span>
       {tabs.length > 1 && (
-        <span className="shrink-0 rounded-full bg-neutral-800 px-1.5 text-[11px] font-medium tabular-nums leading-5 text-neutral-400">
+        <span className="shrink-0 rounded-full bg-neutral-800 px-1.5 text-micro font-medium tabular-nums leading-5 text-neutral-400">
           {tabs.length}
         </span>
       )}
@@ -146,7 +146,7 @@ export const TabSwitcher: React.FC = () => {
         type="button"
         aria-haspopup="dialog"
         aria-label={`${active ? tabLabel(active) : "No tabs"} — switch tab (${tabs.length} open)`}
-        className="app-no-drag inline-flex min-w-0 flex-1 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        className="app-no-drag inline-flex min-w-0 flex-1 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
         onClick={() => setOpen(true)}
       >
         {trigger}
@@ -180,7 +180,7 @@ export const TabSwitcher: React.FC = () => {
                   close();
                 }}
                 aria-current={isActive ? "page" : undefined}
-                className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2.5 text-left text-[15px] text-neutral-200 hover:bg-neutral-800 active:bg-neutral-800"
+                className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2.5 text-left text-read text-neutral-200 hover:bg-neutral-800 active:bg-neutral-800"
               >
                 <span className="shrink-0 text-neutral-500">{tabIcon(tab)}</span>
                 {tab.type === "agent-chat" ? <TabUnreadMark sessionId={tab.id} /> : null}

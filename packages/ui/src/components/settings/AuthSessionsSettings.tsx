@@ -198,7 +198,7 @@ export const AuthSessionsSettings: React.FC<{
                 type="button"
                 aria-label="Dismiss"
                 onClick={() => setIssued(null)}
-                className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:p-2.5"
+                className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:p-2.5"
               >
                 <X size={13} />
               </button>
@@ -216,7 +216,7 @@ export const AuthSessionsSettings: React.FC<{
             For an MCP client, send it as <code className="text-neutral-400">Authorization: Bearer &lt;token&gt;</code> to{" "}
             <code className="break-all text-neutral-400">{mcpUrl}</code>, for example:
           </p>
-          <pre className="overflow-x-auto rounded-md bg-neutral-950 px-2.5 py-1.5 font-mono text-[11px] text-neutral-300">
+          <pre className="overflow-x-auto rounded-md bg-neutral-950 px-2.5 py-1.5 font-mono text-micro text-neutral-300">
             claude mcp add --transport http --scope user orquester_remote {mcpUrl} --header "Authorization: Bearer &lt;token&gt;"
           </pre>
         </div>
