@@ -19,6 +19,11 @@ const file = path.join(dir, "serve.json");
 const read = () => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return {}; } };
 const args = process.argv.slice(2);
 const name = "mac.tail.ts.net";
+// The macOS app can try to open its GUI from a background process and exit successfully.
+if (process.env.FAKE_TS_OS === "darwin" && process.env.TAILSCALE_BE_CLI !== "1") {
+  console.log("The Tailscale GUI failed to start: Tailscale.CLIError error 3.");
+  process.exit(0);
+}
 if (args[0] === "status") { console.log(JSON.stringify({ BackendState: "Running", Self: { DNSName: name + ".", TailscaleIPs: ["100.1.2.3"] }, CertDomains: [name] })); process.exit(0); }
 if (args[0] === "debug") { console.log("{}"); process.exit(0); }
 if (args[0] === "serve" && args[1] === "status") { console.log(JSON.stringify(read())); process.exit(0); }
@@ -48,7 +53,7 @@ afterEach(async () => {
 });
 
 /** A machine: a device root with a running (fake) hub, the fake CLIs on its PATH, and its box link. */
-async function machine() {
+async function machine(os: "darwin" | "linux") {
   const root = await mkdtemp(join(tmpdir(), "orq-gate-"));
   const bin = join(root, "bin");
   const tsDir = join(root, "ts");
@@ -71,8 +76,8 @@ async function machine() {
   const hubPort = (hub.address() as AddressInfo).port;
   await writeFile(join(hubState, `server-${hubPort}.json`), JSON.stringify({ pid: process.pid, port: hubPort, token: "hub-token" }), { mode: 0o600 });
 
-  const link = localBoxConnection();
-  const place: GatePlace = { nodePath: process.execPath, root, hubStateDir: hubState, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, FAKE_TS_DIR: tsDir } };
+  const link = localBoxConnection({ sys: { os } });
+  const place: GatePlace = { nodePath: process.execPath, root, hubStateDir: hubState, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, FAKE_TS_DIR: tsDir, FAKE_TS_OS: os } };
   const activity = new EventEmitter();
   const gates: DirectStreamGate[] = [];
   const gate = () => {
@@ -119,8 +124,8 @@ const viewersReach = (activity: EventEmitter, device: string, count: number) =>
     activity.on("viewers", listener);
   });
 
-test("an own machine's gate: served at its tailnet name next to another app's route, its streams reported, reused after a restart, and only its route removed", async () => {
-  const m = await machine();
+test("a Mac's gate uses the Tailscale app in CLI mode, keeps another app's route, reports streams and survives a restart", async () => {
+  const m = await machine("darwin");
   // Another app already serves the first port Orquester would try.
   await writeFile(join(m.tsDir, "serve.json"), JSON.stringify({ TCP: { 10043: { HTTPS: true } }, Web: { "mac.tail.ts.net:10043": { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } } }));
 
@@ -162,7 +167,7 @@ test("an own machine's gate: served at its tailnet name next to another app's ro
 });
 
 test("a machine whose Tailscale refuses serve changes gets no tailnet route and names the operator fix", async () => {
-  const m = await machine();
+  const m = await machine("linux");
   await writeFile(join(m.tsDir, "refuse"), "");
   const gate = m.gate();
   await gate.ensure(m.place);

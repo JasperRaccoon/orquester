@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { parseProxyTarget, type ProxyTarget, type ServeRoute } from "../../boxes/tailscale/local.ts";
+import { createLocalTailscale, parseProxyTarget, type ProxyTarget, type ServeRoute } from "../../boxes/tailscale/local.ts";
 import { decideGateServe, GATE_SERVE_PORTS, ownGateServePorts, type GateServeInput } from "./serve.ts";
 
 const target = (port: number): ProxyTarget => parseProxyTarget(`http://127.0.0.1:${port}`)!;
@@ -15,7 +15,7 @@ const input = (over: Partial<GateServeInput> & { routes?: ServeRoute[] } = {}): 
     record: null,
     recordTargetAlive: null,
     ...over,
-    snapshot: { installed: true, running: true, dnsName: "jasper.tail.ts.net", httpsCerts: true, serveKnown: true, routes, usedPorts: routes.map((route) => route.port), ...over.snapshot }
+    snapshot: { installed: true, statusKnown: true, running: true, dnsName: "jasper.tail.ts.net", httpsCerts: true, serveKnown: true, routes, usedPorts: routes.map((route) => route.port), ...over.snapshot }
   };
 };
 
@@ -33,6 +33,15 @@ test("the gate's serve route: created on the first free port, kept, repointed on
   assert.deepEqual(decideGateServe(input({ routes: [web(10044, 39000)], record: stale, recordTargetAlive: true })), { kind: "create", port: GATE_SERVE_PORTS[0] });
   // Every candidate taken: nothing changes.
   assert.deepEqual(decideGateServe(input({ routes: GATE_SERVE_PORTS.map((port) => web(port, 3000)) })), { kind: "no-port" });
+});
+
+test("an unreadable Tailscale status or missing MagicDNS name doesn't diagnose a stopped backend", async () => {
+  const decision = async (stdout: string) => {
+    const cli = createLocalTailscale({ daemonHttp: () => LIVE, run: async () => ({ stdout, stderr: "" }) });
+    return decideGateServe(input({ snapshot: await cli.snapshot() }));
+  };
+  assert.deepEqual(await decision("The Tailscale GUI failed to start"), { kind: "unavailable", problem: "status-unreadable" });
+  assert.deepEqual(await decision('{"BackendState":"Running","Self":{}}'), { kind: "unavailable", problem: "missing-dns" });
 });
 
 test("the gate's serve route needs Tailscale running with HTTPS certificates; only ours is ever removed", () => {

@@ -51,7 +51,7 @@ test("parseTailscaleStatus: state, DNS name without the trailing dot, first IPv4
   assert.deepEqual(parseTailscaleStatus(STATUS_RUNNING), { running: true, dnsName: NAME, tailnetIp: "100.80.44.62", httpsCerts: true });
   assert.deepEqual(parseTailscaleStatus(STATUS_STOPPED), { running: false, dnsName: NAME, tailnetIp: null, httpsCerts: false });
   assert.deepEqual(parseTailscaleStatus(JSON.stringify({ BackendState: "Running", Self: { DNSName: "" } })), { running: true, dnsName: null, tailnetIp: null, httpsCerts: false });
-  assert.deepEqual(parseTailscaleStatus("not json"), { running: false, dnsName: null, tailnetIp: null, httpsCerts: false });
+  assert.equal(parseTailscaleStatus("not json"), null);
 });
 
 test("parseServeStatus: finds the port proxied to the daemon, not one serving another target", () => {
@@ -116,6 +116,12 @@ test("state: installed but stopped, or tailscaled down", async () => {
     run: new FakeRunner(() => failed("failed to connect to local tailscaled; it doesn't appear to be running")).run
   });
   assert.deepEqual([(await down.state()).installed, (await down.state()).running], [true, false]);
+});
+
+test("an unreadable serve response isn't an empty set of routes available to overwrite", async () => {
+  const runner = new FakeRunner((line) => ok(line === "tailscale status --json" ? STATUS_RUNNING : "The Tailscale GUI failed to start"));
+  const local = createLocalTailscale({ daemonHttp: () => DAEMON, run: runner.run });
+  assert.equal((await local.snapshot()).serveKnown, false);
 });
 
 test("state: serving the daemon, cached until fresh is asked", async () => {

@@ -66,6 +66,9 @@ const RUN_TIMEOUT_MS = 35_000;
  * `ENOENT`.
  */
 export function remoteTailscaleRunner(link: BoxConnection, located: MachineTailscaleCli, env: Record<string, string>): CommandRunner {
+  // The macOS app (also reachable through a PATH symlink) can try to open its GUI from a
+  // background job and exit 0 with an error on stdout. Force CLI mode for reads and changes.
+  const cliEnv = link.sys.os === "darwin" ? { ...env, TAILSCALE_BE_CLI: "1" } : env;
   return async (file, args, options) => {
     const resolve = (name: string): string | null => (name === "tailscale" ? located.cli : name);
     const command = resolve(file);
@@ -73,7 +76,7 @@ export function remoteTailscaleRunner(link: BoxConnection, located: MachineTails
     if (command === null || (file === "sudo" && located.cli === null && args.includes("tailscale"))) {
       throw Object.assign(new Error("tailscale is not installed"), { code: "ENOENT", stdout: "", stderr: "" });
     }
-    const result = await execRemote(link, { command, args: argv, env }, { timeoutMs: Math.min(options.timeoutMs, RUN_TIMEOUT_MS) });
+    const result = await execRemote(link, { command, args: argv, env: cliEnv }, { timeoutMs: Math.min(options.timeoutMs, RUN_TIMEOUT_MS) });
     if (result.exitCode !== 0) {
       const error = Object.assign(new Error(result.stderr.trim() || result.stdout.trim() || `${posix.basename(command)} exited ${result.exitCode}`), {
         stdout: result.stdout,
@@ -121,7 +124,7 @@ export function serializeGateServeRecord(record: GateServeRecord): string {
 
 export type GateServeDecision =
   /** No direct tailnet route: Tailscale is missing, down, without HTTPS certificates, or unreadable (`problem` names the fix when there is one). */
-  | { kind: "unavailable"; problem: "tailscale-unavailable" | "tailscale-https-disabled" | null }
+  | { kind: "unavailable"; problem: "status-unreadable" | "tailscale-unavailable" | "missing-dns" | "tailscale-https-disabled" | "serve-unreadable" | null }
   /** A route on `port` proxies to the live gate. `adopt`: record it (made before, or moved). */
   | { kind: "serving"; port: number; adopt: boolean }
   /** (Re)create Orquester's route on `port`. */
@@ -130,7 +133,7 @@ export type GateServeDecision =
   | { kind: "no-port" };
 
 export interface GateServeInput {
-  snapshot: Pick<TailscaleSnapshot, "installed" | "running" | "dnsName" | "httpsCerts" | "serveKnown" | "routes" | "usedPorts">;
+  snapshot: Pick<TailscaleSnapshot, "installed" | "statusKnown" | "running" | "dnsName" | "httpsCerts" | "serveKnown" | "routes" | "usedPorts">;
   /** The gate's loopback listener. */
   live: ProxyTarget;
   record: GateServeRecord | null;
@@ -142,9 +145,11 @@ export interface GateServeInput {
 export function decideGateServe(input: GateServeInput): GateServeDecision {
   const snap = input.snapshot;
   if (!snap.installed) return { kind: "unavailable", problem: null };
-  if (!snap.running || !snap.dnsName) return { kind: "unavailable", problem: "tailscale-unavailable" };
+  if (!snap.statusKnown) return { kind: "unavailable", problem: "status-unreadable" };
+  if (!snap.running) return { kind: "unavailable", problem: "tailscale-unavailable" };
+  if (!snap.dnsName) return { kind: "unavailable", problem: "missing-dns" };
   if (!snap.httpsCerts) return { kind: "unavailable", problem: "tailscale-https-disabled" };
-  if (!snap.serveKnown) return { kind: "unavailable", problem: null };
+  if (!snap.serveKnown) return { kind: "unavailable", problem: "serve-unreadable" };
   const record = input.record ? { enabled: true, port: input.record.port, target: input.record.target } : null;
   const decision = decideHttps({ serveKnown: true, live: input.live, record, routes: snap.routes, recordTargetAlive: input.recordTargetAlive });
   if (decision.kind === "serving") return { kind: "serving", port: decision.port, adopt: decision.adopt };
@@ -169,8 +174,7 @@ export function ownGateServePorts(input: { live: ProxyTarget | null; record: Gat
 /** The problem a decision or a failed change leaves for the owner, naming the machine and the fix; null when none. */
 export function gateServeProblem(
   input:
-    | { kind: "unavailable"; problem: "tailscale-unavailable" | "tailscale-https-disabled" | null }
-    | { kind: "no-port" }
+    | Extract<GateServeDecision, { kind: "unavailable" | "no-port" }>
     | { kind: "permission"; user: string; macApp: boolean; command: string }
     | { kind: "failed"; message: string; command: string },
   machine: string
@@ -178,8 +182,15 @@ export function gateServeProblem(
   const fallback = "its simulators stream through Orquester instead of directly";
   switch (input.kind) {
     case "unavailable":
+      if (input.problem === "status-unreadable" || input.problem === "serve-unreadable") {
+        const status = input.problem === "status-unreadable" ? "Tailscale status" : "Tailscale Serve configuration";
+        return { code: "tailscale-unavailable", message: `Orquester couldn't read the ${status} on ${machine}, so ${fallback}. Orquester will retry automatically.` };
+      }
       if (input.problem === "tailscale-unavailable") {
-        return { code: "tailscale-unavailable", message: `Tailscale isn't running on ${machine}, so ${fallback}.`, fix: `Start Tailscale on ${machine} (tailscale up, or open the Tailscale app).` };
+        return { code: "tailscale-unavailable", message: `Tailscale on ${machine} isn't connected, so ${fallback}.`, fix: `Connect to Tailscale on ${machine} and sign in if prompted.` };
+      }
+      if (input.problem === "missing-dns") {
+        return { code: "tailscale-unavailable", message: `Tailscale didn't report a MagicDNS name for ${machine}, so ${fallback}.`, fix: "Check MagicDNS on the DNS page of the Tailscale admin console." };
       }
       if (input.problem === "tailscale-https-disabled") {
         return {

@@ -105,6 +105,8 @@ export interface ServeRoute {
 /** Everything one read of the CLI tells. */
 export interface TailscaleSnapshot {
   installed: boolean;
+  /** The CLI reported a backend state, even if it wasn't Running. */
+  statusKnown: boolean;
   running: boolean;
   dnsName: string | null;
   tailnetIp: string | null;
@@ -152,17 +154,15 @@ export interface ParsedStatus {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const NOT_RUNNING: ParsedStatus = { running: false, dnsName: null, tailnetIp: null, httpsCerts: false };
-
-/** `tailscale status --json`: the backend state, this machine's DNS name, first IPv4 and certificate domains. */
-export function parseTailscaleStatus(json: string): ParsedStatus {
+/** `tailscale status --json`: null when the CLI didn't report a backend state. */
+export function parseTailscaleStatus(json: string): ParsedStatus | null {
   let value: unknown;
   try {
     value = JSON.parse(json);
   } catch {
-    return { ...NOT_RUNNING };
+    return null;
   }
-  if (!isRecord(value)) return { ...NOT_RUNNING };
+  if (!isRecord(value) || typeof value.BackendState !== "string" || !value.BackendState.trim()) return null;
   const self = isRecord(value.Self) ? value.Self : {};
   const rawName = typeof self.DNSName === "string" ? self.DNSName.trim().replace(/\.$/, "").toLowerCase() : "";
   const ips = [self.TailscaleIPs, value.TailscaleIPs].flatMap((list) => (Array.isArray(list) ? list : [])).filter((ip): ip is string => typeof ip === "string");
@@ -234,14 +234,14 @@ export function reachesDaemon(target: ProxyTarget, daemon: DaemonHttpAddress): b
 }
 
 /** `tailscale serve status --json` (also its `Foreground` sessions): every port this machine's name serves. */
-export function parseServeRoutes(json: string, dnsName: string | null): { routes: ServeRoute[]; usedPorts: number[] } {
+export function parseServeRoutes(json: string, dnsName: string | null): Pick<TailscaleSnapshot, "serveKnown" | "routes" | "usedPorts"> {
   let value: unknown;
   try {
     value = JSON.parse(json);
   } catch {
-    return { routes: [], usedPorts: [] };
+    return { serveKnown: false, routes: [], usedPorts: [] };
   }
-  if (!isRecord(value)) return { routes: [], usedPorts: [] };
+  if (!isRecord(value)) return { serveKnown: false, routes: [], usedPorts: [] };
   const configs: Record<string, unknown>[] = [value];
   if (isRecord(value.Foreground)) configs.push(...Object.values(value.Foreground).filter(isRecord));
   const routes = new Map<number, ServeRoute>();
@@ -278,7 +278,7 @@ export function parseServeRoutes(json: string, dnsName: string | null): { routes
       routes.set(port, { port, kind: "web", https, target });
     }
   }
-  return { routes: [...routes.values()].sort((a, b) => a.port - b.port), usedPorts: [...usedPorts].sort((a, b) => a - b) };
+  return { serveKnown: true, routes: [...routes.values()].sort((a, b) => a.port - b.port), usedPorts: [...usedPorts].sort((a, b) => a - b) };
 }
 
 export interface ParsedServe {
@@ -362,49 +362,13 @@ export function createLocalTailscale(deps: LocalTailscaleDeps): LocalTailscale {
     return changedWithoutSudo ?? fromPrefs;
   };
 
-  const read = async (): Promise<TailscaleSnapshot> => {
-    const name = user();
-    const base = (installed: boolean, status: ParsedStatus = NOT_RUNNING): TailscaleSnapshot => ({
-      installed,
-      running: status.running,
-      dnsName: status.dnsName,
-      tailnetIp: status.tailnetIp,
-      httpsCerts: status.httpsCerts,
-      serveKnown: false,
-      routes: [],
-      usedPorts: [],
-      operatorOk: null,
-      user: name
-    });
-    let status: ParsedStatus;
-    try {
-      status = parseTailscaleStatus((await run("tailscale", ["status", "--json"], { timeoutMs: RUN_TIMEOUT_MS })).stdout);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return base(false);
-      // Installed, but tailscaled is down (or answered garbage): stdout may still carry the state.
-      const stdout = (error as { stdout?: unknown }).stdout;
-      status = typeof stdout === "string" && stdout.trim().startsWith("{") ? parseTailscaleStatus(stdout) : { ...NOT_RUNNING };
-    }
-    if (!status.running) return base(true, status);
-    const snapshot = base(true, status);
-    try {
-      const parsed = parseServeRoutes((await run("tailscale", ["serve", "status", "--json"], { timeoutMs: RUN_TIMEOUT_MS })).stdout, status.dnsName);
-      snapshot.routes = parsed.routes;
-      snapshot.usedPorts = parsed.usedPorts;
-      snapshot.serveKnown = true;
-    } catch {
-      // Unknown: reported as not serving.
-    }
-    snapshot.operatorOk = await readOperator(name);
-    return snapshot;
-  };
-
-  const unknown = (): TailscaleSnapshot => ({
-    installed: false,
-    running: false,
-    dnsName: null,
-    tailnetIp: null,
-    httpsCerts: false,
+  const base = (installed: boolean, status: ParsedStatus | null = null): TailscaleSnapshot => ({
+    installed,
+    statusKnown: status !== null,
+    running: status?.running ?? false,
+    dnsName: status?.dnsName ?? null,
+    tailnetIp: status?.tailnetIp ?? null,
+    httpsCerts: status?.httpsCerts ?? false,
     serveKnown: false,
     routes: [],
     usedPorts: [],
@@ -412,11 +376,33 @@ export function createLocalTailscale(deps: LocalTailscaleDeps): LocalTailscale {
     user: user()
   });
 
+  const read = async (): Promise<TailscaleSnapshot> => {
+    let status: ParsedStatus | null;
+    try {
+      status = parseTailscaleStatus((await run("tailscale", ["status", "--json"], { timeoutMs: RUN_TIMEOUT_MS })).stdout);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return base(false);
+      // A stopped backend can still print a valid status before exiting non-zero.
+      const stdout = (error as { stdout?: unknown }).stdout;
+      status = typeof stdout === "string" ? parseTailscaleStatus(stdout) : null;
+    }
+    const snapshot = base(true, status);
+    if (!status?.running) return snapshot;
+    try {
+      const parsed = parseServeRoutes((await run("tailscale", ["serve", "status", "--json"], { timeoutMs: RUN_TIMEOUT_MS })).stdout, status.dnsName);
+      Object.assign(snapshot, parsed);
+    } catch {
+      // Leave serveKnown false so no route is changed without reading the current ones.
+    }
+    snapshot.operatorOk = await readOperator(snapshot.user);
+    return snapshot;
+  };
+
   const snapshot = (options: { fresh?: boolean } = {}): Promise<TailscaleSnapshot> => {
     if (!options.fresh && cache && now() - cache.at < CACHE_MS) return Promise.resolve(cache.value);
     if (inflight) return inflight;
     inflight = read()
-      .catch(unknown)
+      .catch(() => base(false))
       .then((value) => {
         cache = { at: now(), value };
         return value;
