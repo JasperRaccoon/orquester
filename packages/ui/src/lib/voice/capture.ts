@@ -1,4 +1,5 @@
 import { SPEECH_MAX_SECONDS, SPEECH_RATE } from "@orquester/api";
+import type { VoicePreferences } from "./preferences";
 
 export function microphoneProblem() {
   if (!window.isSecureContext) return "Microphone access requires HTTPS or localhost.";
@@ -19,7 +20,11 @@ export interface CaptureEvents {
 }
 
 /** Start the audio context and permission request in the user gesture, including on iOS. */
-export function captureVoice(microphone: string, events: CaptureEvents, limitSeconds = SPEECH_MAX_SECONDS) {
+export function captureVoice(
+  { microphone, echoCancellation }: Pick<VoicePreferences, "microphone" | "echoCancellation">,
+  events: CaptureEvents,
+  limitSeconds = SPEECH_MAX_SECONDS
+) {
   const context = new AudioContext();
   let stream: MediaStream | undefined;
   let node: AudioWorkletNode | undefined;
@@ -61,7 +66,7 @@ export function captureVoice(microphone: string, events: CaptureEvents, limitSec
         : "Could not read the microphone. Check the input device and retry.");
   }
   const media = navigator.mediaDevices.getUserMedia({ audio: {
-    channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+    channelCount: 1, echoCancellation, noiseSuppression: true, autoGainControl: true,
     ...(microphone ? { deviceId: { ideal: microphone } } : {})
   } }).then(captured => {
     if (canceled) captured.getTracks().forEach(track => track.stop());

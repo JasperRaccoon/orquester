@@ -144,7 +144,7 @@ export function useComposerVoice(input: {
       });
       if (retry || prefs.streaming) stream.current = connect();
       if (retry) return stream.current!.finish();
-      capture.current = captureVoice(prefs.microphone, {
+      capture.current = captureVoice(prefs, {
         started: () => update("recording"),
         level(value, seconds) {
           // Repaint just the meter at 20 Hz. No composer or timeline renders per audio frame.

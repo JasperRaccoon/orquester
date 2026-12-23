@@ -6,6 +6,7 @@ export interface VoicePreferences extends SpeechOptions {
   streaming: boolean;
   shortcut: "auto" | "hold" | "toggle";
   microphone: string;
+  echoCancellation: boolean;
   dictionary: string;
   /** Consent is for this server and model. Switching either prompts again. */
   destination: string;
@@ -13,14 +14,14 @@ export interface VoicePreferences extends SpeechOptions {
 
 export const DEFAULT_VOICE: VoicePreferences = {
   enabled: true, removeFillers: false, streaming: true, model: "nemotron", language: "auto", filterSilence: true, cpuOnly: false,
-  shortcut: "auto", microphone: "", dictionary: "", destination: ""
+  shortcut: "auto", microphone: "", echoCancellation: false, dictionary: "", destination: ""
 };
 
 export function readVoicePreferences(value: unknown): VoicePreferences {
   const out = { ...DEFAULT_VOICE };
   if (!value || typeof value !== "object" || Array.isArray(value)) return out;
   const raw = value as Record<string, unknown>;
-  for (const key of ["enabled", "cpuOnly", "filterSilence", "removeFillers", "streaming"] as const) {
+  for (const key of ["enabled", "cpuOnly", "filterSilence", "removeFillers", "streaming", "echoCancellation"] as const) {
     if (typeof raw[key] === "boolean") out[key] = raw[key];
   }
   for (const key of ["destination", "microphone", "dictionary"] as const) {

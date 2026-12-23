@@ -99,8 +99,14 @@ export function VoiceSettings() {
                   </option>
                 ))}
               </SelectField>
-              <MicrophoneTest key={prefs.microphone} microphone={prefs.microphone} onPermission={refreshInputs} />
+              <MicrophoneTest key={`${prefs.echoCancellation}:${prefs.microphone}`} prefs={prefs} onPermission={refreshInputs} />
             </SettingRow>
+            <ToggleRow
+              label="Echo cancellation"
+              description="Turn on if your microphone picks up your speakers. Leave off with headphones to avoid voice dropouts while music plays."
+              checked={prefs.echoCancellation}
+              onChange={(echoCancellation) => change({ echoCancellation })}
+            />
             <SettingRow
               label="Shortcut"
               description="⌘/Ctrl+Shift+D. Auto: tap to start and stop, or hold while you talk."
@@ -170,7 +176,7 @@ export function VoiceSettings() {
 }
 
 /** A short, local loopback through the same input and resampler as the composer. */
-function MicrophoneTest({ microphone, onPermission }: { microphone: string; onPermission(): void }) {
+function MicrophoneTest({ prefs, onPermission }: { prefs: VoicePreferences; onPermission(): void }) {
   const meter = React.useRef<HTMLMeterElement>(null);
   const capture = React.useRef<ReturnType<typeof captureVoice>>();
   const playback = React.useRef<AudioContext>();
@@ -201,7 +207,7 @@ function MicrophoneTest({ microphone, onPermission }: { microphone: string; onPe
       setError(message);
     }
     try {
-      capture.current = captureVoice(microphone, {
+      capture.current = captureVoice(prefs, {
         started: onPermission,
         frame(chunk) { for (const sample of chunk) pcm[at++] = sample / 32768; },
         level(value) { if (meter.current) meter.current.value = value; },

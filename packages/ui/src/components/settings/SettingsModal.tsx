@@ -160,6 +160,7 @@ const SECTIONS: SectionDef[] = [
       ["Speech model", "whisper nemotron"],
       ["Language", "spoken"],
       ["Microphone", "input test"],
+      ["Echo cancellation", "music headphones speakers"],
       ["Shortcut", "hold toggle keyboard"],
       ["Dictionary", "spelling words"],
       ["Remove filler sounds", "umm hesitation"],
