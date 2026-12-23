@@ -8,10 +8,6 @@ export {
   bucketOf,
   isFlaggedBucket,
   resolveProjectRef,
-  attentionKey,
-  summarizeAgentSessions,
-  nextSeenKeys,
-  type AttentionSummary,
   type AgentSessionEntry,
   type AttentionBucket
 } from "./agent-sessions";

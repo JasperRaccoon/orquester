@@ -13,7 +13,6 @@
 
 export { ShimmerText, type ShimmerTextProps } from "./ShimmerText";
 export { StatusDot, type StatusDotProps, type StatusDotSize } from "./StatusDot";
-export { WorkingIndicator, type WorkingIndicatorProps } from "./WorkingIndicator";
 export { IndeterminateBar, type IndeterminateBarProps } from "./IndeterminateBar";
 export {
   Disclosure,
@@ -39,7 +38,6 @@ export {
   type ChatIconButtonVariant
 } from "./ChatIconButton";
 export { CopyButton, COPY_FEEDBACK_MS, type CopyButtonProps } from "./CopyButton";
-export { ScrollToBottomButton, type ScrollToBottomButtonProps } from "./ScrollToBottomButton";
 
 export { elapsedBetween, type ElapsedStamp } from "./elapsed";
 export {

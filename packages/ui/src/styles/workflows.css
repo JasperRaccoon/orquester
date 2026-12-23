@@ -475,28 +475,6 @@
 }
 
 /* ===========================================================================
- * 4. The prompt editor's template tokens (CodeMirror decorations)
- * ======================================================================== */
-
-.wf-cm .cm-wf-expr {
-  color: rgb(var(--wf-agent));
-  background: rgb(var(--wf-agent) / 0.1);
-  border-radius: 3px;
-}
-
-.wf-cm .cm-wf-var {
-  color: rgb(var(--wf-trigger));
-  background: rgb(var(--wf-trigger) / 0.1);
-  border-radius: 3px;
-}
-
-.wf-cm .cm-wf-secret {
-  color: rgb(var(--sem-warn-400));
-  background: rgb(var(--sem-warn-400) / 0.12);
-  border-radius: 3px;
-}
-
-/* ===========================================================================
  * 5. Phones (workflows spec §7.4)
  * ======================================================================== */
 

@@ -358,6 +358,8 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = (props) => {
         <Button
           ref={props.runButtonRef}
           type="button"
+          // Looking at runs, the accent is that run's own next step (retry, approve).
+          variant={props.mode === "runs" ? "secondary" : "default"}
           onClick={props.onRunNow}
           aria-label="Run now"
           title="Run now"

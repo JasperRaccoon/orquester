@@ -1342,8 +1342,8 @@ export const KeyValueTable: React.FC<{
           onChange(rows.map((current, i) => (i === index ? { ...current, ...patch } : current)));
         return (
           <div key={index} className="space-y-1">
-            <div className="group flex items-start gap-1.5">
-              <div className="w-[38%] shrink-0">
+            <div className="group flex items-start gap-1.5 [.wf-touch_&]:flex-wrap">
+              <div className="w-[38%] shrink-0 [.wf-touch_&]:w-0 [.wf-touch_&]:flex-1">
                 <TextInput
                   aria-label={`${namePlaceholder} ${index + 1}`}
                   value={row.name}
@@ -1354,7 +1354,8 @@ export const KeyValueTable: React.FC<{
                   className="font-mono text-xs"
                 />
               </div>
-              <div className="min-w-0 flex-1">
+              {/* Under a finger the value takes a line of its own, below the name. */}
+              <div className="min-w-0 flex-1 [.wf-touch_&]:order-last [.wf-touch_&]:basis-full">
                 {renderValue ? (
                   renderValue(row, index, (value) => update({ value }))
                 ) : (

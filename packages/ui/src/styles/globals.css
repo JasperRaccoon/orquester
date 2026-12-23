@@ -169,7 +169,7 @@
   --agent-claude: rgb(217 119 87);     /* Claude's brand orange */
   --agent-codex: rgb(229 229 229);     /* contrast ink (near-white) */
   --agent-grok: rgb(161 161 170);      /* zinc-400 */
-  --agent-opencode: rgb(91 155 189);
+  --agent-opencode: rgb(74 158 222);
   --agent-other: rgb(140 123 209);
 
   /* Project-template monogram tints (sidebar/NewProjectModal.tsx). Brand
@@ -271,7 +271,7 @@
   --agent-claude: rgb(201 100 66);
   --agent-codex: rgb(38 38 38);        /* contrast ink (near-black) */
   --agent-grok: rgb(113 113 122);      /* zinc-500 */
-  --agent-opencode: rgb(55 118 153);
+  --agent-opencode: rgb(24 110 168);
   --agent-other: rgb(109 90 190);
 
   --brand-vite: rgb(109 40 217);       /* violet-700  */
