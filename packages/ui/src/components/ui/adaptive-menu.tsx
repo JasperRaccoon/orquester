@@ -3,9 +3,10 @@ import { Dropdown } from "./dropdown";
 import type { DropdownRole } from "./dropdown-logic";
 import { BottomSheet } from "./sheet";
 import { useIsDesktop } from "../../hooks/use-media-query";
-import { cn } from "../../lib/cn";
+import { MenuTrigger } from "./menu-trigger";
 
 export interface AdaptiveMenuProps {
+  /** What opens it, as in `Dropdown`: a button as it is, or content for one. */
   trigger: React.ReactNode;
   children: React.ReactNode;
   align?: "left" | "right";
@@ -20,7 +21,7 @@ export interface AdaptiveMenuProps {
    */
   focusOnOpen?: boolean;
   /**
-   * Extra classes for the trigger's own `<button>` on both viewports — `flex
+   * Extra classes for the trigger's button on both viewports — `flex
    * w-full` for a full-width trigger (Agent config's "+ Add").
    */
   triggerClassName?: string;
@@ -73,20 +74,13 @@ export const AdaptiveMenu: React.FC<AdaptiveMenuProps> = ({
 
   return (
     <>
-      <button
-        type="button"
+      <MenuTrigger
+        trigger={trigger}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className={cn(
-          "app-no-drag inline-flex rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-          // A finger gets at least a 40px target; the trigger itself keeps its look.
-          "coarse:min-h-10 coarse:min-w-10 coarse:items-center",
-          triggerClassName
-        )}
+        className={triggerClassName}
         onClick={() => setOpen(true)}
-      >
-        {trigger}
-      </button>
+      />
       <BottomSheet open={open} onClose={() => setOpen(false)} title={title} label={ariaLabel}>
         {children}
       </BottomSheet>

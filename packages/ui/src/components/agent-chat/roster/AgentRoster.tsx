@@ -22,6 +22,7 @@ import React from "react";
 import { ChevronDown, ChevronUp, Terminal } from "lucide-react";
 import type { RuntimeSubagent } from "@orquester/api/agent-chat";
 import { cn } from "../../../lib/cn";
+import { ActivityPulse } from "../../ui/activity-pulse";
 import type { AgentRosterMainRow, AgentRosterProps } from "../contracts";
 import { formatSubagentTokenCount, formatSubagentModelLabel } from "./format";
 import {
@@ -38,6 +39,8 @@ import {
 import { AgentRosterRow, BackgroundShellRow, RosterMainRow } from "./AgentRosterRow";
 import { WorkflowGroup } from "./WorkflowGroup";
 import { DelegateRosterRow } from "./DelegateRosterRow";
+import { RosterSection } from "./RosterRow";
+import { thinScrollbarWidth } from "../primitives/scrollbar";
 import { taskStopControl } from "../../../lib/agent-chat/roster.logic";
 import { delegatePillLabel, isDelegateLive, type DelegateChildView } from "../../../lib/agent-chat/delegates.logic";
 import { lineageIcon } from "../LineageMark";
@@ -188,14 +191,18 @@ export function AgentRoster({
     <section
       aria-label="Agents"
       data-session-id={sessionId}
-      className="flex min-h-0 w-full flex-col border-t border-neutral-800 bg-neutral-950"
+      className="mt-1 flex min-h-0 w-full flex-col bg-neutral-950 [container-type:inline-size]"
     >
       {/* Bounded twice: never more than 40% of the viewport, and never more
-          than ~4.5 rows. The second bound is the mobile one — `vh` is the
+          than a dozen or so rows. The second bound is the mobile one — `vh` is the
           *layout* viewport, so with the soft keyboard up 40vh would be most of
           what the user can actually see. */}
       {collapsed ? null : (
-      <div className="ac-scroll-thin flex max-h-[min(40dvh,18rem)] min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain px-1.5 py-1 short:max-h-[min(30dvh,8rem)]">
+      <div
+        // A bar that takes room hangs outside the column, so the rows stay on the composer's edges.
+        style={{ marginInlineEnd: -thinScrollbarWidth() }}
+        className="ac-scroll-thin flex max-h-[min(40dvh,18rem)] min-h-0 flex-col gap-px overflow-y-auto overscroll-contain py-1 [scrollbar-gutter:stable] short:max-h-[min(30dvh,8rem)]"
+      >
         {main && visuals ? (
           <RosterMainRow
             title={main.title ?? "main"}
@@ -238,40 +245,24 @@ export function AgentRoster({
         ))}
 
         {delegateRows.length > 0 ? (
-          <div
+          <RosterSection
             data-roster-delegates="true"
-            className={cn(
-              "flex items-center gap-1.5 px-1.5 pb-0.5 pt-2 text-[10px] font-medium uppercase tracking-wider text-neutral-500",
-              (main || agentRows.length > 0 || hasWorkflows) && "mt-1 border-t border-neutral-800/80"
-            )}
-          >
-            <DelegateIcon size={11} strokeWidth={2} aria-hidden className="text-neutral-600" />
-            <span>Delegated chats</span>
-            {delegatePill?.live ? (
-              <span className="ac-tabular font-mono font-normal normal-case text-info-300">· {delegatePill.label}</span>
-            ) : null}
-          </div>
+            icon={<DelegateIcon size={13} />}
+            title="Delegated chats"
+            live={delegatePill?.live ? delegatePill.label : null}
+          />
         ) : null}
         {delegateRows.map((row) => (
           <DelegateRosterRow key={row.view.ref.callId} view={row.view} fading={row.fading} />
         ))}
 
         {shellRows.length > 0 ? (
-          <div
+          <RosterSection
             data-roster-shells="true"
-            className={cn(
-              "flex items-center gap-1.5 px-1.5 pb-0.5 pt-2 text-[10px] font-medium uppercase tracking-wider text-neutral-500",
-              (main || agentRows.length > 0 || hasWorkflows || delegateRows.length > 0) && "mt-1 border-t border-neutral-800/80"
-            )}
-          >
-            <Terminal size={11} strokeWidth={2} aria-hidden className="text-neutral-600" />
-            <span>{shellSection.title}</span>
-            {shellSection.detail ? (
-              <span className="ac-tabular font-mono font-normal normal-case text-info-300">
-                · {shellSection.detail}
-              </span>
-            ) : null}
-          </div>
+            icon={<Terminal size={13} />}
+            title={shellSection.title}
+            live={shellSection.detail}
+          />
         ) : null}
         {shellRows.map((row) => (
           <BackgroundShellRow
@@ -288,7 +279,7 @@ export function AgentRoster({
       )}
 
       {showFooter ? (
-        <footer className="flex h-6 min-w-0 shrink-0 items-center gap-2 px-2 font-mono text-[11px] text-neutral-500 coarse:h-10">
+        <footer className="flex h-7 min-w-0 shrink-0 items-center gap-1 px-3 text-xs text-neutral-400 coarse:h-10">
           {onCollapsedChange ? (
             <button
               type="button"
@@ -296,24 +287,31 @@ export function AgentRoster({
               aria-expanded={!collapsed}
               title={collapsed ? "Show the agents" : "Hide the agents"}
               className={cn(
-                "ac-press -ml-1 inline-flex min-w-0 items-center gap-1 rounded px-1 py-0.5 coarse:px-2 coarse:py-2.5",
-                "hover:bg-neutral-800/40 hover:text-neutral-300 focus:outline-none",
-                "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+                "ac-press inline-flex h-6 min-w-0 items-center gap-2.5 rounded-md px-1 coarse:h-10",
+                "can-hover:hover:bg-neutral-800/60 can-hover:hover:text-neutral-200 focus:outline-none",
+                "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
               )}
             >
-              {collapsed ? <ChevronUp size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
+              <span aria-hidden className="flex w-4 shrink-0 justify-center">
+                {/* Folded, the bars say work goes on behind the line. */}
+                {collapsed && (countLabels.working || countLabels.running || delegatePill?.live) ? (
+                  <ActivityPulse size={10} />
+                ) : (
+                  <ChevronDown size={14} className={cn("transition-transform duration-200 motion-reduce:transition-none", collapsed && "-rotate-90")} />
+                )}
+              </span>
               <span className="ac-tabular min-w-0 truncate whitespace-nowrap">
                 {countLabels.agents ? (
                   <>
                     {countLabels.agents}
-                    {countLabels.working ? <> (<span className="text-info-300">{countLabels.working}</span>)</> : null}
+                    {countLabels.working ? <span className="text-neutral-200">, {countLabels.working}</span> : null}
                   </>
                 ) : null}
                 {countLabels.agents && countLabels.shells ? " · " : null}
                 {countLabels.shells ? (
                   <>
                     {countLabels.shells}
-                    {countLabels.running ? <> (<span className="text-info-300">{countLabels.running}</span>)</> : null}
+                    {countLabels.running ? <span className="text-neutral-200">, {countLabels.running}</span> : null}
                   </>
                 ) : null}
                 {(countLabels.agents || countLabels.shells) && countLabels.drivers ? " · " : null}
@@ -330,43 +328,46 @@ export function AgentRoster({
               onClick={() => onExpandedChange(!expanded)}
               aria-expanded={expanded}
               className={cn(
-                "ac-press -ml-1 inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 coarse:px-2 coarse:py-2.5",
-                "hover:bg-neutral-800/40 hover:text-neutral-300 focus:outline-none",
-                "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+                "ac-press inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 coarse:h-10 coarse:px-2",
+                "can-hover:hover:bg-neutral-800/60 can-hover:hover:text-neutral-200 focus:outline-none",
+                "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
               )}
             >
               {expanded ? (
-                <ChevronUp size={12} aria-hidden />
+                <ChevronUp size={13} aria-hidden />
               ) : (
-                <ChevronDown size={12} aria-hidden />
+                <ChevronDown size={13} aria-hidden />
               )}
               <span className="ac-tabular">
                 {expanded ? "Show fewer" : `${selection.hiddenCount} more`}
               </span>
             </button>
           ) : null}
-          <span className="ml-auto flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap">
+          <span className="ml-auto flex min-w-0 shrink-0 items-center gap-3 whitespace-nowrap pr-1 tabular-nums text-neutral-500">
             {delegatePill ? (
               <span
                 data-delegate-pill="true"
                 title={delegatePill.live ? "Delegated chats still working" : "Every delegated chat has finished"}
                 className={cn(
-                  "ac-tabular inline-flex h-4 items-center gap-1 rounded-full border px-1.5 text-[10px]",
-                  delegatePill.live ? "border-info/40 text-info-300" : "border-neutral-800 text-neutral-500"
+                  "inline-flex items-center gap-1",
+                  delegatePill.live ? "text-neutral-200" : "text-neutral-500"
                 )}
               >
-                <DelegateIcon size={10} strokeWidth={2} aria-hidden />
+                <DelegateIcon size={12} aria-hidden />
                 {delegatePill.label}
               </span>
             ) : null}
             {!onCollapsedChange && workingCount > 0 ? (
-              <span className="ac-tabular text-info-300">● {workingCount} working</span>
+              <span className="inline-flex items-center gap-1.5 text-neutral-200">
+                <ActivityPulse size={10} />
+                {workingCount} working
+              </span>
             ) : null}
             {panel.idleCount > 0 ? (
-              <span className="ac-tabular">{panel.idleCount} idle</span>
+              <span>{panel.idleCount} idle</span>
             ) : null}
             {panel.totalTokens > 0 ? (
-              <span className="ac-tabular hidden min-[380px]:inline">Σ {formatSubagentTokenCount(panel.totalTokens)} tok</span>
+              <span className="hidden [@container(min-width:26rem)]:inline" title="Tokens used by every agent">{formatSubagentTokenCount(panel.totalTokens)} tok</span>
             ) : null}
           </span>
         </footer>

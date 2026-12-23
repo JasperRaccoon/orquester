@@ -68,6 +68,6 @@ describe("the --orq-* contract", () => {
   });
 
   it("takes the font default from the app's body", () => {
-    assert.match(bodyFontStack(globals), /^Inter, .*sans-serif$/);
+    assert.equal(bodyFontStack(globals), "var(--font-sans)");
   });
 });

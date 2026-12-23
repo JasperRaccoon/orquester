@@ -20,7 +20,6 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import autoprefixer from "autoprefixer";
 import tailwindcss from "tailwindcss";
-import defaultTheme from "tailwindcss/defaultTheme";
 import svgr from "vite-plugin-svgr";
 import { defineConfig } from "vite";
 import { orquesterBuildDefine } from "../../packages/ui/vite/build-id";
@@ -68,7 +67,7 @@ export default defineConfig({
             extend: {
               fontFamily: {
                 sans: [`var(--orq-font-sans, ${bodyFontStack(GLOBALS_CSS)})`],
-                mono: [`var(--orq-font-mono, ${defaultTheme.fontFamily.mono.join(", ")})`]
+                mono: ["var(--orq-font-mono, var(--font-mono))"]
               }
             }
           }

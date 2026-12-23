@@ -9,6 +9,7 @@ import { useAgentSessions } from "../attention";
 import { RIGHT_RAIL_PANEL_REGISTRY } from "../right-rail/panels";
 import { useGateAttention } from "../../lib/workflows/gate-hooks";
 import { useWorkflowAttention } from "../workflows/runs/WorkflowAttention";
+import { Glide, Tooltip } from "../ui";
 import {
   clickSidebarView,
   useSidebarCollapsed,
@@ -35,41 +36,52 @@ const ActivityButton: React.FC<{
   badge?: "warn" | "danger" | null;
   onClick: () => void;
 }> = ({ title, tooltip, view, Icon, active = false, badge = null, onClick }) => (
-  <button
-    type="button"
-    aria-label={title}
-    title={tooltip ?? title}
-    data-sidebar-view={view}
-    aria-pressed={active}
-    onClick={onClick}
-    className={cn(
-      "relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors",
-      "active:scale-95 motion-reduce:active:scale-100",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-      active
-        ? "bg-neutral-800 text-neutral-50 ring-1 ring-inset ring-neutral-600"
-        : "text-neutral-500 hover:bg-neutral-800/60 hover:text-neutral-200"
-    )}
-  >
-    <Icon size={19} aria-hidden />
-    {badge && (
-      <span
-        aria-hidden
-        className={cn(
-          "absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ring-neutral-950",
-          badge === "warn" ? "bg-warn" : "bg-danger"
-        )}
-      />
-    )}
-  </button>
+  <Tooltip label={tooltip ?? title} side="right">
+    <button
+      type="button"
+      aria-label={title}
+      data-sidebar-view={view}
+      data-glide={active ? "" : undefined}
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-[color,background-color,transform] duration-150",
+        "active:scale-95 motion-reduce:active:scale-100",
+        "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+        active
+          ? "text-accent"
+          : "text-neutral-400 can-hover:hover:bg-neutral-800/60 can-hover:hover:text-neutral-100 active:bg-neutral-800/60"
+      )}
+    >
+      <Icon size={19} strokeWidth={1.75} aria-hidden />
+      {badge && (
+        <span
+          aria-hidden
+          className={cn(
+            "absolute right-1.5 top-1.5 h-2 w-2 animate-fade-in rounded-full ring-2 ring-neutral-900 motion-reduce:animate-none",
+            badge === "warn" ? "bg-warn" : "bg-danger"
+          )}
+        />
+      )}
+    </button>
+  </Tooltip>
+);
+
+/** Buttons sharing one selection, which slides between them. */
+const ActivityGroup: React.FC<{ active: string | null; children: React.ReactNode }> = ({ active, children }) => (
+  <div className="relative flex flex-col gap-1">
+    <Glide active={active} className="rounded-lg bg-accent-solid/15" />
+    {children}
+  </div>
 );
 
 /**
- * The desktop sidebar's leftmost column: one button per sidebar view — the
- * projects tree, workflows, Agent Profiles — then, while their plugins are on,
- * Knowledge and Devices, then Usage, and settings at the bottom. None is a
- * sidebar view: each shows its server-level view in the main area (pressed
- * while it shows; a second click goes back to the project).
+ * The desktop sidebar's leftmost column, in two groups. First one button per
+ * sidebar view — the projects tree, workflows, Agent Profiles. Then the
+ * server-level views — Knowledge and Devices while their plugins are on, and
+ * Usage — which show in the main area (pressed while they show; a second click
+ * goes back to the project); both groups can have one showing. Settings is at
+ * the bottom.
  * A view that is not showing carries a dot when it holds something that wants
  * the user: an agent blocked on them, a failed workflow run, a workflow gate
  * waiting for their decision. The showing view's button hides the panel and
@@ -105,62 +117,66 @@ export const ActivityBar: React.FC<{ overlay: boolean }> = ({ overlay }) => {
       className={cn(
         // The shell already pads the safe-area insets (a landscape notch on
         // this edge included), so the bar itself stays 3.5rem.
-        "flex w-14 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-r border-neutral-800 bg-neutral-950/50 py-3",
-        "[scrollbar-width:none] short:gap-1 short:py-2 [&::-webkit-scrollbar]:hidden",
+        "flex w-14 shrink-0 flex-col items-center gap-4 overflow-y-auto py-2",
+        "[scrollbar-width:none] short:gap-1 [&::-webkit-scrollbar]:hidden",
         // Over the overlay panel's backdrop, so it stays the way to close it.
-        overlay && "relative z-50"
+        overlay && "relative z-50 bg-neutral-900"
       )}
     >
-      {ITEMS.map(({ id, title, Icon }) => {
-        const active = view === id && panelShowing;
-        return (
+      <ActivityGroup active={panelShowing ? view : null}>
+        {ITEMS.map(({ id, title, Icon }) => {
+          const active = view === id && panelShowing;
+          return (
+            <ActivityButton
+              key={id}
+              title={title}
+              tooltip={active ? `${title} — click to hide` : undefined}
+              view={id}
+              Icon={Icon}
+              active={active}
+              badge={badgeOf(id)}
+              onClick={() => clickSidebarView(id, overlay)}
+            />
+          );
+        })}
+      </ActivityGroup>
+      <ActivityGroup active={knowledgeOpen ? "knowledge" : devicesOpen ? "devices" : usageOpen ? "usage" : null}>
+        {knowledgeOn && (
           <ActivityButton
-            key={id}
-            title={title}
-            tooltip={active ? `${title} — click to hide` : undefined}
-            view={id}
-            Icon={Icon}
-            active={active}
-            badge={badgeOf(id)}
-            onClick={() => clickSidebarView(id, overlay)}
+            title="Knowledge"
+            Icon={Waypoints}
+            active={knowledgeOpen}
+            onClick={() => {
+              const state = useAppStore.getState();
+              if (state.knowledgeView.open) state.closeKnowledge();
+              else state.openKnowledge();
+            }}
           />
-        );
-      })}
-      {knowledgeOn && (
+        )}
+        {devicesOn && (
+          <ActivityButton
+            title="Devices"
+            Icon={TabletSmartphone}
+            active={devicesOpen}
+            onClick={() => {
+              const state = useAppStore.getState();
+              if (state.devicesFleetOpen) state.closeDevicesFleet();
+              else state.openDevicesFleet();
+            }}
+          />
+        )}
         <ActivityButton
-          title="Knowledge"
-          Icon={Waypoints}
-          active={knowledgeOpen}
+          title="Usage"
+          Icon={ChartNoAxesColumn}
+          active={usageOpen}
           onClick={() => {
             const state = useAppStore.getState();
-            if (state.knowledgeView.open) state.closeKnowledge();
-            else state.openKnowledge();
+            if (state.usageViewOpen) state.closeUsageView();
+            else state.openUsageView();
           }}
         />
-      )}
-      {devicesOn && (
-        <ActivityButton
-          title="Devices"
-          Icon={TabletSmartphone}
-          active={devicesOpen}
-          onClick={() => {
-            const state = useAppStore.getState();
-            if (state.devicesFleetOpen) state.closeDevicesFleet();
-            else state.openDevicesFleet();
-          }}
-        />
-      )}
-      <ActivityButton
-        title="Usage"
-        Icon={ChartNoAxesColumn}
-        active={usageOpen}
-        onClick={() => {
-          const state = useAppStore.getState();
-          if (state.usageViewOpen) state.closeUsageView();
-          else state.openUsageView();
-        }}
-      />
-      <div className="min-h-2 flex-1" />
+      </ActivityGroup>
+      <div className="flex-1" />
       <ActivityButton title="Settings" Icon={Settings} onClick={() => setSettingsOpen(true)} />
     </nav>
   );

@@ -615,6 +615,9 @@ export interface UiAppConfig {
   agents: AgentPrefs;
 }
 
+/** Per app setting with a save on its way: the newest change to it, and the value to go back to if that one fails. */
+const appConfigEdits = new Map<keyof UiAppConfig, { newest: object; saved: unknown }>();
+
 /**
  * The client for the home daemon's remote-server list. While the home
  * connection is the active one that is the active client: it carries the sign-in, and `homeApi`
@@ -2213,7 +2216,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSidebarDrawer: (open) => set({ sidebarDrawerOpen: open }),
 
   updateAppConfig: async (patch) => {
-    const appConfig = { ...get().appConfig, ...patch };
+    const before = get().appConfig;
+    const appConfig = { ...before, ...patch };
+    const edit = {};
+    const keys = Object.keys(patch) as Array<keyof UiAppConfig>;
+    for (const key of keys) {
+      const pending = appConfigEdits.get(key);
+      appConfigEdits.set(key, { newest: edit, saved: pending ? pending.saved : before[key] });
+    }
     set({ appConfig });
     const adapter = setup?.appConfigAdapter;
     const full = {
@@ -2227,8 +2237,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     // app setting is toggled while connected to that remote. The adapter branch
     // keeps it as the documented write-only cache (nothing reads it back).
     const { agents: _agents, ...localPersisted } = appConfig;
-    const result = adapter ? adapter.save(full) : homeApi?.updateAppConfig(localPersisted);
-    await result?.catch(() => undefined);
+    try {
+      await (adapter ? adapter.save(full) : homeApi?.updateAppConfig(localPersisted));
+    } catch (error) {
+      // Nothing took these values: back to the saved ones, except where a newer change is on its way.
+      const undone = keys.filter((key) => appConfigEdits.get(key)?.newest === edit);
+      const saved = Object.fromEntries(undone.map((key) => [key, appConfigEdits.get(key)?.saved]));
+      for (const key of undone) appConfigEdits.delete(key);
+      set((state) => ({ appConfig: { ...state.appConfig, ...saved } }));
+      // The control that made the change says so.
+      throw error;
+    }
+    for (const key of keys) {
+      const pending = appConfigEdits.get(key);
+      if (pending?.newest === edit) appConfigEdits.delete(key);
+      else if (pending) pending.saved = patch[key];
+    }
   },
 
   submitCredentials: async (username, password) => {

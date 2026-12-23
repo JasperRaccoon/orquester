@@ -21,20 +21,20 @@ export interface KbdProps {
 }
 
 const CAP =
-  "inline-flex h-5 min-w-5 select-none items-center justify-center rounded px-1 " +
-  "bg-neutral-800 font-medium text-[11px] leading-none text-neutral-400 ac-tabular";
+  "inline-flex h-[1.125rem] min-w-[1.125rem] shrink-0 select-none items-center justify-center rounded border border-neutral-700/80 px-1 " +
+  "font-sans text-micro font-medium leading-none text-neutral-400 coarse:hidden";
 
 const PLAIN =
   "inline-flex h-5 w-5 select-none items-center justify-center " +
-  "text-[10px] font-medium text-neutral-500 ac-tabular";
+  "font-sans text-micro font-medium tabular-nums text-neutral-500";
 
 /**
  * A keyboard hint.
  *
- * Deliberately low-contrast: a shortcut hint is a reward for looking, not a
- * call to action, and at `text-neutral-400` on `bg-neutral-800` it disappears
- * until you go looking for it. `pointer-events-none` because a cap is never
- * the thing you click — the control beside it is.
+ * Deliberately quiet — an outline, the app's `ui/Kbd` look: a shortcut hint is
+ * a reward for looking, not a call to action. `pointer-events-none` because a
+ * cap is never the thing you click — the control beside it is — and hidden
+ * where the pointer is a finger, which has no keys to press.
  * *T3: apps/web/src/components/ui/kbd.tsx:9*
  */
 export function Kbd({ combo, children, variant = "cap", className }: KbdProps): React.ReactElement {

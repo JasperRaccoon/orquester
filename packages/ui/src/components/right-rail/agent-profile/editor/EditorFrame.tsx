@@ -1,6 +1,6 @@
 /**
  * Where an agent-profile editor sits: a centred dialog on desktop (up to
- * 720 px wide, its body scrolling), and on a phone a full-screen sheet laid
+ * 680 px wide, its body scrolling), and on a phone a full-screen sheet laid
  * out inside the VISUAL viewport, so its sticky header and Save bar stay above
  * the soft keyboard (the workflows editor's rule, `useVisualViewportBox`).
  *
@@ -24,14 +24,13 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle } from "lucide-react";
 
 import { useOpenLayer } from "../../../../hooks/use-open-layer";
-import { cn } from "../../../../lib/cn";
 import { KEYBOARD_SURFACE_PROPS } from "../../../../lib/keyboard-surfaces";
 import { openTrackedLayer } from "../../../../lib/open-layers";
 import { pushBackClose } from "../../../../lib/back-close";
 import { useVisualViewportBox } from "../../../workflows/phone/use-visual-viewport";
+import { Button } from "../../../ui/button";
 import type { EditorVariant } from "./layout.logic";
 
 interface EditorFrameProps {
@@ -150,7 +149,7 @@ const FrameBody: React.FC<EditorFrameProps> = ({
 
   return (
     <div
-      className="app-no-drag fixed inset-0 z-[100] flex animate-fade-in items-center justify-center bg-black/60 p-3 motion-reduce:animate-none sm:p-6"
+      className="app-no-drag fixed inset-0 z-[100] flex animate-fade-in items-center justify-center bg-black/65 p-3 motion-reduce:animate-none sm:p-6 [[data-mode=light]_&]:bg-black/35"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onRequestClose();
       }}
@@ -165,7 +164,7 @@ const FrameBody: React.FC<EditorFrameProps> = ({
         // A row, like `ui/modal.tsx`: the editor inside stretches to the height
         // this box settles on (its content's, or the fill height it asks for),
         // capped by max-height, and its body scrolls.
-        className="relative flex max-h-[min(90dvh,880px)] w-full max-w-[720px] overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900 text-neutral-100 shadow-2xl focus:outline-none animate-pop-in motion-reduce:animate-none"
+        className="relative flex max-h-[min(90dvh,880px)] w-full max-w-[680px] overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-900 text-neutral-100 shadow-2xl focus:outline-none animate-pop-in motion-reduce:animate-none"
       >
         {children}
         {confirm}
@@ -195,49 +194,27 @@ const DiscardConfirm: React.FC<{ onKeepEditing: () => void; onDiscard: () => voi
   onDiscard,
   touch
 }) => (
-  <div className="absolute inset-0 z-10 flex animate-fade-in items-center justify-center bg-black/55 p-4 motion-reduce:animate-none">
+  <div className="absolute inset-0 z-10 flex animate-fade-in items-center justify-center bg-black/65 p-4 motion-reduce:animate-none [[data-mode=light]_&]:bg-black/35">
     <div
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="agent-profile-discard-title"
       aria-describedby="agent-profile-discard-message"
-      className="max-h-full w-full max-w-sm animate-pop-in overflow-y-auto rounded-lg border border-neutral-800 bg-neutral-900 p-5 shadow-2xl motion-reduce:animate-none short:p-4"
+      className="max-h-full w-full max-w-sm animate-pop-in overflow-y-auto rounded-xl border border-neutral-800 bg-neutral-900 p-5 shadow-2xl motion-reduce:animate-none short:p-4"
     >
-      <div className="mb-2 flex items-center gap-2">
-        <span className="flex h-8 w-8 items-center justify-center rounded-md bg-danger-500/10 text-danger">
-          <AlertTriangle size={16} aria-hidden />
-        </span>
-        <p id="agent-profile-discard-title" className="text-sm font-medium text-neutral-100">
-          Discard your changes?
-        </p>
-      </div>
-      <p id="agent-profile-discard-message" className="text-sm text-neutral-400">
+      <p id="agent-profile-discard-title" className="text-read font-semibold text-neutral-50">
+        Discard your changes?
+      </p>
+      <p id="agent-profile-discard-message" className="mt-1 text-sm text-neutral-400">
         What you changed here has not been saved.
       </p>
-      <div className="mt-4 flex justify-end gap-2">
-        <button
-          type="button"
-          autoFocus
-          onClick={onKeepEditing}
-          className={cn(
-            "inline-flex items-center justify-center rounded-md border border-neutral-700 px-3 text-sm font-medium text-neutral-200 hover:bg-neutral-800",
-            "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500",
-            touch ? "h-10" : "h-8 coarse:h-10"
-          )}
-        >
+      <div className="mt-5 flex justify-end gap-2">
+        <Button type="button" variant="secondary" autoFocus onClick={onKeepEditing} className={touch ? "h-10 flex-1" : undefined}>
           Keep editing
-        </button>
-        <button
-          type="button"
-          onClick={onDiscard}
-          className={cn(
-            "inline-flex items-center justify-center rounded-md bg-danger-600 px-3 text-sm font-medium text-white hover:bg-danger-500",
-            "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500",
-            touch ? "h-10" : "h-8 coarse:h-10"
-          )}
-        >
+        </Button>
+        <Button type="button" variant="danger" onClick={onDiscard} className={touch ? "h-10 flex-1" : undefined}>
           Discard
-        </button>
+        </Button>
       </div>
     </div>
   </div>

@@ -84,9 +84,10 @@ export function boxOwner(box: BoxSummary): string {
   return "Project";
 }
 
-/** "$0.0119/h · $0.42 so far" (estimates); the price part left out when the provider gave none. */
+/** "$0.0119/h · $0.42 so far" (estimates); the price part left out when the provider gave none. A destroyed box: what it cost. */
 export function boxCostLine(box: BoxSummary): string {
   if (box.provider === "byo") return "Free";
+  if (box.state === "destroyed") return `${formatUsd(box.estimatedCostUsd)} in total`;
   const parts = [box.hourlyUsd === null ? null : formatHourlyRate(box.hourlyUsd), `${formatUsd(box.estimatedCostUsd)} so far`];
   return parts.filter((part) => part !== null).join(" · ");
 }

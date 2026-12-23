@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Power, RotateCw } from "lucide-react";
+import { Loader2, MonitorOff, Power, RotateCw, TriangleAlert, X } from "lucide-react";
 import {
   desktopRoutes,
   type DesktopSize,
@@ -19,7 +19,10 @@ import { DESKTOP_QUALITY_INITIAL } from "../../lib/desktop-quality";
 import { backoffDelayMs, scheduleRetry as retryLater, type PendingRetry } from "../../lib/connection/backoff";
 import { consumeLatchSet, latchSet, latchedNames, tapLatchIn, type LatchSet } from "../../lib/modifier-latch";
 import { useVisualViewportBox } from "../workflows/phone/use-visual-viewport";
+import { Button } from "../ui/button";
+import { IconButton } from "../ui/icon-button";
 import { DesktopToolbar } from "./DesktopToolbar";
+import { ScreenState } from "./ScreenState";
 import { DesktopAppsDialog, DesktopInfoDialog } from "./DesktopDialogs";
 import { DesktopKeyBar, useDesktopHiddenInput } from "./DesktopKeyboard";
 import { DesktopTouchCursor, useDesktopTouch } from "./DesktopTouch";
@@ -261,6 +264,8 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
 
   // ---- Connection ----------------------------------------------------------
 
+  /** Dial again at once while waiting out the retry delay ("Try now"). */
+  const reconnectRef = useRef<(() => void) | null>(null);
   const shouldConnect = active && visible && desktop.status === "running" && vncAvailable;
 
   useEffect(() => {
@@ -361,10 +366,18 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
       }
     };
 
+    reconnectRef.current = () => {
+      if (disposed || !retryTimer) return;
+      retryTimer.cancel();
+      attempt = 0;
+      setConn("connecting");
+      void start();
+    };
     setConn("connecting");
     void start();
     return () => {
       disposed = true;
+      reconnectRef.current = null;
       retryTimer?.cancel();
       drop();
       setConn("idle");
@@ -806,81 +819,67 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
 
   let overlay: React.ReactNode = null;
   const restartButton = (
-    <button
-      type="button"
-      onClick={restart}
-      disabled={busy !== null || !api}
-      className="flex items-center gap-1.5 rounded-md border border-neutral-700 px-3 py-1.5 text-xs text-neutral-200 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50 coarse:min-h-10 coarse:px-4"
-    >
-      {busy === "restart" ? <Loader2 size={14} className="animate-spin" /> : <RotateCw size={14} />}
-      Restart
-    </button>
-  );
-  // Why it stopped or failed (a host exit, a VM that restarted or went away).
-  const errorNote = desktop.error && (
-    <pre className="max-h-40 w-full max-w-lg overflow-auto whitespace-pre-wrap break-words rounded border border-neutral-800 bg-neutral-900 p-2 text-left font-mono text-[11px] text-neutral-300">
-      {desktop.error}
-    </pre>
+    <Button size="sm" onClick={restart} disabled={busy !== null || !api}>
+      {busy === "restart" ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : <RotateCw size={14} />}
+      {desktop.status === "stopped" ? "Start again" : "Restart"}
+    </Button>
   );
   if (!vncAvailable) {
-    overlay = <span>Desktop tabs require a remote (HTTP) connection.</span>;
-  } else if (desktop.status === "starting") {
     overlay = (
-      <>
-        <Loader2 size={20} className="animate-spin text-neutral-500 motion-reduce:animate-none" />
-        <span>Starting desktop…</span>
-        {/* boxes: what a VM desktop is waiting on (its VM, the desktop packages' install). */}
-        {desktop.statusDetail && <span className="w-full max-w-sm truncate text-xs text-neutral-500">{desktop.statusDetail}</span>}
-      </>
+      <ScreenState
+        icon={<MonitorOff size={24} strokeWidth={1.6} />}
+        title="This connection can't show desktops"
+        description="Desktop tabs require a remote (HTTP) connection. Open this server by its web address to see it."
+      />
     );
+  } else if (desktop.status === "starting") {
+    // boxes: the detail is what a VM desktop is waiting on (its VM, the desktop packages' install).
+    overlay = <ScreenState working title="Starting the desktop" description={desktop.statusDetail ?? "It opens here as soon as its display is up."} />;
   } else if (desktop.status === "stopped") {
+    // The detail is why it stopped (a host exit, a VM that restarted or went away).
     overlay = (
-      <>
-        <Power size={20} className="text-neutral-500" />
-        <span>Desktop stopped</span>
-        {errorNote}
-        {restartButton}
-      </>
+      <ScreenState
+        icon={<Power size={24} strokeWidth={1.6} />}
+        title="Desktop stopped"
+        description="Its apps closed with it. Starting it again gives you an empty display."
+        detail={desktop.error}
+        action={restartButton}
+      />
     );
   } else if (desktop.status === "error") {
     overlay = (
-      <>
-        <span className="text-danger">Desktop failed</span>
-        {errorNote}
-        {installHint && (
-          <div className="flex w-full max-w-lg flex-col gap-1 text-left">
-            <span className="text-xs text-neutral-500">{desktop.box ? "In the VM:" : "Missing host tools — install with:"}</span>
-            <code className="select-all break-all rounded border border-neutral-800 bg-neutral-900 p-2 font-mono text-[11px] text-neutral-300">
-              {installHint}
-            </code>
-          </div>
-        )}
-        {restartButton}
-      </>
+      <ScreenState
+        icon={<TriangleAlert size={24} strokeWidth={1.6} className="text-danger" />}
+        title="The desktop failed"
+        description={installHint ? "Some of the tools it needs are missing. Install them, then restart it." : undefined}
+        detail={desktop.error}
+        command={installHint ? { label: desktop.box ? "Run in the VM" : "Run on the server", text: installHint } : null}
+        action={restartButton}
+      />
     );
   } else if (desktop.box && !desktop.box.connected) {
     // boxes: the VM's link is down; the desktop keeps running there.
     overlay = (
-      <>
-        <Loader2 size={20} className="animate-spin text-neutral-500" />
-        <span>The VM is not connected</span>
-        <span className="max-w-sm text-xs text-neutral-500">The desktop keeps running there; the view comes back with the VM.</span>
-      </>
+      <ScreenState
+        working
+        title="Waiting for the VM"
+        description="The VM is not connected. The desktop keeps running there; the view comes back with the VM."
+      />
     );
   } else if (conn === "connecting" || conn === "idle") {
-    overlay = active ? (
-      <>
-        <Loader2 size={20} className="animate-spin text-neutral-500" />
-        <span>Connecting…</span>
-      </>
-    ) : null;
+    overlay = active ? <ScreenState working title="Connecting to the desktop" /> : null;
   } else if (conn === "reconnecting") {
     overlay = (
-      <>
-        <Loader2 size={20} className="animate-spin text-neutral-500" />
-        <span>Reconnecting…</span>
-        {connError && <span className="max-w-sm text-xs text-neutral-500">{connError}</span>}
-      </>
+      <ScreenState
+        working
+        title="Reconnecting"
+        description={connError ?? "The connection dropped. The desktop and its apps keep running."}
+        action={
+          <Button size="sm" variant="secondary" onClick={() => reconnectRef.current?.()}>
+            <RotateCw size={14} /> Try now
+          </Button>
+        }
+      />
     );
   }
 
@@ -928,17 +927,11 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
         handoff={<DesktopHandoffControls handoff={handoff} narrow={narrow} />}
       />
       {actionError && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-neutral-800 bg-danger-soft px-3 py-1 text-xs text-danger" data-desktop-handoff="">
-          <span className="min-w-0 flex-1 truncate" title={actionError}>
-            {actionError}
-          </span>
-          <button
-            type="button"
-            onClick={() => setActionError(null)}
-            className="shrink-0 rounded underline underline-offset-2 focus:outline-none focus-visible:ring-1 focus-visible:ring-danger coarse:-my-1 coarse:min-h-8 coarse:px-1"
-          >
-            Dismiss
-          </button>
+        <div role="alert" className="flex shrink-0 items-start gap-2 bg-danger-soft/50 py-1 pl-3 pr-1 text-xs text-danger" data-desktop-handoff="">
+          <span className="min-w-0 flex-1 py-1 [overflow-wrap:anywhere] coarse:py-3">{actionError}</span>
+          <IconButton label="Dismiss" onClick={() => setActionError(null)} className="h-6 w-6 text-danger">
+            <X size={14} />
+          </IconButton>
         </div>
       )}
       <div
@@ -961,9 +954,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
           displayToClient={(x, y) => clientRef.current?.displayToClient(x, y) ?? null}
         />
         {overlay && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-neutral-950/90 px-4 py-6 text-center text-sm text-neutral-400">
-            {overlay}
-          </div>
+          <div className="absolute inset-0 bg-neutral-950">{overlay}</div>
         )}
         {/* Invisible ON-SCREEN input for the touch keyboard (iOS won't raise the
             keyboard for far-offscreen fields): 1×1 px, opacity 0, 16px font so

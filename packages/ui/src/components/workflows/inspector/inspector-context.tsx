@@ -2,7 +2,7 @@
  * What every inspector form reads: the block, the workflow around it, how to
  * change either (one undo step per field burst), the completion scope of its
  * templates, and its validation problems by field — plus the inspector-aware
- * form pieces: a Section that counts its problems and opens itself when a
+ * form pieces: a section that counts its problems and opens itself when a
  * problem in it is picked (`InspectorSection`), and a Field that anchors and
  * shows its own messages (`ConfigField`).
  */
@@ -14,7 +14,8 @@ import type { Workflow, WorkflowNode, WorkflowProblem } from "@orquester/api";
 import type { WorkflowEditor } from "../../../lib/workflows/editor-store";
 import type { CompletionScope } from "../../../lib/workflows/inspector-autocomplete";
 import { updateNode } from "../canvas/ops";
-import { Field, Section, type ProblemCounts } from "../ui/controls";
+import { Field, type ProblemCounts } from "../ui/controls";
+import { FormSection } from "./form";
 
 /** A request to bring a field into view: sections whose anchors cover `field` open. `nonce` makes a repeat pick a new request. */
 export interface InspectorReveal {
@@ -67,6 +68,11 @@ export function countProblems(problems: readonly WorkflowProblem[], prefixes: re
   return { errors, warnings };
 }
 
+/** A problem as a sentence for the block's own form: without the "BlockName: " in front, starting with a capital. */
+export function problemText(problem: Pick<WorkflowProblem, "message">): string {
+  return problem.message.replace(/^[A-Za-z][A-Za-z0-9_]*: /, "").replace(/^[a-z](?=[a-z\s-])/, (first) => first.toUpperCase());
+}
+
 /** The problems on `field` and everything under it (`config.chain.0` covers `config.chain.0.model`). */
 export function problemsAt(problems: readonly WorkflowProblem[], field: string): WorkflowProblem[] {
   return problems.filter(
@@ -79,8 +85,7 @@ export function fieldMessages(problems: readonly WorkflowProblem[], field: strin
   const at = problemsAt(problems, field);
   const error = at.find((problem) => problem.severity === "error");
   const warning = at.find((problem) => problem.severity === "warning");
-  const strip = (message: string): string => message.replace(/^[A-Za-z][A-Za-z0-9_]*: /, "");
-  return { error: error ? strip(error.message) : null, warning: warning ? strip(warning.message) : null };
+  return { error: error ? problemText(error) : null, warning: warning ? problemText(warning) : null };
 }
 
 /** `fieldMessages` for the inspected block: the first error and the first warning on `field` or under it. */
@@ -155,53 +160,41 @@ export function useNodeSetter(): (patch: Record<string, unknown>, key: string) =
 }
 
 /** Marks a region of a form as the home of a validation field, so a problem can focus it. */
-export const FieldAnchor: React.FC<{ field: string; children: React.ReactNode; className?: string }> = ({
-  field,
-  children,
-  className
-}) => (
-  <div data-wf-field={field} className={className}>
+export const FieldAnchor: React.FC<{
+  field: string;
+  /** The item's stable key when this is one row of a list (`useMoveFocus`). */
+  item?: number;
+  children: React.ReactNode;
+  className?: string;
+}> = ({ field, item, children, className }) => (
+  <div data-wf-field={field} data-item={item} className={className}>
     {children}
   </div>
 );
 
 /**
- * A collapsible inspector Section (see `Section`) that knows which fields it
- * holds: `anchors` are field-path prefixes ("config.chain", "retry"); their
- * problems show as count pills, and it opens itself when errors appear in it or
- * a picked problem's field is under one of them. `collapsible={false}` makes a
- * plain titled section that still shows the counts.
+ * A `FormSection` that knows which fields it holds: `anchors` are field-path
+ * prefixes ("config.chain", "retry"); their problems show as count pills, and
+ * it opens itself when errors appear in it or a picked problem's field is
+ * under one of them. `collapsible={false}` makes a plain group, for the one
+ * section of a block that has nothing to fold away.
  */
 export const InspectorSection: React.FC<{
-  title: React.ReactNode;
+  title?: React.ReactNode;
   anchors: readonly string[];
   summary?: React.ReactNode;
   description?: React.ReactNode;
+  help?: React.ReactNode;
   aside?: React.ReactNode;
   defaultOpen?: boolean;
   collapsible?: boolean;
   sticky?: boolean;
   className?: string;
   children: React.ReactNode;
-}> = ({ title, anchors, summary, description, aside, defaultOpen = false, collapsible = true, sticky, className, children }) => {
+}> = ({ anchors, defaultOpen = false, collapsible = true, ...section }) => {
   const problems = useSectionProblems(anchors);
   const [open, setOpen] = useRevealOpen(anchors, defaultOpen);
-  return (
-    <Section
-      title={title}
-      summary={summary}
-      description={description}
-      aside={aside}
-      collapsible={collapsible}
-      open={collapsible ? open : undefined}
-      onOpenChange={setOpen}
-      problems={problems}
-      sticky={sticky}
-      className={className}
-    >
-      {children}
-    </Section>
-  );
+  return <FormSection {...section} collapsible={collapsible} open={!collapsible || open} onOpenChange={setOpen} problems={problems} />;
 };
 
 /**

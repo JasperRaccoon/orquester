@@ -1,8 +1,12 @@
 // Adapted from T3 Code (MIT): apps/web/src/components/chat/ComposerFooterControls.tsx
 /**
- * The composer's resting controls (§7.4): attach, the rewind picker, the model,
- * option, permission-mode, plan, profile and account chips, and the "When you
- * return" compaction chip.
+ * The composer's row of choices (§7.4), one sentence with the send button at
+ * its end: the "+" menu, the access level, then only what differs from the
+ * default (plan mode, an Agent Profile, an account, the "When you return"
+ * compaction), and on the right the model with how it runs.
+ *
+ * It never scrolls and never wraps: on a phone or in a narrow pane the words
+ * beside the icons go first, then the model's name is cut.
  *
  * Its own memoised component so typing does not re-render it: the draft lives
  * in `ChatComposer`, and nothing here reads the draft's text. Every prop is a
@@ -12,24 +16,32 @@
  */
 
 import React from "react";
-import { ChevronLeft, ChevronRight, Paperclip } from "lucide-react";
 import type {
   InteractionMode,
   ModelSelection,
   ProviderSnapshot,
-  RuntimeMode,
-  SelectProviderOptionDescriptor
+  RuntimeMode
 } from "@orquester/api/agent-chat";
 
-import { cn } from "../../../lib/cn";
 import type { ChatAccountOption } from "../../../lib/agent-chat/account-switch";
 import type { AgentChatActions } from "../../../lib/agent-chat/contracts";
 import type { RewindTarget } from "../../../lib/agent-chat/rewind.logic";
-import { AccountChip, ModelChip, OptionChip, PlanChip, RuntimeModeChip } from "./ComposerChips";
-import { optionDescriptors, resolveSelectedModel } from "./composer-model";
+import { useUsageNow } from "../../../hooks/use-usage-display";
+import { ComposerAddMenu } from "./ComposerAddMenu";
+import {
+  AccountChip,
+  accountShownInRow,
+  ModelChip,
+  PlanChip,
+  RuntimeModeChip,
+  type AccountChipProps,
+  type RequestedControl
+} from "./ComposerChips";
+import { resolveSelectedModel } from "./composer-model";
+import type { ComposerSchedule } from "./ComposerSchedule";
 import { ProfileChip, type ProfileChipProps } from "./ProfileChip";
 import { ResumeCompactionChip } from "./ResumeCompactionChip";
-import { RewindControl } from "./RewindControl";
+import { rewindPickerEnabled } from "./RewindControl";
 
 export interface ComposerFooterControlsProps {
   /** A revert is rewriting the thread: every control waits (§7.5). */
@@ -66,100 +78,40 @@ export interface ComposerFooterControlsProps {
   actions: Pick<AgentChatActions, "setMode" | "setProfile" | "setAccount">;
   /** A refused switch is said on the composer's status line. */
   onNotice: (text: string) => void;
+  /** Why the draft cannot be sent later now; null when it can. */
+  scheduleBlocked: string | null;
+  /** Absent: no "Send later". */
+  onSchedule?: ComposerSchedule["onSchedule"] | undefined;
+  /** What `openControl` is opening, so a control that absorbed several opens at the right place. */
+  requested: RequestedControl;
 }
 
 const NO_MODELS: NonNullable<ProviderSnapshot["models"]> = [];
 
-/**
- * One sideways-scrolling row — on a touch screen, and below `sm` whatever the
- * pointer — with the scrollbar hidden and an edge faded while chips sit past
- * it. Spelled out per variant because Tailwind only sees literal classes.
- */
-const STRIP = [
-  // `p-0.5 -m-0.5`: a scroller clips at its padding box, so without the
-  // margin a focused chip's ring was shaved off on every side.
-  "coarse:flex-nowrap coarse:overflow-x-auto coarse:overscroll-x-contain coarse:[scrollbar-width:none]",
-  "coarse:[&::-webkit-scrollbar]:hidden coarse:[&>*]:shrink-0 coarse:-m-0.5 coarse:p-0.5",
-  "max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain max-sm:[scrollbar-width:none]",
-  "max-sm:[&::-webkit-scrollbar]:hidden max-sm:[&>*]:shrink-0 max-sm:-m-0.5 max-sm:p-0.5",
-  "coarse:data-[fade-end=true]:[mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)]",
-  "coarse:data-[fade-start=true]:[mask-image:linear-gradient(to_right,transparent,black_1.5rem)]",
-  "coarse:data-[fade-start=true]:data-[fade-end=true]:[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%-1.5rem),transparent)]",
-  "max-sm:data-[fade-end=true]:[mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)]",
-  "max-sm:data-[fade-start=true]:[mask-image:linear-gradient(to_right,transparent,black_1.5rem)]",
-  "max-sm:data-[fade-start=true]:data-[fade-end=true]:[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%-1.5rem),transparent)]",
-  // The same in a narrow composer on a wide screen (a grid-view pane, a
-  // squeezed split): the footer row is the size container. Wrapped there, the
-  // chips stacked one per row, each cut to a letter or two.
-  "[@container(max-width:30rem)]:flex-nowrap [@container(max-width:30rem)]:overflow-x-auto [@container(max-width:30rem)]:overscroll-x-contain [@container(max-width:30rem)]:[scrollbar-width:none]",
-  "[@container(max-width:30rem)]:[&::-webkit-scrollbar]:hidden [@container(max-width:30rem)]:[&>*]:shrink-0 [@container(max-width:30rem)]:-m-0.5 [@container(max-width:30rem)]:p-0.5",
-  "[@container(max-width:30rem)]:data-[fade-end=true]:[mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)]",
-  "[@container(max-width:30rem)]:data-[fade-start=true]:[mask-image:linear-gradient(to_right,transparent,black_1.5rem)]",
-  "[@container(max-width:30rem)]:data-[fade-start=true]:data-[fade-end=true]:[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%-1.5rem),transparent)]"
-].join(" ");
-
-/**
- * Marks which ends of the chip row have chips scrolled out of sight
- * (`data-fade-start` / `data-fade-end`), so the row fades exactly those edges.
- * Re-read on scroll, on resize and after every render (chips come and go with
- * the provider). The marks are written straight onto the element rather than
- * kept as state: a scroll never re-renders the bar, and a measurement can
- * never feed back into a render.
- */
-function useScrollStripEdges(): {
-  ref: React.RefCallback<HTMLDivElement>;
-  onScroll: () => void;
-  page: (direction: 1 | -1) => void;
-} {
-  const node = React.useRef<HTMLDivElement | null>(null);
-  const measure = React.useCallback(() => {
-    const element = node.current;
-    if (!element) return;
-    const max = element.scrollWidth - element.clientWidth;
-    const mark = (name: string, on: boolean) => {
-      if (on) element.setAttribute(name, "true");
-      else element.removeAttribute(name);
-    };
-    mark("data-fade-start", max > 1 && element.scrollLeft > 1);
-    mark("data-fade-end", max > 1 && element.scrollLeft < max - 1);
-  }, []);
-  React.useLayoutEffect(measure);
-  const observer = React.useRef<ResizeObserver | null>(null);
-  const ref = React.useCallback(
-    (element: HTMLDivElement | null) => {
-      observer.current?.disconnect();
-      observer.current = null;
-      node.current = element;
-      if (!element || typeof ResizeObserver === "undefined") return;
-      const watch = new ResizeObserver(measure);
-      watch.observe(element);
-      observer.current = watch;
-    },
-    [measure]
-  );
-  const page = React.useCallback((direction: 1 | -1) => {
-    const element = node.current;
-    if (!element) return;
-    const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    element.scrollBy({ left: direction * element.clientWidth * 0.7, behavior: smooth ? "smooth" : "auto" });
-  }, []);
-  return { ref, onScroll: measure, page };
-}
-
-/**
- * The visible "more this way" cue at an end of the chip strip, shown only
- * while chips sit past that edge (`peer-data-[fade-*]`). A fade alone was not
- * enough: on a phone the row could end exactly between two borderless chips,
- * leaving nothing on screen to say the effort, access, plan, profile and
- * account chips were there to swipe to. A tap pages the strip; keyboard users
- * reach every chip by Tab (which scrolls it), so the cue stays out of the tab
- * order and the accessibility tree.
- */
-const EDGE_CUE =
-  "pointer-events-auto absolute inset-y-0 hidden w-7 items-center coarse:w-10 text-neutral-500 hover:text-neutral-200 focus:outline-none";
-
 function failureText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
+}
+
+/** The composer's row at or under this has no room for both the access level and plan mode. */
+const TINY_ROW_REM = 18;
+
+/** Whether the composer's whole row (this bar and the send button beside it) is that narrow. */
+function useRowIsTiny(ref: React.RefObject<HTMLElement>): boolean {
+  const [tiny, setTiny] = React.useState(false);
+  React.useLayoutEffect(() => {
+    const row = ref.current?.parentElement;
+    if (!row || typeof ResizeObserver === "undefined") return;
+    const measure = (): void => {
+      // A hidden tab has no width: it keeps its last answer.
+      if (row.clientWidth === 0) return;
+      setTiny(row.clientWidth <= TINY_ROW_REM * parseFloat(getComputedStyle(document.documentElement).fontSize || "16"));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [ref]);
+  return tiny;
 }
 
 export const ComposerFooterControls = React.memo(function ComposerFooterControls({
@@ -190,171 +142,127 @@ export const ComposerFooterControls = React.memo(function ComposerFooterControls
   keepFullHistory,
   onToggleFullHistory,
   actions,
-  onNotice
+  onNotice,
+  scheduleBlocked,
+  onSchedule,
+  requested
 }: ComposerFooterControlsProps): React.ReactElement {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const now = useUsageNow();
   const models = provider?.models ?? NO_MODELS;
   const selectedModel = resolveSelectedModel(models, modelSelection);
-  const selectDescriptors = React.useMemo(
-    () =>
-      optionDescriptors(selectedModel).filter(
-        (descriptor): descriptor is SelectProviderOptionDescriptor => descriptor.type === "select"
-      ),
-    [selectedModel]
-  );
+  const planning = showPlanModeToggle && interactionMode === "plan";
+  // The narrowest phones have room for one of the two chips: plan mode is the
+  // news, and the access level moves into the "+" menu.
+  const rowRef = React.useRef<HTMLDivElement>(null);
+  const modeInMenu = useRowIsTiny(rowRef) && planning;
+  const changeRuntimeMode = (mode: RuntimeMode): void => {
+    void actions.setMode({ runtimeMode: mode }).catch((error: unknown) => {
+      onNotice(failureText(error, "Could not change the permission mode."));
+    });
+  };
 
-  const strip = useScrollStripEdges();
+  const profile: ProfileChipProps | null = profileChip
+    ? {
+        ...profileChip,
+        canSwitch: profileChip.canSwitch && !reverting,
+        onChange: (next) => {
+          void actions.setProfile({ profileId: next }).catch((error: unknown) => {
+            onNotice(failureText(error, "Could not switch the profile."));
+          });
+        },
+        returnFocusTo
+      }
+    : null;
+  const profileInRow = profile !== null && profile.selectedId !== null;
+
+  const account: AccountChipProps | null = accountLabel
+    ? {
+        label: accountLabel,
+        ...(accountOptions ? { options: accountOptions } : {}),
+        ...(accountId !== undefined ? { selectedId: accountId } : {}),
+        canSwitch: accountSwitchEnabled === true && !reverting,
+        disabledReason: accountSwitchRefusal ?? null,
+        ...(accountNote ? { note: accountNote } : {}),
+        ...(accountOptions
+          ? {
+              onChange: (next: string) => {
+                void actions.setAccount({ accountId: next }).catch((error: unknown) => {
+                  onNotice(failureText(error, "Could not switch the account."));
+                });
+              }
+            }
+          : {}),
+        returnFocusTo
+      }
+    : null;
+  const accountInRow = account !== null && accountShownInRow(account, now);
 
   return (
-    <div className="relative flex min-w-0">
-      <div
-        ref={strip.ref}
-        onScroll={strip.onScroll}
-        data-chat-composer-resting-controls="true"
-        className={cn(
-          "peer flex min-w-0 items-center gap-0.5",
-          // With a mouse the chips wrap onto a second row when the box is narrow.
-          // On a phone, or anywhere touch drives, they stay ONE row that swipes
-          // sideways: wrapped, they stacked four or five rows deep and pushed the
-          // draft up half the screen. A faded edge and its chevron say there is more.
-          "flex-wrap",
-          STRIP
-        )}
-      >
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          className="hidden"
-          onChange={(event) => {
-            const files = Array.from(event.target.files ?? []);
-            event.target.value = "";
-            onPickFiles(files);
-          }}
-        />
-        <button
-          type="button"
-          data-composer-shortcut="attach"
-          aria-label="Attach files"
-          title="Attach files"
-          disabled={reverting || attachmentsFull}
-          onClick={() => fileInputRef.current?.click()}
-          className={cn(
-            "ac-press inline-flex h-7 w-7 items-center justify-center rounded-md coarse:h-10 coarse:w-10",
-            "text-neutral-500 hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-            "disabled:pointer-events-none disabled:opacity-40"
-          )}
-        >
-          <Paperclip size={14} aria-hidden className="coarse:h-4 coarse:w-4" />
-        </button>
-        {/* The rewind picker — the double Escape's destination (§5.5).
-            Renders nothing while there is no message to go back to. */}
-        <RewindControl
-          targets={rewindTargets}
-          isTurnActive={isTurnActive}
-          reverting={reverting}
-          hasPendingRequest={hasPendingRequest}
-          isSending={isSending}
-          onRewind={onRewind}
-          returnFocusTo={returnFocusTo}
-        />
-
-        <ModelChip
-          models={models}
-          selection={modelSelection}
-          selectedModel={selectedModel}
+    <div ref={rowRef} data-chat-composer-resting-controls="true" className="flex min-w-0 flex-1 items-center gap-0.5">
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = "";
+          onPickFiles(files);
+        }}
+      />
+      <ComposerAddMenu
+        disabled={reverting}
+        onAttach={() => fileInputRef.current?.click()}
+        attachmentsFull={attachmentsFull}
+        schedule={onSchedule ? { disabledReason: scheduleBlocked, onSchedule } : null}
+        rewind={
+          rewindTargets.length > 0
+            ? {
+                targets: rewindTargets,
+                enabled: rewindPickerEnabled({
+                  targetCount: rewindTargets.length,
+                  isTurnActive,
+                  reverting,
+                  hasPendingRequest,
+                  isSending
+                }),
+                onRewind
+              }
+            : null
+        }
+        permissions={modeInMenu ? { mode: runtimeMode, onChange: changeRuntimeMode } : null}
+        plan={showPlanModeToggle && !planning ? { on: false, onChange: onPlanModeChange } : null}
+        // Always both: the row hides its own where it is narrow.
+        profile={profile}
+        account={account}
+        returnFocusTo={returnFocusTo}
+        requested={requested}
+      />
+      {modeInMenu ? null : (
+        <RuntimeModeChip mode={runtimeMode} disabled={reverting} onChange={changeRuntimeMode} returnFocusTo={returnFocusTo} />
+      )}
+      {planning ? <PlanChip disabled={reverting} onChange={onPlanModeChange} /> : null}
+      {profile && profileInRow ? <ProfileChip {...profile} /> : null}
+      {account && accountInRow ? <AccountChip {...account} /> : null}
+      {resumeCompactionTokens !== null ? (
+        <ResumeCompactionChip
+          tokens={resumeCompactionTokens}
+          keepFullHistory={keepFullHistory}
           disabled={reverting}
-          onChange={onModelSelectionChange}
-          returnFocusTo={returnFocusTo}
+          onToggle={onToggleFullHistory}
         />
-        {selectDescriptors.map((descriptor) => (
-          <OptionChip
-            key={descriptor.id}
-            descriptor={descriptor}
-            selection={modelSelection}
-            fallbackModelSlug={selectedModel?.slug ?? ""}
-            disabled={reverting}
-            onChange={onModelSelectionChange}
-            returnFocusTo={returnFocusTo}
-          />
-        ))}
-        <RuntimeModeChip
-          mode={runtimeMode}
-          disabled={reverting}
-          onChange={(mode) => {
-            void actions.setMode({ runtimeMode: mode }).catch((error: unknown) => {
-              onNotice(failureText(error, "Could not change the permission mode."));
-            });
-          }}
-          returnFocusTo={returnFocusTo}
-        />
-        {showPlanModeToggle ? (
-          <PlanChip interactionMode={interactionMode} disabled={reverting} onChange={onPlanModeChange} />
-        ) : null}
-        {profileChip ? (
-          <ProfileChip
-            {...profileChip}
-            canSwitch={profileChip.canSwitch && !reverting}
-            onChange={(next) => {
-              void actions.setProfile({ profileId: next }).catch((error: unknown) => {
-                onNotice(failureText(error, "Could not switch the profile."));
-              });
-            }}
-            returnFocusTo={returnFocusTo}
-          />
-        ) : null}
-        {accountLabel ? (
-          <AccountChip
-            label={accountLabel}
-            {...(accountOptions ? { options: accountOptions } : {})}
-            {...(accountId !== undefined ? { selectedId: accountId } : {})}
-            canSwitch={accountSwitchEnabled === true && !reverting}
-            disabledReason={accountSwitchRefusal}
-            {...(accountNote ? { note: accountNote } : {})}
-            {...(accountOptions
-              ? {
-                  onChange: (next: string) => {
-                    void actions.setAccount({ accountId: next }).catch((error: unknown) => {
-                      onNotice(failureText(error, "Could not switch the account."));
-                    });
-                  }
-                }
-              : {})}
-            returnFocusTo={returnFocusTo}
-          />
-        ) : null}
-        {resumeCompactionTokens !== null ? (
-          <ResumeCompactionChip
-            tokens={resumeCompactionTokens}
-            keepFullHistory={keepFullHistory}
-            disabled={reverting}
-            onToggle={onToggleFullHistory}
-          />
-        ) : null}
-      </div>
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-hidden
-        // Keep focus (and a phone's keyboard) in the draft.
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={() => strip.page(-1)}
-        className={cn(EDGE_CUE, "left-0 justify-start bg-gradient-to-r from-neutral-900 from-50% to-transparent peer-data-[fade-start=true]:flex")}
-      >
-        <ChevronLeft size={14} />
-      </button>
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-hidden
-        // Keep focus (and a phone's keyboard) in the draft.
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={() => strip.page(1)}
-        className={cn(EDGE_CUE, "right-0 justify-end bg-gradient-to-l from-neutral-900 from-50% to-transparent peer-data-[fade-end=true]:flex")}
-      >
-        <ChevronRight size={14} />
-      </button>
+      ) : null}
+      <span className="min-w-1 flex-1" />
+      <ModelChip
+        models={models}
+        selection={modelSelection}
+        selectedModel={selectedModel}
+        disabled={reverting}
+        onChange={onModelSelectionChange}
+        returnFocusTo={returnFocusTo}
+        requested={requested}
+      />
     </div>
   );
 });

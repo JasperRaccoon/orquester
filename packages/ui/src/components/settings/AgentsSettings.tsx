@@ -1,22 +1,26 @@
 import { ANTIGRAVITY_LOGIN } from "@orquester/api/agent-chat";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Boxes, Download, Loader2, MessageSquare, RefreshCw } from "lucide-react";
+import { Bot, Download, Loader2, RefreshCw } from "lucide-react";
 import type { RegistryEntry, SubagentCacheTtlStatus } from "@orquester/api";
 import type { AgentPrefs } from "@orquester/config";
-import { Button, Input } from "../ui";
+import { ActivityPulse, Button, Input } from "../ui";
 import { getRegistryIcon } from "../../icons";
 import { useProviderSnapshot } from "../../lib/agent-chat/hooks";
 import { refreshProvider } from "../../lib/agent-chat/providers";
 import { useRegistry } from "../../hooks";
 import { useAppStore } from "../../store/app";
 import { describeSubagentCacheTtl } from "../../lib/subagent-cache-ttl";
-import { Badge, EmptyState, SegmentedControl, SettingRow, SettingsPage, SettingsSection } from "./primitives";
+import { Badge, EmptyState, SegmentedControl, SettingRow, SettingsPage, SettingsSection, useSave } from "./primitives";
+import { useAgentPrefs } from "./use-agent-prefs";
 
 const CACHE_TTL_OPTIONS: { value: AgentPrefs["claudeSubagentCacheTtl"]; label: string; title: string }[] = [
   { value: "auto", label: "Auto", title: "Pick the cheaper one from recent subagent usage, re-checked every week" },
   { value: "1h", label: "Always 1h", title: "Subagents always keep their prompt cache for an hour" },
   { value: "5m", label: "Always 5m", title: "Subagents always keep their prompt cache for 5 minutes" }
 ];
+
+/** "2.1.354" out of "2.1.354 (Claude Code)" or "codex-cli 0.177.1"; a version with no such number stays whole. */
+const shortVersion = (version: string) => version.match(/\d+(?:\.\d+)+(?:-[\w.]+)?/)?.[0] ?? version;
 
 const firstLine = (text: string) => text.split("\n").find((l) => l.trim())?.trim().slice(0, 80) ?? "";
 
@@ -28,8 +32,9 @@ const firstLine = (text: string) => text.split("\n").find((l) => l.trim())?.trim
 export const AgentsSettings: React.FC = () => {
   const registry = useRegistry();
   // Named `agentPrefs`, not `agents`: the registry entries are the agents here.
-  const agentPrefs = useAppStore((s) => s.appConfig.agents);
-  const updateAgentPrefs = useAppStore((s) => s.updateAgentPrefs);
+  const [agentPrefs, saveAgentPrefs] = useAgentPrefs();
+  const timeoutSave = useSave();
+  const cacheSave = useSave();
   const [timeoutDraft, setTimeoutDraft] = useState(String(agentPrefs.claudeTimeoutMinutes));
 
   // Re-sync when the value changes underneath us: it lives in the daemon's
@@ -48,7 +53,7 @@ export const AgentsSettings: React.FC = () => {
       return false;
     }
     if (next !== agentPrefs.claudeTimeoutMinutes) {
-      void updateAgentPrefs({ ...agentPrefs, claudeTimeoutMinutes: next });
+      timeoutSave.run(() => saveAgentPrefs({ claudeTimeoutMinutes: next }));
     }
     return true;
   };
@@ -85,9 +90,8 @@ export const AgentsSettings: React.FC = () => {
   }, [loadCacheTtlStatus]);
 
   const setCacheTtl = async (mode: AgentPrefs["claudeSubagentCacheTtl"]) => {
-    if (mode === agentPrefs.claudeSubagentCacheTtl) return;
     // The daemon answers for the mode it has stored, so ask once the save landed.
-    await updateAgentPrefs({ ...agentPrefs, claudeSubagentCacheTtl: mode });
+    await saveAgentPrefs({ claudeSubagentCacheTtl: mode });
     await loadCacheTtlStatus();
   };
   const cacheTtlAuto = agentPrefs.claudeSubagentCacheTtl === "auto";
@@ -96,17 +100,13 @@ export const AgentsSettings: React.FC = () => {
   const available = registry.agents.filter((a) => !a.enabled);
 
   return (
-    <SettingsPage title="Harnesses" description="Install and update the agent CLIs this server can launch.">
-      <SettingsSection
-        title="Installed"
-        description="Detected on the server and ready to launch."
-        actions={<Badge>{installed.length}</Badge>}
-      >
+    <SettingsPage title="Harnesses" description="The agent CLIs on this server.">
+      <SettingsSection title="Installed">
         {installed.length === 0 ? (
           <EmptyState
-            icon={<Boxes size={18} />}
-            title="No harnesses installed"
-            description="Install one from the list below to start agent sessions."
+            icon={<Bot size={20} />}
+            title="No agent is installed"
+            description="Install one below to start a chat."
           />
         ) : (
           installed.map((agent) => <HarnessRow key={agent.id} agent={agent} />)
@@ -114,61 +114,59 @@ export const AgentsSettings: React.FC = () => {
       </SettingsSection>
 
       {available.length > 0 && (
-        <SettingsSection
-          title="Available"
-          description="Not found on the server. Installing runs the command shown on the server."
-          actions={<Badge>{available.length}</Badge>}
-        >
+        <SettingsSection title="Available" description="Install runs the command shown, on the server.">
           {available.map((agent) => (
             <HarnessRow key={agent.id} agent={agent} />
           ))}
         </SettingsSection>
       )}
 
-      <SettingsSection title="Harness options">
+      <SettingsSection title="Claude options" description="For sessions started from now on." scope="server">
         <SettingRow
           label="Claude stream timeout"
           htmlFor="claude-stream-timeout"
-          description="How long an idle Claude stream may stall before the harness aborts it. Applies to every Claude session launched here and its subagents; 30 is the most the harness honors. Takes effect for newly launched sessions."
+          description="Give up on a reply that stalls this long, from 1 to 30 minutes."
+          details={<p>Applies to every Claude session started here and its subagents. Claude honours 30 minutes at most.</p>}
+          save={timeoutSave.state}
         >
-          <div className="flex items-center gap-2">
-            <Input
-              id="claude-stream-timeout"
-              className="w-16 text-right tabular-nums"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={30}
-              value={timeoutDraft}
-              onChange={(e) => setTimeoutDraft(e.target.value)}
-              onBlur={commitTimeout}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-            />
-            <span className="text-xs text-neutral-500">
-              min <span className="text-neutral-600">· 1–30</span>
-            </span>
-          </div>
+          <Input
+            id="claude-stream-timeout"
+            className="w-16 text-right tabular-nums"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={30}
+            value={timeoutDraft}
+            onChange={(e) => setTimeoutDraft(e.target.value)}
+            onBlur={commitTimeout}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+            }}
+          />
+          <span className="text-xs text-neutral-400">min</span>
         </SettingRow>
         <SettingRow
           label="Subagent cache lifetime"
           description={
             <>
-              How long Claude subagents keep their prompt cache. 1h costs more on every cache write and only pays
-              off when subagents often wait more than 5 minutes between requests, on long builds or tests. Auto
-              compares both on the last 14 days of subagent usage once a week and uses the cheaper one. Takes effect
-              for newly launched sessions.
+              How long subagents keep their prompt cache. Auto picks the cheaper one each week.
               {cacheTtlAuto && cacheTtlStatus?.mode === "auto" && (
-                <span className="mt-1 block text-neutral-400">{describeSubagentCacheTtl(cacheTtlStatus)}</span>
+                <span className="text-neutral-300"> {describeSubagentCacheTtl(cacheTtlStatus)}</span>
               )}
             </>
           }
+          details={
+            <p>
+              An hour costs more on every cache write, and pays off when subagents often wait over 5 minutes between requests,
+              on long builds or tests. Auto compares both on the last 14 days of subagent usage.
+            </p>
+          }
+          save={cacheSave.state}
         >
           <SegmentedControl
             ariaLabel="Subagent cache lifetime"
             value={agentPrefs.claudeSubagentCacheTtl}
-            onChange={(mode) => void setCacheTtl(mode)}
+            onChange={(mode) => mode !== agentPrefs.claudeSubagentCacheTtl && cacheSave.run(() => setCacheTtl(mode))}
             options={CACHE_TTL_OPTIONS}
           />
         </SettingRow>
@@ -197,28 +195,41 @@ function AntigravityLogin() {
       setChecking(false);
     }
   };
+  const note = error
+    ? "Could not check Antigravity. Try again."
+    : signedIn
+      ? provider.models[0]?.slug === "default"
+        ? "Refresh to load your models."
+        : `${provider.models.length} models available`
+      : provider?.auth.status === "unauthenticated"
+        ? checked && !checking
+          ? "No CLI login found. Finish signing in and try again."
+          : null
+        : provider?.status === "error"
+          ? provider.message
+          : null;
   return (
-    <span className="mt-1 flex flex-col items-start gap-1 text-xs">
-      {signedIn ? (
-        <span>Signed in with the Antigravity CLI</span>
-      ) : (
+    <span className="mt-2 flex flex-col items-start gap-1.5">
+      {!signedIn && (
         <>
           <span>Sign in once in a terminal on this host. Enter the Google code only in the CLI.</span>
-          <code className="select-all break-all">{ANTIGRAVITY_LOGIN}</code>
+          <code className="select-all break-all rounded bg-neutral-800/70 px-1.5 py-0.5 font-mono text-neutral-200">{ANTIGRAVITY_LOGIN}</code>
         </>
       )}
-      <Button size="sm" variant="outline" disabled={!api || checking} onClick={() => void check()}>
-        {checking ? "Checking…" : signedIn ? "Refresh models" : "Check sign-in and load models"}
-      </Button>
-      <span role="status">{error ? "Could not check Antigravity. Try again." :
-        signedIn ? (provider.models[0]?.slug === "default" ? "Refresh to load your models." : `${provider.models.length} models available`) :
-        provider?.auth.status === "unauthenticated" ? (checked && !checking ? "No CLI login found. Finish signing in and try again." : null) :
-        provider?.status === "error" ? provider.message : null}</span>
+      <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <Button size="sm" variant="secondary" disabled={!api || checking} onClick={() => void check()}>
+          {checking && <Loader2 size={13} className="animate-spin" />}
+          {checking ? "Checking…" : signedIn ? "Refresh models" : "Check sign-in and load models"}
+        </Button>
+        <span role="status" className={error ? "text-danger" : undefined}>
+          {signedIn && !error ? `Signed in. ${note ?? ""}` : note}
+        </span>
+      </span>
     </span>
   );
 }
 
-/** One agent CLI: identity + status badges on the left, its lifecycle action on the right. */
+/** One agent CLI: what it is, its version and place on the server, and its install or update. */
 const HarnessRow: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
   const installAgent = useAppStore((s) => s.installAgent);
   const updateAgent = useAppStore((s) => s.updateAgent);
@@ -227,31 +238,32 @@ const HarnessRow: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
 
   const label = (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="min-w-0 font-medium text-neutral-100 [overflow-wrap:anywhere]">{agent.name}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{agent.name}</span>
       {agent.enabled && agent.version && (
-        <Badge className="font-mono" title={agent.resolvedBin}>
-          {agent.version}
-        </Badge>
+        <span className="font-mono text-xs font-normal text-neutral-400" title={agent.version}>
+          {shortVersion(agent.version)}
+        </span>
       )}
-      {agent.chat && (
-        <Badge tone="info" icon={<MessageSquare size={10} />} title="Can open agent chat tabs">
-          Chat
-        </Badge>
-      )}
+      {agent.enabled && !agent.chat && <Badge title="Opens in a terminal tab, not as a chat">Terminal only</Badge>}
       {busy ? (
-        <Badge tone="info" icon={<Loader2 size={10} className="animate-spin" />}>
-          {agent.enabled ? "Updating…" : "Installing…"}
-        </Badge>
-      ) : failed ? (
-        <Badge tone="danger" title={agent.installError}>
-          Failed
+        <Badge tone="accent" icon={<ActivityPulse size={8} />}>
+          {agent.enabled ? "Updating" : "Installing"}
         </Badge>
       ) : (
-        !agent.enabled && <Badge>Not installed</Badge>
+        failed && (
+          <Badge tone="danger" title={agent.installError}>
+            Failed
+          </Badge>
+        )
       )}
     </span>
   );
 
+  const path = (text: string) => (
+    <span className="block break-all font-mono text-micro sm:truncate" title={text}>
+      {text}
+    </span>
+  );
   const description = failed ? (
     <span className="block text-danger [overflow-wrap:anywhere] sm:truncate" title={agent.installError}>
       {agent.installError ? firstLine(agent.installError) : "The last install or update did not finish."}
@@ -259,22 +271,18 @@ const HarnessRow: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
   ) : agent.enabled ? (
     agent.resolvedBin && (
       <>
-        <span className="block break-all font-mono text-[11px] sm:truncate" title={agent.resolvedBin}>
-          {agent.resolvedBin}
-        </span>
+        {path(agent.resolvedBin)}
         {agent.id === "agy" && <AntigravityLogin />}
       </>
     )
   ) : agent.installCmd ? (
-    <span className="block break-all font-mono text-[11px] sm:truncate" title={agent.installCmd}>
-      {agent.installCmd}
-    </span>
+    path(agent.installCmd)
   ) : (
-    "No installer available — install it on the server manually."
+    "No installer. Install it on the server by hand."
   );
 
   return (
-    <SettingRow icon={getRegistryIcon("agent", agent.id, 15)} label={label} description={description}>
+    <SettingRow icon={getRegistryIcon("agent", agent.id, 18)} label={label} description={description} className="items-start sm:items-center">
       {busy ? null : failed ? (
         <Button size="sm" variant="outline" onClick={() => void installAgent(agent.id)}>
           <RefreshCw size={13} /> Retry
@@ -290,9 +298,11 @@ const HarnessRow: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
           <RefreshCw size={13} /> Update
         </Button>
       ) : (
-        <Button size="sm" disabled={!agent.installCmd} onClick={() => void installAgent(agent.id)}>
-          <Download size={13} /> Install
-        </Button>
+        agent.installCmd && (
+          <Button size="sm" variant="secondary" onClick={() => void installAgent(agent.id)}>
+            <Download size={13} /> Install
+          </Button>
+        )
       )}
     </SettingRow>
   );

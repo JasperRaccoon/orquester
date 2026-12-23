@@ -49,6 +49,7 @@ import {
   type HttpBodyKind
 } from "../../../lib/workflows/process-settings";
 import { Editor } from "../../files/Editor";
+import { Button } from "../../ui/button";
 import { Dropdown, DropdownEmpty, DropdownItem, DropdownLabel, DropdownSeparator } from "../../ui/dropdown";
 import { Modal, ModalCloseButton } from "../../ui/modal";
 import { FullScreenEditor } from "../phone/FullScreenEditor";
@@ -64,15 +65,14 @@ import {
   ProblemBadge,
   Segmented,
   SelectInput,
-  SmallButton,
   TextInput,
-  FOCUS_RING,
   ToggleRow,
   useReadOnly,
   ViewButton,
   type KeyValueRow
 } from "../ui/controls";
 import { GuideItems, GuideSections, GuideText } from "../ui/GuideText";
+import { Hint, OpenLargerButton } from "./form";
 import {
   ConfigField,
   fieldMessages,
@@ -96,9 +96,11 @@ const SecretPicker: React.FC<{ onPick: (reference: string) => void }> = ({ onPic
       ariaLabel="Insert a secret"
       triggerClassName="rounded-md"
       trigger={
-        <span className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 [.wf-touch_&]:h-9 [.wf-touch_&]:px-2.5">
-          <KeyRound size={11} />
-          Secret
+        <span
+          title="Insert a secret"
+          className="inline-flex h-8 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 [.wf-touch_&]:h-10 [.wf-touch_&]:w-10"
+        >
+          <KeyRound size={14} aria-hidden />
         </span>
       }
     >
@@ -106,7 +108,7 @@ const SecretPicker: React.FC<{ onPick: (reference: string) => void }> = ({ onPic
       {secretNames.length === 0 ? <DropdownEmpty>No secrets yet</DropdownEmpty> : null}
       {secretNames.map((name) => (
         <DropdownItem key={name} onClick={() => onPick(`{{ secrets.${name} }}`)}>
-          <span className="font-mono text-[12px]">{name}</span>
+          <span className="font-mono text-xs">{name}</span>
         </DropdownItem>
       ))}
       <DropdownSeparator />
@@ -137,8 +139,8 @@ const CodeModal: React.FC<{
   }
   return (
     <Modal open={open} onClose={onClose} className="h-[86dvh] max-w-5xl flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 px-4">
-        <div className="min-w-0 truncate text-sm font-medium text-neutral-100" title={title}>
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-neutral-800/70 px-4">
+        <div className="min-w-0 truncate text-read font-semibold text-neutral-50" title={title}>
           {title}
         </div>
         <ModalCloseButton onClose={onClose} />
@@ -151,8 +153,9 @@ const CodeModal: React.FC<{
 };
 
 /**
- * A bordered, fixed-height code editor with an Expand button. On a read-only
- * workflow the code can still be read (and opened larger), not edited.
+ * A fixed-height code editor and its large version (`expanded`, opened by the
+ * `OpenLargerButton` in its label's row). On a read-only workflow the code can
+ * still be read, not edited.
  */
 const CodeBox: React.FC<{
   filename: string;
@@ -163,8 +166,9 @@ const CodeBox: React.FC<{
   subtitle: string;
   height?: number;
   invalid?: boolean;
-}> = ({ filename, value, onChange, title, subtitle, height = 260, invalid }) => {
-  const [expanded, setExpanded] = useState(false);
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
+}> = ({ filename, value, onChange, title, subtitle, height = 260, invalid, expanded, onExpandedChange }) => {
   const phone = usePhoneLayout();
   const readOnly = useReadOnly();
   if (phone) {
@@ -173,86 +177,74 @@ const CodeBox: React.FC<{
     return (
       <div className="space-y-1.5">
         <ViewButton
-          onClick={() => setExpanded(true)}
+          onClick={() => onExpandedChange(true)}
           aria-label={`${readOnly ? "View" : "Edit"} ${title}`}
-          className={
-            "group relative block w-full overflow-hidden rounded-xl border bg-neutral-950/60 text-left " +
-            (invalid ? "border-danger/60" : "border-neutral-800 active:border-neutral-600")
-          }
+          className={cn(
+            "relative block w-full overflow-hidden rounded-lg border bg-neutral-900/60 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+            invalid ? "border-danger/60" : "border-neutral-700/80 active:border-neutral-600"
+          )}
         >
           {/* The code, then its footer in a row of its own: a short script stays fully
-              readable instead of sitting under the Edit pill; a long one fades out. */}
+              readable; a long one fades out. */}
           <span className="relative block">
-            <pre className="max-h-[168px] overflow-hidden px-3 py-2.5 font-mono text-[12px] leading-5 text-neutral-300">
+            <pre className="max-h-[168px] overflow-hidden px-3 py-2.5 font-mono text-xs leading-5 text-neutral-300">
               {value.trim() ? lines.slice(0, 8).join("\n") : <span className="text-neutral-600">Empty</span>}
             </pre>
             {lines.length > 8 && (
-              <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-neutral-950 to-transparent" />
+              <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-neutral-900 to-transparent" />
             )}
           </span>
-          <span className="flex items-center justify-between gap-3 border-t border-neutral-800/70 px-3 py-2">
-            <span className="text-[11.5px] text-neutral-500">{lines.length} {lines.length === 1 ? "line" : "lines"}</span>
-            <span className="inline-flex h-9 items-center gap-1.5 rounded-full bg-neutral-100 px-3.5 text-[13px] font-semibold text-neutral-900">
-              <Maximize2 size={13} aria-hidden /> {readOnly ? "View" : "Edit"}
+          <span className="flex items-center justify-between gap-3 border-t border-neutral-800/70 px-3 py-1">
+            <span className="text-xs tabular-nums text-neutral-500">
+              {lines.length} {lines.length === 1 ? "line" : "lines"}
+            </span>
+            <span className="inline-flex h-9 items-center gap-1.5 text-ui font-medium text-accent">
+              <Maximize2 size={14} aria-hidden /> {readOnly ? "View" : "Edit"}
             </span>
           </span>
         </ViewButton>
-        <CodeModal open={expanded} onClose={() => setExpanded(false)} title={title} filename={filename} subtitle={subtitle} value={value} onChange={onChange} />
+        <CodeModal open={expanded} onClose={() => onExpandedChange(false)} title={title} filename={filename} subtitle={subtitle} value={value} onChange={onChange} />
       </div>
     );
   }
   return (
-    <div className="space-y-1.5">
+    <>
       <div
-        className={
-          invalid
-            ? "overflow-hidden rounded-md border border-danger/60"
-            : "overflow-hidden rounded-md border border-neutral-800 focus-within:border-neutral-600"
-        }
+        className={cn(
+          "overflow-hidden rounded-md border transition-colors duration-150",
+          invalid ? "border-danger/60" : "border-neutral-700/80 focus-within:border-accent"
+        )}
         style={{ height }}
         onKeyDown={(event) => event.stopPropagation()}
       >
         <Editor filename={filename} value={value} onChange={onChange} readOnly={readOnly} />
       </div>
-      <div className="flex justify-end">
-        {/* Only a bigger view: it works on a read-only workflow too. */}
-        <ViewButton
-          onClick={() => setExpanded(true)}
-          className={cn(
-            "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-10 coarse:px-2.5",
-            FOCUS_RING
-          )}
-        >
-          <Maximize2 size={12} aria-hidden />
-          Open larger
-        </ViewButton>
-      </div>
-      <CodeModal open={expanded} onClose={() => setExpanded(false)} title={title} filename={filename} subtitle={subtitle} value={value} onChange={onChange} />
-    </div>
+      <CodeModal open={expanded} onClose={() => onExpandedChange(false)} title={title} filename={filename} subtitle={subtitle} value={value} onChange={onChange} />
+    </>
   );
 };
 
-
 const CODE_EXAMPLE = "export default async function ({ input, nodes, log }) {\n  log(\"got\", input);\n  return { count: input.items.length };\n}";
 
-const HELP_BOX = "rounded-lg border border-neutral-800 bg-neutral-950/40 px-3 py-2.5 text-[11px] leading-4 text-neutral-400";
+/** Reference text under a folded "how it works" line. */
+const REFERENCE = "text-xs text-neutral-400";
 
 /** What a Code block's default export is called with: the signature, each argument (the shared guide) and an example. */
 const CodeArgumentsHelp: React.FC = () => (
-  <div className={HELP_BOX}>
-    <CopyChip text={WORKFLOW_CODE_SIGNATURE} label="Copy the function signature" className="text-[11px]" />
+  <div className={REFERENCE}>
+    <CopyChip text={WORKFLOW_CODE_SIGNATURE} label="Copy the function signature" />
     <GuideItems
       className="mt-2.5"
       items={WORKFLOW_CODE_ARGUMENT_NAMES.map((name) => ({ term: name, text: WORKFLOW_CODE_ARGUMENTS[name] }))}
     />
-    <p className="mt-2.5 text-neutral-500">For example:</p>
-    <pre className="mt-1 overflow-x-auto whitespace-pre font-mono text-[11px] leading-4 text-neutral-300">{CODE_EXAMPLE}</pre>
+    <p className="mt-3 text-neutral-500">For example</p>
+    <pre className="mt-1.5 overflow-x-auto whitespace-pre rounded-md bg-neutral-900/60 px-2.5 py-2 font-mono text-micro leading-4 text-neutral-300">{CODE_EXAMPLE}</pre>
   </div>
 );
 
 /** How a Code block runs, what its result becomes and its limits (the shared guide, minus the arguments). */
 const CodeRuntimeHelp: React.FC = () => (
-  <div className={HELP_BOX}>
+  <div className={REFERENCE}>
     <GuideSections sections={blockGuideSections("code", "Runtime", "Result", "Limits")} />
   </div>
 );
@@ -260,7 +252,7 @@ const CodeRuntimeHelp: React.FC = () => (
 /** The timeout's default note: the block-wide timeout when that is what applies, else the type's default. */
 function timeoutDefaultNote(source: "config" | "node" | "default", nodeMinutes: number | undefined, fallback: string): React.ReactNode {
   return source === "node" && nodeMinutes !== undefined
-    ? `${formatMinutes(nodeMinutes)} (the block timeout set under Run behaviour)`
+    ? `${formatMinutes(nodeMinutes)} (this block's timeout, under Run behaviour)`
     : fallback;
 }
 
@@ -272,35 +264,42 @@ export const CodeSettings: React.FC = () => {
   const memory = useFieldMessages("config.memoryMb");
   const timeout = useFieldMessages("config.timeoutMinutes");
   const effective = processTimeout(config.timeoutMinutes, node.timeoutMinutes);
+  const [larger, setLarger] = useState(false);
+  const phone = usePhoneLayout();
   return (
     <>
       <InspectorSection title="JavaScript" anchors={["config.source"]} defaultOpen summary={nodeSummary(node)}>
         <ConfigField
           path="config.source"
           label="Module"
-          hint="Its default export runs; what it returns is this block's output. fetch is built in."
+          hint="Its default export runs; what it returns is this block's output."
+          aside={phone ? undefined : <OpenLargerButton label="Open the code larger" onClick={() => setLarger(true)} />}
         >
           <CodeBox
             filename="block.mjs"
-            title={`${node.name} — code`}
+            title={`${node.name}: code`}
             subtitle="JavaScript module"
             value={config.source}
             onChange={(value) => setConfig({ source: value }, "source")}
             invalid={source.error !== null}
+            expanded={larger}
+            onExpandedChange={setLarger}
           />
         </ConfigField>
-        <Disclosure label="What the function receives">
-          <CodeArgumentsHelp />
-        </Disclosure>
-        <Disclosure label="How it runs, its result and limits">
-          <CodeRuntimeHelp />
-        </Disclosure>
+        <div className="space-y-2.5">
+          <Disclosure label="What the function receives">
+            <CodeArgumentsHelp />
+          </Disclosure>
+          <Disclosure label="How it runs, and what its result becomes">
+            <CodeRuntimeHelp />
+          </Disclosure>
+        </div>
       </InspectorSection>
       <InspectorSection title="Limits" anchors={["config.memoryMb", "config.timeoutMinutes"]} summary={codeLimitsSummary(config, node.timeoutMinutes)}>
         <ConfigField
           path="config.memoryMb"
           label="Memory"
-          hint={`The most memory the code's JavaScript may use, ${formatMemoryMb(WORKFLOW_LIMITS.codeMemoryMb.min)} – ${formatMemoryMb(WORKFLOW_LIMITS.codeMemoryMb.max)}${config.memoryMb !== undefined && config.memoryMb >= 1024 ? ` (now ${formatMemoryMb(config.memoryMb)})` : ""}`}
+          hint={`Between ${formatMemoryMb(WORKFLOW_LIMITS.codeMemoryMb.min)} and ${formatMemoryMb(WORKFLOW_LIMITS.codeMemoryMb.max)}${config.memoryMb !== undefined && config.memoryMb >= 1024 ? ` (now ${formatMemoryMb(config.memoryMb)})` : ""}`}
           defaultNote={`${WORKFLOW_LIMITS.codeMemoryMb.default} MB (${formatMemoryMb(WORKFLOW_LIMITS.codeMemoryMb.default)})`}
         >
           <NumberInput
@@ -318,7 +317,7 @@ export const CodeSettings: React.FC = () => {
         <ConfigField
           path="config.timeoutMinutes"
           label="Timeout"
-          hint="The block fails if the code runs longer"
+          hint="The block fails if the code runs longer."
           defaultNote={timeoutDefaultNote(effective.source, node.timeoutMinutes, formatMinutes(WORKFLOW_LIMITS.processTimeoutMinutes.default))}
         >
           <DurationInput
@@ -372,7 +371,7 @@ const SecretValue: React.FC<{ field: string; value: string; onChange: (value: st
 /** The Commands help: how the script runs and what it outputs (the shared guide). */
 const SHELL_HELP = blockGuideSections("shell", "Script", "Result");
 
-const SHELL_TEMPLATE_ERROR = 'Scripts never contain {{ … }}. Put the value in a variable under Environment and read it as "$NAME" instead.';
+const SHELL_TEMPLATE_ERROR = "A script can't contain {{ … }}. Pass the value as an environment variable.";
 
 /**
  * The way out of a script that holds `{{ … }}`: add each value as a variable under Environment in
@@ -387,7 +386,7 @@ const ShellEnvHelper: React.FC<{ config: ShellBlockConfig; onAdd: () => void }> 
   const pending = plan.variables.filter((variable) => variable.added).map((variable) => variable.name);
   const incomplete = plan.incomplete ? (
     <p>
-      One {"{{ … }}"} in the script isn&apos;t complete — finish it, or remove it from the script.
+      One {"{{ … }}"} in the script isn&apos;t complete: finish it, or remove it from the script.
     </p>
   ) : null;
   if (plan.variables.length === 0) {
@@ -395,8 +394,8 @@ const ShellEnvHelper: React.FC<{ config: ShellBlockConfig; onAdd: () => void }> 
       <Callout tone="info" title="Pass values as environment variables">
         <div className="space-y-1.5">
           <p>
-            Add a variable under Environment — e.g. <code className="font-mono">VALUE</code> = <code className="font-mono">{"{{ input.x }}"}</code> — and
-            read it in the script as <code className="font-mono">&quot;$VALUE&quot;</code>.
+            Add a variable under Environment, such as <code className="font-mono">VALUE</code> with{" "}
+            <code className="font-mono">{"{{ input.x }}"}</code>, and read it in the script as <code className="font-mono">&quot;$VALUE&quot;</code>.
           </p>
           {incomplete}
         </div>
@@ -409,9 +408,9 @@ const ShellEnvHelper: React.FC<{ config: ShellBlockConfig; onAdd: () => void }> 
       title={pending.length > 0 ? "Pass the values as environment variables" : "Now replace each {{ … }} in the script with the variable shown"}
       action={
         pending.length > 0 ? (
-          <SmallButton variant="solid" onClick={onAdd}>
+          <Button type="button" size="sm" onClick={onAdd}>
             Add as environment variables
-          </SmallButton>
+          </Button>
         ) : null
       }
     >
@@ -427,18 +426,18 @@ const ShellEnvHelper: React.FC<{ config: ShellBlockConfig; onAdd: () => void }> 
         <ul className="space-y-1">
           {plan.variables.map((variable) => (
             <li key={variable.name} className="flex flex-wrap items-center gap-1.5">
-              <code className="min-w-0 break-all font-mono text-[11.5px] text-neutral-400">{variable.expression}</code>
+              <code className="min-w-0 break-all font-mono text-micro text-neutral-400">{variable.expression}</code>
               <span aria-hidden className="text-neutral-500">
                 →
               </span>
               <CopyChip text={`"$${variable.name}"`} label={`Copy "$${variable.name}"`} />
-              {variable.added ? <span className="text-[10.5px] text-neutral-500">new</span> : null}
+              {variable.added ? <span className="text-neutral-400">new</span> : null}
             </li>
           ))}
         </ul>
         <p className="text-neutral-400">
           Quote it: <code className="font-mono">&quot;$NAME&quot;</code>. Don&apos;t put it inside &apos;…&apos;, eval, sh -c, printf&apos;s first argument,
-          or arithmetic — pass it as a separate argument instead.
+          or arithmetic: pass it as a separate argument instead.
         </p>
         {incomplete}
       </div>
@@ -455,6 +454,8 @@ export const ShellSettings: React.FC = () => {
   const templated = hasTemplate(config.script);
   const envRows: KeyValueRow[] = config.env;
   const effective = processTimeout(config.timeoutMinutes, node.timeoutMinutes);
+  const [larger, setLarger] = useState(false);
+  const phone = usePhoneLayout();
   const named = config.env.map((row) => row.name).filter((name) => name.length > 0);
   return (
     <>
@@ -464,10 +465,7 @@ export const ShellSettings: React.FC = () => {
         defaultOpen
         summary={`${config.shell} · ${nodeSummary(node)}`}
         aside={
-          <FieldAnchor field="config.shell" className="flex items-center gap-1.5">
-            <span className="text-[11px] text-neutral-500" aria-hidden>
-              Shell
-            </span>
+          <FieldAnchor field="config.shell">
             <Segmented
               label="Shell"
               size="sm"
@@ -477,9 +475,9 @@ export const ShellSettings: React.FC = () => {
               }}
               options={[
                 { id: "bash", label: "bash", title: "Bash (the default)" },
-                { id: "sh", label: "sh", title: "POSIX sh — no bash-only features" }
+                { id: "sh", label: "sh", title: "POSIX sh, without bash-only features" }
               ]}
-              className="w-[88px] shrink-0 coarse:w-[120px]"
+              className="w-[104px] shrink-0 coarse:w-[128px]"
             />
           </FieldAnchor>
         }
@@ -487,19 +485,22 @@ export const ShellSettings: React.FC = () => {
         <FieldAnchor field="config.script" className="space-y-3">
           <Field
             label="Commands"
-            error={script.error ?? (templated ? SHELL_TEMPLATE_ERROR : null)}
+            error={templated ? SHELL_TEMPLATE_ERROR : script.error}
             warning={script.warning}
-            hint="Runs in the project folder. Exit code 0 means success. Output: stdout, stderr, exitCode."
+            hint="Runs in the project folder. Exit code 0 means success."
             help={<GuideSections sections={SHELL_HELP} />}
+            aside={phone ? undefined : <OpenLargerButton label="Open the script larger" onClick={() => setLarger(true)} />}
           >
             <CodeBox
               filename="script.sh"
-              title={`${node.name} — script`}
+              title={`${node.name}: script`}
               subtitle={config.shell}
               value={config.script}
               onChange={(value) => setConfig({ script: value }, "script")}
               height={200}
               invalid={templated || script.error !== null}
+              expanded={larger}
+              onExpandedChange={setLarger}
             />
           </Field>
           {templated ? (
@@ -520,11 +521,10 @@ export const ShellSettings: React.FC = () => {
         title="Environment"
         anchors={["config.env"]}
         defaultOpen
-        description={
-          <>
-            Pass data into the script here — {"{{ … }}"} isn't allowed inside the script itself. Read a variable as{" "}
-            <code className="font-mono text-neutral-400">"$NAME"</code>.
-          </>
+        help={
+          <p>
+            Data reaches the script through these variables: {"{{ … }}"} works in their values, never in the script itself.
+          </p>
         }
         summary={config.env.length === 0 ? "No variables" : `${config.env.length} ${config.env.length === 1 ? "variable" : "variables"}${named.length > 0 ? ` · ${named.join(", ")}` : ""}`}
       >
@@ -535,7 +535,7 @@ export const ShellSettings: React.FC = () => {
             namePlaceholder="NAME"
             valuePlaceholder="{{ input.text }}"
             addLabel="Add a variable"
-            emptyText="No variables yet."
+            emptyText="Pass data into the script as variables."
             nameInvalid={(name) => (name && !ENV_NAME_PATTERN.test(name) ? "Letters, digits and _, not starting with a digit" : null)}
             rowMessage={(index) => {
               const local = envRowProblem(config.env, index);
@@ -552,13 +552,18 @@ export const ShellSettings: React.FC = () => {
               />
             )}
           />
+          {config.env.length > 0 ? (
+            <Hint className="mt-2">
+              The script reads one as <code className="font-mono text-neutral-400">"$NAME"</code>, quoted.
+            </Hint>
+          ) : null}
         </FieldAnchor>
       </InspectorSection>
       <InspectorSection title="Limits" anchors={["config.timeoutMinutes"]} summary={shellLimitsSummary(config, node.timeoutMinutes)}>
         <ConfigField
           path="config.timeoutMinutes"
           label="Timeout"
-          hint="The block fails if the script runs longer"
+          hint="The block fails if the script runs longer."
           help={<GuideSections sections={blockGuideSections("shell", "Limits")} />}
           defaultNote={timeoutDefaultNote(effective.source, node.timeoutMinutes, formatMinutes(WORKFLOW_LIMITS.processTimeoutMinutes.default))}
         >
@@ -579,11 +584,11 @@ export const ShellSettings: React.FC = () => {
   );
 };
 
-/** "2 — page, limit" / "none": what a collapsed row list holds. */
+/** "page, limit" / "none": what a collapsed row list holds. */
 function rowsSummary(rows: readonly KeyValueRow[]): string {
   if (rows.length === 0) return "none";
   const names = rows.map((row) => row.name).filter((name) => name.length > 0);
-  return names.length > 0 ? `${rows.length} — ${names.join(", ")}` : String(rows.length);
+  return names.length > 0 ? names.join(", ") : `${rows.length} unnamed`;
 }
 
 /** Query parameters or headers: a Disclosure with the count, opened by a problem in it. */
@@ -610,13 +615,11 @@ const RequestRows: React.FC<{
         open={open}
         onOpenChange={setOpen}
       >
-        {kind === "header" ? (
-          <p className="text-[11px] leading-4 text-neutral-500">
-            Content-Type is set from the body unless you set it here. Use Secret to insert a token without writing it down.
-          </p>
-        ) : (
-          <p className="text-[11px] leading-4 text-neutral-500">Added to the URL, encoded for you.</p>
-        )}
+        <Hint>
+          {kind === "header"
+            ? "Content-Type comes from the body unless you set it here. The key inserts a secret."
+            : "Added to the URL, encoded for you."}
+        </Hint>
         <KeyValueTable
           rows={rows}
           onChange={onChange}
@@ -675,7 +678,7 @@ const BODY_OPTIONS: { id: BodyKind; label: string; description: string }[] = [
   { id: "none", label: "None", description: "Nothing is sent." },
   { id: "json", label: "JSON", description: "Sent as application/json." },
   { id: "text", label: "Text", description: "Sent as written, with the content type below." },
-  { id: "form", label: "Form", description: "Sent URL-encoded, like an HTML form (application/x-www-form-urlencoded)." }
+  { id: "form", label: "Form", description: "Sent URL-encoded, like an HTML form." }
 ];
 
 /** The success-status list, typed freely: shows what was typed while it still stands for the stored list, else the stored list (undo, redo). */
@@ -685,7 +688,7 @@ const StatusList: React.FC<{ config: HttpBlockConfig; onStatuses: (statuses: num
   const text = draft !== null && draft.basis === stored ? draft.text : stored === "2xx" ? "" : stored;
   const problem = statusListProblem(text);
   return (
-    <Field label="Statuses" error={problem} hint="Separate them with commas, e.g. 200, 201, 404.">
+    <Field label="Statuses" error={problem} hint="Separate them with commas.">
       <TextInput
         value={text}
         placeholder="200, 201, 404"
@@ -733,9 +736,7 @@ export const HttpSettings: React.FC = () => {
         <ConfigField
           path="config.url"
           label="URL"
-          hint="Starts with http:// or https://. {{ … }} and secrets work anywhere in it."
           help={<GuideItems items={(blockGuideSection("http", "Request")?.items ?? []).filter((item) => item.term !== "body")} />}
-          aside={<SecretPicker onPick={(reference) => setConfig({ url: `${config.url}${reference}` }, "url")} />}
         >
           {/* The URL drops under the method when the panel is too narrow for both. */}
           <div className="flex flex-wrap items-start gap-1.5">
@@ -753,28 +754,35 @@ export const HttpSettings: React.FC = () => {
                 ))}
               </SelectInput>
             </FieldAnchor>
-            <div className="min-w-[11rem] flex-1">
-              <TemplateEditor
-                value={config.url}
-                onChange={(value) => setConfig({ url: value }, "url")}
-                scope={scope}
-                placeholder="https://api.example.com/items"
-                ariaLabel="URL"
-                monospace
-                invalid={url.error !== null}
-              />
+            <div className="flex min-w-[11rem] flex-1 items-start gap-1">
+              <div className="min-w-0 flex-1">
+                <TemplateEditor
+                  value={config.url}
+                  onChange={(value) => setConfig({ url: value }, "url")}
+                  scope={scope}
+                  placeholder="https://api.example.com/items"
+                  ariaLabel="URL"
+                  monospace
+                  invalid={url.error !== null}
+                />
+              </div>
+              <SecretPicker onPick={(reference) => setConfig({ url: `${config.url}${reference}` }, "url")} />
             </div>
           </div>
         </ConfigField>
-        <RequestRows kind="query" rows={config.query} onChange={(query) => setConfig({ query }, "query")} />
-        <RequestRows kind="header" rows={config.headers} onChange={(headers) => setConfig({ headers }, "headers")} />
+        <div className="space-y-2.5">
+          <RequestRows kind="query" rows={config.query} onChange={(query) => setConfig({ query }, "query")} />
+          <RequestRows kind="header" rows={config.headers} onChange={(headers) => setConfig({ headers }, "headers")} />
+        </div>
       </InspectorSection>
       <InspectorSection title="Body" anchors={["config.body"]} defaultOpen={sends} summary={httpBodySummary(config)}>
-        {!sends ? (
-          <Callout tone={config.body ? "warn" : "info"}>
-            {config.method} requests send no body{config.body ? ", so this one is ignored" : ""}. Switch the method to POST, PUT, PATCH or DELETE to send one.
+        {sends ? null : config.body ? (
+          <Callout tone="warn">
+            {config.method} requests send no body, so this one is ignored. Switch the method to POST, PUT, PATCH or DELETE to send it.
           </Callout>
-        ) : null}
+        ) : (
+          <Hint>{config.method} requests send no body. POST, PUT, PATCH and DELETE do.</Hint>
+        )}
         <FieldAnchor field="config.body" className="space-y-3">
           <Segmented
             label="Body"
@@ -864,7 +872,7 @@ export const HttpSettings: React.FC = () => {
             label="Succeeds on"
             error={statuses.error}
             warning={statuses.warning}
-            hint="Any other status fails the block; its failure output still gets the response."
+            hint="Any other status fails the block; its failure output still carries the response."
             help={<GuideSections sections={blockGuideSections("http", "Response")} />}
           >
             <Segmented
@@ -878,7 +886,7 @@ export const HttpSettings: React.FC = () => {
               }}
               options={[
                 { id: "2xx", label: "Any 2xx" },
-                { id: "list", label: "Only these statuses" }
+                { id: "list", label: "Only these" }
               ]}
             />
           </Field>
@@ -891,19 +899,19 @@ export const HttpSettings: React.FC = () => {
             label="Follow redirects"
             description={
               config.followRedirects
-                ? "A redirect (3xx) is followed; the final answer is the response."
-                : "A redirect (3xx) is the response itself — it fails the block unless its status is listed above."
+                ? "The final answer is the response."
+                : "A redirect (3xx) is the answer, and fails the block unless its status is listed above."
             }
           />
         </FieldAnchor>
         <ConfigField
           path="config.timeoutSeconds"
           label="Timeout"
-          hint="The block fails if the answer takes longer"
+          hint="The block fails if the answer takes longer."
           help={<GuideSections sections={blockGuideSections("http", "Limits")} />}
           defaultNote={
             effectiveTimeout.source === "node" && node.timeoutMinutes !== undefined
-              ? `${formatSeconds(effectiveTimeout.seconds)} (the block timeout set under Run behaviour)`
+              ? `${formatSeconds(effectiveTimeout.seconds)} (this block's timeout, under Run behaviour)`
               : formatSeconds(WORKFLOW_LIMITS.httpTimeoutSeconds.default)
           }
         >

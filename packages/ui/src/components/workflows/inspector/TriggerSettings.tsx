@@ -14,7 +14,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, Globe } from "lucide-react";
+import { AlertCircle, Check } from "lucide-react";
 
 import {
   describeSchedule,
@@ -33,7 +33,6 @@ import {
 import { GIT_PR_ACTIONS } from "@orquester/config";
 
 import { useApi } from "../../../context/orquester-context";
-import { useMediaQuery } from "../../../hooks/use-media-query";
 import { cn } from "../../../lib/cn";
 import { formatAgo } from "../../../lib/workflows/format";
 import { useWorkflowsState } from "../../../lib/workflows/hooks";
@@ -55,7 +54,6 @@ import {
   repoWithAccount,
   sameDays,
   scheduleHeadline,
-  scheduleSummary,
   splitList,
   tagWithPattern,
   WEEKDAY_OPTIONS,
@@ -63,7 +61,6 @@ import {
   zoneOffsetLabel
 } from "../../../lib/workflows/trigger-text";
 import { useAppStore } from "../../../store/app";
-import { usePhoneLayout } from "../phone/phone-context";
 import { RepoPicker } from "../RepoPicker";
 import { InputsSection } from "./InputsEditor";
 import {
@@ -80,6 +77,7 @@ import {
   TimeInput,
   ToggleRow
 } from "../ui/controls";
+import { ASIDE_BUTTON, GroupLabel, Hint, Messages, useTouchForm } from "./form";
 import {
   ConfigField,
   FieldAnchor,
@@ -98,15 +96,6 @@ export { cronInWords };
 // Shared
 // ---------------------------------------------------------------------------
 
-/** An error and / or a warning line under a group of fields, styled like a Field's. */
-const Messages: React.FC<{ error?: string | null; warning?: string | null }> = ({ error, warning }) =>
-  error || warning ? (
-    <div className="space-y-0.5">
-      {error ? <p className="text-[11px] leading-4 text-danger">{error}</p> : null}
-      {warning ? <p className="text-[11px] leading-4 text-warn">{warning}</p> : null}
-    </div>
-  ) : null;
-
 /** The first error and warning on `field` or under it that none of the `covered` fields (shown elsewhere) holds. */
 function leftoverMessages(
   problems: readonly WorkflowProblem[],
@@ -120,7 +109,7 @@ function leftoverMessages(
 }
 
 const Code: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <code className="rounded bg-neutral-800/80 px-1 font-mono text-[11px] text-neutral-200">{children}</code>
+  <code className="rounded bg-neutral-800 px-1 font-mono text-micro text-neutral-200">{children}</code>
 );
 
 // ---------------------------------------------------------------------------
@@ -129,13 +118,13 @@ const Code: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 
 type PresetKind = SchedulePreset["kind"];
 
-const FREQUENCIES: readonly { id: PresetKind; label: string }[] = [
-  { id: "minutes", label: "Every few minutes" },
+const FREQUENCIES: readonly { id: PresetKind; label: string; title?: string }[] = [
+  { id: "minutes", label: "Minutes", title: "Every few minutes" },
   { id: "hours", label: "Hourly" },
   { id: "daily", label: "Daily" },
-  { id: "weekly", label: "Certain weekdays" },
+  { id: "weekly", label: "Weekly", title: "On certain weekdays" },
   { id: "monthly", label: "Monthly" },
-  { id: "cron", label: "Custom (cron)" }
+  { id: "cron", label: "Cron", title: "Your own cron expression" }
 ];
 
 /**
@@ -171,6 +160,14 @@ function formatFireTime(iso: string, timeZone: string): string {
     return date.toLocaleString();
   }
 }
+
+/** One muted line of the schedule's status, with its icon. */
+const StatusLine: React.FC<{ tone?: "neutral" | "danger"; icon?: React.ReactNode; children: React.ReactNode }> = ({ tone = "neutral", icon, children }) => (
+  <p className={cn("flex items-start gap-1.5 text-xs [overflow-wrap:anywhere]", tone === "danger" ? "text-danger" : "text-neutral-400")}>
+    {icon ? <span className="mt-[2px] shrink-0">{icon}</span> : null}
+    <span className="min-w-0">{children}</span>
+  </p>
+);
 
 /** The cron cheat sheet (croner's syntax, as `validateCron` accepts it). */
 const CronHelp: React.FC = () => (
@@ -263,66 +260,52 @@ export const ScheduleSettings: React.FC = () => {
   // A cleared cron box is not written (a schedule always has a cron): say which one still counts.
   const typedBlank = preset.kind === "cron" && cronText.trim() === "" && config.cron.trim() !== "";
 
+  const serverError = confirmed && confirmed.cron === config.cron && !confirmed.ok ? (confirmed.error ?? "The server can't schedule this.") : null;
+  const serverAgrees = confirmed !== null && confirmed.cron === config.cron && confirmed.ok;
+
+  // What the settings come to: the next times it fires, then where they count and who checked them.
   const preview = (
-    <div className="rounded-lg border border-neutral-800 bg-neutral-950/40 p-3">
-      <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1.5">
-        <div className="min-w-0">
-          <div className="text-[13px] font-medium text-neutral-100">{headline}</div>
-          {words && words !== headline ? <div className="text-[11.5px] leading-4 text-neutral-500">{words}</div> : null}
+    <div className="space-y-3 border-t border-neutral-800/70 pt-4">
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+          <p className="min-w-0 text-ui font-medium text-neutral-100">{headline}</p>
+          <CopyChip text={config.cron} label={`Copy the cron expression ${config.cron}`} />
         </div>
-        <CopyChip text={config.cron} label={`Copy the cron expression ${config.cron}`} className="text-[10.5px]" />
+        {words && words !== headline ? <Hint>{words}</Hint> : null}
       </div>
       {next.length > 0 ? (
-        <div className="mt-2.5 border-t border-neutral-800/80 pt-2">
-          <div className="mb-1 text-[10.5px] font-medium text-neutral-500">Next runs</div>
-          <ol className="space-y-0.5" aria-label="Next runs">
+        <div className="space-y-1">
+          <GroupLabel>Next runs</GroupLabel>
+          <ol className="space-y-1 text-xs tabular-nums" aria-label="Next runs">
             {next.map((iso, index) => (
-              <li key={iso} className="flex items-center gap-2 text-[11.5px] tabular-nums">
-                <span className="w-3 text-neutral-600">{index + 1}</span>
-                <span className="text-neutral-300">{formatFireTime(iso, timezone)}</span>
+              <li key={iso} className={index === 0 ? "text-neutral-100" : "text-neutral-400"}>
+                {formatFireTime(iso, timezone)}
               </li>
             ))}
           </ol>
         </div>
       ) : null}
-      <div className="mt-2 space-y-1 text-[11px] leading-4 text-neutral-500">
-        <div className="flex items-start gap-1.5">
-          <Globe size={11} aria-hidden className="mt-[2.5px] shrink-0" />
-          <span>
-            Times are in <span className="text-neutral-300">{timezone}</span>
-            {offset ? ` (${offset})` : ""} · change it in Workflow settings
-          </span>
-        </div>
+      <div className="space-y-1">
         {localError ? (
-          <div className="flex items-start gap-1.5 text-danger">
-            <AlertCircle size={11} aria-hidden className="mt-[2.5px] shrink-0" />
-            <span>{localError}</span>
-          </div>
-        ) : confirmed && confirmed.cron === config.cron ? (
-          confirmed.ok ? (
-            <div className="flex items-start gap-1.5">
-              <CheckCircle2 size={11} aria-hidden className="mt-[2.5px] shrink-0 text-ok" />
-              <span>Confirmed by the server</span>
-            </div>
-          ) : (
-            <div className="flex items-start gap-1.5 text-danger">
-              <AlertCircle size={11} aria-hidden className="mt-[2.5px] shrink-0" />
-              <span>{confirmed.error ?? "The server cannot schedule this."}</span>
-            </div>
-          )
+          <StatusLine tone="danger" icon={<AlertCircle size={12} aria-hidden />}>
+            {localError}
+          </StatusLine>
+        ) : serverError ? (
+          <StatusLine tone="danger" icon={<AlertCircle size={12} aria-hidden />}>
+            {serverError}
+          </StatusLine>
         ) : null}
-        {!workflow.enabled ? <p>The workflow is disabled: it runs on this schedule only once you enable it.</p> : null}
+        <StatusLine icon={!localError && serverAgrees ? <Check size={12} aria-hidden className="text-ok" /> : undefined}>
+          {!localError && serverAgrees ? "Checked by the server. " : ""}Times are in <span className="text-neutral-300">{timezone}</span>
+          {offset ? ` (${offset})` : ""}, set in Workflow settings.
+        </StatusLine>
+        {!workflow.enabled ? <StatusLine>The workflow is off: nothing runs on this schedule until you turn it on.</StatusLine> : null}
       </div>
     </div>
   );
 
   return (
-    <InspectorSection
-      title="When it runs"
-      anchors={["config.preset", "config.cron"]}
-      defaultOpen
-      summary={scheduleSummary(preset, config.cron, timezone)}
-    >
+    <InspectorSection anchors={["config.preset", "config.cron"]} collapsible={false}>
       <Segmented<PresetKind>
         label="How often it runs"
         size="sm"
@@ -341,9 +324,9 @@ export const ScheduleSettings: React.FC = () => {
             label="Interval"
             error={presetMessages.error}
             warning={presetMessages.warning}
-            hint="Only intervals that divide an hour evenly are offered."
+            help="Only intervals that divide an hour evenly are offered, so the runs stay evenly spaced."
           >
-            <div className="flex items-center gap-2 text-[13px] text-neutral-300">
+            <div className="flex items-center gap-2 text-ui text-neutral-300">
               Every
               <StepSelect
                 value={preset.every}
@@ -362,7 +345,7 @@ export const ScheduleSettings: React.FC = () => {
             warning={presetMessages.warning}
             hint={`Counted from midnight: ${hourlyStartsText(preset.every, preset.atMinute ?? 0)}`}
           >
-            <div className="flex flex-wrap items-center gap-2 text-[13px] text-neutral-300">
+            <div className="flex flex-wrap items-center gap-2 text-ui text-neutral-300">
               Every
               <StepSelect value={preset.every} steps={SCHEDULE_HOUR_STEPS} onValue={(every) => apply({ ...preset, every })} label="Hours between runs" />
               {preset.every === 1 ? "hour" : "hours"}, at minute
@@ -394,7 +377,7 @@ export const ScheduleSettings: React.FC = () => {
                   options={WEEKDAY_OPTIONS}
                   onValues={(values) => apply({ ...preset, days: values.map(Number) })}
                 />
-                <div className="flex flex-wrap gap-1" role="group" aria-label="Quick picks">
+                <div className="flex flex-wrap gap-0.5" role="group" aria-label="Quick picks">
                   {WEEKDAY_QUICK_PICKS.map((pick) => {
                     const active = sameDays(preset.days, pick.days);
                     return (
@@ -403,7 +386,7 @@ export const ScheduleSettings: React.FC = () => {
                         variant="ghost"
                         aria-pressed={active}
                         onClick={() => apply({ ...preset, days: [...pick.days] })}
-                        className={cn("h-6 px-2 text-[11px]", active && "bg-neutral-800 text-neutral-100")}
+                        className={cn("h-6 px-2", active && "bg-neutral-800 text-neutral-50")}
                       >
                         {pick.label}
                       </SmallButton>
@@ -446,7 +429,7 @@ export const ScheduleSettings: React.FC = () => {
           </>
         ) : null}
         {preset.kind === "weekly" || preset.kind === "monthly" || preset.kind === "cron" ? (
-          <Messages error={presetMessages.error} warning={presetMessages.warning} />
+          <Messages {...presetMessages} />
         ) : null}
       </FieldAnchor>
 
@@ -458,7 +441,7 @@ export const ScheduleSettings: React.FC = () => {
               help={<CronHelp />}
               hint={
                 <>
-                  minute hour day month weekday — e.g. <Code>0 16 * * 1,5</Code>
+                  Minute, hour, day, month, weekday: <Code>0 16 * * 1,5</Code>
                 </>
               }
               error={typedBlank ? `Type a cron expression. Until you do, the last one (${config.cron}) is kept.` : (localError ?? cronMessages.error)}
@@ -481,7 +464,7 @@ export const ScheduleSettings: React.FC = () => {
           {preview}
         </>
       ) : (
-        <FieldAnchor field="config.cron" className="space-y-2">
+        <FieldAnchor field="config.cron" className="space-y-4">
           {mismatch ? (
             <Callout
               tone="warn"
@@ -495,7 +478,7 @@ export const ScheduleSettings: React.FC = () => {
                 </>
               }
             >
-              The saved cron is <Code>{config.cron}</Code>, and the cron is what runs. Rewrite it from these settings, or keep it as a custom cron.
+              It runs on the saved cron, <Code>{config.cron}</Code>. Write a new one from these settings, or keep it as a custom cron.
             </Callout>
           ) : null}
           <Messages
@@ -533,7 +516,7 @@ const ListInput: React.FC<{ value: readonly string[]; onChange: (value: string[]
       value={text}
       aria-label={label}
       placeholder={placeholder}
-      className="font-mono text-[12px]"
+      className="font-mono text-xs"
       onValue={(next) => {
         setText(next);
         onChange(splitList(next));
@@ -566,30 +549,24 @@ const EVENTS: readonly { id: GitTriggerEvent["kind"]; label: string }[] = [
 /** Where "This workflow's project" points, from the workflow's project (apps/daemon triggers/repo-resolve.ts). */
 const ProjectRepoNote: React.FC<{ project: Workflow["project"] }> = ({ project }) => {
   if (project.kind === "existing") {
-    return <p className="text-[11px] leading-4 text-neutral-500">Watches the project's origin remote, read with its workspace's git account.</p>;
+    return <Hint>The project's origin remote, read with its workspace's git account.</Hint>;
   }
   if (project.source.kind === "clone") {
     return (
-      <p className="text-[11px] leading-4 text-neutral-500">
-        Watches <span className="text-neutral-300">{repoDisplayName(project.source.url)}</span>, the repository this workflow clones, read with
-        the {project.workspace} workspace's git account.
-      </p>
+      <Hint>
+        <span className="text-neutral-300">{repoDisplayName(project.source.url)}</span>, which this workflow clones, read with the{" "}
+        {project.workspace} workspace's git account.
+      </Hint>
     );
   }
-  return (
-    <Callout tone="warn">
-      This workflow starts in an empty folder, so there is no repository to watch. Choose Another repository.
-    </Callout>
-  );
+  return <Messages warning="This workflow starts in an empty folder, so there is nothing to watch. Choose Another repository." />;
 };
 
 export const GitSettings: React.FC = () => {
   const { node, workflow, problems } = useInspector();
   const setConfig = useConfigSetter<GitConfig>();
   const config = node.config as GitConfig;
-  // Finger-sized on a phone, and on a touch tablet's desktop layout too.
-  const coarsePointer = useMediaQuery("(pointer: coarse)");
-  const touch = usePhoneLayout() || coarsePointer;
+  const touch = useTouchForm();
   const accounts = useAppStore((state) => state.accounts);
   const summary = useWorkflowsState().summaries.get(workflow.id);
   const status = summary?.triggers.find((trigger) => trigger.nodeId === node.id);
@@ -619,93 +596,6 @@ export const GitSettings: React.FC = () => {
 
   return (
     <>
-      <InspectorSection title="Repository" anchors={["config.repo"]} defaultOpen summary={gitRepoText(repo, account?.label ?? null)}>
-        <Segmented
-          label="Which repository"
-          wrap
-          value={repo.kind}
-          onChange={(kind) => {
-            // Re-picking the current choice keeps the URL and account.
-            if (kind !== repo.kind) setConfig((current) => ({ ...current, repo: repoForKind(kind, current.repo) }), "repo-kind");
-          }}
-          options={[
-            { id: "project", label: "This workflow's project" },
-            { id: "url", label: "Another repository" }
-          ]}
-        />
-        {repo.kind === "url" ? (
-          <>
-            <ConfigField
-              path="config.repo.accountId"
-              label="Access"
-              help={
-                <>
-                  <p>The git account the daemon reads this repository with. A public repository needs none; a private one needs an account that can see it.</p>
-                  <p>An account with an API token also lists its repositories below.</p>
-                </>
-              }
-              hint={accountId ? undefined : "Anyone can read a public repository."}
-            >
-              <SelectInput
-                value={accountId ?? ""}
-                onValue={(next) =>
-                  setConfig(
-                    (current) => ({ ...current, repo: current.repo.kind === "url" ? repoWithAccount(current.repo, next) : current.repo }),
-                    "repo-account"
-                  )
-                }
-              >
-                <option value="">Public repository (no sign-in)</option>
-                {accounts.map((candidate) => (
-                  <option key={candidate.id} value={candidate.id}>
-                    {candidate.label} · {candidate.host}
-                  </option>
-                ))}
-                {accountId && !account ? <option value={accountId}>Unknown account ({accountId})</option> : null}
-              </SelectInput>
-            </ConfigField>
-            <FieldAnchor field="config.repo.url" className="space-y-1.5">
-              <RepoPicker
-                account={account}
-                value={repo.url}
-                label="Repository"
-                touch={touch}
-                noAccountHint={
-                  account
-                    ? "This account has no API token, so its repositories can't be listed — paste the URL."
-                    : "To pick from a list, choose an account under Access."
-                }
-                urlInputClassName="font-mono text-[12px]"
-                onChange={(url) => setConfig((current) => ({ ...current, repo: { ...(current.repo as { kind: "url"; url: string }), url } }), "repo-url")}
-              />
-              <Messages
-                error={repo.url.trim() === "" ? "Pick a repository or paste its URL." : urlMessages.error}
-                warning={urlMessages.warning}
-              />
-            </FieldAnchor>
-          </>
-        ) : (
-          <ProjectRepoNote project={workflow.project} />
-        )}
-        <Messages error={repoLeftover.error} warning={repoLeftover.warning} />
-        <Callout tone={lastError ? "danger" : "info"} title={lastError ? "The last check failed" : undefined}>
-          {lastError ? (
-            <>
-              {lastError} Failing checks are retried less and less often: up to 15 minutes apart, or up to an hour when the host asks to wait.
-            </>
-          ) : (
-            <>
-              {polling}{" "}
-              {!workflow.enabled
-                ? "Nothing is checked while the workflow is disabled."
-                : lastPollAt
-                  ? `Last checked ${formatAgo(lastPollAt, now)}.`
-                  : "The first check only notes what is already there; later changes start runs."}
-            </>
-          )}
-        </Callout>
-      </InspectorSection>
-
       <InspectorSection title="Event" anchors={["config.event"]} defaultOpen summary={gitEventText(event)}>
         <Segmented<GitTriggerEvent["kind"]>
           label="Event"
@@ -724,8 +614,13 @@ export const GitSettings: React.FC = () => {
               path="config.event.branches"
               label="Branches"
               optional
-              help={<GlobHelp example="release/*" matches="release/1.2" misses="release/1.2/hotfix" />}
-              hint="Separate with commas. Empty = the default branch. A new branch that matches counts as a push."
+              help={
+                <>
+                  <GlobHelp example="release/*" matches="release/1.2" misses="release/1.2/hotfix" />
+                  <p>A new branch that matches counts as a push.</p>
+                </>
+              }
+              hint="Separate with commas. Empty: the default branch."
             >
               <ListInput value={event.branches} onChange={(branches) => setEvent({ ...event, branches })} placeholder="main, release/*" label="Branches" />
             </ConfigField>
@@ -736,13 +631,13 @@ export const GitSettings: React.FC = () => {
               label="Tag pattern"
               optional
               help={<GlobHelp example="v*" matches="v1.2.0" misses="release/v1" />}
-              hint="Empty = any new tag. A moved or deleted tag starts nothing."
+              hint="Empty: any new tag. Moving or deleting one starts nothing."
             >
               <TextInput
                 value={event.pattern ?? ""}
                 placeholder="v*"
                 aria-label="Tag pattern"
-                className="font-mono text-[12px]"
+                className="font-mono text-xs"
                 onValue={(pattern) => setEvent(tagWithPattern(event, pattern))}
               />
             </ConfigField>
@@ -756,7 +651,7 @@ export const GitSettings: React.FC = () => {
                 description="Drafts never start a run; a release counts once it is published."
               />
               {eventLeftover.warning || eventLeftover.error ? null : (
-                <p className="text-[11px] leading-4 text-neutral-500">GitHub only — on Bitbucket, use New tag.</p>
+                <Hint>Releases exist on GitHub only; for Bitbucket, use New tag.</Hint>
               )}
             </>
           ) : null}
@@ -795,7 +690,7 @@ export const GitSettings: React.FC = () => {
                 label="Into branches"
                 optional
                 help={<GlobHelp example="release/*" matches="release/1.2" misses="release/1.2/hotfix" />}
-                hint="The branch it merges into. Separate with commas; empty = any."
+                hint="Separate with commas. Empty: any branch."
               >
                 <ListInput
                   value={event.baseBranches ?? []}
@@ -806,16 +701,99 @@ export const GitSettings: React.FC = () => {
               </ConfigField>
             </>
           ) : null}
-          <Messages error={eventLeftover.error} warning={eventLeftover.warning} />
+          <Messages {...eventLeftover} />
           {event.kind === "pull_request" || event.kind === "release" ? (
             <Callout tone="warn" title="Treat its text as untrusted">
               {event.kind === "pull_request"
-                ? "Pull request titles and descriptions are written by whoever opens them."
-                : "Release notes are written by whoever publishes the release."}{" "}
-              A prompt that includes them can be steered by their author (prompt injection).
+                ? "Whoever opens a pull request writes its title and description"
+                : "Whoever publishes a release writes its notes"}
+              , and can steer an agent whose prompt includes them.
             </Callout>
           ) : null}
         </FieldAnchor>
+      </InspectorSection>
+
+      <InspectorSection title="Repository" anchors={["config.repo"]} defaultOpen summary={gitRepoText(repo, account?.label ?? null)}>
+        <Segmented
+          label="Which repository"
+          value={repo.kind}
+          onChange={(kind) => {
+            // Re-picking the current choice keeps the URL and account.
+            if (kind !== repo.kind) setConfig((current) => ({ ...current, repo: repoForKind(kind, current.repo) }), "repo-kind");
+          }}
+          options={[
+            { id: "project", label: "This project" },
+            { id: "url", label: "Another repository" }
+          ]}
+        />
+        {repo.kind === "url" ? (
+          <>
+            <ConfigField
+              path="config.repo.accountId"
+              label="Access"
+              help={
+                <>
+                  <p>The git account the daemon reads this repository with. A public repository needs none.</p>
+                  <p>An account with an API token also lists its repositories below.</p>
+                </>
+              }
+            >
+              <SelectInput
+                value={accountId ?? ""}
+                onValue={(next) =>
+                  setConfig(
+                    (current) => ({ ...current, repo: current.repo.kind === "url" ? repoWithAccount(current.repo, next) : current.repo }),
+                    "repo-account"
+                  )
+                }
+              >
+                <option value="">Public repository (no sign-in)</option>
+                {accounts.map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>
+                    {candidate.label} · {candidate.host}
+                  </option>
+                ))}
+                {accountId && !account ? <option value={accountId}>Unknown account ({accountId})</option> : null}
+              </SelectInput>
+            </ConfigField>
+            <FieldAnchor field="config.repo.url" className="space-y-1.5">
+              <RepoPicker
+                account={account}
+                value={repo.url}
+                label="Repository"
+                touch={touch}
+                noAccountHint={
+                  account
+                    ? "This account has no API token, so its repositories can't be listed: paste the URL."
+                    : "To pick from a list, choose an account under Access."
+                }
+                urlInputClassName="font-mono text-xs"
+                onChange={(url) => setConfig((current) => ({ ...current, repo: { ...(current.repo as { kind: "url"; url: string }), url } }), "repo-url")}
+              />
+              <Messages
+                error={repo.url.trim() === "" ? "Pick a repository or paste its URL." : urlMessages.error}
+                warning={urlMessages.warning}
+              />
+            </FieldAnchor>
+          </>
+        ) : (
+          <ProjectRepoNote project={workflow.project} />
+        )}
+        <Messages {...repoLeftover} />
+        {lastError ? (
+          <Callout tone="danger" title="The last check failed">
+            {lastError} It is retried less and less often: up to 15 minutes apart, or an hour when the host asks to wait.
+          </Callout>
+        ) : (
+          <Hint>
+            {polling}{" "}
+            {!workflow.enabled
+              ? "Nothing is checked while the workflow is off."
+              : lastPollAt
+                ? `Last checked ${formatAgo(lastPollAt, now)}.`
+                : "The first check only notes what is there; later changes start runs."}
+          </Hint>
+        )}
       </InspectorSection>
     </>
   );
@@ -847,15 +825,15 @@ const ExampleInputSection: React.FC = () => {
   const formatted = formatJsonExample(text);
   return (
     <InspectorSection
-      title="Run now"
+      title="Example input"
       anchors={["config.inputExample"]}
       defaultOpen
-      summary={text.trim() ? "With an example input" : "No example input"}
-      description="Starts the workflow from the toolbar's Run now, the rail, or an agent through the MCP — even while the workflow is disabled."
+      summary={text.trim() ? text.trim() : "None"}
+      help="Run now, in the toolbar or the rail, starts with this JSON; you can change it there. It works even while the workflow is off."
     >
       <FieldAnchor field="config.inputExample">
         <Field
-          label="Example input"
+          label="JSON"
           optional
           error={error ?? messages.error}
           warning={messages.warning}
@@ -864,14 +842,14 @@ const ExampleInputSection: React.FC = () => {
               variant="ghost"
               disabled={formatted === null || formatted === text}
               onClick={() => formatted !== null && setConfig({ inputExample: formatted }, "example")}
-              className="h-6 px-2 text-[11px]"
+              className={ASIDE_BUTTON}
             >
-              Format JSON
+              Format
             </SmallButton>
           }
           hint={
             <>
-              JSON, prefilled in Run now (you can change it there). Later blocks read it as <CopyChip text="{{ trigger.input }}" className="align-middle text-[10.5px]" />
+              Later blocks read it as <CopyChip text="{{ trigger.input }}" className="align-middle" />
             </>
           }
         >

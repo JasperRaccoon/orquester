@@ -8,7 +8,7 @@ import { loadTailnet, setTailnetHttps, setTailnetPreviews, tailnetStore } from "
 import { confirmUsersOfError, problemOfError } from "../../lib/tailnet/validate";
 import { useAppStore } from "../../store/app";
 import { Button, ConfirmDialog, Input } from "../ui";
-import { Badge, EmptyState, Notice, SettingRow, SettingsSection } from "./primitives";
+import { Badge, Notice, RowsSkeleton, SettingRow, SettingsSection } from "./primitives";
 
 /**
  * Settings → Server's tailnet part (tailnet machines spec 2026-11-22 §4.7): the daemon's
@@ -21,7 +21,7 @@ import { Badge, EmptyState, Notice, SettingRow, SettingsSection } from "./primit
 const withCode = (text: string): React.ReactNode =>
   text.split(/(`[^`]+`)/).map((part, index) =>
     part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
-      <code key={index} className="rounded bg-neutral-800 px-1 py-px font-mono text-[11px] text-neutral-200">
+      <code key={index} className="rounded bg-neutral-800 px-1 py-px font-mono text-micro text-neutral-200">
         {part.slice(1, -1)}
       </code>
     ) : (
@@ -172,13 +172,11 @@ export const TailnetSettings: React.FC = () => {
     <>
       <SettingsSection
         title="Tailnet address"
-        description="Reach this server at an https://….ts.net address from any device signed in to your tailnet. Tailscale serves it; Orquester checks it every 30 seconds and repairs it."
-        actions={badge && <Badge tone={badge.tone}>{badge.label}</Badge>}
+        description="An https address for this server, open to every device on your Tailscale network."
+        actions={badge && https?.serveState !== "off" && <Badge tone={badge.tone}>{badge.label}</Badge>}
       >
         {!https && !loadError && (
-          <div className="flex items-center gap-2 px-4 py-3.5 text-xs text-neutral-500">
-            <Loader2 size={13} className="animate-spin" /> Reading Tailscale on the server…
-          </div>
+          <RowsSkeleton rows={1} label="Reading Tailscale on the server" />
         )}
         {loadError && (
           <div className="px-4 py-3">
@@ -190,11 +188,9 @@ export const TailnetSettings: React.FC = () => {
             <SettingRow
               label="Serve on the tailnet"
               description={
-                serving
-                  ? `Tailscale serves port ${https.port} of this server's tailnet name. Stopping removes only Orquester's own route.`
-                  : https.available
-                    ? `Tailscale will serve this server on port ${https.port} of its tailnet name, without touching routes other apps use.`
-                    : "Needs Tailscale running and signed in on the server."
+                https.available || serving
+                  ? `Tailscale serves it on port ${https.port}, and leaves other apps' routes alone.`
+                  : "Needs Tailscale running and signed in on the server."
               }
             >
               {serving ? (
@@ -203,7 +199,7 @@ export const TailnetSettings: React.FC = () => {
                   {busy === "disable" ? "Stopping…" : "Stop serving"}
                 </Button>
               ) : (
-                <Button size="sm" disabled={busy !== null || !https.available} onClick={() => void enable()}>
+                <Button size="sm" variant="secondary" disabled={busy !== null || !https.available} onClick={() => void enable()}>
                   {busy === "enable" && <Loader2 size={13} className="animate-spin" />}
                   {busy === "enable" ? "Setting up…" : https.serveState === "off" ? "Set up" : "Set up again"}
                 </Button>
@@ -214,9 +210,9 @@ export const TailnetSettings: React.FC = () => {
               <div className="flex flex-wrap items-center gap-4 px-4 py-3.5">
                 <QrCode value={https.url} />
                 <div className="min-w-0 flex-1 space-y-2">
-                  <p className="break-all font-mono text-xs text-neutral-200">{https.url}</p>
-                  <p className="text-xs leading-relaxed text-neutral-500">
-                    Scan it with a phone on the same tailnet, or open it in a browser there. Signing in uses this server's password.
+                  <p className="select-text break-all font-mono text-ui text-neutral-100">{https.url}</p>
+                  <p className="text-pretty text-xs leading-relaxed text-neutral-400">
+                    Scan it with a phone on the same tailnet, then sign in with this server's password.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <CopyButton text={https.url} label="Copy the tailnet address" />
@@ -233,8 +229,8 @@ export const TailnetSettings: React.FC = () => {
                 label="Serve changes need sudo"
                 description={
                   <>
-                    The server's user isn't Tailscale's operator, so each change runs through <code className="text-neutral-400">sudo -n</code>. Allow it
-                    once and later changes (repairs, previews) need no sudo.
+                    Each change runs through <code className="font-mono text-neutral-300">sudo -n</code>. Allow it once and later changes and
+                    repairs need none.
                   </>
                 }
               >
@@ -273,38 +269,28 @@ export const TailnetSettings: React.FC = () => {
 
       <SettingsSection
         title="Shared previews"
-        description="Dev servers shared on the tailnet as https://….ts.net:<port>. A chat's shares stop when the chat closes; any share stops when its port stops listening."
+        description="Dev servers open to your tailnet. A share stops with the chat that made it, or when its port closes."
       >
-        {previews.length === 0 ? (
-          <EmptyState
-            title="No dev servers are shared"
-            description="Agents share one with share_preview. You can also share a port that a dev server listens on here."
-          />
-        ) : (
-          previews.map((entry) => (
-            <SettingRow
-              key={entry.port}
-              label={
-                <a href={entry.url} target="_blank" rel="noopener noreferrer" className="break-all font-mono text-xs text-neutral-200 underline-offset-2 hover:underline">
-                  {entry.url}
-                </a>
-              }
-              description={`Port ${entry.port} · ${chatTitle(entry.threadId)}`}
-            >
-              <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void stop(entry)} aria-label={`Stop sharing port ${entry.port}`}>
-                {busy === `stop:${entry.port}` ? <Loader2 size={13} className="animate-spin" /> : <Square size={12} />}
-                Stop
-              </Button>
-            </SettingRow>
-          ))
-        )}
-        <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-          <label htmlFor="tailnet-share-port" className="text-xs text-neutral-400">
-            Share port
-          </label>
+        {previews.map((entry) => (
+          <SettingRow
+            key={entry.port}
+            label={
+              <a href={entry.url} target="_blank" rel="noopener noreferrer" className="break-all font-mono text-xs text-neutral-100 underline-offset-2 hover:underline">
+                {entry.url}
+              </a>
+            }
+            description={`Port ${entry.port} · ${chatTitle(entry.threadId)}`}
+          >
+            <Button size="sm" variant="ghost" className="-mr-2.5 coarse:-mr-3.5" disabled={busy !== null} onClick={() => void stop(entry)} aria-label={`Stop sharing port ${entry.port}`}>
+              {busy === `stop:${entry.port}` ? <Loader2 size={13} className="animate-spin" /> : <Square size={12} />}
+              Stop
+            </Button>
+          </SettingRow>
+        ))}
+        <SettingRow label="Share a port" htmlFor="tailnet-share-port" description="One a dev server listens on here. Agents can share theirs too.">
           <Input
             id="tailnet-share-port"
-            className="w-28 font-mono text-xs tabular-nums"
+            className="w-24 font-mono text-xs tabular-nums"
             inputMode="numeric"
             autoComplete="off"
             placeholder="5173"
@@ -318,7 +304,7 @@ export const TailnetSettings: React.FC = () => {
             {busy === "share" && <Loader2 size={13} className="animate-spin" />}
             Share
           </Button>
-        </div>
+        </SettingRow>
         {errorScope === "previews" && (actionProblem || actionError) && (
           <div className="px-4 pb-3">
             {actionProblem ? <ProblemNotice problem={actionProblem} tone="danger" /> : <Notice tone="danger">{actionError}</Notice>}

@@ -1,24 +1,13 @@
-// Geometry of the Usage view's trend chart: a "nice" y scale, monotone cubic curves
-// (smooth, but never overshooting the data: no dip below zero, no bump above a peak),
-// and the line and area paths, in a fixed viewBox the SVG stretches to its box.
+// Geometry of the Usage view's trend chart: a "nice" y scale and one stacked column per
+// period (every agent's share of that day or hour, summing to its total), as shares of the
+// plot's height, so the chart resizes without being measured again.
 
-export const CHART_WIDTH = 960;
-export const CHART_HEIGHT = 260;
-/** Headroom so the top gridline and a peak's stroke aren't clipped. */
-export const CHART_TOP = 8;
 /** Target number of intervals on the y axis. */
 const TICK_COUNT = 4;
 
 export interface ChartPoint {
   x: number;
   y: number;
-}
-
-interface CurveSegment {
-  from: ChartPoint;
-  c1: ChartPoint;
-  c2: ChartPoint;
-  to: ChartPoint;
 }
 
 export interface ChartScale {
@@ -41,84 +30,9 @@ function niceScale(peak: number, count = TICK_COUNT): ChartScale {
   return { max, ticks, step };
 }
 
-/** The y (in viewBox units) of `value` on a scale topping out at `max`. */
-export function valueToY(value: number, max: number): number {
-  return max <= 0 ? CHART_HEIGHT : CHART_HEIGHT - (value / max) * (CHART_HEIGHT - CHART_TOP);
-}
-
-/**
- * Hermite tangents that keep each segment monotone (Fritsch–Carlson): flat at local
- * extrema and on flat runs, and scaled down where they would overshoot.
- */
-function monotoneTangents(points: readonly ChartPoint[]): number[] {
-  const n = points.length;
-  if (n < 2) return new Array<number>(n).fill(0);
-  const slopes: number[] = [];
-  for (let i = 0; i < n - 1; i += 1) {
-    const dx = points[i + 1]!.x - points[i]!.x;
-    slopes.push(dx === 0 ? 0 : (points[i + 1]!.y - points[i]!.y) / dx);
-  }
-  const t = new Array<number>(n).fill(0);
-  t[0] = slopes[0]!;
-  t[n - 1] = slopes[n - 2]!;
-  for (let i = 1; i < n - 1; i += 1) {
-    const before = slopes[i - 1]!;
-    const after = slopes[i]!;
-    t[i] = before * after <= 0 ? 0 : (before + after) / 2;
-  }
-  for (let i = 0; i < n - 1; i += 1) {
-    const s = slopes[i]!;
-    if (s === 0) {
-      t[i] = 0;
-      t[i + 1] = 0;
-      continue;
-    }
-    const a = t[i]! / s;
-    const b = t[i + 1]! / s;
-    const m = a * a + b * b;
-    if (m > 9) {
-      const k = 3 / Math.sqrt(m);
-      t[i] = k * a * s;
-      t[i + 1] = k * b * s;
-    }
-  }
-  return t;
-}
-
-/** Cubic Bézier segments through `points` (x ascending) that never leave each segment's y range. */
-function monotoneCurve(points: readonly ChartPoint[]): CurveSegment[] {
-  if (points.length < 2) return [];
-  const t = monotoneTangents(points);
-  const out: CurveSegment[] = [];
-  for (let i = 0; i < points.length - 1; i += 1) {
-    const from = points[i]!;
-    const to = points[i + 1]!;
-    const dx = to.x - from.x;
-    out.push({
-      from,
-      c1: { x: from.x + dx / 3, y: from.y + (t[i]! * dx) / 3 },
-      c2: { x: to.x - dx / 3, y: to.y - (t[i + 1]! * dx) / 3 },
-      to
-    });
-  }
-  return out;
-}
-
-const f = (v: number) => (Math.round(v * 100) / 100).toString();
-
-/** The SVG path of a curve; a single point draws as a flat line across the plot. */
-function linePath(points: readonly ChartPoint[]): string {
-  if (points.length === 0) return "";
-  if (points.length === 1) return `M0,${f(points[0]!.y)} L${CHART_WIDTH},${f(points[0]!.y)}`;
-  const segments = monotoneCurve(points);
-  let d = `M${f(segments[0]!.from.x)},${f(segments[0]!.from.y)}`;
-  for (const s of segments) d += ` C${f(s.c1.x)},${f(s.c1.y)} ${f(s.c2.x)},${f(s.c2.y)} ${f(s.to.x)},${f(s.to.y)}`;
-  return d;
-}
-
-/** The line closed down to the baseline, for the translucent fill under it. */
-function areaPath(line: string): string {
-  return line === "" ? "" : `${line} L${CHART_WIDTH},${CHART_HEIGHT} L0,${CHART_HEIGHT} Z`;
+/** `value` as a share (0–1) of the plot's height on a scale topping out at `max`. */
+export function valueToShare(value: number, max: number): number {
+  return max <= 0 ? 0 : Math.min(1, Math.max(0, value / max));
 }
 
 export interface ChartSeriesInput {
@@ -126,44 +40,61 @@ export interface ChartSeriesInput {
   values: readonly number[];
 }
 
-export interface ChartSeriesPath {
+export interface ChartSegment {
   id: string;
+  /** Where it starts and how tall it is, as shares (0–1) of the plot's height from the baseline. */
+  from: number;
+  height: number;
+}
+
+export interface ChartColumn {
   total: number;
-  line: string;
-  area: string;
+  /** Bottom to top; a series with nothing in the period has none. */
+  segments: ChartSegment[];
 }
 
 export interface ChartGeometry {
   scale: ChartScale;
-  /** Horizontal distance between periods (0 with fewer than two). */
-  stepX: number;
-  /** Largest window total first, so it draws underneath and smaller series stay visible. */
-  paths: ChartSeriesPath[];
+  /** One per period. */
+  columns: ChartColumn[];
 }
 
 /**
- * Overlaid series, each anchored at zero, on one scale over the largest single-series
- * value (summing would waste plot height: the series are not stacked).
+ * Stacked columns on one scale over the largest period total. The series with the largest
+ * window total sits on the baseline in every column, where its heights compare exactly.
  */
 export function buildChart(series: readonly ChartSeriesInput[], periods: number): ChartGeometry {
-  let peak = 0;
-  for (const s of series) for (const v of s.values) if (v > peak) peak = v;
-  const scale = niceScale(peak);
-  const stepX = periods < 2 ? 0 : CHART_WIDTH / (periods - 1);
-  const paths = series.map((s) => {
-    const points = Array.from({ length: periods }, (_, i) => ({ x: i * stepX, y: valueToY(s.values[i] ?? 0, scale.max) }));
-    const line = linePath(points);
-    return { id: s.id, total: s.values.reduce((sum, v) => sum + v, 0), line, area: areaPath(line) };
+  const total = (values: readonly number[]) => values.reduce((sum, v) => sum + v, 0);
+  const stack = [...series].sort((a, b) => total(b.values) - total(a.values));
+  const totals = Array.from({ length: periods }, (_, i) => stack.reduce((sum, s) => sum + Math.max(0, s.values[i] ?? 0), 0));
+  const scale = niceScale(Math.max(0, ...totals));
+  const columns = totals.map((sum, i) => {
+    let from = 0;
+    const segments: ChartSegment[] = [];
+    for (const s of stack) {
+      const height = valueToShare(s.values[i] ?? 0, scale.max);
+      if (height <= 0) continue;
+      segments.push({ id: s.id, from, height });
+      from += height;
+    }
+    return { total: sum, segments };
   });
-  paths.sort((a, b) => b.total - a.total);
-  return { scale, stepX, paths };
+  return { scale, columns };
 }
 
-/** The period nearest to a pointer at `fraction` (0–1) of the plot's width. */
-export function nearestPeriod(fraction: number, periods: number): number {
+/** The period under a pointer at `fraction` (0–1) of the plot's width: each owns an equal band. */
+export function periodAt(fraction: number, periods: number): number {
   if (periods <= 1) return 0;
-  const i = Math.round(Math.min(1, Math.max(0, fraction)) * (periods - 1));
-  return Math.min(periods - 1, Math.max(0, i));
+  return Math.min(periods - 1, Math.max(0, Math.floor(fraction * periods)));
+}
+
+/** Which periods carry an x label: at most `max`, evenly spaced, always the latest one. */
+export function labelledPeriods(periods: number, max: number): number[] {
+  if (periods <= 0) return [];
+  const step = Math.max(1, Math.ceil(periods / Math.max(1, max)));
+  const out: number[] = [];
+  for (let i = periods - 1; i >= 0; i -= step) out.unshift(i);
+  return out;
 }
 
 /**

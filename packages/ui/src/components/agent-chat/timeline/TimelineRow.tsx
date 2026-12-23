@@ -5,7 +5,7 @@ import { agentPromptOf } from "../../../lib/agent-chat/agent-prompt.logic";
 import type { AgentChatTimelineRow } from "../../../lib/agent-chat/contracts";
 import { rowTurnId } from "../../../lib/agent-chat/history.logic";
 import { isCompactCommandMessage } from "./row-chrome";
-import { rowBottomPadding } from "./row-format";
+import { rowShellClass } from "./row-format";
 import {
   ActivityGroupRow,
   WorkLiveRow,
@@ -119,9 +119,9 @@ export const TimelineRow = React.memo(function TimelineRow({
       data-timeline-turn-id={rowTurnId(row) ?? undefined}
       data-timeline-row-kind={row.kind}
       className={cn(
-        "mx-auto w-full min-w-0 max-w-3xl overflow-x-clip",
+        "ac-column overflow-x-clip",
         enter && "ac-enter",
-        rowBottomPadding(row),
+        rowShellClass(row),
         (row.kind === "message" && row.message.role === "assistant") || row.kind === "assistant-meta"
           ? "group/assistant"
           : null

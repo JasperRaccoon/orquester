@@ -172,7 +172,7 @@ export const AgentProfilePanel: React.FC<RightRailPanelProps> = ({ sessionId, va
       subscribeAgentProfileEditorSaved((saved) => {
         setAgentProfileNotice({
           tone: "ok",
-          text: saved.notes.length > 0 ? saved.notes.join(" ") : "Saved — applies to new sessions."
+          text: saved.notes.length > 0 ? saved.notes.join(" ") : "Saved. It applies to new sessions."
         });
         void loadAgentProfile(api, saved.agent, { force: true });
         if (saved.agent !== agent) return;
@@ -327,14 +327,8 @@ export const AgentProfilePanel: React.FC<RightRailPanelProps> = ({ sessionId, va
       />
       <ConfirmDialog
         open={!sheet && pendingDelete !== null}
-        title={`Delete ${pendingDelete ? PROFILE_ITEM_KIND_LABELS[pendingDelete.kind].one.toLowerCase().replace(/^mcp/, "MCP") : "item"}`}
-        message={
-          <>
-            Delete <span className="font-medium text-neutral-200">{pendingDelete?.name}</span> from{" "}
-            {AGENT_PROFILE_AGENT_LABELS[agent]}? It is removed from the agent's own files for every account; a backup
-            is kept.
-          </>
-        }
+        title={`Delete the ${pendingDelete ? PROFILE_ITEM_KIND_LABELS[pendingDelete.kind].one.toLowerCase().replace(/^mcp/, "MCP") : "item"} “${pendingDelete?.name ?? ""}”?`}
+        message={`It is removed from ${AGENT_PROFILE_AGENT_LABELS[agent]}'s own files, for every account. A backup is kept.`}
         confirmLabel="Delete"
         onCancel={() => setPendingDelete(null)}
         onConfirm={confirmDelete}
@@ -360,23 +354,21 @@ const CopyConflictDialog: React.FC<{
 }> = ({ open, name, target, onResolve, onCancel }) => (
   <Modal open={open} onClose={onCancel} className="max-w-sm">
     <div className="w-full overflow-y-auto p-5">
-      <p className="mb-2 text-sm font-medium text-neutral-100 [overflow-wrap:anywhere]">
+      <h2 className="mb-1.5 text-read font-semibold text-neutral-50 [overflow-wrap:anywhere]">
         {target} already has {name}
-      </p>
-      <p className="text-sm text-neutral-400 [overflow-wrap:anywhere]">
-        Replace {target}'s <span className="text-neutral-200">{name}</span> with this one, or keep both — the copy then
+      </h2>
+      <p className="text-ui leading-5 text-neutral-400 [overflow-wrap:anywhere]">
+        Replace {target}'s <span className="text-neutral-200">{name}</span> with this one, or keep both: the copy then
         gets a new name.
       </p>
-      <div className="mt-4 flex flex-wrap justify-end gap-2">
-        <Button variant="ghost" size="sm" onClick={onCancel} className="coarse:h-10">
+      <div className="mt-5 flex flex-wrap justify-end gap-2">
+        <Button variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button variant="outline" size="sm" onClick={() => onResolve("keep-both")} className="coarse:h-10">
+        <Button variant="secondary" onClick={() => onResolve("keep-both")}>
           Keep both
         </Button>
-        <Button size="sm" onClick={() => onResolve("replace")} className="coarse:h-10">
-          Replace
-        </Button>
+        <Button onClick={() => onResolve("replace")}>Replace</Button>
       </div>
     </div>
   </Modal>

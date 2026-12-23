@@ -1,11 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Copy, GitCommitHorizontal, Loader2, MoreVertical, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Check, Copy, GitCommitHorizontal, Loader2, MoreVertical, Undo2 } from "lucide-react";
 import type { GitFileChange, GitStatusResponse } from "@orquester/api";
 import { cn } from "../../lib/cn";
-import { Button, ConfirmDialog, ContextMenu, Input, ResizeHandle, type ContextMenuItem } from "../ui";
-import { DiffView } from "./DiffView";
+import { EmptyState } from "../main/EmptyState";
+import { PANE_BAR, PANE_BAR_LINE } from "../files/pane-bar";
+import { Button, ConfirmDialog, ContextMenu, IconButton, ResizeHandle, SkeletonRows, type ContextMenuItem } from "../ui";
+import { DiffNote, DiffView } from "./DiffView";
+import { fileSection } from "./git-diff";
 import { FileStatusList, PathLabel } from "./FileStatusList";
 import { StashSection } from "./StashSection";
+import { LineCounts, StatusMark } from "./StatusMark";
+import { countOf, nextSync, type SyncOp } from "./sync";
+import { MAX_WORKING_DIFF_BYTES, useLineCounts } from "./use-line-counts";
 import { useApi } from "../../context/orquester-context";
 import { useIsDesktop } from "../../hooks";
 import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
@@ -31,6 +37,19 @@ interface ChangesPanelProps {
   reloadToken: number;
   /** Surface a failed op (stash) in GitView's error banner. */
   onError: (error: unknown) => void;
+  /** The remote or branch op in flight, if any. */
+  syncing: string | null;
+  /** A clean tree's next step: push what was committed, pull what is new. */
+  onSync: (op: SyncOp) => void;
+}
+
+/** A summary past this is cut by most git tools; the count shows once it gets near. */
+const SUMMARY_LENGTH = 72;
+
+interface ShownDiff {
+  path: string;
+  diff: string;
+  binary: boolean;
 }
 
 /**
@@ -54,14 +73,16 @@ function suggestedCommitSummary(file: GitFileChange): string {
  * The Changes tab (GitHub-Desktop style): the working-tree file list plus a
  * commit box on the left, the selected file's diff on the right. Checkboxes are
  * the staged-for-commit selection — toggling stages/unstages via the daemon and
- * triggers a status refresh. Discard lives behind a right-click confirm.
+ * triggers a status refresh. Discard lives in a row's menu, behind a confirm.
  */
 export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   projectPath,
   status,
   onChanged,
   reloadToken,
-  onError
+  onError,
+  syncing,
+  onSync
 }) => {
   const api = useApi();
   const isDesktop = useIsDesktop();
@@ -86,12 +107,16 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   const branch = status?.branch;
 
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [diff, setDiff] = useState("");
-  const [diffBinary, setDiffBinary] = useState(false);
-  const [diffLoading, setDiffLoading] = useState(false);
+  // Kept with the path it belongs to: until another file's diff arrives the pane
+  // is loading, and the same file read again swaps in place, scroll and all.
+  const [shown, setShown] = useState<ShownDiff | null>(null);
   const [summary, setSummary] = useState("");
   const [description, setDescription] = useState("");
   const [committing, setCommitting] = useState(false);
+  // The last commit made here, said until the next one is being written.
+  const [committed, setCommitted] = useState<string | null>(null);
+  const descriptionRef = useRef<HTMLTextAreaElement>(null);
+  const summaryRef = useRef<HTMLTextAreaElement>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   // The file whose Discard is awaiting confirmation.
   const [discarding, setDiscarding] = useState<GitFileChange | null>(null);
@@ -130,7 +155,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   // "Loading diff…" placeholder, resetting scroll) when nothing actually changed.
   const selectedSignature = useMemo(() => {
     const file = files.find((f) => f.path === selectedPath);
-    return file ? `${file.path}|${file.staged}|${file.unstaged}` : "";
+    return file ? `${file.path}|${file.status}|${file.staged}|${file.unstaged}` : "";
   }, [files, selectedPath]);
 
   const selectedFile = files.find((f) => f.path === selectedPath);
@@ -138,36 +163,35 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   // Fetch the selected file's diff: prefer unstaged changes, fall back to staged.
   useEffect(() => {
     if (!selectedPath) {
-      setDiff("");
-      setDiffBinary(false);
+      setShown(null);
       return;
     }
     const file = files.find((f) => f.path === selectedPath);
     const staged = file ? !file.unstaged && file.staged : false;
     let active = true;
-    setDiffLoading(true);
-    api
-      .gitDiff(projectPath, selectedPath, { staged })
-      .then((res) => {
-        if (!active) return;
-        setDiff(res.diff);
-        setDiffBinary(res.binary);
-        setDiffLoading(false);
-      })
-      .catch(() => {
-        if (!active) return;
-        setDiff("");
-        setDiffBinary(false);
-        setDiffLoading(false);
-      });
+    const read =
+      file?.status === "conflicted"
+        ? // Git's own diff of a conflict compares three versions at once. Against the
+          // last commit it reads like any other, with the markers to edit out in it.
+          api
+            .gitWorkingDiff(projectPath, MAX_WORKING_DIFF_BYTES)
+            .then((res) => {
+              const diff = fileSection(res.diff, selectedPath);
+              // Past the size cap the file is not in there: git's own diff of it, then.
+              return diff ? { diff, binary: false } : api.gitDiff(projectPath, selectedPath, { staged });
+            })
+        : api.gitDiff(projectPath, selectedPath, { staged });
+    read
+      .then((res) => active && setShown({ path: selectedPath, diff: res.diff, binary: res.binary }))
+      .catch(() => active && setShown({ path: selectedPath, diff: "", binary: false }));
     return () => {
       active = false;
     };
     // Deps use `selectedSignature` (path + staged/unstaged flags) rather than the
     // whole `files` array: a 3s poll returns a fresh `files` reference every tick,
-    // but the signature only changes when the selected file's state actually does,
-    // so a no-op refresh no longer re-runs this fetch and flashes the placeholder.
-  }, [api, projectPath, selectedPath, selectedSignature]);
+    // but the signature only changes when the selected file's state actually does.
+    // `reloadToken` is a real change on disk: the file open here may be the one.
+  }, [api, projectPath, selectedPath, selectedSignature, reloadToken]);
 
   const stage = useCallback(
     async (paths: string[], stageIt: boolean) => {
@@ -195,9 +219,15 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     [api, projectPath, onChanged, onError]
   );
 
-  const toggle = (path: string) => void stage([path], !checked.has(path));
+  // Ticked, then edited again: ticking it once more adds the newer edits.
+  const partial = useMemo(
+    () => new Set(files.filter((f) => f.staged && f.unstaged && f.status !== "conflicted" && checked.has(f.path)).map((f) => f.path)),
+    [files, checked]
+  );
+  const counts = useLineCounts(projectPath, files, reloadToken);
+  const toggle = (path: string) => void stage([path], !checked.has(path) || partial.has(path));
   const toggleAll = () => {
-    const allChecked = files.length > 0 && files.every((f) => checked.has(f.path));
+    const allChecked = files.length > 0 && files.every((f) => checked.has(f.path) && !partial.has(f.path));
     void stage(
       files.map((f) => f.path),
       !allChecked
@@ -225,7 +255,8 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   // the input's placeholder; committing with the box empty uses it.
   const suggestion = files.length === 1 ? suggestedCommitSummary(files[0]) : "";
   const effectiveSummary = summary.trim() || suggestion;
-  const canCommit = effectiveSummary.length > 0 && checked.size > 0 && !committing;
+  const conflicts = files.filter((f) => f.status === "conflicted").length;
+  const canCommit = effectiveSummary.length > 0 && checked.size > 0 && conflicts === 0 && !committing;
   const commit = async () => {
     if (!canCommit) {
       return;
@@ -239,6 +270,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       });
       setSummary("");
       setDescription("");
+      setCommitted(effectiveSummary);
       onChanged();
     } catch (error) {
       // The box keeps what was typed; the banner says why the commit failed.
@@ -261,42 +293,83 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   // The first status read hasn't answered yet: don't claim "no changes".
   if (status === null) {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-neutral-500" role="status">
-        <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden />
-        Reading changes…
+      <div className="min-h-0 flex-1 px-2">
+        <SkeletonRows rows={5} icon={false} label="Reading changes" />
       </div>
     );
   }
 
-  // No working changes: the stash strip stays mounted below the empty state —
-  // an empty tree is exactly when you want to restore one.
+  // No working changes: what was committed is the next thing to deal with. The
+  // stash strip stays mounted below, an empty tree is exactly when you want to
+  // restore one.
   if (files.length === 0) {
+    const next = nextSync(status);
     return (
-      <div className="flex min-h-0 flex-1 flex-col bg-neutral-950">
-        <div className="flex flex-1 flex-col items-center justify-center gap-1 overflow-y-auto px-6 py-4 text-center">
-          <GitCommitHorizontal size={28} strokeWidth={1.5} className="mb-1 text-neutral-700" aria-hidden />
-          <p className="text-sm text-neutral-300">No local changes</p>
-          <p className="max-w-xs text-xs text-neutral-600">
-            There are no uncommitted changes in this repository. Edits made here, in a terminal or by an
-            agent show up as they happen.
-          </p>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1">
+          <EmptyState
+            icon={committed ? <Check size={28} strokeWidth={1.75} className="text-ok" /> : <GitCommitHorizontal size={28} strokeWidth={1.5} />}
+            title={committed ? "Committed" : "No local changes"}
+            description={
+              committed
+                ? `“${committed}” is on ${branch ?? "HEAD"}.${next.op === "push" ? ` ${countOf(status.ahead, "commit")} not pushed yet.` : ""}`
+                : next.op === "push"
+                  ? `Everything is committed. ${countOf(status.ahead, "commit")} on ${branch ?? "this branch"} not pushed yet.`
+                  : next.op === "pull"
+                    ? `Everything is committed. ${status.upstream} has ${countOf(status.behind, "new commit")}.`
+                    : "Everything is committed. Edits made here, in a terminal or by an agent show up as they happen."
+            }
+            action={
+              next.op !== "fetch" && (
+                <Button disabled={syncing !== null} onClick={() => onSync(next.op)}>
+                  {syncing === next.op ? (
+                    <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden />
+                  ) : next.op === "push" ? (
+                    <ArrowUp size={15} aria-hidden />
+                  ) : (
+                    <ArrowDown size={15} aria-hidden />
+                  )}
+                  {next.label}
+                </Button>
+              )
+            }
+          />
         </div>
         {stashSection}
       </div>
     );
   }
 
+  const ticked = checked.size;
+  const commitLabel = committing
+    ? "Committing…"
+    : conflicts > 0
+      ? `Resolve ${countOf(conflicts, "conflict")} to commit`
+      : ticked === 0
+        ? "Tick files to commit"
+        : `Commit ${countOf(ticked, "file")} to ${branch ?? "HEAD"}`;
+  // Only the words are missing: the button leads to them instead of going dead.
+  const needsSummary = !committing && conflicts === 0 && ticked > 0 && !effectiveSummary;
+  const selectedCount = selectedPath ? counts.get(selectedPath) : undefined;
+  const openMenu = (file: GitFileChange, at: HTMLElement) => {
+    const r = at.getBoundingClientRect();
+    setMenu({ x: r.right, y: r.bottom + 4, file });
+  };
+  const commitOnEnter = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void commit();
+  };
+
   return (
-    <div ref={setRowRef} className="flex min-h-0 flex-1 bg-neutral-950">
+    <div ref={setRowRef} className="flex min-h-0 flex-1 border-t border-neutral-800/80">
       {/* Left column: changed-files list + commit box (full width on mobile).
           Keeps its border-box border-r; the zero-footprint ResizeHandle seam
           below paints only on hover/drag. */}
       <div
         className={cn(
           // Scrolls as a whole when the list's floor, the stash strip and the
-          // commit box outgrow a short pane (a phone held sideways).
-          "min-h-0 flex-col overflow-y-auto border-r border-neutral-800",
-          split ? "flex shrink-0" : selectedPath ? "hidden" : "flex w-full"
+          // commit box outgrow a short pane (a phone held sideways, a grid cell).
+          "min-h-0 flex-col overflow-y-auto [container-type:size]",
+          split ? "flex shrink-0 border-r border-neutral-800/80" : selectedPath ? "hidden" : "flex w-full"
         )}
         // Inline style beats the mobile w-full class, so gate it to desktop. The
         // maxWidth guard keeps the diff pane (and divider) reachable on a narrow row.
@@ -312,81 +385,119 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
             selectedPath={selectedPath}
             onSelect={setSelectedPath}
             checked={checked}
+            partial={partial}
+            counts={counts}
             onToggle={toggle}
             onToggleAll={toggleAll}
             rowAction={(file) => (
-              <button
-                type="button"
-                aria-label={`Show actions for ${file.path}`}
+              // Touch has no right-click: this opens the same actions menu,
+              // anchored under the button. Stops the row's select handler.
+              <IconButton
+                label={`Show actions for ${file.path}`}
+                title="More actions"
                 onClick={(e) => {
-                  // Touch has no right-click: this opens the same actions menu,
-                  // anchored under the button. Stop the row's select handler.
                   e.stopPropagation();
-                  const r = e.currentTarget.getBoundingClientRect();
-                  setMenu({ x: r.right, y: r.bottom + 4, file });
+                  openMenu(file, e.currentTarget);
                 }}
                 className={cn(
-                  "flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 coarse:-my-1 coarse:h-10 coarse:w-10",
-                  "transition-[color,background-color,opacity] hover:bg-neutral-700/60 hover:text-neutral-200",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                  // Always reachable where nothing can hover (phones, tablets); with
-                  // a mouse it shows for the hovered, focused or selected row,
-                  // keeping the list uncluttered.
-                  file.path === selectedPath
-                    ? "opacity-100"
-                    : "opacity-100 can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-visible:opacity-100 can-hover:focus-visible:opacity-100"
+                  "-mr-1 h-6 w-6 can-hover:enabled:hover:bg-neutral-700/70 coarse:h-10 coarse:w-9",
+                  // Always there where nothing can hover (phones, tablets); with a
+                  // mouse, on the hovered, focused or selected row.
+                  file.path !== selectedPath && "can-hover:hidden can-hover:group-focus-within:inline-flex can-hover:group-hover:inline-flex"
                 )}
               >
                 <MoreVertical size={14} />
-              </button>
+              </IconButton>
             )}
           />
         </div>
 
         {stashSection}
 
-        <div className="shrink-0 space-y-2 border-t border-neutral-800 p-2.5">
-          <Input
-            placeholder={suggestion || "Summary (required)"}
-            aria-label="Commit summary"
-            value={summary}
-            onChange={(e) => setSummary(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void commit();
-            }}
-          />
-          <textarea
-            placeholder="Description"
-            aria-label="Commit description"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void commit();
-            }}
-            rows={3}
+        <div className="shrink-0 space-y-2 px-2 pb-2">
+          {committed && !summary && (
+            <p role="status" className="flex animate-rise items-center gap-1.5 px-1 text-xs text-neutral-400 motion-reduce:animate-none">
+              <Check size={13} className="shrink-0 text-ok" aria-hidden />
+              <span className="truncate" title={committed}>
+                Committed “{committed}”
+              </span>
+            </p>
+          )}
+          {/* One field: the summary on its first line, the rest of the message under it. */}
+          <div
             className={cn(
-              // 16px on a phone (iOS zooms into smaller fields); two rows on a
-              // phone (the changed files keep the room) and when one held
-              // sideways leaves little height.
-              "w-full resize-none rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-sm max-sm:h-[4.25rem] max-sm:text-base",
-              "text-neutral-100 placeholder:text-neutral-500 transition-colors short:h-14",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              "group/message rounded-lg border border-neutral-700/80 bg-neutral-900/60 transition-[border-color,box-shadow] duration-150",
+              "focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent-solid/25"
             )}
-          />
+          >
+            <div className="flex items-end">
+              {/* Grows with its text (one line where `field-sizing` is unknown): a
+                  summary longer than the column stays readable whole. */}
+              <textarea
+                ref={summaryRef}
+                rows={1}
+                placeholder={suggestion || "Summary"}
+                aria-label="Commit summary"
+                value={summary}
+                onChange={(e) => setSummary(e.target.value.replace(/\s*\n\s*/g, " "))}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  if (e.metaKey || e.ctrlKey) void commit();
+                  else descriptionRef.current?.focus();
+                }}
+                className="block max-h-24 min-h-8 w-full min-w-0 flex-1 resize-none py-1.5 [field-sizing:content] bg-transparent px-2.5 text-ui font-medium text-neutral-100 placeholder:font-normal placeholder:text-neutral-500 focus:outline-none max-sm:text-base coarse:min-h-10 coarse:py-2"
+              />
+              {summary.length > SUMMARY_LENGTH - 20 && (
+                <span
+                  className={cn("shrink-0 pb-2 pr-2.5 text-micro tabular-nums", summary.length > SUMMARY_LENGTH ? "text-warn" : "text-neutral-500")}
+                  title={`Most git tools cut a summary after ${SUMMARY_LENGTH} characters`}
+                >
+                  {SUMMARY_LENGTH - summary.length}
+                </span>
+              )}
+            </div>
+            <textarea
+              ref={descriptionRef}
+              placeholder="Description"
+              aria-label="Commit description"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              onKeyDown={commitOnEnter}
+              rows={3}
+              className={cn(
+                // 16px on a phone (iOS zooms into smaller fields); two rows on a
+                // phone (the changed files keep the room) and when one held
+                // sideways leaves little height.
+                "block w-full resize-none bg-transparent px-2.5 pb-2 text-ui text-neutral-200 max-sm:h-[3.25rem] max-sm:text-base",
+                "placeholder:text-neutral-500 focus:outline-none short:h-10",
+                // A short pane keeps its room for the files until the message is being written.
+                !description &&
+                  "[@container(max-height:26rem)]:hidden [@container(max-height:26rem)]:group-focus-within/message:block"
+              )}
+            />
+          </div>
           <Button
             className="w-full min-w-0"
-            disabled={!canCommit}
-            title={checked.size === 0 ? "Tick at least one file to commit" : "Commit (Ctrl+Enter / ⌘↩)"}
-            onClick={() => void commit()}
+            variant={canCommit || committing ? "default" : "secondary"}
+            disabled={!canCommit && !needsSummary}
+            title={
+              needsSummary
+                ? "Write a summary first"
+                : conflicts > 0
+                  ? "Git refuses a commit while files have conflicts"
+                  : ticked === 0
+                    ? "Tick at least one file to commit"
+                    : "Commit (Ctrl+Enter / ⌘↩)"
+            }
+            onClick={() => (needsSummary ? summaryRef.current?.focus() : void commit())}
           >
             {committing ? (
               <Loader2 size={14} className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
             ) : (
-              <GitCommitHorizontal size={14} className="shrink-0" aria-hidden />
+              <GitCommitHorizontal size={15} className="shrink-0" aria-hidden />
             )}
-            <span className="min-w-0 truncate">
-              {committing ? "Committing…" : `Commit to ${branch ?? "HEAD"}`}
-            </span>
+            <span className="min-w-0 truncate tabular-nums">{commitLabel}</span>
           </Button>
         </div>
       </div>
@@ -411,48 +522,39 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       <div className={cn("min-w-0 flex-1 flex-col", split || selectedPath ? "flex" : "hidden")}>
         {selectedPath ? (
           <>
-            <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-neutral-800 px-2 coarse:h-11 coarse:px-1">
-              <button
-                type="button"
-                aria-label="Back to changes"
-                title="Back to changes"
-                onClick={() => setSelectedPath(null)}
-                className={cn(
-                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
-                  split && "hidden",
-                  "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700 coarse:h-10 coarse:w-10",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
-                )}
-              >
-                <ArrowLeft size={16} />
-              </button>
-              <PathLabel path={selectedPath} className="flex-1 text-xs coarse:text-sm" />
+            <div className={cn(PANE_BAR, PANE_BAR_LINE, "gap-2 pr-1.5", split ? "pl-3" : "pl-1")}>
+              {!split && (
+                <IconButton label="Back to changes" onClick={() => setSelectedPath(null)}>
+                  <ArrowLeft size={16} />
+                </IconButton>
+              )}
+              {selectedFile && <StatusMark status={selectedFile.status} />}
+              <PathLabel path={selectedPath} className="flex-1 text-ui" nameClassName="font-medium text-neutral-100" />
+              {selectedCount && <LineCounts additions={selectedCount.additions} deletions={selectedCount.deletions} />}
               {selectedFile && (
-                <button
-                  type="button"
-                  aria-label={`Show actions for ${selectedFile.path}`}
+                <IconButton
+                  label={`Show actions for ${selectedFile.path}`}
                   title="More actions"
-                  onClick={(e) => {
-                    const r = e.currentTarget.getBoundingClientRect();
-                    setMenu({ x: r.right, y: r.bottom + 4, file: selectedFile });
-                  }}
-                  className={cn(
-                    "ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
-                    split && "hidden",
-                    "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700 coarse:h-10 coarse:w-10",
-                    "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
-                  )}
+                  onClick={(e) => openMenu(selectedFile, e.currentTarget)}
                 >
                   <MoreVertical size={15} />
-                </button>
+                </IconButton>
               )}
             </div>
-            <DiffView diff={diff} binary={diffBinary} loading={diffLoading} emptyLabel="No changes" />
+            <DiffView
+              diff={shown?.diff ?? ""}
+              path={selectedPath}
+              binary={shown?.binary}
+              loading={shown?.path !== selectedPath}
+              emptyLabel={selectedPath.endsWith("/")
+                  ? "A new folder. Tick it to commit everything inside."
+                  : selectedFile?.status === "untracked"
+                    ? "This file is empty"
+                    : "No changes to its lines"}
+            />
           </>
         ) : (
-          <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-neutral-600">
-            Select a file to view its diff
-          </div>
+          <DiffNote title="Pick a file to read what changed" />
         )}
       </div>
 
@@ -488,7 +590,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
         message={
           discarding ? (
             <>
-              Discard changes to <code className="text-neutral-300">{discarding.path}</code>?{" "}
+              Discard changes to <code className="font-mono text-neutral-200">{discarding.path}</code>?{" "}
               {discarding.status === "untracked"
                 ? "It will be deleted."
                 : "Staged and unstaged changes are both discarded."}{" "}

@@ -1,72 +1,60 @@
 import React from "react";
-import { ArrowDown, ArrowUp, Cpu, HardDrive, MemoryStick, Network } from "lucide-react";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import type { SystemResourcesResponse } from "@orquester/api";
 import { cn } from "../../lib/cn";
-import { barClass, gaugeClass } from "../topbar/usage-format";
-import { Sparkline, useResourceHistory } from "./sparkline";
+import { Sparkline, useResourceHistory, type ResourceSample } from "./sparkline";
+import { levelTone } from "./SystemResources";
 import { barWidth, formatBitRate, formatByteRate, formatBytes, formatPercent } from "./system-format";
 
 /**
- * The host-status card grids follow the space they get, not the viewport: the
- * Settings page is much narrower than the window beside its nav, so a viewport
- * breakpoint would squeeze four cards into a column meant for two.
+ * The figures follow the space they get, not the viewport: the Settings page
+ * is much narrower than the window beside its nav.
  */
-export const CARD_GRID = "grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,12.5rem),1fr))]";
+export const RESOURCE_GRID = "grid gap-x-6 gap-y-6 sm:gap-x-8 [grid-template-columns:repeat(auto-fit,minmax(min(100%,9.25rem),1fr))]";
 
-const Card: React.FC<{
-  icon: React.ReactNode;
+const Resource: React.FC<{
   label: string;
   title?: string;
   value: string;
-  muted?: boolean;
-  spark: React.ReactNode;
-  detail: string;
-  bar?: { percent: number | null };
+  /** Share of a limit; undefined for a rate, which has none. */
+  percent?: number | null;
+  spark: ReadonlyArray<number | null>;
+  sparkMax?: number;
+  sparkTitle: string;
+  detail: React.ReactNode;
   footer?: React.ReactNode;
-}> = ({ icon, label, title, value, muted, spark, detail, bar, footer }) => (
-  <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-neutral-800 bg-neutral-900/40 px-3.5 py-3" title={title}>
-    <div className="flex items-center gap-1.5 text-xs text-neutral-400">
-      <span className="shrink-0 text-neutral-500">{icon}</span>
-      <span className="truncate">{label}</span>
-    </div>
-    <div className="flex min-w-0 items-end gap-3">
-      <span
-        className={cn(
-          "shrink-0 whitespace-nowrap text-2xl font-semibold leading-none tracking-tight tabular-nums",
-          muted ? "text-neutral-500" : "text-neutral-100"
-        )}
-      >
-        {value}
-      </span>
-      <div className="min-w-0 flex-1">{spark}</div>
-    </div>
-    {/* Wraps rather than truncating: a narrow card still says how much is free. */}
-    <p className="text-[11px] leading-snug tabular-nums text-neutral-500 [overflow-wrap:anywhere]">{detail}</p>
-    {bar && (
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-800">
+}> = ({ label, title, value, percent, spark, sparkMax, sparkTitle, detail, footer }) => {
+  const unknown = value === "—";
+  const tone = percent === undefined ? "text-neutral-400" : levelTone(percent);
+  return (
+    <div className="flex min-w-0 flex-col" title={title}>
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="truncate text-ui text-neutral-400">{label}</span>
+        <span className={cn("shrink-0 text-title font-medium tabular-nums", unknown ? "text-neutral-500" : "text-neutral-50")}>{value}</span>
+      </div>
+      <div className={cn("mt-1.5", tone)} title={sparkTitle}>
+        <Sparkline values={spark} max={sparkMax} className="h-9" />
+      </div>
+      {/* The chart's own ground line doubles as the meter of what is used. */}
+      <div className="h-[3px] w-full overflow-hidden rounded-full bg-neutral-800">
         <div
-          className={cn(
-            "h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none",
-            bar.percent == null ? "bg-neutral-700" : barClass(bar.percent)
-          )}
-          style={{ width: barWidth(bar.percent) }}
+          className={cn("h-full rounded-full bg-current transition-[width] duration-500 ease-out-expo motion-reduce:transition-none", tone)}
+          style={{ width: barWidth(percent) }}
         />
       </div>
-    )}
-    {footer && (
-      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] tabular-nums text-neutral-400">{footer}</div>
-    )}
-  </div>
-);
+      {/* Wraps rather than truncating: a narrow column still says how much is free. */}
+      <p className="mt-2 text-xs tabular-nums text-neutral-500 [overflow-wrap:anywhere]">{detail}</p>
+      {footer && <p className="flex flex-wrap items-center gap-x-3 text-xs tabular-nums text-neutral-500">{footer}</p>}
+    </div>
+  );
+};
 
 /**
- * CPU, memory, workspaces disk and network as four live cards with a two
- * minute sparkline each. Bars and the CPU/memory lines take the usage ramp
- * (green → red as it fills); the rate lines (disk I/O, network) have no limit
- * to be close to, so they stay one neutral information colour.
+ * CPU, memory, workspaces disk and network side by side, each with its last
+ * two minutes. Neutral until something runs out of room: warn from 75%, danger
+ * from 90%. The rates (disk I/O, network) have no limit to be close to.
  */
-export const HostResourceCards: React.FC<{ resources: SystemResourcesResponse }> = ({ resources }) => {
-  const history = useResourceHistory(resources);
+export const HostResources: React.FC<{ resources: SystemResourcesResponse; history: readonly ResourceSample[] }> = ({ resources, history }) => {
   const { cpu, memory, workspacesDisk: disk, diskIo, network } = resources;
   const memUsed = Math.max(0, memory.totalBytes - memory.availableBytes);
   const memPercent = memory.totalBytes > 0 ? memory.usedPercent : null;
@@ -74,77 +62,62 @@ export const HostResourceCards: React.FC<{ resources: SystemResourcesResponse }>
     disk.totalBytes == null || disk.freeBytes == null ? null : Math.max(0, disk.totalBytes - disk.freeBytes);
 
   return (
-    <div className={CARD_GRID}>
-      <Card
-        icon={<Cpu size={13} />}
+    <div className={RESOURCE_GRID}>
+      <Resource
         label="CPU"
         value={formatPercent(cpu.percent)}
-        spark={<Sparkline values={history.map((s) => s.cpu)} max={100} className={gaugeClass(cpu.percent)} />}
-        detail={`${cpu.cores} logical core${cpu.cores === 1 ? "" : "s"}${
-          resources.loadAverage ? ` · load ${resources.loadAverage[0].toFixed(2)}` : ""
-        }`}
-        bar={{ percent: cpu.percent }}
+        percent={cpu.percent}
+        spark={history.map((s) => s.cpu)}
+        sparkMax={100}
+        sparkTitle="CPU load, last two minutes"
+        detail={`${cpu.cores} logical core${cpu.cores === 1 ? "" : "s"}`}
+        footer={resources.loadAverage && <span title="Load average over 1 minute">Load {resources.loadAverage[0].toFixed(2)}</span>}
       />
-      <Card
-        icon={<MemoryStick size={13} />}
+      <Resource
         label="Memory"
         value={formatPercent(memPercent)}
-        muted={memPercent == null}
-        spark={
-          <Sparkline
-            values={history.map((s) => s.memory)}
-            max={100}
-            className={memPercent == null ? "text-neutral-600" : gaugeClass(memPercent)}
-          />
-        }
-        detail={
-          memory.totalBytes > 0
-            ? `${formatBytes(memUsed)} of ${formatBytes(memory.totalBytes)} · ${formatBytes(memory.availableBytes)} available`
-            : "Size unknown"
-        }
-        bar={{ percent: memPercent }}
+        percent={memPercent}
+        spark={history.map((s) => s.memory)}
+        sparkMax={100}
+        sparkTitle="Memory in use, last two minutes"
+        detail={memory.totalBytes > 0 ? `${formatBytes(memory.availableBytes)} available of ${formatBytes(memory.totalBytes)}` : "Size unknown"}
+        footer={memory.totalBytes > 0 && `${formatBytes(memUsed)} used`}
       />
-      <Card
-        icon={<HardDrive size={13} />}
+      <Resource
         label="Workspaces disk"
-        title={disk.path}
+        title={`${disk.path}: ${formatBytes(diskUsed)} used`}
         value={formatPercent(disk.usedPercent)}
-        muted={disk.usedPercent == null}
-        spark={<Sparkline values={history.map((s) => s.diskIo)} className="text-info" />}
+        percent={disk.usedPercent}
+        spark={history.map((s) => s.diskIo)}
+        sparkTitle="Disk activity (reads and writes), last two minutes"
         detail={
           disk.totalBytes == null
-            ? "Size unknown — this volume could not be measured"
-            : `${formatBytes(diskUsed)} of ${formatBytes(disk.totalBytes)} · ${formatBytes(disk.freeBytes)} free`
+            ? "Size unknown: this volume could not be measured"
+            : `${formatBytes(disk.freeBytes)} free of ${formatBytes(disk.totalBytes)}`
         }
-        bar={{ percent: disk.usedPercent }}
         footer={
           diskIo !== undefined && (
             <>
-              <span title="Read from disk">R {formatByteRate(diskIo?.readBps)}</span>
-              <span title="Written to disk">W {formatByteRate(diskIo?.writeBps)}</span>
+              <span title="Read from disk">Read {formatByteRate(diskIo?.readBps)}</span>
+              <span title="Written to disk">Write {formatByteRate(diskIo?.writeBps)}</span>
             </>
           )
         }
       />
-      <Card
-        icon={<Network size={13} />}
+      <Resource
         label="Network"
         value={network ? formatBitRate(network.rxBps + network.txBps) : "—"}
-        muted={!network}
-        spark={<Sparkline values={history.map((s) => s.network)} className="text-info" />}
-        detail={
-          network === undefined
-            ? "This daemon does not report network traffic"
-            : "All physical interfaces, both directions"
-        }
+        spark={history.map((s) => s.network)}
+        sparkTitle="Network traffic in both directions, last two minutes"
+        detail={network === undefined ? "This daemon does not report network traffic" : "All physical interfaces"}
         footer={
           network !== undefined && (
             <>
               <span className="inline-flex items-center gap-0.5" title="Received">
-                <ArrowDown size={11} className="text-ok" /> {formatBitRate(network?.rxBps)}
+                <ArrowDown size={12} aria-hidden /> {formatBitRate(network?.rxBps)}
               </span>
               <span className="inline-flex items-center gap-0.5" title="Sent">
-                <ArrowUp size={11} className="text-info" /> {formatBitRate(network?.txBps)}
+                <ArrowUp size={12} aria-hidden /> {formatBitRate(network?.txBps)}
               </span>
             </>
           )
@@ -153,3 +126,8 @@ export const HostResourceCards: React.FC<{ resources: SystemResourcesResponse }>
     </div>
   );
 };
+
+/** {@link HostResources} keeping its own history, for a surface that shows nothing else of the host. */
+export const HostResourceCards: React.FC<{ resources: SystemResourcesResponse }> = ({ resources }) => (
+  <HostResources resources={resources} history={useResourceHistory(resources)} />
+);

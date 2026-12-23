@@ -97,13 +97,13 @@ const buttonNamed = (scope: ParentNode, text: string) =>
 describe("UsageOverviewPanel chart", () => {
   it("reads an agent's unknown cost in the hover readout as Unpriced, not $0.00", () => {
     const container = render(() => {});
-    const plot = container.querySelector('svg[role="img"]')!.parentElement!;
+    const plot = container.querySelector<HTMLElement>("[data-usage-chart]")!;
     plot.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 200, right: 600, bottom: 200, x: 0, y: 0, toJSON: () => ({}) });
     // Period 4 of 7: only Codex's unpriced model ran.
     act(() => {
       plot.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 400, clientY: 50 }));
     });
-    const tooltip = plot.querySelector(".pointer-events-none")?.textContent ?? "";
+    const tooltip = plot.querySelector("[data-usage-readout]")?.textContent ?? "";
     assert.match(tooltip, /CodexUnpriced/);
     assert.match(tooltip, /TotalUnpriced/, "Claude did nothing then; the period's only cost is unknown");
   });

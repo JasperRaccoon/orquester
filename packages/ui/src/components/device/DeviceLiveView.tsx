@@ -11,10 +11,11 @@
  */
 
 import React from "react";
-import { Hand, Loader2, RefreshCw, VideoOff } from "lucide-react";
+import { Hand, RefreshCw, VideoOff } from "lucide-react";
 
 import { DEVICE_PROFILES, DEVICE_STREAM_TICKET_PARAM, type DeviceActionEntry, type DeviceController, type DeviceLeaseSummary } from "@orquester/api";
 
+import { useMediaQuery } from "../../hooks/use-media-query";
 import { attachmentRefFromUpload } from "../../lib/agent-chat/transport";
 import type { ApiClient } from "../../lib/api-client";
 import { copyText } from "../../lib/clipboard";
@@ -24,6 +25,9 @@ import { deviceViewKey, effectiveDeviceViewMode, readDeviceViewPrefs, writeDevic
 import { useDeviceHosts } from "../../lib/devices/hooks";
 import { logLocalDeviceAction } from "../../lib/devices/local-actions";
 import { runDeviceUserAction, setDeviceController } from "../../lib/devices/store";
+import { ControlPill } from "../desktop/ControlPill";
+import { ActivityPulse } from "../ui/activity-pulse";
+import { Button } from "../ui/button";
 import { DeviceAgentOverlay } from "./DeviceAgentOverlay";
 import { DeviceActionLog } from "./DeviceActionLog";
 import { DevicePortForwards } from "./DevicePortForwards";
@@ -79,40 +83,27 @@ function errorText(err: unknown): string {
   return err instanceof Error && err.message ? err.message : "The request failed.";
 }
 
-/** The pill above the device: who drives it, and the handoff button. */
+/** Above the device: who drives it, and the handoff button. */
 export function ControllerPill(props: { lease: DeviceLeaseSummary; agentName: string; busy: boolean; onChange: (controller: DeviceController) => void }) {
   const pill = controllerPill(props.lease, props.agentName);
   if (!pill) return null;
-  const agent = pill.tone === "agent";
   return (
-    <div
-      className={cn(
-        "pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full py-1 pl-2.5 pr-1 text-[12px] shadow-sm ring-1 backdrop-blur",
-        agent ? "bg-warn-500/10 text-warn ring-warn-500/35" : "bg-neutral-900/85 text-neutral-200 ring-neutral-700/70"
-      )}
-      role="status"
-      data-controller={props.lease.controller}
-    >
-      <span aria-hidden className="relative flex h-2 w-2 shrink-0">
-        {agent ? <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-warn opacity-60 motion-reduce:animate-none" /> : null}
-        <span className={cn("relative inline-flex h-2 w-2 rounded-full", agent ? "bg-warn" : "bg-info")} />
-      </span>
-      <span className="min-w-0 truncate font-medium">{pill.text}</span>
-      <button
-        type="button"
-        disabled={props.busy}
-        onClick={() => props.onChange(pill.action.controller)}
-        onPointerDown={(event) => event.preventDefault()}
-        className={cn(
-          "shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 disabled:opacity-50 coarse:px-3 coarse:py-1.5",
-          agent ? "bg-warn/90 text-neutral-950 hover:bg-warn" : "bg-neutral-800 text-neutral-200 hover:bg-neutral-700"
-        )}
-      >
-        {pill.action.label}
-      </button>
-    </div>
+    <ControlPill
+      tone={pill.tone}
+      text={pill.text}
+      action={{ label: pill.action.label }}
+      busy={props.busy}
+      controller={props.lease.controller ?? undefined}
+      onAction={() => props.onChange(pill.action.controller)}
+    />
   );
 }
+
+/** A short line over the device's screen. */
+const OVER_SCREEN = "z-20 rounded-lg border border-neutral-800 bg-neutral-900 text-xs text-neutral-200 shadow-lg";
+
+/** A viewport short and wide enough to put the controls beside the device (not a phone upright with its keyboard up). */
+const BESIDE = "(max-height: 500px) and (min-width: 560px)";
 
 export interface DeviceLiveViewProps {
   api: ApiClient | null;
@@ -452,7 +443,9 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const layout = deviceToolbarLayout(props.layout, areaHeight, railToolbarHeight({ platform: lease.platform, foldable, foldError: foldError !== null }));
+  // On a landscape phone everything stacked would leave the device a stamp: it takes the height, the rest sits beside it.
+  const beside = useMediaQuery(BESIDE);
+  const layout = beside ? "bar" : deviceToolbarLayout(props.layout, areaHeight, railToolbarHeight({ platform: lease.platform, foldable, foldError: foldError !== null }));
 
   const toolbar = (
     <DeviceToolbar
@@ -494,13 +487,41 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
     />
   );
 
+  const header = (
+    <div className="flex min-h-9 shrink-0 items-center justify-between gap-3 px-2 pt-2">
+      <ControllerPill lease={lease} agentName={props.agentName} busy={controllerBusy} onChange={(controller) => changeController(controller, "button")} />
+      {live && route ? (
+        <span
+          className="shrink-0 pr-1 text-micro text-neutral-500"
+          data-stream-route={route.kind}
+          title={direct ? "The video comes straight from the machine." : "The video comes through the Orquester server."}
+        >
+          {routeLabel(direct ? route : { kind: "daemon", url: "" })}
+        </span>
+      ) : null}
+    </div>
+  );
+  const drawers = (
+    <>
+      <DevicePortForwards api={props.api} lease={lease} onNotice={props.onNotice} />
+      <DeviceActionLog
+        rows={props.logRows}
+        open={props.logOpen}
+        onToggle={props.onToggleLog}
+        loading={props.logLoading}
+        error={props.logError}
+        {...(props.layout === "bar" ? { maxHeight: 220 } : {})}
+      />
+    </>
+  );
+
   return (
     <div
       ref={rootRef}
       data-device-view=""
       tabIndex={0}
       aria-label={`${props.name}. Keys and paste go to the device while it has focus.`}
-      className="group/device relative flex min-h-0 flex-1 flex-col outline-none"
+      className={cn("group/device relative flex min-h-0 flex-1 outline-none", beside ? "flex-row" : "flex-col")}
       onKeyDown={(event) => onKey(event, "down")}
       onKeyUp={(event) => onKey(event, "up")}
       onPaste={onPaste}
@@ -513,15 +534,13 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
         }
       }}
     >
-      <div className="flex shrink-0 justify-center px-3 pt-2.5">
-        <ControllerPill lease={lease} agentName={props.agentName} busy={controllerBusy} onChange={(controller) => changeController(controller, "button")} />
-      </div>
-      <div ref={areaRef} className="flex min-h-0 flex-1 flex-col">
+      {beside ? null : header}
+      <div ref={areaRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="relative flex min-h-0 flex-1">
           <div
             className={cn(
               "relative m-2 min-h-0 min-w-0 flex-1 rounded-2xl transition-shadow motion-reduce:transition-none",
-              focused && "ring-1 ring-info/50"
+              focused && "ring-1 ring-accent/60"
             )}
           >
             <DeviceViewport
@@ -545,82 +564,72 @@ export function DeviceLiveView(props: DeviceLiveViewProps): React.ReactElement {
               active={live}
             />
             {!live ? (
-              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 text-center" aria-live="polite">
+              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center text-center" aria-live="polite">
                 {stream.state === "error" ? (
-                  <div className="mx-6 flex max-w-xs flex-col items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-950/90 px-4 py-3">
-                    <VideoOff size={18} aria-hidden className="text-danger" />
-                    <p className="text-[12px] leading-relaxed text-neutral-300 [overflow-wrap:anywhere]">{stream.error?.message ?? "The video stopped."}</p>
-                    <button
-                      type="button"
-                      onClick={() => setRestarting(true)}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-2.5 py-1 text-[12px] font-medium text-neutral-900 transition-colors hover:bg-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 coarse:min-h-10 coarse:px-4"
-                    >
-                      <RefreshCw size={12} aria-hidden />
+                  <div className={cn(OVER_SCREEN, "mx-6 flex max-w-xs flex-col items-center gap-3 px-5 py-4 animate-fade-in motion-reduce:animate-none")}>
+                    <VideoOff size={20} strokeWidth={1.6} aria-hidden className="text-danger" />
+                    <div>
+                      <p className="text-ui font-medium text-neutral-100">No video from the device</p>
+                      <p className="mt-0.5 text-neutral-400 [overflow-wrap:anywhere]">{stream.error?.message ?? "The video stopped."}</p>
+                    </div>
+                    <Button size="sm" variant="secondary" onClick={() => setRestarting(true)}>
+                      <RefreshCw size={14} aria-hidden />
                       Retry
-                    </button>
+                    </Button>
                   </div>
                 ) : (
-                  <div className="inline-flex items-center gap-2 rounded-full bg-neutral-950/80 px-3 py-1.5 text-[12px] text-neutral-400 ring-1 ring-neutral-800">
-                    <Loader2 size={13} aria-hidden className="animate-spin motion-reduce:animate-none" />
-                    {docVisible ? "Connecting video…" : "Paused while the page is hidden"}
+                  <div className={cn(OVER_SCREEN, "inline-flex items-center gap-2 px-3 py-2")}>
+                    {docVisible ? <ActivityPulse size={11} /> : null}
+                    {docVisible ? "Connecting the video" : "Paused while the page is hidden"}
                   </div>
                 )}
               </div>
             ) : null}
-            {live && route ? (
-              <div
-                className="pointer-events-none absolute bottom-2 right-3 z-10 text-[10.5px] text-neutral-500"
-                data-stream-route={route.kind}
-                title={direct ? "The video comes straight from the machine." : "The video comes through the Orquester server."}
-              >
-                {routeLabel(direct ? route : { kind: "daemon", url: "" })}
-              </div>
-            ) : null}
             {stream.state === "stalled" ? (
-              <div className="absolute left-1/2 top-2 z-20 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-neutral-950/85 px-2.5 py-1 text-[11px] text-neutral-400 ring-1 ring-neutral-800">
-                Waiting for device video…
+              <div className={cn(OVER_SCREEN, "absolute left-1/2 top-2 flex w-max max-w-[90%] -translate-x-1/2 items-center gap-2 px-3 py-1.5")}>
+                <ActivityPulse size={11} />
+                Waiting for the device's video
               </div>
             ) : null}
             {inputBlocked ? (
               <div
-                className="absolute left-1/2 top-2 z-20 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-neutral-950/85 px-2.5 py-1 text-[11px] text-warn ring-1 ring-warn-500/30"
+                className={cn(OVER_SCREEN, "absolute left-1/2 top-2 w-max max-w-[90%] -translate-x-1/2 px-3 py-1.5 text-warn")}
                 title="Another viewer holds this simulator's input"
               >
                 Another viewer holds this simulator's input
               </div>
             ) : null}
             {toast ? (
-              <div className="absolute bottom-3 left-1/2 z-20 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full bg-neutral-900/95 py-1 pl-2.5 pr-1 text-[11.5px] text-neutral-200 shadow-lg ring-1 ring-neutral-700" role="status">
-                <Hand size={12} aria-hidden className="shrink-0 text-info" />
-                <span className="min-w-0 truncate" title={toast}>{toast}</span>
-                <button
-                  type="button"
-                  onClick={() => changeController("agent", "button")}
-                  onPointerDown={(event) => event.preventDefault()}
-                  className="shrink-0 rounded-full bg-neutral-800 px-2 py-0.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 coarse:px-3 coarse:py-1.5"
-                >
+              <div
+                className={cn(OVER_SCREEN, "absolute bottom-3 left-1/2 flex w-max max-w-[90%] -translate-x-1/2 items-center gap-2 py-1 pl-3 pr-1 animate-fade-in motion-reduce:animate-none")}
+                role="status"
+              >
+                <Hand size={14} aria-hidden className="shrink-0 text-neutral-400" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{toast}</span>
+                <Button size="sm" variant="secondary" onClick={() => changeController("agent", "button")} onPointerDown={(event) => event.preventDefault()}>
                   Give back
-                </button>
+                </Button>
               </div>
             ) : focused && live ? (
-              <div className="pointer-events-none absolute bottom-3 left-1/2 z-20 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-neutral-950/80 px-2.5 py-1 text-[11px] text-neutral-400 ring-1 ring-neutral-800 transition-opacity group-hover/device:opacity-100">
+              <div className={cn(OVER_SCREEN, "pointer-events-none absolute bottom-3 left-1/2 w-max max-w-[90%] -translate-x-1/2 truncate px-3 py-1.5 text-neutral-300")}>
                 Typing goes to {props.name}
               </div>
             ) : null}
           </div>
           {layout === "rail" ? <div className="flex shrink-0 flex-col justify-center py-2 pr-2">{toolbar}</div> : null}
         </div>
-        {layout === "bar" ? <div className="shrink-0 px-2 pb-2">{toolbar}</div> : null}
+        {layout === "bar" && !beside ? <div className="shrink-0 px-2 pb-2">{toolbar}</div> : null}
       </div>
-      <DevicePortForwards api={props.api} lease={lease} onNotice={props.onNotice} />
-      <DeviceActionLog
-        rows={props.logRows}
-        open={props.logOpen}
-        onToggle={props.onToggleLog}
-        loading={props.logLoading}
-        error={props.logError}
-        {...(props.layout === "bar" ? { maxHeight: 220 } : {})}
-      />
+      {beside ? (
+        <div className="flex w-[clamp(13rem,44%,22.5rem)] shrink-0 flex-col overflow-y-auto overscroll-contain">
+          {header}
+          <div className="shrink-0 px-2 py-2">{toolbar}</div>
+          <div className="min-h-0 flex-1" />
+          {drawers}
+        </div>
+      ) : (
+        drawers
+      )}
       {/* An on-screen 1×1 input for phone keyboards (iOS raises none for an off-screen field); 16px so iOS doesn't zoom. */}
       <input
         ref={hiddenInput}

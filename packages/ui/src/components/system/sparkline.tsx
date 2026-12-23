@@ -54,10 +54,10 @@ export const Sparkline: React.FC<{ values: ReadonlyArray<number | null>; max?: n
     return `${x.toFixed(2)},${y.toFixed(2)}`;
   });
   return (
-    <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden className={cn("h-9 w-full", className)}>
+    <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden className={cn("block h-9 w-full", className)}>
       {coords.length > 1 && (
         <>
-          <polygon points={`${offset},32 ${coords.join(" ")} 100,32`} fill="currentColor" opacity={0.14} />
+          <polygon points={`${offset},32 ${coords.join(" ")} 100,32`} fill="currentColor" opacity={0.12} />
           <polyline
             points={coords.join(" ")}
             fill="none"
@@ -68,7 +68,6 @@ export const Sparkline: React.FC<{ values: ReadonlyArray<number | null>; max?: n
           />
         </>
       )}
-      <line x1="0" y1="31.5" x2="100" y2="31.5" stroke="currentColor" opacity={0.15} vectorEffect="non-scaling-stroke" />
     </svg>
   );
 };

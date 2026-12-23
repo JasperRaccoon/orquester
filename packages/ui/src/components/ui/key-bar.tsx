@@ -10,13 +10,13 @@ import type { LatchState } from "../../lib/modifier-latch";
 
 export const KEY_BAR_KEY_CLASS =
   "flex h-9 shrink-0 items-center justify-center rounded-md bg-neutral-800 px-3 font-mono text-sm text-neutral-200 active:bg-neutral-700 " +
-  // A one-character key (~ | / -) still gets a 40px-wide target under a finger.
-  "coarse:min-w-10 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+  // 40px under a finger (a short landscape screen keeps 36), a one-character key (~ | / -) in width too.
+  "coarse:h-10 coarse:min-w-10 short:h-9 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 const LATCH_CLASS: Record<LatchState, string> = {
   off: "bg-neutral-800 text-neutral-200 active:bg-neutral-700",
-  armed: "bg-info-soft/40 text-info ring-1 ring-inset ring-info/60",
-  locked: "bg-info text-neutral-950"
+  armed: "bg-accent-solid/20 text-accent ring-1 ring-inset ring-accent/60",
+  locked: "bg-accent-solid text-accent-ink"
 };
 
 const LATCH_LABEL: Record<LatchState, string> = {
@@ -64,7 +64,7 @@ export const LatchKeyButton: React.FC<{
       e.preventDefault();
       onTap(e.timeStamp);
     }}
-    className={`flex h-9 shrink-0 touch-manipulation items-center justify-center gap-1 rounded-md px-3 font-mono text-sm ${LATCH_CLASS[state]}`}
+    className={`flex h-9 shrink-0 coarse:h-10 coarse:min-w-10 short:h-9 touch-manipulation items-center justify-center gap-1 rounded-md px-3 font-mono text-sm transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-accent ${LATCH_CLASS[state]}`}
   >
     {label}
     {state === "locked" && <Lock size={11} aria-hidden />}

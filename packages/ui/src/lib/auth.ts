@@ -3,7 +3,7 @@ import { isAuthTokenShape } from "@orquester/api";
 /**
  * Remote sign-in, client side. The password goes to the daemon's login route once (over TLS) and
  * comes back as a session token; only that token is stored, per endpoint. It is revocable on the
- * daemon (Settings → Server), lapses after 30 idle days, and is useless anywhere else. The client
+ * daemon (Settings → Security), lapses after 30 idle days, and is useless anywhere else. The client
  * never keeps the password or anything derived from it.
  */
 

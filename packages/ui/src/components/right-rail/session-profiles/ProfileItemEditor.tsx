@@ -58,7 +58,7 @@ import { EditorEnvContext, useEditorEnv, useReportDirty, useTouch, type EditorEn
 import { EditorFrame } from "../agent-profile/editor/EditorFrame";
 import { EditorShell } from "../agent-profile/editor/EditorShell";
 import { isAbort, profileError, type ProfileErrorInfo, type ProfileErrorPlacement } from "../agent-profile/editor/errors";
-import { Banner, SmallButton } from "../agent-profile/editor/fields";
+import { Banner, DetailList, Hint, SmallButton } from "../agent-profile/editor/fields";
 import { HookFormView } from "../agent-profile/editor/HookEditor";
 import {
   hookDraftFromForm,
@@ -67,7 +67,7 @@ import {
   validateHookForm,
   type HookForm
 } from "../agent-profile/editor/hook.logic";
-import { Progress } from "../agent-profile/editor/ImportSources";
+import { FormLoading, TextLoading } from "../agent-profile/editor/ImportSources";
 import { EDITOR_PHONE_QUERY, type EditorVariant } from "../agent-profile/editor/layout.logic";
 import { MarkdownWriteView } from "../agent-profile/editor/MarkdownEditor";
 import {
@@ -377,7 +377,7 @@ const EditLoader: React.FC<{ itemId: string }> = ({ itemId }) => {
       // The profile's name under the title, as in the loaded editor (not the env's stand-in agent).
       <EditorShell title="Edit" subtitle={profileName} primary={null} cancelLabel="Close">
         {load.status === "loading" ? (
-          <Progress label="Reading the item…" />
+          <FormLoading label="Reading the item" />
         ) : (
           <Banner
             tone="error"
@@ -579,7 +579,7 @@ const MarkdownBody: React.FC<{ kind: MarkdownKind; base?: ItemSaveBase; detail?:
             }}
           />
           {kind === "command" && (scope === "all" || scope.includes("codex")) ? (
-            <p className="mt-1 text-[11px] leading-4 text-neutral-500">Codex has no commands: it gets this one as a skill.</p>
+            <Hint className="mt-1.5">Codex has no commands: it gets this one as a skill.</Hint>
           ) : null}
         </div>
         <MarkdownWriteView
@@ -673,14 +673,7 @@ const PluginDetails: React.FC<{ detail: Extract<SessionProfileItemDetail, { kind
   return (
     <EditorShell title={detail.item.name} subtitle={profileName} primary={null} cancelLabel="Close">
       <Banner tone="info">A plugin is installed into the profile as a whole: delete it and add it again to change it.</Banner>
-      <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
-        {rows.map(([label, value]) => (
-          <React.Fragment key={label}>
-            <dt className="text-neutral-500">{label}</dt>
-            <dd className="min-w-0 text-neutral-200 [overflow-wrap:anywhere]">{value}</dd>
-          </React.Fragment>
-        ))}
-      </dl>
+      <DetailList rows={rows} />
     </EditorShell>
   );
 };
@@ -760,7 +753,7 @@ const InstructionsBody: React.FC = () => {
       }
       cancelLabel={loaded ? "Cancel" : "Close"}
     >
-      {load.status === "loading" ? <Progress label="Reading the instructions…" /> : null}
+      {load.status === "loading" ? <TextLoading label="Reading the instructions" /> : null}
       {load.status === "error" ? (
         <Banner tone="error" title="Couldn't read them" actions={<SmallButton onClick={reload}>Retry</SmallButton>}>
           {load.message}
@@ -768,10 +761,9 @@ const InstructionsBody: React.FC = () => {
       ) : null}
       {loaded ? (
         <>
-          <p className="shrink-0 text-[11px] leading-4 text-neutral-500">
-            Every agent in a chat with this profile reads these instead of its own global instruction file. Empty
-            removes them.
-          </p>
+          <Hint className="shrink-0">
+            Every agent in a chat with this profile reads these instead of its own global instruction file. Empty it to remove them.
+          </Hint>
           <CodeArea
             id="session-profile-instructions"
             label="Profile instructions"

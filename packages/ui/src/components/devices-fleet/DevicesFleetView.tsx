@@ -1,6 +1,6 @@
 /**
  * The Devices fleet view (devices phase 2 §2.9): a server-level view, beside Knowledge, of every
- * leased device — grouped under its host's card, each with a ~1 fps thumbnail polled only while
+ * leased device — grouped under its host's row, each with a ~1 fps thumbnail polled only while
  * on screen — and the pool's header. It reads the devices store (hosts, leases, the pool summary
  * from `devices.pool`, settings, action logs) and loads it once more when it opens before the
  * store did, so a failed load shows here with a retry.
@@ -19,7 +19,8 @@ import { useNow } from "../../lib/boxes/hooks";
 import { useDevicesLoaded, useDevicesState } from "../../lib/devices/hooks";
 import { devicesStore, loadDeviceActions, loadDevices } from "../../lib/devices/store";
 import { useAppStore } from "../../store/app";
-import { Button } from "../ui";
+import { ScreenState } from "../desktop/ScreenState";
+import { Button, Skeleton } from "../ui";
 import { HostCard, UnknownHostCard } from "./HostCard";
 import { LeaseCard } from "./LeaseCard";
 import { PoolHeader } from "./PoolHeader";
@@ -29,6 +30,8 @@ import type { DeviceThumbnailRequest } from "./use-device-thumbnail";
 
 /** How often uptimes, costs and "ago" times move. */
 const CLOCK_MS = 15_000;
+
+const LEASE_GRID = "grid grid-cols-1 gap-1 sm:grid-cols-[repeat(auto-fill,minmax(340px,1fr))]";
 
 export interface DevicesFleetViewProps {
   /** Tests and the dev harness: the thumbnails' clock and fetch. */
@@ -46,37 +49,66 @@ function thumbnailOf(api: ThumbnailApi | null, lease: DeviceLeaseSummary): { req
 }
 
 const EmptyFleet: React.FC<{ onOpenSettings: () => void }> = ({ onOpenSettings }) => (
-  <div className="flex flex-col items-center rounded-2xl border border-dashed border-neutral-800 px-6 py-10 text-center" data-fleet-empty="">
-    <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-neutral-900 ring-1 ring-neutral-800">
-      <TabletSmartphone size={20} aria-hidden className="text-neutral-400" />
-    </div>
-    <h2 className="mt-3 text-sm font-medium text-neutral-100">No devices are leased</h2>
-    <p className="mt-1.5 max-w-md text-xs leading-relaxed text-neutral-400">
-      An agent gets an iOS simulator or Android emulator by calling <code className="rounded bg-neutral-900 px-1 py-0.5 text-[11px] text-neutral-300">open_device</code> in its chat, and you can open one
-      from a chat's Device panel. Each leased device shows up here with a live thumbnail, under the host it runs on — this host first, then rented pool hosts as demand grows.
-    </p>
-    <Button variant="outline" size="sm" className="mt-4" onClick={onOpenSettings}>
-      Device settings
-    </Button>
+  <div className="py-6 short:py-0" data-fleet-empty="">
+    <ScreenState
+      icon={<TabletSmartphone size={26} strokeWidth={1.5} />}
+      title="No devices open"
+      description={
+        <>
+          Open one from a chat's Device panel, or ask an agent to: it calls <code className="font-mono text-xs text-neutral-300">open_device</code>. Each shows here live, under the host it runs on.
+        </>
+      }
+      action={
+        <Button variant="secondary" size="sm" onClick={onOpenSettings}>
+          Device settings
+        </Button>
+      }
+    />
   </div>
 );
 
+/** Two hosts with their devices, in the shape they arrive in. */
 const LoadingFleet: React.FC = () => (
-  <div className="flex flex-1 items-center justify-center gap-2 py-16 text-sm text-neutral-500" data-fleet-loading="">
-    <Loader2 size={15} aria-hidden className="animate-spin" />
-    Loading the fleet…
+  <div role="status" aria-label="Loading devices" className="mx-auto w-full max-w-[1400px] space-y-8 px-3 py-5 md:px-6" data-fleet-loading="">
+    {[2, 1].map((devices, index) => (
+      <div key={index} className="space-y-3">
+        <div className="flex items-center gap-3">
+          <Skeleton className="h-9 w-9 rounded-md" />
+          <div className="space-y-1.5">
+            <Skeleton className="h-3 w-36" />
+            <Skeleton className="h-2.5 w-52" />
+          </div>
+        </div>
+        <div className={LEASE_GRID}>
+          {Array.from({ length: devices }, (_, item) => (
+            <div key={item} className="flex gap-3 p-2">
+              <Skeleton className="h-40 w-20 rounded-md" />
+              <div className="flex-1 space-y-2 py-1">
+                <Skeleton className="h-3 w-2/5" />
+                <Skeleton className="h-2.5 w-1/4" />
+                <Skeleton className="h-2.5 w-3/5" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    ))}
   </div>
 );
 
 const FleetError: React.FC<{ message: string; onRetry: () => void; retrying: boolean }> = ({ message, onRetry, retrying }) => (
-  <div className="mx-auto mt-12 flex max-w-md flex-col items-center px-6 text-center" role="alert" data-fleet-error="">
-    <AlertTriangle size={20} aria-hidden className="text-warn" />
-    <h2 className="mt-2 text-sm font-medium text-neutral-100">Couldn't load the devices</h2>
-    <p className="mt-1 text-xs text-neutral-400 [overflow-wrap:anywhere]">{message}</p>
-    <Button variant="outline" size="sm" className="mt-4" onClick={onRetry} disabled={retrying}>
-      {retrying ? <Loader2 size={13} aria-hidden className="animate-spin" /> : <RotateCw size={13} aria-hidden />}
-      Try again
-    </Button>
+  <div className="flex min-h-0 flex-1 flex-col" role="alert" data-fleet-error="">
+    <ScreenState
+      icon={<AlertTriangle size={26} strokeWidth={1.5} className="text-danger" />}
+      title="Couldn't load the devices"
+      description={message}
+      action={
+        <Button size="sm" onClick={onRetry} disabled={retrying}>
+          {retrying ? <Loader2 size={13} aria-hidden className="animate-spin motion-reduce:animate-none" /> : <RotateCw size={13} aria-hidden />}
+          Try again
+        </Button>
+      }
+    />
   </div>
 );
 
@@ -134,15 +166,15 @@ export const DevicesFleetView: React.FC<DevicesFleetViewProps> = ({ thumbnailDep
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-devices-fleet="">
       <PoolHeader view={header} onOpenSettings={openDeviceSettings} />
-      <div className="mx-auto w-full max-w-[1400px] space-y-7 px-3 py-4 md:px-6 md:py-6">
+      <div className="mx-auto w-full max-w-[1400px] divide-y divide-neutral-800/70 px-3 pb-6 md:px-6">
         {groups.every((group) => group.leases.length === 0) ? <EmptyFleet onOpenSettings={openDeviceSettings} /> : null}
         {groups.map((group) => {
           const sharers = costSharers(group.leases);
           return (
-            <section key={group.hostId} aria-label={group.host?.label ?? group.hostId} data-fleet-group={group.hostId}>
+            <section key={group.hostId} aria-label={group.host?.label ?? group.hostId} data-fleet-group={group.hostId} className="py-4">
               {group.host ? <HostCard host={group.host} leaseCount={sharers} now={now} api={api} /> : <UnknownHostCard hostId={group.hostId} />}
               {group.leases.length > 0 ? (
-                <ul className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]" aria-label="Devices">
+                <ul className={`-mx-2 mt-2 md:mx-0 md:pl-10 ${LEASE_GRID}`} aria-label="Devices">
                   {group.leases.map((lease) => {
                     const thumb = thumbnailOf(api, lease);
                     return (
@@ -162,9 +194,7 @@ export const DevicesFleetView: React.FC<DevicesFleetViewProps> = ({ thumbnailDep
                     );
                   })}
                 </ul>
-              ) : (
-                <p className="mt-2 px-1 text-xs text-neutral-600">No devices on this host.</p>
-              )}
+              ) : null}
             </section>
           );
         })}

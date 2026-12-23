@@ -216,6 +216,22 @@ function clock(iso: string): string | null {
   return at.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
 }
 
+/** What a run is doing, in the reader's words rather than myKG's step names; a step this app does not know reads as its name. */
+const LINKING_STEP_TEXT: Record<string, string> = {
+  preprocess: "reading entries",
+  ingest: "reading entries",
+  pass1: "finding concepts",
+  schema_validate: "finding concepts",
+  schema_flatten: "finding concepts",
+  pass2: "linking concepts",
+  normalize_names: "aligning names",
+  assemble: "building the graph",
+  orphan_score: "connecting loose concepts",
+  orphan_connect: "connecting loose concepts",
+  validate_graph: "checking the graph"
+};
+const linkingStepText = (step: string): string => LINKING_STEP_TEXT[step] ?? step.replaceAll("_", " ");
+
 /**
  * How the status bar describes linking; `runs` gives the running run's entry count, and
  * `failedEntries` the entries a run could not link (an idle state then says so, never "Every entry
@@ -263,7 +279,7 @@ export function linkingView(
       const progress = linking.progress && linking.progress.total > 0 ? linking.progress.done / linking.progress.total : null;
       const parts: string[] = [];
       if (linking.progress && linking.progress.total > 0) parts.push(`${linking.progress.done} of ${linking.progress.total} steps`);
-      if (linking.step) parts.push(`step ${linking.step}`);
+      if (linking.step) parts.push(linkingStepText(linking.step));
       if (linking.mode === "rebuild" || linking.mode === "full") parts.push("full extraction");
       if (linking.pendingEntries > 0) parts.push(`${plural(linking.pendingEntries, "entry", "entries")} waiting for the next run`);
       return { tone: "running", label: what, detail: parts.length ? parts.join(" · ") : null, progress };
@@ -315,12 +331,12 @@ export function collectionProfilesText(collection: Pick<KnowledgeCollectionView,
 }
 
 /** The delete confirmation's explanation. */
-export function deleteCollectionMessage(collection: Pick<KnowledgeCollectionView, "name" | "entryCount">): string {
+export function deleteCollectionMessage(collection: Pick<KnowledgeCollectionView, "entryCount">): string {
   const entries =
     collection.entryCount === 0
       ? "It has no entries."
       : `Its ${plural(collection.entryCount, "entry", "entries")} lose the label; an entry with no other collection becomes Unfiled, which only Global chats see.`;
-  return `Delete the collection “${collection.name}”? ${entries} No entry is deleted.`;
+  return `${entries} No entry is deleted.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -350,12 +366,12 @@ export function graphFormError(form: Pick<GraphForm, "name" | "description" | "s
 }
 
 /** The delete confirmation's explanation: what goes, and that it cannot be undone. */
-export function deleteGraphMessage(graph: Pick<KnowledgeGraphView, "name" | "entries" | "collections">): string {
+export function deleteGraphMessage(graph: Pick<KnowledgeGraphView, "entries" | "collections">): string {
   const holds =
     graph.entries === 0 && graph.collections === 0
       ? "It is empty."
       : `Its ${plural(graph.entries, "entry", "entries")}, ${plural(graph.collections, "collection", "collections")} and everything linked from them are deleted with it.`;
-  return `Delete the graph “${graph.name}”? ${holds} This cannot be undone. No other graph is touched.`;
+  return `${holds} This can't be undone. No other graph is touched.`;
 }
 
 /** "144 entries · private · linking": a graph's line in the selector. */
@@ -490,6 +506,42 @@ export function formatKnowledgeDate(iso: string | null): string | null {
 /** The date an entry card shows: when it was posted, else when it was saved. */
 export function entryDate(entry: Pick<KnowledgeEntryMeta, "postedAt" | "savedAt">): string | null {
   return formatKnowledgeDate(entry.postedAt ?? entry.savedAt);
+}
+
+/** `entryDate` for a list: this year's dates without the year ("Oct 11"). */
+export function entryShortDate(entry: Pick<KnowledgeEntryMeta, "postedAt" | "savedAt">, now = Date.now()): string | null {
+  return entryDate(entry)?.replace(`, ${new Date(now).getFullYear()}`, "") ?? null;
+}
+
+/** The site an entry is from ("x.com"), or null without a web address. */
+export function entrySource(url: string | null): string | null {
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  try {
+    return new URL(url).hostname.replace(/^www\./, "") || null;
+  } catch {
+    return null;
+  }
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * The stretch of time an entry was saved in, as the list's headings: "Saved today", "Saved
+ * yesterday", "Saved in the last week", "Saved in November" (with its year when not this one).
+ * Null when the date does not parse. By the viewer's own calendar.
+ */
+export function savedGroup(savedAt: string, now = Date.now()): string | null {
+  const at = new Date(savedAt);
+  if (!Number.isFinite(at.getTime())) return null;
+  const today = new Date(now);
+  const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  if (at.getTime() >= midnight) return "Saved today";
+  // Noon of the day before, whatever its length (a clock change).
+  const yesterday = new Date(midnight - DAY_MS / 2);
+  if (at.getTime() >= new Date(yesterday.getFullYear(), yesterday.getMonth(), yesterday.getDate()).getTime()) return "Saved yesterday";
+  if (at.getTime() >= midnight - 6 * DAY_MS) return "Saved in the last week";
+  const month = at.toLocaleDateString("en-US", { month: "long", ...(at.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) });
+  return `Saved ${at.getFullYear() === today.getFullYear() && at.getMonth() === today.getMonth() ? "earlier in" : "in"} ${month}`;
 }
 
 /** Only an http(s) URL is offered as "Open post". */
@@ -877,7 +929,6 @@ export function appendPage<T>(previous: Pages<T> | null, answer: PageAnswer<T>, 
 
 // --- Rediscover ----------------------------------------------------------------
 
-const DAY_MS = 86_400_000;
 /** Entries saved in this many days seed "Rediscover"… */
 export const REDISCOVER_RECENT_DAYS = 7;
 /** …which shows entries saved longer ago than this. */

@@ -1,13 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, Copy, Loader2 } from "lucide-react";
-import type { GitCommitDetail, GitCommitFile, GitFileStatus, GitLogEntry } from "@orquester/api";
+import { ArrowLeft, ArrowUp, Check, Cloud, Copy, GitBranch, GitCommitHorizontal, RotateCw, Tag } from "lucide-react";
+import type { GitBranchesResponse, GitCommitDetail, GitCommitFile, GitLogEntry, GitStatusResponse } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { copyText } from "../../lib/clipboard";
-import { Button, ResizeHandle } from "../ui";
+import { relativeTime } from "../../lib/relative-time";
+import { PANE_BAR, PANE_BAR_LINE } from "../files/pane-bar";
+import { EmptyState } from "../main/EmptyState";
+import { Badge, Button, IconButton, ResizeHandle, SkeletonRows } from "../ui";
 import { ChangeKindSplit } from "./ChangeKindSplit";
-import { DiffView } from "./DiffView";
-import { PathLabel } from "./FileStatusList";
+import { DiffNote, DiffView } from "./DiffView";
+import { FILE_ROW, FileLabel, PathLabel, onRowKeyDown } from "./FileStatusList";
 import { layoutGraph, laneColor, type GraphRow, type GraphSegment } from "./graph";
+import { LineCounts, StatusMark } from "./StatusMark";
+import { commitRefs, unpushedCommits, type CommitRef } from "./sync";
 import { useApi } from "../../context/orquester-context";
 import { useIsDesktop } from "../../hooks";
 import { useElementWidth } from "../../hooks/use-element-width";
@@ -21,7 +26,8 @@ const fitsThreePanes = (width: number) => width >= 760;
 
 /** Graph gutter geometry: lane pitch, dot radius, and the row-local SVG's Y space. */
 const LANE_W = 14;
-const DOT_R = 3.5;
+const DOT_R = 4;
+const STROKE = 2;
 const ROW_UNITS = 40;
 /**
  * Lane cap. The log is HEAD-only, so real repos sit at one to three lanes; the
@@ -31,62 +37,11 @@ const ROW_UNITS = 40;
  */
 const MAX_LANES = 6;
 
-/** Single-letter badge for a status, matching git's porcelain letters. */
-const STATUS_LETTER: Record<GitFileStatus, string> = {
-  modified: "M",
-  added: "A",
-  deleted: "D",
-  renamed: "R",
-  copied: "C",
-  typechange: "T",
-  untracked: "?",
-  conflicted: "U"
-};
-
-/**
- * Status letter colors (see the git-tab spec). Five CATEGORIES, not five
- * severities — collapsing them onto danger/warn/ok/info would make "modified"
- * and "conflicted" the same colour — so they live as their own per-mode
- * variables (`--git-*` in styles/globals.css, the `--diff-*` precedent).
- * Dark keeps the original Tailwind shades; light darkens each hue for white.
- */
-const STATUS_COLOR: Record<GitFileStatus, string> = {
-  modified: "text-[color:var(--git-modified)]",
-  added: "text-[color:var(--git-added)]",
-  deleted: "text-[color:var(--git-deleted)]",
-  renamed: "text-[color:var(--git-renamed)]",
-  copied: "text-[color:var(--git-renamed)]",
-  typechange: "text-[color:var(--git-modified)]",
-  untracked: "text-[color:var(--git-added)]",
-  conflicted: "text-[color:var(--git-conflict)]"
-};
-
-/** Relative author-date label, in the same voice as GitHeader's last-fetched. */
-const relativeDate = (iso: string): string => {
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) {
-    return "";
-  }
-  const mins = Math.round((Date.now() - then) / 60_000);
-  if (mins < 1) {
-    return "just now";
-  }
-  if (mins < 60) {
-    return `${mins}m ago`;
-  }
-  const hours = Math.round(mins / 60);
-  if (hours < 24) {
-    return `${hours}h ago`;
-  }
-  const days = Math.round(hours / 24);
-  if (days < 30) {
-    return `${days}d ago`;
-  }
-  return new Date(iso).toLocaleDateString();
-};
-
 interface HistoryPanelProps {
   projectPath: string;
+  /** Names the refs on the commits, and tells which ones are not pushed yet. */
+  status: GitStatusResponse | null;
+  branches: GitBranchesResponse | null;
   /**
    * Bumped by GitView after anything that can change the commit graph (pull,
    * commit, checkout, fetch) and on tab activation / window focus. A change
@@ -103,7 +58,7 @@ interface HistoryPanelProps {
  * file's diff on the right. Responsive: on narrow screens it's a three-stage
  * master/detail (commits → files → diff, each with a back button).
  */
-export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, reloadToken = 0 }) => {
+export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status, branches, reloadToken = 0 }) => {
   const api = useApi();
   const isDesktop = useIsDesktop();
   // Commits, files and diff side by side only when the panel has room for all
@@ -140,14 +95,16 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, reloadT
   const graph = useMemo(() => layoutGraph(commits), [commits]);
   const showGraph = useMemo(() => commits.some((c) => (c.parents?.length ?? 0) > 0), [commits]);
 
+  const unpushed = useMemo(() => unpushedCommits(commits, status), [commits, status]);
+
   const [selectedSha, setSelectedSha] = useState<string | null>(null);
   const [detail, setDetail] = useState<GitCommitDetail | null>(null);
-  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [detailFailed, setDetailFailed] = useState(false);
+  const [detailRetry, setDetailRetry] = useState(0);
 
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
-  const [diff, setDiff] = useState("");
-  const [diffBinary, setDiffBinary] = useState(false);
-  const [loadingDiff, setLoadingDiff] = useState(false);
+  // Kept with what it belongs to, so an answer that arrives late never shows under another file.
+  const [shown, setShown] = useState<{ key: string; diff: string; binary: boolean } | null>(null);
 
   // Commit-wide +/- totals, summed from the per-file numstat the daemon already
   // returns. Binary files report 0/0, so this equals git's own shortstat.
@@ -167,8 +124,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, reloadT
     setSelectedSha(null);
     setDetail(null);
     setSelectedFile(null);
-    setDiff("");
-    setDiffBinary(false);
+    setShown(null);
   }, [projectPath]);
 
   // (Re)load the first page of commits: on mount, on repo change, and whenever
@@ -216,70 +172,81 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, reloadT
     }
   }, [api, projectPath, commits.length, loadingMore, done]);
 
-  const selectFile = useCallback(
-    (sha: string, file: GitCommitFile) => {
-      setSelectedFile(file.path);
-      if (file.binary) {
-        setDiff("");
-        setDiffBinary(true);
-        return;
-      }
-      setLoadingDiff(true);
-      setDiffBinary(false);
-      api
-        .gitDiff(projectPath, file.path, { commit: sha })
-        .then((res) => {
-          setDiff(res.diff);
-          setDiffBinary(res.binary);
-        })
-        .catch(() => {
-          setDiff("");
-          setDiffBinary(false);
-        })
-        .finally(() => setLoadingDiff(false));
-    },
-    [api, projectPath]
-  );
+  const selectCommit = useCallback((sha: string) => {
+    setSelectedSha(sha);
+    setSelectedFile(null);
+  }, []);
 
-  const selectCommit = useCallback(
-    (sha: string) => {
-      setSelectedSha(sha);
-      setSelectedFile(null);
-      setDiff("");
-      setDiffBinary(false);
-      setDetail(null);
-      setLoadingDetail(true);
-      let active = true;
-      api
-        .gitCommitDetail(projectPath, sha)
-        .then((d) => {
-          if (!active) return;
-          setDetail(d);
-          // Desktop's 3-pane auto-opens the first file so the diff pane isn't
-          // empty. On mobile that would skip the commit's file list (a master
-          // stage), so we stop here and let the user tap a file to see its diff.
-          if (split && d.files[0]) {
-            selectFile(sha, d.files[0]);
-          }
-        })
-        .catch(() => active && setDetail(null))
-        .finally(() => active && setLoadingDetail(false));
-      return () => {
-        active = false;
-      };
-    },
-    [api, projectPath, selectFile, split]
-  );
+  // Side by side, the newest commit opens by itself: the panes beside the list
+  // exist to be read. In the one-pane stack that would skip the list. `roomy`,
+  // not `split`: wait for the measured width.
+  useEffect(() => {
+    if (roomy === true && selectedSha === null && commits[0]) selectCommit(commits[0].sha);
+  }, [roomy, selectedSha, commits, selectCommit]);
+
+  useEffect(() => {
+    setDetail(null);
+    setDetailFailed(false);
+    if (!selectedSha) return;
+    let active = true;
+    api
+      .gitCommitDetail(projectPath, selectedSha)
+      .then((read) => active && setDetail(read))
+      .catch(() => active && setDetailFailed(true));
+    return () => {
+      active = false;
+    };
+  }, [api, projectPath, selectedSha, detailRetry]);
+
+  // Desktop's 3-pane auto-opens the first readable file so the diff pane isn't empty. On
+  // mobile that would skip the commit's file list (a master stage), so there the
+  // user taps a file to see its diff.
+  useEffect(() => {
+    const first = detail?.files.find((entry) => !entry.binary) ?? detail?.files[0];
+    if (split && first) setSelectedFile((current) => current ?? first.path);
+  }, [split, detail]);
+
+  const file = detail?.files.find((entry) => entry.path === selectedFile);
+  const diffKey = detail && file ? `${detail.sha}:${file.path}` : null;
+  useEffect(() => {
+    if (!detail || !file || !diffKey) return;
+    if (file.binary) {
+      setShown({ key: diffKey, diff: "", binary: true });
+      return;
+    }
+    let active = true;
+    api
+      .gitDiff(projectPath, file.path, { commit: detail.sha })
+      .then((res) => active && setShown({ key: diffKey, diff: res.diff, binary: res.binary }))
+      .catch(() => active && setShown({ key: diffKey, diff: "", binary: false }));
+    return () => {
+      active = false;
+    };
+  }, [api, projectPath, diffKey]);
+
+  if (!loadingLog && !logError && commits.length === 0) {
+    return (
+      <div className="min-h-0 flex-1">
+        <EmptyState
+          icon={<GitCommitHorizontal size={28} strokeWidth={1.5} />}
+          title="No commits yet"
+          description="Your first commit shows up here. Tick files in Changes, write a summary and commit."
+        />
+      </div>
+    );
+  }
+
+  const refs = commitRefs(commits.find((commit) => commit.sha === selectedSha)?.refs ?? [], branches);
 
   return (
-    <div ref={setOuterRowRef} className="flex h-full min-h-0 bg-neutral-950">
+    <div ref={setOuterRowRef} className="flex min-h-0 flex-1 border-t border-neutral-800/80">
       {/* Commit list (full width on mobile until a commit is picked). Keeps its
           border-box border-r; the zero-footprint ResizeHandle seam below paints
           only on hover/drag. */}
       <div
         className={cn(
-          "min-h-0 flex-col border-r border-neutral-800",
-          split ? "flex shrink-0" : selectedSha ? "hidden" : "flex w-full"
+          "min-h-0 flex-col",
+          split ? "flex shrink-0 border-r border-neutral-800/80" : selectedSha ? "hidden" : "flex w-full"
         )}
         // Inline style beats the mobile w-full class, so gate it to desktop. The
         // maxWidth guard keeps the right area (and divider) reachable on a narrow row.
@@ -289,21 +256,13 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, reloadT
             : undefined
         }
       >
-        <div className="flex h-9 shrink-0 items-center gap-2 border-b border-neutral-800 px-2.5 coarse:h-11">
-          <span className="text-xs text-neutral-500">History</span>
-          {loadingLog && commits.length > 0 && (
-            <Loader2 size={12} className="animate-spin text-neutral-600 motion-reduce:animate-none" aria-label="Refreshing" />
-          )}
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto py-1">
+        <div data-rows="" aria-busy={loadingLog} className="min-h-0 flex-1 overflow-auto py-1.5">
           {loadingLog && commits.length === 0 ? (
-            <LoadingLine />
+            <SkeletonRows rows={8} label="Loading history" className="px-2" />
           ) : logError ? (
-            <p role="alert" className="px-3 py-2 text-xs text-danger">
+            <p role="alert" className="px-4 py-2 text-ui text-danger">
               Could not read the commit history. It is retried when you come back to this tab.
             </p>
-          ) : commits.length === 0 ? (
-            <p className="px-3 py-2 text-xs text-neutral-600">No commits yet. Your first commit will show up here.</p>
           ) : (
             <>
               {graph.rows.map((row) => (
@@ -311,20 +270,23 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, reloadT
                   key={row.commit.sha}
                   row={row}
                   graph={showGraph ? graph.maxLanes : 0}
+                  refs={commitRefs(row.commit.refs, branches)}
+                  unpushed={unpushed.has(row.commit.sha)}
+                  upstream={status?.upstream ?? null}
                   active={row.commit.sha === selectedSha}
                   onSelect={() => selectCommit(row.commit.sha)}
                 />
               ))}
               {!done && (
-                <div className="px-2.5 py-2">
+                <div className="px-2 py-2">
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="secondary"
                     className="w-full"
                     disabled={loadingMore}
                     onClick={() => void loadMore()}
                   >
-                    {loadingMore ? "Loading…" : "Load more"}
+                    {loadingMore ? "Loading…" : "Load older commits"}
                   </Button>
                 </div>
               )}
@@ -361,34 +323,44 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, reloadT
         {detail && (
           <div
             className={cn(
-              "max-h-[45%] shrink-0 space-y-2 overflow-y-auto border-b border-neutral-800 px-3 py-3 sm:px-4 short:space-y-1.5 short:py-2",
+              "max-h-[45%] shrink-0 space-y-1.5 overflow-y-auto border-b border-neutral-800/80 px-4 py-3 short:space-y-1 short:py-2",
               selectedFile && !split ? "hidden" : "block"
             )}
           >
-            <p className="whitespace-pre-wrap text-sm font-semibold text-neutral-100 [overflow-wrap:anywhere]">
-              {detail.subject}
-            </p>
-            {detail.body.trim() && (
-              <div className="max-h-32 overflow-auto whitespace-pre-wrap rounded bg-neutral-900/40 p-2 text-xs leading-relaxed text-neutral-400 [overflow-wrap:anywhere] short:max-h-16">
-                {detail.body.trim()}
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-neutral-500">
-              <span className="min-w-0 max-w-full truncate" title={detail.authorEmail ? `${detail.authorName} <${detail.authorEmail}>` : detail.authorName}>
-                {detail.authorName}
-              </span>
-              <span className="shrink-0">·</span>
-              <span className="shrink-0" title={new Date(detail.date).toLocaleString()}>
-                {relativeDate(detail.date)}
-              </span>
-              <span className="shrink-0 font-mono text-neutral-600">{detail.shortSha}</span>
-              <CopyHashButton key={detail.sha} sha={detail.sha} />
-              <span className="shrink-0 font-mono tabular-nums">
-                <span className="text-[color:var(--git-added)]">+{totals.additions}</span>{" "}
-                <span className="text-[color:var(--git-deleted)]">-{totals.deletions}</span>
-              </span>
+            <div className="flex items-start gap-1.5">
+              {!split && (
+                <IconButton label="Back to history" onClick={() => setSelectedSha(null)} className="-ml-2 -mt-0.5 coarse:-mt-2">
+                  <ArrowLeft size={16} />
+                </IconButton>
+              )}
+              <p className="min-w-0 flex-1 whitespace-pre-wrap text-pretty text-read font-medium text-neutral-50 [overflow-wrap:anywhere]">
+                {detail.subject}
+              </p>
             </div>
-            <ChangeKindSplit files={detail.files} />
+            {detail.body.trim() && (
+              <p className="max-h-36 max-w-[72ch] overflow-auto whitespace-pre-wrap text-ui text-neutral-300 [overflow-wrap:anywhere] short:max-h-16">
+                {detail.body.trim()}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-xs text-neutral-400">
+              <span className="flex min-w-0 max-w-full items-center gap-1.5">
+                <span
+                  className="min-w-0 truncate text-neutral-300"
+                  title={detail.authorEmail ? `${detail.authorName} <${detail.authorEmail}>` : detail.authorName}
+                >
+                  {detail.authorName}
+                </span>
+                <span className="shrink-0" title={new Date(detail.date).toLocaleString()}>
+                  {relativeTime(detail.date)}
+                </span>
+              </span>
+              <CopyHashButton key={detail.sha} sha={detail.sha} shortSha={detail.shortSha} />
+              <LineCounts additions={totals.additions} deletions={totals.deletions} />
+              <ChangeKindSplit files={detail.files} />
+              {refs.map((ref) => (
+                <RefBadge key={ref.name} commitRef={ref} />
+              ))}
+            </div>
           </div>
         )}
 
@@ -399,8 +371,8 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, reloadT
               ResizeHandle seam below paints only on hover/drag. */}
           <div
             className={cn(
-              "min-h-0 flex-col border-r border-neutral-800",
-              split ? "flex shrink-0" : selectedSha && !selectedFile ? "flex w-full" : "hidden"
+              "min-h-0 flex-col",
+              split ? "flex shrink-0 border-r border-neutral-800/80" : selectedSha && !selectedFile ? "flex w-full" : "hidden"
             )}
             // Inline style beats the mobile w-full class, so gate it to desktop. The
             // maxWidth guard keeps the diff pane (and divider) reachable on a narrow row.
@@ -410,41 +382,40 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, reloadT
                 : undefined
             }
           >
-            <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-neutral-800 px-2 coarse:h-11 coarse:px-1">
-              <button
-                type="button"
-                aria-label="Back to history"
-                title="Back to history"
-                onClick={() => setSelectedSha(null)}
-                className={cn(
-                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
-                  split && "hidden",
-                  "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700 coarse:h-10 coarse:w-10",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
-                )}
-              >
-                <ArrowLeft size={16} />
-              </button>
-              <span className="min-w-0 truncate text-xs text-neutral-500">
+            <div className={cn(PANE_BAR, "gap-1.5 px-4", !detail && !split && "pl-1")}>
+              {/* While the commit is read its own band, which carries Back, is not there yet. */}
+              {!split && !detail && (
+                <IconButton label="Back to history" onClick={() => setSelectedSha(null)}>
+                  <ArrowLeft size={16} />
+                </IconButton>
+              )}
+              <span className="min-w-0 truncate text-xs font-medium tabular-nums text-neutral-400">
                 {detail ? `${detail.files.length} changed ${detail.files.length === 1 ? "file" : "files"}` : "Files"}
               </span>
             </div>
-            <div className="min-h-0 flex-1 overflow-auto py-1">
-              {loadingDetail ? (
-                <LoadingLine />
-              ) : !selectedSha ? (
-                <p className="px-3 py-2 text-xs text-neutral-600">Select a commit.</p>
+            <div data-rows="" className="min-h-0 flex-1 overflow-auto px-1.5 pb-2">
+              {detailFailed ? (
+                <div role="alert" className="space-y-2 px-2.5 py-1">
+                  <p className="text-ui text-neutral-300">Could not read this commit.</p>
+                  <Button size="sm" variant="secondary" onClick={() => setDetailRetry((n) => n + 1)}>
+                    <RotateCw size={13} aria-hidden /> Try again
+                  </Button>
+                </div>
               ) : !detail ? (
-                <p role="alert" className="px-3 py-2 text-xs text-danger">
-                  Could not read this commit. Pick it again to retry.
+                <SkeletonRows rows={3} icon={false} label="Loading commit" />
+              ) : detail.files.length === 0 ? (
+                <p className="px-2.5 py-1 text-ui text-neutral-400">
+                  {(commits.find((commit) => commit.sha === detail.sha)?.parents?.length ?? 0) > 1
+                    ? "A merge with no changes of its own."
+                    : "No files changed."}
                 </p>
               ) : (
-                detail?.files.map((file) => (
+                detail.files.map((entry) => (
                   <CommitFileRow
-                    key={file.path}
-                    file={file}
-                    active={file.path === selectedFile}
-                    onSelect={() => selectedSha && selectFile(selectedSha, file)}
+                    key={entry.path}
+                    file={entry}
+                    active={entry.path === selectedFile}
+                    onSelect={() => setSelectedFile(entry.path)}
                   />
                 ))
               )}
@@ -469,31 +440,28 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, reloadT
 
           {/* Diff pane (full width on mobile when a file is selected) */}
           <div className={cn("min-w-0 flex-1 flex-col", split || selectedFile ? "flex" : "hidden")}>
-            <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-neutral-800 px-2 coarse:h-11 coarse:px-1">
-              <button
-                type="button"
-                aria-label="Back to files"
-                title="Back to files"
-                onClick={() => setSelectedFile(null)}
-                className={cn(
-                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
-                  split && "hidden",
-                  "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700 coarse:h-10 coarse:w-10",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
-                )}
-              >
-                <ArrowLeft size={16} />
-              </button>
-              {selectedFile && (
-                <PathLabel path={selectedFile} className="flex-1 text-xs coarse:text-sm" nameClassName="text-neutral-300" />
-              )}
-            </div>
             {selectedFile ? (
-              <DiffView diff={diff} binary={diffBinary} loading={loadingDiff} />
+              <>
+                <div className={cn(PANE_BAR, PANE_BAR_LINE, "gap-2 pr-3", split ? "pl-3" : "pl-1")}>
+                  {!split && (
+                    <IconButton label="Back to files" onClick={() => setSelectedFile(null)}>
+                      <ArrowLeft size={16} />
+                    </IconButton>
+                  )}
+                  {file && <StatusMark status={file.status} />}
+                  <PathLabel path={selectedFile} className="flex-1 text-ui" nameClassName="font-medium text-neutral-100" />
+                  {file && <LineCounts additions={file.additions} deletions={file.deletions} />}
+                </div>
+                <DiffView
+                  diff={shown?.diff ?? ""}
+                  path={selectedFile}
+                  binary={shown?.binary}
+                  loading={shown?.key !== diffKey}
+                  emptyLabel={file?.status === "renamed" ? "Renamed, its lines are the same" : undefined}
+                />
+              </>
             ) : (
-              <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-neutral-600">
-                Select a commit to view its changes
-              </div>
+              detail && detail.files.length > 0 && <DiffNote title="Pick a file to read what changed" />
             )}
           </div>
         </div>
@@ -502,8 +470,8 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, reloadT
   );
 };
 
-/** Small icon button that copies a commit's full SHA to the clipboard. */
-const CopyHashButton: React.FC<{ sha: string }> = ({ sha }) => {
+/** The commit's hash, which copies itself in full. */
+const CopyHashButton: React.FC<{ sha: string; shortSha: string }> = ({ sha, shortSha }) => {
   const [copied, setCopied] = useState(false);
   return (
     <button
@@ -511,23 +479,40 @@ const CopyHashButton: React.FC<{ sha: string }> = ({ sha }) => {
       aria-label="Copy commit hash"
       title="Copy commit hash"
       onClick={() => {
-        void copyText(sha);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1200);
+        void copyText(sha).then((ok) => {
+          if (!ok) return;
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1200);
+        });
       }}
       className={cn(
-        "flex h-5 w-5 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors coarse:-my-2.5 coarse:h-10 coarse:w-10",
-        "hover:bg-neutral-800 hover:text-neutral-200",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        "-mx-1 flex h-5 shrink-0 items-center gap-1 rounded px-1 font-mono text-neutral-400 transition-colors duration-150 coarse:-my-2.5 coarse:h-10",
+        "can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100",
+        "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       )}
     >
-      {copied ? <Check size={12} className="text-ok-500" /> : <Copy size={12} />}
+      {shortSha}
+      {copied ? <Check size={12} className="text-ok" aria-hidden /> : <Copy size={12} aria-hidden />}
       <span className="sr-only" aria-live="polite">
         {copied ? "Copied" : ""}
       </span>
     </button>
   );
 };
+
+const REF: Record<CommitRef["kind"], { icon: React.ReactNode; label: string; className?: string }> = {
+  current: { icon: <GitBranch size={11} aria-hidden />, label: "The branch you are on", className: "bg-neutral-700 text-neutral-50" },
+  branch: { icon: <GitBranch size={11} aria-hidden />, label: "Branch" },
+  remote: { icon: <Cloud size={11} aria-hidden />, label: "Where the remote is" },
+  tag: { icon: <Tag size={10} aria-hidden />, label: "Tag" }
+};
+
+/** A name that points at a commit: a branch, the remote's copy of one, or a tag. */
+const RefBadge: React.FC<{ commitRef: CommitRef }> = ({ commitRef: { name, kind } }) => (
+  <Badge icon={REF[kind].icon} title={`${REF[kind].label}: ${name}`} className={cn("min-w-0 max-w-full shrink", REF[kind].className)}>
+    <span className="truncate">{name}</span>
+  </Badge>
+);
 
 /**
  * One row's graph gutter: the lanes passing through it, this commit's in/out
@@ -539,7 +524,7 @@ const CopyHashButton: React.FC<{ sha: string }> = ({ sha }) => {
  * keeps X at 1:1, and `vector-effect` keeps the stroke weight even. Dots ride a
  * second, unstretched overlay so that scaling can't turn them into ellipses.
  */
-const GraphCell: React.FC<{ row: GraphRow<GitLogEntry>; lanes: number }> = ({ row, lanes }) => {
+const GraphCell: React.FC<{ row: GraphRow<GitLogEntry>; lanes: number; head: boolean }> = ({ row, lanes, head }) => {
   const laneCount = Math.min(Math.max(1, lanes), MAX_LANES);
   const width = laneCount * LANE_W;
   const cx = (col: number) => Math.min(col, laneCount - 1) * LANE_W + LANE_W / 2;
@@ -570,7 +555,7 @@ const GraphCell: React.FC<{ row: GraphRow<GitLogEntry>; lanes: number }> = ({ ro
                 x2={x}
                 y2={y2}
                 style={{ stroke: laneColor(segment.colorIndex) }}
-                strokeWidth={1.5}
+                strokeWidth={STROKE}
                 vectorEffect="non-scaling-stroke"
               />
             );
@@ -584,7 +569,7 @@ const GraphCell: React.FC<{ row: GraphRow<GitLogEntry>; lanes: number }> = ({ ro
                 d={`M ${x1} ${mid} C ${x1} ${mid + mid * 0.65}, ${x2} ${ROW_UNITS - mid * 0.65}, ${x2} ${ROW_UNITS}`}
                 fill="none"
                 style={{ stroke: laneColor(segment.colorIndex) }}
-                strokeWidth={1.5}
+                strokeWidth={STROKE}
                 vectorEffect="non-scaling-stroke"
               />
             );
@@ -593,25 +578,25 @@ const GraphCell: React.FC<{ row: GraphRow<GitLogEntry>; lanes: number }> = ({ ro
         })}
       </svg>
       <svg width={width} height="100%" className="absolute inset-0">
-        {dots.map((dot, index) => (
-          <circle
-            key={index}
-            cx={cx(dot.col)}
-            cy="50%"
-            r={dot.isMerge ? DOT_R + 1 : DOT_R}
-            // A merge is drawn hollow so it reads differently from a plain
-            // commit: it is filled with the page surface, which follows the
-            // theme (a literal #0a0a0a was a black blob in light mode). Set via
-            // `style`, not the `fill`/`stroke` attributes — the lane colours are
-            // var()-based too now, and var() in an SVG presentation attribute is
-            // SVG2-era and not safe on older WebKit.
-            style={{
-              fill: dot.isMerge ? "rgb(var(--n-950))" : laneColor(dot.colorIndex),
-              stroke: laneColor(dot.colorIndex)
-            }}
-            strokeWidth={1.5}
-          />
-        ))}
+        {dots.map((dot, index) => {
+          const color = laneColor(dot.colorIndex);
+          // Colours go in `style`: var() in an SVG presentation attribute is not
+          // safe on older WebKit. The gap round a dot is the page's own surface.
+          return (
+            <React.Fragment key={index}>
+              {/* Where you are: the dot with a ring around it. */}
+              {head && <circle cx={cx(dot.col)} cy="50%" r={DOT_R + 2.5} style={{ fill: "rgb(var(--n-950))", stroke: color }} strokeWidth={1.5} />}
+              <circle
+                cx={cx(dot.col)}
+                cy="50%"
+                r={head ? DOT_R - 0.5 : DOT_R}
+                // A merge is hollow, so it reads differently from a plain commit.
+                style={{ fill: dot.isMerge ? "rgb(var(--n-950))" : color, stroke: dot.isMerge ? color : "rgb(var(--n-950))" }}
+                strokeWidth={2}
+              />
+            </React.Fragment>
+          );
+        })}
       </svg>
     </span>
   );
@@ -621,54 +606,54 @@ const CommitRow: React.FC<{
   row: GraphRow<GitLogEntry>;
   /** Lane count for the gutter; 0 renders the plain, graph-less list. */
   graph: number;
+  refs: CommitRef[];
+  unpushed: boolean;
+  upstream: string | null;
   active: boolean;
   onSelect: () => void;
-}> = ({ row, graph, active, onSelect }) => {
+}> = ({ row, graph, refs, unpushed, upstream, active, onSelect }) => {
   const commit = row.commit;
   return (
     <div
       role="button"
+      data-row=""
       tabIndex={0}
       onClick={onSelect}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onSelect();
-        }
-      }}
+      onKeyDown={(e) => onRowKeyDown(e, onSelect)}
       aria-current={active || undefined}
-      className={cn(
-        // Vertical padding lives on the text column, not here: the graph gutter
-        // is `self-stretch`, which only fills the content box, so row padding
-        // would leave a gap between consecutive rows' lane lines.
-        "flex w-full cursor-pointer items-stretch pr-3 text-left",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
-        graph > 0 ? "pl-1" : "pl-3",
-        active ? "bg-neutral-800" : "can-hover:hover:bg-neutral-900"
-      )}
+      className="group flex w-full cursor-pointer items-stretch px-1.5 text-left focus:outline-none"
     >
-      {graph > 0 && <GraphCell row={row} lanes={graph} />}
-      <span className={cn("flex min-w-0 flex-1 flex-col gap-0.5 py-1.5 coarse:py-2.5", graph > 0 && "pl-1.5")}>
-        <span className={cn("truncate text-sm", active ? "text-neutral-100" : "text-neutral-300")} title={commit.subject}>
+      {/* The gutter fills the row's full height, outside the row's own shape,
+          so the lanes run unbroken from commit to commit. */}
+      {graph > 0 && <GraphCell row={row} lanes={graph} head={refs[0]?.kind === "current"} />}
+      <span
+        className={cn(
+          "my-px flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-2 py-1.5 transition-colors duration-100 coarse:py-2.5",
+          "group-focus-visible:ring-2 group-focus-visible:ring-inset group-focus-visible:ring-accent",
+          active ? "bg-neutral-800" : "can-hover:group-hover:bg-neutral-900"
+        )}
+      >
+        <span className={cn("truncate text-ui", active ? "text-neutral-50" : "text-neutral-200")} title={commit.subject}>
           {commit.subject}
         </span>
-        <span className="flex items-center gap-1.5 text-xs text-neutral-500">
+        <span className="flex items-center gap-1.5 text-xs text-neutral-400">
           <span className="min-w-0 truncate">{commit.authorName}</span>
-          <span className="shrink-0" aria-hidden>·</span>
-          <span className="shrink-0" title={new Date(commit.date).toLocaleString()}>
-            {relativeDate(commit.date)}
+          <span className="shrink-0 text-neutral-500" title={new Date(commit.date).toLocaleString()}>
+            {relativeTime(commit.date)}
           </span>
-          <span className="ml-auto shrink-0 font-mono text-neutral-600">{commit.shortSha}</span>
-        </span>
-        {commit.refs.length > 0 && (
-          <span className="flex flex-wrap gap-1 pt-0.5">
-            {commit.refs.map((ref) => (
-              <span
-                key={ref}
-                className="min-w-0 rounded border border-neutral-700 bg-neutral-900 px-1 text-[10px] text-neutral-400 [overflow-wrap:anywhere]"
-              >
-                {ref}
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            {unpushed && (
+              <span role="img" aria-label="Not pushed yet" title={`Not pushed to ${upstream ?? "the remote"} yet`} className="text-neutral-300">
+                <ArrowUp size={12} aria-hidden />
               </span>
+            )}
+            <span className="font-mono text-micro text-neutral-500">{commit.shortSha}</span>
+          </span>
+        </span>
+        {refs.length > 0 && (
+          <span className="flex min-w-0 flex-wrap gap-1 pt-0.5">
+            {refs.map((ref) => (
+              <RefBadge key={ref.name} commitRef={ref} />
             ))}
           </span>
         )}
@@ -681,46 +666,23 @@ const CommitFileRow: React.FC<{ file: GitCommitFile; active: boolean; onSelect: 
   file,
   active,
   onSelect
-}) => {
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={onSelect}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onSelect();
-        }
-      }}
-      aria-current={active || undefined}
-      className={cn(
-        "flex w-full cursor-pointer items-center gap-2 py-1 pl-2.5 pr-2 text-left text-sm coarse:py-2.5",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
-        active ? "bg-neutral-800 text-neutral-100" : "text-neutral-300 can-hover:hover:bg-neutral-900"
-      )}
-    >
-      <span className={cn("w-3 shrink-0 text-center font-mono text-xs", STATUS_COLOR[file.status])} title={file.status}>
-        <span aria-hidden>{STATUS_LETTER[file.status]}</span>
-        <span className="sr-only">{file.status}</span>
-      </span>
-      <PathLabel path={file.path} className="flex-1" />
-      {file.binary ? (
-        <span className="shrink-0 font-mono text-xs text-neutral-600">bin</span>
-      ) : (
-        <span className="shrink-0 font-mono text-xs tabular-nums">
-          <span className="text-[color:var(--git-added)]">+{file.additions}</span>{" "}
-          <span className="text-[color:var(--git-deleted)]">-{file.deletions}</span>
-        </span>
-      )}
-    </div>
-  );
-};
-
-/** In-place loading line for a list still being read. */
-const LoadingLine: React.FC = () => (
-  <p role="status" className="flex items-center gap-2 px-3 py-2 text-xs text-neutral-500">
-    <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden />
-    Loading…
-  </p>
+}) => (
+  <div
+    role="button"
+    data-row=""
+    data-path={file.path}
+    tabIndex={0}
+    onClick={onSelect}
+    onKeyDown={(e) => onRowKeyDown(e, onSelect)}
+    aria-current={active || undefined}
+    className={cn(FILE_ROW(active), "px-2.5")}
+  >
+    <FileLabel path={file.path} oldPath={file.oldPath} struck={file.status === "deleted"} />
+    {file.binary ? (
+      <span className="shrink-0 text-micro text-neutral-500">Binary</span>
+    ) : (
+      <LineCounts additions={file.additions} deletions={file.deletions} />
+    )}
+    <StatusMark status={file.status} />
+  </div>
 );

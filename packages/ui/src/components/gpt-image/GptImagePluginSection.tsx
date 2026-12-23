@@ -7,15 +7,15 @@
  */
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ImagePlus, Loader2, RefreshCw, Users } from "lucide-react";
+import { Check, ImagePlus, Loader2, RefreshCw, Users } from "lucide-react";
 import type { GptImageSettingsResponse } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
 import { useNow } from "../../lib/boxes/hooks";
 import { accountUsageRows, formatResetIn, usageTone, type UsageBar } from "../../lib/workflows/inspector-usage";
 import { useAppStore } from "../../store/app";
-import { Button, Input } from "../ui";
-import { Badge, EmptyState, InfoRow, Notice, SegmentedControl, SettingRow, SettingsSection } from "../settings/primitives";
+import { Button, Input, SkeletonRows } from "../ui";
+import { Badge, EmptyState, InfoRow, Notice, SegmentedControl, SettingRow, SettingsCard, SettingsSection } from "../settings/primitives";
 import {
   GPT_IMAGE_AUTO_ACCOUNT,
   gptImageAccountOptions,
@@ -110,7 +110,7 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
               tone="danger"
               title="Could not read the GPT Image settings"
               action={
-                <Button size="sm" variant="outline" onClick={load} className="coarse:h-10 coarse:px-4">
+                <Button size="sm" variant="secondary" onClick={load}>
                   <RefreshCw size={13} /> Retry
                 </Button>
               }
@@ -119,9 +119,7 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
             </Notice>
           </div>
         ) : (
-          <div className="flex items-center gap-2 px-4 py-3 text-sm text-neutral-500">
-            <Loader2 size={13} className="animate-spin motion-reduce:animate-none" /> Loading…
-          </div>
+          <SkeletonRows rows={3} icon={false} label="Loading the image settings" className="px-2 py-2" />
         )}
       </SettingsSection>
     );
@@ -171,7 +169,9 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
   return (
     <>
       <SettingsSection title="Images">
-        <form aria-label="GPT Image settings" className="divide-y divide-neutral-800/80" onSubmit={(event) => void save(event)}>
+        <form aria-label="GPT Image settings" onSubmit={(event) => void save(event)}>
+         {/* The form's own hairline stands above its first row. */}
+         <SettingsCard className="mx-0 [&>*:first-child]:before:hidden">
           {!enabled && (
             <div className="px-4 py-3">
               <Notice tone="info" title="GPT Image is off">
@@ -182,7 +182,7 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
           <SettingRow
             stacked
             label="Account"
-            description="The Codex account whose ChatGPT plan makes the images. Auto uses the first one, in Settings → Accounts order, that can."
+            description="Whose ChatGPT plan makes the images."
           >
             {saved.accounts.length === 0 ? (
               <NoAccounts />
@@ -199,7 +199,7 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
           <SettingRow
             stacked
             label="Save images to"
-            description="Every image is kept with the chat that made it. Agents can still save a single image anywhere in the project."
+            description="Every image stays with the chat that made it. A project folder gets a copy too."
           >
             <div className="space-y-2.5">
               <SegmentedControl
@@ -231,24 +231,31 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
               )}
             </div>
           </SettingRow>
-          <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
-            {(saveError ?? folderProblem) && (
-              <p role="alert" className="mr-auto min-w-0 basis-full text-xs text-danger [overflow-wrap:anywhere] sm:basis-auto">
-                {saveError ?? folderProblem}
-              </p>
-            )}
-            {justSaved && !dirty && (
-              <span role="status" className="text-xs text-neutral-500">
-                Saved
-              </span>
-            )}
-            <Button type="button" size="sm" variant="ghost" disabled={!dirty || saving} onClick={reset} className="coarse:h-10 coarse:px-4">
-              Reset
-            </Button>
-            <Button type="submit" size="sm" disabled={!dirty || saving || folderProblem !== null} className="coarse:h-10 coarse:px-4">
-              {saving && <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />} Save
-            </Button>
-          </div>
+          {/* Only while there is something to save, or to say about it. */}
+          {(dirty || saving || justSaved || saveError !== null) && (
+            <div className="flex animate-fade-in flex-wrap items-center justify-end gap-2 px-4 py-3 motion-reduce:animate-none">
+              {(saveError ?? folderProblem) && (
+                <p role="alert" className="mr-auto min-w-0 basis-full text-xs text-danger [overflow-wrap:anywhere] sm:basis-auto">
+                  {saveError ?? folderProblem}
+                </p>
+              )}
+              {justSaved && !dirty ? (
+                <span role="status" className="flex h-7 items-center gap-1.5 text-xs text-neutral-300">
+                  <Check size={13} aria-hidden className="text-ok" /> Saved
+                </span>
+              ) : (
+                <>
+                  <Button type="button" size="sm" variant="ghost" disabled={!dirty || saving} onClick={reset}>
+                    Reset
+                  </Button>
+                  <Button type="submit" size="sm" disabled={!dirty || saving || folderProblem !== null}>
+                    {saving && <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />} Save
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+         </SettingsCard>
         </form>
       </SettingsSection>
 
@@ -268,13 +275,11 @@ const NoAccounts: React.FC = () => {
       action={
         <Button
           type="button"
-          size="sm"
-          variant="outline"
           onClick={() => openSettings("accounts")}
           // A narrow pane wraps the label: let the button grow rather than clip it.
-          className="h-auto min-h-7 max-w-full py-1 text-center coarse:min-h-10 coarse:px-4"
+          className="h-auto min-h-8 max-w-full py-1 text-center coarse:min-h-10"
         >
-          <Users size={13} className="shrink-0" /> Connect a ChatGPT account
+          <Users size={14} aria-hidden className="shrink-0" /> Connect a ChatGPT account
         </Button>
       }
     />
@@ -289,7 +294,7 @@ const AccountPicker: React.FC<{
   disabled: boolean;
   onChange: (value: string) => void;
 }> = ({ options, value, activeLabel, disabled, onChange }) => (
-  <div role="radiogroup" aria-label="Account" className="grid max-w-xl gap-1.5">
+  <div role="radiogroup" aria-label="Account" className="grid max-w-xl gap-1">
     {options.map((option) => {
       const selected = option.value === value;
       const auto = option.value === GPT_IMAGE_AUTO_ACCOUNT;
@@ -302,31 +307,31 @@ const AccountPicker: React.FC<{
           disabled={disabled}
           onClick={() => onChange(option.value)}
           className={cn(
-            "flex min-w-0 items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors coarse:py-3",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:cursor-not-allowed",
-            selected ? "border-info/60 bg-info-soft/20" : "border-neutral-800 bg-neutral-900 enabled:hover:border-neutral-600"
+            "-mx-1 flex min-w-0 items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors duration-150 coarse:py-3",
+            "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed",
+            selected ? "bg-accent-solid/15" : "can-hover:enabled:hover:bg-neutral-800/60"
           )}
         >
           <span
             aria-hidden
             className={cn(
-              "mt-1 flex h-3 w-3 shrink-0 items-center justify-center rounded-full border",
-              selected ? "border-info" : "border-neutral-600"
+              "mt-[3px] flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border transition-colors duration-150",
+              selected ? "border-accent-solid bg-accent-solid" : "border-neutral-600"
             )}
           >
-            {selected && <span className="h-1.5 w-1.5 rounded-full bg-info" />}
+            {selected && <span className="h-1.5 w-1.5 rounded-full bg-accent-ink" />}
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center gap-1.5">
-              <span className="min-w-0 truncate text-sm text-neutral-100" title={option.label}>{option.label}</span>
+              <span className="min-w-0 truncate text-ui font-medium text-neutral-100" title={option.label}>{option.label}</span>
               {option.plan && <Badge>{option.plan}</Badge>}
               {option.blocked && <Badge tone="warn">{BLOCK_TEXT[option.blocked]}</Badge>}
               {option.missing && <Badge tone="warn">Not connected</Badge>}
               {option.active && <Badge tone="ok">In use</Badge>}
             </span>
-            {option.email && <span className="block truncate text-xs text-neutral-500" title={option.email}>{option.email}</span>}
+            {option.email && <span className="block truncate text-xs text-neutral-400" title={option.email}>{option.email}</span>}
             {auto && (
-              <span className={cn("block text-xs", activeLabel ? "text-neutral-500" : "text-warn")}>
+              <span className={cn("block text-xs", activeLabel ? "text-neutral-400" : "text-warn")}>
                 {activeLabel ? `Now: ${activeLabel}` : "No connected account can make images right now."}
               </span>
             )}
@@ -364,15 +369,15 @@ const QuotaSection: React.FC<{ settings: GptImageSettingsResponse }> = ({ settin
   return (
     <SettingsSection
       title="Quota"
-      description="Images use your Codex limits about 3–5× faster than messages."
+      description="An image uses your Codex limits about 3–5× faster than a message."
     >
       {label === null ? (
-        <div className="px-4 py-3 text-sm text-neutral-500">No account can make images right now, so there is no quota to show.</div>
+        <div className="px-4 py-3 text-ui text-neutral-400">No account can make images right now, so there is no quota to show.</div>
       ) : (
         <>
           <InfoRow label="Account" value={label} />
           {row === null || row.unknown ? (
-            <div className="px-4 py-3 text-sm text-neutral-500">No current usage reading for this account yet.</div>
+            <div className="px-4 py-3 text-ui text-neutral-400">No current usage reading for this account yet.</div>
           ) : (
             <>
               <QuotaRow name="5-hour" bar={row.session} now={now} />
@@ -392,7 +397,7 @@ const QuotaRow: React.FC<{ name: string; bar: UsageBar | null; now: number }> = 
   return (
     // A phone wraps the reading under the meter instead of squeezing the meter to nothing.
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5">
-      <span className="w-16 shrink-0 text-sm text-neutral-400">{name}</span>
+      <span className="w-16 shrink-0 text-ui text-neutral-400">{name}</span>
       <span
         role="meter"
         aria-label={`${name} usage`}
@@ -401,9 +406,9 @@ const QuotaRow: React.FC<{ name: string; bar: UsageBar | null; now: number }> = 
         aria-valuenow={Math.round(percent)}
         className="relative h-1.5 min-w-[6rem] flex-1 overflow-hidden rounded-full bg-neutral-800"
       >
-        <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${percent}%`, background: TONE_VAR[usageTone(bar.percent)] }} />
+        <span className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-300 ease-out-expo motion-reduce:transition-none" style={{ width: `${percent}%`, background: TONE_VAR[usageTone(bar.percent)] }} />
       </span>
-      <span className="ml-auto min-w-0 text-right text-sm tabular-nums text-neutral-200">
+      <span className="ml-auto min-w-0 text-right text-ui tabular-nums text-neutral-200">
         {Math.round(bar.percent)}% used
         {reset && <span className="text-neutral-500"> · resets in {reset}</span>}
       </span>

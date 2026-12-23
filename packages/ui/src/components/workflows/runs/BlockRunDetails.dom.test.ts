@@ -120,7 +120,7 @@ afterEach(() => {
 describe("a looped block's logs", () => {
   it("an earlier pass says only the latest pass's log is kept, and reads no log", () => {
     render(1);
-    assert.match(mount.textContent ?? "", /Pass 1 of 2/);
+    assert.match(mount.textContent ?? "", /pass 1 of 2/i);
     assert.match(mount.textContent ?? "", /Only the latest pass's log is kept\./);
     assert.deepEqual(logReads, [], "the latest pass's log is never shown as pass 1's");
   });

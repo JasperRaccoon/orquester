@@ -75,7 +75,7 @@ describe("the status bar text", () => {
     );
     assert.equal(running.label, "Linking 4 entries…");
     assert.equal(running.progress, 0.25);
-    assert.match(running.detail ?? "", /3 of 12 steps · step pass2 · 1 entry waiting/);
+    assert.match(running.detail ?? "", /3 of 12 steps · linking concepts · 1 entry waiting/);
 
     const unknownRun = linkingView({ state: "running", runId: "r9", mode: "update", step: "", progress: null, pendingEntries: 0 });
     assert.equal(unknownRun.label, "Linking…");

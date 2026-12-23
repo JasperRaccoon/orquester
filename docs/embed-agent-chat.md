@@ -56,7 +56,7 @@ async function loadOrquesterChat(origin) {
 ```
 
 - `define(tagName = "orquester-agent-chat"): CustomElementConstructor` registers the element, or returns the constructor this bundle already registered under that name. If one page may load two builds (for example after the viewer switches Orquester without a reload), give each its own name: ``embed.define(`orquester-agent-chat-${manifest.build}`)``. Each bundle carries its own React 18, so builds do not interfere with each other or with the page's React.
-- The bundle adds exactly one thing to the page outside its own shadow roots: a `<style data-orquester-embed-fonts="<build>">` in `document.head` with KaTeX's `@font-face` rules (fonts cannot be declared inside a shadow root).
+- The bundle adds exactly one thing to the page outside its own shadow roots: a `<style data-orquester-embed-fonts="<build>">` in `document.head` with the `@font-face` rules of Geist, Geist Mono and KaTeX (fonts cannot be declared inside a shadow root).
 - If the host page sends a Content-Security-Policy, it must allow the Orquester origin in `script-src` and `font-src`, `blob:` in `img-src` (images are shown through object URLs), and in `frame-src` both `blob:` (HTML snippets in messages and question-option previews load as `blob:` frames) and the URLs `visualUrl` returns.
 
 ## The element
@@ -179,7 +179,7 @@ Set these on the element or any ancestor; custom properties inherit through the 
 - **OK**, RGB triples: `--orq-sem-ok-300`, `--orq-sem-ok-400`, `--orq-sem-ok-500`, `--orq-sem-ok-900`, `--orq-sem-ok-vivid`, `--orq-sem-ok-muted`, `--orq-sem-ok-70-muted`
 - **Info**, RGB triples: `--orq-sem-info-300`, `--orq-sem-info-400`, `--orq-sem-info-500`, `--orq-sem-info-900`
 - **Diff bands**, full colour values (`rgb(5 46 22 / 0.4)`): `--orq-diff-add-bg`, `--orq-diff-add-fg`, `--orq-diff-del-bg`, `--orq-diff-del-fg`
-- **User bubble**, full CSS values, read only by the bubble of the user's messages; unset, the bubble keeps its neutral fill (`--n-800`, text `--n-100`, no border, `1rem` corners):
+- **User bubble**, full CSS values, read only by the bubble of the user's messages; unset, the bubble keeps its neutral fill (`--n-800` at 75%, text `--n-100`, no border, `1rem` corners):
   - `--orq-user-bubble-bg` — its `background` (a colour or a gradient).
   - `--orq-user-bubble-fg` — its text colour; the toggle, attachment names, chips, quotes and their links inside it derive their tones from it.
   - `--orq-user-bubble-border` — its `border` shorthand (`1px solid #c7d7fb`, `none`).

@@ -16,8 +16,8 @@ export const linkErrorMessage = (e: unknown): string =>
 
 /** One numbered step of a sign-in. */
 export const LinkStep: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
-  <li className="min-w-0 space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/60 p-3">
-    <p className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">{title}</p>
+  <li className="min-w-0 space-y-2 rounded-lg bg-neutral-800/40 p-3">
+    <p className="text-xs font-medium text-neutral-300">{title}</p>
     {children}
   </li>
 );
@@ -28,7 +28,7 @@ export const LinkOpenUrl: React.FC<{ url: string }> = ({ url }) => (
     href={url}
     target="_blank"
     rel="noreferrer"
-    className="inline-flex max-w-full items-center gap-1.5 text-sm text-info hover:underline"
+    className="inline-flex max-w-full items-center gap-1.5 rounded text-ui font-medium text-accent underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
   >
     <ExternalLink size={13} className="shrink-0" />
     <span className="truncate">{url}</span>

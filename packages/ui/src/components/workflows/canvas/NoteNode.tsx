@@ -8,26 +8,11 @@
 import React, { memo, useEffect, useRef, useState } from "react";
 import { NodeResizer, type Node, type NodeProps } from "@xyflow/react";
 
-import type { WorkflowNode } from "@orquester/api";
-
 import { cn } from "../../../lib/cn";
 import { useCanvasActions, type BlockNodeData } from "./canvas-context";
+import { noteSize } from "./note-size";
 
 export type NoteFlowNode = Node<BlockNodeData, "note">;
-
-export const NOTE_DEFAULT_SIZE = { width: 240, height: 160 };
-
-/** A note's size from its record (anything unreadable is the default). */
-export function noteSize(node: WorkflowNode): { width: number; height: number } {
-  const size = (node as { size?: unknown }).size;
-  if (size && typeof size === "object") {
-    const { width, height } = size as { width?: unknown; height?: unknown };
-    if (typeof width === "number" && typeof height === "number" && width >= 120 && height >= 60) {
-      return { width: Math.min(2000, width), height: Math.min(2000, height) };
-    }
-  }
-  return NOTE_DEFAULT_SIZE;
-}
 
 function NoteNodeView({ id, data, selected }: NodeProps<NoteFlowNode>): React.ReactElement {
   const actions = useCanvasActions();
@@ -54,10 +39,10 @@ function NoteNodeView({ id, data, selected }: NodeProps<NoteFlowNode>): React.Re
   return (
     <div
       className={cn(
-        "relative flex h-full w-full flex-col rounded-xl border shadow-md shadow-black/15",
+        "relative flex h-full w-full flex-col rounded-lg border",
         `wf-note-${config.color}`,
         "border-[rgb(var(--wf-note)/0.35)] bg-[rgb(var(--wf-note)/var(--wf-note-alpha))]",
-        selected && "border-[rgb(var(--wf-note)/0.75)]"
+        selected && "outline outline-2 outline-offset-[3px] outline-accent"
       )}
       style={{ width: size.width, height: size.height }}
       onDoubleClick={(event) => {
@@ -71,8 +56,8 @@ function NoteNodeView({ id, data, selected }: NodeProps<NoteFlowNode>): React.Re
           isVisible={selected && !editing}
           minWidth={120}
           minHeight={60}
-          color="rgb(var(--wf-note))"
-          handleClassName="!h-2.5 !w-2.5 !rounded-sm !border-0"
+          color="rgb(var(--accent))"
+          handleClassName="!h-2.5 !w-2.5 !rounded-full !border-2 !border-accent !bg-neutral-950"
           lineClassName="!border-transparent"
           onResizeEnd={(_event, params) =>
             actions.updateNote(id, {
@@ -98,11 +83,11 @@ function NoteNodeView({ id, data, selected }: NodeProps<NoteFlowNode>): React.Re
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) commit();
           }}
           aria-label={`Edit ${node.name}`}
-          className="nodrag nowheel h-full w-full resize-none rounded-xl bg-transparent p-3 text-[13px] leading-5 text-neutral-100 focus:outline-none"
+          className="nodrag nowheel h-full w-full resize-none rounded-lg bg-transparent p-3 text-ui leading-5 text-neutral-100 focus:outline-none"
         />
       ) : (
-        <div className="h-full w-full overflow-hidden whitespace-pre-wrap break-words p-3 text-[13px] leading-5 text-neutral-200">
-          {config.text || <span className="text-neutral-500">Double-click to write a note</span>}
+        <div className="h-full w-full overflow-hidden whitespace-pre-wrap break-words p-3 text-ui leading-5 text-neutral-200">
+          {config.text || <span className="text-neutral-400">Double-click to write a note</span>}
         </div>
       )}
     </div>

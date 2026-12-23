@@ -362,6 +362,8 @@ export interface PickerGroup {
   hostId?: string;
   /** What the host's probes found wrong, each with its fix. */
   problems?: readonly MachineProblem[];
+  /** A research host: a kind of device of its own, never one more place to run the usual ones. */
+  research?: true;
 }
 
 export interface PickerInput {
@@ -406,6 +408,7 @@ function researchGroup(host: DeviceHostSummary, profile: DeviceProfile, input: P
     title: host.label,
     note: host.notice ?? null,
     hostId: host.id,
+    research: true,
     rows: [{ profile: { ...profile, label: "Virtual iPhone", os: "Real iOS in a VM" }, enabled: reason === null, reason, badge, action: "open", hint: null, hostId: host.id }]
   };
 }
@@ -602,6 +605,34 @@ export function pickerGroups(input: PickerInput): PickerGroup[] {
     for (const host of input.hosts) if (host.research === true && host.platforms.includes("ios")) groups.push(researchGroup(host, iphone, input, fullReason));
   }
   return groups;
+}
+
+/** One list of devices, and the machines that can run it. */
+export interface PickerSection {
+  key: string;
+  platform: DevicePlatform;
+  title: string;
+  /** The places to run it, in {@link pickerGroups}' order; at least one. */
+  machines: readonly PickerGroup[];
+  /** Where a device opens unless the user picks another machine. */
+  preferred: PickerGroup;
+}
+
+/** The first machine that opens now, else one that queues, else the first (it says why not). */
+function preferredMachine(machines: readonly PickerGroup[]): PickerGroup {
+  const opens = (group: PickerGroup, action?: PickerRow["action"]) => group.rows.some((row) => row.enabled && (!action || row.action === action));
+  return machines.find((group) => opens(group, "open")) ?? machines.find((group) => opens(group)) ?? machines[0]!;
+}
+
+/** The groups as the picker shows them: each platform's devices once, with a choice of machine; each research host apart. */
+export function pickerSections(groups: readonly PickerGroup[]): PickerSection[] {
+  const sections: PickerSection[] = [];
+  for (const platform of ["android", "ios"] as const) {
+    const machines = groups.filter((group) => group.platform === platform && !group.research);
+    if (machines.length > 0) sections.push({ key: platform, platform, title: DEVICE_PLATFORM_LABELS[platform], machines, preferred: preferredMachine(machines) });
+  }
+  for (const group of groups) if (group.research) sections.push({ key: group.key, platform: group.platform, title: group.title, machines: [group], preferred: group });
+  return sections;
 }
 
 /** Copy for the More menu's "Copy device key". */

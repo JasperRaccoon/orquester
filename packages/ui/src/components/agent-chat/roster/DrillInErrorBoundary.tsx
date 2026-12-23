@@ -1,6 +1,8 @@
 import React from "react";
 import { ArrowLeft, TriangleAlert } from "lucide-react";
 
+import { Button } from "../../ui/button";
+
 /**
  * The drill-in's own error boundary (§7.6).
  *
@@ -55,21 +57,17 @@ export class DrillInErrorBoundary extends React.Component<DrillInErrorBoundaryPr
         className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center"
         style={{ paddingBottom: this.props.bottomInset ?? 0 }}
       >
-        <TriangleAlert size={28} strokeWidth={1.25} className="text-danger" />
+        <TriangleAlert size={20} className="text-danger" />
         <div className="space-y-1">
           <p className="text-sm font-medium text-neutral-200">This agent&apos;s view failed to render</p>
-          <p className="max-w-md text-xs text-neutral-500 [overflow-wrap:anywhere]">
+          <p className="max-w-md text-xs text-neutral-400 [overflow-wrap:anywhere]">
             The agent, its rows and the thread are untouched — only this view stopped. {error.message}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={this.props.onBack}
-          className="ac-press flex min-h-10 items-center gap-1.5 rounded-md border border-neutral-700 px-3 text-sm text-neutral-200 transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
-        >
+        <Button type="button" variant="secondary" onClick={this.props.onBack}>
           <ArrowLeft size={14} aria-hidden />
           Back to the thread
-        </button>
+        </Button>
       </div>
     );
   }

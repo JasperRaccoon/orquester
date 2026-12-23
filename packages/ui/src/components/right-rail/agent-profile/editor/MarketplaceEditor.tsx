@@ -77,7 +77,7 @@ const MarketplaceFormView: React.FC<{
   const sourceId = `${ids}-source`;
   const source =
     form.type === "github" ? (
-      <Field id={sourceId} label="Repository" required error={errors.source} hint="owner/repo — a github.com URL works too.">
+      <Field id={sourceId} label="Repository" required error={errors.source} hint="owner/repo, or a github.com URL.">
         <TextInput
           id={sourceId}
           mono
@@ -105,7 +105,7 @@ const MarketplaceFormView: React.FC<{
         />
       </Field>
     ) : (
-      <Field id={sourceId} label="Folder" required error={errors.source} hint="A path on the machine the daemon runs on.">
+      <Field id={sourceId} label="Folder" required error={errors.source} hint="A path on the server.">
         <TextInput
           id={sourceId}
           mono
@@ -127,7 +127,7 @@ const MarketplaceFormView: React.FC<{
         <Segmented label="Source" options={SOURCE_OPTIONS} value={form.type} onChange={(type) => onChange({ type })} />
       </div>
       {source}
-      <div className={wide ? "grid grid-cols-2 gap-3" : "space-y-4"}>
+      <div className={wide ? "grid grid-cols-2 gap-4" : "space-y-5"}>
         {form.type !== "path" ? (
           <Field id={`${ids}-ref`} label="Branch, tag or commit" optional error={errors.ref}>
             <TextInput
@@ -141,7 +141,7 @@ const MarketplaceFormView: React.FC<{
             />
           </Field>
         ) : null}
-        <Field id={`${ids}-name`} label="Name" optional error={nameMessage} hint="Else the marketplace's own name.">
+        <Field id={`${ids}-name`} label="Name" optional error={nameMessage} hint="Empty: the marketplace's own name.">
           <TextInput
             id={`${ids}-name`}
             mono

@@ -1,18 +1,16 @@
 /**
- * The Saved prompts panel as drawn: search and the All | Project switch at the
- * top, the Pinned and Prompts sections scrolling between, "New prompt" and the
- * hint pinned at the bottom.
+ * The Saved prompts panel as drawn: search, New and the All | Project switch
+ * at the top, the Pinned and Prompts sections scrolling under them.
  *
  * Presentational — `SavedPromptsPanel` owns the store, the chat and the
  * editor — so a static render check draws every state from plain props.
  */
 
 import React from "react";
-import { Plus, X } from "lucide-react";
+import { Bookmark, Plus } from "lucide-react";
 
 import type { SavedPrompt } from "@orquester/api";
 
-import { cn } from "../../../lib/cn";
 import type {
   SavedPromptScopeFilter,
   SavedPromptSections,
@@ -22,6 +20,8 @@ import { Button } from "../../ui/button";
 import { NO_CHAT_TARGET_REASON } from "../chat-target";
 import {
   RailEmptyState,
+  RailLoading,
+  RailNotice,
   RailSearchInput,
   RailSectionLabel,
   RailSegmented,
@@ -85,11 +85,10 @@ interface SavedPromptsPanelViewProps {
   listRef?: React.Ref<HTMLDivElement>;
 }
 
-const NONE_HINT = "Save prompts you reuse — they can use variables like {project} and {branch}.";
+const NONE_HINT = "Keep the prompts you reuse here. They can fill in {project}, {branch} or the current {diff}.";
 
 export const SavedPromptsPanelView: React.FC<SavedPromptsPanelViewProps> = (props) => {
   const { sections, actions } = props;
-  const sheet = props.variant === "sheet";
   const scopeOptions: RailSegmentOption<SavedPromptScopeFilter>[] = [
     { id: "all", label: "All", title: "Global prompts and this project's shared prompts" },
     {
@@ -130,12 +129,20 @@ export const SavedPromptsPanelView: React.FC<SavedPromptsPanelViewProps> = (prop
   // browser that drops it on a move).
   const rows: React.ReactElement[] = [];
   if (sections.pinned.length > 0) {
-    rows.push(<RailSectionLabel key="section:pinned">Pinned</RailSectionLabel>);
+    rows.push(
+      <RailSectionLabel key="section:pinned" count={sections.pinned.length} className="px-2.5 pb-1 pt-1">
+        Pinned
+      </RailSectionLabel>
+    );
     for (const prompt of sections.pinned) rows.push(renderItem(prompt));
   }
   if (sections.others.length > 0) {
     rows.push(
-      <RailSectionLabel key="section:others" className={sections.pinned.length > 0 ? "pt-2" : undefined}>
+      <RailSectionLabel
+        key="section:others"
+        count={sections.others.length}
+        className={sections.pinned.length > 0 ? "px-2.5 pb-1 pt-4" : "px-2.5 pb-1 pt-1"}
+      >
         Prompts
       </RailSectionLabel>
     );
@@ -144,13 +151,19 @@ export const SavedPromptsPanelView: React.FC<SavedPromptsPanelViewProps> = (prop
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 space-y-2 px-3 pb-2 pt-1 short:space-y-1.5 short:pb-1.5">
-        <RailSearchInput
-          value={props.query}
-          onChange={props.onQueryChange}
-          placeholder="Search prompts…"
-          label="Search saved prompts"
-        />
+      <div className="shrink-0 space-y-2 px-3 pb-3 pt-0.5 short:space-y-1.5 short:pb-1.5">
+        <div className="flex items-center gap-2">
+          <RailSearchInput
+            value={props.query}
+            onChange={props.onQueryChange}
+            placeholder="Search prompts…"
+            label="Search saved prompts"
+          />
+          <Button type="button" variant="secondary" title="New prompt" onClick={props.onNewPrompt} className="shrink-0 gap-1.5 px-2.5">
+            <Plus size={15} aria-hidden />
+            New<span className="sr-only"> prompt</span>
+          </Button>
+        </div>
         <RailSegmented
           label="Which prompts to list"
           options={scopeOptions}
@@ -163,55 +176,31 @@ export const SavedPromptsPanelView: React.FC<SavedPromptsPanelViewProps> = (prop
         ref={props.listRef}
         tabIndex={-1}
         aria-label="Saved prompts"
-        className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 pb-3 focus:outline-none"
+        // The rows' own padding lines their text up with the controls' above.
+        className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-1.5 pb-3 focus:outline-none"
       >
-        {!props.canDeliver ? (
-          <p className="px-0.5 text-xs text-neutral-500">{NO_CHAT_TARGET_REASON}</p>
-        ) : null}
-        {props.notice !== null ? (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-lg border border-neutral-800 bg-neutral-900/60 px-2.5 py-2 text-xs"
-          >
-            <span className="min-w-0 flex-1 break-words text-danger">{props.notice}</span>
-            <button
-              type="button"
-              title="Dismiss"
-              onClick={props.onDismissNotice}
-              className="-my-1 -mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-2.5 coarse:h-10 coarse:w-10"
-            >
-              <X size={12} aria-hidden />
-              <span className="sr-only">Dismiss</span>
-            </button>
-          </div>
-        ) : null}
-        {props.loadError !== null && props.empty === null ? (
-          <div className="flex items-center gap-2 px-0.5 text-xs text-neutral-500">
-            <span className="min-w-0 flex-1 break-words">{props.loadError}</span>
-            <button
-              type="button"
-              onClick={props.onRetry}
-              className="-my-1 shrink-0 rounded px-1.5 py-1 text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10"
-            >
-              Retry
-            </button>
+        {!props.canDeliver || props.notice !== null || (props.loadError !== null && props.empty === null) ? (
+          <div className="space-y-1.5 px-1.5 pb-2">
+            {props.notice !== null ? <RailNotice onDismiss={props.onDismissNotice}>{props.notice}</RailNotice> : null}
+            {props.loadError !== null && props.empty === null ? (
+              <RailNotice tone="neutral" onRetry={props.onRetry}>
+                {props.loadError}
+              </RailNotice>
+            ) : null}
+            {!props.canDeliver ? <p className="px-1 text-xs text-neutral-400">{NO_CHAT_TARGET_REASON}</p> : null}
           </div>
         ) : null}
 
-        {props.empty !== null ? <EmptyState empty={props.empty} onRetry={props.onRetry} /> : rows}
-      </div>
-
-      <div className="shrink-0 space-y-2 border-t border-neutral-800 px-3 py-3 short:py-2">
-        <Button
-          type="button"
-          onClick={props.onNewPrompt}
-          className={cn("w-full", sheet ? "h-10" : "coarse:h-10")}
-        >
-          <Plus size={14} aria-hidden />
-          New prompt
-        </Button>
-        {/* A landscape phone keeps every row it can for the list. */}
-        <p className="text-center text-[11px] text-neutral-500 short:hidden">Open a prompt to insert or send it</p>
+        {props.empty !== null ? (
+          <EmptyState
+            empty={props.empty}
+            onRetry={props.onRetry}
+            onNewPrompt={props.onNewPrompt}
+            onClearSearch={() => props.onQueryChange("")}
+          />
+        ) : (
+          rows
+        )}
       </div>
 
       {/* The Insert / Send outcome, read out: always mounted, so a new text is
@@ -226,35 +215,65 @@ export const SavedPromptsPanelView: React.FC<SavedPromptsPanelViewProps> = (prop
   );
 };
 
-const EmptyState: React.FC<{ empty: SavedPromptsEmptyState; onRetry: () => void }> = ({
-  empty,
-  onRetry
-}) => {
+const EmptyState: React.FC<{
+  empty: SavedPromptsEmptyState;
+  onRetry: () => void;
+  onNewPrompt: () => void;
+  onClearSearch: () => void;
+}> = ({ empty, onRetry, onNewPrompt, onClearSearch }) => {
   switch (empty.kind) {
     case "loading":
-      return <RailEmptyState title="Loading prompts…" />;
+      return <RailLoading label="Loading prompts" />;
     case "error":
       return (
         <RailEmptyState
           title="Couldn't load saved prompts"
           hint={empty.message}
           action={
-            <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+            <Button type="button" size="sm" variant="secondary" onClick={onRetry}>
               Retry
             </Button>
           }
         />
       );
     case "none":
-      return <RailEmptyState title="No saved prompts yet" hint={NONE_HINT} />;
+      return (
+        <RailEmptyState
+          icon={<Bookmark size={22} strokeWidth={1.5} />}
+          title="No saved prompts yet"
+          hint={NONE_HINT}
+          action={
+            <Button type="button" onClick={onNewPrompt}>
+              <Plus size={14} aria-hidden />
+              New prompt
+            </Button>
+          }
+        />
+      );
     case "no-project-prompts":
       return (
         <RailEmptyState
+          icon={<Bookmark size={22} strokeWidth={1.5} />}
           title="No project prompts yet"
           hint="Project prompts are shared across checkouts of the same Git repository."
+          action={
+            <Button type="button" onClick={onNewPrompt}>
+              <Plus size={14} aria-hidden />
+              New project prompt
+            </Button>
+          }
         />
       );
     case "no-matches":
-      return <RailEmptyState title={`No prompts match “${empty.query}”`} />;
+      return (
+        <RailEmptyState
+          title={`No prompts match “${empty.query}”`}
+          action={
+            <Button type="button" size="sm" variant="secondary" onClick={onClearSearch}>
+              Clear search
+            </Button>
+          }
+        />
+      );
   }
 };

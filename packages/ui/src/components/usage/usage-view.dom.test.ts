@@ -1,6 +1,6 @@
 /**
  * The Usage view in a DOM (a phone: jsdom has no media queries): its ways in and out (the
- * activity bar's button, the drawer's row, the top bar's header, the popover's "Open usage",
+ * activity bar's button, the top bar's header, the popover's "Open usage",
  * Settings → Usage), one server-level view at a time with Knowledge and the Devices fleet, and
  * the view's own wiring — the range it asks for, the tab it opens on, its shortcuts, and its
  * too-old, failed and scanning states. The figures themselves are the parts' (stubs here).
@@ -20,7 +20,6 @@ import type { ApiClient } from "../../lib/api-client";
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let ActivityBar: typeof import("../sidebar/ActivityBar").ActivityBar;
-let UsageDrawerEntry: typeof import("./UsageEntry").UsageDrawerEntry;
 let UsageHeader: typeof import("./UsageEntry").UsageHeader;
 let UsageView: typeof import("./UsageView").UsageView;
 let UsageWidget: typeof import("../topbar/UsageWidget").UsageWidget;
@@ -49,7 +48,7 @@ before(async () => {
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ActivityBar } = await import("../sidebar/ActivityBar"));
-  ({ UsageDrawerEntry, UsageHeader } = await import("./UsageEntry"));
+  ({ UsageHeader } = await import("./UsageEntry"));
   ({ UsageView } = await import("./UsageView"));
   ({ UsageWidget } = await import("../topbar/UsageWidget"));
   ({ UsageSettings } = await import("../settings/UsageSettings"));
@@ -187,10 +186,10 @@ describe("the Usage view", () => {
     });
   };
 
-  it("the activity bar toggles it, the drawer row opens it, and the header closes it", async () => {
-    await render(createElement("div", null, createElement(ActivityBar), createElement(UsageDrawerEntry), createElement(UsageHeader)));
-    const [bar, row] = [...document.querySelectorAll("button")].filter((b) => b.getAttribute("aria-label") === "Usage" || b.textContent?.trim() === "Usage");
-    assert.ok(bar && row, "offered with no plugin");
+  it("the activity bar toggles it, opening it closes the drawer, and the header closes it", async () => {
+    await render(createElement("div", null, createElement(ActivityBar), createElement(UsageHeader)));
+    const bar = document.querySelector<HTMLButtonElement>('button[aria-label="Usage"]');
+    assert.ok(bar, "offered with no plugin");
 
     await click(bar);
     assert.equal(store().usageViewOpen, true);
@@ -199,7 +198,7 @@ describe("the Usage view", () => {
     assert.equal(store().usageViewOpen, false, "a second click goes back");
 
     useAppStore.setState({ sidebarDrawerOpen: true });
-    await click(row);
+    store().openUsageView();
     assert.equal(store().usageViewOpen, true);
     assert.equal(store().sidebarDrawerOpen, false);
 

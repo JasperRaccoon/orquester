@@ -14,7 +14,6 @@
  */
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { FileUp } from "lucide-react";
 
 import {
   SESSION_PROFILE_AGENTS,
@@ -35,7 +34,6 @@ import { useApi } from "../../../context/orquester-context";
 import { useMediaQuery } from "../../../hooks/use-media-query";
 import { sanitizeAgentProfileSnapshot } from "../../../lib/agent-profile/store";
 import type { ApiClient } from "../../../lib/api-client";
-import { cn } from "../../../lib/cn";
 import { useSessionProfileList } from "../../../lib/session-profiles/hooks";
 import { agentLabel, PROFILE_KIND_LABELS, PROFILE_KIND_ORDER, scopeLabel } from "../../../lib/session-profiles/logic";
 import { sanitizeGlobalSource, sanitizeSessionProfileDetail, sanitizeSessionProfileImport } from "../../../lib/session-profiles/sanitize";
@@ -52,9 +50,22 @@ import { EditorEnvContext, useEditorEnv, useReportDirty, useTouch, type EditorEn
 import { EditorFrame } from "../agent-profile/editor/EditorFrame";
 import { EditorShell } from "../agent-profile/editor/EditorShell";
 import { isAbort, profileError, type ProfileErrorInfo } from "../agent-profile/editor/errors";
-import { Banner, Field, FOCUS_RING, Segmented, SelectInput, SmallButton, TextInput, describedBy } from "../agent-profile/editor/fields";
-import { CandidateChecklist, Progress } from "../agent-profile/editor/ImportSources";
-import { defaultPicks, gitUrlError, pickedCollisions, uploadFileError, uploadPercent } from "../agent-profile/editor/import.logic";
+import {
+  Banner,
+  ChoiceList,
+  ChoiceRow,
+  ExistsBadge,
+  Field,
+  Hint,
+  Segmented,
+  SelectInput,
+  SmallButton,
+  TextInput,
+  describedBy
+} from "../agent-profile/editor/fields";
+import { RailSearchInput } from "../primitives";
+import { CandidateChecklist, ChoiceLegend, FileDrop, ListLoading, Progress } from "../agent-profile/editor/ImportSources";
+import { defaultPicks, gitUrlError, importSummary, pickedCollisions, uploadFileError, uploadPercent } from "../agent-profile/editor/import.logic";
 import { EDITOR_PHONE_QUERY, type EditorVariant } from "../agent-profile/editor/layout.logic";
 import { AgentScopePicker } from "./AgentScopePicker";
 
@@ -67,8 +78,8 @@ export type SessionProfileImportRequest =
 const TITLES: Record<SessionProfileImportRequest["mode"], string> = {
   global: "Import from Global",
   git: "Import from Git",
-  zip: "Import a .zip or .md",
-  copy: "Copy from profile",
+  zip: "Import a .zip or .md file",
+  copy: "Copy from another profile",
   plugin: "Add plugin",
   "import-profile": "Import profile from file"
 };
@@ -315,76 +326,75 @@ interface PickRow {
   detail?: string;
 }
 
+/** Past this many rows the list gets a search. */
+const PICK_SEARCH_MIN = 9;
+
+/** The rows by kind, each kind under its own heading, with a search over a long list. */
 const PickList: React.FC<{
-  legend: string;
   rows: readonly PickRow[];
   picks: readonly string[];
   onChange: (picks: string[]) => void;
-}> = ({ legend, rows, picks, onChange }) => {
+}> = ({ rows, picks, onChange }) => {
   const ids = useId();
-  const touch = useTouch();
-  const pickable = rows.filter((row) => row.disabled === undefined);
-  const all = pickable.length > 0 && pickable.every((row) => picks.includes(row.id));
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const shown = needle === "" ? rows : rows.filter((row) => `${row.name}\n${row.description ?? ""}`.toLowerCase().includes(needle));
+  const kinds = [...new Set(shown.map((row) => row.kind))];
   return (
-    <div role="group" aria-labelledby={`${ids}-legend`} className="min-w-0 space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <p id={`${ids}-legend`} className="text-xs font-medium text-neutral-300">
-          {legend} · {picks.length} selected
-        </p>
-        {pickable.length > 0 ? (
-          <SmallButton onClick={() => onChange(all ? [] : pickable.map((row) => row.id))}>{all ? "Select none" : "Select all"}</SmallButton>
-        ) : null}
-      </div>
-      <ul className="max-h-[45dvh] divide-y divide-neutral-800 overflow-y-auto overscroll-contain rounded-md border border-neutral-800 short:max-h-none short:overflow-visible">
-        {rows.map((row, index) => {
-          const id = `${ids}-r${index}`;
-          const checked = picks.includes(row.id);
-          return (
-            <li key={row.id}>
-              <label
-                htmlFor={id}
-                title={row.disabled}
-                className={cn(
-                  "flex min-w-0 items-start gap-3 px-3",
-                  row.disabled === undefined ? "cursor-pointer hover:bg-neutral-800/40" : "opacity-60",
-                  touch ? "min-h-12 py-2.5" : "py-2"
-                )}
-              >
-                <input
-                  id={id}
+    <div className="min-w-0 animate-rise space-y-4 motion-reduce:animate-none">
+      {rows.length >= PICK_SEARCH_MIN ? (
+        <RailSearchInput label="Search the items" placeholder={`Search ${rows.length} items`} value={query} onChange={setQuery} />
+      ) : null}
+      {shown.length === 0 ? (
+        <p className="py-6 text-center text-ui text-neutral-400 [overflow-wrap:anywhere]">Nothing matches “{query.trim()}”.</p>
+      ) : null}
+      {kinds.map((kind) => {
+        const group = shown.filter((row) => row.kind === kind);
+        const pickable = group.filter((row) => row.disabled === undefined).map((row) => row.id);
+        const all = pickable.length > 0 && pickable.every((id) => picks.includes(id));
+        return (
+          <div key={kind} role="group" aria-labelledby={`${ids}-${kind}`} className="min-w-0 space-y-1">
+            <ChoiceLegend
+              id={`${ids}-${kind}`}
+              label={PROFILE_KIND_LABELS[kind].many}
+              count={group.length}
+              all={all}
+              onToggleAll={
+                pickable.length > 1
+                  ? () => onChange(all ? picks.filter((id) => !pickable.includes(id)) : [...new Set([...picks, ...pickable])])
+                  : undefined
+              }
+            />
+            <ChoiceList>
+              {group.map((row) => (
+                <ChoiceRow
+                  key={row.id}
                   type="checkbox"
-                  checked={checked}
-                  disabled={row.disabled !== undefined}
-                  data-pick={row.id}
-                  onChange={() => onChange(checked ? picks.filter((pick) => pick !== row.id) : [...picks, row.id])}
-                  className={cn("mt-0.5 shrink-0 accent-neutral-300", touch ? "h-5 w-5" : "h-4 w-4", FOCUS_RING)}
+                  id={`${ids}-r${rows.indexOf(row)}`}
+                  name={row.name}
+                  checked={picks.includes(row.id)}
+                  disabled={row.disabled}
+                  onPick={() => onChange(picks.includes(row.id) ? picks.filter((pick) => pick !== row.id) : [...picks, row.id])}
+                  badge={row.exists ? <ExistsBadge /> : undefined}
+                  description={row.description}
+                  detail={row.detail}
+                  inputProps={{ "data-pick": row.id }}
                 />
-                <span className="min-w-0 flex-1">
-                  <span className="flex min-w-0 items-start gap-2">
-                    <span className="min-w-0 font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={row.name}>
-                      {row.name}
-                    </span>
-                    <span className="mt-0.5 shrink-0 rounded border border-neutral-700 px-1 text-[10px] uppercase tracking-wide text-neutral-400">
-                      {PROFILE_KIND_LABELS[row.kind].short}
-                    </span>
-                    {row.exists ? <span className="mt-0.5 shrink-0 rounded border border-warn-500/40 px-1 text-[10px] text-warn">exists</span> : null}
-                  </span>
-                  {row.description ? <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{row.description}</span> : null}
-                  {row.detail ? (
-                    <span title={row.detail} className="block truncate text-[11px] text-neutral-500">
-                      {row.detail}
-                    </span>
-                  ) : null}
-                  {row.disabled ? <span className="block text-[11px] text-neutral-500 [overflow-wrap:anywhere]">{row.disabled}</span> : null}
-                </span>
-              </label>
-            </li>
-          );
-        })}
-      </ul>
+              ))}
+            </ChoiceList>
+          </div>
+        );
+      })}
     </div>
   );
 };
+
+/** The footer's sentence: what is picked, and the instructions when they come along. */
+function pickSummary(picked: readonly PickRow[], instructions: InstructionsChoice): string | undefined {
+  const items = importSummary(picked);
+  const text = instructions === "append" ? "Adds the instructions." : instructions === "replace" ? "Replaces this profile's instructions." : "";
+  return [items, text].filter(Boolean).join(" ") || undefined;
+}
 
 /** Rows ordered with the shown kind first, then the editor's kind order. */
 function orderRows(rows: PickRow[], first: SessionProfileItemKind | null): PickRow[] {
@@ -402,15 +412,14 @@ const InstructionsField: React.FC<{ id: string; value: InstructionsChoice; onCha
   onChange,
   from
 }) => (
-  <Field id={id} label="Instructions" hint={`Bring ${from}'s instructions into this profile.`}>
+  <Field id={id} label={`${from}'s instructions`}>
     <SelectInput
       id={id}
       value={value}
-      describedBy={`${id}-hint`}
       options={[
-        { value: "none", label: "Leave this profile's instructions as they are" },
-        { value: "append", label: "Append below this profile's instructions" },
-        { value: "replace", label: "Replace this profile's instructions" }
+        { value: "none", label: "Do not bring them" },
+        { value: "append", label: "Add them below this profile's own" },
+        { value: "replace", label: "Replace this profile's own" }
       ]}
       onChange={(next) => onChange(next as InstructionsChoice)}
     />
@@ -474,6 +483,8 @@ const GlobalBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
     [source, kind]
   );
   const picked = rows.filter((row) => picks.includes(row.id));
+  // The agents are offered as soon as something could use them; they matter once such a row is picked.
+  const hasPortable = rows.some((row) => PORTABLE_KINDS.includes(row.kind) && row.disabled === undefined);
   const needsScope = picked.some((row) => PORTABLE_KINDS.includes(row.kind));
   const scopeProblem = needsScope ? sessionProfileScopeProblem("skill", scope) : null;
   const nothing = picks.length === 0 && instructions === "none";
@@ -501,6 +512,7 @@ const GlobalBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
       title={TITLES.global}
       subtitle={profileName}
       status={flow.status}
+      summary={pickSummary(picked, instructions)}
       primary={{
         label: picks.length > 0 ? `Import ${picks.length}` : "Import",
         busyLabel: "Importing…",
@@ -510,10 +522,10 @@ const GlobalBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
         onClick: submit
       }}
     >
-      <Field id={`${ids}-agent`} label="From" hint="Items are copied: the agent's own setup is not changed.">
+      <Field id={`${ids}-agent`} label="From" hint="Copies items out of this agent's own setup, which stays as it is.">
         <SelectInput id={`${ids}-agent`} value={agent} describedBy={`${ids}-agent-hint`} options={AGENT_OPTIONS} onChange={(value) => setAgent(value as SessionProfileAgentId)} />
       </Field>
-      {load.status === "loading" ? <Progress label={`Reading ${agentLabel(agent)}'s setup…`} /> : null}
+      {load.status === "loading" ? <ListLoading label={`Reading ${agentLabel(agent)}'s setup…`} /> : null}
       {load.status === "error" ? (
         <Banner tone="error" title={`Couldn't read ${agentLabel(agent)}'s setup`} actions={<SmallButton onClick={() => setAttempt((n) => n + 1)}>Retry</SmallButton>}>
           {load.message}
@@ -525,20 +537,20 @@ const GlobalBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
           {source.instructions.exists ? (
             <InstructionsField id={`${ids}-instructions`} value={instructions} onChange={setInstructions} from={agentLabel(agent)} />
           ) : null}
+          {hasPortable ? (
+            <div className="space-y-1.5">
+              <AgentScopePicker id={`${ids}-scope`} kind="skill" value={scope} touch={touch} onChange={setScope} />
+              <Hint>
+                For skills, commands and MCP servers. Hooks and plugins stay {agentLabel(agent)}-only.
+                {scope !== "all" && scope.length === 1 && scope[0] !== agent ? ` Frontmatter is converted for ${agentLabel(scope[0]!)}.` : ""}
+              </Hint>
+            </div>
+          ) : null}
           {rows.length === 0 ? (
             <Banner tone="info">{agentLabel(agent)} has nothing of its own to import.</Banner>
           ) : (
-            <PickList legend={`${agentLabel(agent)}'s items`} rows={rows} picks={picks} onChange={setPicks} />
+            <PickList rows={rows} picks={picks} onChange={setPicks} />
           )}
-          {needsScope ? (
-            <div>
-              <AgentScopePicker id={`${ids}-scope`} kind="skill" value={scope} touch={touch} onChange={setScope} />
-              <p className="mt-1 text-[11px] leading-4 text-neutral-500">
-                For skills, commands and MCP servers. Hooks and plugins stay {agentLabel(agent)}-only.
-                {scope !== "all" && scope.length === 1 && scope[0] !== agent ? ` Frontmatter is converted for ${agentLabel(scope[0]!)}.` : ""}
-              </p>
-            </div>
-          ) : null}
         </>
       ) : null}
     </EditorShell>
@@ -559,8 +571,6 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
   const [showErrors, setShowErrors] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
-  // Desktop: the file may be dropped on the box too (Agent config's upload does the same).
-  const [dragging, setDragging] = useState(false);
   const desktop = variant === "desktop";
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -635,6 +645,21 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
           {flow.status}
         </>
       }
+      summary={scan ? (importSummary(scan.candidates.filter((candidate) => picks.includes(candidate.ref))) ?? undefined) : undefined}
+      secondary={
+        scan && source === "git" ? (
+          <SmallButton
+            tone="ghost"
+            onClick={() => {
+              setScan(null);
+              setPicks([]);
+              flow.clear();
+            }}
+          >
+            Scan another
+          </SmallButton>
+        ) : undefined
+      }
       primary={
         scan
           ? {
@@ -656,7 +681,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
           label="Repository URL"
           required
           error={showErrors ? urlProblem : undefined}
-          hint="A …/tree/<branch>/<folder> URL scans just that folder. Files are copied into the profile."
+          hint="A …/tree/<branch>/<folder> URL reads just that folder. You pick what to import; files are copied, not linked."
         >
           <TextInput
             id={`${ids}-url`}
@@ -698,62 +723,27 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
               if (file) void upload(file);
             }}
           />
-          <div
-            onDragOver={
-              desktop
-                ? (event) => {
-                    event.preventDefault();
-                    setDragging(true);
-                  }
-                : undefined
-            }
-            onDragLeave={
-              desktop
-                ? (event) => {
-                    // Moving onto the box's own icon or button is not leaving it.
-                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
-                  }
-                : undefined
-            }
-            onDrop={
-              desktop
-                ? (event) => {
-                    event.preventDefault();
-                    setDragging(false);
-                    const file = event.dataTransfer.files?.[0];
-                    if (file && progress === null) void upload(file);
-                  }
-                : undefined
-            }
-            className={cn(
-              "flex min-w-0 flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center transition-colors short:py-3",
-              dragging ? "border-neutral-400 bg-neutral-800/50" : "border-neutral-700"
-            )}
-          >
-            <FileUp size={20} aria-hidden className="text-neutral-500" />
-            <p className="text-sm text-neutral-300">
-              {desktop ? "Drop a .zip of skill folders and commands, or one .md file, here — or" : "A .zip, or one .md file"}
-            </p>
-            <SmallButton onClick={pick} disabled={progress !== null}>
-              {fileName ? "Choose another file" : "Choose a file"}
-            </SmallButton>
-            {fileName ? (
-              <p title={fileName} className="line-clamp-2 max-w-full font-mono text-xs text-neutral-400 [overflow-wrap:anywhere]">
-                {fileName}
-              </p>
-            ) : null}
-          </div>
+          <FileDrop
+            fileName={fileName}
+            busy={progress !== null}
+            what={desktop ? "Drop a .zip or .md file here" : "A .zip or one .md file"}
+            hint="A zip may hold several skill folders and commands; you pick which to import."
+            onPick={pick}
+            onFile={desktop ? (file) => void upload(file) : undefined}
+          />
         </>
       )}
       {scanning ? <Progress label="Cloning and scanning…" /> : null}
       {progress !== null ? <Progress label={`Uploading ${fileName ?? "file"}…`} value={progress} /> : null}
       {scan ? (
         <>
+          {scan.candidates.length > 0 ? (
+            <div className="space-y-1.5">
+              <AgentScopePicker id={`${ids}-scope`} kind="skill" value={scope} touch={touch} onChange={setScope} />
+              {scan.candidates.some((candidate) => candidate.kind === "command") ? <Hint>Codex gets commands as skills: it has no commands.</Hint> : null}
+            </div>
+          ) : null}
           <CandidateChecklist candidates={scan.candidates} picks={picks} notes={scan.notes} onChange={setPicks} />
-          <div>
-            <AgentScopePicker id={`${ids}-scope`} kind="skill" value={scope} touch={touch} onChange={setScope} />
-            <p className="mt-1 text-[11px] leading-4 text-neutral-500">Commands stay commands; Codex gets them as skills.</p>
-          </div>
         </>
       ) : null}
     </EditorShell>
@@ -805,7 +795,7 @@ const CopyBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
           kind: item.kind,
           name: item.name,
           ...(item.description ? { description: item.description } : {}),
-          detail: scopeLabel(item.agents),
+          detail: item.agents === "all" ? undefined : scopeLabel(item.agents),
           exists: (current?.items ?? []).some((mine) => mine.kind === item.kind && mine.name === item.name && item.kind !== "hook")
         })),
         kind
@@ -836,6 +826,10 @@ const CopyBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
       title={TITLES.copy}
       subtitle={profileName}
       status={flow.status}
+      summary={pickSummary(
+        rows.filter((row) => picks.includes(row.id)),
+        instructions
+      )}
       primary={{
         label: picks.length > 0 ? `Copy ${picks.length}` : "Copy",
         busyLabel: "Copying…",
@@ -848,7 +842,7 @@ const CopyBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
       {others.length === 0 ? (
         <Banner tone="info">There is no other profile to copy from.</Banner>
       ) : (
-        <Field id={`${ids}-from`} label="Copy from" hint="Items keep their agents, files, plugin copies and secret values.">
+        <Field id={`${ids}-from`} label="Copy from" hint="Items keep their agents, files and secret values.">
           <SelectInput
             id={`${ids}-from`}
             value={fromId ?? ""}
@@ -858,12 +852,12 @@ const CopyBody: React.FC<{ kind: SessionProfileItemKind }> = ({ kind }) => {
           />
         </Field>
       )}
-      {load?.status === "loading" ? <Progress label="Reading the profile…" /> : null}
+      {load?.status === "loading" ? <ListLoading label="Reading the profile…" /> : null}
       {load?.status === "error" ? <Banner tone="error" title="Couldn't read that profile">{load.message}</Banner> : null}
       {from !== null ? (
         <>
           {from.hasInstructions ? <InstructionsField id={`${ids}-instructions`} value={instructions} onChange={setInstructions} from={from.name} /> : null}
-          {rows.length === 0 ? <Banner tone="info">{from.name} has no items.</Banner> : <PickList legend={`${from.name}'s items`} rows={rows} picks={picks} onChange={setPicks} />}
+          {rows.length === 0 ? <Banner tone="info">{from.name} has no items.</Banner> : <PickList rows={rows} picks={picks} onChange={setPicks} />}
         </>
       ) : null}
     </EditorShell>
@@ -976,11 +970,11 @@ const PluginBody: React.FC = () => {
         onClick: submit
       }}
     >
-      <Field id={`${ids}-agent`} label="Agent" hint="A plugin belongs to one agent. Its files are copied into this profile only.">
+      <Field id={`${ids}-agent`} label="Agent" hint="A plugin belongs to one agent. Its files are copied into this profile.">
         <SelectInput id={`${ids}-agent`} value={agent} describedBy={`${ids}-agent-hint`} options={AGENT_OPTIONS} onChange={(value) => setAgent(value as SessionProfileAgentId)} />
       </Field>
       {agent === "opencode" ? (
-        <p className="text-[11px] leading-4 text-neutral-500">OpenCode has no marketplaces: pick one of its plugin files.</p>
+        <Hint>OpenCode has no marketplaces: pick one of its plugin files.</Hint>
       ) : (
         <Segmented<PluginSourceMode>
           label="Plugin source"
@@ -995,7 +989,7 @@ const PluginBody: React.FC = () => {
           ]}
         />
       )}
-      {snapshot.status === "loading" ? <Progress label={`Reading ${agentLabel(agent)}'s setup…`} /> : null}
+      {snapshot.status === "loading" ? <ListLoading label={`Reading ${agentLabel(agent)}'s setup…`} /> : null}
       {snapshot.status === "error" ? <Banner tone="error" title={`Couldn't read ${agentLabel(agent)}'s setup`}>{snapshot.message}</Banner> : null}
       {loaded !== null && !loaded.installed ? <Banner tone="info">{agentLabel(agent)} is not installed.</Banner> : null}
       {loaded !== null && loaded.installed && effectiveMode === "marketplace" ? (
@@ -1012,12 +1006,12 @@ const PluginBody: React.FC = () => {
           </Field>
         )
       ) : null}
-      {effectiveMode === "marketplace" && plugins?.status === "loading" ? <Progress label="Reading the marketplace…" /> : null}
+      {effectiveMode === "marketplace" && plugins?.status === "loading" ? <ListLoading label="Reading the marketplace…" /> : null}
       {effectiveMode === "marketplace" && plugins?.status === "error" ? <Banner tone="error" title="Couldn't read the marketplace">{plugins.message}</Banner> : null}
       {loaded !== null && loaded.installed && effectiveMode === "global" && installed.length === 0 ? (
         <Banner tone="info">{agentLabel(agent)} has no plugin{agent === "opencode" ? " file" : ""} of its own installed.</Banner>
       ) : null}
-      {choices.length > 0 ? <PluginRadioList name={`${ids}-plugin`} choices={choices} selected={selected} onSelect={setSelected} /> : null}
+      {choices.length > 0 ? <PluginRadioList key={`${agent}:${effectiveMode}:${marketplace ?? ""}`} name={`${ids}-plugin`} choices={choices} selected={selected} onSelect={setSelected} /> : null}
     </EditorShell>
   );
 };
@@ -1028,45 +1022,35 @@ const PluginRadioList: React.FC<{
   selected: string | null;
   onSelect: (id: string) => void;
 }> = ({ name, choices, selected, onSelect }) => {
-  const touch = useTouch();
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const shown = choices.filter((choice) => `${choice.name}\n${choice.description ?? ""}`.toLowerCase().includes(needle));
   return (
-    <div role="radiogroup" aria-label="Plugins" className="min-w-0">
-      <ul className="max-h-[45dvh] divide-y divide-neutral-800 overflow-y-auto overscroll-contain rounded-md border border-neutral-800 short:max-h-none short:overflow-visible">
-        {choices.map((choice, index) => {
-          const id = `${name}-${index}`;
-          return (
-            <li key={choice.id}>
-              <label
-                htmlFor={id}
-                className={cn(
-                  "flex min-w-0 cursor-pointer items-start gap-3 px-3 hover:bg-neutral-800/40",
-                  touch ? "min-h-12 py-2.5" : "py-2",
-                  selected === choice.id && "bg-neutral-800/60"
-                )}
-              >
-                <input
-                  id={id}
-                  type="radio"
-                  name={name}
-                  checked={selected === choice.id}
-                  data-plugin={choice.id}
-                  onChange={() => onSelect(choice.id)}
-                  className={cn("mt-0.5 shrink-0 accent-neutral-300", touch ? "h-5 w-5" : "h-4 w-4", FOCUS_RING)}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="flex min-w-0 items-start gap-2">
-                    <span title={choice.name} className="min-w-0 font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]">
-                      {choice.name}
-                    </span>
-                    {choice.detail ? <span className="ml-auto shrink-0 pt-px text-[11px] text-neutral-500">{choice.detail}</span> : null}
-                  </span>
-                  {choice.description ? <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{choice.description}</span> : null}
-                </span>
-              </label>
-            </li>
-          );
-        })}
-      </ul>
+    <div className="min-w-0 animate-rise space-y-2 motion-reduce:animate-none">
+      {choices.length >= PICK_SEARCH_MIN ? (
+        <RailSearchInput label="Search plugins" placeholder={`Search ${choices.length} plugins`} value={query} onChange={setQuery} />
+      ) : null}
+      {shown.length === 0 ? (
+        <p className="py-6 text-center text-ui text-neutral-400 [overflow-wrap:anywhere]">No plugin matches “{query.trim()}”.</p>
+      ) : null}
+      <div role="radiogroup" aria-label="Plugins">
+        <ChoiceList>
+          {shown.map((choice) => (
+            <ChoiceRow
+              key={choice.id}
+              type="radio"
+              id={`${name}-${choices.indexOf(choice)}`}
+              group={name}
+              name={choice.name}
+              checked={selected === choice.id}
+              onPick={() => onSelect(choice.id)}
+              badge={choice.detail ? <span className="text-micro text-neutral-500">{choice.detail}</span> : undefined}
+              description={choice.description}
+              inputProps={{ "data-plugin": choice.id }}
+            />
+          ))}
+        </ChoiceList>
+      </div>
     </div>
   );
 };
@@ -1076,7 +1060,7 @@ const PluginRadioList: React.FC<{
 // ---------------------------------------------------------------------------
 
 const ImportProfileBody: React.FC = () => {
-  const { api } = useEditorEnv();
+  const { api, variant } = useEditorEnv();
   const { done } = useDialog();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -1116,7 +1100,7 @@ const ImportProfileBody: React.FC = () => {
   return (
     <EditorShell
       title={TITLES["import-profile"]}
-      subtitle="A new profile from an export"
+      subtitle=""
       status={error ? <Banner tone="error" title="Not imported">{error}</Banner> : null}
       primary={{ label: fileName ? "Choose another file" : "Choose a file", busyLabel: "Importing…", busy: progress !== null, onClick: pick }}
     >
@@ -1134,15 +1118,15 @@ const ImportProfileBody: React.FC = () => {
           if (file) void upload(file);
         }}
       />
-      <p className="text-xs leading-5 text-neutral-400">
-        Choose a <span className="font-mono">.agent-profile.zip</span> made with Export. It becomes a new profile; MCP secret values are
-        never in an export — enter them again afterwards.
-      </p>
-      {fileName ? (
-        <p title={fileName} className="line-clamp-2 font-mono text-xs text-neutral-400 [overflow-wrap:anywhere]">
-          {fileName}
-        </p>
-      ) : null}
+      <FileDrop
+        fileName={fileName}
+        busy={progress !== null}
+        what={variant === "desktop" ? "Drop an .agent-profile.zip here" : "An .agent-profile.zip"}
+        hint="Made with a profile's Export. It becomes a new profile."
+        onPick={pick}
+        onFile={variant === "desktop" ? (file) => void upload(file) : undefined}
+      />
+      <Hint>Secret values are never in an export: enter them again afterwards.</Hint>
       {progress !== null ? <Progress label={`Uploading ${fileName ?? "file"}…`} value={progress} /> : null}
     </EditorShell>
   );

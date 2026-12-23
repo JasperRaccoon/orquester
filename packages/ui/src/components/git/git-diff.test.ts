@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { classifyChangedFile } from "@orquester/api";
 
-import { parseDiffFiles, parseUnifiedDiff } from "./git-diff";
+import { fileSection, parseDiffFiles, parseUnifiedDiff } from "./git-diff";
 
 const lines = (...rows: string[]): string => `${rows.join("\n")}\n`;
 
@@ -401,4 +401,11 @@ describe("parseUnifiedDiff", () => {
   it("is no hunks for an empty diff", () => {
     assert.deepEqual(parseUnifiedDiff(""), { hunks: [], binary: false });
   });
+});
+
+it("fileSection takes one file's patch out of many, conflict markers and all", () => {
+  const conflicted = ["diff --git a/b.ts b/b.ts", "--- a/b.ts", "+++ b/b.ts", "@@ -1 +1,5 @@", "+<<<<<<< HEAD", " mine", "+=======", "+theirs", "+>>>>>>> other", ""].join("\n");
+  const patch = `* Unmerged path b.ts\ndiff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-1\n+2\n${conflicted}`;
+  assert.equal(fileSection(patch, "b.ts"), conflicted);
+  assert.equal(fileSection(patch, "c.ts"), "");
 });

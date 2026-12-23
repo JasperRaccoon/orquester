@@ -123,7 +123,9 @@ describe("the Runs on row of the new-project modal", () => {
     listBoxKinds: async () => ({
       kinds: [
         kind(),
-        kind({ kind: "windows", providers: [], fromHourlyUsd: null, unavailableReason: "Tailscale is not set up on this desktop" }),
+        kind({ kind: "linux-gpu", providers: [], fromHourlyUsd: null, unavailableReason: "No connected provider rents Linux + GPU boxes." }),
+        kind({ kind: "windows", providers: ["hetzner"], fromHourlyUsd: null, unavailableReason: "Tailscale is not set up on this desktop" }),
+        kind({ kind: "windows-gpu", providers: [], fromHourlyUsd: null, unavailableReason: "No connected provider rents Windows + GPU boxes." }),
         MACOS
       ]
     }),
@@ -201,7 +203,7 @@ describe("the Runs on row of the new-project modal", () => {
     assert.equal(document.querySelector('[role="radio"]') === null, true);
   });
 
-  it("shows this host, one card per kind and Set up more…, unavailable kinds disabled with their reason", async () => {
+  it("shows this host, one card per rented kind and Set up more…, and names the kinds nobody rents once", async () => {
     await open(true);
     assert.ok(text().includes("Runs on"));
     assert.equal(card("This host")?.getAttribute("aria-checked"), "true");
@@ -211,9 +213,11 @@ describe("the Runs on row of the new-project modal", () => {
     const windows = card("Windows");
     assert.equal(windows?.getAttribute("aria-disabled"), "true");
     assert.equal(windows?.title, "Tailscale is not set up on this desktop");
+    assert.equal(card("Linux + GPU"), undefined);
+    assert.ok(text().includes("No connected provider rents Linux + GPU or Windows + GPU boxes."));
     await click(windows);
     assert.equal(card("This host")?.getAttribute("aria-checked"), "true");
-    assert.ok([...document.querySelectorAll("button")].some((b) => b.textContent === "Set up more…Opens plugin settings"));
+    assert.ok([...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Set up more…"));
   });
 
   it("a box choice loads its offers and the Empty tab creates in a new VM", async () => {

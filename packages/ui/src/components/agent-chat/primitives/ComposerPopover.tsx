@@ -1,5 +1,6 @@
 import React from "react";
 import { createPortal } from "react-dom";
+import { Check } from "lucide-react";
 import { useOpenLayer } from "../../../hooks/use-open-layer";
 import { cn } from "../../../lib/cn";
 import { dismissWhenChatTabLeaves, isChatTabListenerActive, ownChatSessionOf } from "../../../lib/agent-chat-active-tab";
@@ -24,6 +25,11 @@ import { usePortalContainer } from "../../../lib/portal-container";
  * control is the composer itself — a floating layer must never leave focus
  * stranded on a button that has just disappeared.
  * *T3: `composerEventScope.ts:12-28`.*
+ *
+ * Keys: the arrows, Home and End walk its rows from the trigger, from nothing
+ * or from a row, so opening it never has to take focus (on a phone that would
+ * drop the keyboard). A text field in the panel keeps its own arrows; one marked
+ * `data-menu-filter` hands Up and Down to the rows it filters.
  *
  * Escape: an open layer while it is up (`useOpenLayer`). The chat's `window`
  * Escape handlers — the shell's and the composer's arm — run in the capture
@@ -64,6 +70,48 @@ interface PanelPosition {
 
 const GAP = 6;
 const MARGIN = 8;
+/** Taller than this a menu reads as a page: it scrolls instead. */
+const MAX_HEIGHT = 560;
+
+/** What the arrow keys walk. */
+const ROW = '[role^="menuitem"]:not(:disabled)';
+
+/** Move focus among the panel's rows; false when the key is not one of ours. */
+function walkRows(panel: HTMLElement, trigger: HTMLElement | null, event: KeyboardEvent): boolean {
+  const at = event.composedPath()[0] as HTMLElement | undefined;
+  const inPanel = at !== undefined && event.composedPath().includes(panel);
+  if (!inPanel && at !== trigger && at !== at?.ownerDocument?.body) return false;
+  const field = at?.matches?.("input, textarea, select") === true;
+  const vertical = event.key === "ArrowDown" || event.key === "ArrowUp";
+  if (field && !(vertical && at?.hasAttribute("data-menu-filter"))) return false;
+  // Choices laid out side by side also answer Left and Right.
+  const inline = at?.closest?.("[data-menu-inline]") != null;
+  const step =
+    event.key === "ArrowDown" || (inline && event.key === "ArrowRight")
+      ? 1
+      : event.key === "ArrowUp" || (inline && event.key === "ArrowLeft")
+        ? -1
+        : 0;
+  if (step === 0 && event.key !== "Home" && event.key !== "End") return false;
+  const rows = Array.from(panel.querySelectorAll<HTMLElement>(ROW));
+  if (rows.length === 0) return false;
+  const current = at ? rows.indexOf(at) : -1;
+  // From outside the rows, Down starts on the chosen one.
+  const chosen = rows.findIndex((row) => row.dataset.selected === "true");
+  const next =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? rows.length - 1
+        : current === -1
+          ? field
+            ? step === 1 ? 0 : rows.length - 1
+            : chosen !== -1 ? chosen : step === 1 ? 0 : rows.length - 1
+          : (current + step + rows.length) % rows.length;
+  rows[next]?.focus({ preventScroll: true });
+  rows[next]?.scrollIntoView?.({ block: "nearest" });
+  return true;
+}
 
 export function ComposerPopover({
   renderTrigger,
@@ -122,14 +170,14 @@ export function ComposerPopover({
     setPosition({
       left,
       ...(openUp ? { bottom: window.innerHeight - rect.top + GAP } : { top: rect.bottom + GAP }),
-      maxHeight: Math.max(140, (openUp ? spaceAbove : spaceBelow) - GAP),
+      maxHeight: Math.min(MAX_HEIGHT, Math.max(140, (openUp ? spaceAbove : spaceBelow) - GAP)),
       maxWidth
     });
   }, [align]);
 
   React.useLayoutEffect(() => {
     if (open) updatePosition();
-  }, [open, updatePosition]);
+  }, [open, updatePosition, width]);
 
   // The first pass has no panel to measure, so an `end` alignment is a guess
   // from a default width. Re-measure the moment the panel exists, before the
@@ -178,7 +226,19 @@ export function ComposerPopover({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape") {
+        const panel = panelRef.current;
+        if (
+          panel !== null &&
+          !event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+          isChatTabListenerActive(undefined, triggerRef.current) &&
+          walkRows(panel, triggerRef.current, event)
+        ) {
+          event.stopPropagation();
+          event.preventDefault();
+        }
+        return;
+      }
       /*
        * V1 §7: tab-gated like every other keyboard listener in agent-chat.
        * A hidden tab keeps its subtree mounted, so an open popover there would
@@ -234,8 +294,9 @@ export function ComposerPopover({
               className={cn(
                 // Above the app's Modal (z-100) and BottomSheet (z-110), like
                 // every other portaled panel in this codebase.
-                "ac-scroll-thin z-[120] overflow-y-auto rounded-lg border border-neutral-800",
-                "bg-neutral-900 p-1 shadow-xl shadow-black/40",
+                "ac-scroll-thin z-[120] overflow-y-auto overscroll-contain rounded-xl border border-neutral-700/70",
+                "bg-neutral-900 p-1.5 shadow-xl motion-reduce:animate-none",
+                position.bottom === undefined ? "animate-menu-in" : "animate-menu-in-up",
                 width
               )}
             >
@@ -257,7 +318,7 @@ export interface ComposerMenuRowProps extends React.ButtonHTMLAttributes<HTMLBut
   trailing?: React.ReactNode;
 }
 
-/** One row inside a {@link ComposerPopover}. */
+/** One row inside a {@link ComposerPopover}; the chosen one carries a check unless it has a `trailing` of its own. */
 export function ComposerMenuRow({
   icon,
   selected,
@@ -267,32 +328,58 @@ export function ComposerMenuRow({
   children,
   ...props
 }: ComposerMenuRowProps): React.ReactElement {
+  const end = trailing ?? (selected ? <Check size={14} className="text-accent" aria-hidden /> : null);
   return (
     <button
       type="button"
       role="menuitem"
       data-selected={selected ? "true" : undefined}
+      aria-current={selected ? "true" : undefined}
       className={cn(
-        "ac-press flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left coarse:py-2.5",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
-        "disabled:pointer-events-none disabled:opacity-40",
+        "ac-press flex w-full gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors duration-150 coarse:min-h-11 coarse:py-2.5",
+        hint ? "items-start" : "items-center",
+        "focus:outline-none focus-visible:bg-neutral-800/70 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
+        "disabled:pointer-events-none disabled:opacity-45",
         selected
-          ? "bg-neutral-800/60 text-neutral-100"
-          : "text-neutral-300 hover:bg-neutral-800/50 hover:text-neutral-100",
+          ? "bg-neutral-800 text-neutral-50"
+          : "text-neutral-200 can-hover:hover:bg-neutral-800/60 can-hover:hover:text-neutral-50",
         className
       )}
       {...props}
     >
       {icon ? (
-        <span className="flex h-4 w-4 shrink-0 items-center justify-center text-neutral-500">
+        <span className="flex h-5 w-4 shrink-0 items-center justify-center text-neutral-400">
           {icon}
         </span>
       ) : null}
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-sm">{children}</span>
-        {hint ? <span className="truncate text-[11px] text-neutral-500">{hint}</span> : null}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-ui">{children}</span>
+        {hint ? <span className="line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{hint}</span> : null}
       </span>
-      {trailing ? <span className="shrink-0">{trailing}</span> : null}
+      {end ? <span className="flex min-h-5 shrink-0 items-center">{end}</span> : null}
     </button>
   );
+}
+
+/** A section's name inside a {@link ComposerPopover}, with the chord that opens it. */
+export function ComposerMenuLabel({ children, end }: { children: React.ReactNode; end?: React.ReactNode }): React.ReactElement {
+  return (
+    <div className="flex min-h-6 items-center justify-between gap-2 px-2 pb-0.5 text-xs font-medium text-neutral-400">
+      <span className="min-w-0 truncate">{children}</span>
+      {end ? <span className="flex shrink-0 items-center gap-1">{end}</span> : null}
+    </div>
+  );
+}
+
+/** The closing sentence of a menu: what choosing here does. */
+export function ComposerMenuNote({ children, className, ...props }: React.HTMLAttributes<HTMLParagraphElement>): React.ReactElement {
+  return (
+    <p className={cn("px-2 pb-1 pt-1.5 text-xs text-neutral-400", className)} {...props}>
+      {children}
+    </p>
+  );
+}
+
+export function ComposerMenuSeparator(): React.ReactElement {
+  return <div role="separator" className="mx-2 my-1.5 h-px bg-neutral-800" />;
 }

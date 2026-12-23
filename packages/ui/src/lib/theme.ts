@@ -93,7 +93,7 @@ export function applyTheme(scheme: ColorScheme, mode: ResolvedMode): void {
   // below, so neither can drift from what the stylesheet actually paints.
   const triple = baseSurfaceTriple(root);
   if (triple) {
-    syncThemeColorMeta(triple);
+    syncThemeColorMeta(root, triple);
     notifyHostBackground(tripleToHex(triple), mode);
   }
 }
@@ -148,13 +148,15 @@ function tripleToHex(triple: string): string {
 
 /**
  * Keep the PWA's `theme-color` (Android's address bar / task-switcher tint, and
- * the installed shell's chrome) on the scheme's own base surface. The static
- * `#111111` in index.html would leave a black bar above a light theme.
+ * the installed shell's chrome) on the frame's tone: what the phone's top bar
+ * paints, `--n-900` at 60% over the base surface.
  */
-function syncThemeColorMeta(triple: string): void {
+function syncThemeColorMeta(root: HTMLElement, base: string): void {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (meta) {
-    meta.content = `rgb(${triple})`;
+    const over = getComputedStyle(root).getPropertyValue("--n-900").trim().split(" ").map(Number);
+    const mixed = base.split(" ").map((part, index) => Math.round(Number(part) * 0.4 + (over[index] ?? Number(part)) * 0.6));
+    meta.content = `rgb(${mixed.join(" ")})`;
   }
 }
 

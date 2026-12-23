@@ -36,6 +36,19 @@ export function formatSubagentTokenCount(totalTokens: number | null | undefined)
   return `${(value / 1_000_000).toFixed(1)}M`;
 }
 
+/**
+ * A structured result (a workflow agent answers in its schema) in words: its
+ * summary, or its first text. The roster often holds only its first part, so
+ * the JSON may be cut.
+ */
+function wordsOf(text: string): string {
+  if (!/^\s*\{\s*"/.test(text)) return text;
+  const value =
+    /"(?:summary|result|message|description|title)"\s*:\s*"((?:[^"\\]|\\.)+)/.exec(text) ??
+    /:\s*"((?:[^"\\]|\\.)+)/.exec(text);
+  return value ? value[1]!.replace(/\\n/g, " ").replace(/\\(["\\/])/g, "$1") : text;
+}
+
 /** Add a tool marker only when the selected activity text is a tool name. */
 export function agentActivityText(
   agent: Pick<
@@ -44,8 +57,9 @@ export function agentActivityText(
   > &
     MaybeKind
 ): string | null {
-  const text = activityTextFor(agent as RuntimeSubagent);
-  if (text === null) return null;
+  const raw = activityTextFor(agent as RuntimeSubagent);
+  if (raw === null) return null;
+  const text = wordsOf(raw);
   // Shells, loops and goals do not run tools themselves.
   if (agent.agentKind === "background" || isLoopOrGoalRow(agent)) return text;
   const tool = agent.lastToolName?.trim();

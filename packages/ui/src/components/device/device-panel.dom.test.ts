@@ -150,7 +150,7 @@ describe("DevicePanel", () => {
     await render([]);
     const iphones = host.querySelector('section[aria-label="iPhone & iPad"]')!;
     assert.match(iphones.textContent ?? "", /is off/);
-    const settingsLink = [...iphones.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Open")!;
+    const settingsLink = [...iphones.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Open settings")!;
     await act(async () => settingsLink.click());
     assert.deepEqual(calls, ["settings devices"]);
     await act(async () => button("Open Pixel 9")!.click());
@@ -160,12 +160,24 @@ describe("DevicePanel", () => {
   it("a full host's profile reads Queue with what that means, and opens (the pool queues it)", async () => {
     await render([], [{ ...localHost, capacity: { used: 4, total: 4 } }]);
     const queue = button("Queue Pixel 9")!;
-    assert.equal(queue.textContent?.trim(), "Queue");
+    assert.match(queue.textContent ?? "", /Queue/);
     assert.equal(queue.disabled, false);
     assert.match(queue.title, /slot.*rent/i);
     assert.equal(button("Open Pixel 9"), undefined);
     await act(async () => queue.click());
     assert.ok(calls.includes("open android pixel-9"));
+  });
+
+  it("lists each device once however many machines run it, and opens it on the machine chosen", async () => {
+    const mac: DeviceHostSummary = { ...localHost, id: "box:mac", kind: "byo", label: "studio (your Mac)" };
+    await render([], [localHost, mac]);
+    const tiles = () => [...host.querySelectorAll('[aria-label="Open Pixel 9"]')] as HTMLButtonElement[];
+    assert.equal(tiles().length, 1);
+    await act(async () => button("Runs on This machine. Change machine")!.click());
+    const item = [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("studio (your Mac)"))!;
+    await act(async () => item.click());
+    await act(async () => tiles()[0]!.click());
+    assert.ok(calls.includes("open android pixel-9 on box:mac"), calls.join(", "));
   });
 
   const research: DeviceHostSummary = { ...localHost, id: "vphone:b1", kind: "byo", label: "Studio Mac", platforms: ["ios"], research: true, notice: "Research — real iOS in a VM", capacity: { used: 0, total: 2 } };

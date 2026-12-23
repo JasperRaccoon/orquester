@@ -1,6 +1,6 @@
 import React, { useId, useState } from "react";
-import { Loader2, Lock } from "lucide-react";
-import { Button, Input, Modal } from "../ui";
+import { CircleAlert, Loader2 } from "lucide-react";
+import { Button, Input, Mascot, Modal } from "../ui";
 import { useAppStore } from "../../store/app";
 import { loadStoredUsername } from "../../lib/auth";
 
@@ -17,6 +17,18 @@ export const AuthModal: React.FC = () => {
   return connectionId ? <SignInForm key={connectionId} connectionId={connectionId} /> : null;
 };
 
+/** Why the sign-in failed, under the field it is about. */
+const FormError: React.FC<{ id: string; children: React.ReactNode }> = ({ id, children }) => (
+  <p id={id} role="alert" className="mt-2 flex items-start gap-1.5 text-xs text-danger animate-rise motion-reduce:animate-none">
+    <CircleAlert size={13} className="mt-px shrink-0" aria-hidden />
+    <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
+  </p>
+);
+
+const FIELD = "h-10 px-3 text-sm";
+/** Full-width, stacked: one obvious way forward, one quiet way back. */
+const STEP_BUTTON = "h-10 w-full text-sm";
+
 const SignInForm: React.FC<{ connectionId: string }> = ({ connectionId }) => {
   const connections = useAppStore((s) => s.connections);
   const requiresUsername = useAppStore((s) => s.authRequiresUsername);
@@ -24,9 +36,15 @@ const SignInForm: React.FC<{ connectionId: string }> = ({ connectionId }) => {
   const secondFactor = useAppStore((s) => s.authPrompt?.secondFactor);
   const submitCredentials = useAppStore((s) => s.submitCredentials);
   const connection = connections.find((c) => c.id === connectionId);
-  const [username, setUsername] = useState(() => (connection ? loadStoredUsername(connection.endpoint) : undefined) ?? "mapacho");
+  const [stored] = useState(() => (connection ? loadStoredUsername(connection.endpoint) : undefined));
+  const [username, setUsername] = useState(stored ?? "mapacho");
+  // Someone who signed in here before is asked for one thing, the password;
+  // the name is a line they can change.
+  const [editingName, setEditingName] = useState(!stored);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const errorId = useId();
+  const showName = requiresUsername && editingName;
 
   const submit = async () => {
     if (!password || busy) {
@@ -42,20 +60,20 @@ const SignInForm: React.FC<{ connectionId: string }> = ({ connectionId }) => {
     <Modal
       open
       onClose={() => useAppStore.setState({ authPrompt: null })}
-      className="max-w-sm"
-      ariaLabel="Authentication required"
+      className="max-w-[22rem]"
+      ariaLabel="Sign in"
     >
-      <div className="w-full overflow-y-auto p-5">
-        <div className="mb-4 flex items-center gap-2.5">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-neutral-800 text-neutral-300">
-            <Lock size={16} aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-neutral-100">Authentication required</p>
-            <p className="truncate text-xs text-neutral-500" title={connection?.name ?? "Server"}>
-              {connection?.name ?? "Server"}
-            </p>
+      <div className="w-full overflow-y-auto px-6 pb-5 pt-7 short:pt-5">
+        <div className="mb-5 flex flex-col items-center text-center short:mb-3">
+          <div className="mb-3 short:hidden">
+            <Mascot mood={authError ? "alert" : "idle"} size={68} watchful={!authError} />
           </div>
+          <h2 className="text-title font-semibold text-neutral-50">
+            {secondFactor ? "Enter your code" : "Sign in"}
+          </h2>
+          <p className="mt-0.5 w-full truncate text-ui text-neutral-400" title={connection?.name ?? "Server"}>
+            {connection?.name ?? "Server"}
+          </p>
         </div>
 
         {secondFactor ? (
@@ -70,9 +88,9 @@ const SignInForm: React.FC<{ connectionId: string }> = ({ connectionId }) => {
               void submit();
             }}
           >
-            {requiresUsername ? (
+            {showName ? (
               <Input
-                autoFocus
+                autoFocus={!username || stored !== undefined}
                 name="username"
                 aria-label="Username"
                 autoComplete="username"
@@ -83,12 +101,38 @@ const SignInForm: React.FC<{ connectionId: string }> = ({ connectionId }) => {
                 placeholder="Username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className="mb-2"
+                className={`${FIELD} mb-2`}
               />
+            ) : requiresUsername ? (
+              <>
+                {/* Kept in the form, out of sight: a password manager pairs the password with it. */}
+                <input
+                  type="text"
+                  name="username"
+                  autoComplete="username"
+                  value={username}
+                  readOnly
+                  tabIndex={-1}
+                  aria-hidden
+                  className="sr-only"
+                />
+                <p className="mb-2 flex items-center justify-between gap-2 text-ui text-neutral-300">
+                  <span className="min-w-0 truncate" title={username}>
+                    <span className="text-neutral-400">Signing in as</span> {username}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditingName(true)}
+                    className="-mr-1.5 shrink-0 rounded px-1.5 py-0.5 text-xs text-neutral-400 transition-colors can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:min-h-10 coarse:-mr-3 coarse:px-3"
+                  >
+                    Change
+                  </button>
+                </p>
+              </>
             ) : null}
 
             <Input
-              autoFocus={!requiresUsername}
+              autoFocus
               type="password"
               name="password"
               aria-label="Password"
@@ -97,28 +141,25 @@ const SignInForm: React.FC<{ connectionId: string }> = ({ connectionId }) => {
               placeholder="Password"
               value={password}
               aria-invalid={authError ? true : undefined}
+              aria-describedby={authError ? errorId : undefined}
               onChange={(e) => setPassword(e.target.value)}
+              className={FIELD}
             />
 
-            {authError && (
-              <p role="alert" className="mt-2 text-xs text-danger">
-                {authError}
-              </p>
-            )}
+            {authError && <FormError id={errorId}>{authError}</FormError>}
 
-            <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <div className="mt-4 flex flex-col gap-1.5">
+              <Button type="submit" className={STEP_BUTTON} disabled={!password || busy}>
+                {busy && <Loader2 size={14} className="motion-safe:animate-spin" aria-hidden />}
+                {busy ? "Signing in…" : "Sign in"}
+              </Button>
               <Button
                 type="button"
-                variant="outline"
-                size="sm"
-                className="w-full sm:w-auto"
+                variant="ghost"
+                className={`${STEP_BUTTON} text-neutral-400`}
                 onClick={() => useAppStore.setState({ authPrompt: null })}
               >
                 Cancel
-              </Button>
-              <Button type="submit" size="sm" className="w-full sm:w-auto" disabled={!password || busy}>
-                {busy && <Loader2 size={13} className="motion-safe:animate-spin" aria-hidden />}
-                {busy ? "Signing in…" : "Sign in"}
               </Button>
             </div>
           </form>
@@ -154,7 +195,7 @@ const CodeStep: React.FC<{ connectionId: string; authError: string | null }> = (
         void submit();
       }}
     >
-      <label htmlFor={inputId} className="mb-1 block text-xs text-neutral-400">
+      <label htmlFor={inputId} className="sr-only">
         Authentication code
       </label>
       {/* No numeric keypad or length cap: a recovery code (xxxxx-xxxxx) is accepted too. */}
@@ -170,32 +211,27 @@ const CodeStep: React.FC<{ connectionId: string; authError: string | null }> = (
         aria-describedby={authError ? `${hintId} ${errorId}` : hintId}
         aria-invalid={authError ? true : undefined}
         onChange={(e) => setCode(e.target.value)}
+        className="h-11 px-3 text-center font-mono text-title tracking-widest coarse:h-12 max-sm:text-title"
       />
-      <p id={hintId} className="mt-1.5 text-xs text-neutral-500">
-        Open your authenticator app, or enter one of your recovery codes.
+      {authError && <FormError id={errorId}>{authError}</FormError>}
+      <p id={hintId} className="mt-2 text-center text-xs text-balance text-neutral-400">
+        From your authenticator app, or one of your recovery codes.
       </p>
 
-      {authError && (
-        <p id={errorId} role="alert" className="mt-2 text-xs text-danger">
-          {authError}
-        </p>
-      )}
-
-      <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+      <div className="mt-4 flex flex-col gap-1.5">
+        <Button type="submit" className={STEP_BUTTON} disabled={!code.trim() || busy}>
+          {busy && <Loader2 size={14} className="motion-safe:animate-spin" aria-hidden />}
+          {busy ? "Verifying…" : "Verify"}
+        </Button>
         <Button
           type="button"
-          variant="outline"
-          size="sm"
-          className="w-full sm:w-auto"
+          variant="ghost"
+          className={`${STEP_BUTTON} text-neutral-400`}
           disabled={busy}
           // Back to the password: the challenge goes with the code step.
           onClick={() => useAppStore.setState({ authPrompt: { connectionId }, authError: null })}
         >
           Back
-        </Button>
-        <Button type="submit" size="sm" className="w-full sm:w-auto" disabled={!code.trim() || busy}>
-          {busy && <Loader2 size={13} className="motion-safe:animate-spin" aria-hidden />}
-          {busy ? "Verifying…" : "Verify"}
         </Button>
       </div>
     </form>

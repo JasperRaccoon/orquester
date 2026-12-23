@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ChevronRight,
   ExternalLink,
   KeyRound,
   Loader2,
@@ -19,7 +18,7 @@ import {
 import { SECRET_FILES_PLUGIN_ID, type PluginId, type PluginInfo, type TsCheckerEngine } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/relative-time";
-import { Button, ConfirmDialog, Switch } from "../ui";
+import { ActivityPulse, Button, ConfirmDialog, Input, Switch } from "../ui";
 import { useAppStore } from "../../store/app";
 import {
   filterPlugins,
@@ -33,13 +32,25 @@ import {
   pluginSourceHref,
   pluginToggleDecision,
   secretVaultRows,
-  selectedPlugin,
   type SecretVaultRow
 } from "./plugins.logic";
 import { useRepoIdentities } from "../../lib/repo-identities/hooks";
 import { useSecretVaults } from "../../lib/secret-files/hooks";
 import { SecretFilesDialog } from "../secret-files/SecretFilesDialog";
-import { Badge, EmptyState, InfoRow, Notice, SettingRow, SettingsCard, SettingsPage, SettingsSection } from "./primitives";
+import {
+  Badge,
+  ChoiceCard,
+  EmptyState,
+  InfoRow,
+  LinkRow,
+  Notice,
+  RadioGroup,
+  RowsSkeleton,
+  SettingRow,
+  SettingsCard,
+  SettingsPage,
+  SettingsSection
+} from "./primitives";
 // boxes: the Ephemeral AI VMs plugin's section, and "Set up more…" asking for it.
 import { EPHEMERAL_VMS_PLUGIN_ID } from "@orquester/api";
 import { BoxesPluginSection } from "../boxes/settings/BoxesPluginSection";
@@ -56,13 +67,13 @@ import { GptImagePluginSection } from "../gpt-image/GptImagePluginSection";
 
 /** What each built-in plugin's icon tile shows. */
 const PLUGIN_GLYPH: Record<PluginId, React.ReactNode> = {
-  "ts-rust": "TS",
-  excalidraw: <PenTool size={15} />,
-  "secret-files": <KeyRound size={15} />,
-  "ephemeral-vms": <Server size={15} />,
-  "knowledge-graph": <Waypoints size={15} />,
-  devices: <Smartphone size={15} />,
-  "gpt-image": <ImagePlus size={15} />
+  "ts-rust": <span className="text-xs font-semibold tracking-tight">TS</span>,
+  excalidraw: <PenTool size={18} />,
+  "secret-files": <KeyRound size={18} />,
+  "ephemeral-vms": <Server size={18} />,
+  "knowledge-graph": <Waypoints size={18} />,
+  devices: <Smartphone size={18} />,
+  "gpt-image": <ImagePlus size={18} />
 };
 
 /** The daemon's error text for a failed request, else the error's own. */
@@ -89,23 +100,22 @@ const ACTION_FAILED: Record<PluginAction, string> = {
   remove: "Could not remove the downloads"
 };
 
-const PluginTile: React.FC<{ plugin: PluginInfo; large?: boolean }> = ({ plugin, large }) => (
+const PluginTile: React.FC<{ plugin: PluginInfo }> = ({ plugin }) => (
   <span
     aria-hidden
     className={cn(
-      "flex shrink-0 items-center justify-center rounded-lg bg-info-soft/40 font-semibold tracking-tight text-info",
-      large ? "h-12 w-12 text-base" : "h-9 w-9 text-xs",
-      plugin.platform === "unsupported" && "bg-neutral-800 text-neutral-500"
+      "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors duration-200",
+      plugin.enabled ? "bg-accent-solid/15 text-accent" : "bg-neutral-800/70 text-neutral-400"
     )}
   >
-    {PLUGIN_GLYPH[plugin.id] ?? <Puzzle size={large ? 20 : 15} />}
+    {PLUGIN_GLYPH[plugin.id] ?? <Puzzle size={18} />}
   </span>
 );
 
 /**
  * Settings → Plugins (spec §6): the built-in plugins, each turned on once for
- * the whole server. The daemon owns the state, and every change comes back
- * through `plugins.changed`.
+ * the whole server, and one plugin's own view when it is opened. The daemon
+ * owns the state, and every change comes back through `plugins.changed`.
  */
 export const PluginsSettings: React.FC = () => {
   const api = useAppStore((s) => s.api);
@@ -116,31 +126,17 @@ export const PluginsSettings: React.FC = () => {
 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState<PluginId | null>(null);
+  const [openId, setOpenId] = useState<PluginId | null>(null);
   const [pending, setPending] = useState<{ pluginId: PluginId; action: PluginAction } | null>(null);
   const [actionError, setActionError] = useState<ActionError | null>(null);
   const [confirmEnable, setConfirmEnable] = useState<PluginInfo | null>(null);
-  const detailRef = useRef<HTMLDivElement>(null);
-  // Below `lg` the detail stacks under the whole list: picking a plugin brings
-  // its detail into view instead of leaving it a long scroll away.
-  const [revealDetail, setRevealDetail] = useState(0);
-  useEffect(() => {
-    if (revealDetail === 0 || typeof window === "undefined") return;
-    if (window.matchMedia?.("(min-width: 1024px)").matches) return;
-    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    detailRef.current?.scrollIntoView?.({ behavior: reduce ? "auto" : "smooth", block: "start" });
-  }, [revealDetail]);
-  const showDetail = (id: PluginId) => {
-    setSelectedId(id);
-    setRevealDetail((n) => n + 1);
-  };
 
   // boxes: the New project dialog's "Set up more…" opens this page on the plugin.
   const boxesFocus = useBoxesSettingsFocus();
   useEffect(() => {
     if (!boxesFocus) return;
     setQuery("");
-    setSelectedId(EPHEMERAL_VMS_PLUGIN_ID);
+    setOpenId(EPHEMERAL_VMS_PLUGIN_ID);
     takeBoxesSettingsFocus();
   }, [boxesFocus]);
 
@@ -157,7 +153,7 @@ export const PluginsSettings: React.FC = () => {
   }, [api, connected, load]);
 
   const listed = useMemo(() => filterPlugins(plugins ?? [], query), [plugins, query]);
-  const selected = selectedPlugin(listed, selectedId);
+  const opened = plugins?.find((plugin) => plugin.id === openId) ?? null;
 
   const run = async (plugin: PluginInfo, action: PluginAction, request: () => Promise<PluginInfo | null | void>) => {
     const requestedOn = useAppStore.getState().api;
@@ -186,7 +182,6 @@ export const PluginsSettings: React.FC = () => {
   };
 
   const toggle = (plugin: PluginInfo, enabled: boolean) => {
-    setSelectedId(plugin.id);
     const decision = pluginToggleDecision(plugin, enabled);
     if (decision === "blocked") return;
     if (decision === "confirm") {
@@ -198,15 +193,49 @@ export const PluginsSettings: React.FC = () => {
 
   const pendingFor = (plugin: PluginInfo) => (pending?.pluginId === plugin.id ? pending.action : null);
 
+  const confirm = (
+    <ConfirmDialog
+      open={confirmEnable !== null}
+      title={confirmEnable ? `Turn on ${confirmEnable.name}?` : ""}
+      message={confirmEnable ? (firstEnableMessage(confirmEnable) ?? "") : ""}
+      confirmLabel="Confirm"
+      danger={false}
+      onCancel={() => setConfirmEnable(null)}
+      onConfirm={() => {
+        if (confirmEnable) setEnabled(confirmEnable, true);
+        setConfirmEnable(null);
+      }}
+    />
+  );
+
+  if (opened) {
+    return (
+      <SettingsPage title={opened.name} description={opened.description} onBack={() => setOpenId(null)} backLabel="Plugins">
+        <PluginDetail
+          plugin={opened}
+          pending={pendingFor(opened)}
+          error={actionError?.pluginId === opened.id ? actionError : null}
+          onToggle={(enabled) => toggle(opened, enabled)}
+          onEngine={(engine) => chooseEngine(opened, engine)}
+          onCheck={() => api && void run(opened, "check", () => api.checkPluginUpdates(opened.id))}
+          onRollback={() => api && void run(opened, "rollback", () => api.rollbackPlugin(opened.id))}
+          onRemove={() => api && void run(opened, "remove", () => api.removePluginDownloads(opened.id))}
+        />
+        {confirm}
+      </SettingsPage>
+    );
+  }
+
   return (
-    <SettingsPage title="Plugins" description="Enable optional features for this Orquester server." wide>
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 flex-1 basis-56">
-          <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
-          <input
+    <SettingsPage title="Plugins" description="Optional features, turned on for the whole server.">
+      {/* A handful fits on one screen: the search earns its place only past that. */}
+      {plugins !== null && (plugins.length > SEARCH_FROM || query !== "") && (
+        <div className="relative">
+          <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
+          <Input
             type="search"
             aria-label="Search plugins"
-            placeholder="Search plugins…"
+            placeholder="Search plugins"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -217,25 +246,20 @@ export const PluginsSettings: React.FC = () => {
                 setQuery("");
               }
             }}
-            className={cn(
-              "h-8 w-full rounded-md border border-neutral-800 bg-neutral-900 pl-8 pr-8 text-sm text-neutral-100 coarse:h-10",
-              "placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none coarse:placeholder:text-sm",
-              "focus-visible:ring-1 focus-visible:ring-neutral-600",
-              "[&::-webkit-search-cancel-button]:hidden"
-            )}
+            className="pl-8 pr-8 [&::-webkit-search-cancel-button]:hidden"
           />
           {query && (
             <button
               type="button"
               aria-label="Clear plugin search"
               onClick={() => setQuery("")}
-              className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-8 coarse:w-8"
+              className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:h-9 coarse:w-9"
             >
-              <X size={12} />
+              <X size={13} />
             </button>
           )}
         </div>
-      </div>
+      )}
 
       {loadError && (
         <Notice
@@ -254,128 +278,85 @@ export const PluginsSettings: React.FC = () => {
       {plugins === null ? (
         !loadError && (
           <SettingsCard>
-            <div className="flex items-center gap-2 px-4 py-6 text-sm text-neutral-500">
-              <Loader2 size={14} className="animate-spin" /> Loading plugins…
-            </div>
+            <RowsSkeleton rows={6} icon label="Loading plugins" />
           </SettingsCard>
         )
+      ) : listed.length === 0 ? (
+        <EmptyState
+          icon={<Puzzle size={22} />}
+          title={plugins.length === 0 ? "No plugins" : `No plugins match “${query.trim()}”`}
+          description={plugins.length === 0 ? "This server offers no built-in plugins." : undefined}
+          className="py-14"
+        />
       ) : (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
-          <SettingsCard>
-            {listed.length === 0 ? (
-              <EmptyState
-                icon={<Puzzle size={18} />}
-                title={plugins.length === 0 ? "No plugins" : `No plugins match “${query.trim()}”`}
-                description={plugins.length === 0 ? "This server offers no built-in plugins." : undefined}
-              />
-            ) : (
-              <ul aria-label="Plugins" className="divide-y divide-neutral-800/80">
-                {listed.map((plugin) => (
-                  <PluginRow
-                    key={plugin.id}
-                    plugin={plugin}
-                    selected={selected?.id === plugin.id}
-                    pending={pendingFor(plugin)}
-                    onSelect={() => setSelectedId(plugin.id)}
-                    onOpen={() => showDetail(plugin.id)}
-                    onToggle={(enabled) => toggle(plugin, enabled)}
-                  />
-                ))}
-              </ul>
-            )}
-          </SettingsCard>
-
-          {selected && (
-            <div ref={detailRef} className="min-w-0 scroll-mt-2 md:scroll-mt-12">
-              <PluginDetail
-                plugin={selected}
-                pending={pendingFor(selected)}
-                error={actionError?.pluginId === selected.id ? actionError : null}
-                onToggle={(enabled) => toggle(selected, enabled)}
-                onEngine={(engine) => chooseEngine(selected, engine)}
-                onCheck={() => api && void run(selected, "check", () => api.checkPluginUpdates(selected.id))}
-                onRollback={() => api && void run(selected, "rollback", () => api.rollbackPlugin(selected.id))}
-                onRemove={() => api && void run(selected, "remove", () => api.removePluginDownloads(selected.id))}
-              />
-            </div>
-          )}
-        </div>
+        <ul aria-label="Plugins" className="-mx-3 space-y-0.5">
+          {listed.map((plugin) => (
+            <PluginRow
+              key={plugin.id}
+              plugin={plugin}
+              pending={pendingFor(plugin)}
+              error={actionError?.pluginId === plugin.id ? actionError : null}
+              onOpen={() => setOpenId(plugin.id)}
+              onToggle={(enabled) => toggle(plugin, enabled)}
+            />
+          ))}
+        </ul>
       )}
 
-      <ConfirmDialog
-        open={confirmEnable !== null}
-        title={confirmEnable ? `Turn on ${confirmEnable.name}?` : ""}
-        message={confirmEnable ? (firstEnableMessage(confirmEnable) ?? "") : ""}
-        confirmLabel="Confirm"
-        danger={false}
-        onCancel={() => setConfirmEnable(null)}
-        onConfirm={() => {
-          if (confirmEnable) setEnabled(confirmEnable, true);
-          setConfirmEnable(null);
-        }}
-      />
+      {confirm}
     </SettingsPage>
   );
 };
 
-/**
- * One list entry: identity, status badge, the toggle; clicking selects it.
- * `onOpen` is the entry itself being picked (not its switch), which also
- * scrolls a stacked detail into view.
- */
+/** From this many plugins on, the list has a search. */
+const SEARCH_FROM = 8;
+
+/** One plugin in the list: what it is and its switch; the rest of the row opens it. */
 const PluginRow: React.FC<{
   plugin: PluginInfo;
-  selected: boolean;
   pending: PluginAction | null;
-  onSelect: () => void;
+  error: ActionError | null;
   onOpen: () => void;
   onToggle: (enabled: boolean) => void;
-}> = ({ plugin, selected, pending, onSelect, onOpen, onToggle }) => {
+}> = ({ plugin, pending, error, onOpen, onToggle }) => {
   const controls = pluginControls(plugin, pending !== null);
   return (
     <li
-      onClick={onSelect}
-      className={cn(
-        "flex cursor-pointer items-center gap-3 px-3 py-3 transition-colors duration-150",
-        selected ? "bg-neutral-800/60" : "hover:bg-neutral-800/30 active:bg-neutral-800/50"
-      )}
+      data-setting-row=""
+      className="flex items-center gap-4 rounded-lg pr-3 transition-colors duration-150 can-hover:hover:bg-neutral-800/40 data-[found]:bg-accent-solid/15"
     >
       <button
         type="button"
-        aria-current={selected ? "true" : undefined}
         aria-label={`Show ${plugin.name}`}
         onClick={onOpen}
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        className="flex min-w-0 flex-1 items-center gap-3.5 rounded-lg px-3 py-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
       >
         <PluginTile plugin={plugin} />
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="min-w-0 text-sm font-medium text-neutral-100 [overflow-wrap:anywhere]">{plugin.name}</span>
+            <span data-setting="" className="min-w-0 text-ui font-medium text-neutral-50 [overflow-wrap:anywhere] max-sm:text-sm">
+              {plugin.name}
+            </span>
             {plugin.platform === "unsupported" ? (
               <Badge>Unavailable</Badge>
             ) : plugin.job === "installing" ? (
-              <Badge tone="info" icon={<Loader2 size={10} className="animate-spin" />}>
-                Installing…
+              <Badge tone="accent" icon={<ActivityPulse size={8} />}>
+                Installing
               </Badge>
-            ) : !plugin.updates ? (
-              <Badge>Built in</Badge>
             ) : (
-              plugin.current && <Badge tone="ok">Installed</Badge>
+              plugin.lastError && <Badge tone="warn">Update failed</Badge>
             )}
           </span>
-          <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-neutral-500">
-            {plugin.description}
-          </span>
+          <span className="mt-0.5 block max-w-[65ch] text-pretty text-xs leading-relaxed text-neutral-400">{plugin.description}</span>
+          {error && (
+            <span role="alert" className="mt-1 block text-xs text-danger">
+              {error.title}: {error.detail}
+            </span>
+          )}
         </span>
       </button>
-      {pending === "toggle" && <Loader2 size={13} className="shrink-0 animate-spin text-neutral-500" />}
-      <Switch
-        label={`Enable ${plugin.name}`}
-        checked={plugin.enabled}
-        disabled={!controls.toggle}
-        onChange={onToggle}
-      />
-      <ChevronRight size={15} aria-hidden className="shrink-0 text-neutral-600" />
+      {pending === "toggle" && <Loader2 size={13} aria-label="Saving" className="shrink-0 animate-spin text-neutral-500" />}
+      <Switch label={`Enable ${plugin.name}`} checked={plugin.enabled} disabled={!controls.toggle} onChange={onToggle} />
     </li>
   );
 };
@@ -399,7 +380,7 @@ const PluginBoxIssues: React.FC<{ issues: readonly PluginBoxIssue[] }> = ({ issu
   );
 };
 
-/** The selected plugin: what it is, its installed version and jobs, and its settings. */
+/** The opened plugin: its switch, what it does and its settings, then its version and the clean-up. */
 const PluginDetail: React.FC<{
   plugin: PluginInfo;
   pending: PluginAction | null;
@@ -423,135 +404,20 @@ const PluginDetail: React.FC<{
     pending === action ? <Loader2 size={13} className="animate-spin" /> : null;
 
   return (
-    <div className="space-y-6">
+    <>
       <SettingsCard>
-        <div className="flex gap-4 px-4 py-4 max-[359px]:gap-3 max-[359px]:px-3.5">
-          <PluginTile plugin={plugin} large />
-          <div className="min-w-0 space-y-1">
-            <h3 className="text-base font-semibold text-neutral-100 [overflow-wrap:anywhere]">{plugin.name}</h3>
-            <p className="text-sm leading-relaxed text-neutral-400">{plugin.description}</p>
-          </div>
-        </div>
-        <InfoRow
-          label="Source"
-          value={
-            sourceHref ? (
-              <a
-                href={sourceHref}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex max-w-full items-center gap-1 rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-2.5 coarse:py-2.5"
-              >
-                {plugin.source.label}
-                <ExternalLink size={11} />
-              </a>
-            ) : (
-              plugin.source.label
-            )
-          }
-        />
-        <InfoRow label="Provider" value={plugin.provider} />
-      </SettingsCard>
-
-      {unsupported && (
-        <Notice tone="warn" title="Unavailable on this server">
-          There is no build of this plugin for the server's operating system and processor, so it can't be turned
-          on there.
-        </Notice>
-      )}
-
-      {error && (
-        <Notice tone="danger" title={error.title}>
-          {error.detail}
-        </Notice>
-      )}
-
-      {plugin.updates && (
-        <SettingsSection title="Status">
-          <InfoRow
-            label="Version"
-            value={
-              plugin.current ? (
-                <span className="font-mono text-xs">
-                  {engineLabel && <span className="font-sans text-neutral-400">{engineLabel} </span>}
-                  v{plugin.current.version}
-                  {relativeTime(plugin.current.installedAt) && (
-                    <span className="font-sans text-neutral-500"> · installed {relativeTime(plugin.current.installedAt)}</span>
-                  )}
-                </span>
-              ) : (
-                "Not installed"
-              )
-            }
-          />
-          <InfoRow
-            label="Updates"
-            value={
-              plugin.lastCheckAt && relativeTime(plugin.lastCheckAt)
-                ? `Checked ${relativeTime(plugin.lastCheckAt)}`
-                : "Never checked"
-            }
-          />
-          {plugin.skippedVersion && (
-            <InfoRow label="Skipped" value={<span className="font-mono text-xs">v{plugin.skippedVersion}</span>} />
-          )}
-          {jobLabel && (
-            <div role="status" className="flex items-center gap-2 px-4 py-2.5 text-sm text-info">
-              <Loader2 size={13} className="animate-spin" /> {jobLabel}
-            </div>
-          )}
-          {plugin.lastError && (
-            <div className="px-4 py-3">
-              <Notice tone="warn" title={`The last update failed ${relativeTime(plugin.lastError.at)}`.trim()}>
-                <span className="break-words">{pluginErrorText(plugin.lastError)}</span>
-              </Notice>
-            </div>
-          )}
-          <PluginBoxIssues issues={boxIssues} />
-          <div className="flex flex-wrap gap-2 px-4 py-3">
-            <Button size="sm" variant="outline" disabled={!controls.checkForUpdates} onClick={onCheck}>
-              {spinner("check") ?? <RefreshCw size={13} />} Check for updates
-            </Button>
-            {controls.showRollback && plugin.previous && (
-              <Button size="sm" variant="outline" disabled={!controls.rollback} onClick={onRollback}>
-                {spinner("rollback") ?? <RotateCcw size={13} />} Roll back to v{plugin.previous.version}
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!controls.removeDownloads}
-              title={plugin.enabled ? "Turn the plugin off first." : undefined}
-              onClick={onRemove}
-            >
-              {spinner("remove") ?? <Trash2 size={13} />} Remove downloads
-            </Button>
-          </div>
-        </SettingsSection>
-      )}
-
-      {/* boxes: a plugin without updates has no Status section of its own to put these in. */}
-      {!plugin.updates && boxIssues.length > 0 && (
-        <SettingsSection title="Status">
-          <PluginBoxIssues issues={boxIssues} />
-        </SettingsSection>
-      )}
-
-      {plugin.id === SECRET_FILES_PLUGIN_ID && <SecretFilesPluginSection enabled={plugin.enabled} />}
-      {plugin.id === EPHEMERAL_VMS_PLUGIN_ID && <BoxesPluginSection enabled={plugin.enabled} />}
-      {plugin.id === KNOWLEDGE_GRAPH_PLUGIN_ID && <KnowledgePluginSection enabled={plugin.enabled} />}
-      {plugin.id === GPT_IMAGE_PLUGIN_ID && <GptImagePluginSection enabled={plugin.enabled} />}
-
-      <SettingsSection title="Settings">
         <SettingRow
-          label="Enable on this server"
+          label="Turned on"
           description={
-            plugin.updates
-              ? "Turn this plugin on for every workspace and project. The server downloads it and keeps it up to date."
-              : "Turn this plugin on for every workspace and project. It ships with Orquester, so there is nothing to download."
+            unsupported
+              ? "There is no build of this plugin for the server's system and processor."
+              : plugin.updates
+                ? "For every workspace and project. The server downloads it and keeps it up to date."
+                : "For every workspace and project. It comes with Orquester, so there is nothing to download."
           }
         >
-          {pending === "toggle" && <Loader2 size={13} className="animate-spin text-neutral-500" />}
+          {unsupported && <Badge tone="warn">Unavailable</Badge>}
+          {pending === "toggle" && <Loader2 size={13} aria-label="Saving" className="animate-spin text-neutral-500" />}
           <Switch
             label={`Enable ${plugin.name}`}
             checked={plugin.enabled}
@@ -560,43 +426,132 @@ const PluginDetail: React.FC<{
           />
         </SettingRow>
         {engineOptions.length > 0 && (
-          <SettingRow
-            label="Engine"
-            description="The TypeScript 7 port that runs in place of tsc. Only one is used at a time; switching downloads it if needed."
-            stacked
-          >
-            <div role="radiogroup" aria-label="Engine" className="grid gap-2 sm:grid-cols-2">
+          <SettingRow label="Engine" description="What runs in place of tsc. Switching downloads the other one if needed." stacked>
+            <RadioGroup label="Engine" manual className="grid gap-2.5 sm:grid-cols-2">
               {engineOptions.map((option) => (
-                <button
+                <ChoiceCard
                   key={option.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={option.selected}
+                  selected={option.selected}
                   disabled={option.disabled}
                   title={option.hint ?? undefined}
-                  onClick={() => onEngine(option.id)}
-                  className={cn(
-                    "flex min-w-0 flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors",
-                    "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                    option.selected
-                      ? "border-info/60 bg-info-soft/20"
-                      : "border-neutral-800 bg-neutral-900 enabled:hover:border-neutral-600",
-                    option.disabled && !option.selected && "cursor-not-allowed opacity-60"
-                  )}
+                  onSelect={() => onEngine(option.id)}
+                  className="flex flex-col items-start gap-0.5 px-3 py-2.5"
                 >
-                  <span className="flex items-center gap-1.5 text-sm font-medium text-neutral-100">
+                  <span className="flex items-center gap-1.5 text-ui font-medium text-neutral-50">
                     {option.label}
                     {pending === "engine" && option.selected && <Loader2 size={12} className="animate-spin text-neutral-500" />}
                   </span>
-                  <span className="text-xs leading-relaxed text-neutral-500">{option.description}</span>
+                  <span className="text-xs leading-relaxed text-neutral-400">{option.description}</span>
                   {option.hint && <span className="text-xs leading-relaxed text-warn">{option.hint}</span>}
-                </button>
+                </ChoiceCard>
               ))}
-            </div>
+            </RadioGroup>
+          </SettingRow>
+        )}
+      </SettingsCard>
+
+      {error && (
+        <Notice tone="danger" title={error.title}>
+          {error.detail}
+        </Notice>
+      )}
+
+      {plugin.id === SECRET_FILES_PLUGIN_ID && <SecretFilesPluginSection enabled={plugin.enabled} />}
+      {plugin.id === EPHEMERAL_VMS_PLUGIN_ID && <BoxesPluginSection enabled={plugin.enabled} />}
+      {plugin.id === KNOWLEDGE_GRAPH_PLUGIN_ID && <KnowledgePluginSection enabled={plugin.enabled} />}
+      {plugin.id === GPT_IMAGE_PLUGIN_ID && <GptImagePluginSection enabled={plugin.enabled} />}
+
+      <SettingsSection title="About">
+        {plugin.updates && (
+          <>
+            <InfoRow
+              label="Version"
+              value={
+                plugin.current ? (
+                  <span>
+                    {engineLabel && <span className="text-neutral-400">{engineLabel} </span>}
+                    <span className="font-mono text-xs">v{plugin.current.version}</span>
+                    {relativeTime(plugin.current.installedAt) && (
+                      <span className="text-neutral-400"> · installed {relativeTime(plugin.current.installedAt)}</span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-neutral-400">Not installed</span>
+                )
+              }
+            />
+            {plugin.skippedVersion && (
+              <InfoRow label="Skipped" value={<span className="font-mono text-xs">v{plugin.skippedVersion}</span>} />
+            )}
+          </>
+        )}
+        <InfoRow
+          label="Made by"
+          value={
+            <>
+              {plugin.provider}
+              {" · "}
+              {sourceHref ? (
+                <a
+                  href={sourceHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex max-w-full items-center gap-1 rounded underline decoration-neutral-600 underline-offset-2 hover:text-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:-my-2.5 coarse:py-2.5"
+                >
+                  {plugin.source.label}
+                  <ExternalLink size={11} aria-hidden />
+                </a>
+              ) : (
+                plugin.source.label
+              )}
+            </>
+          }
+        />
+        {plugin.updates && (
+          <SettingRow
+            label="Updates"
+            description={
+              jobLabel ? (
+                <span role="status" className="inline-flex items-center gap-2 text-accent">
+                  <ActivityPulse size={8} /> {jobLabel}
+                </span>
+              ) : plugin.lastCheckAt && relativeTime(plugin.lastCheckAt) ? (
+                `Checked ${relativeTime(plugin.lastCheckAt)}.`
+              ) : (
+                "Never checked."
+              )
+            }
+          >
+            {controls.showRollback && plugin.previous && (
+              <Button size="sm" variant="ghost" disabled={!controls.rollback} onClick={onRollback}>
+                {spinner("rollback") ?? <RotateCcw size={13} />} Roll back to v{plugin.previous.version}
+              </Button>
+            )}
+            <Button size="sm" variant="outline" disabled={!controls.checkForUpdates} onClick={onCheck}>
+              {spinner("check") ?? <RefreshCw size={13} />} Check for updates
+            </Button>
+          </SettingRow>
+        )}
+        {plugin.lastError && (
+          <div className="px-4 py-3">
+            <Notice tone="warn" title={`The last update failed ${relativeTime(plugin.lastError.at)}`.trim()}>
+              <span className="break-words">{pluginErrorText(plugin.lastError)}</span>
+            </Notice>
+          </div>
+        )}
+        {boxIssues.length > 0 && <PluginBoxIssues issues={boxIssues} />}
+        {plugin.updates && plugin.current && (
+          <SettingRow
+            label="Remove downloads"
+            description={plugin.enabled ? "Turn the plugin off first." : "Frees the space it takes. Turning it on downloads it again."}
+          >
+            <Button size="sm" variant="outline" className="text-danger" disabled={!controls.removeDownloads} onClick={onRemove}>
+              {spinner("remove") ?? <Trash2 size={13} />} Remove
+            </Button>
           </SettingRow>
         )}
       </SettingsSection>
-    </div>
+    </>
   );
 };
 
@@ -614,63 +569,57 @@ const SecretFilesPluginSection: React.FC<{ enabled: boolean }> = ({ enabled }) =
 
   return (
     <>
-      <SettingsSection title="How it works">
-        <div className="space-y-2 px-4 py-3 text-sm leading-relaxed text-neutral-400">
-          <p>
-            <span className="text-neutral-200">Secrets.</span> Save passwords, tokens and keys once in the Secrets panel
-            of the right sidebar, for one project (and every clone of its repo) or for every project. Agents use them
-            without reading them: Orquester runs the command with the secret as an environment variable, on this server
-            or one of your machines, and masks the value in everything the agent sees. A command you allowed runs
-            without asking; any other one shows you an approval card, where "Always allow" adds it to the secret.
-          </p>
-          <p>
-            <span className="text-neutral-200">Secret files.</span> Each repo gets one vault per workspace holding its secret files (<code className="font-mono text-xs">.env</code>{" "}
-            files and any you add). Every clone of the repo in that workspace receives them and stays in sync; a clone
-            whose copy differs is flagged so you can push it to the vault or reset it.
-          </p>
-          <p>
-            Values never leave the server: Orquester only shows file names, variable names and what changed. Files git
-            tracks are skipped. Set a repo up from its ⋯ menu in the sidebar, under Secret files….
-          </p>
+      <SettingsSection title="How it works" bare>
+        <div className="grid gap-x-8 gap-y-4 text-pretty text-xs leading-relaxed text-neutral-400 sm:grid-cols-2">
+          <div>
+            <p className="pb-1 text-ui font-medium text-neutral-100">Secrets</p>
+            <p>
+              Save a password, token or key once, in the Secrets panel of the right sidebar. Agents run commands with it and
+              never read it: Orquester puts it in the command's environment and masks it in everything they see. A command
+              you haven't allowed asks you first.
+            </p>
+          </div>
+          <div>
+            <p className="pb-1 text-ui font-medium text-neutral-100">Secret files</p>
+            <p>
+              Each repo keeps one vault per workspace with its <code className="font-mono text-neutral-300">.env</code> files and
+              any you add. Every clone gets them and stays in sync; one that differs is flagged, to push or reset. Set it up
+              from the repo's ⋯ menu in the sidebar.
+            </p>
+          </div>
         </div>
+        <p className="mt-4 max-w-[65ch] text-pretty text-xs leading-relaxed text-neutral-400">
+          Values never leave the server: Orquester shows only file names, variable names and what changed. Files that git
+          tracks are skipped.
+        </p>
       </SettingsSection>
 
       {enabled && (
         <SettingsSection title="Vaults">
           {rows.length === 0 ? (
             <EmptyState
-              icon={<KeyRound size={18} />}
+              icon={<KeyRound size={20} />}
               title="No vaults yet"
-              description="Open a repo group's ⋯ menu in the sidebar and choose Secret files… to set one up."
+              description="Open a repo's ⋯ menu in the sidebar and choose Secret files… to set one up."
             />
           ) : (
-            <ul aria-label="Secret file vaults" className="divide-y divide-neutral-800/80">
-              {rows.map((row) => (
-                <li
-                  key={`${row.workspace}\u0000${row.repoKey}`}
-                  className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5"
-                >
-                  <div className="min-w-0 flex-1 basis-40">
-                    <p className="truncate text-sm text-neutral-100" title={row.repoKey}>
-                      {row.label}
-                    </p>
-                    <p className="truncate text-xs text-neutral-500">
-                      {row.workspace} · {row.fileCount} {row.fileCount === 1 ? "file" : "files"}
-                    </p>
-                  </div>
-                  {row.clonesNeedingAttention > 0 ? (
-                    <Badge tone="warn">
-                      {row.clonesNeedingAttention} {row.clonesNeedingAttention === 1 ? "clone needs" : "clones need"} attention
-                    </Badge>
-                  ) : (
-                    <Badge tone="ok">In sync</Badge>
-                  )}
-                  <Button size="sm" variant="outline" aria-label={`Open secret files of ${row.label}`} onClick={() => setOpen(row)}>
-                    Open
-                  </Button>
-                </li>
-              ))}
-            </ul>
+            rows.map((row) => (
+              <LinkRow
+                key={`${row.workspace}\u0000${row.repoKey}`}
+                ariaLabel={`Open secret files of ${row.label}`}
+                label={<span title={row.repoKey}>{row.label}</span>}
+                description={`${row.workspace} · ${row.fileCount} ${row.fileCount === 1 ? "file" : "files"}`}
+                onOpen={() => setOpen(row)}
+              >
+                {row.clonesNeedingAttention > 0 ? (
+                  <Badge tone="warn">
+                    {row.clonesNeedingAttention} {row.clonesNeedingAttention === 1 ? "clone needs" : "clones need"} attention
+                  </Badge>
+                ) : (
+                  <span className="shrink-0 text-xs text-neutral-400">In sync</span>
+                )}
+              </LinkRow>
+            ))
           )}
         </SettingsSection>
       )}

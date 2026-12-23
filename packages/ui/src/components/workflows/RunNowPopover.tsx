@@ -13,9 +13,11 @@ import { AlertTriangle, Loader2, Play } from "lucide-react";
 import type { WorkflowInputError } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
+import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
 import { WorkflowSheet } from "./phone/WorkflowSheet";
 import { Popover } from "./ui/Popover";
-import { SmallButton } from "./ui/controls";
+import { SmallButton, TextArea } from "./ui/controls";
 
 export type RunNowResult =
   | { ok: true; runId: string | null; skipped?: "overlap" | "missed"; /** Why, in the daemon's words (a previous run waits on a gate). */ skipDetail?: string }
@@ -71,25 +73,22 @@ export const RunNowPopover: React.FC<RunNowPopoverProps> = ({ open, anchor, onCl
   };
 
   const runButton = (
-    <SmallButton
-      variant="solid"
-      icon={busy ? <Loader2 size={12} aria-hidden className="motion-safe:animate-spin" /> : <Play size={12} aria-hidden />}
-      onClick={() => void run(false)}
-      disabled={busy}
-      className={cn(phone ? "h-11 flex-1 text-[14px]" : "coarse:h-10 coarse:px-3.5")}
-    >
+    <Button type="button" onClick={() => void run(false)} disabled={busy} className={cn(phone && "h-11 flex-1 text-sm coarse:h-11")}>
+      {busy ? <Loader2 size={13} aria-hidden className="motion-safe:animate-spin" /> : <Play size={13} aria-hidden className="fill-current" />}
       {busy ? "Starting…" : "Run"}
-    </SmallButton>
+    </Button>
   );
 
   const fields = (
     <>
-      <textarea
+      <TextArea
         value={text}
-        onChange={(event) => {
-          setText(event.target.value);
+        onValue={(next) => {
+          setText(next);
           setError(null);
         }}
+        mono
+        invalid={error !== null}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
@@ -97,37 +96,32 @@ export const RunNowPopover: React.FC<RunNowPopoverProps> = ({ open, anchor, onCl
           }
         }}
         rows={6}
-        spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
         autoFocus={!phone}
         aria-label="Run input as JSON"
         aria-invalid={error ? true : undefined}
         placeholder={'{ "ticket": "PROJ-123" }'}
-        className={cn(
-          "w-full resize-y rounded-md border bg-neutral-950/60 px-2.5 py-2 font-mono leading-5 text-neutral-100 placeholder:text-neutral-600 focus:outline-none",
-          phone ? "min-h-32 text-[16px]" : "text-[12px] coarse:text-[16px]",
-          error ? "border-danger/60" : "border-neutral-800 focus:border-neutral-600"
-        )}
+        className={cn(phone && "min-h-32 text-base")}
       />
       {error ? (
-        <p role="alert" className="text-[11px] leading-4 text-danger [overflow-wrap:anywhere]">
+        <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">
           {error}
         </p>
       ) : null}
       {blockingErrors > 0 ? (
-        <p className="flex items-start gap-1.5 text-[11px] leading-4 text-warn">
-          <AlertTriangle size={12} aria-hidden className="mt-0.5 shrink-0" />
+        <p className="flex items-start gap-1.5 text-xs text-warn">
+          <AlertTriangle size={13} aria-hidden className="mt-0.5 shrink-0" />
           <span className="min-w-0">
-            {blockingErrors === 1 ? "1 problem" : `${blockingErrors} problems`} may stop the run — see the red badges.
+            {blockingErrors === 1 ? "1 problem" : `${blockingErrors} problems`} may stop the run: see the red badges.
           </span>
         </p>
       ) : null}
       {skipped ? (
-        <div role="status" className="rounded-lg border border-warn/40 bg-warn-soft/20 px-2.5 py-2 text-[11.5px] leading-4 text-warn [overflow-wrap:anywhere]">
+        <div role="status" className="rounded-lg bg-warn-soft/25 px-3 py-2.5 text-xs text-neutral-200 [overflow-wrap:anywhere]">
           {skipped.detail ? `This run was skipped: ${skipped.detail}.` : "It is already running, so this run was skipped (overlap: skip)."}
           <div className="mt-2">
-            <SmallButton onClick={() => void run(true)} disabled={busy} className={cn(phone ? "h-10 px-3 text-[13px]" : "coarse:h-10")}>
+            <SmallButton onClick={() => void run(true)} disabled={busy} className={cn(phone ? "h-10 px-3 text-ui" : "coarse:h-10")}>
               Run anyway
             </SmallButton>
           </div>
@@ -137,8 +131,8 @@ export const RunNowPopover: React.FC<RunNowPopoverProps> = ({ open, anchor, onCl
   );
 
   const intro = (
-    <p className={cn("text-neutral-500", phone ? "text-[13px] leading-5" : "text-[11.5px] leading-4")}>
-      Optional input, read as <code className="text-neutral-400">{"{{ trigger.input }}"}</code>. Runs even while the workflow is disabled.
+    <p className={cn("text-neutral-400", phone ? "text-ui" : "text-xs")}>
+      Optional input, read as <code className="font-mono text-neutral-200">{"{{ trigger.input }}"}</code>. It runs even while the workflow is off.
     </p>
   );
 
@@ -164,12 +158,12 @@ export const RunNowPopover: React.FC<RunNowPopoverProps> = ({ open, anchor, onCl
     >
       <div className="min-h-0 space-y-3 overflow-y-auto p-3">
         <div>
-          <div className="text-[13px] font-medium text-neutral-100">Run now</div>
+          <div className="pb-0.5 text-sm font-medium text-neutral-50">Run now</div>
           {intro}
         </div>
         {fields}
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[10.5px] text-neutral-600 coarse:invisible">⌘/Ctrl Enter</span>
+        <div className="flex items-center justify-end gap-2.5">
+          <Kbd>⌘/Ctrl Enter</Kbd>
           {runButton}
         </div>
       </div>

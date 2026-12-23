@@ -7,7 +7,7 @@ import { providerAbbreviation } from "./providers.logic";
 export const ProviderTile: React.FC<{ provider: Pick<BoxProviderInfo, "id" | "label"> }> = ({ provider }) => (
   <span
     aria-hidden
-    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-neutral-800/80 text-[11px] font-semibold tracking-tight text-neutral-300"
+    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-neutral-800/70 text-micro font-medium text-neutral-300"
   >
     {providerAbbreviation(provider)}
   </span>

@@ -82,11 +82,6 @@ export interface GridTracks {
   rows: number[];
 }
 
-/** Minimum grid column width (px) enforced during a drag. */
-export const GRID_MIN_COL_PX = 140;
-/** Minimum grid row height (px) enforced during a drag. */
-export const GRID_MIN_ROW_PX = 100;
-
 /**
  * Upper bound on a single stored track weight. Weights are relative fractions
  * normalized at render, so their magnitude is meaningless — but an absurd finite

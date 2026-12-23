@@ -1,5 +1,5 @@
 /**
- * The History panel's small shared pieces: the diff counts, the files chip,
+ * The History panel's small shared pieces: the timeline, the diff counts,
  * the Insert / Send pair (styled as the Saved prompts panel's), the card's
  * secondary actions, its one feedback line, and the inline rewind confirm.
  * Presentational only — every piece takes props, so the render check needs no
@@ -13,8 +13,8 @@ import type { DiffSummary } from "../../../lib/prompt-history/checkpoints.logic"
 import { cn } from "../../../lib/cn";
 import { RewindConfirmPanel } from "../../agent-chat/composer/RewindControl";
 import { Button } from "../../ui";
-import { RailChip } from "../primitives";
-import { diffSummaryTitle, filesLabel, previewText, type Feedback } from "./history-format";
+import { RailSectionLabel, railCardClass } from "../primitives";
+import { dayLabel, diffSummaryTitle, filesLabel, previewText, rewindCost, type Feedback } from "./history-format";
 
 /**
  * A disabled button still answers the pointer, so its title — the reason it
@@ -23,6 +23,77 @@ import { diffSummaryTitle, filesLabel, previewText, type Feedback } from "./hist
  * cancelled so it does not read as clickable.
  */
 const DISABLED_EXPLAINS_ITSELF = "disabled:pointer-events-auto disabled:cursor-not-allowed";
+
+/** What a point of the timeline stands for: a turn that changed files, one that did not, a message that joined one. */
+export type TimelinePoint = "changes" | "turn" | "joined";
+
+/**
+ * One moment of the timeline: its point on the line, and the row that opens
+ * in place beside it. The line runs on from row to row and
+ * ends at the day's last point.
+ */
+export function TimelineItem({
+  point,
+  expanded,
+  children,
+  ...rest
+}: {
+  point: TimelinePoint;
+  expanded: boolean;
+  children: React.ReactNode;
+} & React.HTMLAttributes<HTMLDivElement>): React.ReactElement {
+  return (
+    <div
+      data-moment=""
+      className="group/moment relative pl-5 [&:not(:has(+[data-moment]))>[data-line]]:bottom-auto [&:not(:has(+[data-moment]))>[data-line]]:h-4"
+      {...rest}
+    >
+      <span aria-hidden data-line="" className="absolute bottom-0 left-[5.5px] top-0 w-px bg-neutral-800" />
+      <span
+        aria-hidden
+        className={cn(
+          // Ringed in the pane's own tone, so the line stops short of it.
+          "absolute left-1.5 top-[1.0625rem] coarse:top-[1.1875rem] -translate-x-1/2 -translate-y-1/2 rounded-full ring-[3px] ring-neutral-950 transition-colors duration-150",
+          point === "joined" ? "h-1.5 w-1.5" : "h-2 w-2",
+          expanded
+            ? "bg-accent"
+            : point === "changes"
+              ? "bg-neutral-400 can-hover:group-hover/moment:bg-neutral-200"
+              : "bg-neutral-600 can-hover:group-hover/moment:bg-neutral-400"
+        )}
+      />
+      <div className={railCardClass(expanded)}>{children}</div>
+    </div>
+  );
+}
+
+/**
+ * Rows, newest first, under the day each happened. `stamp` may be no date:
+ * that row stays with the ones before it.
+ */
+export function timelineRows<T>(
+  items: readonly T[],
+  stampOf: (item: T) => string,
+  keyOf: (item: T) => string,
+  render: (item: T) => React.ReactNode,
+  now: Date = new Date()
+): React.ReactNode[] {
+  const rows: React.ReactNode[] = [];
+  let day = "";
+  for (const item of items) {
+    const label = dayLabel(stampOf(item), now);
+    if (label !== "" && label !== day) {
+      day = label;
+      rows.push(
+        <RailSectionLabel key={`day:${label}:${keyOf(item)}`} className={rows.length > 0 ? "px-1 pb-1.5 pt-4" : "px-1 pb-1.5 pt-1"}>
+          {label}
+        </RailSectionLabel>
+      );
+    }
+    rows.push(render(item));
+  }
+  return rows;
+}
 
 /** "+20 −4" in the diff colours the timeline's changed-files card uses; zero counts are left out. */
 export function DiffStat({
@@ -36,7 +107,7 @@ export function DiffStat({
 }): React.ReactElement | null {
   if (additions <= 0 && deletions <= 0) return null;
   return (
-    <span className={cn("ac-tabular shrink-0 font-mono text-[10px]", className)}>
+    <span className={cn("shrink-0 font-mono text-micro tabular-nums", className)}>
       {additions > 0 ? <span className="text-[color:var(--diff-add-fg)]">+{additions}</span> : null}
       {additions > 0 && deletions > 0 ? " " : null}
       {deletions > 0 ? <span className="text-[color:var(--diff-del-fg)]">−{deletions}</span> : null}
@@ -47,10 +118,10 @@ export function DiffStat({
 /** "3 files +20 −4", or "No file changes". */
 export function DiffSummaryChip({ summary }: { summary: DiffSummary }): React.ReactElement {
   return (
-    <RailChip title={diffSummaryTitle(summary)} className="shrink-0">
-      <span>{filesLabel(summary.fileCount)}</span>
+    <span title={diffSummaryTitle(summary)} className="inline-flex shrink-0 items-center gap-1.5 text-micro tabular-nums text-neutral-400">
+      {filesLabel(summary.fileCount)}
       <DiffStat additions={summary.additions} deletions={summary.deletions} />
-    </RailChip>
+    </span>
   );
 }
 
@@ -84,17 +155,17 @@ export function DeliveryButtons({
         onClick={onInsert}
         disabled={disabled}
         title={disabledReason ?? "Insert into the chat's message box"}
-        className={cn("w-full", sheet ? "h-10" : "coarse:h-10", DISABLED_EXPLAINS_ITSELF, "disabled:hover:bg-neutral-200")}
+        className={cn("w-full", sheet ? "h-10" : "coarse:h-10", DISABLED_EXPLAINS_ITSELF, "disabled:hover:bg-accent-solid")}
       >
         Insert
       </Button>
       <Button
         type="button"
-        variant="outline"
+        variant="secondary"
         onClick={onSend}
         disabled={disabled}
         title={disabledReason ?? "Send to the chat as your message"}
-        className={cn("w-full", sheet ? "h-10" : "coarse:h-10", DISABLED_EXPLAINS_ITSELF, "disabled:hover:bg-transparent")}
+        className={cn("w-full", sheet ? "h-10" : "coarse:h-10", DISABLED_EXPLAINS_ITSELF, "disabled:hover:bg-neutral-800")}
       >
         Send
         <ArrowUpRight size={14} aria-hidden />
@@ -118,7 +189,7 @@ export interface CardActionProps {
   sheet?: boolean;
 }
 
-/** One of a card's small secondary actions: Save as prompt, Jump to, View diff, Rewind to here. */
+/** One of a card's small secondary actions: Save as prompt, Jump to, View diff. */
 export const CardAction = React.forwardRef<HTMLButtonElement, CardActionProps>(function CardAction(
   { icon, label, onClick, disabled = false, title, busy = false, busyLabel, sheet = false },
   ref
@@ -133,8 +204,8 @@ export const CardAction = React.forwardRef<HTMLButtonElement, CardActionProps>(f
       aria-busy={busy ? true : undefined}
       title={title ?? label}
       className={cn(
-        "gap-1.5 text-xs font-normal text-neutral-400 hover:text-neutral-100",
-        sheet ? "h-9 px-2.5" : "h-7 px-2 coarse:h-9 coarse:px-2.5",
+        "gap-1.5 text-xs font-normal text-neutral-300",
+        sheet ? "h-10 px-2.5" : "h-7 px-2 coarse:h-10 coarse:px-2.5",
         DISABLED_EXPLAINS_ITSELF,
         "disabled:hover:bg-transparent disabled:hover:text-neutral-400"
       )}
@@ -212,8 +283,8 @@ export function FeedbackLine({ feedback }: { feedback: Feedback | null }): React
       {feedback.text}
     </p>
   ) : (
-    <p role="status" className="flex items-center gap-1 text-xs text-neutral-400">
-      <Check size={12} aria-hidden className="shrink-0" />
+    <p role="status" className="flex animate-fade-in items-center gap-1 text-xs text-neutral-300 motion-reduce:animate-none">
+      <Check size={13} aria-hidden className="shrink-0 text-ok" />
       {feedback.text}
     </p>
   );
@@ -288,26 +359,44 @@ export function useRewindPhase(): RewindPhaseControls {
   return { phase, buttonRef, ...transitions };
 }
 
-/** The "Rewind to here" action: disabled with the reason while busy, spinning while it runs. */
+/**
+ * Going back to this point, apart from the everyday actions because it is not
+ * one: what it does is written on it before it is pressed, and while it must
+ * wait it says why. The confirm takes its place.
+ */
 export function RewindAction({
   rewind,
   sheet = false
 }: {
   rewind: RewindView;
   sheet?: boolean;
-}): React.ReactElement {
+}): React.ReactElement | null {
+  if (rewind.phase === "confirm") return null;
+  const running = rewind.phase === "running";
   return (
-    <CardAction
+    <button
       ref={rewind.buttonRef}
-      sheet={sheet}
-      icon={<Undo2 size={13} strokeWidth={1.8} aria-hidden />}
-      label="Rewind to here"
+      type="button"
       onClick={rewind.onStart}
-      disabled={rewind.busyReason !== null || rewind.phase === "confirm"}
+      disabled={rewind.busyReason !== null || running}
+      aria-busy={running ? true : undefined}
       title={rewind.busyReason ?? "Rewind the chat to just before this prompt"}
-      busy={rewind.phase === "running"}
-      busyLabel="Rewinding…"
-    />
+      className={cn(
+        "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-150 can-hover:enabled:hover:bg-neutral-800",
+        "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed",
+        sheet ? "min-h-11 py-2" : "coarse:min-h-11 coarse:py-2"
+      )}
+    >
+      <span className={cn("mt-0.5 shrink-0", rewind.busyReason !== null ? "text-neutral-600" : "text-neutral-300")}>
+        {running ? <Spinner size={14} /> : <Undo2 size={14} strokeWidth={1.8} aria-hidden />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className={cn("block text-xs font-medium", rewind.busyReason !== null ? "text-neutral-500" : "text-neutral-100")}>
+          {running ? "Rewinding…" : "Rewind to here"}
+        </span>
+        <span className="block text-micro text-neutral-500">{rewind.busyReason ?? rewindCost(rewind.droppedTurnCount)}</span>
+      </span>
+    </button>
   );
 }
 
@@ -327,7 +416,6 @@ export function RewindConfirm({
   if (rewind.phase !== "confirm") return null;
   return (
     <div
-      className="rounded-lg border border-neutral-800 bg-neutral-950/60 p-1.5"
       onKeyDown={(event) => {
         // Escape takes the confirm back, and only that: stopped here, it
         // neither closes the card nor leaves the dock or closes the sheet.
@@ -338,13 +426,16 @@ export function RewindConfirm({
         }
       }}
     >
-      <RewindConfirmPanel
-        text={previewText(text)}
-        droppedTurnCount={rewind.droppedTurnCount}
-        busy={rewind.busyReason !== null}
-        onBack={rewind.onCancel}
-        onConfirm={rewind.onConfirm}
-      />
+      {/* The panel's own padding, taken back: it lines up with the card. */}
+      <div className="-mx-1 animate-fade-in motion-reduce:animate-none">
+        <RewindConfirmPanel
+          text={previewText(text)}
+          droppedTurnCount={rewind.droppedTurnCount}
+          busy={rewind.busyReason !== null}
+          onBack={rewind.onCancel}
+          onConfirm={rewind.onConfirm}
+        />
+      </div>
     </div>
   );
 }

@@ -1,28 +1,26 @@
 import React from "react";
-import { MessagesSquare, Plus } from "lucide-react";
-import type { AgentConversationSummary, RegistryEntry } from "@orquester/api";
+import { FolderTree, GitBranch, Globe, ListTodo, Monitor, PenTool } from "lucide-react";
+import { EXCALIDRAW_PLUGIN_ID, type AgentConversationSummary, type RegistryEntry } from "@orquester/api";
+import { CHROMIUM_FAMILY_IDS } from "@orquester/registry";
 import { getRegistryIcon } from "../../icons";
 import { useProjectBox } from "../boxes/surfaces/box-data";
+import { boxShellChoices, newTabMenuGates } from "../boxes/surfaces/box-surfaces.logic";
+import { browserMenuEntry } from "../browser/browser-tab.logic";
+import { parseTodoMarkdown } from "../todo/todo-markdown";
 import { useRegistry } from "../../hooks";
 import { useAppStore } from "../../store/app";
 import { launchWithNotice } from "../../lib/launch-notice";
 import { relativeTime } from "../../lib/relative-time";
 import { resumeAccountId } from "../../lib/resume-account";
 import { canOpenChat, isResumableByInstalledAgent } from "../../lib/session-kind";
-import { runtimeModeForAgent } from "../../lib/chat-prefs";
+import { RUNTIME_MODE_LABELS, runtimeModeForAgent } from "../../lib/chat-prefs";
+import { isGlobalPluginEnabled } from "../../lib/plugins-state";
 import { resolveLaunchModel } from "../../lib/launch-models";
 import { useProviderSnapshot } from "../../lib/agent-chat/hooks";
 import { cn } from "../../lib/cn";
-
-const SkeletonRow: React.FC = () => (
-  <div className="flex items-center gap-3 rounded-lg px-3 py-2.5">
-    <div className="h-7 w-7 shrink-0 animate-pulse rounded-md bg-neutral-800/70" />
-    <div className="min-w-0 flex-1 space-y-1.5">
-      <div className="h-3 w-2/5 animate-pulse rounded bg-neutral-800/70" />
-      <div className="h-2.5 w-1/5 animate-pulse rounded bg-neutral-800/50" />
-    </div>
-  </div>
-);
+import { Button } from "../ui/button";
+import { SkeletonRows } from "../ui/skeleton";
+import { MainRow, Section, ShowMore, VIEW_COLUMN } from "./parts";
 
 /**
  * The model a launch from this surface uses.
@@ -42,53 +40,74 @@ function useLaunchModel(refId: string): string | null {
   return resolveLaunchModel({ snapshot, preferred });
 }
 
-/** Quick start: one click, this agent's default model, nothing else pinned. */
-const QuickStartButton: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
+/**
+ * One agent, one click to a new chat with its default model and nothing else
+ * pinned (the account is the "+" menu's choice; the composer changes the rest).
+ * Its second line says what the click launches with. `lead` is the project's
+ * usual agent: a larger card with the page's one filled button on it.
+ */
+const StartChat: React.FC<{ agent: RegistryEntry; lead?: boolean }> = ({ agent, lead = false }) => {
   const openTab = useAppStore((s) => s.openTab);
   const setNotice = useAppStore((s) => s.setNotice);
   const chatPrefs = useAppStore((s) => s.chatPrefs);
   const model = useLaunchModel(agent.id);
+  const snapshot = useProviderSnapshot(agent.id);
   const launchSelectionFor = useAppStore((s) => s.launchSelectionFor);
-  const refId = agent.id;
+  const [starting, setStarting] = React.useState(false);
+  const mode = runtimeModeForAgent(chatPrefs, agent.id);
+  const known = snapshot?.models.find((entry) => entry.slug === model);
+  const modelName = known?.shortName ?? known?.name ?? model;
+  const launchesWith = [modelName, RUNTIME_MODE_LABELS[mode]].filter(Boolean).join(" · ");
+
+  const start = () => {
+    if (!model) {
+      setNotice({
+        title: agent.name,
+        message: "Still loading this agent's models. Try again in a moment."
+      });
+      return;
+    }
+    setStarting(true);
+    const opened = openTab({
+      kind: "agent-chat",
+      refId: agent.id,
+      title: agent.name,
+      // The host requires a model by name: this agent's own default.
+      chat: { modelSelection: launchSelectionFor(agent.id, model), runtimeMode: mode }
+    });
+    launchWithNotice(opened, agent.name);
+    void opened.catch(() => undefined).finally(() => setStarting(false));
+  };
 
   return (
     <button
       type="button"
-      // No account pin: that is the "+" menu's chip. The model is not a pin
-      // either — it is this agent's own default, which the host requires us to
-      // name.
-      onClick={() => {
-        if (!model) {
-          setNotice({
-            title: agent.name,
-            message: "Still loading this agent's models — try again in a moment."
-          });
-          return;
-        }
-        launchWithNotice(
-          openTab({
-            kind: "agent-chat",
-            refId: agent.id,
-            title: agent.name,
-            chat: {
-              modelSelection: launchSelectionFor(refId, model),
-              runtimeMode: runtimeModeForAgent(chatPrefs, agent.id)
-            }
-          }),
-          agent.name
-        );
-      }}
-      title={`New ${agent.name} chat`}
+      onClick={start}
+      disabled={starting}
+      aria-busy={starting || undefined}
+      title={[`New ${agent.name} chat`, launchesWith].join(": ")}
       className={cn(
-        "flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-neutral-800 px-2.5 py-1.5 text-[12px] text-neutral-400",
-        "transition-colors hover:border-neutral-700 hover:bg-neutral-900 hover:text-neutral-200 active:bg-neutral-800",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-        "coarse:min-h-10 coarse:px-3 coarse:text-[13px]"
+        "group flex min-w-0 items-center gap-3 text-left transition-colors duration-150",
+        "bg-neutral-900 can-hover:hover:bg-neutral-800/80 active:bg-neutral-800",
+        "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none",
+        lead ? "col-span-full rounded-xl p-3 pl-4 sm:gap-4" : "rounded-lg px-3 py-2.5"
       )}
     >
-      <Plus size={12} className="shrink-0" aria-hidden />
-      <span className="shrink-0">{getRegistryIcon("agent", agent.id, 13)}</span>
-      <span className="truncate">{agent.name}</span>
+      <span className="flex shrink-0 items-center justify-center">{getRegistryIcon("agent", agent.id, lead ? 28 : 18)}</span>
+      <span className="min-w-0 flex-1">
+        <span className={cn("block truncate font-medium text-neutral-100", lead ? "text-read" : "text-ui")}>{agent.name}</span>
+        <span className="block truncate text-xs text-neutral-400">{lead ? launchesWith : modelName}</span>
+      </span>
+      {lead ? (
+        <span
+          aria-hidden
+          className="flex h-9 shrink-0 items-center rounded-md bg-accent-solid px-4 text-ui font-medium text-accent-ink transition-colors duration-150 can-hover:group-hover:bg-accent-solid-hover coarse:h-10"
+        >
+          {starting ? "Starting…" : "New chat"}
+        </span>
+      ) : starting ? (
+        <span className="shrink-0 text-xs text-neutral-400">Starting…</span>
+      ) : null}
     </button>
   );
 };
@@ -112,7 +131,7 @@ const ResumeRow: React.FC<{
     if (!model) {
       setNotice({
         title: agentName,
-        message: "Still loading this agent's models — try again in a moment."
+        message: "Still loading this agent's models. Try again in a moment."
       });
       return;
     }
@@ -141,40 +160,19 @@ const ResumeRow: React.FC<{
     if (onPicked) void opened.then((session) => session && onPicked(), () => undefined);
   };
 
+  const preview = conversation.preview?.trim();
   return (
-    <button
-      type="button"
+    <MainRow
       onClick={resume}
-      title={conversation.preview || conversation.title}
-      className={cn(
-        "flex w-full min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors",
-        "hover:bg-neutral-900 active:bg-neutral-800/70",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
-      )}
-    >
-      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-neutral-900 text-neutral-400">
-        {getRegistryIcon("agent", conversation.agentRefId, 15)}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] text-neutral-200">{conversation.title}</span>
-        <span className="block truncate text-[11px] text-neutral-500">{agentName}</span>
-      </span>
-      <span className="shrink-0 text-[11px] tabular-nums text-neutral-500">
-        {relativeTime(conversation.updatedAt)}
-      </span>
-    </button>
+      title={preview || conversation.title}
+      icon={getRegistryIcon("agent", conversation.agentRefId, 16)}
+      label={conversation.title || "Untitled conversation"}
+      detail={preview && preview !== conversation.title ? `${agentName} · ${preview}` : agentName}
+      aside={relativeTime(conversation.updatedAt)}
+    />
   );
 };
 
-/**
- * Shown instead of a bare "no tabs open" message when a project has none: the
- * past agent conversations for this project, newest first, one click from
- * resuming — plus a quick-start row for the installed agents.
- *
- * The scan is server-side and slow-ish (~1s on a busy project), so it goes
- * through the store's per-project cache; a missing cache entry (not an empty
- * array) is what "still loading" means here.
- */
 /**
  * The resumable-conversation list on its own, so an EMPTY chat tab can offer
  * it too: a fresh thread has nothing to show, and "resume" otherwise lives
@@ -225,8 +223,8 @@ export const RecentConversationsList: React.FC<{
   const agentName = (refId: string) => agents.find((a) => a.id === refId)?.name ?? refId;
 
   return (
-    <div className="space-y-0.5">
-      {cached === undefined && Array.from({ length: 4 }, (_, i) => <SkeletonRow key={i} />)}
+    <div className="min-w-0">
+      {cached === undefined && <SkeletonRows rows={4} label="Loading conversations" />}
       {cached !== undefined && resumable.length === 0 ? empty ?? null : null}
       {visible.map((conversation) => (
         <ResumeRow
@@ -236,91 +234,211 @@ export const RecentConversationsList: React.FC<{
           onPicked={onPicked}
         />
       ))}
-      {hidden > 0 && limit !== undefined ? (
-        <button
-          type="button"
-          onClick={() => setShown((count) => count + limit)}
-          className={cn(
-            "mt-1 flex w-full items-center justify-center rounded-lg border border-neutral-800 px-3 py-2 text-[12px] text-neutral-400",
-            "transition-colors hover:border-neutral-700 hover:bg-neutral-900 hover:text-neutral-200 active:bg-neutral-800",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10"
-          )}
-        >
-          Load more conversations ({hidden} more)
-        </button>
-      ) : null}
+      {limit !== undefined ? <ShowMore count={Math.min(hidden, limit)} onClick={() => setShown((count) => count + limit)} /> : null}
     </div>
   );
 };
 
+/** One of the project's other tools, open in a click. */
+const ToolButton: React.FC<{ icon: React.ReactNode; label: string; note?: string; title?: string; onClick: () => void }> = ({
+  icon,
+  label,
+  note,
+  title,
+  onClick
+}) => (
+  <button
+    type="button"
+    onClick={onClick}
+    title={title}
+    className={cn(
+      "flex h-8 min-w-0 max-w-full items-center gap-2 rounded-md bg-neutral-900 px-3 text-ui text-neutral-200 transition-colors duration-150",
+      "can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-50 active:bg-neutral-800",
+      "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:h-10"
+    )}
+  >
+    <span className="flex shrink-0 text-neutral-400">{icon}</span>
+    <span className="min-w-0 truncate">{label}</span>
+    {note ? <span className="shrink-0 text-xs tabular-nums text-neutral-500">{note}</span> : null}
+  </button>
+);
+
+/**
+ * The rest of the "+" menu, at hand: a terminal, files, git and whatever else
+ * this project and this connection can open (the same gates as `NewTabMenu`),
+ * then the project's to-do lists with what is left in each.
+ */
+const ProjectTools: React.FC<{ projectPath: string }> = ({ projectPath }) => {
+  const registry = useRegistry();
+  const api = useAppStore((s) => s.api);
+  const openTab = useAppStore((s) => s.openTab);
+  const openFileBrowser = useAppStore((s) => s.openFileBrowser);
+  const openGit = useAppStore((s) => s.openGit);
+  const openBrowser = useAppStore((s) => s.openBrowser);
+  const openLaunchDialog = useAppStore((s) => s.openLaunchDialog);
+  const desktopReady = useAppStore((s) => s.desktopHost?.available === true);
+  const createTodo = useAppStore((s) => s.createTodo);
+  const openTodo = useAppStore((s) => s.openTodo);
+  const createWhiteboard = useAppStore((s) => s.createWhiteboard);
+  const whiteboardsOn = useAppStore((s) => isGlobalPluginEnabled(s.plugins, EXCALIDRAW_PLUGIN_ID));
+  const todos = useAppStore((s) => s.todos);
+  const box = useProjectBox(projectPath);
+  const gates = newTabMenuGates(box?.info);
+  const shell = boxShellChoices(
+    registry.shells.filter((entry) => entry.enabled),
+    box?.info.kind ?? null
+  )[0];
+  const browser = browserMenuEntry({
+    hasChannel: !!api?.browserChannel(),
+    hostChromium: registry.browsers.some((entry) => entry.enabled && CHROMIUM_FAMILY_IDS.has(entry.id)),
+    boxKind: box?.info.kind ?? null
+  });
+  const desktops = gates.showDesktops && (desktopReady || gates.desktopsInVm) && !!api && api.desktopSocketUrl("/") !== null;
+  const lists = React.useMemo(
+    () =>
+      todos
+        .filter((todo) => todo.scope === "project" && todo.refKey === projectPath)
+        .map((todo) => ({ todo, left: parseTodoMarkdown(todo.body).filter((item) => !item.checked).length })),
+    [todos, projectPath]
+  );
+
+  return (
+    <Section title="Open a tool" className="flex flex-wrap gap-1.5">
+      {shell ? (
+        <ToolButton
+          icon={getRegistryIcon("shell", shell.id, 14)}
+          label="Terminal"
+          title={shell.name}
+          onClick={() => launchWithNotice(openTab({ kind: "shell", refId: shell.id, title: shell.name }), shell.name)}
+        />
+      ) : null}
+      <ToolButton icon={<FolderTree size={14} aria-hidden />} label="Files" onClick={openFileBrowser} />
+      <ToolButton icon={<GitBranch size={14} aria-hidden />} label="Git" onClick={openGit} />
+      {browser.kind === "open" ? (
+        <ToolButton icon={<Globe size={14} aria-hidden />} label="Browser" onClick={() => void openBrowser()} />
+      ) : null}
+      {desktops ? (
+        <ToolButton
+          icon={<Monitor size={14} aria-hidden />}
+          label="Desktop"
+          onClick={() => openLaunchDialog({ projectPath, targetDesktopId: null })}
+        />
+      ) : null}
+      {whiteboardsOn ? (
+        <ToolButton
+          icon={<PenTool size={14} aria-hidden />}
+          label="Whiteboard"
+          title="New whiteboard"
+          onClick={() => void createWhiteboard()}
+        />
+      ) : null}
+      {lists.length === 0 ? (
+        <ToolButton
+          icon={<ListTodo size={14} aria-hidden />}
+          label="To-do list"
+          title="New to-do list"
+          onClick={() => void createTodo("project", projectPath, "to-dos")}
+        />
+      ) : (
+        lists.map(({ todo, left }) => (
+          <ToolButton
+            key={todo.id}
+            icon={<ListTodo size={14} aria-hidden />}
+            label={todo.name}
+            note={left > 0 ? `${left} left` : undefined}
+            title={`Open ${todo.name}`}
+            onClick={() => openTodo(todo)}
+          />
+        ))
+      )}
+    </Section>
+  );
+};
+
+/** Newest conversations the overview lists before "Show n more". */
+const OVERVIEW_LIMIT = 10;
+
+/**
+ * A project with no tab open: start a chat (the agent used last, large; the
+ * others beside it), open one of the project's tools, or pick a past
+ * conversation up again.
+ */
 export const ProjectOverview: React.FC<{ projectPath: string }> = ({ projectPath }) => {
   const registry = useRegistry();
-  const loadAgentConversations = useAppStore((s) => s.loadAgentConversations);
-  const cached = useAppStore((s) => s.agentConversationsByProject[projectPath]);
-
-  React.useEffect(() => {
-    void loadAgentConversations(projectPath);
-  }, [projectPath, loadAgentConversations]);
-
-  const agents = registry.agents;
-  // Agent tabs are chat only (§1), so "quick start" lists exactly the installed
-  // entries an adapter can drive — a detect-only row has no launch path left.
   const box = useProjectBox(projectPath);
-  const quickStart = agents.filter((a) =>
+  // Agent tabs are chat only (§1), so this lists exactly the installed
+  // entries an adapter can drive — a detect-only row has no launch path left.
+  const agents = registry.agents.filter((a) =>
     a.enabled && canOpenChat(a.id) && !(box && a.chat?.adapter === "antigravity")
   );
 
-  /**
-   * A conversation is offerable when the entry that would run it is installed
-   * and has an adapter: chat resumes under the conversation's own HOME (§5.3).
-   */
-  const resumable = React.useMemo(() => {
-    const byId = new Map<string, RegistryEntry>(agents.map((a) => [a.id, a]));
-    return (cached ?? []).filter((c) => isResumableByInstalledAgent(c, byId));
-  }, [cached, agents]);
-
-  const agentName = (refId: string) => agents.find((a) => a.id === refId)?.name ?? refId;
+  // The agent of the newest conversation this client already knows: this
+  // project's when its list is cached, else any project's open chats. Read once
+  // per project — a card that changed places when the scan answers would take a
+  // click meant for another.
+  const [usual, setUsual] = React.useState<{ projectPath: string; refId: string | null } | null>(null);
+  if (usual?.projectPath !== projectPath) {
+    const { agentConversationsByProject, sessions } = useAppStore.getState();
+    const newestChat = sessions
+      .filter((session) => session.kind === "agent-chat")
+      .reduce<(typeof sessions)[number] | null>((at, s) => (at && at.createdAt >= s.createdAt ? at : s), null);
+    setUsual({
+      projectPath,
+      refId: agentConversationsByProject[projectPath]?.[0]?.agentRefId ?? newestChat?.refId ?? null
+    });
+  }
+  const lead = agents.find((agent) => agent.id === usual?.refId) ?? agents[0];
+  const others = agents.filter((agent) => agent !== lead);
+  const name = projectPath.split(/[\\/]/).filter(Boolean).at(-1) ?? projectPath;
 
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col px-3 py-5 sm:px-6 sm:py-8 short:!py-3">
-      <div className="mb-3 shrink-0 px-3 sm:px-0">
-        <h2 className="text-sm font-medium text-neutral-200">Recent conversations</h2>
-        <p className="mt-0.5 text-xs text-neutral-500">
-          Pick one up where you left off, or start something new below.
-        </p>
-      </div>
-
-      <div className="-mx-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-1">
-        {cached === undefined && Array.from({ length: 4 }, (_, i) => <SkeletonRow key={i} />)}
-
-        {cached !== undefined && resumable.length === 0 && (
-          <div className="flex h-full flex-col items-center justify-center gap-3 px-3 py-10 text-center short:py-4">
-            <MessagesSquare size={32} strokeWidth={1.25} className="text-neutral-700 short:hidden" aria-hidden />
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-neutral-300">No conversations yet</p>
-              <p className="max-w-sm text-xs text-neutral-500">
-                Start one below, or with the &quot;+&quot; button in the top bar.
-              </p>
+    <div className="h-full overflow-y-auto overscroll-contain">
+      <div className={VIEW_COLUMN}>
+        <section aria-label="Start a chat">
+          <h1 className="mb-4 text-title font-semibold text-neutral-50 [overflow-wrap:anywhere] sm:text-display short:mb-2">
+            What&apos;s next in {name}?
+          </h1>
+          {lead ? (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]">
+              <StartChat agent={lead} lead />
+              {others.map((agent) => (
+                <StartChat key={agent.id} agent={agent} />
+              ))}
             </div>
-          </div>
-        )}
+          ) : (
+            <NoAgents />
+          )}
+        </section>
 
-        {resumable.map((conversation) => (
-          <ResumeRow
-            key={`${conversation.agentRefId}:${conversation.id}`}
-            conversation={conversation}
-            agentName={agentName(conversation.agentRefId)}
+        <ProjectTools projectPath={projectPath} />
+
+        <Section title="Pick up a conversation" rows>
+          <RecentConversationsList
+            projectPath={projectPath}
+            limit={OVERVIEW_LIMIT}
+            empty={
+              <p className="px-2.5 py-1.5 text-ui text-neutral-500">
+                None yet. Every chat you have in this project stays here, ready to resume.
+              </p>
+            }
           />
-        ))}
+        </Section>
       </div>
+    </div>
+  );
+};
 
-      {quickStart.length > 0 && (
-        <div className="mx-3 mt-4 flex shrink-0 flex-wrap gap-1.5 border-t border-neutral-800 pt-4 sm:mx-0 short:mt-2 short:pt-2">
-          {quickStart.map((agent) => (
-            <QuickStartButton key={agent.id} agent={agent} />
-          ))}
-        </div>
-      )}
+/** No installed agent can chat: the way to install one. */
+const NoAgents: React.FC = () => {
+  const openSettings = useAppStore((s) => s.openSettings);
+  const loaded = useAppStore((s) => s.registry.agents.length > 0);
+  if (!loaded) return <SkeletonRows rows={2} label="Loading agents" />;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-neutral-900 p-4">
+      <p className="min-w-0 flex-[1_1_14rem] text-ui text-neutral-300">
+        No agent is installed on this server yet. Install Claude Code, Codex or another one to start chatting.
+      </p>
+      <Button onClick={() => openSettings("agents")}>Install an agent</Button>
     </div>
   );
 };

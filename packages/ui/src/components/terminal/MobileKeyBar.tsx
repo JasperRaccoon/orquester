@@ -1,10 +1,11 @@
 import React, { useEffect, useState, useRef } from "react";
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, CornerDownLeft, Loader2, Paperclip
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, CornerDownLeft, Loader2, Paperclip, Search
 } from "lucide-react";
 import { useApi } from "../../context/orquester-context";
 import { useIsDesktop, useMediaQuery } from "../../hooks";
 import { useActiveTabId, useAppStore, useProjectTabs, useTerminalFontSize } from "../../store/app";
+import { openTerminalFind } from "./TerminalFind";
 import { uploadFilesToSession, type UploadStatus } from "../../lib/session-upload";
 import { isLegacyAgentTerminal } from "../../lib/session-kind";
 import { UploadProgressBar } from "../ui/upload-progress";
@@ -44,7 +45,7 @@ const KEYS: { id: string; label: React.ReactNode; aria?: string; key: TerminalKe
 
 /** The bar's own (non key) buttons, in the shared key look plus focus and disabled states. */
 const BAR_BUTTON_CLASS =
-  "flex h-9 shrink-0 items-center justify-center rounded-md bg-neutral-800 text-neutral-200 transition-colors active:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40";
+  "flex h-9 min-w-10 shrink-0 items-center justify-center rounded-md bg-neutral-800 text-neutral-200 transition-colors active:bg-neutral-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 coarse:h-10 short:!h-9";
 
 const ESC_KEY: TerminalKey = { kind: "special", key: "escape" };
 
@@ -201,7 +202,7 @@ export const MobileKeyBar: React.FC = () => {
     try {
       content = await readClipboard();
     } catch {
-      setStatus({ kind: "error", text: "Clipboard unavailable — allow paste access and try again." });
+      setStatus({ kind: "error", text: "Clipboard unavailable. Allow paste access and try again." });
       return;
     }
     if (content.images.length > 0) {
@@ -226,7 +227,7 @@ export const MobileKeyBar: React.FC = () => {
     // element — hide it and the main view or the sidebar footer is — so making
     // it an inset owner would leave the other cases uncovered and double-pad
     // this one.
-    <div className="flex shrink-0 flex-col border-t border-neutral-800 bg-neutral-900">
+    <div role="toolbar" aria-label="Terminal keys" className="flex shrink-0 flex-col border-t border-neutral-800 bg-neutral-900">
       {status && status.kind === "uploading" ? (
         <div className="border-b border-neutral-800 px-3 py-2">
           <UploadProgressBar progress={status.progress} label="Attaching" />
@@ -234,12 +235,12 @@ export const MobileKeyBar: React.FC = () => {
       ) : status ? (
         <div
           role="status"
-          className={`px-3 py-1 text-xs [overflow-wrap:anywhere] ${status.kind === "error" ? "text-danger" : "text-neutral-400"}`}
+          className={`px-3 pt-2 text-xs [overflow-wrap:anywhere] ${status.kind === "error" ? "text-danger" : "text-neutral-300"}`}
         >
           {status.text}
         </div>
       ) : null}
-      <div className="flex items-stretch gap-1 overflow-x-auto overscroll-x-contain px-2 py-1.5 short:py-1">
+      <div className="flex items-stretch gap-1.5 overflow-x-auto overscroll-x-contain px-2 py-1.5 [scrollbar-width:none] short:py-1 coarse:[&_button]:h-10 short:[&_button]:!h-9">
         <button
           type="button"
           aria-label="Paste from clipboard"
@@ -276,10 +277,13 @@ export const MobileKeyBar: React.FC = () => {
               onClick={() => fileInputRef.current?.click()}
               className={`${BAR_BUTTON_CLASS} px-3`}
             >
-              {busy ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
+              {busy ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" /> : <Paperclip size={16} />}
             </button>
           </>
         )}
+        <button type="button" aria-label="Find in the terminal" onClick={() => openTerminalFind(sessionId)} className={`${BAR_BUTTON_CLASS} px-3`}>
+          <Search size={16} />
+        </button>
         <div className="flex shrink-0 items-stretch gap-1">
           <button
             type="button"
@@ -290,14 +294,14 @@ export const MobileKeyBar: React.FC = () => {
               e.preventDefault();
               nudgeTerminalFontSize(-TERMINAL_FONT_STEP);
             }}
-            className={`${BAR_BUTTON_CLASS} w-9 font-mono text-sm`}
+            className={`${BAR_BUTTON_CLASS} px-2 text-sm`}
           >
             A−
           </button>
           <span
             aria-live="polite"
             aria-label={`Terminal text size ${fontSize}`}
-            className="flex h-9 w-7 shrink-0 items-center justify-center font-mono text-xs tabular-nums text-neutral-400"
+            className="flex w-7 shrink-0 items-center justify-center text-xs tabular-nums text-neutral-400"
           >
             {fontSize}
           </span>
@@ -309,7 +313,7 @@ export const MobileKeyBar: React.FC = () => {
               e.preventDefault();
               nudgeTerminalFontSize(TERMINAL_FONT_STEP);
             }}
-            className={`${BAR_BUTTON_CLASS} w-9 font-mono text-sm`}
+            className={`${BAR_BUTTON_CLASS} px-2 text-sm`}
           >
             A+
           </button>

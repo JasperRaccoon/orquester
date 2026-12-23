@@ -23,11 +23,7 @@ export type TileRole =
   | "hatched";
 
 export interface TileColors {
-  /** Base fill. */
   fill: string;
-  /** Cushion highlight (top-left) and shadow (bottom-right); equal to `fill` for flat tiles. */
-  light: string;
-  dark: string;
   /** Hatch stroke for `hatched` tiles and unreadable frames, else null. */
   hatch: string | null;
   /** Ink for a label drawn on this tile. */
@@ -179,12 +175,6 @@ function inkFor(l: number): { text: string; textMuted: string } {
     : { text: INK_LIGHT, textMuted: "rgba(250,250,250,0.72)" };
 }
 
-function cushion(l: number, c: number, h: number, flat: boolean): Pick<TileColors, "fill" | "light" | "dark"> {
-  const fill = oklchToHex(l, c, h);
-  if (flat) return { fill, light: fill, dark: fill };
-  return { fill, light: oklchToHex(Math.min(0.97, l + 0.055), c * 0.95, h), dark: oklchToHex(Math.max(0, l - 0.07), c, h) };
-}
-
 const colorCache = new Map<string, TileColors>();
 
 /** Colours of one tile. `slot` is its top-level ancestor's hue slot (see {@link hueSlots}). */
@@ -211,7 +201,7 @@ export function tileColors(
   if (grey) {
     const l = role === "hatched" ? (mode === "dark" ? 0.31 : 0.89) : mode === "dark" ? 0.44 : 0.8;
     colors = {
-      ...cushion(l, 0, 0, true),
+      fill: oklchToHex(l, 0, 0),
       hatch: role === "hatched" ? oklchToHex(mode === "dark" ? 0.43 : 0.76, 0, 0) : null,
       ...inkFor(l)
     };
@@ -221,7 +211,7 @@ export function tileColors(
     const shade = l + j * 0.03 - (repeat ? 0.06 : 0);
     // An unreadable folder still drawn with its readable contents: its own strip is hatched over its hue.
     const hatch = unreadableFrame ? (mode === "dark" ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.22)") : null;
-    colors = { ...cushion(shade, c, hue, role === "frame"), hatch, ...inkFor(shade) };
+    colors = { fill: oklchToHex(shade, c, hue), hatch, ...inkFor(shade) };
   }
   colorCache.set(key, colors);
   return colors;
@@ -409,14 +399,14 @@ export function formatItems(count: number): string {
 export function nodeNote(node: StorageNode): string | null {
   switch (node.kind) {
     case "unaccounted":
-      return "Used space the scan could not read — other users' files, /home and /root hidden from the service.";
+      return "Used space the scan could not read: other users' files, /home and /root hidden from the service.";
     case "smaller":
       return `Entries too small to keep in the scan, folded together (${formatItems(node.items)} inside).`;
     case "other":
       return `Entries too small to draw at this zoom, folded together (${formatItems(node.items)} inside).`;
     default:
       return node.kind === "dir" && node.unreadable
-        ? "Not fully readable — part of its contents is missing from this size."
+        ? "Not fully readable: part of its contents is missing from this size."
         : null;
   }
 }

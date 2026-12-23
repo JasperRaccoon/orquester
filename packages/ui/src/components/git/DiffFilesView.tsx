@@ -3,7 +3,10 @@ import { ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 
 import { cn } from "../../lib/cn";
 import { ChangeKindSplit } from "./ChangeKindSplit";
-import { DiffHunks } from "./DiffView";
+import { FileTypeIcon } from "../../icons/files";
+import { Badge, IconButton } from "../ui";
+import { DIFF_TEXT, DiffHunks, DiffNote, DiffSkeleton } from "./DiffView";
+import { LineCounts } from "./StatusMark";
 import {
   collapsedByDefault,
   diffFileBadges,
@@ -80,37 +83,28 @@ export const DiffFilesView: React.FC<{
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-neutral-800 px-3 py-1.5 text-xs text-neutral-300">
         {showBody ? (
           <>
-            <span>
+            <span className="font-medium text-neutral-200">
               {files.length} changed file{files.length === 1 ? "" : "s"}
             </span>
-            <span className="font-mono text-[10px] tabular-nums">
-              <span className="text-[color:var(--diff-add-fg)]">+{totals.additions}</span>{" "}
-              <span className="text-[color:var(--diff-del-fg)]">−{totals.deletions}</span>
-            </span>
+            <LineCounts additions={totals.additions} deletions={totals.deletions} />
             <ChangeKindSplit files={files} />
           </>
         ) : null}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {controls}
           {showBody && files.length > 1 ? (
-            <button
-              type="button"
-              onClick={() => setAll(!anyOpen)}
-              aria-label={anyOpen ? "Collapse all files" : "Expand all files"}
-              title={anyOpen ? "Collapse all files" : "Expand all files"}
-              className="flex h-6 w-6 items-center justify-center rounded text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10"
-            >
-              {anyOpen ? <ChevronsDownUp size={13} aria-hidden /> : <ChevronsUpDown size={13} aria-hidden />}
-            </button>
+            <IconButton label={anyOpen ? "Collapse all files" : "Expand all files"} onClick={() => setAll(!anyOpen)}>
+              {anyOpen ? <ChevronsDownUp size={14} aria-hidden /> : <ChevronsUpDown size={14} aria-hidden />}
+            </IconButton>
           ) : null}
         </span>
       </div>
       {loading ? (
-        <Centered>Loading diff…</Centered>
+        <DiffSkeleton />
       ) : files.length === 0 ? (
-        <Centered>{truncated ? "The diff was too large to show." : (emptyLabel ?? "No changes")}</Centered>
+        <DiffNote title={truncated ? "The diff was too large to show." : (emptyLabel ?? "No changes")} />
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto bg-neutral-950 font-mono text-xs leading-5">
+        <div className={cn(DIFF_TEXT, "min-h-0 flex-1 overflow-auto pb-4")}>
           {files.map((file, index) => (
             <DiffFileSection
               key={diffFileKey(file, index)}
@@ -120,7 +114,7 @@ export const DiffFilesView: React.FC<{
             />
           ))}
           {truncated ? (
-            <p className="px-3 py-2 font-sans text-xs text-neutral-500">
+            <p className="px-3 py-2 font-sans text-xs text-neutral-400">
               The diff was cut at its size limit; later changes are not shown.
             </p>
           ) : null}
@@ -140,20 +134,21 @@ const DiffFileSection: React.FC<{ file: DiffFile; open: boolean; onToggle: () =>
   const badges = diffFileBadges(file);
   const dir = dirOf(file.path);
   return (
-    <section aria-label={title} className="border-b border-neutral-800 last:border-b-0">
+    <section aria-label={title} className="pb-1">
       <button
         type="button"
         aria-expanded={open}
         onClick={onToggle}
         title={title}
-        className="sticky top-0 z-10 flex w-full min-w-0 items-center gap-2 border-b border-neutral-800 bg-neutral-900 px-2 py-1 text-left font-sans transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:py-2.5"
+        className="sticky top-0 z-10 flex h-8 w-full min-w-0 items-center gap-1.5 bg-neutral-800 px-2 text-left font-sans text-ui transition-colors duration-150 can-hover:hover:bg-neutral-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent coarse:h-11"
       >
         <ChevronRight
           size={13}
           aria-hidden
-          className={cn("shrink-0 text-neutral-500 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")}
+          className={cn("shrink-0 text-neutral-500 transition-transform duration-200 ease-out-expo motion-reduce:transition-none", open && "rotate-90")}
         />
-        <span className="min-w-0 flex-1 truncate font-mono text-xs">
+        <FileTypeIcon name={baseName(file.path)} size={15} className="shrink-0" />
+        <span className="min-w-0 flex-1 truncate">
           {moved ? (
             <>
               <span className="text-neutral-500">{file.oldPath}</span>
@@ -161,35 +156,24 @@ const DiffFileSection: React.FC<{ file: DiffFile; open: boolean; onToggle: () =>
             </>
           ) : null}
           {dir ? <span className="text-neutral-500">{dir}</span> : null}
-          <span className="text-neutral-200">{baseName(file.path)}</span>
+          <span className="font-medium text-neutral-100">{baseName(file.path)}</span>
         </span>
         {badges.map((badge) => (
-          <span
-            key={badge.label}
-            className={cn(
-              "shrink-0 rounded border border-neutral-700 px-1 text-[10px] leading-4",
-              BADGE_TONE[badge.tone]
-            )}
-          >
+          <Badge key={badge.label} className={cn("shrink-0", BADGE_TONE[badge.tone])}>
             {badge.label}
-          </span>
+          </Badge>
         ))}
-        <span className="shrink-0 font-mono text-[10px] tabular-nums">
-          <span className="text-[color:var(--diff-add-fg)]">+{file.additions}</span>{" "}
-          <span className="text-[color:var(--diff-del-fg)]">−{file.deletions}</span>
-        </span>
+        <LineCounts additions={file.additions} deletions={file.deletions} />
       </button>
       {open ? (
         file.hunks.length > 0 ? (
-          <DiffHunks hunks={file.hunks} />
+          <div>
+            <DiffHunks hunks={file.hunks} path={file.path} />
+          </div>
         ) : (
-          <p className="px-3 py-2 font-sans text-xs italic text-neutral-600">{diffFileEmptyLabel(file)}</p>
+          <p className="px-8 py-2.5 font-sans text-xs text-neutral-400">{diffFileEmptyLabel(file)}</p>
         )
       ) : null}
     </section>
   );
 };
-
-const Centered: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="flex flex-1 items-center justify-center px-4 py-6 text-sm text-neutral-600">{children}</div>
-);

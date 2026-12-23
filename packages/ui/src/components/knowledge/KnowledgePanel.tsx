@@ -1,29 +1,30 @@
-// The Knowledge view's side panel: one entry (full text as Markdown or plain,
-// metadata, concepts, similar entries and possible duplicates; edit, delete,
-// merge a duplicate, "More like this") or one concept (type and confidence,
-// description, the entries behind it, the concepts it links to). Shared by the
-// graph and list views.
+// The Knowledge view's reader: one entry (its text set to be read, as Markdown or
+// plain; its source, concepts, disagreements, similar entries and possible
+// duplicates; open the post, edit, delete, merge a duplicate, "More like this") or
+// one concept (what it is, what each entry says of it, the entries behind it, the
+// concepts it links to). Shared by the graph, list and insights views. It lays out
+// by its own width: one column, or the text with everything about it beside.
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ExternalLink, Loader2, Pencil, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Loader2, Maximize2, Minimize2, Pencil, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import type {
   KnowledgeCollectionView,
   KnowledgeConceptDetail,
   KnowledgeEntryDetail,
   KnowledgeEntrySummary,
-  KnowledgeItemResponse,
-  KnowledgeLinkState
+  KnowledgeItemResponse
 } from "@orquester/api";
 
-import { Button, IconButton } from "../ui";
+import { Button, IconButton, Skeleton } from "../ui";
 // Directly, not through `../ui`: that index and confirm-dialog import each other, which a lazy chunk cannot split.
 import { ConfirmDialog } from "../ui/confirm-dialog";
+import { ActivityPulse } from "../ui/activity-pulse";
 import { cn } from "../../lib/cn";
 import { deleteKnowledgeEntry, knowledgeStore, mergeKnowledgeEntries, type KnowledgeApi } from "../../lib/knowledge/store";
-import { CollectionChip, ErrorLine, Eyebrow, SectionLabel } from "./parts";
+import { CollectionChip, ConceptTag, EntrySource, ErrorLine, KNOWLEDGE_CONTAINER, QUIET_ROW, SectionLabel } from "./parts";
 import { KnowledgeEntryEditor } from "./KnowledgeEntryEditor";
-import { entryByline, entryDate, entryPostUrl, formatKnowledgeDate, knowledgeErrorCode, knowledgeErrorText } from "./knowledge.logic";
-import { Disagreements, DuplicatesBanner, EntryBody, NoveltyLine, SimilarEntries } from "./KnowledgeEntrySections";
+import { entryDate, entryPostUrl, formatKnowledgeDate, knowledgeErrorCode, knowledgeErrorText } from "./knowledge.logic";
+import { Disagreements, DuplicatesBanner, EntryBody, NoveltyLine, PlainTextToggle, SimilarEntries } from "./KnowledgeEntrySections";
 import { ConceptFamilySection, ConceptPositions, MergedFrom, SimilarConcepts, type KnowledgeConceptSectionsApi } from "./KnowledgeConceptSections";
 import { entryPanelIds, type KnowledgeMergePlan } from "./panel.logic";
 import { conceptMarksOf, type ConceptMarks } from "./graph.logic";
@@ -128,12 +129,6 @@ function useKnowledgeItem(
   return { load, retry: useCallback(() => setTick((t) => t + 1), []) };
 }
 
-const LINK_STATE_TEXT: Record<KnowledgeLinkState, string> = {
-  pending: "Not linked yet",
-  linked: "Linked",
-  failed: "Linking failed"
-};
-
 export interface KnowledgePanelProps {
   api: KnowledgePanelApi | null;
   selection: KnowledgeSelection;
@@ -148,6 +143,9 @@ export interface KnowledgePanelProps {
   onFindSimilar?: (entryId: string) => void;
   /** "Show its entries in Similarity" on a concept: mark them on the graph's Similarity layer (hidden when absent). */
   onShowConceptEntries?: (marks: ConceptMarks) => void;
+  /** Whether it covers the view, and the switch between that and its place beside (or below) it; hidden when absent. */
+  expanded?: boolean;
+  onExpanded?: (expanded: boolean) => void;
 }
 
 export const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
@@ -159,7 +157,9 @@ export const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
   onBack,
   onItem,
   onFindSimilar,
-  onShowConceptEntries
+  onShowConceptEntries,
+  expanded = false,
+  onExpanded
 }) => {
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
@@ -179,6 +179,12 @@ export const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
   onItemRef.current = onItem;
   useEffect(() => onItemRef.current?.(item), [item]);
   const label = selection.kind === "entry" ? "Entry" : "Concept";
+
+  // The entry being edited, until another item is shown.
+  const [editingId, setEditingId] = useState(selection.edit ? selection.id : null);
+  useEffect(() => {
+    setEditingId((editing) => (selection.edit ? selection.id : editing === selection.id ? editing : null));
+  }, [selection.id, selection.edit]);
 
   // A merge that deletes the open entry moves to the kept one once done; until then its
   // "deleted" read is no news.
@@ -202,57 +208,62 @@ export const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
     [api]
   );
 
+  const openEntry = item?.kind === "entry" ? item.entry.entry : null;
   return (
-    <aside
-      aria-label={`${label} details`}
-      className="flex h-full w-full min-w-0 flex-col border-l border-neutral-800 bg-neutral-950"
-    >
-      <div className="flex min-h-10 shrink-0 items-center gap-1 border-b border-neutral-800 px-2">
-        {onBack && (
+    <aside aria-label={`${label} details`} className={cn("flex h-full w-full min-w-0 flex-col bg-neutral-950", KNOWLEDGE_CONTAINER)}>
+      <div className="flex min-h-12 shrink-0 items-center gap-0.5 px-2.5 short:min-h-10">
+        {onBack ? (
           <IconButton label="Back" onClick={onBack}>
-            <ArrowLeft size={14} />
+            <ArrowLeft size={16} />
+          </IconButton>
+        ) : null}
+        <span className={cn("min-w-0 flex-1 truncate text-xs font-medium text-neutral-500", onBack ? "pl-1" : "pl-3.5 [@container(width<30rem)]:pl-1.5")}>{label}</span>
+        {load.status === "loading" && load.item && <ActivityPulse className="mr-2 text-neutral-500" />}
+        {openEntry && editingId !== openEntry.id && (
+          <EntryActions key={openEntry.id} api={api} entry={openEntry} onEdit={() => setEditingId(openEntry.id)} onDeleted={onClose} />
+        )}
+        {onExpanded && (
+          <IconButton label={expanded ? "Show beside the view" : "Expand"} aria-pressed={expanded} onClick={() => onExpanded(!expanded)}>
+            {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </IconButton>
         )}
-        <span className="min-w-0 flex-1 truncate px-1 text-xs font-medium text-neutral-400">{label}</span>
-        {load.status === "loading" && load.item && <Loader2 size={13} className="text-neutral-500 motion-safe:animate-spin" />}
         <IconButton label="Close panel" onClick={onClose}>
-          <X size={14} />
+          <X size={16} />
         </IconButton>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      {/* A new item starts at its top. */}
+      <div key={selection.id} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-[max(3rem,env(safe-area-inset-bottom))] pt-1 [@container(width<30rem)]:px-4">
         {load.status === "gone" && merging ? (
-          <div className="flex items-center gap-2 py-6 text-sm text-neutral-500">
-            <Loader2 size={14} className="motion-safe:animate-spin" /> Merging…
+          <div role="status" className="flex items-center justify-center gap-2.5 py-16 text-ui text-neutral-400">
+            <ActivityPulse size={12} /> Merging…
           </div>
         ) : load.status === "gone" ? (
-          <p className="py-6 text-center text-sm text-neutral-500">
+          <p className="py-16 text-center text-ui text-neutral-400">
             {selection.kind === "entry" ? "This entry was deleted." : "This concept is no longer in the graph."}
           </p>
         ) : !item ? (
           load.status === "error" ? (
-            <div className="space-y-3 py-4">
-              <ErrorLine>{load.message}</ErrorLine>
-              <Button size="sm" variant="outline" onClick={retry}>
+            <div className="mx-auto flex max-w-2xl flex-col items-start gap-3 py-6">
+              <ErrorLine className="text-ui">{load.message}</ErrorLine>
+              <Button size="sm" variant="secondary" onClick={retry}>
                 <RefreshCw size={13} /> Retry
               </Button>
             </div>
           ) : (
-            <div className="flex items-center gap-2 py-6 text-sm text-neutral-500">
-              <Loader2 size={14} className="motion-safe:animate-spin" /> Loading…
-            </div>
+            <ArticleSkeleton label={`Loading the ${label.toLowerCase()}`} />
           )
         ) : (
-          <>
-            {load.status === "error" && <ErrorLine className="mb-3">{load.message}</ErrorLine>}
+          <div className="animate-fade-in motion-reduce:animate-none">
+            {load.status === "error" && <ErrorLine className="mx-auto mb-3 max-w-2xl">{load.message}</ErrorLine>}
             {item.kind === "entry" ? (
               <EntryDetailView
                 key={item.entry.entry.id}
                 api={api}
                 detail={item.entry}
                 collections={collections}
-                startEditing={selection.edit === true}
+                editing={editingId === item.entry.entry.id}
+                onEdited={() => setEditingId(null)}
                 onSelect={onSelect}
-                onDeleted={onClose}
                 onMerge={merge}
                 onFindSimilar={onFindSimilar}
               />
@@ -267,12 +278,34 @@ export const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
                 onShowEntries={onShowConceptEntries}
               />
             )}
-          </>
+          </div>
         )}
       </div>
     </aside>
   );
 };
+
+const ArticleSkeleton: React.FC<{ label: string }> = ({ label }) => (
+  <div role="status" aria-label={label} className="mx-auto max-w-2xl animate-pulse space-y-3 pt-2 motion-reduce:animate-none">
+    <Skeleton className="h-5 w-3/4" />
+    <Skeleton className="w-2/5 opacity-70" />
+    <div className="space-y-3 pt-6">
+      {["w-full", "w-11/12", "w-full", "w-4/5", "w-full", "w-2/3"].map((width, i) => (
+        <Skeleton key={i} className={cn("opacity-50", width)} />
+      ))}
+    </div>
+  </div>
+);
+
+/** What is read, and what is around it: one under the other, or side by side once the panel is wide. */
+const Reading: React.FC<{ children: React.ReactNode; around: React.ReactNode }> = ({ children, around }) => (
+  <div className="mx-auto grid max-w-2xl gap-x-14 gap-y-9 [@container(width>=56rem)]:max-w-none [@container(width>=56rem)]:grid-cols-[minmax(0,42rem)_17rem] [@container(width>=56rem)]:justify-center">
+    <div className="min-w-0">{children}</div>
+    <div className="min-w-0 space-y-8 [@container(width>=56rem)]:pt-2">{around}</div>
+  </div>
+);
+
+const TITLE = "text-title font-semibold leading-snug tracking-tight text-neutral-50 text-balance [overflow-wrap:anywhere] [@container(width>=44rem)]:text-display";
 
 // ---------------------------------------------------------------------------
 // Entry
@@ -290,14 +323,14 @@ function CollectionChips({ ids, collections }: { ids: readonly string[]; collect
   );
 }
 
-/** Open post / Edit / Delete for one entry, with the delete confirmation. */
+/** Open post / Edit / Delete for one entry, with the delete confirmation; `quiet` as small icons only. */
 const EntryActions: React.FC<{
   api: KnowledgeApi | null;
   entry: Pick<KnowledgeEntrySummary, "id" | "title" | "url">;
   onEdit: () => void;
   onDeleted?: () => void;
-  compact?: boolean;
-}> = ({ api, entry, onEdit, onDeleted, compact }) => {
+  quiet?: boolean;
+}> = ({ api, entry, onEdit, onDeleted, quiet }) => {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -317,26 +350,32 @@ const EntryActions: React.FC<{
     }
   };
   return (
-    <div className="space-y-1.5">
-      <div className={cn("flex flex-wrap items-center", compact ? "gap-1" : "gap-1.5")}>
-        {url && (
-          <a
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-neutral-700 px-2.5 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-800 active:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:px-3.5"
-          >
-            <ExternalLink size={12} /> Open post
-          </a>
-        )}
-        <Button size="sm" variant="outline" onClick={onEdit} disabled={busy}>
-          <Pencil size={12} /> Edit
-        </Button>
-        <Button size="sm" variant="ghost" className="text-danger hover:text-danger" onClick={() => setConfirming(true)} disabled={busy || !api}>
-          {busy ? <Loader2 size={12} className="motion-safe:animate-spin" /> : <Trash2 size={12} />} Delete
-        </Button>
-      </div>
-      {error && <ErrorLine>{error}</ErrorLine>}
+    <>
+      {url && (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Open post"
+          title={quiet ? "Open post" : undefined}
+          className={cn(
+            "inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md text-xs font-medium transition-colors duration-150",
+            "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent active:bg-neutral-700 coarse:h-10",
+            quiet
+              ? "w-7 text-neutral-400 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 coarse:w-10"
+              : "mr-1 bg-neutral-800 pl-2.5 pr-2 text-neutral-100 can-hover:hover:bg-neutral-700 coarse:px-3.5"
+          )}
+        >
+          {quiet ? null : "Open post"} <ArrowUpRight size={quiet ? 15 : 13} aria-hidden />
+        </a>
+      )}
+      <IconButton label="Edit" onClick={onEdit} disabled={busy}>
+        <Pencil size={14} />
+      </IconButton>
+      <IconButton label="Delete" onClick={() => setConfirming(true)} disabled={busy || !api} className="can-hover:enabled:hover:text-danger">
+        {busy ? <Loader2 size={14} className="motion-safe:animate-spin" /> : <Trash2 size={14} />}
+      </IconButton>
+      {error && <ErrorLine className="mx-1 min-w-0 max-w-60">{error}</ErrorLine>}
       <ConfirmDialog
         open={confirming}
         title="Delete this entry?"
@@ -344,7 +383,7 @@ const EntryActions: React.FC<{
         onConfirm={() => void remove()}
         onCancel={() => setConfirming(false)}
       />
-    </div>
+    </>
   );
 };
 
@@ -352,93 +391,85 @@ const EntryDetailView: React.FC<{
   api: KnowledgePanelApi | null;
   detail: KnowledgeEntryDetail;
   collections: readonly KnowledgeCollectionView[];
-  startEditing: boolean;
+  editing: boolean;
+  onEdited: () => void;
   onSelect: (selection: KnowledgeSelection) => void;
-  onDeleted: () => void;
   onMerge: (plan: KnowledgeMergePlan) => Promise<void>;
   onFindSimilar?: ((entryId: string) => void) | undefined;
-}> = ({ api, detail, collections, startEditing, onSelect, onDeleted, onMerge, onFindSimilar }) => {
+}> = ({ api, detail, collections, editing, onEdited, onSelect, onMerge, onFindSimilar }) => {
   const { entry } = detail;
-  const [editing, setEditing] = useState(startEditing);
-  useEffect(() => {
-    if (startEditing) setEditing(true);
-  }, [startEditing]);
-  const byline = entryByline(entry);
-  const date = entryDate(entry);
+  const openEntry = (id: string) => onSelect({ kind: "entry", id });
+  const openConcept = (id: string) => onSelect({ kind: "concept", id });
 
+  if (editing) {
+    return (
+      <div className="mx-auto max-w-2xl">
+        <h2 className="mb-5 text-title font-semibold text-neutral-50">Edit entry</h2>
+        <KnowledgeEntryEditor api={api} entry={entry} collections={collections} onDone={onEdited} />
+      </div>
+    );
+  }
   return (
-    <div className="space-y-4">
-      <div className="space-y-1.5">
-        <Eyebrow>
-          {entry.kind} · {LINK_STATE_TEXT[entry.linkState]}
-        </Eyebrow>
-        <h2 className="text-base font-semibold leading-snug text-neutral-100 [overflow-wrap:anywhere]">{entry.title || "Untitled"}</h2>
-        {(byline || date) && <p className="text-xs text-neutral-400 [overflow-wrap:anywhere]">{[byline, date].filter(Boolean).join(" · ")}</p>}
-        <div className="flex flex-wrap gap-1 pt-0.5">
+    <Reading
+      around={
+        <>
+          <Disagreements detail={detail} onOpen={openEntry} onOpenConcept={openConcept} />
+          <section>
+            <SectionLabel>Concepts</SectionLabel>
+            {detail.concepts.length === 0 ? (
+              <p className="text-ui text-neutral-500">
+                {entry.linkState === "linked" ? "No concepts were found in it." : "Its concepts appear once linking finishes."}
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {detail.concepts.map((c) => (
+                  <ConceptTag key={c.id} name={c.name} type={c.type} onClick={() => openConcept(c.id)} />
+                ))}
+              </div>
+            )}
+            <NoveltyLine novelty={detail.novelty} onOpenConcept={openConcept} />
+          </section>
+          <SimilarEntries detail={detail} onOpen={openEntry} onFindSimilar={onFindSimilar} />
+          <section>
+            <SectionLabel>Details</SectionLabel>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-ui">
+              <dt className="text-neutral-500">Saved</dt>
+              <dd className="tabular-nums text-neutral-300">
+                {formatKnowledgeDate(entry.savedAt) ?? "—"} {entry.savedFrom.by === "agent" ? "by an agent" : "by you"}
+              </dd>
+              {entry.linkState !== "linked" && (
+                <>
+                  <dt className="text-neutral-500">Links</dt>
+                  <dd className={entry.linkState === "failed" ? "text-warn" : "text-neutral-300"}>{entry.linkState === "failed" ? "Linking failed" : "Not linked yet"}</dd>
+                </>
+              )}
+              {entry.url && (
+                <>
+                  <dt className="text-neutral-500">URL</dt>
+                  {/* Wrapped, not truncated: a finger cannot hover the tooltip. */}
+                  <dd className="line-clamp-3 min-w-0 break-all text-neutral-300" title={entry.url}>
+                    {entry.url}
+                  </dd>
+                </>
+              )}
+            </dl>
+          </section>
+        </>
+      }
+    >
+      <h2 className={TITLE}>{entry.title || "Untitled"}</h2>
+      <EntrySource entry={entry} className="mt-2 text-ui">
+        {entryDate(entry)}
+      </EntrySource>
+      <div className="mt-2.5 flex items-center gap-3">
+        <div className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-1">
           <CollectionChips ids={entry.collections} collections={collections} />
         </div>
+        <PlainTextToggle />
       </div>
-
-      <DuplicatesBanner
-        entry={entry}
-        detail={detail}
-        canMerge={api !== null}
-        onOpen={(id) => onSelect({ kind: "entry", id })}
-        onMerge={onMerge}
-      />
-
-      {editing ? (
-        <KnowledgeEntryEditor api={api} entry={entry} collections={collections} onDone={() => setEditing(false)} />
-      ) : (
-        <>
-          <EntryActions api={api} entry={entry} onEdit={() => setEditing(true)} onDeleted={onDeleted} />
-          <EntryBody body={entry.body} />
-        </>
-      )}
-
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-        <dt className="text-neutral-500">Saved</dt>
-        <dd className="text-neutral-300">
-          {formatKnowledgeDate(entry.savedAt) ?? "—"} {entry.savedFrom.by === "agent" ? "by an agent" : "by you"}
-        </dd>
-        {entry.url && (
-          <>
-            <dt className="text-neutral-500">URL</dt>
-            {/* Wrapped, not truncated: a finger cannot hover the tooltip. */}
-            <dd className="line-clamp-3 min-w-0 break-all text-neutral-300" title={entry.url}>
-              {entry.url}
-            </dd>
-          </>
-        )}
-      </dl>
-
-      <section>
-        <SectionLabel>Concepts</SectionLabel>
-        {detail.concepts.length === 0 ? (
-          <p className="text-xs text-neutral-500">
-            {entry.linkState === "linked" ? "No concepts were found in it." : "Its concepts appear once linking finishes."}
-          </p>
-        ) : (
-          <div className="flex flex-wrap gap-1">
-            {detail.concepts.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => onSelect({ kind: "concept", id: c.id })}
-                className="max-w-full truncate rounded-full border border-neutral-800 px-2 py-0.5 text-[11px] text-neutral-300 transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-8 coarse:px-3"
-                title={`${c.type}: ${c.name}`}
-              >
-                {c.name}
-              </button>
-            ))}
-          </div>
-        )}
-        <NoveltyLine novelty={detail.novelty} onOpenConcept={(id) => onSelect({ kind: "concept", id })} />
-      </section>
-
-      <Disagreements detail={detail} onOpen={(id) => onSelect({ kind: "entry", id })} onOpenConcept={(id) => onSelect({ kind: "concept", id })} />
-      <SimilarEntries detail={detail} onOpen={(id) => onSelect({ kind: "entry", id })} onFindSimilar={onFindSimilar} />
-    </div>
+      <DuplicatesBanner entry={entry} detail={detail} canMerge={api !== null} onOpen={openEntry} onMerge={onMerge} />
+      <EntryBody body={entry.body} />
+    </Reading>
   );
 };
 
@@ -460,107 +491,112 @@ const ConceptDetailView: React.FC<{
   const confidence = Math.round(Math.min(1, Math.max(0, concept.confidence)) * 100);
   // Every entry from `entryIds` (an older daemon: the newest 50 it details).
   const marks = conceptMarksOf(detail);
+  const openEntry = (id: string) => onSelect({ kind: "entry", id });
+  const openConcept = (id: string) => onSelect({ kind: "concept", id });
   return (
-    <div className="space-y-4">
-      <div className="space-y-1.5">
-        <Eyebrow>
-          {concept.type} · {confidence}% confidence
-        </Eyebrow>
-        <h2 className="text-base font-semibold leading-snug text-neutral-100 [overflow-wrap:anywhere]">{concept.name}</h2>
+    <Reading
+      around={
+        <>
+          <section>
+            <SectionLabel count={detail.neighbors.length || undefined}>Linked to</SectionLabel>
+            {detail.neighbors.length === 0 ? (
+              <p className="text-ui text-neutral-500">No other concept.</p>
+            ) : (
+              <ul className="-mx-2">
+                {detail.neighbors.map(({ edge, concept: other }) => (
+                  <li key={edge.id}>
+                    <button type="button" onClick={() => openConcept(other.id)} title={other.name} className={cn(QUIET_ROW, "flex items-baseline gap-3")}>
+                      <span className="min-w-0 flex-1 truncate text-ui text-neutral-100">{other.name}</span>
+                      {edge.type && <span className="shrink-0 text-xs text-neutral-500">{edge.type.replace(/_/g, " ").toLowerCase()}</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <SimilarConcepts detail={detail} onOpen={openConcept} />
+          <MergedFrom api={api} detail={detail} onRefresh={onRefresh} />
+        </>
+      }
+    >
+      <h2 className={TITLE}>{concept.name}</h2>
+      <p className="mt-2 text-ui text-neutral-500">
+        {concept.type} · <span className="tabular-nums">{confidence}% confidence</span>
+      </p>
+      {detail.collections.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1">
+          <CollectionChips ids={detail.collections} collections={collections} />
+        </div>
+      )}
+      <div className="mt-5 space-y-3">
         {/* The neutral summary when there is one. myKG's description is then often one entry's claim
             stated as the concept's (that entry's position says it): kept, folded, for checking. */}
         {detail.summary ? (
           <>
-            <p data-knowledge-summary className="text-[13px] leading-relaxed text-neutral-300">
+            <p data-knowledge-summary className="text-pretty text-read leading-relaxed text-neutral-200">
               {detail.summary.text}
             </p>
             {concept.description && (
-              <details data-knowledge-original className="text-[11px] leading-relaxed text-neutral-500">
+              <details data-knowledge-original className="text-ui leading-relaxed text-neutral-400">
                 <summary
-                  className="cursor-pointer select-none rounded transition-colors hover:text-neutral-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-1.5"
+                  className="w-fit cursor-pointer select-none rounded text-xs text-neutral-500 transition-colors can-hover:hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:py-2"
                   title="Extracted from the entries; it may be one entry's claim"
                 >
                   Original extraction
                 </summary>
-                <p className="mt-1">{concept.description}</p>
+                <p className="mt-1.5">{concept.description}</p>
                 {/* The summary's tooltip, in reach of a finger once unfolded. */}
-                <span className="mt-0.5 block italic">Extracted from the entries; it may be one entry's claim.</span>
+                <span className="mt-1 block text-xs text-neutral-500">Extracted from the entries; it may be one entry's claim.</span>
               </details>
             )}
           </>
         ) : (
-          concept.description && <p className="text-[13px] leading-relaxed text-neutral-300">{concept.description}</p>
+          concept.description && <p className="text-pretty text-read leading-relaxed text-neutral-200">{concept.description}</p>
         )}
-        {concept.aliases.length > 0 && <p className="text-xs text-neutral-500 [overflow-wrap:anywhere]">Also: {concept.aliases.join(", ")}</p>}
-        {detail.collections.length > 0 && (
-          <div className="flex flex-wrap gap-1 pt-0.5">
-            <CollectionChips ids={detail.collections} collections={collections} />
-          </div>
+        {concept.aliases.length > 0 && <p className="text-ui text-neutral-500 [overflow-wrap:anywhere]">Also: {concept.aliases.join(", ")}</p>}
+        {onShowEntries && marks.entryIds.length > 0 && (
+          <Button size="sm" variant="secondary" className="max-w-full" onClick={() => onShowEntries(marks)}>
+            <Sparkles size={13} className="shrink-0" /> <span className="truncate">Show its entries in Similarity</span>
+          </Button>
         )}
       </div>
 
-      <ConceptPositions detail={detail} onOpenEntry={(id) => onSelect({ kind: "entry", id })} />
-      <ConceptFamilySection detail={detail} onOpen={(id) => onSelect({ kind: "concept", id })} onOpenEntry={(id) => onSelect({ kind: "entry", id })} />
-
-      {onShowEntries && marks.entryIds.length > 0 && (
-        <Button size="sm" variant="outline" className="max-w-full" onClick={() => onShowEntries(marks)}>
-          <Sparkles size={12} className="shrink-0" /> <span className="truncate">Show its entries in Similarity</span>
-        </Button>
-      )}
-
-      <section>
-        <SectionLabel>Entries ({detail.entries.length})</SectionLabel>
-        {detail.entries.length === 0 ? (
-          <p className="text-xs text-neutral-500">No entry you can see is behind it.</p>
-        ) : (
-          <ul className="space-y-2">
-            {detail.entries.map((entry) => (
-              <li key={entry.id} className="space-y-1.5 rounded-md border border-neutral-800 px-3 py-2">
-                <button
-                  type="button"
-                  className="block w-full rounded text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
-                  onClick={() => onSelect({ kind: "entry", id: entry.id })}
-                >
-                  <span className="block text-xs font-medium text-neutral-200 [overflow-wrap:anywhere] hover:underline">{entry.title || "Untitled"}</span>
-                  {entryByline(entry) && <span className="block text-[11px] text-neutral-500 [overflow-wrap:anywhere]">{entryByline(entry)}</span>}
-                </button>
-                {entry.snippet && (
-                  <blockquote className="border-l-2 border-neutral-700 pl-2 text-xs italic leading-relaxed text-neutral-400">
-                    {entry.snippet}
-                  </blockquote>
-                )}
-                <EntryActions api={api} entry={entry} compact onEdit={() => onSelect({ kind: "entry", id: entry.id, edit: true })} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section>
-        <SectionLabel>Linked to</SectionLabel>
-        {detail.neighbors.length === 0 ? (
-          <p className="text-xs text-neutral-500">No other concept.</p>
-        ) : (
-          <ul className="space-y-0.5">
-            {detail.neighbors.map(({ edge, concept: other }) => (
-              <li key={edge.id}>
-                <button
-                  type="button"
-                  onClick={() => onSelect({ kind: "concept", id: other.id })}
-                  title={other.name}
-                  className="flex w-full items-baseline gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
-                >
-                  <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">{other.name}</span>
-                  {edge.type && <span className="shrink-0 text-[10.5px] text-neutral-500">{edge.type.replace(/_/g, " ").toLowerCase()}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <SimilarConcepts detail={detail} onOpen={(id) => onSelect({ kind: "concept", id })} />
-      <MergedFrom api={api} detail={detail} onRefresh={onRefresh} />
-    </div>
+      <div className="mt-9 space-y-9">
+        <ConceptPositions detail={detail} onOpenEntry={openEntry} />
+        <ConceptFamilySection detail={detail} onOpen={openConcept} onOpenEntry={openEntry} />
+        <section>
+          <SectionLabel count={detail.entries.length || undefined}>Entries</SectionLabel>
+          {detail.entries.length === 0 ? (
+            <p className="text-ui text-neutral-500">No entry you can see is behind it.</p>
+          ) : (
+            <ul>
+              {detail.entries.map((entry) => (
+                <li key={entry.id} className="group relative border-t border-neutral-800/60 py-3 first:border-t-0 first:pt-1">
+                  <div className="flex items-start gap-2">
+                    <button
+                      type="button"
+                      className="block min-w-0 flex-1 rounded text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      onClick={() => openEntry(entry.id)}
+                    >
+                      <span className="block text-sm font-medium leading-snug text-neutral-100 decoration-neutral-600 underline-offset-[3px] [overflow-wrap:anywhere] can-hover:hover:underline">
+                        {entry.title || "Untitled"}
+                      </span>
+                      <EntrySource entry={entry} className="mt-1">
+                        {entryDate(entry)}
+                      </EntrySource>
+                    </button>
+                    {/* Faded, not hidden: the keyboard still reaches them. Always shown where nothing can hover. */}
+                    <span className="-mr-1.5 -mt-1 flex shrink-0 items-center transition-opacity duration-150 can-hover:opacity-0 can-hover:group-focus-within:opacity-100 can-hover:group-hover:opacity-100">
+                      <EntryActions api={api} entry={entry} quiet onEdit={() => onSelect({ kind: "entry", id: entry.id, edit: true })} />
+                    </span>
+                  </div>
+                  {entry.snippet && <blockquote className="mt-1.5 text-pretty text-ui leading-relaxed text-neutral-400">{entry.snippet}</blockquote>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    </Reading>
   );
 };

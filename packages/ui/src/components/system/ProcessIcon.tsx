@@ -196,7 +196,7 @@ const CATEGORIES: Record<IconCategory, LucideIcon> = {
 export const ProcessIcon: React.FC<{ proc: SystemProcessInfo; size?: number }> = ({ proc, size = 14 }) => {
   if (proc.role) {
     const Icon = ROLE_ICON[proc.role];
-    return <Icon size={size} className="shrink-0 text-info" />;
+    return <Icon size={size} className="shrink-0 text-neutral-300" />;
   }
   const kind = processIconKind(proc);
   if ("app" in kind) {

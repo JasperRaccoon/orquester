@@ -9,7 +9,8 @@
 
 /** The card's text-field look. */
 export const CARD_INPUT_CLASS =
-  "w-full rounded-lg border border-neutral-800 bg-neutral-900/60 px-3 py-2 text-base text-neutral-100 placeholder:text-neutral-600 fine:sm:text-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50";
+  "w-full rounded-lg border border-neutral-700/70 bg-neutral-950 px-3 py-2 text-base text-neutral-100 placeholder:text-neutral-500 fine:sm:text-sm " +
+  "transition-colors duration-150 can-hover:hover:border-neutral-700 focus:outline-none focus-visible:border-accent focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50";
 
 /** Spread onto the `<input>` of a secret value. */
 export const SECRET_INPUT_ATTRIBUTES = {

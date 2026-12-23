@@ -143,7 +143,7 @@ describe("the popover's Cost tab", () => {
     });
     const chip = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("12%"))!;
     await click(chip);
-    const cost = [...document.querySelectorAll('[role="radiogroup"][aria-label="Usage view"] [role="radio"]')].find(
+    const cost = [...document.querySelectorAll('[role="group"][aria-label="Usage view"] button')].find(
       (b) => b.textContent?.trim() === "Cost"
     )!;
     await click(cost);
@@ -160,7 +160,7 @@ describe("the popover's Cost tab", () => {
     const api = fakeApi([down, history()], [down, { rows: [], asOf: "2026-11-02T12:00:00.000Z" }]);
     await openCostTab(api);
     assert.match(document.body.textContent ?? "", /Couldn't load costs\./);
-    assert.doesNotMatch(document.body.textContent ?? "", /Loading…/);
+    assert.equal(document.querySelector('[aria-label="Loading costs"]'), null);
 
     await click(buttonNamed("Retry")!);
     assert.doesNotMatch(document.body.textContent ?? "", /Couldn't load costs\./);

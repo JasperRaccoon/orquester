@@ -1,5 +1,6 @@
 // Ported from T3 Code (MIT): apps/web/src/components/chat/ComposerPrimaryActions.tsx
 import React from "react";
+import { ArrowUp } from "lucide-react";
 
 import { cn } from "../../../lib/cn";
 
@@ -25,10 +26,15 @@ export interface ComposerPrimaryActionsProps {
   onInterrupt: () => void;
 }
 
-const ROUND =
-  "ac-press inline-flex shrink-0 items-center justify-center rounded-full " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
-  "disabled:pointer-events-none disabled:opacity-30";
+/** One shape for both, so Stop takes Send's place without the row moving. */
+const SHAPE =
+  "ac-press inline-flex h-8 shrink-0 items-center justify-center rounded-lg coarse:h-10 " +
+  "focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent " +
+  "disabled:pointer-events-none";
+const SQUARE = "w-8 coarse:w-10";
+/** The composer's one filled accent; with nothing to send it is a quiet surface, not a faded accent. */
+const PRIMARY =
+  "bg-accent-solid text-accent-ink can-hover:hover:bg-accent-solid-hover disabled:bg-neutral-800 disabled:text-neutral-500";
 
 /**
  * Send, Stop, and the plan follow-up pair.
@@ -71,10 +77,8 @@ export const ComposerPrimaryActions = React.memo(function ComposerPrimaryActions
       onClick={onInterrupt}
       aria-label="Stop generation"
       title="Stop generation (Esc)"
-      className={cn(
-        ROUND,
-        "h-9 w-9 bg-danger-900/70 text-danger-200 hover:bg-danger-900 active:bg-danger-900 fine:sm:h-8 fine:sm:w-8 coarse:h-10 coarse:w-10"
-      )}
+      // Not red: stopping a turn loses nothing. The square says what it is.
+      className={cn(SHAPE, SQUARE, "bg-neutral-700/70 text-neutral-50 can-hover:hover:bg-neutral-700")}
     >
       <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
         <rect x="2" y="2" width="8" height="8" rx="1.5" />
@@ -84,7 +88,7 @@ export const ComposerPrimaryActions = React.memo(function ComposerPrimaryActions
 
   if (showPlanFollowUp) {
     return (
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex items-center justify-end gap-1.5">
         {isRunning ? stopButton : null}
         <button
           type="submit"
@@ -92,10 +96,7 @@ export const ComposerPrimaryActions = React.memo(function ComposerPrimaryActions
           onPointerDown={(event) => event.preventDefault()}
           disabled={sendDisabledReason !== null || isSendBusy}
           title={sendDisabledReason ?? undefined}
-          className={cn(
-            ROUND,
-            "h-8 bg-neutral-200 px-4 text-xs font-medium text-neutral-900 hover:bg-neutral-50 coarse:h-10 coarse:px-5 coarse:text-sm"
-          )}
+          className={cn(SHAPE, PRIMARY, "px-3.5 text-ui font-medium coarse:px-5")}
         >
           {isSendBusy ? "Sending…" : promptHasText ? "Refine" : "Implement"}
         </button>
@@ -117,23 +118,12 @@ export const ComposerPrimaryActions = React.memo(function ComposerPrimaryActions
           : (pendingSendLabel ??
             (isRunning ? (willQueue ? "Queue message" : "Steer the agent") : "Send message")))
       }
-      className={cn(
-        ROUND,
-        "h-9 w-9 bg-neutral-200 text-neutral-900 hover:bg-neutral-50 fine:sm:h-8 fine:sm:w-8 coarse:h-10 coarse:w-10"
-      )}
+      className={cn(SHAPE, SQUARE, PRIMARY, isSendBusy && "disabled:bg-accent-solid disabled:text-accent-ink")}
     >
       {isSendBusy ? (
-        <span className="ac-spin h-3.5 w-3.5 rounded-full border border-neutral-900/30 border-t-neutral-900" />
+        <span className="ac-spin h-3.5 w-3.5 rounded-full border-2 border-current border-t-transparent" />
       ) : (
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-          <path
-            d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
+        <ArrowUp size={18} strokeWidth={2.25} aria-hidden />
       )}
     </button>
   );
@@ -141,7 +131,7 @@ export const ComposerPrimaryActions = React.memo(function ComposerPrimaryActions
   if (!isRunning) return sendButton;
 
   return (
-    <div className="flex items-center justify-end gap-2">
+    <div className="flex items-center justify-end gap-1.5">
       {stopButton}
       {hasSendableContent ? sendButton : null}
     </div>

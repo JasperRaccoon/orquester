@@ -8,7 +8,7 @@
 // Similarity layer (asked for from the concept panel, which a phone shows over the graph).
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, RefreshCw, Settings, Share2, Sparkles, Waypoints } from "lucide-react";
+import { RefreshCw, Settings, Sparkles, Waypoints } from "lucide-react";
 import type {
   KnowledgeCollectionView,
   KnowledgeColor,
@@ -24,12 +24,15 @@ import type {
 } from "@orquester/api";
 
 import { Button } from "../ui";
+import { useMediaQuery } from "../../hooks/use-media-query";
 import { cn } from "../../lib/cn";
 import { SegmentedControl } from "../settings/primitives";
 import { knowledgeStore } from "../../lib/knowledge/store";
 import { useAppStore } from "../../store/app";
 import { useElementWidth } from "../../hooks/use-element-width";
-import { CollectionChip, Centered, ErrorLine, PHONE_CHIP, PHONE_CHIP_ROW, TOOLBAR_SEGMENTED } from "./parts";
+import { ActivityPulse } from "../ui/activity-pulse";
+import { EmptyState } from "../main/EmptyState";
+import { CollectionChip, Centered, ErrorLine, FirstEntry, PHONE_CHIP, MIDDLE_CHIP_ROW, PHONE_CHIP_ROW, TEXT_ACTION, TOOLBAR_SEGMENTED, Waiting } from "./parts";
 import {
   canvasNodes,
   collectionLegend,
@@ -43,6 +46,7 @@ import {
   legendMemberIds,
   searchSummary,
   similarityCanvasEdges,
+  similarityCanvasGroups,
   similarityCanvasNodes,
   similarityEmptyState,
   similarityLegend,
@@ -56,7 +60,7 @@ import {
   type SimilarityColorBy
 } from "./graph.logic";
 import { graphSearchRequest, searchIsNarrowed } from "./graph-search.logic";
-import { knowledgeErrorCode, knowledgeErrorText } from "./knowledge.logic";
+import { knowledgeErrorCode, knowledgeErrorText, plural } from "./knowledge.logic";
 import { EMPTY_KNOWLEDGE_QUERY, type KnowledgeQuery } from "./query-state";
 import { GraphSearchBox, type GraphSearchState } from "./GraphSearchBox";
 import { SimilarityLegend } from "./SimilarityLegend";
@@ -227,6 +231,10 @@ export interface KnowledgeGraphViewProps {
   onConceptMarksShown?: () => void;
   /** Whether the daemon serves the Similarity layer (null: not known yet), each time that is learnt. */
   onSimilaritySupport?: (supported: boolean | null) => void;
+  /** How much of the canvas an open item covers from below (0–1; a phone's sheet): the canvas keeps what is chosen above it. */
+  covered?: number;
+  /** Pixels along the right edge a drawer lies over. */
+  coveredRight?: number;
 }
 
 /** A request to mark a concept's entries on the Similarity layer; a new nonce asks again. */
@@ -237,9 +245,12 @@ export interface ConceptMarksRequest {
 
 const NO_IDS: ReadonlySet<string> = new Set();
 
-/** An action inside an overlay pill: a link-like button with a finger-sized hit area (the pill keeps its height). */
-const PILL_ACTION =
-  "rounded font-medium text-neutral-200 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-2 coarse:px-1 coarse:py-2";
+/** A line said over the canvas: it floats, so it has a surface of its own. */
+const NOTE =
+  "pointer-events-auto inline-flex max-w-full items-center gap-x-2 gap-y-0.5 rounded-md bg-neutral-900 px-2.5 py-1.5 text-xs leading-snug text-neutral-300 shadow-lg animate-fade-in motion-reduce:animate-none";
+
+/** The open legend and its margins (`w-60`), in pixels. */
+const LEGEND_ROOM = 264;
 
 /** Below this canvas width the similarity legend starts folded (it would cover most of the graph); a width of 0 is not laid out yet. */
 const narrowCanvas = (width: number) => width > 0 && width < 560;
@@ -263,11 +274,15 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   onOpenInList,
   conceptMarks: marksRequest = null,
   onConceptMarksShown,
-  onSimilaritySupport
+  onSimilaritySupport,
+  covered,
+  coveredRight = 0
 }) => {
   const openSettings = useAppStore((s) => s.openSettings);
   const [rootRef, narrowWidth] = useElementWidth<HTMLDivElement, boolean>(narrowCanvas);
   const narrow = narrowWidth === true;
+  // A phone held sideways: the legend would take the height the graph has.
+  const short = useMediaQuery("(max-height: 500px)");
 
   // The layer, remembered for the session; Similarity only where the daemon serves it.
   const [layerChoice, setLayerChoice] = useState<GraphLayer>(sessionLayer);
@@ -285,6 +300,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     setColorByState(next);
     setPicked(null);
   };
+  const [legendFolded, setLegendFolded] = useState(true);
   /** The legend line whose entries are marked. */
   const [picked, setPicked] = useState<string | null>(null);
   /** A concept's entries marked on the Similarity layer ("Show its entries in Similarity"). */
@@ -438,6 +454,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     for (const hit of hits ?? []) if (hit.kind === "entry") ids.add(hit.entry.id);
     return ids;
   }, [pickedIds, markedConceptIds, hits]);
+  // The clusters, drawn as named regions while they are what the colours say.
+  const similarityGroups = useMemo(() => (similarity && colorBy === "cluster" ? similarityCanvasGroups(similarity) : undefined), [similarity, colorBy]);
   const contradictions = useMemo(() => (similarity ? contradictingEdgeCount(similarity) : 0), [similarity]);
 
   const onCanvasIds = useMemo(
@@ -481,61 +499,54 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     overlay =
       current.status === "error" ? (
         <Centered>
-          <ErrorLine>{current.message}</ErrorLine>
-          <Button size="sm" variant="outline" onClick={retry}>
+          <ErrorLine className="text-ui">{current.message}</ErrorLine>
+          <Button size="sm" variant="secondary" onClick={retry}>
             <RefreshCw size={13} /> Retry
           </Button>
         </Centered>
       ) : (
-        <Centered>
-          <Loader2 size={16} className="motion-safe:animate-spin" /> {layer === "concepts" ? "Loading the graph…" : "Loading the similarity graph…"}
-        </Centered>
+        <Waiting>{layer === "concepts" ? "Loading the graph…" : "Loading the similarity graph…"}</Waiting>
       );
   } else if (unlinked) {
     overlay = (
-      <Centered>
-        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-neutral-800/80 text-neutral-500">
-          <Waypoints size={18} />
-        </span>
-        <p className="text-neutral-300">Not linked yet</p>
-        <p className="max-w-sm text-xs leading-relaxed text-neutral-500">
-          {status.entries.toLocaleString("en-US")} {status.entries === 1 ? "entry is" : "entries are"} saved and searchable. Their concepts appear here once
-          linking finishes.
-        </p>
-        <Button size="sm" variant="outline" onClick={onShowList}>
-          Show the list
-        </Button>
-      </Centered>
+      <EmptyState
+        icon={status.linking.state === "running" ? <ActivityPulse size={20} /> : <Waypoints size={20} />}
+        title="Not linked yet"
+        description={`${plural(status.entries, "entry is", "entries are")} saved and searchable. Their concepts appear here once linking finishes.`}
+        action={
+          <Button size="sm" variant="secondary" onClick={onShowList}>
+            Show the list
+          </Button>
+        }
+      />
     );
   } else if (empty) {
-    overlay = (
-      <Centered>
-        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-neutral-800/80 text-neutral-500">
-          {empty === "computing" ? <Loader2 size={18} className="motion-safe:animate-spin" /> : <Sparkles size={18} />}
-        </span>
-        {empty === "no-entries" ? (
-          <p className="text-neutral-300">No entries in {filter.length === 1 ? "this collection" : "these collections"} yet.</p>
-        ) : empty === "computing" ? (
-          <>
-            <p className="text-neutral-300">Embeddings are being computed…</p>
-            <p className="max-w-sm text-xs leading-relaxed text-neutral-500">Entries appear here once their meaning has been computed.</p>
-            <Button size="sm" variant="outline" onClick={retrySimilarity}>
+    overlay =
+      empty === "no-entries" ? (
+        <EmptyState title={`No entries in ${filter.length === 1 ? "this collection" : "these collections"} yet.`} />
+      ) : empty === "computing" ? (
+        <EmptyState
+          icon={<ActivityPulse size={20} />}
+          title="Embeddings are being computed…"
+          description="Entries appear here once their meaning has been computed."
+          action={
+            <Button size="sm" variant="secondary" onClick={retrySimilarity}>
               <RefreshCw size={13} /> Check again
             </Button>
-          </>
-        ) : (
-          <>
-            <p className="text-neutral-300">The embedding model is still being downloaded</p>
-            <p className="max-w-sm text-xs leading-relaxed text-neutral-500">
-              Entries appear here once it is installed and their meaning has been computed. Search matches the words meanwhile.
-            </p>
-            <Button size="sm" variant="outline" onClick={() => openSettings("plugins")}>
+          }
+        />
+      ) : (
+        <EmptyState
+          icon={<ActivityPulse size={20} />}
+          title="The embedding model is still being downloaded"
+          description="Entries appear here once it is installed and their meaning has been computed. Search matches the words meanwhile."
+          action={
+            <Button size="sm" variant="secondary" onClick={() => openSettings("plugins")}>
               <Settings size={13} /> Open Plugins
             </Button>
-          </>
-        )}
-      </Centered>
-    );
+          }
+        />
+      );
   }
 
   let canvasProps: KnowledgeGraphCanvasProps | null = null;
@@ -548,7 +559,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       selectedId: selection?.kind === "concept" ? selection.id : null,
       highlightIds: conceptHighlights,
       onSelect: (id) => onSelect(id ? { kind: "concept", id } : null),
-      active: active && canvasShown
+      active: active && canvasShown,
+      covered
     };
   } else if (canvasLayer === "similarity") {
     canvasProps = {
@@ -559,21 +571,24 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       selectedId: selection?.kind === "entry" ? selection.id : null,
       highlightIds: similarityHighlights,
       onSelect: (id) => onSelect(id ? { kind: "entry", id } : null),
-      active: active && canvasShown
+      active: active && canvasShown,
+      groups: similarityGroups,
+      legendWidth: Math.max(coveredRight, legendFolded || narrow ? 0 : LEGEND_ROOM),
+      covered
     };
   }
 
   return (
-    <div ref={rootRef} className="flex h-full min-h-0 w-full flex-col">
+    <div ref={rootRef} data-graph-view className="flex h-full min-h-0 w-full flex-col">
       {/* Two lines where there is room: the graph, the search and the view toggle, then the layer
           and the collection chips. Where the view is narrow: the graph and the search, then the
           layer and the toggle, then the chips scrolling sideways; on a short screen (a phone held
           sideways) the toggle joins the first line and the chips the layer's, so the canvas keeps
           its height. The order classes place each item; `N`/`NS` below = narrow / narrow and short. */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-800 px-3 py-2 short:gap-1.5 short:py-1.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pb-1.5 pt-3 short:gap-1.5 short:pb-1 short:pt-1.5">
         {toolbarStart && <div className="order-1 flex min-w-0 max-w-[45%] shrink-0">{toolbarStart}</div>}
         <GraphSearchBox
-          className="order-2 w-64 [@container(width>=56rem)]:w-80 [@container(width<40rem)]:w-auto [@container(width<40rem)]:min-w-0 [@container(width<40rem)]:flex-1"
+          className="order-2 w-72 [@container(width>=56rem)]:w-96 [@container(width<40rem)]:w-auto [@container(width<40rem)]:min-w-0 [@container(width<40rem)]:flex-1"
           text={query.text}
           onText={setText}
           state={search}
@@ -591,7 +606,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         {searchNote && (
           <span
             role="status"
-            className="order-3 inline-flex min-w-0 flex-1 items-center gap-1.5 text-[11.5px] text-neutral-400 animate-fade-in motion-reduce:animate-none [@container(width<40rem)]:basis-full"
+            className="order-3 inline-flex min-w-0 flex-1 items-center gap-2 text-xs text-neutral-400 animate-fade-in motion-reduce:animate-none [@container(width<56rem)]:order-9 [@container(width<56rem)]:basis-full [@container(width<40rem)]:order-3"
           >
             <span className="min-w-0 truncate" title={searchNote}>
               {searchNote}
@@ -599,7 +614,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             {hits && hits.length > 0 && (
               <button
                 type="button"
-                className={cn("shrink-0", PILL_ACTION)}
+                className={cn("shrink-0", TEXT_ACTION)}
                 onClick={() => setResultsOpen(true)}
               >
                 Show results
@@ -611,7 +626,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         <span aria-hidden className="order-5 h-0 basis-full [@container(width<40rem)]:hidden" />
         <span aria-hidden className="order-4 hidden h-0 basis-full [@container(width<40rem)]:block" />
         {showLayerSwitch && (
-          <SegmentedControl value={layer} options={LAYER_OPTIONS} onChange={chooseLayer} size="xs" ariaLabel="Layer" className={cn("order-6", TOOLBAR_SEGMENTED)} />
+          <SegmentedControl value={layer} options={LAYER_OPTIONS} onChange={chooseLayer} size="xs" ariaLabel="Layer" className={cn("order-6 self-start", TOOLBAR_SEGMENTED)} />
         )}
         {/* Never narrower than its widest chip (a flex-1 group may otherwise share a line squeezed
             to nothing, its chips spilling under the controls after it). Where narrow: its own last
@@ -620,9 +635,10 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
           role="group"
           aria-label="Filter by collection"
           className={cn(
-            "order-8 flex min-w-[12rem] flex-1 flex-wrap items-center gap-1",
+            "order-8 flex min-w-[12rem] flex-1 flex-wrap items-center gap-0.5",
             "[@container(width<40rem)]:min-w-0 [@container(width<40rem)]:basis-full [@container(width<40rem)]:short:basis-0",
-            PHONE_CHIP_ROW
+            PHONE_CHIP_ROW,
+            MIDDLE_CHIP_ROW
           )}
         >
           <CollectionChip name="All" color={null} active={filter.length === 0} onClick={() => onFilter([])} dot={false} className={PHONE_CHIP} />
@@ -631,6 +647,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
               key={c.id}
               name={c.name}
               color={c.color}
+              // While the colours stand for clusters, a collection's would only be mistaken for one.
+              dot={layer === "concepts" || colorBy === "collection"}
               active={filter.includes(c.id)}
               onClick={() => toggleFilter(c.id)}
               title={c.description || undefined}
@@ -642,13 +660,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {noEntries ? (
-          <Centered>
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-neutral-800/80 text-neutral-500">
-              <Share2 size={18} />
-            </span>
-            <p className="text-neutral-300">No entries yet</p>
-            <p className="max-w-sm text-xs leading-relaxed text-neutral-500">Paste a post into any chat and ask the agent to add it to the knowledge.</p>
-          </Centered>
+          <FirstEntry />
         ) : (
           <>
             {canvasProps && canvasLoaded.current && (
@@ -656,11 +668,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
               // this layer), so each layer finds its positions and viewport as it left them.
               <div className={canvasShown ? "absolute inset-0" : "invisible absolute inset-0"} aria-hidden={!canvasShown || undefined}>
                 <Suspense
-                  fallback={
-                    <Centered>
-                      <Loader2 size={16} className="motion-safe:animate-spin" /> Loading the graph…
-                    </Centered>
-                  }
+                  fallback={<Waiting>Loading the graph…</Waiting>}
                 >
                   <Canvas {...canvasProps} />
                 </Suspense>
@@ -668,44 +676,41 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             )}
             {overlay && <div className="absolute inset-0">{overlay}</div>}
             {canvasShown && layer === "concepts" && graph && graph.nodes.length === 0 && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-neutral-500">
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-ui text-neutral-400">
                 No concepts in {filter.length === 1 ? "this collection" : "these collections"} yet.
               </div>
             )}
             {canvasShown && (
-              <div className="pointer-events-none absolute left-3 right-3 top-3 flex items-start gap-2">
+              <div className="pointer-events-none absolute inset-3 flex items-start gap-2">
                 <div className="flex min-w-0 flex-1 flex-wrap items-start gap-2">
                   {note && (
-                    <span className="pointer-events-auto inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-2xl border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-[11.5px] leading-snug text-neutral-400 shadow-sm animate-fade-in motion-reduce:animate-none">
+                    <span className={cn(NOTE, "flex-wrap")}>
                       <span className="min-w-0">{note}</span>
                       {layer === "concepts" && focus !== null && (
-                        <button type="button" className={PILL_ACTION} onClick={() => setFocus(null)}>
+                        <button type="button" className={TEXT_ACTION} onClick={() => setFocus(null)}>
                           Back to the overview
                         </button>
                       )}
                       {layer === "similarity" && similarity && similarity.totals.entries > similarity.totals.embedded && (
-                        <button type="button" className={PILL_ACTION} onClick={retrySimilarity}>
+                        <button type="button" className={TEXT_ACTION} onClick={retrySimilarity}>
                           Refresh
                         </button>
                       )}
                     </span>
                   )}
                   {layer === "similarity" && conceptMarks && similarity && (
-                    <span
-                      role="status"
-                      className="pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-[11.5px] text-neutral-400 shadow-sm"
-                    >
+                    <span role="status" className={NOTE}>
                       <span className="min-w-0 truncate">{conceptMarksText(conceptMarks, markedConceptIds.length)}</span>
-                      <button type="button" className={cn("shrink-0", PILL_ACTION)} onClick={() => setConceptMarks(null)}>
+                      <button type="button" className={cn("shrink-0", TEXT_ACTION)} onClick={() => setConceptMarks(null)}>
                         Clear
                       </button>
                     </span>
                   )}
-                  {current.status === "loading" && <Loader2 size={14} className="mt-1 text-neutral-500 motion-safe:animate-spin" />}
+                  {current.status === "loading" && <ActivityPulse size={12} className="mt-2" label="Loading the graph again" />}
                   {current.status === "error" && (
-                    <span className="pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-2xl border border-danger-900/60 bg-neutral-900/90 px-3 py-1 text-[11.5px] text-danger">
+                    <span role="alert" className={cn(NOTE, "text-danger")}>
                       <span className="min-w-0 [overflow-wrap:anywhere]">{current.message}</span>
-                      <button type="button" className={cn("shrink-0", PILL_ACTION)} onClick={retry}>
+                      <button type="button" className={cn("shrink-0", TEXT_ACTION)} onClick={retry}>
                         Retry
                       </button>
                     </span>
@@ -714,7 +719,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
                 {layer === "similarity" && similarity && (
                   <div className="flex max-h-[calc(100%-4.5rem)] min-w-0 shrink-0 short:max-h-[calc(100%-1.5rem)]">
                     <SimilarityLegend
-                      defaultCollapsed={narrow}
+                      defaultCollapsed={narrow || short}
+                      onCollapsed={setLegendFolded}
                       colorBy={colorBy}
                       onColorBy={setColorBy}
                       legend={legend}

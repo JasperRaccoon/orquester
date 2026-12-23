@@ -8,7 +8,6 @@
  */
 
 import React, { useCallback, useId, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
 
 import type { ProfileItemDetail, ProfileMutationResponse } from "@orquester/api";
 
@@ -16,7 +15,7 @@ import { cn } from "../../../../lib/cn";
 import { CodeArea } from "./CodeArea";
 import { useEditorEnv, useEditorWide, useReportDirty, useTouch } from "./env";
 import { EditorShell } from "./EditorShell";
-import { Field, FOCUS_RING, Segmented, SpecInput, TextInput, describedBy } from "./fields";
+import { Disclosure, Field, FieldError, Hint, Segmented, SpecInput, TextInput, describedBy } from "./fields";
 import { CopySource, GitSource, UploadSource } from "./ImportSources";
 import { MARKDOWN_SOURCES, type MarkdownSource } from "./import.logic";
 import { kindTitle } from "./layout.logic";
@@ -209,7 +208,7 @@ export const MarkdownWriteView: React.FC<MarkdownWriteViewProps> = ({
 
   return (
     <>
-      <div className="shrink-0 space-y-4">
+      <div className="shrink-0 space-y-5">
         <Field id={`${ids}-name`} label="Name" required error={nameMessage} hint={nameHint}>
           <TextInput
             id={`${ids}-name`}
@@ -225,56 +224,39 @@ export const MarkdownWriteView: React.FC<MarkdownWriteViewProps> = ({
         </Field>
         {primary.map(field)}
         {more.length > 0 ? (
-          <div className="rounded-md border border-neutral-800">
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-controls={`${ids}-more`}
-              onClick={() => setOpen((value) => !value)}
-              className={cn(
-                "flex w-full min-w-0 items-center gap-1.5 rounded-md px-3 text-left text-xs font-medium text-neutral-300 hover:text-neutral-100",
-                FOCUS_RING,
-                touch ? "h-11" : "h-9"
-              )}
-            >
-              {open ? (
-                <ChevronDown size={14} aria-hidden className="shrink-0" />
-              ) : (
-                <ChevronRight size={14} aria-hidden className="shrink-0" />
-              )}
-              {/* Never wraps: the list of field names beside it gives way instead. */}
-              <span className="shrink-0 whitespace-nowrap">More fields</span>
-              <span className="ml-auto min-w-0 truncate pl-2 font-normal text-neutral-500">
-                {more.map((spec) => spec.label).join(", ")}
-              </span>
-            </button>
-            {open ? (
-              <div id={`${ids}-more`} className={cn("gap-3 border-t border-neutral-800 p-3", wide ? "grid grid-cols-2" : "space-y-3")}>
-                {more.map((spec) => (
-                  <div key={spec.key} className={cn("min-w-0", wide && spec.type !== "string" && spec.type !== "number" && "col-span-2")}>
-                    {field(spec)}
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
+          <Disclosure
+            label="More fields"
+            summary={more.map((spec) => spec.label).join(", ")}
+            open={open}
+            onToggle={() => setOpen((value) => !value)}
+          >
+            <div className={cn("gap-x-4 gap-y-5", wide ? "grid grid-cols-2" : "space-y-5")}>
+              {more.map((spec) => (
+                <div key={spec.key} className={cn("min-w-0", wide && spec.type !== "string" && spec.type !== "number" && "col-span-2")}>
+                  {field(spec)}
+                </div>
+              ))}
+            </div>
+          </Disclosure>
         ) : null}
         {model.keptKeys.length > 0 ? (
-          <p className="text-[11px] leading-4 text-neutral-500">
-            Other keys kept as they are: <span className="font-mono text-neutral-400 [overflow-wrap:anywhere]">{model.keptKeys.join(", ")}</span>
-          </p>
+          <Hint>
+            Also in the file and kept as is: <span className="font-mono text-neutral-400">{model.keptKeys.join(", ")}</span>
+          </Hint>
         ) : null}
         {files && files.length > 0 ? (
-          <div className="space-y-1">
-            <p className="text-xs font-medium text-neutral-300">Other files in this skill</p>
-            <ul className="max-h-28 overflow-y-auto rounded-md border border-neutral-800 px-2.5 py-1.5 font-mono text-[12px] leading-5 text-neutral-400">
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-neutral-300">
+              Other files <span className="font-normal tabular-nums text-neutral-500">{files.length}</span>
+            </p>
+            <ul className="max-h-28 overflow-y-auto rounded-md bg-neutral-800/40 px-2.5 py-2 font-mono text-xs leading-5 text-neutral-400">
               {files.map((file) => (
                 <li key={file} className="truncate" title={file}>
                   {file}
                 </li>
               ))}
             </ul>
-            <p className="text-[11px] text-neutral-500">Kept as they are — only SKILL.md is edited here.</p>
+            <Hint>Kept as they are: only SKILL.md is edited here.</Hint>
           </div>
         ) : null}
       </div>
@@ -282,10 +264,10 @@ export const MarkdownWriteView: React.FC<MarkdownWriteViewProps> = ({
         <div className="flex items-baseline justify-between gap-2">
           {/* The editor names itself (`aria-label`): a <label> cannot point at CodeMirror's group. */}
           <span aria-hidden className="text-xs font-medium text-neutral-300">
-            {kind === "skill" ? "Instructions (SKILL.md)" : "Prompt"}
+            {kind === "skill" ? "Instructions" : "Prompt"}
             <span className="text-neutral-500"> *</span>
           </span>
-          <span className="text-[11px] text-neutral-500">Markdown</span>
+          <span className="text-micro text-neutral-500">{kind === "skill" ? "SKILL.md · Markdown" : "Markdown"}</span>
         </div>
         <CodeArea
           id={`${ids}-body`}
@@ -298,9 +280,7 @@ export const MarkdownWriteView: React.FC<MarkdownWriteViewProps> = ({
           onSave={onSave}
         />
         {bodyError ? (
-          <p id={`${ids}-body-error`} className="text-xs text-danger">
-            {bodyError}
-          </p>
+          <FieldError id={`${ids}-body-error`}>{bodyError}</FieldError>
         ) : null}
       </div>
     </>

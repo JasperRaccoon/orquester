@@ -7,7 +7,7 @@ export { BlockRunDetails, defaultBlockTab, type BlockDetailsTab, type BlockRunDe
 export { LogViewer, type LogStream, type LogViewerProps } from "./LogViewer";
 export { JsonTree, CopyAction, type JsonTreeProps } from "./JsonTree";
 export { WorkflowRunToast } from "./WorkflowRunToast";
-export { WorkflowAttention, useWorkflowAttention } from "./WorkflowAttention";
+export { useWorkflowAttention } from "./WorkflowAttention";
 export { useRunHistory, RUN_HISTORY_PAGE, type RunHistory } from "./use-run-history";
 export { useRunActions, type RunActionKind, type RunActionsState } from "./use-run-actions";
 export {

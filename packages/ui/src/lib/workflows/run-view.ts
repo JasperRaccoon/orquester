@@ -437,7 +437,7 @@ export function agentLiveLine(block: WorkflowBlockRun, now: number): string | nu
   if (block.status === "queued") return "Queued — waiting for a free agent slot";
   if (block.status === "waiting") {
     // A loop that reached its limit asks the user (spec 2026-11-10 §7.2).
-    if (block.gateId) return "Waiting on a decision";
+    if (block.gateId) return "Needs your decision";
     const until = formatClock(block.waitingUntil, now);
     return until ? `Waiting for a reset · until ${until}` : "Waiting for a reset";
   }
@@ -649,7 +649,7 @@ export function runTimeline(
       else if (block.status === "waiting")
         liveLine =
           (node.type === "gate" || block.gateId
-            ? "Waiting on a decision"
+            ? "Needs your decision"
             : node.type === "wait"
               ? waitLine(block, now)
               : agentLiveLine(block, now)) ?? undefined;

@@ -22,18 +22,18 @@ import {
   type BoxTone
 } from "./box-surfaces.logic";
 
-/** Pill colours per tone — the sidebar's `CountPill` palette. */
+/** Badge colours per tone, the shared `Badge`'s; "info" is something under way, so it wears the accent. */
 export const BOX_PILL_TONE: Record<BoxTone, string> = {
   neutral: "bg-neutral-800 text-neutral-400",
-  info: "bg-info-soft/60 text-info",
-  warn: "bg-warn-soft/60 text-warn",
-  danger: "bg-danger-soft/60 text-danger"
+  info: "bg-accent-solid/20 text-accent",
+  warn: "bg-warn-soft/50 text-warn",
+  danger: "bg-danger-soft/50 text-danger"
 };
 
 /** Text colours per tone, for the quieter places a pill would be too loud. */
 export const BOX_TEXT_TONE: Record<BoxTone, string> = {
   neutral: "text-neutral-500",
-  info: "text-info",
+  info: "text-accent",
   warn: "text-warn",
   danger: "text-danger"
 };
@@ -44,7 +44,7 @@ export const BoxBadge: React.FC<{ model: BoxBadgeModel; className?: string }> = 
     title={model.title}
     data-box-badge={model.tone}
     className={cn(
-      "inline-flex h-[18px] min-w-0 max-w-[60%] shrink items-center gap-1 overflow-hidden rounded-full px-1.5 text-[10px] font-medium tabular-nums",
+      "inline-flex h-[1.125rem] min-w-0 max-w-[60%] shrink items-center gap-1 overflow-hidden rounded px-1.5 text-micro font-medium tabular-nums",
       BOX_PILL_TONE[model.tone],
       className
     )}
@@ -66,7 +66,7 @@ export const ArchivedBoxNote: React.FC<{ projectPath: string; listed?: ProjectBo
   const note = archivedBoxNote(view?.info);
   if (!note) return null;
   return (
-    <span className="ml-1.5 shrink-0 text-[11px] text-warn" title="Archiving leaves the VM running. Delete the project to destroy it.">
+    <span className="ml-1.5 shrink-0 text-micro text-warn" title="Archiving leaves the VM running. Delete the project to destroy it.">
       {note}
     </span>
   );
@@ -81,7 +81,7 @@ export const AgentCardBoxBadge: React.FC<{ view: ProjectBoxView }> = ({ view }) 
       title={model.title}
       data-box-badge={model.tone}
       className={cn(
-        "inline-flex h-4 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[10px] font-medium tabular-nums",
+        "inline-flex h-[1.125rem] shrink-0 items-center gap-1 rounded px-1.5 text-micro font-medium tabular-nums",
         BOX_PILL_TONE[model.tone]
       )}
     >
@@ -103,7 +103,7 @@ export const AgentCardBoxBanner: React.FC<{ view: ProjectBoxView }> = ({ view })
     <span
       role="note"
       title={message}
-      className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-danger-900/50 bg-danger-soft/40 px-2 py-1.5 text-[11px] leading-snug text-danger-300"
+      className="mt-1 flex items-start gap-1.5 text-micro text-danger"
     >
       <TriangleAlert size={12} aria-hidden className="mt-px shrink-0" />
       <span className="line-clamp-2 min-w-0">{message}</span>

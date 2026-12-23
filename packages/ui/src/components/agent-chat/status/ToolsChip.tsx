@@ -20,11 +20,11 @@ import { Dropdown } from "../../ui/dropdown";
 import { describeGrant } from "../../settings/agent-tools-settings.logic";
 import { deriveToolsChip } from "./tools-chip";
 
-const TRIGGER_CLASS = "min-w-0 shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+const TRIGGER_CLASS = "min-w-0 shrink-0 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 const LINK =
-  "shrink-0 rounded px-1 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 coarse:px-2 coarse:py-2 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40";
+  "shrink-0 rounded-md px-1.5 py-0.5 text-xs text-neutral-400 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 coarse:px-3 coarse:py-2.5 " +
+  "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40";
 
 export function ToolsChip({ sessionId }: { sessionId: string }): React.ReactElement | null {
   const entry = useThreadAgentTools(sessionId);
@@ -58,17 +58,11 @@ function ToolsChipView({
         <span
           title={model.title}
           data-tools-chip={sessionId}
-          className="ac-press inline-flex h-6 items-center gap-1 rounded-md px-1 font-mono text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300 coarse:h-9 coarse:min-w-9 coarse:justify-center coarse:px-2"
+          className="ac-press inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-neutral-500 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-200 coarse:h-9 coarse:min-w-9 coarse:justify-center coarse:px-2"
         >
           <Wrench size={12} aria-hidden className="shrink-0" />
-          <span aria-hidden className="ac-tabular hidden sm:inline">
-            {model.label}
-          </span>
-          {model.grantCount > 0 ? (
-            <span aria-hidden className="ac-tabular sm:hidden">
-              {model.grantCount}
-            </span>
-          ) : null}
+          {/* With nothing granted there is nothing to count: the icon opens the panel. */}
+          {model.grantCount > 0 ? <span aria-hidden className="tabular-nums">{model.grantCount}</span> : null}
           <span className="sr-only">{model.ariaLabel}</span>
         </span>
       }
@@ -100,14 +94,14 @@ function ToolsPanel({ sessionId, data }: { sessionId: string; data: ThreadAgentT
 
   return (
     <div className="flex max-h-[70dvh] flex-col gap-2 overflow-y-auto overscroll-contain p-3 text-xs" data-tools-panel={sessionId}>
-      <p className="text-[11px] leading-relaxed text-neutral-400">
+      <p className="text-xs text-neutral-400">
         Every Orquester tool is available in this chat. Admin tools ask for your approval with a card.
       </p>
-      {model.note ? <p className="text-[11px] text-warn-300">{model.note}</p> : null}
+      {model.note ? <p className="text-xs text-warn">{model.note}</p> : null}
 
-      <div className="mt-1 border-t border-neutral-800 pt-2">
+      <div className="border-t border-neutral-800 pt-2.5">
         <div className="mb-1 flex items-center justify-between gap-2">
-          <span className="font-medium text-neutral-300">Grants</span>
+          <span className="font-medium text-neutral-400">Grants</span>
           {chatGrants > 0 ? (
             <button type="button" className={LINK} disabled={busy || !api} onClick={() => api && run(() => revokeAgentToolGrants(api, sessionId))}>
               Revoke this chat's
@@ -115,14 +109,14 @@ function ToolsPanel({ sessionId, data }: { sessionId: string; data: ThreadAgentT
           ) : null}
         </div>
         {grants.length === 0 ? (
-          <p className="text-[11px] text-neutral-500">None: every approval-gated call asks.</p>
+          <p className="text-xs text-neutral-400">None: every approval-gated call asks.</p>
         ) : (
-          <ul className="flex flex-col gap-1" aria-label="Grants">
+          <ul className="flex flex-col gap-1.5" aria-label="Grants">
             {grants.map((grant) => (
               <li key={grant.id} className="flex min-w-0 items-center justify-between gap-2" data-grant-id={grant.id}>
                 <span className="min-w-0">
-                  <span className="block truncate text-neutral-200">{grant.what}</span>
-                  <span className="block truncate text-[11px] text-neutral-500">
+                  <span className="block truncate text-ui text-neutral-100">{grant.what}</span>
+                  <span className="block truncate text-xs text-neutral-400">
                     {grant.where}
                     {grant.detail ? ` · ${grant.detail}` : ""}
                   </span>
@@ -142,7 +136,7 @@ function ToolsPanel({ sessionId, data }: { sessionId: string; data: ThreadAgentT
       </div>
 
       {error ? (
-        <p role="alert" className="text-[11px] text-danger-300 [overflow-wrap:anywhere]">
+        <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">
           {error}
         </p>
       ) : null}

@@ -27,10 +27,11 @@ export interface StorageMapProps {
   className?: string;
 }
 
-const FONT_FAMILY = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
-const HEADER_FONT = `600 11px ${FONT_FAMILY}`;
+/** The interface's own face; a canvas does not inherit it from CSS. */
+const FONT_FAMILY = '"Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+const HEADER_FONT = `500 11px ${FONT_FAMILY}`;
 const NAME_FONT = `500 11px ${FONT_FAMILY}`;
-const SIZE_FONT = `400 10px ${FONT_FAMILY}`;
+const SIZE_FONT = `400 11px ${FONT_FAMILY}`;
 const TOOLTIP_OFFSET = 14;
 
 /** Rounds a CSS-px edge onto the device pixel grid so tile borders stay crisp. */
@@ -71,16 +72,7 @@ function paintTiles(ctx: CanvasRenderingContext2D, layout: TreemapLayout, dpr: n
     const h = Math.max(1 / dpr, snap(tile.y1, dpr) - y);
     const { colors } = tile;
 
-    if (colors.light !== colors.dark && w > 3 && h > 3) {
-      // WizTree's cushion, kept subtle: lit from the top-left.
-      const gradient = ctx.createLinearGradient(x, y, x + w, y + h);
-      gradient.addColorStop(0, colors.light);
-      gradient.addColorStop(0.45, colors.fill);
-      gradient.addColorStop(1, colors.dark);
-      ctx.fillStyle = gradient;
-    } else {
-      ctx.fillStyle = colors.fill;
-    }
+    ctx.fillStyle = colors.fill;
     ctx.fillRect(x, y, w, h);
 
     if (colors.hatch) {
@@ -119,7 +111,7 @@ function paintTiles(ctx: CanvasRenderingContext2D, layout: TreemapLayout, dpr: n
       if (label.size) {
         ctx.font = SIZE_FONT;
         ctx.fillStyle = colors.textMuted;
-        ctx.fillText(label.size, x + 4, y + 22.5);
+        ctx.fillText(label.size, x + 4, y + 23);
       }
     }
     ctx.restore();
@@ -235,11 +227,21 @@ export const StorageTreemap: React.FC<StorageMapProps> = ({ root, onOpen, onCont
   );
 
   useEffect(() => {
-    const canvas = baseRef.current;
-    if (!canvas) return;
-    sizeCanvas(canvas, layout.width, layout.height, dpr);
-    const ctx = canvas.getContext("2d");
-    if (ctx) paintTiles(ctx, layout, dpr);
+    let live = true;
+    const paint = () => {
+      const canvas = baseRef.current;
+      if (!live || !canvas) return;
+      sizeCanvas(canvas, layout.width, layout.height, dpr);
+      const ctx = canvas.getContext("2d");
+      if (ctx) paintTiles(ctx, layout, dpr);
+    };
+    paint();
+    // Labels are cut to the font that measured them: paint again once ours is in.
+    const fonts = typeof document === "undefined" ? undefined : document.fonts;
+    if (fonts && !fonts.check(NAME_FONT)) void fonts.load(NAME_FONT).then(paint, () => undefined);
+    return () => {
+      live = false;
+    };
   }, [layout, dpr]);
 
   useEffect(() => {
@@ -328,21 +330,23 @@ export const StorageTreemap: React.FC<StorageMapProps> = ({ root, onOpen, onCont
         ref={tooltipRef}
         aria-hidden="true"
         className={cn(
-          "pointer-events-none absolute left-0 top-0 z-10 w-max max-w-[min(22rem,calc(100%-8px))] rounded-lg border border-neutral-700/80 bg-neutral-900/95 px-2.5 py-2 text-xs shadow-xl shadow-black/30 backdrop-blur-sm",
+          "pointer-events-none absolute left-0 top-0 z-10 w-max max-w-[min(22rem,calc(100%-8px))] rounded-lg border border-neutral-700/80 bg-neutral-900 px-3 py-2.5 text-xs shadow-xl",
           !tip && "invisible"
         )}
       >
         {tip && (
           <>
-            <div className="truncate font-medium text-neutral-100">{tip.name}</div>
-            {tipPath && <div className="mt-0.5 break-all font-mono text-[11px] leading-snug text-neutral-400">{tipPath}</div>}
+            <div className="flex items-baseline justify-between gap-4 tabular-nums">
+              <span className="min-w-0 truncate font-medium text-neutral-50">{tip.name}</span>
+              <span className="shrink-0 font-medium text-neutral-50">{formatBytes(tip.sizeBytes)}</span>
+            </div>
+            {tipPath && <div className="mt-0.5 break-all font-mono text-micro leading-snug text-neutral-400">{tipPath}</div>}
             <div className="mt-1.5 flex items-baseline gap-2 tabular-nums">
-              <span className="font-semibold text-neutral-100">{formatBytes(tip.sizeBytes)}</span>
               {share && <span className="text-neutral-400">{share} of {root.name}</span>}
               {tip.kind === "dir" && <span className="text-neutral-500">{formatItems(tip.items)}</span>}
             </div>
             {note && <p className="mt-1.5 max-w-[18rem] leading-snug text-neutral-400">{note}</p>}
-            {isOpenable(tip) && <p className="mt-1.5 text-[11px] text-neutral-500">Click to open · right-click for actions</p>}
+            {isOpenable(tip) && <p className="mt-1.5 text-neutral-500">Click to open, right-click for actions</p>}
           </>
         )}
       </div>

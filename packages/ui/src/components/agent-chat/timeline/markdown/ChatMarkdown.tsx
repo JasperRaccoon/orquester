@@ -1,5 +1,5 @@
 import React from "react";
-import { Image as ImageIcon } from "lucide-react";
+import { Check, Image as ImageIcon } from "lucide-react";
 import Markdown, { defaultUrlTransform, type Components, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { parseForgeLink, parseKnowledgeCitationHref } from "@orquester/api";
@@ -87,8 +87,15 @@ const DEFAULT_CONFIG: MarkdownConfig = { mode: "dark", streaming: false, onOpenF
 
 const MarkdownConfigCtx = React.createContext<MarkdownConfig>(DEFAULT_CONFIG);
 
-const BLOCK_SPACING = "my-[0.65rem] first:mt-0 last:mb-0";
-const HEADING_BASE = "mb-2 mt-5 font-semibold leading-[1.3] text-neutral-100 first:mt-0";
+/**
+ * A block's own spacing. What depends on its neighbours — the first and last
+ * of a message, a heading over its section, a label line over its list, the
+ * insides of a list item — is `.ac-prose`'s (`styles/agent-chat.css`).
+ */
+const BLOCK_SPACING = "my-3";
+
+/** An agent's thinking: the same markdown a step back from its reply. Pass as `className`. */
+export const REASONING_PROSE = "text-ui leading-[1.6] text-neutral-400";
 
 /** A link target that may resolve to an editor tab rather than a navigation. */
 function looksLikeWorkspacePath(href: string): boolean {
@@ -128,9 +135,9 @@ function MarkdownCode({
     return (
       <code
         className={cn(
-          "rounded-[0.375rem] border border-neutral-800 bg-neutral-900/70 px-[0.35rem] py-[0.1rem]",
-          // 12px inside a 14px sentence, so inline code never towers over it.
-          "font-mono text-[0.75rem] text-neutral-200",
+          // A wash and no outline, a step under the sentence's own size (em, so
+          // it follows a heading or a table cell): it marks the word, no more.
+          "rounded-[0.3em] bg-neutral-800/80 px-[0.35em] py-[0.12em] font-mono text-[0.86em] leading-none text-neutral-100",
           // A long path that wraps keeps its chip on every line it spans.
           "[-webkit-box-decoration-break:clone] [box-decoration-break:clone]"
         )}
@@ -220,17 +227,19 @@ function MarkdownAnchor({
   if (forge && text.trim().length > 0) {
     return <ForgeLinkPill link={forge}>{isUrlText(text, target) ? undefined : children}</ForgeLinkPill>;
   }
-  // Info-coloured, no underline at rest; hover draws a dotted one. In a quote inside the user's
-  // bubble restyled by a host (`--orq-user-bubble-fg`), the bubble's colour, underlined.
+  // The accent, over a faint underline of it that fills in under the pointer:
+  // a link is told apart by more than its colour. In a quote inside the user's
+  // bubble restyled by a host (`--orq-user-bubble-fg`), the bubble's colour.
   const linkClass =
-    "text-[color:var(--ac-ub-fg,rgb(var(--sem-info-300)))] [text-decoration:var(--ac-ub-link-decoration,none)] " +
-    "underline-offset-2 hover:underline hover:decoration-dotted " +
-    "rounded-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+    "text-[color:var(--ac-ub-fg,rgb(var(--accent)))] " +
+    "[text-decoration:var(--ac-ub-link-decoration,underline_1px_rgb(var(--accent)/0.35))] " +
+    "underline-offset-[0.2em] transition-[text-decoration-color] duration-150 can-hover:hover:[text-decoration-color:currentColor] " +
+    "rounded-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
   if (onOpenFile !== undefined && looksLikeWorkspacePath(target)) {
     // With no opener, a workspace path is not a link: there is nowhere to go.
     if (onOpenFile === null) return <span data-workspace-link-text={target}>{children}</span>;
     return (
-      <button type="button" onClick={() => onOpenFile(target)} className={cn("cursor-pointer text-left", linkClass)}>
+      <button type="button" onClick={() => onOpenFile(target)} className={cn("inline cursor-pointer text-left", linkClass)}>
         {children}
       </button>
     );
@@ -242,7 +251,7 @@ function MarkdownAnchor({
   );
 }
 
-const IMAGE_CLASS = "my-[0.65rem] max-h-64 max-w-full rounded-md border border-neutral-800";
+const IMAGE_CLASS = "my-3 max-h-80 max-w-full rounded-lg";
 
 function MissingImage({ label }: { label: string }): React.ReactElement {
   return <span className="text-xs text-neutral-500">Image unavailable: {label}</span>;
@@ -270,7 +279,7 @@ function ChatMarkdownImage({ item }: { item: ChatImageItem }): React.ReactElemen
 function LinkedChatMarkdownImage({ item }: { item: ChatImageItem }): React.ReactElement {
   const { url, error } = useChatImageUrl(item);
   if (error) return <MissingImage label={item.alt} />;
-  if (!url) return <span className="text-xs text-neutral-600">Loading image…</span>;
+  if (!url) return <span className="text-xs text-neutral-500">Loading image…</span>;
   return <img src={url} alt={item.alt} title={item.path} className={IMAGE_CLASS} />;
 }
 
@@ -290,9 +299,9 @@ function ClickToLoadImage({ src, alt }: { src: string; alt: string }): React.Rea
       type="button"
       title={src}
       onClick={() => setLoad(true)}
-      className="inline-flex max-w-full items-center gap-1 rounded border border-neutral-800 px-1.5 py-0.5 align-middle text-xs text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-1.5"
+      className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md bg-neutral-800/80 px-2 align-middle text-xs text-neutral-300 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:px-3"
     >
-      <ImageIcon size={12} className="shrink-0" />
+      <ImageIcon size={13} strokeWidth={1.8} aria-hidden className="shrink-0" />
       <span className="truncate">Load image{label ? `: ${label}` : ""}</span>
     </button>
   );
@@ -333,32 +342,43 @@ function MarkdownImage({ src, alt }: { src?: string | undefined; alt?: string | 
 /** Module constant: its identity never changes, so neither does the processor. */
 const COMPONENTS: Components = {
   p: ({ children }) => <p className={BLOCK_SPACING}>{children}</p>,
-  // Headings barely exceed body text: a chat heading is structure, not a
-  // billboard. *T3: `index.css:1689-1705`.*
-  h1: ({ children }) => <h1 className={cn(HEADING_BASE, "text-[1.25rem]")}>{children}</h1>,
-  h2: ({ children }) => <h2 className={cn(HEADING_BASE, "text-[1.125rem]")}>{children}</h2>,
-  h3: ({ children }) => <h3 className={cn(HEADING_BASE, "text-[1rem]")}>{children}</h3>,
-  h4: ({ children }) => <h4 className={cn(HEADING_BASE, "text-[0.875rem]")}>{children}</h4>,
-  h5: ({ children }) => <h5 className={cn(HEADING_BASE, "text-[0.875rem]")}>{children}</h5>,
-  h6: ({ children }) => <h6 className={cn(HEADING_BASE, "text-[0.875rem]")}>{children}</h6>,
-  ul: ({ children }) => <ul className={cn(BLOCK_SPACING, "list-disc pl-5")}>{children}</ul>,
-  ol: ({ children }) => (
-    <ol
-      className={cn(
-        BLOCK_SPACING,
-        "list-decimal pl-5 [&>li]:[&::marker]:[font-variant-numeric:tabular-nums]"
-      )}
-    >
+  // Four steps from the scale: a heading in a chat is structure, not a
+  // billboard, so its weight and the room above it say more than its size.
+  h1: ({ children }) => <h1 className="text-title">{children}</h1>,
+  h2: ({ children }) => <h2 className="text-title">{children}</h2>,
+  h3: ({ children }) => <h3 className="text-base">{children}</h3>,
+  h4: ({ children }) => <h4 className="text-read">{children}</h4>,
+  h5: ({ children }) => <h5 className="text-sm">{children}</h5>,
+  h6: ({ children }) => <h6 className="text-sm">{children}</h6>,
+  ul: ({ children, className }) => (
+    <ul className={cn(BLOCK_SPACING, className?.includes("contains-task-list") ? "list-none" : "list-disc pl-6")}>{children}</ul>
+  ),
+  // `start`: a list the agent resumes after a code block keeps its count.
+  ol: ({ children, start }) => (
+    <ol start={start} className={cn(BLOCK_SPACING, "list-decimal pl-6")}>
       {children}
     </ol>
   ),
-  li: ({ children }) => <li className="[&+li]:mt-1">{children}</li>,
-  blockquote: ({ children }) => (
-    <blockquote className={cn(BLOCK_SPACING, "border-l-2 border-neutral-700 pl-[0.8rem] text-neutral-400")}>
-      {children}
-    </blockquote>
+  li: ({ children, className }) => (
+    <li className={cn("pl-0.5 [&+li]:mt-1.5", className?.includes("task-list-item") && "relative list-none pl-6")}>{children}</li>
   ),
-  hr: () => <hr className="my-4 border-neutral-800" />,
+  // The one input GFM writes: a task's box, drawn (it is a record, not a control).
+  input: ({ checked }) => (
+    <span
+      role="img"
+      aria-label={checked ? "Done" : "Not done"}
+      className={cn(
+        "absolute left-0 top-[0.3em] flex size-[1.05em] items-center justify-center rounded",
+        checked ? "bg-neutral-300 text-neutral-950" : "border border-neutral-600"
+      )}
+    >
+      {checked ? <Check size="0.8em" strokeWidth={3} aria-hidden /> : null}
+    </span>
+  ),
+  blockquote: ({ children }) => (
+    <blockquote className={cn(BLOCK_SPACING, "border-l-2 border-neutral-700 pl-4 text-neutral-400")}>{children}</blockquote>
+  ),
+  hr: () => <hr className="my-7 border-neutral-800" />,
   // `pre` is a pass-through: the fenced block builds its own chrome, and a
   // `<div>` of chrome may not be nested inside a `<pre>`.
   pre: ({ children }) => <>{children}</>,
@@ -371,18 +391,23 @@ const COMPONENTS: Components = {
   // wide for the column scrolls instead. `overscroll-x-contain`: a sideways
   // flick at either edge does not swipe the page.
   table: ({ children }) => (
-    <div className={cn(BLOCK_SPACING, "ac-scroll-thin overflow-x-auto overscroll-x-contain")}>
-      <table className="w-full border-collapse text-xs [overflow-wrap:normal]">{children}</table>
+    <div className="ac-scroll-thin my-4 overflow-x-auto overscroll-x-contain">
+      <table className="w-full border-collapse text-ui tabular-nums [overflow-wrap:normal]">{children}</table>
     </div>
   ),
-  thead: ({ children }) => <thead className="text-neutral-300">{children}</thead>,
-  // Row separators only, no zebra. *T3: `index.css:1915-1939`.*
-  tr: ({ children }) => <tr className="border-b border-neutral-800 last:border-b-0">{children}</tr>,
-  th: ({ children }) => (
-    <th className="min-w-[6ch] px-3 py-[0.45rem] text-left align-bottom font-semibold text-neutral-200">{children}</th>
+  thead: ({ children }) => <thead className="[&>tr]:border-neutral-700">{children}</thead>,
+  // Row separators only, no zebra; the first and last columns start and end on
+  // the text's own edges (`.ac-prose`). `style` is the column's alignment.
+  tr: ({ children }) => <tr className="border-b border-neutral-800 last:border-b-0 [thead>&]:last:border-b">{children}</tr>,
+  th: ({ children, style }) => (
+    <th style={style} className="min-w-[6ch] px-3 py-2 text-left align-bottom text-xs font-medium text-neutral-400">
+      {children}
+    </th>
   ),
-  td: ({ children }) => (
-    <td className="min-w-[10ch] px-3 py-[0.45rem] align-top break-words text-neutral-300">{children}</td>
+  td: ({ children, style }) => (
+    <td style={style} className="min-w-[10ch] break-words px-3 py-2 align-top text-neutral-200">
+      {children}
+    </td>
   )
 };
 
@@ -435,7 +460,7 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
     <MarkdownConfigCtx.Provider value={config}>
       <div
         className={cn(
-          "ac-stream min-w-0 text-sm leading-relaxed text-neutral-300 [overflow-wrap:anywhere]",
+          "ac-prose ac-stream min-w-0 text-read text-neutral-200 [overflow-wrap:anywhere]",
           className
         )}
         {...(streaming ? { "data-streaming": "true" } : {})}
@@ -469,12 +494,12 @@ const INLINE_COMPONENTS: Components = {
     const math = mathKind(className);
     if (math) return <MarkdownMath tex={nodeToText(children)} display={math === "display"} focusable={false} />;
     return (
-      <code className="rounded-[0.3rem] border border-neutral-800 bg-neutral-900/70 px-1 font-mono text-[0.92em] text-neutral-300">
+      <code className="rounded-[0.3em] bg-neutral-800/80 px-[0.35em] py-[0.12em] font-mono text-[0.9em] text-neutral-200">
         {children}
       </code>
     );
   },
-  a: ({ children }) => <span className="text-info-300">{children}</span>
+  a: ({ children }) => <span className="text-accent">{children}</span>
 };
 
 export interface ChatInlineMarkdownProps {

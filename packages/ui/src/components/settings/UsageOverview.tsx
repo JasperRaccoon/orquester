@@ -1,5 +1,5 @@
 import React from "react";
-import { Gauge, Loader2, RefreshCw } from "lucide-react";
+import { Gauge, RefreshCw } from "lucide-react";
 import type { AgentUsage, ProviderUsageWindow, UsageAccount } from "@orquester/api";
 import { usageAgentEnabled } from "@orquester/config";
 import { shortAccountLabel } from "../../lib/account-label";
@@ -7,8 +7,8 @@ import type { UsageResetFormat } from "../../lib/usage-display";
 import { getRegistryIcon } from "../../icons";
 import { useUsageNow, useUsageResetFormat } from "../../hooks";
 import { useAppStore } from "../../store/app";
-import { Button } from "../ui";
-import { Badge, EmptyState, SettingsCard } from "./primitives";
+import { Button, Skeleton } from "../ui";
+import { Badge, EmptyState } from "./primitives";
 import { cn } from "../../lib/cn";
 import { UsageAccountCard, maxWindowCount } from "../topbar/UsageAccountCard";
 import {
@@ -24,9 +24,6 @@ import {
 
 /** Stable empty slice, so an agent with no live windows never churns props. */
 const NO_PROVIDER_WINDOWS: readonly ProviderUsageWindow[] = [];
-
-/** Same surface as `SettingsCard`, so the quota cards sit in the page's family. */
-const CARD = "overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/40";
 
 /** Per-account card inside an agent card (agents that pool several logins). */
 const AccountBlock: React.FC<{
@@ -87,19 +84,19 @@ const AgentCard: React.FC<{
   const muted = !hasData || isOld || agent.stale;
 
   return (
-    <article className={CARD}>
-      <header className="flex items-center gap-3 px-4 py-3">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral-800/80 text-neutral-300">
+    <article>
+      <header className="flex items-center gap-3 pb-3">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral-800/70 text-neutral-200">
           {getRegistryIcon("agent", agent.id, 18)}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
-            <p className="truncate text-sm font-medium text-neutral-100">{labelForAgent(agent.id)}</p>
+            <p className="truncate text-sm font-medium text-neutral-50">{labelForAgent(agent.id)}</p>
             {agent.plan && <Badge>{agent.plan}</Badge>}
           </div>
-          <p className="truncate text-[11px] text-neutral-500">
+          <p className="truncate text-xs text-neutral-400">
             {!hasData
-              ? "Signed in — usage updating…"
+              ? "Signed in, reading usage…"
               : agent.asOf
                 ? `Updated ${formatAgo(agent.asOf, now)}`
                 : null}
@@ -121,7 +118,7 @@ const AgentCard: React.FC<{
           {hidden && <Badge title="Turned off below, so it stays out of the top-bar chip and panel.">Hidden</Badge>}
         </div>
       </header>
-      <div className="space-y-2 border-t border-neutral-800/80 p-3">
+      <div className="space-y-2">
         {accounts.length > 0 || agent.system ? (
           <>
             {accounts.map((a) => (
@@ -173,39 +170,50 @@ const AgentCard: React.FC<{
             showPace={showPace}
           />
         ) : (
-          <p className="py-1 text-center text-[11px] text-neutral-500">No quota windows reported yet.</p>
+          <p className="rounded-lg bg-neutral-800/40 px-4 py-3 text-xs text-neutral-400">No quota windows reported yet.</p>
         )}
       </div>
     </article>
   );
 };
 
-const MissingCard: React.FC<{ id: string }> = ({ id }) => (
-  <article className="rounded-xl border border-dashed border-neutral-800 px-4 py-3">
-    <div className="flex items-start gap-3">
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral-800/60 text-neutral-500">
-        {getRegistryIcon("agent", id, 18)}
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <p className="truncate text-sm font-medium text-neutral-400">{labelForAgent(id)}</p>
-          <Badge>Not logged in</Badge>
-        </div>
-        <p className="mt-0.5 text-[11px] leading-snug text-neutral-500">To see its quota, {usageLoginHint(id)}.</p>
-      </div>
+/** An agent with no login: named once, with what would show its quota. */
+const MissingRow: React.FC<{ id: string }> = ({ id }) => (
+  <article className="flex items-center gap-3">
+    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral-800/50 text-neutral-400">
+      {getRegistryIcon("agent", id, 18)}
+    </span>
+    <div className="min-w-0 flex-1">
+      <p className="truncate text-sm font-medium text-neutral-200">{labelForAgent(id)}</p>
+      <p className="text-pretty text-xs leading-relaxed text-neutral-400">Not signed in. To see its quota, {usageLoginHint(id)}.</p>
     </div>
   </article>
 );
 
+/** Two agents' worth of windows, before the first reading. */
+const OverviewSkeleton: React.FC = () => (
+  <div role="status" aria-label="Reading usage" className="animate-pulse space-y-8 motion-reduce:animate-none">
+    {[0, 1].map((index) => (
+      <div key={index} className="space-y-3">
+        <div className="flex items-center gap-3">
+          <Skeleton className="h-8 w-8 rounded-lg" />
+          <Skeleton className="w-32" />
+        </div>
+        <Skeleton className="h-24 w-full rounded-lg" />
+      </div>
+    ))}
+  </div>
+);
+
 /**
- * The wide usage overview in Settings → Usage: one card per reporting agent in
+ * The wide usage overview in Settings → Usage: one group per reporting agent in
  * a CSS multi-column masonry (single column on mobile, two from `lg` up, with
- * three-window agents spanning both — no JS layout, so cards keep their
+ * three-window agents spanning both — no JS layout, so groups keep their
  * natural height and never scroll sideways).
  *
  * Unlike the top-bar panel this shows every reporting agent, marking the ones
  * switched off below as "Hidden" rather than dropping them — the toggles sit
- * right underneath, so a card vanishing on toggle reads as data loss.
+ * right underneath, so one vanishing on toggle reads as data loss.
  *
  * The refresh control and reset-time format live in the page header
  * (`UsageSettings`), which owns the refresh state and passes it down so the
@@ -229,48 +237,34 @@ export const UsageOverview: React.FC<{
 
   if (!usage) {
     /* No snapshot at all: never loaded, the read failed, or the daemon is
-       older than this client. Deliberately NOT the per-agent "Not logged
-       in" cards — that claim would be fabricated from an absent reading. */
-    return (
-      <SettingsCard>
-        {refreshing ? (
-          <EmptyState
-            icon={<Loader2 size={18} className="animate-spin" />}
-            title="Reading usage from the daemon…"
-          />
-        ) : (
-          <EmptyState
-            icon={<Gauge size={18} />}
-            title="No usage reading from this daemon yet"
-            description="Refresh to retry — an older daemon may not report usage at all."
-            action={
-              <Button size="sm" variant="outline" onClick={onRefresh}>
-                <RefreshCw size={13} /> Refresh
-              </Button>
-            }
-          />
-        )}
-      </SettingsCard>
+       older than this client. Deliberately NOT the per-agent "Not signed
+       in" rows — that claim would be fabricated from an absent reading. */
+    return refreshing ? (
+      <OverviewSkeleton />
+    ) : (
+      <EmptyState
+        icon={<Gauge size={22} />}
+        title="No usage reading yet"
+        description="Refresh to try again. An older server may not report usage at all."
+        action={
+          <Button size="sm" variant="secondary" onClick={onRefresh}>
+            <RefreshCw size={13} /> Refresh
+          </Button>
+        }
+      />
     );
   }
 
   if (agents.length === 0 && missing.length === 0) {
-    return (
-      <SettingsCard>
-        <EmptyState
-          icon={<Gauge size={18} />}
-          title="No agent is reporting usage yet"
-        />
-      </SettingsCard>
-    );
+    return <EmptyState icon={<Gauge size={22} />} title="No agent is reporting usage yet" />;
   }
 
   return (
-    <div className="columns-1 gap-3 lg:columns-2">
+    <div className="columns-1 gap-x-6 lg:columns-2 [&>*:last-child]:mb-0">
       {agents.map((a) => (
         // A three-window agent (Claude) spans both columns, so its windows sit
         // side by side at a readable width instead of wrapping their resets.
-        <div key={a.id} className={cn("mb-3 break-inside-avoid", maxWindowCount(a) >= 3 && "[column-span:all]")}>
+        <div key={a.id} className={cn("mb-8 break-inside-avoid", maxWindowCount(a) >= 3 && "[column-span:all]")}>
           <AgentCard
             agent={a}
             hidden={!usageAgentEnabled(prefs, a.id)}
@@ -281,11 +275,14 @@ export const UsageOverview: React.FC<{
           />
         </div>
       ))}
-      {missing.map((id) => (
-        <div key={id} className="mb-3 break-inside-avoid">
-          <MissingCard id={id} />
+      {/* Under the groups rather than in a column: a hole beside one reads as something missing. */}
+      {missing.length > 0 && (
+        <div className="grid gap-x-6 gap-y-5 [column-span:all] lg:grid-cols-2">
+          {missing.map((id) => (
+            <MissingRow key={id} id={id} />
+          ))}
         </div>
-      ))}
+      )}
     </div>
   );
 };

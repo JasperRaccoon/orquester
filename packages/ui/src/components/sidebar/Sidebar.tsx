@@ -1,11 +1,10 @@
 import React from "react";
-import { Waypoints } from "lucide-react";
+import { ChartNoAxesColumn, TabletSmartphone, Waypoints, type LucideIcon } from "lucide-react";
 import { KNOWLEDGE_GRAPH_PLUGIN_ID } from "@orquester/api";
 import { cn } from "../../lib/cn";
+import { useDevicesEnabled } from "../../lib/devices/hooks";
 import { isGlobalPluginEnabled } from "../../lib/plugins-state";
 import { ActivityBar } from "./ActivityBar";
-import { DevicesDrawerEntry } from "../devices-fleet/DevicesFleetEntry";
-import { UsageDrawerEntry } from "../usage/UsageEntry";
 import { ProjectsView } from "./ProjectsView";
 import { SidebarPanel } from "./SidebarPanel";
 import {
@@ -23,30 +22,48 @@ import { openTrackedLayer } from "../../lib/open-layers";
 import { serverViewOpen, useAppStore, useSidebarWidth } from "../../store/app";
 import { SIDEBAR_MIN, SIDEBAR_MAX, PANE_FLEX_RESERVE } from "../../lib/panel-sizes";
 
-/**
- * The drawer's way to the server-level Knowledge view (a phone has no activity
- * bar), while the Knowledge Graph plugin is on. Opening it closes the drawer.
- */
+/** One of the drawer's ways to a server-level view; opening it closes the drawer. */
+const DrawerEntry: React.FC<{ label: string; Icon: LucideIcon; open: boolean; onOpen: () => void }> = ({
+  label,
+  Icon,
+  open,
+  onOpen
+}) => (
+  <button
+    type="button"
+    aria-pressed={open}
+    onClick={onOpen}
+    className={cn(
+      "flex h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-micro font-medium transition-colors duration-150",
+      "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+      open ? "bg-accent-solid/15 text-accent" : "text-neutral-400 can-hover:hover:bg-neutral-800/50 can-hover:hover:text-neutral-100 active:bg-neutral-800/70"
+    )}
+  >
+    <Icon size={17} strokeWidth={1.75} aria-hidden className="shrink-0" />
+    <span className="max-w-full truncate">{label}</span>
+  </button>
+);
+
+/** Knowledge, while the Knowledge Graph plugin is on. */
 export const KnowledgeDrawerEntry: React.FC = () => {
   const on = useAppStore((s) => isGlobalPluginEnabled(s.plugins, KNOWLEDGE_GRAPH_PLUGIN_ID));
   const open = useAppStore((s) => s.knowledgeView.open);
   const openKnowledge = useAppStore((s) => s.openKnowledge);
-  if (!on) return null;
+  return on ? <DrawerEntry label="Knowledge" Icon={Waypoints} open={open} onOpen={openKnowledge} /> : null;
+};
+
+/** The drawer's row of server-level views: a phone has no activity bar. */
+const DrawerViews: React.FC = () => {
+  const devicesOn = useDevicesEnabled();
+  const devicesOpen = useAppStore((s) => s.devicesFleetOpen);
+  const usageOpen = useAppStore((s) => s.usageViewOpen);
   return (
-    <div className="shrink-0 border-t border-neutral-800 px-2 py-1.5">
-      <button
-        type="button"
-        aria-pressed={open}
-        onClick={openKnowledge}
-        className={cn(
-          "flex h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-          open ? "bg-neutral-800 text-neutral-50" : "text-neutral-300 hover:bg-neutral-800/60 hover:text-neutral-100"
-        )}
-      >
-        <Waypoints size={16} aria-hidden className="shrink-0 text-neutral-400" />
-        Knowledge
-      </button>
+    <div className="flex shrink-0 gap-1 border-t border-neutral-800 px-2 pt-1.5">
+      <KnowledgeDrawerEntry />
+      {devicesOn && (
+        <DrawerEntry label="Devices" Icon={TabletSmartphone} open={devicesOpen} onOpen={() => useAppStore.getState().openDevicesFleet()} />
+      )}
+      <DrawerEntry label="Usage" Icon={ChartNoAxesColumn} open={usageOpen} onOpen={() => useAppStore.getState().openUsageView()} />
     </div>
   );
 };
@@ -82,7 +99,7 @@ function useSwipeToClose(onClose: () => void) {
 
 /**
  * Left navigation. Desktop: the activity bar, then the resizable panel it
- * picks — the projects tree (search, opened agents, workspaces) or workflows —
+ * picks — the projects tree (opened agents, workspaces) or workflows —
  * over the server footer. Clicking the showing view's activity button hides
  * the panel (and brings it back). Where a docked panel would eat half the
  * screen — a touch screen under `lg`, a phone in landscape — the panel starts
@@ -186,9 +203,9 @@ export const Sidebar: React.FC = () => {
             aria-label="Sidebar"
             {...(overlayShowing ? {} : { inert: "", "aria-hidden": true })}
             className={cn(
-              "fixed inset-y-0 left-[calc(3.5rem+env(safe-area-inset-left))] z-50 flex flex-col border-r border-neutral-800 bg-neutral-900 shadow-xl",
+              "fixed inset-y-0 left-[calc(3.5rem+env(safe-area-inset-left))] z-50 flex flex-col rounded-r-xl bg-neutral-900 shadow-2xl",
               "pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]",
-              "transition-[transform,visibility] duration-200 ease-out motion-reduce:transition-none",
+              "transition-[transform,visibility] duration-[250ms] ease-out-expo motion-reduce:transition-none",
               overlayShowing ? "visible translate-x-0" : "invisible -translate-x-[calc(100%+3.5rem)]"
             )}
             // At least 20rem: the overlay has no resize handle, and a touch
@@ -200,7 +217,7 @@ export const Sidebar: React.FC = () => {
         </>
       );
     }
-    // The aside keeps its own border-box `border-r`; the ResizeHandle is a
+    // No line of its own: the pane beside it has the edge. The ResizeHandle is a
     // zero-footprint overlay seam that paints only on hover/drag. The
     // `maxWidth` guard keeps the main area from collapsing on a narrow window.
     return (
@@ -210,7 +227,7 @@ export const Sidebar: React.FC = () => {
           <>
             <aside
               aria-label="Sidebar"
-              className="flex shrink-0 flex-col border-r border-neutral-800 bg-neutral-900/40"
+              className="flex shrink-0 flex-col"
               style={{ width: sidebarWidth, maxWidth: `calc(100% - ${PANE_FLEX_RESERVE}px)` }}
             >
               {panel}
@@ -250,16 +267,14 @@ export const Sidebar: React.FC = () => {
         {...(drawerOpen ? {} : { inert: "", "aria-hidden": true })}
         {...swipe}
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-80 max-w-[85vw] flex-col border-r border-neutral-800 bg-neutral-900 shadow-xl",
+          "fixed inset-y-0 left-0 z-50 flex w-80 max-w-[85vw] flex-col rounded-r-xl bg-neutral-900 shadow-2xl",
           "pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pt-[env(safe-area-inset-top)]",
-          "transition-[transform,visibility] duration-200 ease-out motion-reduce:transition-none",
+          "transition-[transform,visibility] duration-[250ms] ease-out-expo motion-reduce:transition-none",
           drawerOpen ? "visible translate-x-0" : "invisible -translate-x-full"
         )}
       >
         <ProjectsView />
-        <KnowledgeDrawerEntry />
-        <DevicesDrawerEntry />
-        <UsageDrawerEntry />
+        <DrawerViews />
         <ServerSwitcher />
       </aside>
     </>

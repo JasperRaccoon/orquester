@@ -1,7 +1,7 @@
 import React, { useCallback, useId, useRef, useState } from "react";
-import { AlertTriangle, Check, FileUp, KeyRound, Loader2, Star, Trash2 } from "lucide-react";
+import { AlertTriangle, FileUp, KeyRound, Loader2, Trash2 } from "lucide-react";
 import type { AgentAccount, AgentAccountAgent } from "@orquester/api";
-import { Button, ConfirmDialog, Input } from "../ui";
+import { Button, ConfirmDialog, IconButton, Input } from "../ui";
 import { getRegistryIcon } from "../../icons";
 import { cn } from "../../lib/cn";
 import { useApi } from "../../context/orquester-context";
@@ -9,7 +9,7 @@ import { ApiError } from "../../lib/api-client";
 import { useAppStore } from "../../store/app";
 import { DeviceCodeLink } from "./DeviceCodeLink";
 import { ClaudeOAuthLink } from "./ClaudeOAuthLink";
-import { Badge, EmptyState, FormField, Notice, SettingRow, SettingsPage, SettingsSection } from "./primitives";
+import { Badge, FormField, Notice, RowsSkeleton, SettingRow, SettingsPage, SettingsSection } from "./primitives";
 import { LoginExpiryWarning } from "../auth/LoginExpiryWarning";
 import { useUsageNow } from "../../hooks/use-usage-display";
 import { useBoxes } from "../../lib/boxes/store";
@@ -92,7 +92,7 @@ export function AgentAccountsSettings() {
   return (
     <SettingsPage
       title="Accounts"
-      description="Managed Claude, Codex and Grok logins stored on this server. New sessions use each agent's default account unless you pick another."
+      description="Logins kept on this server. New chats use each agent's default account."
     >
       {err && (
         <Notice
@@ -115,23 +115,15 @@ export function AgentAccountsSettings() {
             key={agent}
             title={name}
             description={
-              list.length > 0 && !hasDefault
-                ? `No default — new ${name} sessions use the server's own login until you make one the default.`
-                : undefined
+              accounts === null || hasDefault
+                ? undefined
+                : list.length > 0
+                  ? `No default: new ${name} chats use the server's own login.`
+                  : `No accounts yet: ${name} chats use the server's own login.`
             }
-            actions={list.length > 0 ? <Badge>{list.length}</Badge> : undefined}
           >
-            {list.length === 0 ? (
-              <EmptyState
-                className="py-6"
-                icon={getRegistryIcon("agent", agent, 18)}
-                title={`No ${name} accounts`}
-                description={
-                  agent === "claude"
-                    ? "Sign in below, or import a .credentials.json under “Add an account”."
-                    : `Link one with a code below, or import ${agent === "grok" ? "a Grok" : "a Codex"} auth.json.`
-                }
-              />
+            {accounts === null ? (
+              <RowsSkeleton rows={1} icon label={`Loading the ${name} accounts`} />
             ) : (
               list.map((a) => (
                 <AccountRow
@@ -153,17 +145,19 @@ export function AgentAccountsSettings() {
       })}
 
       <SettingsSection
-        title="Add an account"
-        description="Import a login from its credentials file. The agent is detected from the file."
+        title="Import a login file"
+        description="From another computer where the agent is signed in. The file says which agent it is for."
+        bare
       >
-        <div className="space-y-4 p-4">
+        <div className="space-y-4">
           <FormField
             label="Label"
             htmlFor={labelId}
-            hint="Required for Claude (its credentials carry no email). Codex and Grok default to the account's email."
+            hint="Needed for Claude, whose file carries no email. Codex and Grok use the account's email."
           >
             <Input
               id={labelId}
+              className="sm:max-w-xs"
               placeholder="e.g. Work, Personal"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
@@ -174,7 +168,7 @@ export function AgentAccountsSettings() {
           <div
             className={cn(
               "flex flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-7 text-center transition-colors",
-              dragOver ? "border-info bg-info-soft/15" : "border-neutral-700 bg-neutral-950/30"
+              dragOver ? "border-accent bg-accent-solid/10" : "border-neutral-700"
             )}
             onDragOver={(e) => {
               e.preventDefault();
@@ -190,18 +184,13 @@ export function AgentAccountsSettings() {
               void onPickFile(e.dataTransfer.files?.[0]);
             }}
           >
-            <span
-              className={cn(
-                "flex h-9 w-9 items-center justify-center rounded-full",
-                dragOver ? "bg-info-soft/40 text-info" : "bg-neutral-800/80 text-neutral-500"
-              )}
-            >
-              {busy ? <Loader2 size={16} className="animate-spin" /> : <FileUp size={16} />}
+            <span aria-hidden className={cn("transition-colors duration-150", dragOver ? "text-accent" : "text-neutral-500")}>
+              {busy ? <Loader2 size={20} className="animate-spin" /> : <FileUp size={20} />}
             </span>
-            <p className="text-sm text-neutral-300">
+            <p className="text-ui font-medium text-neutral-200">
               {busy ? "Importing…" : dragOver ? "Drop to import" : "Drop a credentials file here"}
             </p>
-            <p className="max-w-sm text-[11px] leading-relaxed text-neutral-500">
+            <p className="max-w-sm text-xs leading-relaxed text-neutral-400">
               Claude <code className="font-mono">~/.claude/.credentials.json</code>, Codex{" "}
               <code className="font-mono">~/.codex/auth.json</code> or Grok{" "}
               <code className="font-mono">~/.grok/auth.json</code>
@@ -275,24 +264,20 @@ const AccountRow: React.FC<{
   const details = [a.email, a.plan, added && `Added ${added}`].filter(Boolean).join(" · ");
   return (
     <SettingRow
-      icon={getRegistryIcon("agent", a.agent, 15)}
+      icon={getRegistryIcon("agent", a.agent, 18)}
       label={
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="min-w-0 max-w-full truncate font-medium text-neutral-100" title={a.label}>
+          <span className="min-w-0 max-w-full truncate" title={a.label}>
             {a.label}
           </span>
-          {isDefault && (
-            <Badge tone="ok" icon={<Check size={10} />}>
-              Default
-            </Badge>
-          )}
+          {isDefault && <Badge>Default</Badge>}
           {a.needsReauth && (
             <Badge tone="warn" icon={<AlertTriangle size={10} />} title="The stored login stopped refreshing">
               Needs re-auth
             </Badge>
           )}
           {lendChip && (
-            <Badge tone="info" icon={<KeyRound size={10} />}>
+            <Badge icon={<KeyRound size={10} />}>
               {lendChip}
             </Badge>
           )}
@@ -317,20 +302,12 @@ const AccountRow: React.FC<{
     >
       {!isDefault && (
         <Button size="sm" variant="ghost" disabled={busy} onClick={onMakeDefault}>
-          <Star size={13} /> Make default
+          Make default
         </Button>
       )}
-      <Button
-        size="icon"
-        variant="ghost"
-        disabled={busy}
-        aria-label={`Remove ${a.label}`}
-        title="Remove account"
-        className="text-neutral-500 hover:text-danger"
-        onClick={onRemove}
-      >
+      <IconButton label={`Remove ${a.label}`} disabled={busy} className="can-hover:enabled:hover:text-danger" onClick={onRemove}>
         <Trash2 size={14} />
-      </Button>
+      </IconButton>
     </SettingRow>
   );
 };

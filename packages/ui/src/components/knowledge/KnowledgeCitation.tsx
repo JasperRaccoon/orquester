@@ -1,9 +1,10 @@
 import React from "react";
 import { createPortal } from "react-dom";
-import { LoaderCircle, Waypoints } from "lucide-react";
+import { Waypoints } from "lucide-react";
 import { KNOWLEDGE_GRAPH_PLUGIN_ID, type KnowledgeCollectionView } from "@orquester/api";
 
 import { useOptionalApi } from "../../context/orquester-context";
+import { Skeleton } from "../ui/skeleton";
 import { cn } from "../../lib/cn";
 import {
   checkKnowledgeCitation,
@@ -88,7 +89,7 @@ function SummaryDetails({
       </p>
       {meta && <p className="mt-0.5 truncate text-xs text-neutral-400">{meta}</p>}
       {labels.length > 0 && (
-        <div className="mt-1.5 flex flex-wrap gap-1">
+        <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
           {labels.map((c) => (
             <CollectionChip key={c.id} name={c.name} color={c.color} />
           ))}
@@ -117,10 +118,7 @@ function CardBody({
   if (answer?.state === "deleted") {
     return (
       <>
-        <p className="flex items-baseline gap-1.5 text-sm text-neutral-500">
-          <span className="min-w-0 truncate line-through">{label}</span>
-          <span className="shrink-0 text-[0.6875rem] uppercase tracking-wide">deleted</span>
-        </p>
+        <p className="text-sm text-neutral-500 line-through [overflow-wrap:anywhere] line-clamp-3">{label}</p>
         <p className="mt-1 text-xs text-neutral-500">This knowledge entry was deleted.</p>
       </>
     );
@@ -130,10 +128,11 @@ function CardBody({
     <>
       <p className="text-sm font-medium leading-snug text-neutral-100 [overflow-wrap:anywhere]">{label}</p>
       {pending ? (
-        <p className="mt-1.5 flex items-center gap-1.5 text-xs text-neutral-500" role="status">
-          <LoaderCircle size={12} aria-hidden className="animate-spin motion-reduce:animate-none" />
-          Loading…
-        </p>
+        <div role="status" className="mt-2 animate-pulse space-y-2 motion-reduce:animate-none">
+          <span className="sr-only">Loading…</span>
+          <Skeleton className="w-1/2" />
+          <Skeleton className="opacity-60" />
+        </div>
       ) : answer === undefined ? (
         <p className="mt-1.5 text-xs text-neutral-500">Details are unavailable right now.</p>
       ) : null}
@@ -243,16 +242,16 @@ export function KnowledgeCitation({ entryId, children }: { entryId: string; chil
           useAppStore.getState().openKnowledgeEntry(entryId);
         }}
         className={cn(
-          "mx-0.5 inline-flex max-w-full items-baseline gap-1 rounded-md border px-1.5 py-px align-baseline text-[0.8125rem] leading-[1.35]",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "mx-0.5 inline-flex max-w-full items-baseline gap-1 rounded-md border px-1.5 py-px align-baseline text-ui leading-[1.35]",
+          "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
           deleted
             ? "border-neutral-800 text-neutral-500"
-            : "border-neutral-700 bg-neutral-900/70 text-neutral-200 hover:border-neutral-500 hover:text-neutral-50"
+            : "border-transparent bg-neutral-800 text-neutral-100 transition-colors duration-150 active:bg-neutral-700 can-hover:hover:bg-neutral-700 can-hover:hover:text-neutral-50"
         )}
       >
-        <Waypoints size={11} aria-hidden className="shrink-0 self-center text-info-300" />
+        <Waypoints size={11} aria-hidden className="shrink-0 self-center text-neutral-400" />
         <span className={cn("min-w-0 truncate", deleted && "line-through")}>{children}</span>
-        {deleted && <span className="shrink-0 text-[0.6875rem] uppercase tracking-wide text-neutral-500">deleted</span>}
+        {deleted && <span className="shrink-0 text-micro text-neutral-500">deleted</span>}
       </button>
       {open && typeof document !== "undefined"
         ? createPortal(
@@ -270,13 +269,13 @@ export function KnowledgeCitation({ entryId, children }: { entryId: string; chil
                 maxWidth: position?.maxWidth,
                 visibility: position ? "visible" : "hidden"
               }}
-              className="z-[120] max-h-[min(24rem,calc(100dvh-1rem))] w-80 overflow-y-auto overscroll-contain rounded-lg border border-neutral-800 bg-neutral-900 p-3 text-left shadow-xl shadow-black/40 animate-fade-in motion-reduce:animate-none"
+              className="z-[120] max-h-[min(24rem,calc(100dvh-1rem))] w-80 overflow-y-auto overscroll-contain rounded-lg border border-neutral-800 bg-neutral-900 p-3.5 text-left shadow-xl animate-fade-in motion-reduce:animate-none"
             >
-              <p className="mb-1 flex items-center gap-1 text-[11px] text-neutral-500">
-                <Waypoints size={11} aria-hidden className="text-info-300" /> Knowledge
+              <p className="mb-1 flex items-center gap-1 text-micro text-neutral-500">
+                <Waypoints size={11} aria-hidden className="text-neutral-400" /> Knowledge
               </p>
               <CardBody answer={answer} pending={pending} label={children} collections={collections} />
-              {!deleted && <p className="mt-2 text-[11px] text-neutral-600">Click to open in Knowledge</p>}
+              {!deleted && <p className="mt-2.5 text-micro text-neutral-500">Click to open in Knowledge</p>}
             </div>,
             portalContainer
           )

@@ -15,7 +15,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Braces, Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 
 import {
   defaultNodeConfig,
@@ -43,8 +43,9 @@ import {
   removeChoice,
   renameChoice
 } from "../../../lib/workflows/gate-settings";
-import { Callout, DurationInput, IconButton, ProblemBadge, RadioCards, Segmented, SelectInput, SmallButton, TextInput, useReadOnly } from "../ui/controls";
+import { DurationInput, Segmented, SelectInput, SmallButton, TextInput } from "../ui/controls";
 import { ChainEditor } from "./ChainEditor";
+import { GroupLabel, Hint, InsertDataButton, Item, ITEM_NAME_INPUT, ItemList, Messages, useMoveFocus } from "./form";
 import {
   ConfigField,
   FieldAnchor,
@@ -60,29 +61,20 @@ import {
 import { TemplateEditor, type TemplateEditorHandle } from "./TemplateEditor";
 
 const LIMIT = WORKFLOW_LIMITS;
-const TOUCH_ICON = "[.wf-touch_&]:h-10 [.wf-touch_&]:w-10";
-const ASIDE_BUTTON = "-mr-1 h-6 px-1.5 [.wf-touch_&]:h-9 [.wf-touch_&]:px-2.5";
 
 const COLOR_OPTIONS: readonly { id: WorkflowGateChoiceColor; name: string; dot: string }[] = [
   { id: "default", name: "Plain", dot: "bg-neutral-400" },
-  { id: "primary", name: "Primary", dot: "bg-info" },
+  { id: "primary", name: "Primary", dot: "bg-accent" },
   { id: "success", name: "Green", dot: "bg-ok" },
   { id: "warning", name: "Amber", dot: "bg-warn" },
   { id: "danger", name: "Red", dot: "bg-danger" }
 ];
 
 const COMMENT_OPTIONS: readonly { id: WorkflowGateCommentMode; label: string; description: string }[] = [
-  { id: "none", label: "No comment", description: "One click decides." },
-  { id: "optional", label: "Optional", description: "A box opens for a comment; it may stay empty." },
-  { id: "required", label: "Required", description: "Send stays off until there is a comment. Blocks after it read it as the gate's `comment`." }
+  { id: "none", label: "None", description: "One click decides." },
+  { id: "optional", label: "Optional", description: "A box opens for one; it may stay empty." },
+  { id: "required", label: "Required", description: "It can't be sent without one." }
 ];
-
-const InsertDataButton: React.FC<{ editor: React.RefObject<TemplateEditorHandle | null> }> = ({ editor }) =>
-  useReadOnly() ? null : (
-    <SmallButton variant="ghost" icon={<Braces size={12} />} onClick={() => editor.current?.insertData()} className={ASIDE_BUTTON} title="Insert data from earlier blocks, the trigger or the run">
-      Insert data
-    </SmallButton>
-  );
 
 // ---------------------------------------------------------------------------
 // Question
@@ -97,11 +89,11 @@ const QuestionSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
   const details = useFieldMessages("config.details");
   const summary = config.question.trim() ? `“${config.question.trim()}”` : "No question yet";
   return (
-    <InspectorSection title="Question" anchors={["config.question", "config.details"]} summary={summary} defaultOpen sticky>
+    <InspectorSection title="What to decide" anchors={["config.question", "config.details"]} summary={summary} defaultOpen sticky>
       <ConfigField
         path="config.question"
         label="Question"
-        hint={`What the decider is asked. At most ${LIMIT.gateQuestionChars} characters once the data is filled in.`}
+        help={<p>At most {LIMIT.gateQuestionChars} characters once the data is filled in.</p>}
         aside={<InsertDataButton editor={questionEditor} />}
       >
         <TemplateEditor
@@ -118,7 +110,8 @@ const QuestionSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
         path="config.details"
         label="Details"
         optional
-        hint="Markdown, folded under the question: a summary, the changes, a link. At most 8 KB once filled in."
+        hint="Markdown, folded under the question."
+        help={<p>A summary, the changes, a link: what helps to decide. At most 8 KB once filled in.</p>}
         aside={<InsertDataButton editor={detailsEditor} />}
       >
         <TemplateEditor
@@ -151,6 +144,8 @@ const ChoiceCard: React.FC<{
   choice: WorkflowGateChoice;
   index: number;
   count: number;
+  isNew: boolean;
+  wired: boolean;
   ids: readonly string[];
   onLabel: (label: string) => void;
   onId: (id: string) => void;
@@ -158,9 +153,10 @@ const ChoiceCard: React.FC<{
   onComment: (comment: WorkflowGateCommentMode) => void;
   onMove: (delta: number) => void;
   onRemove: (() => void) | null;
-}> = ({ choice, index, count, ids, onLabel, onId, onColor, onComment, onMove, onRemove }) => {
+}> = ({ choice, index, count, isNew, wired, ids, onLabel, onId, onColor, onComment, onMove, onRemove }) => {
   const field = `config.choices.${index}`;
   const counts = useSectionProblems([field]);
+  const [open, setOpen] = useRevealOpen([field], isNew);
   const label = useFieldMessages(`${field}.label`);
   const idMessages = useFieldMessages(`${field}.id`);
   // The id is edited as a draft: only a valid, unused one is written (it names the block's output).
@@ -182,10 +178,10 @@ const ChoiceCard: React.FC<{
   const name = choice.label.trim() || `choice ${index + 1}`;
   return (
     <FieldAnchor field={field}>
-      <div className="space-y-2.5 rounded-xl border border-neutral-800 bg-neutral-900/60 p-2.5">
-        <div className="flex items-center gap-1">
-          <span aria-hidden className={cn("ml-1 h-2.5 w-2.5 shrink-0 rounded-full", color.dot)} />
-          <FieldAnchor field={`${field}.label`} className="min-w-0 flex-1">
+      <Item
+        lead={<span aria-hidden className={cn("ml-0.5 h-2 w-2 shrink-0 rounded-full", color.dot)} />}
+        title={
+          <FieldAnchor field={`${field}.label`}>
             <TextInput
               value={choice.label}
               aria-label={`Choice ${index + 1} label`}
@@ -193,36 +189,30 @@ const ChoiceCard: React.FC<{
               placeholder={`Choice ${index + 1}`}
               invalid={label.error !== null}
               onValue={onLabel}
-              className="h-7 border-transparent bg-transparent px-1.5 font-medium hover:border-neutral-800"
+              className={ITEM_NAME_INPUT}
             />
           </FieldAnchor>
-          <ProblemBadge problems={counts} />
-          <IconButton size="sm" label={`Move ${name} up`} disabled={index === 0} onClick={() => onMove(-1)} className={TOUCH_ICON}>
-            <ArrowUp size={12} />
-          </IconButton>
-          <IconButton size="sm" label={`Move ${name} down`} disabled={index === count - 1} onClick={() => onMove(1)} className={TOUCH_ICON}>
-            <ArrowDown size={12} />
-          </IconButton>
-          <IconButton
-            size="sm"
-            label={onRemove ? `Remove ${name}` : `A gate keeps at least ${LIMIT.gateChoices.min} choices`}
-            tone="danger"
-            disabled={onRemove === null}
-            onClick={() => onRemove?.()}
-            className={TOUCH_ICON}
-          >
-            <Trash2 size={12} />
-          </IconButton>
-        </div>
-        {label.error ? <p className="px-1 text-[11px] leading-4 text-danger">{label.error}</p> : null}
-
+        }
+        messages={<Messages error={label.error} />}
+        problems={counts}
+        open={open}
+        onOpenChange={setOpen}
+        contents={`the settings of ${name}`}
+        summary={
+          <>
+            <code className="font-mono text-neutral-400">{choice.id}</code>
+            {choice.comment === "required" ? " · asks for a comment" : choice.comment === "optional" ? " · optional comment" : null}
+            {wired ? null : " · ends the path"}
+          </>
+        }
+        actions={{ name, index, count, onMove, onRemove, keepReason: `A gate keeps at least ${LIMIT.gateChoices.min} choices` }}
+      >
         <ConfigField
           path={`${field}.id`}
           label="Id"
           hint={
             <>
-              Its output is <code className="text-neutral-400">choice:{choice.id}</code>; blocks after the gate read it as{" "}
-              <code className="text-neutral-400">output.choice</code>.
+              Blocks after the gate read it as <code className="font-mono text-neutral-400">output.choice</code>.
             </>
           }
         >
@@ -239,24 +229,29 @@ const ChoiceCard: React.FC<{
               setDraft(next);
               if (next !== choice.id && WORKFLOW_CHOICE_ID_PATTERN.test(next) && !others.includes(next)) onId(next);
             }}
-            className="font-mono text-[12.5px]"
+            className="font-mono text-xs"
           />
         </ConfigField>
-        {draftError ? <p className="-mt-1.5 text-[11px] leading-4 text-danger">{draftError}</p> : null}
+        <Messages error={draftError} className="-mt-2" />
 
-        <ConfigField path={`${field}.color`} label="Colour">
+        <ConfigField
+          path={`${field}.color`}
+          label="Colour"
+          aside={<span className="text-xs text-neutral-300">{COLOR_OPTIONS.find((option) => option.id === (choice.color ?? "default"))?.name}</span>}
+        >
           <Segmented<WorkflowGateChoiceColor>
             label={`${name} colour`}
             size="sm"
-            wrap
             value={choice.color ?? "default"}
             onChange={onColor}
             options={COLOR_OPTIONS.map((option) => ({
               id: option.id,
+              title: option.name,
+              // Five names don't fit a narrow panel: dots here, the picked one's name in the label's row.
               label: (
-                <span className="inline-flex items-center gap-1.5">
-                  <span aria-hidden className={cn("h-2 w-2 rounded-full", option.dot)} />
-                  {option.name}
+                <span className="inline-flex items-center">
+                  <span aria-hidden className={cn("h-3 w-3 rounded-full", option.dot)} />
+                  <span className="sr-only">{option.name}</span>
                 </span>
               )
             }))}
@@ -267,13 +262,12 @@ const ChoiceCard: React.FC<{
           <Segmented<WorkflowGateCommentMode>
             label={`${name} comment`}
             size="sm"
-            wrap
             value={choice.comment}
             onChange={onComment}
-            options={COMMENT_OPTIONS.map((option) => ({ id: option.id, label: option.label, description: option.description }))}
+            options={COMMENT_OPTIONS}
           />
         </ConfigField>
-      </div>
+      </Item>
     </FieldAnchor>
   );
 };
@@ -286,6 +280,8 @@ const ChoicesSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
   // A stable key per choice, so a card's draft follows its choice when choices move.
   const nextKey = useRef(choices.length);
   const [keys, setKeys] = useState<number[]>(() => choices.map((_, index) => index));
+  const [added, setAdded] = useState<ReadonlySet<number>>(() => new Set());
+  const focus = useMoveFocus(choices);
   if (keys.length !== choices.length) {
     const fitted = keys.slice(0, choices.length);
     while (fitted.length < choices.length) fitted.push((nextKey.current += 1));
@@ -301,6 +297,7 @@ const ChoicesSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
     const next = [...choices];
     [next[index], next[target]] = [next[target]!, next[index]!];
     setConfig({ choices: next }, "choice-order");
+    if (keys[index] !== undefined) focus.moved(keys[index], delta);
     const moved = [...keys];
     [moved[index], moved[target]] = [moved[target]!, moved[index]!];
     setKeys(moved);
@@ -314,59 +311,59 @@ const ChoicesSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
 
   const add = (): void => {
     if (readOnly || choices.length >= LIMIT.gateChoices.max) return;
-    setKeys([...keys, (nextKey.current += 1)]);
+    const key = (nextKey.current += 1);
+    setKeys([...keys, key]);
+    setAdded(new Set([...added, key]));
     setConfig({ choices: [...choices, newChoice(ids)] }, "add-choice");
   };
 
   const summary = `${choices.length} ${choices.length === 1 ? "choice" : "choices"}: ${choices.map((choice) => choice.label || choice.id).join(", ")}`;
-  const unwired = choices.filter((choice) => !workflow.edges.some((edge) => edge.source === node.id && edge.sourceHandle === `choice:${choice.id}`));
+  const isWired = (choice: WorkflowGateChoice): boolean =>
+    workflow.edges.some((edge) => edge.source === node.id && edge.sourceHandle === `choice:${choice.id}`);
   return (
     <InspectorSection
       title="Choices"
       anchors={["config.choices"]}
       defaultOpen
       summary={summary}
-      description="Each choice is an output of the block: wire it to what should happen next. A choice wired to nothing ends that path."
+      help={<p>Each choice is an output of the block: wire it to what should happen next. A choice wired to nothing ends that path.</p>}
     >
-      {choices.map((choice, index) => (
-        <ChoiceCard
-          key={keys[index] ?? `extra-${index}`}
-          choice={choice}
-          index={index}
-          count={choices.length}
-          ids={ids}
-          onLabel={(label) => updateChoice(index, { label }, "choice-label")}
-          onId={(id) => changeGraph((draft) => renameChoice(draft, node.id, choice.id, id), `choice-id-${keys[index] ?? index}`)}
-          onColor={(color) => updateChoice(index, color === "default" ? { color: undefined } : { color }, "choice-color")}
-          onComment={(comment) => updateChoice(index, { comment }, "choice-comment")}
-          onMove={(delta) => move(index, delta)}
-          onRemove={
-            choices.length > LIMIT.gateChoices.min
-              ? () => {
-                  changeGraph((draft) => removeChoice(draft, node.id, choice.id), null);
-                  setKeys(keys.filter((_, i) => i !== index));
+      <div ref={focus.ref} className="space-y-2">
+        <ItemList label="Choices">
+          {choices.map((choice, index) => (
+            <div key={keys[index] ?? `extra-${index}`} data-item={keys[index]}>
+              <ChoiceCard
+                choice={choice}
+                index={index}
+                count={choices.length}
+                isNew={keys[index] !== undefined && added.has(keys[index]!)}
+                wired={isWired(choice)}
+                ids={ids}
+                onLabel={(label) => updateChoice(index, { label }, "choice-label")}
+                onId={(id) => changeGraph((draft) => renameChoice(draft, node.id, choice.id, id), `choice-id-${keys[index] ?? index}`)}
+                onColor={(color) => updateChoice(index, color === "default" ? { color: undefined } : { color }, "choice-color")}
+                onComment={(comment) => updateChoice(index, { comment }, "choice-comment")}
+                onMove={(delta) => move(index, delta)}
+                onRemove={
+                  choices.length > LIMIT.gateChoices.min
+                    ? () => {
+                      changeGraph((draft) => removeChoice(draft, node.id, choice.id), null);
+                      setKeys(keys.filter((_, i) => i !== index));
+                    }
+                    : null
                 }
-              : null
-          }
-        />
-      ))}
-      {choices.length < LIMIT.gateChoices.min ? (
-        <Callout tone="warn">A gate needs at least {LIMIT.gateChoices.min} choices.</Callout>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <SmallButton icon={<Plus size={13} />} onClick={add} disabled={choices.length >= LIMIT.gateChoices.max} className="[.wf-touch_&]:h-10">
-          Add a choice
-        </SmallButton>
-        {choices.length >= LIMIT.gateChoices.max ? (
-          <span className="text-[11px] text-neutral-500">At most {LIMIT.gateChoices.max} choices.</span>
-        ) : null}
+              />
+            </div>
+          ))}
+        </ItemList>
+        <Messages warning={choices.length < LIMIT.gateChoices.min ? `A gate needs at least ${LIMIT.gateChoices.min} choices.` : null} />
+        <div className="flex flex-wrap items-center gap-2">
+          <SmallButton variant="ghost" icon={<Plus size={13} />} onClick={add} disabled={choices.length >= LIMIT.gateChoices.max} className="-ml-1">
+            Add a choice
+          </SmallButton>
+          {choices.length >= LIMIT.gateChoices.max ? <Hint>At most {LIMIT.gateChoices.max} choices.</Hint> : null}
+        </div>
       </div>
-      {unwired.length > 0 && unwired.length < choices.length ? (
-        <p className="text-[11px] leading-4 text-neutral-500">
-          {unwired.map((choice) => `“${choice.label || choice.id}”`).join(", ")} {unwired.length === 1 ? "is" : "are"} not wired: choosing{" "}
-          {unwired.length === 1 ? "it" : "one"} ends that path.
-        </p>
-      ) : null}
     </InspectorSection>
   );
 };
@@ -417,7 +414,7 @@ const DeciderPrompt: React.FC<{ prompt: AgentPrompt; onPrompt: (prompt: AgentPro
         <ConfigField
           path="config.decider.prompt.text"
           label="What to check"
-          hint="The question, its details and the choices are added for it, with how to decide. It must comment on its decision."
+          hint="The question and the choices are added for it."
           aside={<InsertDataButton editor={textEditor} />}
         >
           <TemplateEditor
@@ -475,7 +472,7 @@ const DeciderPrompt: React.FC<{ prompt: AgentPrompt; onPrompt: (prompt: AgentPro
 const AgentPhaseField: React.FC<{ minutes: number; onMinutes: (minutes: number) => void; label: string }> = ({ minutes, onMinutes, label }) => {
   const messages = useFieldMessages("config.decider.maxMinutes");
   return (
-    <ConfigField path="config.decider.maxMinutes" label={label} hint="Then it is handed to you." defaultNote={formatMinutes(LIMIT.gateAgentPhaseDefaultMinutes)}>
+    <ConfigField path="config.decider.maxMinutes" label={label} hint="Then you are asked." defaultNote={formatMinutes(LIMIT.gateAgentPhaseDefaultMinutes)}>
       <DurationInput
         value={minutes}
         unit="minutes"
@@ -516,77 +513,72 @@ const DeciderSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
   const summary = gateDeciderSummary(decider, (profileId) => blockProfileLabel(profiles, profileId));
   return (
     <InspectorSection title="Who decides" anchors={["config.decider"]} summary={summary} defaultOpen sticky>
-      <RadioCards<WorkflowGateDecider["kind"]>
-        ariaLabel="Who decides"
+      <Segmented<WorkflowGateDecider["kind"]>
+        label="Who decides"
+        wrap
         value={decider.kind}
-        onValue={switchTo}
+        onChange={switchTo}
         options={[
+          { id: "human", label: "You", description: "The run waits, and you are notified. Your own MCP client may decide too." },
           {
-            value: "human",
-            label: "You",
-            description: "The run waits for you: a notification, a “Needs you” row in the sidebar and the card in the run view and the Workflows panel. Your own MCP client may decide too."
-          },
-          {
-            value: "agent",
+            id: "agent",
             label: "A reviewer agent",
-            description: "A new agent chat reviews and decides, with a comment. If it can't decide, fails or runs out of time, the decision comes to you. You can always decide first.",
-            children:
-              decider.kind === "agent" ? (
-                <div className="space-y-3">
-                  <FieldAnchor field="config.decider.prompt">
-                    <DeciderPrompt prompt={decider.prompt} onPrompt={(prompt, key) => withAgent({ prompt }, key)} />
-                  </FieldAnchor>
-                  <FieldAnchor field="config.decider.chain" className="space-y-1.5">
-                    <span className="block text-xs font-medium text-neutral-400">Who reviews</span>
-                    <InspectorContext.Provider value={chainContext}>
-                      <ChainEditor chain={decider.chain} onChange={(chain) => withAgent({ chain }, "decider-chain")} projectPath={context.projectPath} />
-                    </InspectorContext.Provider>
-                  </FieldAnchor>
-                  <ConfigField
-                    path="config.decider.profileId"
-                    label="Agent Profile"
-                    optional
-                    hint="What the reviewer's chat loads. If the profile is gone or can't be prepared, the decision comes to you."
-                    defaultNote="Global"
-                  >
-                    <SelectInput
-                      value={decider.profileId ?? ""}
-                      onValue={(profileId) =>
-                        setConfig((current) => {
-                          if (current.decider.kind !== "agent") return current;
-                          const { profileId: _old, ...rest } = current.decider;
-                          return { ...current, decider: profileId ? { ...rest, profileId } : rest };
-                        }, "decider-profile")
-                      }
-                    >
-                      {blockProfileChoices(profiles, decider.profileId).map((choice) => (
-                        <option key={choice.value} value={choice.value}>
-                          {choice.label}
-                        </option>
-                      ))}
-                    </SelectInput>
-                  </ConfigField>
-                  <AgentPhaseField label="Give it at most" minutes={decider.maxMinutes} onMinutes={(maxMinutes) => withAgent({ maxMinutes }, "decider-minutes")} />
-                </div>
-              ) : null
+            description: "A new agent chat decides, with a comment. If it can't, or runs out of time, you are asked. You can always decide first."
           },
           {
-            value: "launcher",
-            label: "The chat that started the run",
-            description: "When an agent chat runs this workflow (run_workflow), that chat is asked, with a comment. Started any other way — or if it doesn't answer in time — the decision comes to you.",
-            children:
-              decider.kind === "launcher" ? (
-                <AgentPhaseField
-                  label="Give it at most"
-                  minutes={decider.maxMinutes}
-                  onMinutes={(maxMinutes) =>
-                    setConfig((current) => (current.decider.kind === "launcher" ? { ...current, decider: { ...current.decider, maxMinutes } } : current), "decider-minutes")
-                  }
-                />
-              ) : null
+            id: "launcher",
+            label: "The starting chat",
+            title: "The chat that started the run",
+            description: "The agent chat that ran this workflow decides, with a comment. Started any other way, or without an answer in time, you are asked."
           }
         ]}
       />
+      {decider.kind === "agent" ? (
+        <>
+          <FieldAnchor field="config.decider.prompt">
+            <DeciderPrompt prompt={decider.prompt} onPrompt={(prompt, key) => withAgent({ prompt }, key)} />
+          </FieldAnchor>
+          <FieldAnchor field="config.decider.chain" className="space-y-1.5">
+            <GroupLabel>Who reviews</GroupLabel>
+            <InspectorContext.Provider value={chainContext}>
+              <ChainEditor chain={decider.chain} onChange={(chain) => withAgent({ chain }, "decider-chain")} projectPath={context.projectPath} />
+            </InspectorContext.Provider>
+          </FieldAnchor>
+          <ConfigField
+            path="config.decider.profileId"
+            label="Agent Profile"
+            hint="The instructions, skills, MCP servers and plugins its chat loads."
+            help={<p>If the profile is gone or can't be prepared, the decision comes to you.</p>}
+          >
+            <SelectInput
+              value={decider.profileId ?? ""}
+              onValue={(profileId) =>
+                setConfig((current) => {
+                  if (current.decider.kind !== "agent") return current;
+                  const { profileId: _old, ...rest } = current.decider;
+                  return { ...current, decider: profileId ? { ...rest, profileId } : rest };
+                }, "decider-profile")
+              }
+            >
+              {blockProfileChoices(profiles, decider.profileId).map((choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {choice.label}
+                </option>
+              ))}
+            </SelectInput>
+          </ConfigField>
+          <AgentPhaseField label="Give it at most" minutes={decider.maxMinutes} onMinutes={(maxMinutes) => withAgent({ maxMinutes }, "decider-minutes")} />
+        </>
+      ) : null}
+      {decider.kind === "launcher" ? (
+        <AgentPhaseField
+          label="Give it at most"
+          minutes={decider.maxMinutes}
+          onMinutes={(maxMinutes) =>
+            setConfig((current) => (current.decider.kind === "launcher" ? { ...current, decider: { ...current.decider, maxMinutes } } : current), "decider-minutes")
+          }
+        />
+      ) : null}
     </InspectorSection>
   );
 };
@@ -600,7 +592,6 @@ const TimeoutSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
   const timeout = config.timeout;
   const minutes = useFieldMessages("config.timeout.minutes");
   const thenChoice = useFieldMessages("config.timeout.then");
-  const [, setOpen] = useRevealOpen(["config.timeout"]);
   const known = timeout?.then.kind === "choice" ? config.choices.some((choice) => choice.id === (timeout.then as { choice: string }).choice) : true;
   const setTimeout = (next: GateBlockConfig["timeout"]): void =>
     setConfig((current) => {
@@ -613,63 +604,55 @@ const TimeoutSection: React.FC<{ config: GateBlockConfig }> = ({ config }) => {
       title="If nobody decides"
       anchors={["config.timeout"]}
       summary={gateTimeoutSummary(config)}
-      description="Counted from when you are asked. An agent decider's own time doesn't count: an automatic choice only ever comes after you were asked."
+      help={<p>Counted from when you are asked. An agent decider's own time doesn't count, so an automatic choice only ever comes after you were asked.</p>}
     >
-      <RadioCards<"none" | "deadline">
-        ariaLabel="If nobody decides"
+      <Segmented<"none" | "deadline">
+        label="If nobody decides"
         value={timeout ? "deadline" : "none"}
-        onValue={(value) => {
-          setOpen(true);
-          if (value === "none") setTimeout(undefined);
-          else if (!timeout) setTimeout({ minutes: 24 * 60, then: { kind: "fail" } });
-        }}
+        onChange={(value) => setTimeout(value === "none" ? undefined : { minutes: 24 * 60, then: { kind: "fail" } })}
         options={[
-          { value: "none", label: "Wait up to 7 days, then fail", description: "The block fails with “Gate expired”; its failure output, or the run's failure, follows." },
-          {
-            value: "deadline",
-            label: "Set a deadline",
-            description: "When it passes, the gate takes a choice for you — or fails.",
-            children: timeout ? (
-              <div className="space-y-3">
-                <ConfigField path="config.timeout.minutes" label="Deadline" hint="At most 7 days.">
-                  <DurationInput
-                    value={timeout.minutes}
-                    unit="minutes"
-                    units={["minutes", "hours", "days"]}
-                    min={1}
-                    max={LIMIT.gatePersonPhaseMaxMinutes}
-                    ariaLabel="Deadline"
-                    invalid={minutes.error !== null}
-                    onValue={(next) => {
-                      if (next !== undefined) setTimeout({ ...timeout, minutes: next });
-                    }}
-                  />
-                </ConfigField>
-                <ConfigField path="config.timeout.then" label="Then">
-                  <SelectInput
-                    value={timeout.then.kind === "choice" ? `choice:${timeout.then.choice}` : "fail"}
-                    aria-invalid={thenChoice.error !== null || !known || undefined}
-                    onValue={(value) =>
-                      setTimeout({ ...timeout, then: value === "fail" ? { kind: "fail" } : { kind: "choice", choice: value.slice("choice:".length) } })
-                    }
-                  >
-                    <option value="fail">Fail the block (“Gate expired”)</option>
-                    {config.choices.map((choice) => (
-                      <option key={choice.id} value={`choice:${choice.id}`}>
-                        Take “{choice.label || choice.id}”
-                      </option>
-                    ))}
-                    {!known && timeout.then.kind === "choice" ? (
-                      <option value={`choice:${timeout.then.choice}`}>Take “{timeout.then.choice}” (no longer a choice)</option>
-                    ) : null}
-                  </SelectInput>
-                </ConfigField>
-                {!known ? <p className="text-[11px] leading-4 text-danger">That choice was removed: pick another, or fail.</p> : null}
-              </div>
-            ) : null
-          }
+          { id: "none", label: "Wait 7 days", description: "Then the block fails with “Gate expired”." },
+          { id: "deadline", label: "Set a deadline", description: "When it passes, the gate takes a choice for you, or fails." }
         ]}
       />
+      {timeout ? (
+        <>
+          <ConfigField path="config.timeout.minutes" label="Deadline" hint="At most 7 days.">
+            <DurationInput
+              value={timeout.minutes}
+              unit="minutes"
+              units={["minutes", "hours", "days"]}
+              min={1}
+              max={LIMIT.gatePersonPhaseMaxMinutes}
+              ariaLabel="Deadline"
+              invalid={minutes.error !== null}
+              onValue={(next) => {
+                if (next !== undefined) setTimeout({ ...timeout, minutes: next });
+              }}
+            />
+          </ConfigField>
+          <ConfigField path="config.timeout.then" label="Then">
+            <SelectInput
+              value={timeout.then.kind === "choice" ? `choice:${timeout.then.choice}` : "fail"}
+              aria-invalid={thenChoice.error !== null || !known || undefined}
+              onValue={(value) =>
+                setTimeout({ ...timeout, then: value === "fail" ? { kind: "fail" } : { kind: "choice", choice: value.slice("choice:".length) } })
+              }
+            >
+              <option value="fail">Fail the block (“Gate expired”)</option>
+              {config.choices.map((choice) => (
+                <option key={choice.id} value={`choice:${choice.id}`}>
+                  Take “{choice.label || choice.id}”
+                </option>
+              ))}
+              {!known && timeout.then.kind === "choice" ? (
+                <option value={`choice:${timeout.then.choice}`}>Take “{timeout.then.choice}” (no longer a choice)</option>
+              ) : null}
+            </SelectInput>
+          </ConfigField>
+          <Messages error={known ? null : "That choice was removed: pick another, or fail."} className="-mt-2" />
+        </>
+      ) : null}
     </InspectorSection>
   );
 };

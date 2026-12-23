@@ -9,7 +9,7 @@
  * item editor. What it draws is `ProfileLibrary` and `ProfileEditorView`.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { SESSION_PROFILE_WORKFLOW_USES_CHANGED, type SessionProfileDetail, type SessionProfileItem, type SessionProfileItemKind } from "@orquester/api";
 
@@ -41,7 +41,7 @@ import type { ProfileImportActionHandlers } from "./ProfileImportActions";
 import { exportFileName, SessionProfileImportDialog, type SessionProfileImportRequest } from "./ProfileImportDialog";
 import { SessionProfileItemEditor, type SessionProfileEditorRequest } from "./ProfileItemEditor";
 import { ProfileLibrary } from "./ProfileLibrary";
-import { createRequestFromForm, ProfileSettingsDialog, updatePatchFromForm, type ProfileSettingsForm } from "./ProfileSettingsDialog";
+import { createRequestFromForm, ProfileSettingsDialog, updatePatchFromForm, type ProfileSettingsForm, type ProfileSettingsRefusal } from "./ProfileSettingsDialog";
 
 /** How long a saved item stays outlined. */
 const HIGHLIGHT_MS = 2_500;
@@ -129,16 +129,19 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
   );
 
   const submitSettings = useCallback(
-    async (form: ProfileSettingsForm, base: SessionProfileDetail | null): Promise<string | null> => {
+    async (form: ProfileSettingsForm, base: SessionProfileDetail | null): Promise<ProfileSettingsRefusal | null> => {
+      // A name another profile has is the name field's to say.
+      const refusal = (text: string, code: string | null = null): ProfileSettingsRefusal =>
+        code === "PROFILE_NAME_TAKEN" ? { text, field: "name" } : { text };
       if (settings?.mode === "create") {
         const result = await createSessionProfile(api, createRequestFromForm(form));
-        if (!result.ok) return result.error;
+        if (!result.ok) return refusal(result.error, result.code);
         setSettings(null);
         if (result.profile !== null) openSessionProfile(result.profile.id);
         else void loadSessionProfiles(api, { force: true });
         return null;
       }
-      if (profile === null) return "The profile is not loaded.";
+      if (profile === null) return refusal("The profile is not loaded.");
       // Against what the form was filled from: a field changed elsewhere meanwhile is left alone.
       const patch = updatePatchFromForm(base ?? profile, form);
       if (Object.keys(patch).length === 0) {
@@ -150,8 +153,8 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
         // The store said it in the panel's notice too; the dialog keeps the form.
         dismissSessionProfilesNotice();
         return result.code === "PROFILE_CONFLICT"
-          ? "This profile was changed elsewhere and has been reloaded — reopen the settings to edit it again."
-          : result.error;
+          ? refusal("This profile was changed elsewhere and has been reloaded. Reopen the settings to edit it again.")
+          : refusal(result.error, result.code);
       }
       setSettings(null);
       return null;
@@ -210,40 +213,58 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
     [api, openEditor, openProfileId, profile?.name, summary?.name]
   );
 
+  // Keyboard focus follows the drill-in: the pressed row is gone, so it goes to the way back, and
+  // back in the library to the row it came from. Focus that is somewhere else is left there.
+  const viewRef = useRef<HTMLDivElement>(null);
+  const cameFrom = useRef(openProfileId);
+  useLayoutEffect(() => {
+    const before = cameFrom.current;
+    cameFrom.current = openProfileId;
+    if (before === openProfileId || (document.activeElement !== null && document.activeElement !== document.body)) return;
+    const cards = [...(viewRef.current?.querySelectorAll<HTMLElement>("[data-profile-card]") ?? [])];
+    const target =
+      openProfileId !== null
+        ? viewRef.current?.querySelector<HTMLElement>("[data-profile-back]")
+        : cards.find((card) => card.getAttribute("data-profile-card") === before);
+    target?.focus();
+  }, [openProfileId]);
+
   return (
     <>
-      {openProfileId === null ? (
-        <ProfileLibrary
-          sheet={sheet}
-          profiles={list.profiles}
-          shown={shown}
-          errors={list.errors}
-          loadError={list.error}
-          query={query}
-          onQueryChange={setQuery}
-          notice={notice}
-          onDismissNotice={dismissSessionProfilesNotice}
-          onNew={() => setSettings({ mode: "create" })}
-          onImportFile={() => openImport({ mode: "import-profile" })}
-          onOpen={(id) => openSessionProfile(id)}
-          onOpenAgentConfig={() => openSettingsPage("agent-config")}
-          onRetry={() => void loadSessionProfiles(api, { force: true })}
-        />
-      ) : (
-        <ProfileEditorView
-          sheet={sheet}
-          profile={profile}
-          fallback={summary ? { name: summary.name, ...(summary.icon !== undefined ? { icon: summary.icon } : {}) } : null}
-          loadError={entry.error}
-          kind={kind}
-          onKindChange={pickKind}
-          pendingIds={pending}
-          highlightId={highlightId}
-          notice={notice}
-          actions={actions}
-          importActions={importActions}
-        />
-      )}
+      <div ref={viewRef} className="contents">
+        {openProfileId === null ? (
+          <ProfileLibrary
+            sheet={sheet}
+            profiles={list.profiles}
+            shown={shown}
+            errors={list.errors}
+            loadError={list.error}
+            query={query}
+            onQueryChange={setQuery}
+            notice={notice}
+            onDismissNotice={dismissSessionProfilesNotice}
+            onNew={() => setSettings({ mode: "create" })}
+            onImportFile={() => openImport({ mode: "import-profile" })}
+            onOpen={(id) => openSessionProfile(id)}
+            onOpenAgentConfig={() => openSettingsPage("agent-config")}
+            onRetry={() => void loadSessionProfiles(api, { force: true })}
+          />
+        ) : (
+          <ProfileEditorView
+            sheet={sheet}
+            profile={profile}
+            fallback={summary ? { name: summary.name, ...(summary.icon !== undefined ? { icon: summary.icon } : {}) } : null}
+            loadError={entry.error}
+            kind={kind}
+            onKindChange={pickKind}
+            pendingIds={pending}
+            highlightId={highlightId}
+            notice={notice}
+            actions={actions}
+            importActions={importActions}
+          />
+        )}
+      </div>
 
       <ProfileSettingsDialog
         open={settings !== null}
@@ -257,10 +278,10 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
 
       <ConfirmDialog
         open={deletingProfile && profile !== null}
-        title="Delete profile"
+        title={`Delete the profile “${profile?.name ?? ""}”?`}
         message={
           <>
-            Delete <span className="font-medium text-neutral-200 [overflow-wrap:anywhere]">{profile?.name}</span> and everything in it?{" "}
+            Everything in it is deleted too.{" "}
             {profileDeleteChatsLine(profile !== null ? openChatsUsingProfile(sessions, profile.id) : 0)}
             <ProfileDeleteWorkflows uses={deleteUses} />
           </>
@@ -289,13 +310,8 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
 
       <ConfirmDialog
         open={deletingItem !== null}
-        title={`Delete ${deletingItem ? PROFILE_KIND_LABELS[deletingItem.kind].one : "item"}`}
-        message={
-          <>
-            Delete <span className="font-medium text-neutral-200 [overflow-wrap:anywhere]">{deletingItem?.name}</span> from {profile?.name ?? "this profile"}?
-            New chats with the profile no longer load it.
-          </>
-        }
+        title={`Delete the ${deletingItem ? PROFILE_KIND_LABELS[deletingItem.kind].one : "item"} “${deletingItem?.name ?? ""}”?`}
+        message={`New chats with ${profile?.name ?? "this profile"} no longer load it.`}
         confirmLabel="Delete"
         onCancel={() => setDeletingItem(null)}
         onConfirm={() => {

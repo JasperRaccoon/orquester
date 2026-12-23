@@ -6,9 +6,11 @@
  * after them, with "→ joins …" where each branch meets it; blocks no trigger
  * reaches come last.
  *
- * Tap a card to open its settings; "+" on any output adds a block there and
- * connects it (splicing into a chain); ⋯ — or a long press — opens the step's
- * menu. A whole workflow can be built from here alone.
+ * The steps of a chain hang from one line; the "+" on it adds a block there
+ * (splicing into the chain). A block that branches names its outputs in its
+ * card, each with a "+" of its own. Tap a card to open its settings; ⋯, or a
+ * long press, opens the step's menu, which also adds what runs on failure. A
+ * whole workflow can be built from here alone.
  *
  * A loop edge (spec 2026-11-10 §7.4) is a "↺ back to Fix (max 2, same chat)"
  * row at the foot of its source's card; tapping it opens the loop's settings.
@@ -16,13 +18,17 @@
  */
 
 import React, { useMemo } from "react";
-import { AlertCircle, AlertTriangle, CornerDownRight, IterationCcw, MoreHorizontal, Plus, Settings2, Unplug, Zap } from "lucide-react";
+import { AlertCircle, AlertTriangle, CornerDownRight, IterationCcw, MoreHorizontal, Plus, Settings2, Unplug } from "lucide-react";
 
-import type { Workflow, WorkflowProblem } from "@orquester/api";
+import type { Workflow, WorkflowNodeType, WorkflowProblem } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
-import { accentClass, nodeSummary, type NodeSummaryContext } from "../../../lib/workflows/catalog-ui";
+import { nodeSummary, type NodeSummaryContext } from "../../../lib/workflows/catalog-ui";
+import type { WorkflowTemplateId } from "../../../lib/workflows/templates";
+import { Badge } from "../../ui/badge";
+import { Button } from "../../ui/button";
 import { BlockTile } from "../AddBlockMenu";
+import { FirstSteps, offersStarters, Starters } from "../canvas/StartHere";
 import { ProblemList } from "../inspector/Inspector";
 import { useLongPress } from "../../../hooks/use-long-press";
 import { deriveSteps, type OutputRef, type OutputTone, type StepRow } from "./steps-logic";
@@ -37,6 +43,10 @@ export interface StepsViewProps {
   onAddAfter: (from: OutputRef) => void;
   /** The empty workflow's "Add a trigger" / "Add the first step". */
   onAddFirst: (kind: "trigger" | "step") => void;
+  /** A first step picked without the sheet. */
+  onPickFirst: (type: WorkflowNodeType) => void;
+  /** A starter: its whole graph in place of this one's. */
+  onPickStarter: (id: WorkflowTemplateId) => void;
   onStepMenu: (row: StepRow) => void;
   /** A loop row was tapped: open that loop edge's settings. */
   onOpenLoop?: (edgeId: string) => void;
@@ -46,18 +56,20 @@ export interface StepsViewProps {
 }
 
 const INDENT = 18;
+/** The line a chain hangs from: through the middle of the cards' tiles. */
+const SPINE = 28;
 
 export const TONE_CHIP: Record<OutputTone, string> = {
   ok: "text-ok",
   danger: "text-danger",
-  info: "text-info",
+  info: "text-neutral-200",
   neutral: "text-neutral-300"
 };
 
 export const TONE_DOT: Record<OutputTone, string> = {
   ok: "bg-ok",
   danger: "bg-danger",
-  info: "bg-info",
+  info: "bg-neutral-400",
   neutral: "bg-neutral-400"
 };
 
@@ -87,6 +99,8 @@ export const StepsView: React.FC<StepsViewProps> = ({
   onOpenStep,
   onAddAfter,
   onAddFirst,
+  onPickFirst,
+  onPickStarter,
   onStepMenu,
   onOpenLoop,
   triggerErrors,
@@ -107,8 +121,8 @@ export const StepsView: React.FC<StepsViewProps> = ({
   }, [problems, model]);
   const generalCard =
     general.length > 0 ? (
-      <div role="group" aria-label="Workflow problems" className="space-y-1.5 rounded-2xl border border-neutral-800 bg-neutral-900/60 p-2">
-        <div className="px-1.5 pt-0.5 text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+      <div role="group" aria-label="Workflow problems" className="mb-3 space-y-1 rounded-xl border border-neutral-800 bg-neutral-900 p-2">
+        <div className="px-1.5 pt-0.5 text-xs font-medium text-neutral-400">
           {general.some((problem) => problem.severity === "error") ? "To fix before enabling" : "Worth a look"}
         </div>
         <ProblemList
@@ -129,42 +143,34 @@ export const StepsView: React.FC<StepsViewProps> = ({
   if (model.blockCount === 0) {
     return (
       <div className={cn("mx-auto w-full max-w-2xl px-4 pb-32 pt-6 short:pb-24 short:pt-3", className)}>
-        {generalCard ? <div className="mb-4">{generalCard}</div> : null}
-        <EmptyCard
-          icon={<Zap size={22} />}
-          title="Add a trigger"
-          text="A trigger starts the workflow: a schedule, a git event, or Run now."
-          action="Choose a trigger"
-          onClick={() => onAddFirst("trigger")}
-          disabled={readOnly}
-          primary
-        />
-        <button
-          type="button"
-          disabled={readOnly}
-          onClick={() => onAddFirst("step")}
-          className="mx-auto mt-4 flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm text-neutral-400 transition-colors hover:text-neutral-100 active:bg-neutral-900 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
-        >
-          <Plus size={15} aria-hidden /> Or start with a step (Run now only)
-        </button>
+        {generalCard}
+        <h2 className="text-title font-semibold text-neutral-50">What starts it?</h2>
+        <p className="mt-1 text-sm text-pretty text-neutral-400">A trigger starts the workflow: a schedule, a git event, or you, with Run now.</p>
+        <Button type="button" disabled={readOnly} onClick={() => onAddFirst("trigger")} className="mt-4 h-11 w-full text-sm coarse:h-11">
+          Choose a trigger
+        </Button>
+        <Button type="button" variant="ghost" disabled={readOnly} onClick={() => onAddFirst("step")} className="mt-1 h-11 w-full text-sm coarse:h-11">
+          Start with a step (Run now only)
+        </Button>
+        {readOnly ? null : <StarterList onPick={onPickStarter} />}
       </div>
     );
   }
 
   return (
     // Wider than a phone (a tablet, a phone on its side), the outline keeps a readable measure.
-    <ol aria-label="Steps" className={cn("mx-auto w-full max-w-2xl space-y-2 px-3 pb-32 pt-3 short:pb-24", className)}>
+    <ol aria-label="Steps" className={cn("mx-auto w-full max-w-2xl px-3 pb-32 pt-3 short:pb-24", className)}>
       {generalCard ? <li>{generalCard}</li> : null}
       {model.rows.map((row, index) => (
         <React.Fragment key={row.key}>
           {row.firstUnreachable ? (
-            <li className="px-1 pb-1 pt-5">
-              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
-                <Unplug size={13} aria-hidden />
+            <li className="px-1 pb-3 pt-3">
+              <div className="flex items-center gap-2 text-ui font-medium text-neutral-200">
+                <Unplug size={14} aria-hidden className="text-warn" />
                 Not connected to a trigger
               </div>
-              <p className="mt-1 text-[12.5px] leading-[18px] text-neutral-500">
-                These never run until a step leads to them — use ⋯ › Connect to… on the step before.
+              <p className="mt-0.5 text-xs text-pretty text-neutral-400">
+                These never run until a step leads to them. On the step before, use ⋯, then Connect to…
               </p>
             </li>
           ) : null}
@@ -173,11 +179,12 @@ export const StepsView: React.FC<StepsViewProps> = ({
           ) : (
             <StepCard
               row={row}
-              continues={continuesAbove(model.rows, index)}
+              continued={index + 1 < model.rows.length && continuesAbove(model.rows, index + 1)}
               selected={row.nodeId === selectedNodeId}
               readOnly={readOnly}
               onOpen={onOpenStep}
-              onAddAfter={onAddAfter}
+              // The lone trigger's next step is offered whole, right under it.
+              onAddAfter={triggerOnly ? null : onAddAfter}
               onMenu={onStepMenu}
               onOpenLoop={onOpenLoop}
               triggerError={triggerErrors?.get(row.nodeId) ?? null}
@@ -185,21 +192,28 @@ export const StepsView: React.FC<StepsViewProps> = ({
           )}
         </React.Fragment>
       ))}
-      {triggerOnly ? (
-        <li className="pt-1">
-          <EmptyCard
-            icon={<Plus size={20} />}
-            title="Add the first step"
-            text="An agent, a script, a request — it runs when the trigger fires."
-            action="Choose a step"
-            onClick={() => onAddFirst("step")}
-            disabled={readOnly}
-          />
+      {triggerOnly && !readOnly ? (
+        <li className="animate-rise px-1 pt-2 motion-reduce:animate-none">
+          <h2 className="pb-2.5 text-read font-medium text-neutral-50">What happens next?</h2>
+          <FirstSteps onPick={onPickFirst} />
+          <Button type="button" variant="secondary" onClick={() => onAddFirst("step")} className="mt-2 h-11 w-full text-sm coarse:h-11">
+            See every block
+          </Button>
+          {offersStarters(workflow) ? <StarterList onPick={onPickStarter} /> : null}
         </li>
       ) : null}
     </ol>
   );
 };
+
+const StarterList: React.FC<{ onPick: (id: WorkflowTemplateId) => void }> = ({ onPick }) => (
+  <>
+    <p className="pb-1 pt-6 text-xs font-medium text-neutral-400">Or begin with a whole workflow</p>
+    <div className="-mx-2">
+      <Starters onPick={onPick} />
+    </div>
+  </>
+);
 
 /** "A, B or C". */
 export function listWords(names: readonly string[], conjunction: "and" | "or"): string {
@@ -210,67 +224,84 @@ export function listWords(names: readonly string[], conjunction: "and" | "or"): 
 const Guides: React.FC<{ depth: number }> = ({ depth }) => (
   <>
     {Array.from({ length: depth }, (_, index) => (
-      <span
-        key={index}
-        aria-hidden
-        className="absolute -bottom-2 -top-2 w-px bg-neutral-800"
-        style={{ left: index * INDENT + 8 }}
-      />
+      <span key={index} aria-hidden className="absolute inset-y-0 w-px bg-neutral-800" style={{ left: index * INDENT + 6 }} />
     ))}
   </>
 );
 
 const BranchChip: React.FC<{ via: NonNullable<StepRow["via"]> }> = ({ via }) => (
-  <div className="flex items-center gap-1.5 pb-1.5 pl-1 pt-1">
-    <span aria-hidden className={cn("h-1.5 w-1.5 rounded-full", TONE_DOT[via.tone])} />
-    <span className={cn("min-w-0 truncate text-[11px] font-semibold uppercase tracking-wider", TONE_CHIP[via.tone])} title={branchChipText(via)}>
+  <div className="flex items-center gap-2 pb-2 pl-1">
+    <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", TONE_DOT[via.tone])} />
+    <span className={cn("min-w-0 truncate text-ui font-medium", TONE_CHIP[via.tone])} title={branchChipText(via)}>
       {branchChipText(via)}
     </span>
   </div>
 );
 
-/** The row right above is its parent, on the same level: a chain, joined by a line. */
+/** The row right above is its parent, on the same level: a chain, joined by the line. */
 function continuesAbove(rows: readonly StepRow[], index: number): boolean {
   const row = rows[index]!;
   const above = rows[index - 1];
-  return row.kind === "node" && row.via === null && above !== undefined && above.kind === "node" && above.depth === row.depth && row.parentId === above.nodeId;
+  return row.via === null && above !== undefined && above.kind === "node" && above.depth === row.depth && row.parentId === above.nodeId;
 }
+
+/** Under a plain step: the line to the next one, with the "+" that puts a block between them (or at the end). */
+const Connector: React.FC<{ row: StepRow; continued: boolean; output: StepRow["outputs"][number] | undefined; onAdd: ((from: OutputRef) => void) | null }> = ({
+  row,
+  continued,
+  output,
+  onAdd
+}) => {
+  if (!continued && (!output || !onAdd)) return <div className="h-3" />;
+  const { text } = output ? outputChipLabel(output, row.outputs.length === 1) : { text: "" };
+  return (
+    <div className="relative flex h-10 items-center">
+      <span aria-hidden className={cn("absolute top-0 w-px bg-neutral-700", continued ? "bottom-0" : "bottom-1/2")} style={{ left: SPINE }} />
+      {output && onAdd ? (
+        <button
+          type="button"
+          aria-label={`Add a block after ${row.name}`}
+          title={text}
+          onClick={() => onAdd({ nodeId: row.nodeId, handle: output.handle })}
+          className="group/add relative flex h-10 items-center gap-2 rounded-md pr-3 text-ui font-medium text-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          style={{ marginLeft: SPINE - 13 }}
+        >
+          <span
+            aria-hidden
+            className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full border border-neutral-700 bg-neutral-950 text-neutral-300 transition-[background-color,border-color,color,transform] duration-150 group-active/add:scale-90 group-active/add:border-accent group-active/add:bg-accent-solid group-active/add:text-accent-ink can-hover:group-hover/add:border-accent can-hover:group-hover/add:bg-accent-solid can-hover:group-hover/add:text-accent-ink motion-reduce:transition-none"
+          >
+            <Plus size={14} />
+          </span>
+          {continued ? null : text}
+        </button>
+      ) : null}
+    </div>
+  );
+};
 
 const StepCard: React.FC<{
   row: StepRow;
-  continues: boolean;
+  /** The next row is the chain's next step. */
+  continued: boolean;
   selected: boolean;
   readOnly: boolean;
   onOpen: (nodeId: string) => void;
-  onAddAfter: (from: OutputRef) => void;
+  onAddAfter: ((from: OutputRef) => void) | null;
   onMenu: (row: StepRow) => void;
   onOpenLoop?: (edgeId: string) => void;
   triggerError?: string | null;
-}> = ({ row, continues, selected, readOnly, onOpen, onAddAfter, onMenu, onOpenLoop, triggerError = null }) => {
+}> = ({ row, continued, selected, readOnly, onOpen, onAddAfter, onMenu, onOpenLoop, triggerError = null }) => {
   const press = useLongPress(() => onMenu(row));
   // An output with a loop carries nothing else: no "+" for it.
   const addable = row.outputs.filter((output) => !output.loop);
-  const onlyOne = row.outputs.length === 1;
-  // A long case label or step name truncates inside its chip; the chip never runs off the card.
-  const chip = (output: StepRow["outputs"][number]): React.ReactNode => {
-    const { text, leadsTo } = outputChipLabel(output, onlyOne);
-    return (
-      <span className="min-w-0 truncate">
-        {text}
-        {leadsTo ? <span className="font-normal text-neutral-500"> → {leadsTo}</span> : null}
-      </span>
-    );
-  };
+  const branching = row.outputs.some((output) => output.handle !== "success" && output.handle !== "error");
   const chipTitle = (output: StepRow["outputs"][number]): string => {
-    const { text, leadsTo } = outputChipLabel(output, onlyOne);
+    const { text, leadsTo } = outputChipLabel(output, false);
     return leadsTo ? `${text} → ${leadsTo}` : text;
   };
   return (
     <li className="relative" style={{ paddingLeft: row.depth * INDENT }} data-step-id={row.nodeId}>
       <Guides depth={row.depth} />
-      {continues ? (
-        <span aria-hidden className="absolute -top-2 h-2 w-0.5 rounded-full bg-neutral-700" style={{ left: row.depth * INDENT + 33 }} />
-      ) : null}
       {row.via ? <BranchChip via={row.via} /> : null}
       <div
         role="button"
@@ -286,59 +317,49 @@ const StepCard: React.FC<{
         }}
         {...press}
         className={cn(
-          "wf-step group relative select-none overflow-hidden rounded-2xl border bg-neutral-900 transition-[border-color,box-shadow,opacity]",
-          "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 [-webkit-touch-callout:none]",
-          accentClass(row.type),
-          selected ? "border-neutral-500 shadow-lg shadow-black/25" : "border-neutral-800 active:border-neutral-700",
+          "wf-step group relative select-none overflow-hidden rounded-xl border bg-neutral-900 transition-[border-color,background-color,opacity] duration-150",
+          "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent [-webkit-touch-callout:none]",
+          selected ? "border-accent" : row.errors > 0 ? "border-danger/50" : "border-neutral-800 active:bg-neutral-800/70 can-hover:hover:border-neutral-700",
           row.disabled && "wf-block-disabled",
-          (row.disabled || row.unreachable) && "opacity-70"
+          (row.disabled || row.unreachable) && "opacity-60"
         )}
       >
-        <span aria-hidden className="absolute bottom-3 left-[5px] top-3 w-[3px] rounded-full bg-[rgb(var(--wf-accent))]" />
-        <div className="flex items-start gap-3 py-3 pl-4 pr-1.5">
-          <div className="pt-0.5">
+        <div className="flex items-start gap-3 py-2.5 pl-3 pr-1.5">
+          <div className="pt-1">
             <BlockTile type={row.type} agent={row.agent} />
           </div>
-          <div className="min-w-0 flex-1 pt-px">
+          <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5">
-              <span
-                className={cn("min-w-0 truncate text-[15px] font-semibold leading-5 text-neutral-50", row.disabled && "line-through decoration-neutral-600")}
-                title={row.name}
-              >
+              <span className="min-w-0 truncate text-read font-medium text-neutral-50" title={row.name}>
                 {row.name}
               </span>
-              {row.disabled ? (
-                <span className="shrink-0 rounded bg-neutral-800 px-1.5 text-[10.5px] font-medium leading-4 text-neutral-400">Off</span>
-              ) : null}
+              {row.disabled ? <Badge>Off</Badge> : null}
               {row.errors > 0 || row.warnings > 0 ? (
-                <span
-                  className={cn(
-                    "inline-flex h-5 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[11px] font-semibold",
-                    row.errors > 0 ? "bg-danger-600 text-white" : "bg-warn-500 text-neutral-950"
-                  )}
+                <Badge
+                  tone={row.errors > 0 ? "danger" : "warn"}
+                  role="img"
                   aria-label={`${row.errors > 0 ? row.errors : row.warnings} ${row.errors > 0 ? "problems" : "warnings"}`}
+                  icon={row.errors > 0 ? <AlertCircle size={11} aria-hidden /> : <AlertTriangle size={11} aria-hidden />}
                 >
-                  {row.errors > 0 ? <AlertCircle size={11} aria-hidden /> : <AlertTriangle size={11} aria-hidden />}
                   {row.errors > 0 ? row.errors : row.warnings}
-                </span>
+                </Badge>
               ) : null}
             </div>
-            <div className="truncate text-[13px] leading-[18px] text-neutral-400" title={row.summary || undefined}>
+            <div className="truncate text-ui text-neutral-400" title={row.summary || undefined}>
               {row.summary || " "}
             </div>
             {triggerError ? (
-              <div className="mt-0.5 flex min-w-0 items-start gap-1 text-[12px] leading-4 text-warn" title={triggerError}>
-                <AlertTriangle size={12} aria-hidden className="mt-0.5 shrink-0" />
-                <span className="line-clamp-2">Last check failed: {triggerError}</span>
+              <div className="mt-1 line-clamp-2 text-xs text-warn" title={triggerError}>
+                Last check failed: {triggerError}
               </div>
             ) : null}
             {row.firstProblem ? (
-              <div className={cn("mt-0.5 line-clamp-2 text-[12px] leading-4 [overflow-wrap:anywhere]", row.errors > 0 ? "text-danger" : "text-warn")}>
+              <div className={cn("mt-1 line-clamp-2 text-xs [overflow-wrap:anywhere]", row.errors > 0 ? "text-danger" : "text-warn")}>
                 {row.firstProblem}
               </div>
             ) : null}
             {row.joinOf.length > 1 ? (
-              <div className="mt-0.5 line-clamp-2 text-[12px] leading-4 text-neutral-500">
+              <div className="mt-1 line-clamp-2 text-xs text-neutral-400">
                 {row.failureJoin
                   ? `When ${listWords(row.joinOf, "or")} fails`
                   : `${row.type === "merge" ? "Waits for" : "After"} ${listWords(row.joinOf, row.type === "merge" ? "and" : "or")}`}
@@ -352,38 +373,45 @@ const StepCard: React.FC<{
               event.stopPropagation();
               onMenu(row);
             }}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors active:bg-neutral-800 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <MoreHorizontal size={18} aria-hidden />
           </button>
         </div>
-        {!readOnly && addable.length > 0 ? (
+        {branching && !readOnly && onAddAfter && addable.length > 0 ? (
           <div className="flex flex-wrap gap-1.5 px-3 pb-3">
-            {addable.map((output) => (
-              <button
-                key={output.handle}
-                type="button"
-                aria-label={`Add a block after ${row.name}${output.handle === "success" ? "" : ` · ${output.label}`}`}
-                title={chipTitle(output)}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onAddAfter({ nodeId: row.nodeId, handle: output.handle });
-                }}
-                className={cn(
-                  "inline-flex h-9 min-w-0 max-w-full items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-colors",
-                  "border-neutral-800 bg-neutral-950/60 hover:border-neutral-700 active:bg-neutral-800",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                  output.handle === "success" ? "text-neutral-100" : TONE_CHIP[output.tone]
-                )}
-              >
-                <Plus size={14} aria-hidden className={cn("shrink-0", output.handle === "success" && "text-neutral-400")} />
-                {chip(output)}
-              </button>
-            ))}
+            {addable.map((output) => {
+              const { text, leadsTo } = outputChipLabel(output, false);
+              return (
+                <button
+                  key={output.handle}
+                  type="button"
+                  aria-label={`Add a block after ${row.name} · ${output.label}`}
+                  title={chipTitle(output)}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onAddAfter({ nodeId: row.nodeId, handle: output.handle });
+                  }}
+                  className="inline-flex h-10 min-w-0 max-w-full items-center gap-1.5 rounded-md bg-neutral-800/70 pl-2.5 pr-3 text-ui font-medium transition-colors active:bg-neutral-700 can-hover:hover:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <Plus size={14} aria-hidden className="shrink-0 text-neutral-400" />
+                  {/* A long case label or step name truncates inside its chip; the chip never runs off the card. */}
+                  <span className={cn("min-w-0 truncate", TONE_CHIP[output.tone])}>
+                    {text}
+                    {leadsTo ? <span className="font-normal text-neutral-400"> → {leadsTo}</span> : null}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         ) : null}
         {row.loops.length > 0 ? <LoopRows loops={row.loops} onOpen={onOpenLoop} readOnly={readOnly} /> : null}
       </div>
+      {branching ? (
+        <div className="h-3" />
+      ) : (
+        <Connector row={row} continued={continued} output={addable.find((output) => output.handle === "success")} onAdd={readOnly ? null : onAddAfter} />
+      )}
     </li>
   );
 };
@@ -406,20 +434,20 @@ const LoopRows: React.FC<{ loops: StepRow["loops"]; onOpen?: (edgeId: string) =>
             }}
             onPointerDown={(event) => event.stopPropagation()}
             className={cn(
-              "flex min-h-10 w-full items-center gap-2 rounded-xl border border-dashed px-3 py-2 text-left text-[13px] transition-colors",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 active:bg-neutral-800 disabled:pointer-events-none",
+              "flex min-h-10 w-full items-center gap-2 rounded-md border border-dashed px-2.5 py-2 text-left text-ui transition-colors",
+              "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent active:bg-neutral-800 disabled:pointer-events-none",
               problem?.severity === "error"
-                ? "border-danger/50 bg-danger-soft/10 text-danger"
+                ? "border-danger/50 text-danger"
                 : problem
-                  ? "border-warn/50 bg-warn-soft/10 text-warn"
-                  : "border-info/40 bg-info/5 text-info hover:border-info/60"
+                  ? "border-warn/50 text-warn"
+                  : "border-neutral-700 text-neutral-200 can-hover:hover:border-neutral-500"
             )}
           >
             <IterationCcw size={15} aria-hidden className="shrink-0" />
             <span className="min-w-0 flex-1">
-              {loop.handleLabel ? <span className="mr-1.5 font-medium text-neutral-300">{loop.handleLabel}</span> : null}
+              {loop.handleLabel ? <span className="mr-1.5 text-neutral-400">{loop.handleLabel}</span> : null}
               <span className="font-medium [overflow-wrap:anywhere]">{loop.text.replace(/^↺ /, "")}</span>
-              {problem ? <span className="mt-0.5 block text-[12px] leading-4 [overflow-wrap:anywhere]">{problem.message}</span> : null}
+              {problem ? <span className="mt-0.5 block text-xs [overflow-wrap:anywhere]">{problem.message}</span> : null}
             </span>
             {problem ? (
               problem.severity === "error" ? (
@@ -428,7 +456,7 @@ const LoopRows: React.FC<{ loops: StepRow["loops"]; onOpen?: (edgeId: string) =>
                 <AlertTriangle size={15} aria-hidden className="shrink-0" />
               )
             ) : (
-              <Settings2 size={15} aria-hidden className="shrink-0 text-neutral-500" />
+              <Settings2 size={15} aria-hidden className="shrink-0 text-neutral-400" />
             )}
           </button>
         </li>
@@ -438,47 +466,19 @@ const LoopRows: React.FC<{ loops: StepRow["loops"]; onOpen?: (edgeId: string) =>
 );
 
 const JoinRef: React.FC<{ row: StepRow; onOpen: (nodeId: string) => void }> = ({ row, onOpen }) => (
-  <li className="relative" style={{ paddingLeft: row.depth * INDENT }}>
+  <li className="relative pb-3" style={{ paddingLeft: row.depth * INDENT }}>
     <Guides depth={row.depth} />
     {row.via ? <BranchChip via={row.via} /> : null}
     <button
       type="button"
       onClick={() => onOpen(row.nodeId)}
       title={`Joins ${row.name}`}
-      className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-dashed border-neutral-800 px-3 text-left text-[13px] text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 active:bg-neutral-900 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+      className="flex min-h-11 w-full items-center gap-2.5 rounded-xl border border-dashed border-neutral-700 px-3.5 text-left text-ui text-neutral-400 transition-colors active:bg-neutral-900 can-hover:hover:border-neutral-600 can-hover:hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
       <CornerDownRight size={15} aria-hidden className="shrink-0 text-neutral-500" />
       <span className="min-w-0 truncate">
-        joins <span className="font-medium text-neutral-200">{row.name}</span>
+        Joins <span className="font-medium text-neutral-200">{row.name}</span>
       </span>
     </button>
   </li>
-);
-
-const EmptyCard: React.FC<{
-  icon: React.ReactNode;
-  title: string;
-  text: string;
-  action: string;
-  onClick: () => void;
-  disabled?: boolean;
-  primary?: boolean;
-}> = ({ icon, title, text, action, onClick, disabled, primary }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    disabled={disabled}
-    className={cn(
-      "flex w-full flex-col items-center gap-3 rounded-2xl border border-dashed px-6 py-8 text-center transition-colors disabled:opacity-50",
-      primary ? "wf-accent-trigger border-neutral-700 bg-neutral-900/60" : "wf-accent-agent border-neutral-800 bg-neutral-900/30",
-      "hover:border-neutral-600 active:bg-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
-    )}
-  >
-    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[rgb(var(--wf-accent)/0.14)] text-[rgb(var(--wf-accent))] ring-1 ring-inset ring-[rgb(var(--wf-accent)/0.25)]">
-      {icon}
-    </span>
-    <span className="text-[16px] font-semibold text-neutral-50">{title}</span>
-    <span className="max-w-[280px] text-[13px] leading-5 text-neutral-400">{text}</span>
-    <span className="mt-1 inline-flex h-10 items-center rounded-full bg-neutral-100 px-5 text-sm font-semibold text-neutral-900">{action}</span>
-  </button>
 );

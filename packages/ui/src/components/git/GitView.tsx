@@ -1,23 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, GitBranch, X } from "lucide-react";
+import { GitBranch, Info } from "lucide-react";
 import type { GitBranchesResponse, GitStatusResponse } from "@orquester/api";
-import { cn } from "../../lib/cn";
 import { ApiError } from "../../lib/api-client";
 import { EmptyState } from "../main/EmptyState";
+import { Segmented } from "../ui";
 import { ChangesPanel } from "./ChangesPanel";
 import { GitHeader } from "./GitHeader";
+import { GitProblemBanner } from "./GitProblemBanner";
 import { HistoryPanel } from "./HistoryPanel";
+import type { SyncOp } from "./sync";
 import { subscribeProjectGit, subscribeProjectGitNudge, type GitWatchState } from "./git-watch";
 import { useApi } from "../../context/orquester-context";
 import { usePollWhileActive } from "../../hooks";
+import { useElementWidth } from "../../hooks/use-element-width";
 import { useAppStore } from "../../store/app";
 
 type SubTab = "changes" | "history";
 
-const SUB_TABS: { tab: SubTab; label: string }[] = [
-  { tab: "changes", label: "Changes" },
-  { tab: "history", label: "History" }
-];
+/** Room for the branch, the view switch and the sync button in one bar. */
+const fitsOneBar = (width: number) => width >= 600;
 
 /**
  * How often to run a background `git fetch` while the Git tab is open. The 3s
@@ -42,8 +43,6 @@ const AUTO_FETCH_INTERVAL_MS = 60_000;
 const STATUS_POLL_MS = 3000;
 const WATCHED_POLL_MS = 30_000;
 
-const repoNameOf = (path: string) => path.replace(/\/+$/, "").split("/").pop() || path;
-
 /** Best human-readable message for a failed git op: daemon's message, else generic. */
 const opErrorMessage = (error: unknown): string => {
   if (error instanceof ApiError && error.serverMessage) {
@@ -59,8 +58,8 @@ const opErrorMessage = (error: unknown): string => {
  * mutation, plus a 3s status/branches poll AND a slower background `git fetch`
  * while active so ahead/behind never goes stale without a manual Fetch (history
  * stays event-driven). Non-git directories render a plain "not a repository"
- * message; repos get the sync header, a Changes|History segmented control, an
- * error banner for failed ops, and the active panel.
+ * message; repos get the header (branch, Changes|History, sync), an error
+ * banner for failed ops, and the active panel.
  */
 export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
   projectPath,
@@ -75,6 +74,9 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
   // Bumped to make HistoryPanel reload its commit list — the log isn't part of
   // `status`, so a pull/commit would otherwise leave History stale (see reconcile).
   const [historyVersion, setHistoryVersion] = useState(0);
+
+  const [measure, wideBar] = useElementWidth<HTMLDivElement, boolean>(fitsOneBar);
+  const wide = wideBar ?? true;
 
   // Monotonic generation so overlapping polls apply in issue order: a slow tick's
   // response is ignored once a newer refresh has started (last-issued-wins).
@@ -256,93 +258,69 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
     [reconcile]
   );
 
+  const sync = useCallback(
+    (op: SyncOp) => {
+      const run = { fetch: () => api.gitFetch(projectPath), pull: () => api.gitPull(projectPath), push: () => api.gitPush(projectPath) };
+      void runOp(op, run[op]);
+    },
+    [api, projectPath, runOp]
+  );
+  const onPanelError = useCallback((err: unknown) => setError(opErrorMessage(err)), []);
+
   if (status && !status.isRepo) {
     return (
       <EmptyState
-        icon={<GitBranch size={40} strokeWidth={1.25} />}
+        icon={<GitBranch size={28} strokeWidth={1.5} />}
         title="Not a git repository"
-        description="This project folder isn't a git repository, so there's nothing to show here."
+        description="This project's folder has no git history. Run git init in a terminal here and its changes show up."
       />
     );
   }
 
-  const subTabs = (
-    <div className="inline-flex items-center gap-0.5 rounded-md bg-neutral-900/60 p-0.5 ring-1 ring-neutral-800">
-      {SUB_TABS.map(({ tab: value, label }) => {
-        const selected = tab === value;
-        return (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={selected}
-            onClick={() => setTab(value)}
-            className={cn(
-              "inline-flex h-6 items-center justify-center rounded px-3 text-xs transition-colors coarse:h-9 coarse:px-4 coarse:text-sm",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-              selected ? "bg-neutral-800 text-neutral-100" : "text-neutral-500 hover:text-neutral-200"
-            )}
-          >
-            {label}
-          </button>
-        );
-      })}
-    </div>
+  const changed = status?.files.length ?? 0;
+  const views = (
+    <Segmented<SubTab>
+      label="Git view"
+      size="sm"
+      fill={!wide}
+      value={tab}
+      onChange={setTab}
+      options={[
+        { value: "changes", label: changed > 0 ? `Changes ${changed.toLocaleString()}` : "Changes" },
+        { value: "history", label: "History" }
+      ]}
+    />
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-neutral-950">
+    <div ref={measure} data-git-view="" className="flex h-full min-h-0 flex-col">
       <GitHeader
-        repoName={repoNameOf(projectPath)}
         status={status}
         branches={branches}
         busy={busy}
+        // On Changes the commit box (or the clean tree's own button) is the next step.
+        primary={tab === "history"}
+        wide={wide}
+        views={views}
         onRefresh={reconcile}
-        onFetch={() => void runOp("fetch", () => api.gitFetch(projectPath))}
-        onPull={() => void runOp("pull", () => api.gitPull(projectPath))}
-        onPush={() => void runOp("push", () => api.gitPush(projectPath))}
+        onSync={sync}
         onCheckout={(branch) => void runOp("checkout", () => api.gitCheckout(projectPath, branch))}
-        shortSlot={subTabs}
       />
+      {!wide && <div className="shrink-0 px-2 pb-2">{views}</div>}
 
       {error && (
-        <div
-          role="alert"
-          className="flex max-h-40 shrink-0 items-start gap-2 overflow-y-auto border-b border-danger-900/50 bg-danger-soft/40 px-3 py-2 text-xs text-danger-300"
-        >
-          <AlertCircle size={14} className="mt-px shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1 whitespace-pre-wrap font-mono leading-relaxed [overflow-wrap:anywhere]">
-            {error}
-          </span>
-          <button
-            type="button"
-            aria-label="Dismiss error"
-            title="Dismiss"
-            onClick={() => setError(null)}
-            className={cn(
-              "flex shrink-0 items-center justify-center rounded p-0.5 text-danger/80 transition-colors hover:bg-danger-900/40 hover:text-danger-200",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-danger-500/60",
-              "coarse:-my-2 coarse:-mr-2 coarse:h-10 coarse:w-10 coarse:p-0"
-            )}
-          >
-            <X size={13} />
-          </button>
-        </div>
+        <GitProblemBanner key={error} message={error} busy={busy !== null} onSync={sync} onDismiss={() => setError(null)} />
       )}
 
       {/* Live-update notice: the push subscription gave up (a 4xx, or repeated
           failures). Muted on purpose — the periodic refresh still works, so this
           is information, not an error. */}
       {watch.notice && (
-        <div className="shrink-0 border-b border-neutral-800 bg-neutral-900/40 px-3 py-1.5 text-xs text-neutral-500">
+        <p className="flex shrink-0 items-center gap-1.5 px-4 pb-2 text-xs text-neutral-400">
+          <Info size={13} className="shrink-0" aria-hidden />
           {watch.notice}
-        </div>
+        </p>
       )}
-
-      {/* Changes | History segmented control — its own row, except on a short
-          (landscape phone) screen where the header carries it. */}
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-neutral-800 px-2 coarse:h-12 short:hidden">
-        {subTabs}
-      </div>
 
       {tab === "changes" ? (
         <ChangesPanel
@@ -350,10 +328,12 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
           status={status}
           onChanged={reconcile}
           reloadToken={historyVersion}
-          onError={(err) => setError(opErrorMessage(err))}
+          onError={onPanelError}
+          syncing={busy}
+          onSync={sync}
         />
       ) : (
-        <HistoryPanel projectPath={projectPath} reloadToken={historyVersion} />
+        <HistoryPanel projectPath={projectPath} status={status} branches={branches} reloadToken={historyVersion} />
       )}
     </div>
   );

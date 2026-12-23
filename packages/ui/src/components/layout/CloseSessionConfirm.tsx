@@ -13,9 +13,10 @@ import { desktopCloseMessage } from "../../lib/desktop-state";
  */
 export const CloseSessionConfirm: React.FC = () => {
   const pendingId = useAppStore((s) => s.pendingCloseTabId);
-  const sessionTitle = useAppStore((s) =>
-    s.pendingCloseTabId ? s.sessions.find((x) => x.id === s.pendingCloseTabId)?.title ?? null : null
+  const session = useAppStore((s) =>
+    s.pendingCloseTabId ? s.sessions.find((x) => x.id === s.pendingCloseTabId) ?? null : null
   );
+  const chat = session?.kind === "agent-chat";
   const desktop = useAppStore((s) =>
     s.pendingCloseTabId ? s.desktops.find((d) => d.id === s.pendingCloseTabId) ?? null : null
   );
@@ -25,14 +26,16 @@ export const CloseSessionConfirm: React.FC = () => {
   return (
     <ConfirmDialog
       open={pendingId !== null}
-      title={desktop ? "Stop desktop" : "Close session"}
+      title={desktop ? "Stop desktop" : chat ? "Close chat" : "Close session"}
       message={
         desktop ? (
           desktopCloseMessage(desktop)
         ) : (
           <>
-            Close <span className="text-neutral-200 [overflow-wrap:anywhere]">{sessionTitle ?? "this session"}</span>? This ends
-            the running session and can’t be undone.
+            Close <span className="text-neutral-200 [overflow-wrap:anywhere]">{session?.title ?? "this session"}</span>?{" "}
+            {chat
+              ? "Whatever it is doing stops. The conversation stays in the project's list, ready to pick up again."
+              : "This ends the running session and can’t be undone."}
           </>
         )
       }

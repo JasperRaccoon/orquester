@@ -1,6 +1,7 @@
 import React from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
+import { ActivityPulse } from "../../ui/activity-pulse";
 import { Modal, ModalCloseButton } from "../../ui/modal";
 import { ChatIconButton } from "../primitives";
 import { useChatImageUrl, type ChatImageItem } from "./chat-image";
@@ -141,15 +142,15 @@ function LightboxContent(props: {
   };
   return (
     <>
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-800 px-3 coarse:h-12 coarse:gap-1">
-        <span className="min-w-0 flex-1 truncate text-sm text-neutral-200" title={item.title ?? item.caption ?? item.alt}>
+      <div className="flex h-12 shrink-0 items-center gap-2 pl-4 pr-2.5">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-100" title={item.title ?? item.caption ?? item.alt}>
           {item.title ?? item.caption ?? item.alt}
         </span>
         {props.position !== null ? (
-          <span className="ac-tabular shrink-0 text-xs text-neutral-500">{props.position}</span>
+          <span className="ac-tabular shrink-0 text-xs text-neutral-400">{props.position}</span>
         ) : null}
         <ChatImageActions item={item} url={error ? null : url} onLeave={onClose} />
-        <div data-lightbox-close>
+        <div data-lightbox-close className="coarse:ml-1.5">
           <ModalCloseButton onClose={onClose} />
         </div>
       </div>
@@ -160,37 +161,42 @@ function LightboxContent(props: {
         onPointerCancel={() => (swipeStart.current = null)}
       >
         {error ? (
-          <p className="text-sm text-neutral-500">Image unavailable</p>
+          <p className="text-ui text-neutral-400">Image unavailable</p>
         ) : loading || url === null ? (
-          <p className="text-sm text-neutral-600">Loading image…</p>
+          <ActivityPulse size={20} label="Loading image" />
         ) : (
           <img src={url} alt={item.alt} draggable={false} className="max-h-full max-w-full select-none object-contain" />
         )}
         {onStep !== null ? (
           <>
-            <ChatIconButton
-              label="Previous image"
-              size="sm"
-              variant="outline"
-              className="absolute left-2 top-1/2 -translate-y-1/2 bg-neutral-900/80 sm:left-3"
-              onClick={() => onStep(-1)}
-            >
-              <ChevronLeft size={16} aria-hidden />
-            </ChatIconButton>
-            <ChatIconButton
-              label="Next image"
-              size="sm"
-              variant="outline"
-              className="absolute right-2 top-1/2 -translate-y-1/2 bg-neutral-900/80 sm:right-3"
-              onClick={() => onStep(1)}
-            >
-              <ChevronRight size={16} aria-hidden />
-            </ChatIconButton>
+            {/* The press squeeze is a transform, so the centring is the wrapper's. */}
+            <div className="pointer-events-none absolute inset-y-0 left-2 flex items-center sm:left-3">
+              <ChatIconButton
+                label="Previous image"
+                size="sm"
+                variant="outline"
+                className="pointer-events-auto border-neutral-800 bg-neutral-900"
+                onClick={() => onStep(-1)}
+              >
+                <ChevronLeft size={16} aria-hidden />
+              </ChatIconButton>
+            </div>
+            <div className="pointer-events-none absolute inset-y-0 right-2 flex items-center sm:right-3">
+              <ChatIconButton
+                label="Next image"
+                size="sm"
+                variant="outline"
+                className="pointer-events-auto border-neutral-800 bg-neutral-900"
+                onClick={() => onStep(1)}
+              >
+                <ChevronRight size={16} aria-hidden />
+              </ChatIconButton>
+            </div>
           </>
         ) : null}
       </div>
       {item.caption !== undefined && item.caption !== item.title ? (
-        <p className="ac-scroll-thin max-h-24 shrink-0 overflow-y-auto border-t border-neutral-800 px-4 py-2 text-xs leading-relaxed text-neutral-400 [overflow-wrap:anywhere]">
+        <p className="ac-scroll-thin max-h-24 shrink-0 overflow-y-auto px-4 pb-3.5 pt-1 text-ui leading-relaxed text-pretty text-neutral-300 [overflow-wrap:anywhere]">
           {item.caption}
         </p>
       ) : null}

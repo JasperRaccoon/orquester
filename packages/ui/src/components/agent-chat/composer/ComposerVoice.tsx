@@ -3,6 +3,9 @@ import { Mic, RotateCw, Square, X } from "lucide-react";
 import { speechModels } from "@orquester/api";
 import { useApi } from "../../../context/orquester-context";
 import { useAppStore } from "../../../store/app";
+import { ActivityPulse } from "../../ui/activity-pulse";
+import { Button } from "../../ui/button";
+import { COMPOSER_ICON_BUTTON } from "./chip";
 import { openTrackedLayer } from "../../../lib/open-layers";
 import { cn } from "../../../lib/cn";
 import { isChatTabListenerActive } from "../../../lib/agent-chat-active-tab";
@@ -152,7 +155,7 @@ export function useComposerVoice(input: {
             ctx.drawImage(canvas, -6, 0);
             ctx.globalCompositeOperation = "source-over";
             ctx.clearRect(canvas.width - 6, 0, 6, canvas.height);
-            ctx.fillStyle = "#f87171";
+            ctx.fillStyle = getComputedStyle(canvas).color;
             const height = Math.max(3, value * canvas.height);
             ctx.fillRect(canvas.width - 4, (canvas.height - height) / 2, 3, height);
           }
@@ -252,31 +255,32 @@ export function useComposerVoice(input: {
     },
     button: available ? (
       <button type="button" data-composer-shortcut="dictate" disabled={input.disabled || busy}
-        className={cn("ac-press inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-60 fine:sm:h-8 fine:sm:w-8 coarse:h-10 coarse:w-10", recording && "bg-danger-soft/40 hover:bg-danger-soft/60")}
+        className={cn(COMPOSER_ICON_BUTTON, recording && "bg-danger-soft/50 text-danger can-hover:hover:bg-danger-soft/70 can-hover:hover:text-danger")}
         title={`${label} (${shortcutLabelFor("dictate")})`} aria-label={label} aria-busy={busy}
         onPointerDown={event => event.preventDefault()} onClick={toggle} onPointerEnter={prewarm} onFocus={prewarm}>
-        {recording ? <Square size={15} className="fill-danger-400 text-danger-400" /> :
-          busy ? <span className="ac-spin h-4 w-4 rounded-full border border-current border-t-transparent" /> :
-          retry ? <RotateCw size={16} /> : <Mic size={17} />}
+        {recording ? <Square size={14} className="fill-current" aria-hidden /> :
+          busy ? <span className="ac-spin h-4 w-4 rounded-full border-2 border-current border-t-transparent" /> :
+          retry ? <RotateCw size={16} aria-hidden /> : <Mic size={16} aria-hidden />}
       </button>
     ) : null,
     notice: available && phase !== "idle" ? (
-      <div className="mb-2 flex min-w-0 items-center gap-2 rounded-xl bg-neutral-800/80 px-2.5 py-1.5 text-xs text-neutral-200">
-        {phase === "setup" ? <div className="min-w-0 flex-1">
-          <div className="font-medium">Dictate with {model.name}</div>
-          <div className="mt-1 text-neutral-400 [overflow-wrap:anywhere]">Audio will be transcribed on {host} and discarded. First use downloads {model.mb} MB there. Change the model in Settings → Agent chat.</div>
-          <button type="button" onClick={() => prepare(true)} className="ac-press mt-2 rounded-lg bg-neutral-200 px-3 py-1.5 font-medium text-neutral-900 hover:bg-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5">Enable dictation</button>
+      <div className="mb-1 flex min-w-0 animate-rise items-center gap-2 pl-2 text-xs text-neutral-200 motion-reduce:animate-none">
+        {phase === "setup" ? <div className="min-w-0 flex-1 py-1">
+          <div className="text-ui font-medium">Dictate with {model.name}</div>
+          <div className="mt-0.5 text-neutral-400 [overflow-wrap:anywhere]">Audio will be transcribed on {host} and discarded. First use downloads {model.mb} MB there. Change the model in Settings → Agent chat.</div>
+          <Button size="sm" variant="secondary" onClick={() => prepare(true)} type="button" className="mt-2">Enable dictation</Button>
         </div> : recording || phase === "finishing" ?
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2" role="status">
-              {recording ? <><span className="h-2 w-2 rounded-full bg-danger-400" /><span ref={time} className="tabular-nums">0:00</span>
-                <canvas width={300} height={40} className="h-5 min-w-0 flex-1" ref={meter} aria-label="Microphone level" /></> : "Transcribing…"}
+            <div className="flex h-5 items-center gap-2" role="status">
+              {recording ? <><span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-danger" /><span ref={time} className="tabular-nums">0:00</span>
+                <canvas width={300} height={40} className="h-5 min-w-0 flex-1 text-danger" ref={meter} aria-label="Microphone level" /></> :
+                <><ActivityPulse />Transcribing…</>}
             </div>
-            <span className="mt-1 block overflow-hidden whitespace-nowrap text-neutral-400 empty:hidden" dir="auto" ref={preview} />
+            <span className="mt-0.5 block overflow-hidden whitespace-nowrap text-neutral-400 empty:hidden" dir="auto" ref={preview} />
           </div> :
           <span className="min-w-0 flex-1" role="status">{status.message ?? "Starting microphone…"}</span>}
-        {retry && <button type="button" onClick={toggle} className="shrink-0 rounded px-1 font-medium underline underline-offset-2 hover:text-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2">Retry</button>}
-        <button type="button" onClick={cancel} aria-label="Dismiss and discard dictation" title="Discard (Esc)" className="ac-press shrink-0 rounded-full p-1.5 hover:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:p-2.5"><X size={15} /></button>
+        {retry && <Button size="sm" variant="secondary" type="button" onClick={toggle}>Retry</Button>}
+        <button type="button" onClick={cancel} aria-label="Dismiss and discard dictation" title="Discard (Esc)" className={cn(COMPOSER_ICON_BUTTON, "h-7 w-7 self-start rounded-md can-hover:hover:bg-neutral-700")}><X size={14} aria-hidden /></button>
       </div>
     ) : null
   };

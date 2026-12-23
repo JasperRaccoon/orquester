@@ -1596,7 +1596,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
           */}
           <div
             ref={setOverlay}
-            className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col pt-1.5 sm:pt-2 short:sm:pt-1"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex max-h-full flex-col pt-1.5 sm:pt-2 short:sm:pt-1 [&>*]:shrink-0"
           >
             {/* The band the overlay sits on: solid under the status line,
                 composer and roster, fading out just above, so a transcript the
@@ -1629,15 +1629,10 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
                 onGoalAction={paintOnly || boxBlockedReason !== null ? noop : sendGoalAction}
               />
             </div>
-            {/* The dock overlaps the composer by 17px so the two read as ONE
-                shape — a drawer pulled out of the composer, not a card resting
-                on it. The pull lives on the dock's own root (it renders null
-                when empty): on this always-present wrapper it dragged the
-                composer 17px up over the status line on every idle thread.
-                (D's reference §1.5, T3 `ComposerBanner.tsx:55`.) */}
             {/* Desktops R2.5: this chat's agent works on a desktop that is not on screen. */}
             {paintOnly ? null : <DesktopFollowChip sessionId={sessionId} />}
-            <div className="pointer-events-auto relative z-0 mx-auto w-full min-w-0 max-w-3xl px-3 sm:px-5">
+            {/* The one band that gives way where the chat is short (a phone's keyboard). */}
+            <div className="pointer-events-auto relative z-0 mx-auto flex min-h-0 w-full min-w-0 max-w-3xl !shrink flex-col px-3 sm:px-5">
               <ChatBannerDock
                 sessionId={sessionId}
                 approvals={paintOnly ? NO_APPROVALS : pending.approvals}
@@ -1736,10 +1731,11 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
               its height is part of the published bottom inset and the timeline
               reserves room for it instead of scrolling behind it. Absent
               entirely when there is nothing to list, so an ordinary thread
-              gives the timeline every pixel.
+              gives the timeline every pixel. Where the chat is short its
+              list gives way before a card that waits for the user does.
             */}
             {(roster.panel.hasAgents || rosterHasDelegates) && !paintOnly ? (
-              <div className="pointer-events-auto mx-auto w-full min-w-0 max-w-3xl px-3 sm:px-5">
+              <div className="ac-roster-band pointer-events-auto mx-auto flex min-h-8 w-full min-w-0 max-w-3xl !shrink-[99] flex-col px-3 coarse:min-h-11 sm:px-5">
                 <AgentRoster
                   sessionId={sessionId}
                   agents={roster.agents}
@@ -1769,11 +1765,11 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
           chat overlays by construction, so the ladder needs no new z-index. */}
       <Modal open={viewer !== null} onClose={closeViewer} className="max-h-[85dvh] max-w-4xl">
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3">
-            <span className="min-w-0 truncate text-sm text-neutral-200" title={viewer?.title}>{viewer?.title}</span>
+          <div className="flex h-12 shrink-0 items-center justify-between gap-3 pl-4 pr-2.5">
+            <h2 className="min-w-0 truncate text-sm font-medium text-neutral-100" title={viewer?.title}>{viewer?.title}</h2>
             <ModalCloseButton onClose={closeViewer} />
           </div>
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="ac-scroll-thin min-h-0 flex-1 overflow-auto overscroll-contain">
             {viewer?.error ? (
               <p className="px-4 py-6 text-sm text-danger [overflow-wrap:anywhere]">{viewer.error}</p>
             ) : (

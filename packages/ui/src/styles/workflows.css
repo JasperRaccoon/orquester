@@ -96,30 +96,24 @@
   --xy-background-pattern-dots-color: rgb(var(--wf-grid-dot));
   --xy-edge-stroke: rgb(var(--n-600));
   --xy-edge-stroke-width: 1.5;
-  --xy-edge-stroke-selected: rgb(var(--n-200));
+  --xy-edge-stroke-selected: rgb(var(--accent));
   --xy-connectionline-stroke: rgb(var(--n-400));
   --xy-connectionline-stroke-width: 1.5;
   --xy-attribution-background-color: transparent;
   --xy-minimap-background-color: rgb(var(--n-900));
-  --xy-minimap-mask-background-color: rgb(var(--n-950) / 0.55);
-  --xy-minimap-mask-stroke-color: rgb(var(--n-600));
-  --xy-minimap-mask-stroke-width: 1;
+  --xy-minimap-mask-background-color: rgb(var(--n-950) / 0.6);
+  --xy-minimap-mask-stroke-color: rgb(var(--n-500));
+  --xy-minimap-mask-stroke-width: 1.5;
   --xy-minimap-node-background-color: rgb(var(--n-700));
   --xy-node-background-color: transparent;
   --xy-node-border: none;
   --xy-node-boxshadow-selected: none;
   --xy-node-boxshadow-hover: none;
-  --xy-node-border-radius: 12px;
+  --xy-node-border-radius: 0.875rem;
   --xy-handle-background-color: rgb(var(--n-900));
   --xy-handle-border-color: rgb(var(--n-500));
-  --xy-selection-background-color: rgb(var(--n-500) / 0.08);
-  --xy-selection-border: 1px dashed rgb(var(--n-500) / 0.8);
-  --xy-controls-button-background-color: rgb(var(--n-900));
-  --xy-controls-button-background-color-hover: rgb(var(--n-800));
-  --xy-controls-button-color: rgb(var(--n-300));
-  --xy-controls-button-color-hover: rgb(var(--n-50));
-  --xy-controls-button-border-color: rgb(var(--n-800));
-  --xy-controls-box-shadow: 0 8px 24px -12px rgb(0 0 0 / 0.5);
+  --xy-selection-background-color: rgb(var(--accent-solid) / 0.08);
+  --xy-selection-border: 1px solid rgb(var(--accent) / 0.5);
   --xy-edge-label-background-color: rgb(var(--n-900));
   --xy-edge-label-color: rgb(var(--n-300));
   font-family: inherit;
@@ -129,8 +123,8 @@
 .wf-canvas .react-flow__attribution {
   background: transparent;
   padding: 0 6px;
-  font-size: 9px;
-  opacity: 0.55;
+  font-size: 0.6875rem;
+  opacity: 0.6;
 }
 
 .wf-canvas .react-flow__attribution a {
@@ -143,53 +137,45 @@
   border: none;
   background: transparent;
   box-shadow: none;
-  border-radius: 12px;
+  border-radius: 0.875rem;
 }
 
 .wf-canvas .react-flow__node:focus-visible {
   outline: none;
 }
 
-.wf-canvas .react-flow__node:focus-visible > .wf-block {
-  box-shadow:
-    0 0 0 2px rgb(var(--n-950)),
-    0 0 0 4px rgb(var(--n-400));
+/* What a hovered block shows beside it (its failure output) stays over its neighbour. */
+.wf-canvas .react-flow__node-block:hover {
+  z-index: 3 !important;
 }
 
-.wf-canvas .react-flow__controls {
-  border-radius: 10px;
-  overflow: hidden;
-  border: 1px solid rgb(var(--n-800));
-}
-
-.wf-canvas .react-flow__controls-button {
-  width: 30px;
-  height: 30px;
-}
-
-.wf-canvas .react-flow__controls-button svg {
-  max-width: 13px;
-  max-height: 13px;
-}
-
-/* A touch screen with the desktop layout (a tablet on its side): finger-sized zoom buttons. */
-@media (pointer: coarse) {
-  .wf-canvas .react-flow__controls-button {
-    width: 40px;
-    height: 40px;
-  }
-
-  .wf-canvas .react-flow__controls-button svg {
-    max-width: 15px;
-    max-height: 15px;
-  }
+/* What floats over the canvas keeps the pane's own margin. */
+.wf-canvas .react-flow__panel {
+  margin: 12px;
 }
 
 .wf-canvas .react-flow__minimap {
-  border-radius: 10px;
+  border-radius: 0.625rem;
   overflow: hidden;
   border: 1px solid rgb(var(--n-800));
-  box-shadow: 0 8px 24px -12px rgb(0 0 0 / 0.5);
+  opacity: 0.75;
+  transition: opacity 150ms ease-out;
+}
+
+.wf-canvas .react-flow__minimap:hover {
+  opacity: 1;
+}
+
+/* Beside an open inspector the canvas can be too narrow for the map and the zoom controls: the controls stay. */
+.wf-canvas .react-flow {
+  container-type: inline-size;
+}
+
+@container (max-width: 520px) {
+  .wf-canvas .react-flow__minimap,
+  .wf-canvas .wf-minimap-toggle {
+    display: none;
+  }
 }
 
 .wf-canvas .react-flow__selection {
@@ -203,60 +189,103 @@
 
 .wf-canvas .react-flow__edge.selected .wf-edge-path,
 .wf-canvas .react-flow__edge:focus-visible .wf-edge-path {
-  stroke: rgb(var(--n-200));
+  stroke: rgb(var(--accent));
+  stroke-width: 2;
 }
 
 .wf-edge-path {
-  transition: stroke 120ms ease;
+  transition:
+    stroke 150ms ease-out,
+    stroke-width 150ms ease-out;
 }
 
-.wf-edge-error {
-  stroke: rgb(var(--sem-danger-400) / 0.75);
-  stroke-dasharray: 6 5;
+.wf-canvas .react-flow__edge:hover .wf-edge-path {
+  stroke-width: 2.25;
 }
 
-.wf-edge-dead {
+.wf-edge-path.wf-edge-error {
+  stroke: rgb(var(--sem-danger-400) / 0.6);
+  stroke-dasharray: 5 5;
+}
+
+/* A run. Not reached yet: a quiet solid line. Closed for this run: faded dashes. */
+.wf-edge-path.wf-edge-idle {
   stroke: rgb(var(--n-700));
-  stroke-dasharray: 2 5;
-  opacity: 0.6;
 }
 
-.wf-edge-taken {
-  stroke: rgb(var(--sem-ok-400) / 0.85);
+.wf-edge-path.wf-edge-dead {
+  stroke: rgb(var(--n-700));
+  stroke-dasharray: 2 6;
+  opacity: 0.7;
+}
+
+/* The way the run went, laid over the line it follows. */
+.wf-edge-progress {
+  fill: none;
+  stroke: rgb(var(--sem-ok-400) / 0.8);
   stroke-width: 2;
+  stroke-linecap: round;
+  pointer-events: none;
 }
 
-.wf-edge-active {
-  stroke: rgb(var(--sem-info-400));
-  stroke-width: 2;
-  stroke-dasharray: 8 6;
-  animation: wf-edge-flow 0.9s linear infinite;
+.wf-edge-progress.is-active {
+  stroke: rgb(var(--accent) / 0.45);
 }
 
-@keyframes wf-edge-flow {
+/* The run just took this edge: the line fills from the block it left to the one it enters. */
+.wf-edge-progress.is-arriving {
+  stroke-dasharray: 1 1;
+  animation: wf-edge-draw 520ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes wf-edge-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
   to {
-    stroke-dashoffset: -14;
+    stroke-dashoffset: 0;
   }
 }
 
-/* Loop edges (spec 2026-11-10 §7.4): dashed, in the info tone until a run paints them. */
-.wf-edge-loop {
-  stroke: rgb(var(--sem-info-400) / 0.75);
-  stroke-dasharray: 7 5;
+/* Into a running block, the work keeps travelling. */
+.wf-edge-comet {
+  fill: none;
+  stroke: rgb(var(--accent));
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 0.12 1.12;
+  pointer-events: none;
+  animation: wf-edge-flow 1.7s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
 
-.wf-edge-loop.wf-edge-taken {
-  stroke: rgb(var(--sem-ok-400) / 0.85);
+@keyframes wf-edge-flow {
+  from {
+    stroke-dashoffset: 0.12;
+  }
+  to {
+    stroke-dashoffset: -1;
+  }
 }
 
-.wf-edge-loop.wf-edge-active {
-  stroke: rgb(var(--sem-info-400));
-  stroke-dasharray: 8 6;
+/* Loop edges (spec 2026-11-10 §7.4): dashed in every state; that is what they are. */
+.wf-edge-path.wf-edge-loop {
+  stroke: rgb(var(--n-500));
+  stroke-dasharray: 6 5;
 }
 
-.wf-edge-loop.wf-edge-dead {
+.wf-edge-path.wf-edge-loop.wf-edge-taken {
+  stroke: rgb(var(--sem-ok-400) / 0.8);
+  stroke-width: 2;
+}
+
+.wf-edge-path.wf-edge-loop.wf-edge-active {
+  stroke: rgb(var(--accent) / 0.55);
+  stroke-width: 2;
+}
+
+.wf-edge-path.wf-edge-loop.wf-edge-dead,
+.wf-edge-path.wf-edge-loop.wf-edge-idle {
   stroke: rgb(var(--n-700));
-  stroke-dasharray: 2 5;
 }
 
 /* Used up in this run: faded, like its label. */
@@ -265,15 +294,16 @@
 }
 
 /* An edge the validator flags. */
-.wf-edge-problem {
+.wf-edge-path.wf-edge-problem {
   stroke: rgb(var(--sem-danger-400) / 0.85);
 }
 
-.wf-edge-warning {
+.wf-edge-path.wf-edge-warning {
   stroke: rgb(var(--sem-warn-400) / 0.85);
 }
 
-/* Handles: a small dot drawn inside a ≥ 28 px transparent hit area. */
+/* Ports: a small dot drawn inside a ≥ 28 px transparent hit area. Open it is a
+   ring, wired it is solid; under the pointer, or offered a connection, it grows. */
 .wf-canvas .react-flow__handle.wf-handle {
   width: 28px;
   height: 28px;
@@ -289,23 +319,42 @@
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   transform: translate(-50%, -50%);
   border-radius: 999px;
   background: rgb(var(--n-900));
   border: 1.5px solid rgb(var(--wf-handle-color, var(--n-500)));
+  /* The canvas shows through as a hairline gap between the port and the card's edge. */
+  box-shadow: 0 0 0 2px rgb(var(--n-950));
   transition:
-    transform 120ms ease,
-    background-color 120ms ease;
+    transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms ease-out,
+    border-color 150ms ease-out;
   pointer-events: none;
 }
 
-.wf-canvas .react-flow__handle.wf-handle:hover::after,
-.wf-canvas .react-flow__handle.wf-handle.connectingto::after,
+.wf-canvas .react-flow__handle.wf-handle.is-wired::after {
+  background: rgb(var(--wf-handle-color, var(--n-500)));
+}
+
+.wf-canvas .react-flow__handle.wf-handle.connectionindicator:hover::after,
 .wf-canvas .react-flow__handle.wf-handle.connectingfrom::after {
-  transform: translate(-50%, -50%) scale(1.35);
-  background: rgb(var(--wf-handle-color, var(--n-400)));
+  transform: translate(-50%, -50%) scale(1.5);
+  border-color: rgb(var(--accent));
+  background: rgb(var(--accent));
+}
+
+/* A connection is being dragged: the inputs that can take it open up; the one it is over fills. */
+.wf-block[data-connect="valid"] .wf-handle.target::after,
+.wf-block[data-connect="over"] .wf-handle.target::after {
+  transform: translate(-50%, -50%) scale(1.5);
+  border-color: rgb(var(--accent));
+}
+
+.wf-block[data-connect="over"] .wf-handle.target::after {
+  transform: translate(-50%, -50%) scale(1.9);
+  background: rgb(var(--accent));
 }
 
 .wf-canvas .react-flow__handle.wf-handle.connectionindicator {
@@ -314,7 +363,43 @@
 
 /* ===========================================================================
  * 3. Blocks
+ *
+ * The border is the block's state; the outline outside it is the selection, so
+ * a selected block still shows how its run went.
  * ======================================================================== */
+
+.wf-block {
+  outline: 2px solid transparent;
+  outline-offset: 5px;
+  transition:
+    outline-color 150ms ease-out,
+    outline-offset 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 200ms ease-out,
+    box-shadow 200ms ease-out,
+    opacity 200ms ease-out;
+}
+
+/* Keyboard focus alone is not a selection. */
+.wf-canvas .react-flow__node:focus-visible > .wf-block {
+  outline-color: rgb(var(--n-500));
+  outline-offset: 3px;
+}
+
+.wf-canvas .wf-block.is-selected {
+  outline-color: rgb(var(--accent));
+  outline-offset: 3px;
+}
+
+/* Picked up: it lifts off the grid until it is dropped. */
+.wf-canvas .react-flow__node.dragging {
+  cursor: grabbing;
+}
+
+.wf-canvas .react-flow__node.dragging > .wf-block {
+  box-shadow:
+    0 2px 6px rgb(var(--shadow-rgb) / var(--shadow-near)),
+    0 18px 40px -10px rgb(var(--shadow-rgb) / var(--shadow-far));
+}
 
 .wf-block-disabled {
   background-image: repeating-linear-gradient(
@@ -324,80 +409,69 @@
   );
 }
 
-.wf-ring-running {
-  animation: wf-ring-pulse 1.8s ease-in-out infinite;
+/* The one block at work: a ring leaves its edge, like a sounding. */
+.wf-ring-running::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: wf-ring-pulse 2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
 @keyframes wf-ring-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 2px rgb(var(--sem-info-400) / 0.9), 0 0 0 6px rgb(var(--sem-info-400) / 0.18);
+  from {
+    box-shadow: 0 0 0 0 rgb(var(--accent) / 0.5);
   }
-  50% {
-    box-shadow: 0 0 0 2px rgb(var(--sem-info-400) / 0.9), 0 0 0 10px rgb(var(--sem-info-400) / 0.04);
+  to {
+    box-shadow: 0 0 0 12px rgb(var(--accent) / 0);
   }
 }
 
 .wf-add-hint {
-  animation: wf-hint 2.4s ease-in-out infinite;
+  position: relative;
 }
 
-@keyframes wf-hint {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgb(var(--n-400) / 0.35);
-  }
-  50% {
-    box-shadow: 0 0 0 10px rgb(var(--n-400) / 0);
-  }
+.wf-add-hint::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  animation: wf-ring-pulse 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* While a block is dragged: the line it now shares with another block. */
+.wf-guide {
+  position: absolute;
+  pointer-events: none;
+  background: rgb(var(--accent) / 0.7);
 }
 
 .wf-tidy .react-flow__node {
-  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wf-edge-active {
+  .wf-edge-progress.is-arriving {
     animation: none;
     stroke-dasharray: none;
   }
-  /* A loop stays dashed: that is what it is, not motion. */
-  .wf-edge-loop.wf-edge-active {
-    stroke-dasharray: 7 5;
+  .wf-edge-progress.is-active {
+    stroke: rgb(var(--accent));
   }
-  /* Specific enough to beat the card's own Tailwind shadow. */
-  .wf-block.wf-ring-running {
+  .wf-edge-comet {
+    display: none;
+  }
+  .wf-ring-running::before,
+  .wf-add-hint::before {
     animation: none;
-    box-shadow: 0 0 0 2px rgb(var(--sem-info-400) / 0.9);
+    box-shadow: 0 0 0 3px rgb(var(--accent) / 0.25);
   }
-  .wf-add-hint {
-    animation: none;
-  }
+  .wf-block,
+  .wf-canvas .react-flow__handle.wf-handle::after,
   .wf-tidy .react-flow__node {
     transition: none;
   }
-}
-
-/* ===========================================================================
- * 4. The prompt editor's template tokens (CodeMirror decorations)
- * ======================================================================== */
-
-.wf-cm .cm-wf-expr {
-  color: rgb(var(--wf-agent));
-  background: rgb(var(--wf-agent) / 0.1);
-  border-radius: 3px;
-}
-
-.wf-cm .cm-wf-var {
-  color: rgb(var(--wf-trigger));
-  background: rgb(var(--wf-trigger) / 0.1);
-  border-radius: 3px;
-}
-
-.wf-cm .cm-wf-secret {
-  color: rgb(var(--sem-warn-400));
-  background: rgb(var(--sem-warn-400) / 0.12);
-  border-radius: 3px;
 }
 
 /* ===========================================================================
@@ -411,13 +485,13 @@
 
 @keyframes wf-connect-pulse {
   50% {
-    filter: brightness(1.18);
+    border-color: rgb(var(--accent) / 0.45);
   }
 }
 
 /* A sheet slides up. */
 .wf-sheet {
-  animation: wf-sheet-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: wf-sheet-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .wf-sheet-backdrop {
@@ -438,7 +512,7 @@
 
 /* A panel opened over the canvas (a narrow tab's runs list) slides in from its edge. */
 .wf-panel-in {
-  animation: wf-panel-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: wf-panel-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @keyframes wf-panel-in {
@@ -450,7 +524,7 @@
 
 /* A transient note (deleted — Undo brings it back; a refused connection) rises into place. */
 .wf-toast {
-  animation: wf-toast-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: wf-toast-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @keyframes wf-toast-in {

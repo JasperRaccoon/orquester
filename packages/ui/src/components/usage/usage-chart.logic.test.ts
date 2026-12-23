@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { formatUsdTick } from "../../lib/usage-history-format";
-import { buildChart, valueToY } from "./usage-chart.logic";
+import { buildChart, labelledPeriods, periodAt } from "./usage-chart.logic";
 
 const scaleOf = (peak: number) => buildChart([{ id: "a", values: [peak] }], 1).scale;
 
@@ -21,31 +21,34 @@ describe("buildChart", () => {
     assert.equal(formatUsdTick(large.ticks[3]!, large.step), "$1,500");
   });
 
-  it("scales to the largest single series, not their sum, and draws the largest first", () => {
+  it("stacks each period to its total, the largest series on the baseline of every column", () => {
     const chart = buildChart(
       [
-        { id: "small", values: [1, 2, 3] },
-        { id: "big", values: [40, 80, 20] }
+        { id: "small", values: [10, 20, 0] },
+        { id: "big", values: [40, 80, 0] }
       ],
       3
     );
-    assert.equal(chart.scale.max, 80);
-    assert.deepEqual(chart.paths.map((p) => p.id), ["big", "small"]);
+    assert.equal(chart.scale.max, 100, "the scale covers the tallest stack, not the tallest series");
+    assert.deepEqual(chart.columns[1], {
+      total: 100,
+      segments: [
+        { id: "big", from: 0, height: 0.8 },
+        { id: "small", from: 0.8, height: 0.2 }
+      ]
+    });
+    assert.deepEqual(chart.columns[2], { total: 0, segments: [] }, "an idle period draws nothing");
+  });
+});
+
+describe("the x axis", () => {
+  it("gives each period an equal band, edges included", () => {
+    assert.deepEqual([0, 0.24, 0.25, 0.99, 1].map((f) => periodAt(f, 4)), [0, 0, 1, 3, 3]);
   });
 
-  it("never leaves a segment's value range at its control points (no overshoot)", () => {
-    // A step, a spike and a plateau: the cases an unconstrained spline overshoots.
-    const values = [0, 0, 230, 230, 230, 10, 240, 0, 0];
-    const chart = buildChart([{ id: "a", values }], values.length);
-    const ys = values.map((v) => valueToY(v, chart.scale.max));
-    const curves = [...chart.paths[0]!.line.matchAll(/C([-\d.]+),([-\d.]+) ([-\d.]+),([-\d.]+) ([-\d.]+),([-\d.]+)/g)];
-    assert.equal(curves.length, ys.length - 1);
-    curves.forEach((c, i) => {
-      const lo = Math.min(ys[i]!, ys[i + 1]!);
-      const hi = Math.max(ys[i]!, ys[i + 1]!);
-      for (const y of [Number(c[2]), Number(c[4])]) {
-        assert.ok(y >= lo - 0.01 && y <= hi + 0.01, `segment ${i}: control y ${y} outside [${lo}, ${hi}]`);
-      }
-    });
+  it("labels at most as many periods as fit, and always the latest", () => {
+    assert.deepEqual(labelledPeriods(7, 8), [0, 1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(labelledPeriods(30, 5), [5, 11, 17, 23, 29]);
+    assert.deepEqual(labelledPeriods(0, 5), []);
   });
 });

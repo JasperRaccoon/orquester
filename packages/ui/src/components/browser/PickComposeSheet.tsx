@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Crosshair, Send, X } from "lucide-react";
+import { Crosshair, Loader2, Minus, Send, X } from "lucide-react";
 import type { AttachmentRef, BrowserPickPayload } from "@orquester/api";
 import { useAppStore } from "../../store/app";
 import { attachmentPathOf } from "../../lib/agent-chat/composer.logic";
@@ -9,7 +9,8 @@ import { isAgentLikeSession, isChatSession } from "../../lib/session-kind";
 import { formatDesignFeedback, type PickIntent } from "../../lib/design-feedback";
 import { base64ToBlob } from "../../lib/files";
 import { BatchProgress, type UploadProgress } from "../../lib/upload-progress";
-import { Button, IconButton, UploadProgressBar } from "../ui";
+import { useMediaQuery } from "../../hooks";
+import { Button, IconButton, Segmented, Select, Textarea, UploadProgressBar } from "../ui";
 import { cn } from "../../lib/cn";
 
 /**
@@ -29,6 +30,7 @@ export const PickComposeSheet: React.FC<{
   onClose: () => void;
 }> = ({ payloads, projectPath, onRemove, onPickAnother, onClose }) => {
   const api = useAppStore((s) => s.api);
+  const finePointer = useMediaQuery("(pointer: fine)");
   const sessions = useAppStore((s) => s.sessions);
   // Both agent kinds are eligible targets. A chat tab is the *better* one — it
   // takes the payload as text plus structured attachments instead of a
@@ -130,127 +132,122 @@ export const PickComposeSheet: React.FC<{
   return (
     // Capped to the tab's height and scrollable as a whole: on a phone in
     // landscape the browser area is ~250px tall, less than the sheet's content.
-    <div className="absolute inset-x-0 bottom-0 z-10 flex max-h-full flex-col overflow-y-auto overscroll-contain border-t border-neutral-800 bg-neutral-900 shadow-2xl shadow-black/40">
-      <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5 pt-2">
-        <span className="min-w-0 truncate text-[10px] font-medium uppercase tracking-wider text-neutral-500">
-          Design feedback{payloads.length > 1 ? ` · ${payloads.length} elements` : ""}
-        </span>
-        <div className="flex-1" />
-        <IconButton label="Dismiss" onClick={onClose} className="coarse:h-10 coarse:w-10">
-          <X size={14} />
+    // A phone gets a sheet on the bottom edge; anything wider a card over the page.
+    <div
+      data-browser-chrome=""
+      role="dialog"
+      aria-label="Design feedback"
+      className={cn(
+        "absolute inset-x-0 bottom-0 z-10 flex max-h-full flex-col gap-3 overflow-y-auto overscroll-contain rounded-t-2xl border-t border-neutral-800 bg-neutral-900 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-xl",
+        "animate-rise motion-reduce:animate-none short:gap-2",
+        "[@container(min-width:40rem)]:inset-x-4 [@container(min-width:40rem)]:bottom-4 [@container(min-width:40rem)]:mx-auto [@container(min-width:40rem)]:max-h-[calc(100%-2rem)] [@container(min-width:40rem)]:max-w-2xl [@container(min-width:40rem)]:rounded-xl [@container(min-width:40rem)]:border"
+      )}
+    >
+      <div className="relative shrink-0">
+        <ul className="max-h-40 space-y-2 overflow-y-auto pr-9 short:max-h-24" aria-label="Picked elements">
+          {payloads.map((payload, i) => (
+            <li key={`${payload.target.selector}-${i}`} className="flex min-w-0 items-center gap-3">
+              {payload.screenshotBase64 && (
+                <img
+                  src={`data:image/png;base64,${payload.screenshotBase64}`}
+                  alt="Picked element"
+                  className="h-11 w-20 shrink-0 rounded-md bg-neutral-950 object-contain"
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-mono text-xs text-neutral-100" title={payload.target.selector}>
+                  {payload.target.selector}
+                </p>
+                <p
+                  className="mt-0.5 truncate font-mono text-micro text-neutral-500"
+                  title={[payload.target.reactSource, payload.target.elementPath].filter(Boolean).join("\n")}
+                >
+                  {[payload.target.reactSource, payload.target.elementPath].filter(Boolean).join(" · ")}
+                </p>
+              </div>
+              {payloads.length > 1 && (
+                <IconButton label="Remove element" onClick={() => onRemove(i)} className="text-neutral-500">
+                  <Minus size={14} />
+                </IconButton>
+              )}
+            </li>
+          ))}
+        </ul>
+        <IconButton label="Dismiss" onClick={onClose} className="absolute -right-1 -top-1">
+          <X size={16} />
         </IconButton>
       </div>
 
-      <div className="max-h-40 shrink-0 space-y-1.5 overflow-y-auto px-3 short:max-h-24">
-        {payloads.map((payload, i) => (
-          <div
-            key={`${payload.target.selector}-${i}`}
-            className="flex items-start gap-2.5 rounded-md border border-neutral-800 bg-neutral-950/60 p-2"
-          >
-            {payload.screenshotBase64 && (
-              <img
-                src={`data:image/png;base64,${payload.screenshotBase64}`}
-                alt="Picked element"
-                className="max-h-16 max-w-[104px] shrink-0 rounded border border-neutral-800 object-contain max-sm:max-w-[72px]"
-              />
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-mono text-xs text-neutral-200" title={payload.target.selector}>{payload.target.selector}</div>
-              {payload.target.reactSource && (
-                <div className="truncate font-mono text-[11px] text-neutral-500" title={payload.target.reactSource}>{payload.target.reactSource}</div>
-              )}
-              <div className="truncate text-[11px] text-neutral-500" title={payload.target.elementPath}>{payload.target.elementPath}</div>
-            </div>
-            {payloads.length > 1 && (
-              <button
-                type="button"
-                aria-label="Remove element"
-                title="Remove element"
-                onClick={() => onRemove(i)}
-                className="-m-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10"
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
+      <Textarea
+        autoFocus={finePointer}
+        aria-label="Comment for the agent"
+        value={comment}
+        onChange={(e) => setComment(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || !targetId || sending) return;
+          e.preventDefault();
+          void sendToAgent();
+        }}
+        placeholder={payloads.length === 1
+          ? "What should the agent do with this element?"
+          : `What should the agent do with these ${payloads.length} elements?`}
+        rows={2}
+        className="min-h-0 shrink-0 resize-none"
+      />
 
-      <div className="shrink-0 px-3 pt-2">
-        <textarea
-          aria-label="Comment for the agent"
-          value={comment}
-          onChange={(e) => setComment(e.target.value)}
-          placeholder={payloads.length === 1
-            ? "What should the agent do with this element?"
-            : `What should the agent do with these ${payloads.length} elements?`}
-          rows={2}
-          className={cn(
-            // 16px on phones: a smaller field makes iOS zoom the page on focus.
-            "w-full resize-none rounded-md border border-neutral-700 bg-neutral-950 px-2.5 py-1.5 text-base sm:text-sm",
-            "text-neutral-100 placeholder:text-neutral-500",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
-          )}
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <Segmented
+          size="sm"
+          label="Intent"
+          value={intent}
+          onChange={setIntent}
+          options={[
+            { value: "fix", label: "Fix" },
+            { value: "change", label: "Change" },
+            { value: "question", label: "Question" }
+          ]}
         />
-      </div>
-
-      <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1.5">
-        <div className="flex rounded-md border border-neutral-700 p-0.5" role="group" aria-label="Intent">
-          {(["fix", "change", "question"] as const).map((i) => (
-            <button
-              key={i}
-              type="button"
-              aria-pressed={intent === i}
-              onClick={() => setIntent(i)}
-              className={cn(
-                "rounded px-2.5 py-1 text-xs capitalize transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-3 coarse:py-2",
-                intent === i ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:text-neutral-200"
-              )}
-            >
-              {i}
-            </button>
-          ))}
-        </div>
-        <Button variant="outline" size="sm" onClick={onPickAnother} disabled={sending} className="coarse:h-9">
-          <Crosshair size={12} /> Pick another
+        <Button variant="ghost" size="sm" onClick={onPickAnother} disabled={sending}>
+          <Crosshair size={14} /> Pick another
         </Button>
-        <div className="hidden flex-1 sm:block" />
         {/* Phones: the target and Send share their own row, the select taking the room. */}
-        <select
-          value={targetId}
-          aria-label="Send to agent"
-          onChange={(e) => setTargetId(e.target.value)}
-          className={cn(
-            "h-9 min-w-0 flex-1 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-base text-neutral-200 sm:h-7 sm:max-w-[40%] sm:flex-none sm:text-xs",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
-          )}
-        >
-          {agents.length === 0 && <option value="">No agent session</option>}
-          {agents.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}
-        </select>
-        <Button size="sm" disabled={!targetId || sending} onClick={() => void sendToAgent()} className="shrink-0 coarse:h-9">
-          <Send size={12} />{" "}
-          {sending
-            ? targetIsChat
-              ? "Attaching…"
-              : "Sending…"
-            : // A chat tab is not sent to — the payload lands in its composer
-              // and the user decides. Say so rather than promising a send.
-              targetIsChat
-              ? payloads.length > 1
-                ? `Add ${payloads.length} to composer`
-                : "Add to composer"
-              : payloads.length > 1
-                ? `Send ${payloads.length}`
-                : "Send"}
-        </Button>
-      </div>
-      {progress && (
-        <div className="px-3 pb-2">
-          <UploadProgressBar progress={progress} label="Attaching screenshots" />
+        <div className="flex min-w-0 grow items-center gap-2 max-sm:basis-full sm:justify-end">
+          <div className="min-w-0 grow sm:max-w-[13rem]">
+            <Select
+              value={targetId}
+              aria-label="Send to agent"
+              disabled={agents.length === 0}
+              onChange={(e) => setTargetId(e.target.value)}
+              className="fine:h-7 fine:text-xs"
+            >
+              {agents.length === 0 && <option value="">No agent running here</option>}
+              {agents.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}
+            </Select>
+          </div>
+          <Button size="sm" disabled={!targetId || sending} onClick={() => void sendToAgent()} className="shrink-0">
+            {sending ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : <Send size={14} />}
+            {sending
+              ? targetIsChat
+                ? "Attaching…"
+                : "Sending…"
+              : // A chat tab is not sent to — the payload lands in its composer
+                // and the user decides. Say so rather than promising a send.
+                targetIsChat
+                ? payloads.length > 1
+                  ? `Add ${payloads.length} to composer`
+                  : "Add to composer"
+                : payloads.length > 1
+                  ? `Send ${payloads.length}`
+                  : "Send"}
+          </Button>
         </div>
+      </div>
+      {progress && <UploadProgressBar progress={progress} label="Attaching screenshots" />}
+      {error && (
+        <p role="alert" className="text-xs text-danger">
+          {error}. Check the agent is still running, then try again.
+        </p>
       )}
-      {error && <div role="alert" className="px-3 pb-2 text-xs text-danger">{error} — check the agent is still running, then try again.</div>}
     </div>
   );
 };

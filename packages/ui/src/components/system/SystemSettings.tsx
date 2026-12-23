@@ -1,15 +1,18 @@
-import React, { useEffect, useState } from "react";
-import { Loader2, RefreshCw, ServerOff } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, ChevronRight, RefreshCw, ServerOff, XCircle } from "lucide-react";
 import type { SystemPortsResponse, SystemProcessesResponse, SystemResourcesResponse } from "@orquester/api";
 import { cn } from "../../lib/cn";
-import { Badge, EmptyState, Notice, SettingsSection } from "../settings/primitives";
+import { EmptyState, Notice, SettingsSection } from "../settings/primitives";
+import { Button, Glide, IconButton, Skeleton, SkeletonRows } from "../ui";
 import { AgentHostRestart } from "./AgentHostRestart";
-import { CARD_GRID, HostResourceCards } from "./HostResourceCards";
+import { HostResources, RESOURCE_GRID } from "./HostResourceCards";
+import { hostProblems, trackBusy, type BusySince, type HostProblem } from "./host-problems";
 import { OrquesterCore } from "./OrquesterCore";
 import { PortsTable } from "./PortsTable";
 import { SystemUnsupported } from "./SystemResources";
 import { StorageView } from "./storage/StorageView";
 import { TaskManager } from "./TaskManager";
+import { useResourceHistory } from "./sparkline";
 import { formatDuration } from "./system-format";
 import {
   SYSTEM_POLL_MS,
@@ -26,6 +29,7 @@ export interface HostStatus {
   resources: SystemPoll<SystemResourcesResponse>;
   processes: SystemPoll<SystemProcessesResponse>;
   ports: SystemPoll<SystemPortsResponse>;
+  /** A refresh the user asked for is under way (never a poll's own tick: that would blink). */
   refreshing: boolean;
   refreshAll: () => void;
   /** When the latest resources or process payload arrived. */
@@ -47,13 +51,19 @@ export function useHostStatus(): HostStatus {
   useEffect(() => {
     if (resources.data || processes.data) setUpdatedAt(new Date());
   }, [resources.data, processes.data]);
+  const loading = resources.loading || processes.loading || ports.loading;
+  const [asked, setAsked] = useState(false);
+  useEffect(() => {
+    if (!loading) setAsked(false);
+  }, [loading]);
   return {
     live,
     resources,
     processes,
     ports,
-    refreshing: resources.loading || processes.loading || ports.loading,
+    refreshing: asked && loading,
     refreshAll: () => {
+      setAsked(true);
       resources.refresh();
       processes.refresh();
       ports.refresh();
@@ -62,41 +72,25 @@ export function useHostStatus(): HostStatus {
   };
 }
 
-/** "Live · 3s", the last update time and a manual refresh, for the page header. */
-export const HostStatusControls: React.FC<{ status: HostStatus }> = ({ status }) => (
-  <>
-    {status.updatedAt && (
-      <span className="hidden text-[11px] tabular-nums text-neutral-500 sm:inline">
-        Updated {status.updatedAt.toLocaleTimeString()}
-      </span>
-    )}
-    {status.live ? (
-      <Badge
-        tone="ok"
-        title={`Refreshed every ${Math.round(SYSTEM_POLL_MS / 1000)}s while this page is open`}
-        icon={<span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ok motion-reduce:animate-none" />}
+/** Whether the page is live, when it last heard, and a manual refresh, for the page header. */
+export const HostStatusControls: React.FC<{ status: HostStatus }> = ({ status }) => {
+  const seconds = Math.round(SYSTEM_POLL_MS / 1000);
+  return (
+    <>
+      <span
+        className="flex items-center gap-2 text-xs tabular-nums text-neutral-500"
+        title={status.live ? `Refreshed every ${seconds}s while this page is open` : "Not connected to the daemon: polling is paused"}
       >
-        Live · {Math.round(SYSTEM_POLL_MS / 1000)}s
-      </Badge>
-    ) : (
-      <Badge title="Not connected to the daemon — polling is paused">Paused</Badge>
-    )}
-    <button
-      type="button"
-      disabled={status.refreshing}
-      onClick={status.refreshAll}
-      aria-label="Refresh host status"
-      title="Refresh now"
-      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 active:bg-neutral-700 disabled:opacity-50 coarse:h-10 coarse:w-10"
-    >
-      {status.refreshing ? (
-        <Loader2 size={14} className="animate-spin motion-reduce:animate-none" />
-      ) : (
-        <RefreshCw size={14} />
-      )}
-    </button>
-  </>
-);
+        <span aria-hidden className={cn("h-1.5 w-1.5 rounded-full", status.live ? "bg-ok" : "bg-neutral-600")} />
+        {status.live ? "Live" : "Paused"}
+        {status.updatedAt && <span className="hidden sm:inline">{status.updatedAt.toLocaleTimeString()}</span>}
+      </span>
+      <IconButton label="Refresh host status" disabled={status.refreshing} onClick={status.refreshAll}>
+        <RefreshCw size={14} className={cn(status.refreshing && "animate-spin motion-reduce:animate-none")} />
+      </IconButton>
+    </>
+  );
+};
 
 const Failed: React.FC<{ what: string; message: string }> = ({ what, message }) => (
   <Notice tone="danger" title={`Could not read ${what}`}>
@@ -105,30 +99,58 @@ const Failed: React.FC<{ what: string; message: string }> = ({ what, message }) 
   </Notice>
 );
 
-const Pending: React.FC<{ what: string }> = ({ what }) => (
-  <div
-    role="status"
-    className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-6 text-xs text-neutral-500"
-  >
-    <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />
-    Reading {what}…
-  </div>
-);
-
-/** Placeholder tiles shaped like the loaded card grid. */
-const CardsSkeleton: React.FC<{ label: string }> = ({ label }) => (
-  <div role="status" aria-label={label} className={CARD_GRID}>
+/** The shape of the four resource columns while the first reading is on its way. */
+const ResourcesSkeleton: React.FC = () => (
+  <div role="status" aria-label="Reading resources" className={cn(RESOURCE_GRID, "animate-pulse motion-reduce:animate-none")}>
     {[0, 1, 2, 3].map((i) => (
-      <div key={i} className="space-y-2.5 rounded-xl border border-neutral-800 bg-neutral-900/40 px-3.5 py-3">
-        <div className="h-3 w-1/3 animate-pulse rounded bg-neutral-800" />
-        <div className="h-6 w-1/2 animate-pulse rounded bg-neutral-800" />
-        <div className="h-2.5 w-2/3 animate-pulse rounded bg-neutral-800" />
+      <div key={i} className="space-y-3">
+        <div className="flex justify-between">
+          <Skeleton className="w-1/3" />
+          <Skeleton className="h-4 w-10" />
+        </div>
+        <Skeleton className="h-9 w-full" />
+        <Skeleton className="w-2/3" />
       </div>
     ))}
   </div>
 );
 
+/** What needs a person, before any figure. Nothing at all while the host is well. */
+const HostProblems: React.FC<{ problems: readonly HostProblem[]; onShow: (target: NonNullable<HostProblem["target"]>) => void }> = ({
+  problems,
+  onShow
+}) => {
+  if (problems.length === 0) return null;
+  return (
+    <section aria-label="Needs attention" className="animate-rise motion-reduce:animate-none">
+      <ul className="divide-y divide-neutral-800 rounded-lg border border-neutral-800">
+        {problems.map(({ id, tone, title, detail, target }) => (
+          <li key={id} className="flex items-center gap-3 px-3.5 py-2.5">
+            {tone === "danger" ? (
+              <XCircle size={16} aria-hidden className="shrink-0 text-danger" />
+            ) : (
+              <AlertTriangle size={16} aria-hidden className="shrink-0 text-warn" />
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="text-ui font-medium tabular-nums text-neutral-50 [overflow-wrap:anywhere]">{title}</p>
+              <p className="text-xs tabular-nums text-neutral-400 [overflow-wrap:anywhere]">{detail}</p>
+            </div>
+            {target && (
+              <Button size="sm" variant="secondary" className="shrink-0" onClick={() => onShow(target)}>
+                <span className="max-sm:sr-only">{"pid" in target ? "Show process" : "Show what fills it"}</span>
+                <ChevronRight size={14} aria-hidden className="sm:hidden" />
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+};
+
 type HostTab = "processes" | "ports" | "storage";
+
+const TABS: readonly HostTab[] = ["processes", "ports", "storage"];
 
 const TabButton: React.FC<{
   id: HostTab;
@@ -143,18 +165,32 @@ const TabButton: React.FC<{
     id={`host-tab-${id}`}
     aria-selected={active}
     aria-controls={`host-panel-${id}`}
+    tabIndex={active ? 0 : -1}
+    data-glide={active ? "" : undefined}
     onClick={() => onSelect(id)}
+    onKeyDown={(event) => {
+      const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+      if (step === 0) return;
+      event.preventDefault();
+      const next = TABS[(TABS.indexOf(id) + step + TABS.length) % TABS.length];
+      onSelect(next);
+      document.getElementById(`host-tab-${next}`)?.focus();
+    }}
     className={cn(
-      // One line each, the strip scrolling sideways on a narrow screen rather than wrapping a label.
-      "relative -mb-px inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md border-b-2 px-1 pb-2 pt-1 text-sm",
-      "transition-colors duration-150 coarse:px-2 coarse:pb-3 coarse:pt-2",
-      "focus:outline-none focus-visible:bg-neutral-800/60 focus-visible:text-neutral-100",
-      active ? "border-neutral-200 text-neutral-100" : "border-transparent text-neutral-500 hover:text-neutral-300"
+      "relative inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-ui font-medium",
+      "transition-colors duration-150 coarse:h-10",
+      "focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+      active ? "text-neutral-50" : "text-neutral-400 can-hover:hover:text-neutral-200"
     )}
   >
     {children}
-    {count !== undefined && <span className="text-xs tabular-nums text-neutral-500">{count}</span>}
+    {count !== undefined && <span className="text-xs font-normal tabular-nums text-neutral-500">{count}</span>}
   </button>
+);
+
+/** One line on what a tab shows and does. */
+const TabIntro: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <p className="max-w-[72ch] text-pretty text-xs leading-relaxed text-neutral-400">{children}</p>
 );
 
 /** The status line under the table: counts, load, uptime and who/where the daemon runs. */
@@ -180,7 +216,7 @@ const HostFooter: React.FC<{
   }
   if (items.length === 0) return null;
   return (
-    <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-800 pt-3 text-[11px] tabular-nums text-neutral-500">
+    <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-800 pt-4 text-xs tabular-nums text-neutral-500">
       {items.map((item, index) => (
         // `pre-wrap` keeps the load figures' double spaces yet lets a long hostname wrap.
         <span key={index} className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -196,6 +232,23 @@ export const HostStatusView: React.FC<{ status: HostStatus }> = ({ status }) => 
   const { resources, processes, ports } = status;
   const [tab, setTab] = useState<HostTab>("processes");
   const [selectedPid, setSelectedPid] = useState<number | null>(null);
+  const history = useResourceHistory(resources.data);
+  const [busySince, setBusySince] = useState<BusySince>(() => new Map());
+  const cores = resources.data?.cpu.cores;
+  useEffect(() => {
+    if (processes.data && cores) setBusySince((previous) => trackBusy(previous, processes.data!.processes, cores, Date.now()));
+  }, [processes.data, cores]);
+  const problems = useMemo(
+    () =>
+      hostProblems({
+        resources: resources.data?.supported ? resources.data : null,
+        processes: processes.data?.supported ? processes.data : null,
+        cpuHistory: history.map((sample) => sample.cpu),
+        busySince,
+        now: Date.now()
+      }),
+    [resources.data, processes.data, history, busySince]
+  );
 
   // The three routes share one host gate, so any settled response answers it.
   const settled = resources.data ?? processes.data ?? ports.data;
@@ -204,12 +257,11 @@ export const HostStatusView: React.FC<{ status: HostStatus }> = ({ status }) => 
   if (unavailable) {
     return (
       <EmptyState
-        className="rounded-xl border border-dashed border-neutral-800"
-        icon={<ServerOff size={18} />}
+        icon={<ServerOff size={20} />}
         title="This daemon does not report host status"
         description={
           <>
-            It predates the <code className="text-neutral-400">/api/system</code> routes — update it to see CPU,
+            It predates the <code className="text-neutral-400">/api/system</code> routes. Update it to see CPU,
             memory, processes and ports here.
           </>
         }
@@ -221,41 +273,49 @@ export const HostStatusView: React.FC<{ status: HostStatus }> = ({ status }) => 
     return <SystemUnsupported what="Host status" />;
   }
 
-  const selectFromCore = (pid: number) => {
+  const showProcess = (pid: number) => {
     setTab("processes");
     setSelectedPid(pid);
+  };
+  const showTarget = (target: NonNullable<HostProblem["target"]>) => {
+    if ("pid" in target) showProcess(target.pid);
+    else setTab(target.tab);
+    document.getElementById(`host-tab-${"pid" in target ? "processes" : target.tab}`)?.scrollIntoView({ block: "start" });
   };
 
   return (
     <>
-      <AgentHostRestart live={status.live} />
+      <HostProblems problems={problems} onShow={showTarget} />
 
-      <SettingsSection bare title="Orquester" description="The processes Orquester can't run without, pinned whatever the table is sorted by.">
-        {processes.data ? (
-          <OrquesterCore snapshot={processes.data} selectedPid={selectedPid} onSelect={selectFromCore} />
-        ) : processes.error ? (
-          <Failed what="the process list" message={processes.error} />
-        ) : (
-          <CardsSkeleton label="Reading Orquester's processes…" />
-        )}
-      </SettingsSection>
-
-      <SettingsSection bare title="Resources" description="CPU, memory, the volume your workspaces live on, and network traffic.">
+      <section aria-label="Resources">
         {resources.data ? (
-          <HostResourceCards resources={resources.data} />
+          <HostResources resources={resources.data} history={history} />
         ) : resources.error ? (
           <Failed what="resources" message={resources.error} />
         ) : (
-          <CardsSkeleton label="Reading resources…" />
+          <ResourcesSkeleton />
+        )}
+      </section>
+
+      <SettingsSection bare title="Orquester" description="What Orquester can't run without. Open one to see it in the process list.">
+        {processes.data ? (
+          <OrquesterCore snapshot={processes.data} selectedPid={selectedPid} onSelect={showProcess} />
+        ) : processes.error ? (
+          <Failed what="the process list" message={processes.error} />
+        ) : (
+          <SkeletonRows rows={3} label="Reading Orquester's processes" />
         )}
       </SettingsSection>
+
+      <AgentHostRestart live={status.live} />
 
       <section className="space-y-3">
         <div
           role="tablist"
           aria-label="Host details"
-          className="-mx-1 flex items-end gap-2 overflow-x-auto overscroll-x-contain border-b border-neutral-800 px-1 [scrollbar-width:none] sm:gap-5"
+          className="relative -ml-3 flex items-center gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none] max-sm:ml-0"
         >
+          <Glide active={tab} />
           <TabButton id="processes" active={tab === "processes"} count={processes.data?.processes.length} onSelect={setTab}>
             Processes
           </TabButton>
@@ -268,14 +328,12 @@ export const HostStatusView: React.FC<{ status: HostStatus }> = ({ status }) => 
           </TabButton>
         </div>
 
-        <div role="tabpanel" id={`host-panel-${tab}`} aria-labelledby={`host-tab-${tab}`} className="space-y-2">
+        <div key={tab} role="tabpanel" id={`host-panel-${tab}`} aria-labelledby={`host-tab-${tab}`} className="animate-fade-in space-y-3 motion-reduce:animate-none">
           {tab === "processes" ? (
             <>
-              <p className="text-xs text-neutral-500">
-                Every process on the host. Orquester's own are bright. Any process of the user Orquester runs as can be
-                stopped (SIGTERM) or force killed (SIGKILL), which signals the process and everything under it. Click a
-                row to expand its details; right-click or long-press it for actions.
-              </p>
+              <TabIntro>
+                Everything running on the host. Open a row for its details; right-click or long-press it to stop it.
+              </TabIntro>
               {processes.data ? (
                 <TaskManager
                   snapshot={processes.data}
@@ -288,31 +346,29 @@ export const HostStatusView: React.FC<{ status: HostStatus }> = ({ status }) => 
               ) : processes.error ? (
                 <Failed what="the process list" message={processes.error} />
               ) : (
-                <Pending what="the process list" />
+                <SkeletonRows rows={8} label="Reading the process list" />
               )}
             </>
           ) : tab === "storage" ? (
             <>
-              <p className="text-xs text-neutral-500">
-                What fills each disk, from its latest scan (nightly, or on demand). Click a folder to zoom in; right-click or
-                long-press it for actions. Deleting outside the workspaces asks you to type the name; system and Orquester folders
-                can&apos;t be deleted or renamed here.
-              </p>
+              <TabIntro>
+                What fills each disk, as of its last scan. Open a folder to zoom in; right-click or long-press it for actions.
+              </TabIntro>
               {/* Not part of the page's poll: it reads once on open, then follows `storage.changed` events. */}
               <StorageView />
             </>
           ) : (
             <>
-              <p className="text-xs text-neutral-500">
-                TCP sockets opened by Orquester's processes. Only 443 is reachable from outside the VPS, so these are copy
-                targets, not links.
-              </p>
+              <TabIntro>
+                TCP ports opened by Orquester's processes. Only 443 is reachable from outside the VPS, so these are addresses
+                to copy, not links.
+              </TabIntro>
               {ports.data ? (
                 <PortsTable snapshot={ports.data} />
               ) : ports.error ? (
                 <Failed what="listening ports" message={ports.error} />
               ) : (
-                <Pending what="listening ports" />
+                <SkeletonRows rows={4} icon={false} label="Reading listening ports" />
               )}
             </>
           )}
@@ -335,7 +391,7 @@ export const SystemSettings: React.FC = () => {
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-sm text-neutral-200">Host status</p>
+          <p className="text-title font-semibold text-neutral-50">Host status</p>
           <p className="text-xs text-neutral-500">
             Read live from the active daemon, refreshed every {Math.round(SYSTEM_POLL_MS / 1000)}s while this section is
             open.

@@ -1,19 +1,18 @@
 /**
  * The docked panel: between the tab content and the icon rail (desktop), a
- * resizable column with a header — the panel's icon and title — over the
- * active panel.
+ * resizable pane of its own on the shell's frame, with a header — the panel's
+ * icon, its title and Close — over the active panel.
  *
  * **The contract with the panels** (`SavedPromptsPanel`, `PromptHistoryPanel`,
  * both taking `RightRailPanelProps`):
- * - The dock draws the chrome — the left border, the header (`px-3`), the
- *   resize handle — and renders the panel into a body
+ * - The dock draws the chrome — the pane, the header (`px-3`), the resize
+ *   handle (in the gap beside the pane) — and renders the panel into a body
  *   `div.flex.min-h-0.flex-1.flex-col.text-sm`. The panel's ROOT fills that
  *   body (`flex min-h-0 flex-1 flex-col`) and manages its own scrolling: a
  *   `min-h-0 flex-1 overflow-y-auto` region inside it, never a height of its
- *   own. Its padding is its own (both panels use `px-3`, which lines up with
+ *   own. Its padding is its own (every panel uses `px-3`, which lines up with
  *   the header). The dock clips horizontal overflow, and its width is the
- *   user's — content never sizes it. The resize handle's grip covers the
- *   dock's leftmost 12px.
+ *   user's — content never sizes it.
  * - Props: `variant="docked"`, `projectPath` (the open project), `sessionId`
  *   (the visible chat tab, `useActiveChatTarget()`, or `null`), and no
  *   `onDelivered`. Only the active panel is mounted: switching panels
@@ -33,6 +32,7 @@ import { activeChatTab } from "../../lib/agent-chat-active-tab";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { composerHandle, focusComposer } from "../agent-chat/composer/composer-bridge";
 import { cn } from "../../lib/cn";
+import { IconButton } from "../ui/icon-button";
 import { ResizeHandle } from "../ui/resize-handle";
 import { useActiveChatTarget } from "./chat-target";
 import { dockKeyAction, useDockKeyboardLayer, useFocusInside } from "./dock-keyboard";
@@ -65,11 +65,15 @@ export interface RightRailDockProps {
   /**
    * The row is too narrow to hold the dock beside the tab content: it floats
    * over the content's right edge instead, at its stored width (capped to the
-   * row), with a close button and no resize handle — a drag there would store
+   * row), with no resize handle — a drag there would store
    * a width sized for the squeezed row. An Escape that leaves it also closes it.
    */
   floating?: boolean;
-  /** Close the panel (the floating dock's close button and its Escape). */
+  /** It was just opened from its button: it slides in. A dock already open when the app loads is simply there. */
+  arrive?: boolean;
+  /** It was just closed: drawn over the content, which already took its room back, while it slides away. */
+  leaving?: boolean;
+  /** Close the panel (its close button, and a floating dock's Escape). */
   onClose?: () => void;
 }
 
@@ -130,7 +134,7 @@ const DockBody = React.memo(function DockBody({
 }) {
   const sessionId = useActiveChatTarget();
   return (
-    <div className="flex min-h-0 flex-1 flex-col text-sm">
+    <div className="flex min-h-0 flex-1 animate-fade-in flex-col text-sm motion-reduce:animate-none">
       <Component sessionId={sessionId} projectPath={projectPath} variant="docked" />
     </div>
   );
@@ -142,21 +146,19 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
   width,
   rowRef,
   floating = false,
+  arrive = false,
+  leaving = false,
   onClose
 }) => {
   const { title, Icon, Component } = RIGHT_RAIL_PANEL_REGISTRY[panel];
-  // The floating dock eases in from the right edge (one frame at rest first,
-  // so the transition has a start); the docked one simply takes its place.
-  const [entered, setEntered] = React.useState(!floating);
+  // Opened, it eases in from the rail (one frame at rest first, so the
+  // transition has a start). Only it moves: the tab content took its new
+  // width in the frame the dock opened.
+  const [entered, setEntered] = React.useState(!arrive);
   React.useEffect(() => {
-    if (!floating) {
-      setEntered(true);
-      return;
-    }
-    setEntered(false);
     const frame = requestAnimationFrame(() => setEntered(true));
     return () => cancelAnimationFrame(frame);
-  }, [floating]);
+  }, []);
   const [node, setNode] = React.useState<HTMLElement | null>(null);
   // An open layer while focus is inside: the chat's Escape arms and
   // Ctrl+Shift+A stand down while the user works in the panel.
@@ -181,11 +183,11 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
   // button or from nowhere: a window narrowed while the user types in the
   // composer must not pull focus out of it.
   React.useEffect(() => {
-    if (!floating || node === null) return;
+    if (!floating || leaving || node === null) return;
     const active = node.ownerDocument.activeElement;
     const fromRail = active instanceof HTMLElement && active.getAttribute("aria-controls") === RIGHT_RAIL_DOCK_ID;
     if (active === null || active === node.ownerDocument.body || fromRail) node.focus({ preventScroll: true });
-  }, [floating, node, panel]);
+  }, [floating, leaving, node, panel]);
 
   const keyDown = dockKeyDownHandler(otherLayerOpen);
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
@@ -194,6 +196,13 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
     // Floating over the tab content, leaving the panel puts it away: the
     // composer it hands the keyboard to may sit under it.
     if (floating && event.key === "Escape" && !handledBefore && event.defaultPrevented) onClose?.();
+  };
+
+  // The Close button goes with the panel: the keyboard moves to the rail
+  // button that opens it again, never to <body>.
+  const close = (): void => {
+    document.querySelector<HTMLElement>(`[aria-controls="${RIGHT_RAIL_DOCK_ID}"]`)?.focus({ preventScroll: true });
+    onClose?.();
   };
 
   return (
@@ -210,15 +219,17 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
       // The chat's chords stand down for keys typed in here (`lib/keyboard-surfaces.ts`).
       {...KEYBOARD_SURFACE_PROPS}
       data-floating={floating ? "" : undefined}
+      {...(leaving ? { inert: "", "aria-hidden": true } : {})}
       className={cn(
-        "flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-neutral-800 bg-neutral-950 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
-        floating
-          ? cn(
-              "absolute inset-y-0 right-11 z-30 shadow-2xl shadow-black/50",
-              "transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none",
-              entered ? "translate-x-0 opacity-100" : "translate-x-3 opacity-0"
-            )
-          : "relative"
+        "group/dock min-h-0 shrink-0 outline-none",
+        // Over the content: a floating dock, and any dock on its way out. The
+        // rail (44px) and the gap beside it stay clear.
+        floating || leaving
+          ? "absolute bottom-0 right-[3.125rem] top-0 z-30 md:bottom-1.5 short:!bottom-0"
+          : "relative",
+        "transition-[transform,opacity] motion-reduce:transition-none",
+        leaving ? "pointer-events-none duration-150 ease-in" : "duration-[220ms] ease-out-expo",
+        entered && !leaving ? "translate-x-0 opacity-100" : "translate-x-6 opacity-0"
       )}
       style={
         floating
@@ -243,18 +254,19 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
       {/* The handle grows its value to the RIGHT (`base + (x − start)`); the
           dock sits on the right and grows to the LEFT, so the handle drives
           the NEGATED width — dragging left widens it. Live frames update the
-          state only; the release persists (the sidebar's pattern). It sits
-          INSIDE the dock, on its left edge, its grip (the `separator`) running
-          12px in from the seam rather than straddling it: straddling, its left
-          half lay on the chat's — or a terminal's — scrollbar. The dock's
-          `overflow-hidden` clips the grip to the dock, so nothing ever covers
-          the tab content, nor the rail when a narrow row squeezes the dock
-          to nothing. */}
-      {floating ? null : (
+          state only; the release persists (the sidebar's pattern). It lies in
+          the 6px gap beside the pane and its grip (the `separator`) runs a
+          few pixels into the dock, never the other way: over the content it
+          would cover the chat's — or a terminal's — scrollbar. */}
+      {floating || leaving ? null : (
         <ResizeHandle
           orientation="vertical"
           aria-label="Resize side panel"
-          className="absolute inset-y-0 left-0 [&>[role=separator]]:left-0 [&>[role=separator]]:translate-x-0"
+          className={cn(
+            // On the middle of the gap, where the handle draws its grip.
+            "absolute inset-y-0 -left-[3px] z-10",
+            "[&>[role=separator]]:-left-[3px] [&>[role=separator]]:w-2.5 [&>[role=separator]]:translate-x-0 coarse:[&>[role=separator]]:w-4"
+          )}
           getCurrent={startDrag}
           clamp={(next) => -clampRightRailWidth(-next, dragRowWidth.current, panel)}
           onResize={(next) => setRightRailWidth(-next, { persist: false, rowWidth: dragRowWidth.current, panel })}
@@ -262,24 +274,26 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
           onReset={() => resetRightRailWidth(panel)}
         />
       )}
-      <header className="flex h-12 shrink-0 items-center gap-2 px-3 short:h-10">
-        <Icon size={16} aria-hidden className="shrink-0 text-neutral-300" />
-        <h2 id={TITLE_ID} title={title} className="min-w-0 flex-1 truncate text-[15px] font-medium text-neutral-100">
-          {title}
-        </h2>
-        {floating && onClose ? (
-          <button
-            type="button"
-            aria-label={`Close ${title}`}
-            title="Close"
-            onClick={onClose}
-            className="-mr-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10"
-          >
-            <X size={16} aria-hidden />
-          </button>
-        ) : null}
-      </header>
-      <DockBody Component={Component} projectPath={projectPath} />
+      <div
+        className={cn(
+          "flex h-full min-h-0 w-full flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950",
+          "group-focus-visible/dock:ring-1 group-focus-visible/dock:ring-inset group-focus-visible/dock:ring-accent",
+          floating && "shadow-2xl"
+        )}
+      >
+        <header className="flex h-12 shrink-0 items-center gap-2 pl-3 pr-2 short:h-10">
+          <Icon size={16} aria-hidden className="shrink-0 text-neutral-400" />
+          <h2 id={TITLE_ID} title={title} className="min-w-0 flex-1 truncate text-read font-medium text-neutral-50">
+            {title}
+          </h2>
+          {onClose ? (
+            <IconButton label={`Close ${title}`} onClick={close}>
+              <X size={16} aria-hidden />
+            </IconButton>
+          ) : null}
+        </header>
+        <DockBody key={panel} Component={Component} projectPath={projectPath} />
+      </div>
     </aside>
   );
 };

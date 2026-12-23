@@ -17,7 +17,6 @@ import {
   GitPullRequestDraft,
   Github,
   Gitlab,
-  LoaderCircle,
   MessageSquare,
   MessagesSquare,
   Tag
@@ -46,6 +45,7 @@ import { usePortalContainer } from "../../../lib/portal-container";
 import { relativeTime } from "../../../lib/relative-time";
 import { useChatHost } from "../chat-host";
 import { useTimelineRowContext } from "../timeline/context";
+import { Skeleton } from "../../ui/skeleton";
 
 /**
  * A forge link as a compact pill (T3: `ChatMarkdown.tsx` link handling and
@@ -258,12 +258,12 @@ function PreviewDetails({ preview }: { preview: GitHubLinkPreview }): React.Reac
       {preview.kind === "pull" && preview.baseRef && preview.headRef ? (
         <p className="mt-2 flex min-w-0 items-center gap-1 text-xs text-neutral-400">
           <GitBranch size={12} aria-hidden className="shrink-0 text-neutral-500" />
-          <span className="min-w-0 truncate font-mono text-[11px]" title={`${preview.headLabel ?? preview.headRef} into ${preview.baseRef}`}>
+          <span className="min-w-0 truncate font-mono text-micro" title={`${preview.headLabel ?? preview.headRef} into ${preview.baseRef}`}>
             {preview.baseRef} ← {preview.headLabel ?? preview.headRef}
           </span>
         </p>
       ) : null}
-      <p className="mt-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-neutral-500">
+      <p className="mt-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-neutral-400">
         <span className="min-w-0 truncate text-neutral-300">{preview.author ?? "ghost"}</span>
         {timeline.at ? (
           <span>
@@ -325,7 +325,7 @@ function CardBody({
             : null;
   return (
     <>
-      <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
+      <div className="flex min-w-0 items-center gap-1.5 text-xs text-neutral-400">
         <span className="min-w-0 truncate">{repoName}</span>
         {reference ? <span className="ac-tabular shrink-0">{reference}</span> : null}
         {presentation.stateLabel ? (
@@ -346,17 +346,17 @@ function CardBody({
             {forgeLinkDescription(link)}
           </p>
           {fetchable && (state.status === "loading" || state.status === "idle") ? (
-            <p className="mt-2 flex items-center gap-1.5 text-xs text-neutral-500" role="status">
-              <LoaderCircle size={12} aria-hidden className="animate-spin motion-reduce:animate-none" />
-              Loading details…
-            </p>
+            <div role="status" aria-label="Loading details" className="ac-skeleton mt-3 flex flex-col gap-2">
+              <Skeleton className="w-4/5" />
+              <Skeleton className="w-2/5" />
+            </div>
           ) : null}
           {state.status === "unavailable" ? (
-            <p className="mt-2 text-xs leading-snug text-neutral-500">{UNAVAILABLE_COPY[state.reason]}</p>
+            <p className="mt-2 text-xs leading-snug text-neutral-400">{UNAVAILABLE_COPY[state.reason]}</p>
           ) : null}
         </>
       )}
-      <p className="mt-2 truncate font-mono text-[10.5px] text-neutral-600" title={link.url}>
+      <p className="mt-2.5 truncate font-mono text-micro text-neutral-500" title={link.url}>
         {link.url}
       </p>
     </>
@@ -379,9 +379,9 @@ export interface ForgeLinkPillProps {
 }
 
 const PILL_BASE =
-  "rounded-md border border-neutral-700/70 bg-neutral-800/50 text-neutral-200 no-underline " +
-  "transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-neutral-50 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+  "rounded-[0.35em] bg-neutral-800/80 text-neutral-100 no-underline " +
+  "transition-colors duration-150 hover:bg-neutral-700/80 hover:text-neutral-50 " +
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 export function ForgeLinkPill({ link, children, projectPath, variant = "inline", className }: ForgeLinkPillProps): React.ReactElement {
   const scope = useForgeLinkScope(projectPath);
@@ -492,9 +492,9 @@ export function ForgeLinkPill({ link, children, projectPath, variant = "inline",
       className={cn(
         PILL_BASE,
         chip
-          ? "ac-press inline-flex h-7 max-w-56 items-center gap-1 px-2 text-xs"
+          ? "ac-press inline-flex h-7 max-w-56 items-center gap-1.5 rounded-md px-2 text-xs"
           : // Inline: wraps with the sentence, each line box keeps the pill's chrome.
-            "px-1 py-px [-webkit-box-decoration-break:clone] [box-decoration-break:clone]",
+            "px-[0.35em] py-px [-webkit-box-decoration-break:clone] [box-decoration-break:clone]",
         className
       )}
     >
@@ -539,8 +539,8 @@ export function ForgeLinkPill({ link, children, projectPath, variant = "inline",
                 visibility: position ? "visible" : "hidden"
               }}
               className={cn(
-                "z-[120] w-80 rounded-lg border border-neutral-800 bg-neutral-900 p-3 text-left",
-                "shadow-xl shadow-black/40"
+                "z-[120] w-80 animate-fade-in rounded-lg border border-neutral-800 bg-neutral-900 p-3.5 text-left motion-reduce:animate-none",
+                "shadow-xl"
               )}
             >
               <CardBody link={link} state={state} fetchable={fetchable} />
@@ -551,7 +551,7 @@ export function ForgeLinkPill({ link, children, projectPath, variant = "inline",
                 // The pill itself is the keyboard's way there; this is the pointer's.
                 tabIndex={-1}
                 onClick={() => hide(0)}
-                className="mt-2 inline-flex items-center gap-1 rounded text-xs text-info-300 hover:underline hover:decoration-dotted"
+                className="mt-2 inline-flex items-center gap-1 rounded text-xs font-medium text-accent hover:underline hover:underline-offset-[3px]"
               >
                 Open on {link.forge === "github" ? "GitHub" : link.forge === "gitlab" ? "GitLab" : "Bitbucket"}
                 <ExternalLink size={11} aria-hidden />

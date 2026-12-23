@@ -62,7 +62,7 @@ export const ChatIconButton = React.forwardRef<HTMLButtonElement, ChatIconButton
         title={label}
         className={cn(
           "ac-press inline-flex shrink-0 items-center justify-center",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
           // A touch press gets a fill (no hover precedes it); a mouse keeps the squeeze alone.
           "no-hover:active:bg-neutral-800/70",
           "disabled:pointer-events-none disabled:opacity-50",

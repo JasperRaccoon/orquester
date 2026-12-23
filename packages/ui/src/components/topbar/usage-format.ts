@@ -185,6 +185,33 @@ export function formatReset(
   return `${countdown.replace(/\.$/, "")} · ${clock}`;
 }
 
+/** "3d 14h", "2h 14m", "9m": a countdown cut to its two leading units. */
+function shortCountdown(ms: number): string {
+  const mins = Math.max(0, Math.floor(ms / 60_000));
+  if (mins < 1) return "now";
+  const d = Math.floor(mins / 1_440);
+  const h = Math.floor((mins % 1_440) / 60);
+  if (d > 0) return h > 0 ? `${d}d ${h}h` : `${d}d`;
+  return h > 0 ? `${h}h ${mins % 60}m` : `${mins}m`;
+}
+
+/** The heading of a column of {@link resetCell}s. */
+export const RESET_HEADING: Record<UsageResetFormat, string> = { relative: "Resets in", absolute: "Resets at", both: "Resets in" };
+
+/**
+ * A window's reset for a table cell, in the user's display format and without
+ * the word "Resets" (the column's heading says it). `past` is a reading older
+ * than its own reset: the window has started over since.
+ */
+export function resetCell(resetsAt: string | undefined, format: UsageResetFormat, now: number, past = false): string {
+  const at = resetsAt ? Date.parse(resetsAt) : NaN;
+  if (Number.isNaN(at)) return "";
+  if (past && at <= now) return "has reset";
+  const countdown = shortCountdown(at - now);
+  const clock = resetClock(resetsAt, now);
+  return format === "relative" ? countdown : format === "absolute" ? clock : `${countdown} · ${clock}`;
+}
+
 /* ── Normalized windows (presentation shape) ────────────────────────────── */
 
 /** What a window's absolute numbers count, when a source reports any. */

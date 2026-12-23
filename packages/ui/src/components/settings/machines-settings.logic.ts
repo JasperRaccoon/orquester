@@ -17,7 +17,7 @@ export const VISIBILITY_OPTIONS: readonly { value: MachineVisibility; label: str
 
 export const CAPABILITY_OPTIONS: readonly { value: MachineCapability; label: string; description: string }[] = [
   { value: "devices", label: "Device simulators", description: "iOS simulators and Android emulators for chats run here." },
-  { value: "commands", label: "Commands and SSH", description: "Chats may run commands here, and `ssh orq-<name>` reaches it." },
+  { value: "commands", label: "Commands and SSH", description: "Chats may run commands here, or open an ssh shell on it." },
   { value: "chats", label: "Agent chats and projects", description: "Projects and agent chats may be placed on it." }
 ];
 

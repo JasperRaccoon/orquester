@@ -84,7 +84,7 @@ export function DelegateAvatars({ refIds }: { refIds: readonly (string | null)[]
         <DelegateAvatar key={index} refId={refId} />
       ))}
       {rest > 0 ? (
-        <span className="ac-tabular inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-neutral-800 px-1 text-[10px] font-medium text-neutral-400 ring-2 ring-neutral-950">
+        <span className="ac-tabular inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-neutral-800 px-1 text-micro font-medium text-neutral-400 ring-2 ring-neutral-950">
           +{rest}
         </span>
       ) : null}
@@ -95,7 +95,7 @@ export function DelegateAvatars({ refIds }: { refIds: readonly (string | null)[]
 /** The summary line's colour: act-now first, then in motion, then broken; else muted. */
 export function delegateSummaryTone(statuses: readonly DelegateChildStatus[]): string {
   if (statuses.includes("needs-input")) return "text-warn-300";
-  if (statuses.some(isDelegateLive)) return "text-info-300";
+  if (statuses.some(isDelegateLive)) return "text-neutral-200";
   if (statuses.includes("failed")) return "text-danger-300";
   return "text-neutral-500";
 }

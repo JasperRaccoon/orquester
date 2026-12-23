@@ -63,7 +63,9 @@ const MobileBottomBars: React.FC = () => {
 };
 
 export const AppShell: React.FC = () => (
-  <div className="flex min-h-0 flex-1">
+  // The frame (rails, sidebar, top bar) is one tone; what you work in is a pane
+  // on it (`RightRailFrame`). On a phone the pane is the whole screen.
+  <div className="flex min-h-0 flex-1 md:bg-neutral-900/60">
     <Sidebar />
     <div className="flex min-w-0 flex-1 flex-col">
       <TopBar />

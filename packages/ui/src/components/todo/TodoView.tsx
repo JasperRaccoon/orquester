@@ -1,9 +1,10 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Eye, EyeOff, GripVertical, ListTodo, Plus, Trash2, X } from "lucide-react";
+import { Check, Eye, EyeOff, GripVertical, Plus, Trash2, X } from "lucide-react";
 import { cn } from "../../lib/cn";
-import { ConfirmDialog } from "../ui";
+import { Button, ConfirmDialog, IconButton } from "../ui";
 import { EmptyState } from "../main/EmptyState";
 import { useTodoDoc } from "../../hooks/use-todo-doc";
+import { shortcutKeys } from "../agent-chat/primitives/shortcut";
 import type { TodoItem } from "./todo-markdown";
 
 interface TodoViewProps {
@@ -74,7 +75,7 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
   const visible = hideDone ? items.filter((i) => !i.checked) : items;
 
   if (!record) {
-    return <EmptyState icon={<ListTodo size={40} strokeWidth={1.25} />} title="This list was deleted." description="" />;
+    return <EmptyState mascot="asleep" title="This list was deleted" description="Close this tab, or make a new list from the + menu." />;
   }
 
   const toggle = (id: string) =>
@@ -224,49 +225,59 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
     }
   };
 
-  const headerButton =
-    "flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200 " +
-    "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:pointer-events-none disabled:opacity-40 coarse:h-9 coarse:min-w-9 coarse:justify-center coarse:px-2";
+  const [modKey] = shortcutKeys("mod");
+  const allDone = items.length > 0 && completedCount === items.length;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-neutral-950">
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-neutral-800 bg-neutral-900/40 px-3 coarse:h-11">
-        <ListTodo size={14} className="shrink-0 text-neutral-500" />
-        <span className="min-w-0 flex-1 truncate text-sm text-neutral-200" title={record.name}>
-          {record.name}
-        </span>
-        {saving ? (
-          <span className="shrink-0 text-xs text-neutral-600">saving…</span>
-        ) : items.length > 0 ? (
-          <span className="shrink-0 text-xs tabular-nums text-neutral-500" title={`${completedCount} of ${items.length} done`}>
-            {completedCount}/{items.length}
+    <div className="h-full min-h-0 overflow-y-auto overscroll-contain bg-neutral-950">
+      <div className="mx-auto w-full max-w-2xl px-2 pb-16 pt-5 sm:px-6 sm:pt-10 short:!pt-3">
+        <header className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 pl-3 sm:pl-7">
+          <h1 className="min-w-0 max-w-full text-title font-semibold text-neutral-50 [overflow-wrap:anywhere]">{record.name}</h1>
+          {items.length > 0 ? (
+            <span
+              className={cn("shrink-0 text-xs tabular-nums transition-colors duration-200", allDone ? "text-ok" : "text-neutral-400")}
+              title={`${completedCount} of ${items.length} done`}
+            >
+              {allDone ? "All done" : `${completedCount} of ${items.length} done`}
+            </span>
+          ) : null}
+          <span
+            aria-hidden={!saving}
+            className={cn("shrink-0 text-xs text-neutral-500 transition-opacity duration-150", saving ? "opacity-100" : "opacity-0")}
+          >
+            Saving…
           </span>
-        ) : null}
-        <button
-          type="button"
-          aria-pressed={hideDone}
-          aria-label={hideDone ? "Show done" : "Hide done"}
-          title={hideDone ? "Show done" : "Hide done"}
-          onClick={() => setHideDone((v) => !v)}
-          className={headerButton}
-        >
-          {hideDone ? <EyeOff size={13} /> : <Eye size={13} />}
-          <span className="max-sm:hidden">{hideDone ? "Show done" : "Hide done"}</span>
-        </button>
-        <button
-          type="button"
-          disabled={completedCount === 0}
-          aria-label="Clear completed"
-          title="Clear completed"
-          onClick={() => setConfirmClear(true)}
-          className={headerButton}
-        >
-          <Trash2 size={13} className="sm:hidden" aria-hidden />
-          <span className="max-sm:hidden">Clear completed</span>
-        </button>
-      </div>
+          {/* Both act on ticked items: nothing to show before the first one. */}
+          {completedCount > 0 || hideDone ? (
+            <div className="ml-auto flex shrink-0 items-center gap-0.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-pressed={hideDone}
+                aria-label={hideDone ? "Show done" : "Hide done"}
+                title={hideDone ? "Show done" : "Hide done"}
+                onClick={() => setHideDone((v) => !v)}
+                className="text-neutral-400"
+              >
+                {hideDone ? <EyeOff size={13} aria-hidden /> : <Eye size={13} aria-hidden />}
+                <span className="max-sm:hidden">{hideDone ? "Show done" : "Hide done"}</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={completedCount === 0}
+                aria-label="Clear completed"
+                title="Clear completed"
+                onClick={() => setConfirmClear(true)}
+                className="text-neutral-400"
+              >
+                <Trash2 size={13} aria-hidden />
+                <span className="max-sm:hidden">Clear completed</span>
+              </Button>
+            </div>
+          ) : null}
+        </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
         <ul className="flex flex-col">
           {visible.map((item: TodoItem) => (
             <li
@@ -278,8 +289,8 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
                 setDragId(null);
               }}
               className={cn(
-                "group flex items-start gap-2 rounded px-1 py-1 transition-colors hover:bg-neutral-900 coarse:py-0.5",
-                dragId === item.id && "bg-neutral-900 ring-1 ring-neutral-700"
+                "group flex items-start gap-2 rounded-md px-1 py-1 transition-colors duration-150 can-hover:hover:bg-neutral-900 focus-within:bg-neutral-900 coarse:py-0.5",
+                dragId === item.id && "bg-neutral-800"
               )}
             >
               <span
@@ -290,19 +301,29 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
                 onDragEnd={() => setDragId(null)}
                 {...touchDrag(item)}
                 className={cn(
-                  "flex h-5 shrink-0 cursor-grab touch-none items-center justify-center text-neutral-700 transition-opacity",
-                  "opacity-0 group-hover:opacity-100 no-hover:opacity-100 coarse:h-9 coarse:w-6 coarse:text-neutral-600"
+                  "flex h-6 shrink-0 cursor-grab touch-none items-center justify-center text-neutral-500 transition-opacity active:cursor-grabbing",
+                  "opacity-0 group-hover:opacity-100 no-hover:opacity-100 coarse:h-10 coarse:w-6 coarse:text-neutral-600"
                 )}
               >
                 <GripVertical size={13} />
               </span>
-              <label className="flex h-5 shrink-0 cursor-pointer items-center justify-center coarse:h-9 coarse:w-7">
+              <label className="relative flex h-6 shrink-0 cursor-pointer items-center justify-center coarse:h-10 coarse:w-8">
                 <input
                   type="checkbox"
                   checked={item.checked}
                   aria-label={item.text ? `Done: ${item.text}` : "Done"}
                   onChange={() => toggle(item.id)}
-                  className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-neutral-400 coarse:h-5 coarse:w-5"
+                  className={cn(
+                    "peer h-4 w-4 shrink-0 cursor-pointer appearance-none rounded-sm border border-neutral-600 transition-colors duration-150",
+                    "can-hover:hover:border-neutral-400 checked:border-neutral-500 checked:bg-neutral-500 can-hover:checked:hover:border-neutral-400",
+                    "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950 coarse:h-5 coarse:w-5"
+                  )}
+                />
+                <Check
+                  size={12}
+                  strokeWidth={3}
+                  aria-hidden
+                  className="pointer-events-none absolute scale-50 text-neutral-950 opacity-0 transition-[opacity,transform] duration-150 ease-out-expo peer-checked:scale-100 peer-checked:opacity-100 motion-reduce:transition-none"
                 />
               </label>
               {/* A one-row textarea that grows with its text, so a long to-do wraps instead of
@@ -319,51 +340,53 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
                 rows={1}
                 value={item.text}
                 placeholder="To-do"
+                aria-label="To-do"
                 onChange={(e) => updateText(item.id, e.target.value.replace(/\r?\n/g, " "))}
                 onKeyDown={(e) => onItemKeyDown(e, item)}
                 className={cn(
-                  "block min-w-0 flex-1 resize-none overflow-hidden bg-transparent py-0 text-sm leading-5 outline-none [overflow-wrap:anywhere] placeholder:text-neutral-700 max-sm:text-base max-sm:leading-6 coarse:py-1.5",
-                  item.checked ? "text-neutral-500 line-through" : "text-neutral-200"
+                  "block min-w-0 flex-1 resize-none overflow-hidden bg-transparent py-0 text-read outline-none transition-colors duration-200 [overflow-wrap:anywhere] placeholder:text-neutral-600 max-sm:text-base coarse:py-2",
+                  item.checked ? "text-neutral-500 line-through decoration-neutral-600" : "text-neutral-100"
                 )}
               />
-              <button
-                type="button"
-                aria-label="Delete item"
-                title="Delete item"
+              <IconButton
+                label="Delete item"
                 onClick={() => remove(item.id)}
                 className={cn(
-                  "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded text-neutral-600 transition-opacity hover:bg-neutral-700 hover:text-neutral-100 coarse:mt-0",
-                  "focus:outline-none focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-neutral-500",
-                  "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 no-hover:opacity-100 coarse:h-9 coarse:w-9"
+                  "h-6 w-6 text-neutral-500 can-hover:opacity-0",
+                  "can-hover:focus-visible:opacity-100 can-hover:group-focus-within:opacity-100 can-hover:group-hover:opacity-100"
                 )}
               >
-                <X size={12} />
-              </button>
+                <X size={13} aria-hidden />
+              </IconButton>
             </li>
           ))}
-          <li className="flex items-center gap-2 rounded px-1 py-1 coarse:py-0.5">
-            <span className="w-3.5 shrink-0 coarse:w-6" aria-hidden />
-            <span className="flex shrink-0 items-center justify-center coarse:h-9 coarse:w-7">
-              <Plus size={14} className="text-neutral-600" aria-hidden />
+          <li className="group flex items-center gap-2 rounded-md px-1 py-1 transition-colors duration-150 focus-within:bg-neutral-900 coarse:py-0.5">
+            <span className="w-[13px] shrink-0 coarse:w-6" aria-hidden />
+            <span className="flex h-6 w-4 shrink-0 items-center justify-center coarse:h-10 coarse:w-8">
+              <Plus size={15} className="text-neutral-500 transition-colors group-focus-within:text-neutral-300" aria-hidden />
             </span>
             <input
               ref={addRef}
               value={adding}
-              placeholder="Add a to-do…"
+              placeholder="Add a to-do"
               aria-label="Add a to-do"
               enterKeyHint="enter"
               onChange={(e) => setAdding(e.target.value)}
               onKeyDown={onAddKeyDown}
-              className="min-w-0 flex-1 bg-transparent text-sm text-neutral-200 outline-none placeholder:text-neutral-600 max-sm:text-base coarse:h-9"
+              className="min-w-0 flex-1 bg-transparent text-read text-neutral-100 outline-none placeholder:text-neutral-500 max-sm:text-base coarse:h-10"
             />
           </li>
         </ul>
-        {items.length === 0 ? (
-          <p className="px-1 pt-3 text-xs text-neutral-600">
-            Type a to-do and press Enter. Enter on a line starts the next one; Ctrl+Enter ticks it off.
+        {hideDone && items.length > 0 && visible.length === 0 ? (
+          <p className="pl-[2.6rem] pt-2 text-xs text-neutral-500">
+            {completedCount === 1 ? "The one done item is hidden." : `All ${completedCount} items are done and hidden.`}
           </p>
-        ) : hideDone && visible.length === 0 ? (
-          <p className="px-1 pt-3 text-xs text-neutral-600">Everything here is done.</p>
+        ) : null}
+        {/* Keys a touch keyboard does not have are not worth a line there. */}
+        {items.length <= 2 ? (
+          <p className="pl-[2.6rem] pt-2 text-xs text-neutral-500 coarse:hidden">
+            Enter starts the next line, {modKey}+Enter ticks one off, Alt+↑/↓ moves it.
+          </p>
         ) : null}
       </div>
 

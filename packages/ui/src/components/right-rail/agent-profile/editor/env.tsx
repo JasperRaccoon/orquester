@@ -42,9 +42,12 @@ export function useEditorEnv(): EditorEnv {
   return env;
 }
 
-/** Finger-sized controls: the phone variant. */
+/**
+ * Finger-sized controls: the phone variant. The form pieces are used outside
+ * an editor too (a profile's settings): there their `coarse:` sizes do it.
+ */
 export function useTouch(): boolean {
-  return useEditorEnv().variant === "phone";
+  return useContext(EditorEnvContext)?.variant === "phone";
 }
 
 /** Report unsaved changes while mounted; an unmounted editor holds none. */

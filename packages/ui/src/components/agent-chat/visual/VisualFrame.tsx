@@ -20,6 +20,7 @@ import {
 import type { ApiClient } from "../../../lib/api-client";
 import { VISUAL_FRAME_SHORTCUTS, VisualUrlCache, type VisualFrameUrl } from "../../../lib/agent-chat/visual-frame";
 import { useChatHost } from "../chat-host";
+import { Skeleton } from "../../ui/skeleton";
 import { ChatIconButton } from "../primitives";
 import { VisualDocument } from "./VisualDocument";
 import { VisualViewer } from "./VisualViewer";
@@ -119,10 +120,10 @@ export function VisualFrame(props: { sessionId: string; htmlRender: HtmlRenderRe
           />
           {/* Hover-revealed where something can hover; always there on touch. */}
           <div className="absolute end-1 top-1 flex items-center gap-1 transition-opacity duration-150 can-hover:opacity-0 can-hover:focus-within:opacity-100 can-hover:group-hover/visual:opacity-100 [@media(pointer:coarse)]:opacity-100">
-            {expandFailed ? <span className="rounded bg-neutral-900/90 px-1.5 py-0.5 text-[11px] text-danger">Page unavailable</span> : null}
+            {expandFailed ? <span className="rounded-md bg-neutral-900 px-2 py-1 text-xs text-danger">Page unavailable</span> : null}
             <ChatIconButton
               label="Open full screen"
-              className="bg-neutral-900/80 backdrop-blur"
+              className="border border-neutral-800 bg-neutral-900"
               onClick={expand}
             >
               <Maximize2 size={13} aria-hidden />
@@ -131,10 +132,12 @@ export function VisualFrame(props: { sessionId: string; htmlRender: HtmlRenderRe
           {expandedSrc !== null ? <VisualViewer src={expandedSrc} title={title} onClose={closeViewer} themeAnchor={boxRef} /> : null}
         </>
       ) : failed ? (
-        <p className="flex size-full items-center justify-center rounded-md border border-dashed border-neutral-800 px-3 text-center text-xs text-neutral-500 [overflow-wrap:anywhere]">
+        <p className="flex size-full items-center justify-center rounded-lg bg-neutral-900 px-4 text-center text-ui text-neutral-400 [overflow-wrap:anywhere]">
           Unable to load {title}
         </p>
-      ) : null}
+      ) : (
+        <Skeleton className="ac-skeleton size-full rounded-lg bg-neutral-900" />
+      )}
     </div>
   );
 }

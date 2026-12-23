@@ -33,8 +33,8 @@ test("the page says every tool is available and lists the grants; no switch, no 
     }
   });
   const html = renderToStaticMarkup(createElement(AgentToolsSettings));
-  assert.match(html, /Every Orquester tool is available in every agent chat/);
-  assert.match(html, /Admin tools ask for your approval/);
+  assert.match(html, /Every chat has every Orquester tool/);
+  assert.match(html, /ask you first, unless you granted them/);
   assert.doesNotMatch(html, /role="switch"/);
   assert.doesNotMatch(html, /data-agent-tools-matrix|Extra toolsets|Toolsets per agent|Reset to defaults/);
   assert.match(html, /data-grant-id="g1"/);
@@ -47,7 +47,7 @@ test("no grants: an empty state, and no Revoke all", () => {
   resetAgentTools();
   agentToolsStore.setState({ settings: { grants: [] } });
   const html = renderToStaticMarkup(createElement(AgentToolsSettings));
-  assert.match(html, /No grants/);
+  assert.match(html, /Nothing is granted/);
   assert.doesNotMatch(html, />Revoke all</);
   resetAgentTools();
 });

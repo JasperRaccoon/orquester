@@ -2,7 +2,6 @@ import React from "react";
 import { Bot, Boxes, Layers, Server, type LucideIcon } from "lucide-react";
 import type { SystemProcessInfo, SystemProcessRole, SystemProcessesResponse } from "@orquester/api";
 import { cn } from "../../lib/cn";
-import { CARD_GRID } from "./HostResourceCards";
 import { coreProcesses, managedTotals } from "./process-table";
 import { formatBytes, formatCpu, formatDuration } from "./system-format";
 
@@ -20,95 +19,37 @@ export const ROLE_ICON: Record<SystemProcessRole, LucideIcon> = {
 
 const ROLE_ABOUT: Record<SystemProcessRole, string> = {
   daemon: "Serves this app, owns sessions, files, git and workflows.",
-  "agent-host": "Runs the agent CLIs behind every chat thread.",
+  "agent-host": "Runs the agent CLIs behind every chat.",
   tmux: "Keeps terminal sessions alive across daemon restarts."
 };
 
-/** Healthy unless the kernel says it is stopped or a zombie. */
-function health(proc: SystemProcessInfo | undefined): { tone: "ok" | "warn" | "danger"; label: string } {
-  if (!proc) return { tone: "danger", label: "Not running" };
-  if (proc.state === "zombie") return { tone: "danger", label: "Zombie" };
-  if (proc.state === "stopped") return { tone: "warn", label: "Stopped" };
-  return { tone: "ok", label: "Running" };
+/** Null while healthy: only what the kernel says is stopped, a zombie or gone needs a word. */
+function trouble(proc: SystemProcessInfo | undefined): { tone: string; label: string } | null {
+  if (!proc) return { tone: "text-danger", label: "Not running" };
+  if (proc.state === "zombie") return { tone: "text-danger", label: "Zombie" };
+  if (proc.state === "stopped") return { tone: "text-warn", label: "Stopped" };
+  return null;
 }
 
-const DOT: Record<"ok" | "warn" | "danger", string> = {
-  ok: "bg-ok",
-  warn: "bg-warn",
-  danger: "bg-danger"
-};
+/** Name, then CPU, memory and uptime in the same three columns on every row. */
+const ROW = "grid grid-cols-[minmax(0,1fr)_3.25rem_4.25rem_4rem] items-center gap-x-2 sm:grid-cols-[minmax(0,1fr)_5rem_6rem_6rem]";
+const FIGURE = "text-right text-xs tabular-nums text-neutral-300";
 
-const Stat: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <div className="min-w-0">
-    <p className="text-[10px] text-neutral-500">{label}</p>
-    <p className="truncate text-xs font-medium tabular-nums text-neutral-200">{value}</p>
-  </div>
+const Name: React.FC<{ icon: LucideIcon; bad?: boolean; name: string; about: React.ReactNode }> = ({ icon: Icon, bad, name, about }) => (
+  <span className="flex min-w-0 items-center gap-3">
+    <Icon size={16} aria-hidden className={cn("shrink-0", bad ? "text-danger" : "text-neutral-500")} />
+    <span className="min-w-0">
+      <span className="block truncate text-ui font-medium text-neutral-100">{name}</span>
+      <span className="block truncate text-xs text-neutral-500">{about}</span>
+    </span>
+  </span>
 );
 
-const CoreCard: React.FC<{
-  role: SystemProcessRole;
-  proc: SystemProcessInfo | undefined;
-  now: number;
-  selected: boolean;
-  onSelect: (pid: number) => void;
-}> = ({ role, proc, now, selected, onSelect }) => {
-  const Icon = ROLE_ICON[role];
-  const status = health(proc);
-  return (
-    <button
-      type="button"
-      disabled={!proc}
-      onClick={() => proc && onSelect(proc.pid)}
-      title={proc ? `${ROLE_ABOUT[role]} Show PID ${proc.pid} in the process list.` : ROLE_ABOUT[role]}
-      className={cn(
-        "group relative flex min-w-0 flex-col gap-2.5 overflow-hidden rounded-xl border px-3.5 py-3 text-left",
-        "transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-info",
-        selected
-          ? "border-info/60 bg-info-soft/25"
-          : "border-info-900/50 bg-info-soft/10 hover:border-info-900 hover:bg-info-soft/20 active:bg-info-soft/30",
-        !proc && "cursor-default border-danger-900/60 bg-danger-soft/15"
-      )}
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <span
-          className={cn(
-            "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
-            proc ? "bg-info-soft/40 text-info" : "bg-danger-soft/40 text-danger"
-          )}
-        >
-          <Icon size={15} />
-        </span>
-        {/* The state shares the PID's line, so a narrow card never cuts the role's name. */}
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-neutral-100" title={ROLE_LABEL[role]}>
-            {ROLE_LABEL[role]}
-          </p>
-          <p className="flex min-w-0 items-center gap-1.5 text-[10px] tabular-nums text-neutral-500">
-            <span className="truncate">{proc ? `PID ${proc.pid}` : "—"}</span>
-            <span aria-hidden className="text-neutral-700">
-              ·
-            </span>
-            <span className="flex shrink-0 items-center gap-1 text-neutral-400">
-              <span className={cn("h-1.5 w-1.5 rounded-full", DOT[status.tone])} />
-              {status.label}
-            </span>
-          </p>
-        </div>
-      </div>
-      <div className="grid grid-cols-3 gap-2">
-        <Stat label="CPU" value={formatCpu(proc?.cpuPercent)} />
-        <Stat label="Memory" value={proc ? formatBytes(proc.rssBytes) : "—"} />
-        <Stat label="Uptime" value={proc?.startedAt ? formatDuration((now - proc.startedAt) / 1000) : "—"} />
-      </div>
-    </button>
-  );
-};
-
 /**
- * The processes Orquester cannot work without — the daemon and the agent host
- * (and the tmux server, where sessions run under one) — pinned above the
- * table so no sort or filter can push them out of sight, plus the footprint of
- * everything the daemon runs. Clicking a card selects that row in the table.
+ * The processes Orquester cannot work without: the daemon and the agent host
+ * (and the tmux server, where sessions run under one), pinned above the table
+ * so no sort or filter can push them out of sight, then the footprint of
+ * everything the daemon runs. A row opens that process in the table.
  */
 export const OrquesterCore: React.FC<{
   snapshot: SystemProcessesResponse;
@@ -119,40 +60,66 @@ export const OrquesterCore: React.FC<{
   const totals = managedTotals(snapshot.processes);
   const now = Date.now();
   // A daemon that predates role tags (and the `managed` flag that came with
-  // them) cannot name its agent host; a "Not running" card would be a lie.
+  // them) cannot name its agent host; a "Not running" row would be a lie.
   const tagsRoles = snapshot.processes.some((proc) => proc.managed !== undefined);
   const roles: SystemProcessRole[] = ["daemon"];
   if (tagsRoles) roles.push("agent-host");
   if (core.tmux) roles.push("tmux");
 
   return (
-    <div className={CARD_GRID}>
-      {roles.map((role) => (
-        <CoreCard
-          key={role}
-          role={role}
-          proc={core[role]}
-          now={now}
-          selected={core[role] !== undefined && core[role]?.pid === selectedPid}
-          onSelect={onSelect}
-        />
-      ))}
-      <div className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/40 px-3.5 py-3">
-        <div className="flex items-center gap-2">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-neutral-800 text-neutral-400">
-            <Boxes size={15} />
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-neutral-100">Orquester total</p>
-            <p className="truncate text-[10px] text-neutral-500">Sessions, agents, children</p>
-          </div>
-        </div>
-        <div className="grid grid-cols-3 gap-2">
-          <Stat label="Processes" value={String(totals.count)} />
-          <Stat label="CPU" value={formatCpu(totals.cpuPercent)} />
-          <Stat label="Memory" value={formatBytes(totals.rssBytes)} />
-        </div>
+    <div>
+      <div className={cn(ROW, "border-b border-neutral-800 pb-1.5 text-xs text-neutral-500")} aria-hidden>
+        <span>Process</span>
+        <span className="text-right">CPU</span>
+        <span className="text-right">Memory</span>
+        <span className="text-right">Uptime</span>
       </div>
+      <ul className="divide-y divide-neutral-800/80">
+        {roles.map((role) => {
+          const proc = core[role];
+          const bad = trouble(proc);
+          const selected = proc !== undefined && proc.pid === selectedPid;
+          return (
+            <li key={role} className="py-0.5">
+              <button
+                type="button"
+                disabled={!proc}
+                onClick={() => proc && onSelect(proc.pid)}
+                title={proc ? `${ROLE_ABOUT[role]} Show PID ${proc.pid} in the process list.` : ROLE_ABOUT[role]}
+                className={cn(
+                  ROW,
+                  "-mx-2 w-[calc(100%+1rem)] rounded-md px-2 py-1.5 text-left transition-colors duration-150",
+                  "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                  selected ? "bg-neutral-800" : "enabled:active:bg-neutral-800/70 can-hover:enabled:hover:bg-neutral-900"
+                )}
+              >
+                <Name
+                  icon={ROLE_ICON[role]}
+                  bad={bad?.tone === "text-danger"}
+                  name={ROLE_LABEL[role]}
+                  about={
+                    <>
+                      {bad && <span className={cn("font-medium", bad.tone)}>{bad.label}</span>}
+                      {bad && proc && " · "}
+                      {proc && <span className="tabular-nums">PID {proc.pid}</span>}
+                      <span className="hidden sm:inline"> · {ROLE_ABOUT[role]}</span>
+                    </>
+                  }
+                />
+                <span className={FIGURE}>{formatCpu(proc?.cpuPercent)}</span>
+                <span className={FIGURE}>{proc ? formatBytes(proc.rssBytes) : "—"}</span>
+                <span className={FIGURE}>{proc?.startedAt ? formatDuration((now - proc.startedAt) / 1000) : "—"}</span>
+              </button>
+            </li>
+          );
+        })}
+        <li className={cn(ROW, "py-2")}>
+          <Name icon={Boxes} name="In total" about={<>{totals.count} processes<span className="hidden sm:inline"> with sessions, agents and their children</span></>} />
+          <span className={FIGURE}>{formatCpu(totals.cpuPercent)}</span>
+          <span className={FIGURE}>{formatBytes(totals.rssBytes)}</span>
+          <span />
+        </li>
+      </ul>
     </div>
   );
 };

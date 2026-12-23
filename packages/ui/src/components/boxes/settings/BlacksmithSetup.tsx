@@ -19,9 +19,11 @@ import {
   useBlacksmithSetup,
   useBoxes
 } from "../../../lib/boxes/store";
-import { Button } from "../../ui";
-import { Badge } from "../../settings/primitives";
+import { ActivityPulse, Button } from "../../ui";
+import { RowsSkeleton, SelectField } from "../../settings/primitives";
 import { ProviderTile } from "./ProviderTile";
+import { PROVIDER_ROW, RowChevron } from "./provider-row";
+import { StateBadge } from "./bits";
 import { providerSubline } from "./providers.logic";
 import {
   blacksmithAccounts,
@@ -36,16 +38,13 @@ import {
 
 const STEP_ICON: Record<BlacksmithSetupStepState, React.ReactNode> = {
   todo: <Circle size={14} className="text-neutral-600" />,
-  running: <Loader2 size={14} className="animate-spin text-info" />,
+  running: <ActivityPulse active size={12} />,
   ok: <CheckCircle2 size={14} className="text-ok" />,
   "action-needed": <AlertTriangle size={14} className="text-warn" />,
   failed: <XCircle size={14} className="text-danger" />
 };
 
 const NEW_ORG_URL = "https://github.com/account/organizations/new";
-
-const selectClass =
-  "h-7 min-w-0 max-w-full rounded-md border border-neutral-700 bg-neutral-900 px-1.5 text-base text-neutral-100 disabled:opacity-50 sm:text-xs";
 
 /**
  * Re-read the setup while a step runs (the daemon sends no event for it): on
@@ -98,26 +97,30 @@ export const BlacksmithRow: React.FC<{ provider: BoxProviderInfo }> = ({ provide
 
   return (
     <div>
-      <div className="flex items-center gap-3 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
         <button
           type="button"
           aria-expanded={open}
           aria-label={`${provider.label} setup`}
           onClick={() => setOpen((value) => !value)}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          className={PROVIDER_ROW}
         >
           <ProviderTile provider={provider} />
           <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium text-neutral-100">{provider.label} (macOS and Linux)</span>
-            <span className="block truncate text-xs text-neutral-500">
+            <span className="block text-ui font-medium text-neutral-100 max-sm:text-sm">{provider.label} (macOS and Linux)</span>
+            <span className="block text-pretty text-xs text-neutral-500">
               {subline || "macOS and Linux boxes as GitHub Actions jobs in your org"}
             </span>
           </span>
+          {status.kind === "pill" && (
+            <>
+              <StateBadge tone={status.tone}>{status.label}</StateBadge>
+              <RowChevron open={open} />
+            </>
+          )}
         </button>
-        {status.kind === "pill" ? (
-          <Badge tone={status.tone}>{status.label}</Badge>
-        ) : (
-          <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+        {status.kind !== "pill" && (
+          <Button size="sm" variant="secondary" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
             Set up
           </Button>
         )}
@@ -155,8 +158,8 @@ const BlacksmithChecklist: React.FC<{ setup: BlacksmithSetupResponse | null }> =
 
   if (!setup) {
     return (
-      <div className="flex items-center gap-2 border-t border-neutral-800/80 px-4 py-3 text-xs text-neutral-500">
-        <Loader2 size={12} className="animate-spin" /> Loading the setup…
+      <div className="sm:pl-12">
+        <RowsSkeleton rows={2} label="Loading the setup" />
       </div>
     );
   }
@@ -180,13 +183,13 @@ const BlacksmithChecklist: React.FC<{ setup: BlacksmithSetupResponse | null }> =
     switch (step.id) {
       case "account":
         return github.length === 0 ? (
-          <Button size="sm" variant="outline" onClick={() => openSettings("git-hosting")}>
+          <Button size="sm" variant="secondary" onClick={() => openSettings("git-hosting")}>
             <Settings2 size={12} /> Connect a GitHub account
           </Button>
         ) : (
-          <select
+          <SelectField
             aria-label="GitHub account"
-            className={selectClass}
+            wrapClassName="w-56"
             disabled={busy !== null}
             value={setup.gitAccountId ?? ""}
             onChange={(e) => e.target.value && save({ gitAccountId: e.target.value })}
@@ -197,18 +200,18 @@ const BlacksmithChecklist: React.FC<{ setup: BlacksmithSetupResponse | null }> =
                 {account.label} ({account.login})
               </option>
             ))}
-          </select>
+          </SelectField>
         );
       case "org":
         if (!blacksmithCanPickOrg(setup)) return null;
         if (ownersError) return <span className="text-danger">{ownersError}</span>;
-        if (owners === null) return <Loader2 size={12} className="animate-spin text-neutral-500" />;
+        if (owners === null) return <Loader2 size={12} className="animate-spin motion-reduce:animate-none text-neutral-500" />;
         return (
           <span className="flex flex-wrap items-center gap-2">
             {orgs.length > 0 && (
-              <select
+              <SelectField
                 aria-label="GitHub organization"
-                className={selectClass}
+                wrapClassName="w-56"
                 disabled={busy !== null}
                 value={setup.org ?? ""}
                 onChange={(e) => e.target.value && save({ org: e.target.value })}
@@ -219,7 +222,7 @@ const BlacksmithChecklist: React.FC<{ setup: BlacksmithSetupResponse | null }> =
                     {org.label}
                   </option>
                 ))}
-              </select>
+              </SelectField>
             )}
             <ActionLink href={step.actionUrl ?? NEW_ORG_URL}>{orgs.length > 0 ? "New org" : "Create an org on GitHub"}</ActionLink>
           </span>
@@ -228,25 +231,25 @@ const BlacksmithChecklist: React.FC<{ setup: BlacksmithSetupResponse | null }> =
         return step.state === "action-needed" || step.state === "failed" ? (
           <span className="flex flex-wrap items-center gap-2">
             {step.actionUrl && <ActionLink href={step.actionUrl}>Open GitHub</ActionLink>}
-            <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => save({})}>
+            <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => save({})}>
               <RefreshCw size={12} /> Check again
             </Button>
           </span>
         ) : null;
       case "repo":
         return blacksmithCanRetry(step) ? (
-          <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => save({})}>
-            {busy === "save" ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} Retry
+          <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => save({})}>
+            {busy === "save" ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RefreshCw size={12} />} Retry
           </Button>
         ) : setup.repo ? (
-          <span className="font-mono text-[11px] text-neutral-400 [overflow-wrap:anywhere]">{setup.repo}</span>
+          <span className="font-mono text-xs text-neutral-400 [overflow-wrap:anywhere]">{setup.repo}</span>
         ) : null;
       case "test":
         return step.state === "running" ? (
           <span className="text-neutral-500">Starting a box, waiting for it to connect, destroying it (about 2 minutes)…</span>
         ) : (
-          <Button size="sm" variant="outline" disabled={busy !== null || !blacksmithCanTest(setup)} onClick={test}>
-            {busy === "test" && <Loader2 size={12} className="animate-spin" />}
+          <Button size="sm" variant="secondary" disabled={busy !== null || !blacksmithCanTest(setup)} onClick={test}>
+            {busy === "test" && <Loader2 size={12} className="animate-spin motion-reduce:animate-none" />}
             {step.state === "ok" || step.state === "failed" ? "Run the test again" : "Run test"}
           </Button>
         );
@@ -254,19 +257,19 @@ const BlacksmithChecklist: React.FC<{ setup: BlacksmithSetupResponse | null }> =
   };
 
   return (
-    <div className="space-y-2 border-t border-neutral-800/80 bg-neutral-950/40 px-4 py-3">
-      <ol aria-label="Blacksmith setup" className="space-y-2.5">
-        {setup.steps.map((step, index) => {
+    <div className="space-y-2 px-4 pb-4 pt-1 animate-rise motion-reduce:animate-none sm:pl-16">
+      <ol aria-label="Blacksmith setup" className="space-y-3">
+        {setup.steps.map((step) => {
           const node = control(step);
           return (
             <li key={step.id} className="flex gap-2.5 text-xs">
-              <span className="mt-px shrink-0" aria-label={step.state}>
+              <span className="flex h-4 w-4 shrink-0 items-center justify-center" aria-label={step.state}>
                 {STEP_ICON[step.state]}
               </span>
-              <div className="min-w-0 flex-1 space-y-1">
-                <p className={cn("text-neutral-200", step.state === "todo" && "text-neutral-400")}>
-                  {index + 1}. {step.label}
-                  {(step.id === "repo" || step.id === "test") && <span className="text-neutral-500"> · automatic</span>}
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <p className={cn("font-medium text-neutral-100", step.state === "todo" && "text-neutral-400")}>
+                  {step.label}
+                  {(step.id === "repo" || step.id === "test") && <span className="font-normal text-neutral-500"> · automatic</span>}
                 </p>
                 {step.message && (
                   <p className={cn("leading-relaxed [overflow-wrap:anywhere]", step.state === "failed" ? "text-danger" : "text-neutral-500")}>
@@ -289,7 +292,7 @@ const ActionLink: React.FC<{ href: string; children: React.ReactNode }> = ({ hre
     href={href}
     target="_blank"
     rel="noreferrer"
-    className="inline-flex items-center gap-1 text-neutral-300 underline underline-offset-2 hover:text-neutral-100"
+    className="inline-flex items-center gap-1 rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:py-2.5"
   >
     {children} <ExternalLink size={11} />
   </a>

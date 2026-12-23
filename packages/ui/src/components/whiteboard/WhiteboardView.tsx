@@ -1,6 +1,7 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
-import { Button } from "../ui";
+import { FileWarning, RefreshCw } from "lucide-react";
+import { Button, Skeleton } from "../ui";
+import { EmptyState } from "../main/EmptyState";
 import { useApi } from "../../context/orquester-context";
 import { useAppStore } from "../../store/app";
 import { ApiError } from "../../lib/api-client";
@@ -75,7 +76,12 @@ export const WhiteboardView: React.FC<{ path: string; title: string; active: boo
         setLoad({ status: "ready", text, generation: generation.current });
       } catch (err) {
         if (signal?.aborted || reloadOnly) return;
-        setLoad({ status: "error", message: errorText(err) });
+        // The daemon answers 400 when the path itself no longer resolves, 404 when only the file is gone.
+        const gone = err instanceof ApiError && (err.status === 400 || err.status === 404);
+        setLoad({
+          status: "error",
+          message: gone ? "The file may have been moved, renamed or deleted." : errorText(err)
+        });
       }
     },
     [path]
@@ -144,22 +150,25 @@ export const WhiteboardView: React.FC<{ path: string; title: string; active: boo
   );
 
   if (load.status === "loading") {
-    return <Centered><Loader2 size={16} className="animate-spin motion-reduce:animate-none" /> Opening whiteboard…</Centered>;
+    return <BoardSkeleton label="Opening whiteboard" />;
   }
   if (load.status === "error") {
     return (
-      <Centered>
-        <AlertTriangle size={16} className="text-warn" />
-        <span className="max-w-md text-center [overflow-wrap:anywhere]">Could not open {nameOf(path)}: {load.message}</span>
-        <Button size="sm" variant="outline" onClick={() => void read(false)} className="coarse:h-10 coarse:px-4">
-          <RefreshCw size={13} /> Retry
-        </Button>
-      </Centered>
+      <EmptyState
+        icon={<FileWarning size={28} strokeWidth={1.5} />}
+        title={`Could not open ${nameOf(path)}`}
+        description={load.message}
+        action={
+          <Button variant="secondary" onClick={() => void read(false)}>
+            <RefreshCw size={13} aria-hidden /> Try again
+          </Button>
+        }
+      />
     );
   }
   return (
     <div className="orq-whiteboard relative h-full w-full">
-      <Suspense fallback={<Centered><Loader2 size={16} className="animate-spin motion-reduce:animate-none" /> Loading Excalidraw…</Centered>}>
+      <Suspense fallback={<BoardSkeleton label="Loading Excalidraw" />}>
         <ExcalidrawBoard
           key={load.generation}
           initialText={load.text}
@@ -176,8 +185,11 @@ export const WhiteboardView: React.FC<{ path: string; title: string; active: boo
   );
 };
 
-const Centered: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div role="status" className="flex h-full w-full flex-col items-center justify-center gap-3 overflow-y-auto px-6 py-4 text-center text-sm text-neutral-400">
-    {children}
+/** The board on its way: Excalidraw's own menu, toolbar and zoom, where they will be. */
+const BoardSkeleton: React.FC<{ label: string }> = ({ label }) => (
+  <div role="status" aria-label={label} className="relative h-full w-full animate-pulse motion-reduce:animate-none">
+    <Skeleton className="absolute left-4 top-4 h-9 w-9 rounded-lg max-sm:hidden" />
+    <Skeleton className="absolute left-1/2 top-4 h-11 w-[min(30rem,calc(100%-2rem))] -translate-x-1/2 rounded-lg sm:w-[min(30rem,calc(100%-9rem))]" />
+    <Skeleton className="absolute bottom-4 left-4 h-9 w-32 rounded-lg" />
   </div>
 );

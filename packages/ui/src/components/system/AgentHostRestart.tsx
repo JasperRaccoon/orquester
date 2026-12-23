@@ -3,7 +3,7 @@ import { Loader2, RotateCcw, Square } from "lucide-react";
 import type { AgentHostRestartBlocker } from "@orquester/api/agent-chat";
 import { useApi } from "../../context/orquester-context";
 import { Badge, Notice, SettingsSection } from "../settings/primitives";
-import { Button, ConfirmDialog } from "../ui";
+import { Button, ConfirmDialog, Skeleton } from "../ui";
 import {
   blockerAgeSeconds,
   blockerKindLabel,
@@ -81,16 +81,16 @@ export const AgentHostRestart: React.FC<{ live: boolean }> = ({ live }) => {
         }
         title={action === "task" ? "Stop this task alone" : "End this chat's session, and everything it runs"}
       >
-        {busy ? <Loader2 size={12} className="animate-spin" /> : <Square size={11} />}
+        {busy ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <Square size={11} />}
         {action === "task" ? "Stop it" : "Stop session"}
       </Button>
     );
   };
 
   const blockerList = (groups: RestartBlockerGroup[], label: string): React.ReactNode => (
-    <ul className="space-y-2" aria-label={label}>
+    <ul className="divide-y divide-neutral-800/80" aria-label={label}>
       {groups.map((group) => (
-        <li key={group.threadId} className="rounded-lg border border-neutral-800 px-3 py-2">
+        <li key={group.threadId} className="py-2">
           <p className="mb-1 truncate font-medium text-neutral-200" title={group.threadId}>
             {group.label}
           </p>
@@ -109,7 +109,7 @@ export const AgentHostRestart: React.FC<{ live: boolean }> = ({ live }) => {
                     )}
                     {age !== null && <span className="tabular-nums text-neutral-500">{formatDuration(age)}</span>}
                     {blocker.command !== undefined && blocker.command !== name && (
-                      <code className="max-w-full truncate rounded bg-neutral-950 px-1.5 py-0.5 text-[11px] text-neutral-400">
+                      <code className="max-w-full truncate rounded bg-neutral-900 px-1.5 py-0.5 text-micro text-neutral-400">
                         {blocker.command}
                       </code>
                     )}
@@ -128,21 +128,21 @@ export const AgentHostRestart: React.FC<{ live: boolean }> = ({ live }) => {
     <SettingsSection
       bare
       title="Agent host"
-      description="The process that runs every agent chat. It updates automatically after a deploy, without stopping the chats that are working."
+      description="Runs every agent chat. After a deploy it updates on its own, without stopping the chats that are working."
       actions={
         <Button variant="outline" size="sm" disabled={!data || restarting} onClick={() => setConfirmRestart(true)}>
-          {restarting ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}
+          {restarting ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RotateCcw size={12} />}
           Restart agent host now
         </Button>
       }
     >
-      <div className="space-y-3 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-3 text-xs text-neutral-300">
+      <div className="space-y-3 text-xs text-neutral-300">
         {data ? (
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={data.state === "healthy" ? "ok" : "warn"}>{data.state}</Badge>
-            {data.pid !== null && <span className="tabular-nums text-neutral-500">pid {data.pid}</span>}
+            <Badge tone={data.state === "healthy" ? "ok" : "warn"}>{data.state.charAt(0).toUpperCase() + data.state.slice(1)}</Badge>
+            {data.pid !== null && <span className="tabular-nums text-neutral-500">PID {data.pid}</span>}
             <span className="text-neutral-500">
-              code <code className="text-neutral-300">{shortCodeStamp(data.codeStamp)}</code>
+              Code <code className="text-neutral-300">{shortCodeStamp(data.codeStamp)}</code>
               {pending && (
                 <>
                   {" "}→ <code className="text-neutral-300">{shortCodeStamp(data.checkoutCodeStamp)}</code>
@@ -155,9 +155,9 @@ export const AgentHostRestart: React.FC<{ live: boolean }> = ({ live }) => {
             Could not read the agent host's status: {status.error}
           </p>
         ) : (
-          <p className="flex items-center gap-2 text-neutral-500">
-            <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> Reading the agent host…
-          </p>
+          <div role="status" aria-label="Reading the agent host" className="animate-pulse py-1 motion-reduce:animate-none">
+            <Skeleton className="w-56" />
+          </div>
         )}
 
         {/* "starting" names the step under way (an update's switch takes seconds), not a problem. */}
@@ -216,14 +216,14 @@ export const AgentHostRestart: React.FC<{ live: boolean }> = ({ live }) => {
           return (
             <section
               key={host.generation}
-              className="space-y-2 rounded-lg border border-neutral-800 px-3 py-2"
+              className="space-y-2 border-t border-neutral-800 pt-3"
               aria-label={`Previous version ${host.generation}`}
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium text-neutral-200">
                   Previous version, finishing {host.threads.length} {host.threads.length === 1 ? "chat" : "chats"}
                 </span>
-                {host.pid !== null && <span className="tabular-nums text-neutral-500">pid {host.pid}</span>}
+                {host.pid !== null && <span className="tabular-nums text-neutral-500">PID {host.pid}</span>}
                 <span className="text-neutral-500">
                   code <code className="text-neutral-300">{shortCodeStamp(host.codeStamp)}</code>
                 </span>

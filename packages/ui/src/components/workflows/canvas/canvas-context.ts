@@ -73,6 +73,8 @@ export interface BlockNodeData extends Record<string, unknown> {
   runView: boolean;
   /** Output handles that already have an edge. */
   connected: readonly string[];
+  /** Something leads into it. */
+  fed: boolean;
   /** Pinned output (test runs use it). */
   pinned: boolean;
   /** The pulsing "+" of a brand-new workflow. */
@@ -89,6 +91,8 @@ export interface EdgeData extends Record<string, unknown> {
   label: string | null;
   overlay: OverlayEdgeState | null;
   runView: boolean;
+  /** Its target waits (on a person, a clock) rather than works: nothing travels along it. */
+  parked?: boolean;
   /** A loop edge (spec 2026-11-10 §7.4): drawn dashed, back over the blocks it runs again, always labelled. */
   loop?: EdgeLoopData | null;
   /** The validator's worst problem on this edge. */
@@ -110,3 +114,21 @@ export interface EdgeLoopData {
 
 /** The invisible hit area of a handle is this wide; edges attach at its centre. */
 export const HANDLE_HIT = 28;
+/** The input port and a plain block's output, from the card's top: its header's centre line. */
+export const HANDLE_TOP = 30;
+
+/** The part of React Flow's node store `blockAt` reads. */
+type PlacedNodes = ReadonlyMap<
+  string,
+  { type?: string; internals: { positionAbsolute: { x: number; y: number } }; measured?: { width?: number; height?: number } }
+>;
+
+/** The block whose card holds a flow point: a connection may be dropped anywhere on it, not only on its port. */
+export function blockAt(nodes: PlacedNodes, point: { x: number; y: number }): string | null {
+  for (const [id, node] of nodes) {
+    if (node.type !== "block") continue;
+    const { x, y } = node.internals.positionAbsolute;
+    if (point.x >= x && point.y >= y && point.x <= x + (node.measured?.width ?? 0) && point.y <= y + (node.measured?.height ?? 0)) return id;
+  }
+  return null;
+}

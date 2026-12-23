@@ -352,6 +352,7 @@ test("rows: title, owner, cost, state and countdown", () => {
   assert.equal(boxOwner(box({ purpose: "temporary", project: null })), "Agent chat");
   assert.equal(boxCostLine(box()), "$0.0119/h · $0.42 so far");
   assert.equal(boxCostLine(box({ hourlyUsd: null, estimatedCostUsd: 0 })), "$0.00 so far");
+  assert.equal(boxCostLine(box({ state: "destroyed" })), "$0.42 in total");
   assert.deepEqual(boxStateView(box({ state: "unreachable", stateReason: "Reconnecting…" })), {
     tone: "warn",
     label: "Reconnecting…",

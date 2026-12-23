@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Check, Circle, Copy, Loader2, Minus, X } from "lucide-react";
+import { Check, Copy, Minus, X } from "lucide-react";
 import { useAppStore } from "../../store/app";
 import { useOrquester } from "../../context/orquester-context";
+import { ActivityPulse } from "../ui/activity-pulse";
+import { Button } from "../ui/button";
 import { copyText } from "../../lib/clipboard";
 import {
   connectionDiagnosticsText,
@@ -16,9 +18,9 @@ const RUNNING: ProbeResult = { outcome: "running", summary: "checking…" };
 
 const ProbeRow: React.FC<{ label: string; probe: ProbeResult }> = ({ label, probe }) => (
   <li className="flex items-start gap-2">
-    <span className="mt-0.5 shrink-0">
+    <span className="flex h-4 w-3 shrink-0 items-center justify-center">
       {probe.outcome === "running" ? (
-        <Loader2 size={12} className="animate-spin text-neutral-400" />
+        <ActivityPulse size={9} />
       ) : probe.outcome === "ok" ? (
         <Check size={12} className="text-ok" />
       ) : probe.outcome === "failed" ? (
@@ -98,53 +100,43 @@ export const ConnectionDiagnosisDetails: React.FC<{
   };
 
   return (
-    <div className="w-full space-y-2.5 rounded-xl border border-neutral-700 bg-neutral-900/95 p-3 text-xs shadow-xl shadow-black/40 backdrop-blur">
-      {diagnosis ? (
-        <>
-          <p className="text-sm font-medium text-neutral-100">{diagnosis.headline}</p>
-          <ul className="space-y-1 text-neutral-300">
-            {diagnosis.steps.map((step) => (
-              <li key={step} className="flex gap-2">
-                <Circle size={5} className="mt-1.5 shrink-0 fill-current text-neutral-500" />
-                <span>{step}</span>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : (
-        <p className="text-sm text-neutral-200">Trying to reach the server again.</p>
+    <div className="space-y-3 border-t border-neutral-800 px-3 pb-3 pt-2.5 text-xs short:max-h-[30vh] short:overflow-y-auto short:overscroll-contain animate-fade-in motion-reduce:animate-none">
+      {diagnosis && diagnosis.steps.length > 0 ? (
+        <ul className="list-disc space-y-1 pl-4 text-neutral-200 marker:text-neutral-500">
+          {diagnosis.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ul>
+      ) : diagnosis ? null : (
+        <p className="text-neutral-200">Trying to reach the server again.</p>
       )}
 
-      <ul className="space-y-1 border-t border-neutral-800 pt-2">
+      <ul className="space-y-1">
         <ProbeRow label="HTTP" probe={http} />
         <ProbeRow label="WebSocket" probe={ws} />
       </ul>
 
       {diagnosis && diagnosis.facts.length > 0 && (
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 border-t border-neutral-800 pt-2 text-neutral-400">
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-neutral-400">
           {diagnosis.facts.map(([label, value]) => (
             <React.Fragment key={label}>
-              <dt className="text-neutral-500">{label}</dt>
-              <dd className="min-w-0 break-words font-mono text-[11px] text-neutral-300">{value}</dd>
+              <dt>{label}</dt>
+              <dd className="min-w-0 break-words font-mono text-micro leading-4 text-neutral-300">{value}</dd>
             </React.Fragment>
           ))}
         </dl>
       )}
 
-      <div className="flex items-center justify-end gap-2 border-t border-neutral-800 pt-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <Button variant="outline" size="sm" onClick={() => void copy()}>
+          <Copy size={12} aria-hidden />
+          Copy diagnostics
+        </Button>
         {copied && (
-          <span className={copied === "ok" ? "text-ok" : "text-danger"}>
-            {copied === "ok" ? "Copied — no passwords or tokens included." : "Could not copy."}
+          <span role="status" className={copied === "ok" ? "text-ok" : "text-danger"}>
+            {copied === "ok" ? "Copied. No passwords or tokens included." : "Could not copy."}
           </span>
         )}
-        <button
-          type="button"
-          onClick={() => void copy()}
-          className="inline-flex items-center gap-1.5 rounded-full border border-neutral-700 px-3 py-1 text-xs text-neutral-200 hover:bg-neutral-800 coarse:py-2"
-        >
-          <Copy size={12} />
-          Copy diagnostics
-        </button>
       </div>
     </div>
   );

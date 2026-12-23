@@ -4,6 +4,7 @@
 import React from "react";
 import { Code, Maximize2, Workflow } from "lucide-react";
 
+import { ActivityPulse } from "../../../ui/activity-pulse";
 import { Modal, ModalCloseButton } from "../../../ui/modal";
 import { ChatIconButton } from "../../primitives";
 import { CodeBlock } from "./CodeBlock";
@@ -188,13 +189,13 @@ function DiagramBody({
     // The header's "Expand diagram" is the one control assistive tech and the
     // keyboard get; the diagram itself is a mouse shortcut for it, so it is
     // out of the tab order and hidden from the accessibility tree.
-    <div role="img" aria-label="Mermaid diagram" className="ac-mermaid ac-scroll-thin overflow-x-auto px-[0.9rem] pb-[0.8rem] pt-1">
+    <div role="img" aria-label="Mermaid diagram" className="ac-mermaid ac-scroll-thin overflow-x-auto px-4 pb-4 pt-1">
       <button
         type="button"
         tabIndex={-1}
         aria-hidden="true"
         onClick={onExpand}
-        className="block w-full cursor-zoom-in rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-neutral-500"
+        className="block w-full cursor-zoom-in rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
       >
         <span ref={hostRef} className="flex w-full justify-center" />
       </button>
@@ -218,8 +219,8 @@ function ExpandedDiagram({ svg, onClose }: { svg: SVGSVGElement; onClose: () => 
   return (
     <Modal open onClose={onClose} className="max-w-6xl">
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3">
-          <span className="truncate text-sm text-neutral-200">Mermaid diagram</span>
+        <div className="flex h-12 shrink-0 items-center justify-between gap-3 pl-4 pr-2.5">
+          <h2 className="truncate text-sm font-medium text-neutral-100">Mermaid diagram</h2>
           <ModalCloseButton onClose={onClose} />
         </div>
         <div className="ac-scroll-thin min-h-0 flex-1 overflow-auto overscroll-contain p-3">
@@ -259,7 +260,7 @@ function SourceWithNotice({
       streaming={false}
       mode={mode}
       notice={
-        <div className="flex items-center justify-between gap-2 px-[0.9rem] pb-1 pt-1">
+        <div className="flex items-center justify-between gap-2 px-4 pb-1 pt-1">
           <p className="m-0 min-w-0 text-xs text-danger-300 [overflow-wrap:anywhere]">
             Unable to render diagram: {message}
           </p>
@@ -267,7 +268,7 @@ function SourceWithNotice({
             <button
               type="button"
               onClick={onRetry}
-              className="ac-press shrink-0 rounded-md px-2 py-0.5 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+              className="ac-press shrink-0 rounded-md px-2 py-0.5 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
             >
               Retry
             </button>
@@ -324,8 +325,12 @@ function SettledDiagram({
         streaming={false}
         mode={mode}
         body={
-          <div className="flex min-h-24 items-center justify-center px-3 pb-3 text-xs text-neutral-500">
-            Rendering diagram…
+          <div
+            role="status"
+            className="flex min-h-24 items-center justify-center gap-2 px-4 pb-4 text-xs text-neutral-400"
+          >
+            <ActivityPulse size={9} />
+            Drawing the diagram
           </div>
         }
       />

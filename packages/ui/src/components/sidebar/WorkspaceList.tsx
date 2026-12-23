@@ -4,8 +4,6 @@ import {
   Box,
   ChevronRight,
   ClipboardCopy,
-  Folder,
-  FolderOpen,
   FolderPlus,
   ListTodo,
   Plus,
@@ -15,17 +13,21 @@ import { cn } from "../../lib/cn";
 import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
 import {
   AdaptiveMenu,
+  Button,
   ConfirmDialog,
   ContextMenu,
   DropdownItem,
   DropdownSeparator,
+  IconButton,
+  Skeleton,
   type ContextMenuItem
 } from "../ui";
 import { useAppStore } from "../../store/app";
 import { copyText } from "../../lib/clipboard";
 import type { WorkspaceSummary } from "../../types";
 import { ArchivedFooter } from "./ArchivedFooter";
-import { CountPill, RowActionsButton, SectionHeader } from "./parts";
+import { Count, ROW, ROW_BUTTON, ROW_ICON, ROW_IDLE, ROW_ROOM_COUNTED, ROW_TRAILING, RowActions, RowActionsButton, SectionHeader } from "./parts";
+import { Unfold } from "./unfold";
 import { WorkspaceProjects, type InlineCreate } from "./WorkspaceProjects";
 import type { NewProjectPreset } from "./NewProjectModal";
 
@@ -60,7 +62,9 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
   onNewWorkspace
 }) => {
   const workspaces = useAppStore((s) => s.workspaces);
-  const loading = useAppStore((s) => s.workspacesLoading);
+  const loading = useAppStore((s) => s.workspacesLoading || s.connectionStatus === "connecting");
+  const connected = useAppStore((s) => s.connectionStatus === "connected");
+  const signedOut = useAppStore((s) => s.authRequired || s.authPrompt !== null);
   const accounts = useAppStore((s) => s.accounts);
   const currentWorkspace = useAppStore((s) => s.currentWorkspace);
   const openWorkspace = useAppStore((s) => s.openWorkspace);
@@ -90,12 +94,12 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
 
   const menuItems = (workspace: WorkspaceSummary): ContextMenuItem[] => [
     {
-      label: "New Project",
+      label: "New project",
       icon: <Box size={13} />,
       onClick: () => onCreate("project", workspace.name)
     },
     {
-      label: "New Folder",
+      label: "New folder",
       icon: <FolderPlus size={13} />,
       onClick: () => onCreate("folder", workspace.name)
     },
@@ -105,7 +109,7 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
       onClick: () => onCreate("todo", workspace.name)
     },
     {
-      label: "Copy Full Path",
+      label: "Copy full path",
       icon: <ClipboardCopy size={13} />,
       onClick: () => void copyText(workspace.path)
     },
@@ -123,61 +127,67 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
   ];
 
   return (
-    <section aria-label="Workspaces" className="space-y-1">
+    <section aria-label="Workspaces" className="space-y-px">
       <SectionHeader
         title="Workspaces"
-        count={visibleWorkspaces.length > 0 ? <CountPill>{visibleWorkspaces.length}</CountPill> : null}
+        count={visibleWorkspaces.length > 0 ? <Count>{visibleWorkspaces.length}</Count> : null}
       >
-        <AdaptiveMenu
-          trigger={
-            // A span: AdaptiveMenu wraps the trigger in its own <button>.
-            <span
-              aria-label="New"
-              title="New"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-9 coarse:w-9"
-            >
-              <Plus size={15} />
-            </span>
-          }
-          align="right"
-          width="w-48"
-          title="New"
-        >
-          {currentWorkspace && (
-            <>
-              <DropdownItem icon={<Box size={14} />} onClick={() => onCreate("project", currentWorkspace)}>
-                New Project
-              </DropdownItem>
-              <DropdownItem icon={<FolderPlus size={14} />} onClick={() => onCreate("folder", currentWorkspace)}>
-                New Folder
-              </DropdownItem>
-              <DropdownItem icon={<ListTodo size={14} />} onClick={() => onCreate("todo", currentWorkspace)}>
-                New to-do list
-              </DropdownItem>
-              <DropdownSeparator />
-            </>
-          )}
-          <DropdownItem icon={<FolderPlus size={14} />} onClick={onNewWorkspace}>
-            New Workspace
-          </DropdownItem>
-        </AdaptiveMenu>
+        {connected || visibleWorkspaces.length > 0 ? (
+          <AdaptiveMenu
+            trigger={
+              <IconButton label="New" className="h-6 w-6 rounded coarse:w-9">
+                <Plus size={15} />
+              </IconButton>
+            }
+            align="right"
+            width="w-48"
+            title="New"
+          >
+            {currentWorkspace && (
+              <>
+                <DropdownItem icon={<Box size={14} />} onClick={() => onCreate("project", currentWorkspace)}>
+                  New project
+                </DropdownItem>
+                <DropdownItem icon={<FolderPlus size={14} />} onClick={() => onCreate("folder", currentWorkspace)}>
+                  New folder
+                </DropdownItem>
+                <DropdownItem icon={<ListTodo size={14} />} onClick={() => onCreate("todo", currentWorkspace)}>
+                  New to-do list
+                </DropdownItem>
+                <DropdownSeparator />
+              </>
+            )}
+            <DropdownItem icon={<FolderPlus size={14} />} onClick={onNewWorkspace}>
+              New workspace
+            </DropdownItem>
+          </AdaptiveMenu>
+        ) : null}
       </SectionHeader>
 
       {loading && visibleWorkspaces.length === 0 && (
-        <div role="status" aria-label="Loading workspaces" className="space-y-1.5 px-1 py-1">
-          <div className="h-8 animate-pulse rounded-lg bg-neutral-800/50 motion-reduce:animate-none" />
-          <div className="h-8 w-4/5 animate-pulse rounded-lg bg-neutral-800/40 motion-reduce:animate-none" />
+        <div role="status" aria-label="Loading workspaces" className="animate-pulse space-y-1 px-2 py-1 motion-reduce:animate-none">
+          {["w-2/5", "w-3/5"].map((width) => (
+            <div key={width} className="flex h-7 items-center gap-2.5">
+              <Skeleton className="h-4 w-4 shrink-0" />
+              <Skeleton className={width} />
+            </div>
+          ))}
         </div>
       )}
-      {!loading && visibleWorkspaces.length === 0 && (
-        <button
-          type="button"
-          onClick={onNewWorkspace}
-          className="flex w-full items-center gap-2 rounded-lg border border-dashed border-neutral-800 px-3 py-2.5 text-left text-[13px] text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-3"
-        >
-          <FolderPlus size={15} className="shrink-0" />
-          Create your first workspace
-        </button>
+      {/* Without the server nobody knows whether there are any. */}
+      {!loading && !connected && visibleWorkspaces.length === 0 && (
+        <p className="px-2 pt-0.5 text-xs text-neutral-500">
+          {signedOut ? "Sign in to see your workspaces." : "They come back when the server answers."}
+        </p>
+      )}
+      {!loading && connected && visibleWorkspaces.length === 0 && (
+        <div className="space-y-2.5 px-2 pt-0.5">
+          <p className="text-xs text-neutral-500">A workspace is a folder of projects that share a git account.</p>
+          <Button size="sm" variant="secondary" onClick={onNewWorkspace}>
+            <FolderPlus size={14} aria-hidden />
+            Create your first workspace
+          </Button>
+        </div>
       )}
       {visibleWorkspaces.map((workspace) => {
         const label = accountLabel(workspace.gitAccountId);
@@ -186,69 +196,59 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
         // count sits next to, so counting them would promise rows the user
         // cannot see.
         const count = Math.max(0, workspace.projectCount - (workspace.archivedProjectCount ?? 0));
-        const FolderIcon = isOpen ? FolderOpen : Folder;
         return (
-          <div
-            key={workspace.path}
-            className={cn(
-              "rounded-xl transition-colors",
-              isOpen && "bg-neutral-900/70 pb-1.5 ring-1 ring-inset ring-neutral-800"
-            )}
-          >
-            <div
-              data-workspace-row={workspace.name}
-              {...press}
-              className={cn(
-                "group flex items-center rounded-xl transition-colors",
-                LONG_PRESS_SURFACE,
-                isOpen ? "text-neutral-100" : "text-neutral-300 hover:bg-neutral-800/60 hover:text-neutral-100"
-              )}
-            >
+          <div key={workspace.path}>
+            <div data-workspace-row={workspace.name} {...press} className={cn(ROW, LONG_PRESS_SURFACE, ROW_IDLE, isOpen && "text-neutral-100")}>
               <button
                 type="button"
                 aria-expanded={isOpen}
                 onClick={() => (isOpen ? closeWorkspace() : void openWorkspace(workspace.name))}
                 title={workspace.name}
-                className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-2 text-left text-[13px] font-medium focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5"
+                className={cn(ROW_BUTTON, ROW_ROOM_COUNTED, "h-8 font-medium coarse:h-11")}
               >
-                <ChevronRight
-                  size={14}
-                  aria-hidden
-                  className={cn(
-                    "shrink-0 text-neutral-500 transition-transform duration-150 motion-reduce:transition-none",
-                    isOpen && "rotate-90"
-                  )}
-                />
-                <FolderIcon size={16} aria-hidden className="shrink-0 text-neutral-400" />
+                <span className={cn(ROW_ICON, "text-neutral-500 can-hover:group-hover:text-neutral-300")}>
+                  <ChevronRight
+                    size={14}
+                    aria-hidden
+                    className={cn(
+                      "transition-transform duration-200 ease-out-expo motion-reduce:transition-none",
+                      isOpen && "rotate-90"
+                    )}
+                  />
+                </span>
                 <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
                 {label && (
-                  <span className="min-w-0 max-w-[40%] truncate text-[11px] font-normal text-neutral-500" title={`git account: ${label}`}>
+                  <span
+                    className={cn("min-w-0 max-w-[40%] truncate text-micro font-normal text-neutral-500", ROW_TRAILING)}
+                    title={`git account: ${label}`}
+                  >
                     {label}
                   </span>
                 )}
-                <CountPill>{count}</CountPill>
+                <Count className={ROW_TRAILING}>{count}</Count>
               </button>
-              <RowActionsButton
-                label={`Actions for ${workspace.name}`}
-                onOpen={(at) => setMenu({ ...at, workspace })}
-              />
+              <RowActions>
+                <RowActionsButton
+                  label={`Actions for ${workspace.name}`}
+                  onOpen={(at) => setMenu({ ...at, workspace })}
+                />
+              </RowActions>
             </div>
 
-            {isOpen && (
+            <Unfold open={isOpen}>
               <WorkspaceProjects
                 workspace={workspace.name}
                 creating={inlineCreate}
                 onCreatingDone={onInlineCreateDone}
+                onNewProject={() => onCreate("project", workspace.name)}
                 onCloneRepo={onCloneRepo && ((preset) => onCloneRepo(workspace.name, preset))}
               />
-            )}
+            </Unfold>
           </div>
         );
       })}
 
-      <div className="pt-1">
-        <ArchivedFooter scope="workspaces" />
-      </div>
+      <ArchivedFooter scope="workspaces" />
 
       {menu && (
         <ContextMenu

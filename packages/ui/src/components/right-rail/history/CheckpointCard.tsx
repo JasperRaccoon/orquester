@@ -11,10 +11,12 @@ import {
 } from "../../../lib/prompt-history/checkpoints.logic";
 import type { RewindOutcome, RewindPrompt } from "../../../lib/prompt-history/rewind.logic";
 import { rewindDroppedTurnCount } from "../../agent-chat/composer/RewindControl";
-import { railCardClass } from "../primitives";
+import { Button } from "../../ui/button";
+import { RailUnfold } from "../primitives";
 import {
   CHECKPOINT_FILES_SHOWN,
   checkpointMetaLabel,
+  fullStamp,
   moreFilesLabel,
   previewText,
   STARTED_BY_AGENT,
@@ -23,12 +25,12 @@ import {
   type Feedback
 } from "./history-format";
 import {
-  CardAction,
   DiffStat,
   DiffSummaryChip,
   FeedbackLine,
   RewindAction,
   RewindConfirm,
+  TimelineItem,
   useCardFeedback,
   useCardFocus,
   useRewindPhase,
@@ -53,7 +55,7 @@ function OriginLine({ origin, expanded }: { origin: CheckpointOrigin; expanded: 
       <span
         title={expanded ? undefined : preview}
         className={cn(
-          "mt-0.5 block text-xs leading-5 text-neutral-400",
+          "mt-0.5 block text-ui leading-5 text-neutral-300",
           expanded ? "line-clamp-3 [overflow-wrap:anywhere]" : "truncate"
         )}
       >
@@ -63,7 +65,7 @@ function OriginLine({ origin, expanded }: { origin: CheckpointOrigin; expanded: 
   }
   const text =
     origin.kind === "agent" ? STARTED_BY_AGENT : origin.kind === "plan" ? STARTED_BY_PLAN : STARTED_BY_UNLISTED;
-  return <span className="mt-0.5 block truncate text-xs italic leading-5 text-neutral-500">{text}</span>;
+  return <span className="mt-0.5 block truncate text-ui leading-5 text-neutral-500">{text}</span>;
 }
 
 function splitPath(path: string): { name: string; dir: string } {
@@ -88,7 +90,7 @@ function FileList({ files }: { files: readonly CheckpointFile[] }): React.ReactE
             <li
               key={file.path}
               title={file.path}
-              className="flex min-w-0 items-center gap-1.5 py-0.5 font-mono text-[11px] leading-4"
+              className="flex min-w-0 items-center gap-1.5 py-[3px] font-mono text-micro leading-4"
             >
               <span className="max-w-[65%] shrink-0 truncate text-neutral-200">{name}</span>
               <span className="min-w-0 flex-1 truncate text-neutral-500">{dir}</span>
@@ -98,7 +100,7 @@ function FileList({ files }: { files: readonly CheckpointFile[] }): React.ReactE
         })}
       </ul>
       {hidden > 0 ? (
-        <p className="mt-0.5 text-[11px] text-neutral-500">{moreFilesLabel(hidden)}</p>
+        <p className="mt-0.5 text-micro text-neutral-500">{moreFilesLabel(hidden)}</p>
       ) : null}
     </div>
   );
@@ -130,8 +132,9 @@ function CheckpointCardView(props: CheckpointCardViewProps): React.ReactElement 
   const { entry, expanded } = props;
   const sheet = props.variant === "sheet";
   return (
-    <div
-      className={railCardClass(expanded)}
+    <TimelineItem
+      point={entry.summary.fileCount > 0 ? "changes" : "turn"}
+      expanded={expanded}
       data-history-checkpoint={entry.key}
       data-expanded={expanded ? "true" : undefined}
       onKeyDown={
@@ -154,13 +157,13 @@ function CheckpointCardView(props: CheckpointCardViewProps): React.ReactElement 
         aria-expanded={expanded}
         onClick={props.onToggle}
         className={cn(
-          "block w-full rounded-xl px-3 text-left",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-          sheet ? "py-3" : "py-2.5"
+          "block w-full rounded-lg px-2.5 text-left",
+          "focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+          sheet ? "py-2.5" : "py-2 coarse:py-2.5"
         )}
       >
         <span className="flex items-center gap-2">
-          <span className="ac-tabular min-w-0 flex-1 truncate text-xs font-medium text-neutral-200">
+          <span title={fullStamp(entry.checkpoint.completedAt)} className="min-w-0 flex-1 truncate text-micro font-medium tabular-nums text-neutral-200">
             {props.meta}
           </span>
           <DiffSummaryChip summary={entry.summary} />
@@ -171,25 +174,34 @@ function CheckpointCardView(props: CheckpointCardViewProps): React.ReactElement 
         <OriginLine origin={entry.origin} expanded={expanded} />
       </button>
       {expanded ? (
-        <div className="space-y-2 px-3 pb-3">
-          <FileList files={entry.checkpoint.files} />
-          <div className="-mx-2 flex flex-wrap items-center gap-0.5">
-            <CardAction
-              sheet={sheet}
-              icon={<FileDiff size={13} strokeWidth={1.8} aria-hidden />}
-              label="View diff"
-              onClick={(event) => props.onViewDiff(event.currentTarget)}
-              title="The files this turn changed"
-            />
-            {props.rewind !== null ? <RewindAction rewind={props.rewind} sheet={sheet} /> : null}
-          </div>
-          {props.rewind !== null ? (
+        <RailUnfold className="space-y-2.5 px-2.5 pb-2.5 pt-1">
+          {props.rewind?.phase === "confirm" ? (
+            // One decision at a time: the confirm stands in for the rest of the card.
             <RewindConfirm rewind={props.rewind} text={rewindConfirmText(entry.origin)} />
-          ) : null}
+          ) : (
+            <>
+              <FileList files={entry.checkpoint.files} />
+              <Button
+                type="button"
+                variant="secondary"
+                title="The files this turn changed"
+                onClick={(event) => props.onViewDiff(event.currentTarget)}
+                className={cn("w-full", sheet && "h-10")}
+              >
+                <FileDiff size={14} strokeWidth={1.8} aria-hidden />
+                View diff
+              </Button>
+              {props.rewind !== null ? (
+                <div className="-mx-1 border-t border-neutral-800 pt-1.5">
+                  <RewindAction rewind={props.rewind} sheet={sheet} />
+                </div>
+              ) : null}
+            </>
+          )}
           <FeedbackLine feedback={props.feedback} />
-        </div>
+        </RailUnfold>
       ) : null}
-    </div>
+    </TimelineItem>
   );
 }
 

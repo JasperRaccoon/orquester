@@ -9,8 +9,12 @@ import {
   dropdownPanelMaxWidth,
   type DropdownRole
 } from "./dropdown-logic";
+import { Kbd } from "./kbd";
+import { leave } from "./leave";
+import { MenuTrigger } from "./menu-trigger";
 
 export interface DropdownProps {
+  /** What opens it: an `IconButton`, `Button` or `<button>` as it is, or content for a button of its own (`MenuTrigger`). */
   trigger: React.ReactNode;
   children: React.ReactNode;
   align?: "left" | "right";
@@ -53,7 +57,7 @@ export interface DropdownProps {
    */
   focusOnOpen?: boolean;
   /**
-   * Extra classes for the trigger `<button>`: a focus ring, or `min-w-0
+   * Extra classes for the trigger's button: a focus ring, or `min-w-0
    * shrink` so a trigger in a crowded flex row may shrink below its content
    * (its own content then truncates) — the goal chip in a 360 px status line.
    */
@@ -261,6 +265,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
     (node: HTMLDivElement | null) => {
       panelObserver.current?.disconnect();
       panelObserver.current = null;
+      if (!node) leave(panelRef.current, 90, [[panelRef.current, { opacity: 0 }]]);
       panelRef.current = node;
       if (!node) return;
       updatePosition();
@@ -322,15 +327,10 @@ export const Dropdown: React.FC<DropdownProps> = ({
 
   return (
     <>
-      <button
+      <MenuTrigger
         ref={triggerRef}
-        type="button"
-        className={cn(
-          "inline-flex app-no-drag rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-          // A finger gets at least a 40px target; the trigger itself keeps its look.
-          "coarse:min-h-10 coarse:min-w-10 coarse:items-center",
-          triggerClassName
-        )}
+        trigger={trigger}
+        className={triggerClassName}
         onClick={() => {
           // A click is decisive: it must not be undone by a hover timer that
           // was already in flight when the pointer arrived.
@@ -348,9 +348,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
         // The same, for a panel that takes focus when it opens.
         data-focus-on-open={focusOnOpen ? "true" : undefined}
         {...hoverProps}
-      >
-        {trigger}
-      </button>
+      />
       {open &&
         position &&
         createPortal(
@@ -373,8 +371,8 @@ export const Dropdown: React.FC<DropdownProps> = ({
             className={cn(
               // z-[120] so the panel sits above Modal (z-[100]) / BottomSheet
               // (z-[110]) when composed inside one — matches ContextMenu.
-              "z-[120] overflow-y-auto overscroll-contain rounded-md border border-neutral-800",
-              "bg-neutral-900 p-1 shadow-xl shadow-black/40 app-no-drag",
+              "z-[120] overflow-y-auto overscroll-contain rounded-lg border border-neutral-800",
+              "bg-neutral-900 p-1 shadow-xl app-no-drag",
               position.up ? "animate-menu-in-up" : "animate-menu-in",
               "motion-reduce:animate-none",
               focusOnOpen && "focus:outline-none",
@@ -394,11 +392,17 @@ export interface DropdownItemProps extends React.ButtonHTMLAttributes<HTMLButton
   icon?: React.ReactNode;
   /** Keep the menu open after activation (e.g. nested toggles). */
   keepOpen?: boolean;
+  /** A destructive action: red, and still red under the pointer. */
+  danger?: boolean;
+  /** The shortcut that does the same thing, at the row's end. */
+  shortcut?: string;
 }
 
 export const DropdownItem: React.FC<DropdownItemProps> = ({
   icon,
   keepOpen,
+  danger,
+  shortcut,
   className,
   children,
   onClick,
@@ -410,11 +414,14 @@ export const DropdownItem: React.FC<DropdownItemProps> = ({
       type="button"
       role="menuitem"
       className={cn(
-        "flex w-full min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-neutral-300",
-        // A finger gets a 40px row.
-        "coarse:py-2.5",
+        // The corner nests in the panel's (10px, less its 4px of padding).
+        "flex w-full min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-ui text-neutral-300",
+        // A finger gets a 40px row, and text to match.
+        "coarse:gap-2.5 coarse:py-2.5 coarse:text-sm",
         "transition-colors hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700",
         "focus:outline-none focus-visible:bg-neutral-800 focus-visible:text-neutral-100",
+        danger &&
+          "text-danger hover:bg-danger-500/10 hover:text-danger active:bg-danger-500/20 focus-visible:bg-danger-500/10 focus-visible:text-danger",
         "disabled:pointer-events-none disabled:opacity-40",
         className
       )}
@@ -426,14 +433,15 @@ export const DropdownItem: React.FC<DropdownItemProps> = ({
       }}
       {...props}
     >
-      {icon && <span className="flex h-4 w-4 shrink-0 items-center justify-center text-neutral-500">{icon}</span>}
+      {icon && <span className="flex h-4 w-4 shrink-0 items-center justify-center opacity-70">{icon}</span>}
       <span className="min-w-0 flex-1 truncate">{children}</span>
+      {shortcut && <Kbd>{shortcut}</Kbd>}
     </button>
   );
 };
 
 export const DropdownLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
+  <div className="px-2 pb-1 pt-2 text-xs font-medium text-neutral-400">
     {children}
   </div>
 );
@@ -443,5 +451,5 @@ export const DropdownSeparator: React.FC = () => (
 );
 
 export const DropdownEmpty: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="px-2 py-1.5 text-sm italic text-neutral-500">{children}</div>
+  <div className="px-2 py-1.5 text-ui text-neutral-500">{children}</div>
 );

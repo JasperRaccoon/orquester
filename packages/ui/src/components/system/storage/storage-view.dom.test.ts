@@ -375,7 +375,7 @@ describe("Host status → Storage", () => {
     assert.equal(remove.disabled, true);
     assert.ok(remove.textContent?.includes("/srv is a top-level system folder"));
     assert.equal(menuItem("Rename")!.disabled, true);
-    assert.equal(menuItem("Download as Zip")!.disabled, false);
+    assert.equal(menuItem("Download as zip")!.disabled, false);
   });
 
   it("a typed-confirm delete stays disabled until the exact name is typed, then sends it", async () => {
@@ -389,7 +389,7 @@ describe("Host status → Storage", () => {
     await click(menuItem("Delete")!);
 
     const confirm = () => buttons().find((b) => b.textContent?.trim() === "Delete" && b.getAttribute("role") !== "menuitem")!;
-    const input = doc().querySelector('input[placeholder="scratch"]') as HTMLInputElement;
+    const input = doc().querySelector('input[aria-label="Type scratch to confirm"]') as HTMLInputElement;
     assert.ok(input, "a field to type the name into");
     assert.equal(confirm().disabled, true);
     await type(input, "scratc");

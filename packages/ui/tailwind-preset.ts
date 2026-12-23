@@ -95,6 +95,65 @@ const status = {
 };
 
 /**
+ * The accent: the one hue that says "this acts", "this is chosen" or "this is
+ * working right now" — never decoration. Each scheme has its own (the stock
+ * one is the orchid of the app's icon), in `styles/globals.css`:
+ * - `accent` — text, icons and hairlines on a neutral surface;
+ * - `accent-solid` — a filled control (the one primary action of a view), with
+ *   `accent-ink` on it and `accent-solid-hover` under a pointer;
+ * - a wash is the solid with an alpha: `bg-accent-solid/15`.
+ */
+const accent = {
+  DEFAULT: "rgb(var(--accent) / <alpha-value>)",
+  solid: "rgb(var(--accent-solid) / <alpha-value>)",
+  "solid-hover": "rgb(var(--accent-solid-hover) / <alpha-value>)",
+  ink: "rgb(var(--accent-ink) / <alpha-value>)"
+};
+
+/**
+ * The type scale, by role. `lib/cn.ts` teaches these names to tailwind-merge.
+ * micro: metadata, counts, badges (the floor: nothing is smaller) · xs:
+ * secondary text, dense rows · ui: controls, rows, labels · sm: section titles,
+ * form text · read: chat and document prose · title / display: a view's name,
+ * a first-run screen.
+ */
+const fontSize = {
+  micro: ["0.6875rem", { lineHeight: "1rem", letterSpacing: "0.005em" }],
+  ui: ["0.8125rem", { lineHeight: "1.25rem" }],
+  read: ["0.9375rem", { lineHeight: "1.5rem" }],
+  title: ["1.125rem", { lineHeight: "1.5rem", letterSpacing: "-0.014em" }],
+  display: ["1.625rem", { lineHeight: "2rem", letterSpacing: "-0.024em" }]
+} satisfies Record<string, [string, { lineHeight: string; letterSpacing?: string }]>;
+
+/** Nested corners read as one family: a control (md) in a card (lg) in a pane (xl) in a dialog (2xl). */
+const borderRadius = {
+  sm: "0.3125rem",
+  DEFAULT: "0.375rem",
+  md: "0.5rem",
+  lg: "0.625rem",
+  xl: "0.875rem",
+  "2xl": "1.125rem",
+  "3xl": "1.5rem"
+};
+
+/** Elevation: a contact shadow plus a soft long one, weighted per mode (`--shadow-*`). */
+const shadow = (near: string, far: string) =>
+  `0 0 0 0.5px rgb(var(--shadow-rgb) / var(--shadow-near)), ${near} rgb(var(--shadow-rgb) / var(--shadow-near)), ${far} rgb(var(--shadow-rgb) / var(--shadow-far))`;
+const boxShadow = {
+  sm: "0 1px 2px rgb(var(--shadow-rgb) / var(--shadow-near))",
+  DEFAULT: shadow("0 1px 2px", "0 2px 6px -1px"),
+  md: shadow("0 1px 2px", "0 4px 12px -2px"),
+  lg: shadow("0 2px 4px", "0 10px 24px -6px"),
+  xl: shadow("0 2px 6px", "0 18px 40px -10px"),
+  "2xl": shadow("0 4px 10px", "0 32px 72px -16px")
+};
+
+const fontFamily = {
+  sans: ["var(--font-sans)"],
+  mono: ["var(--font-mono)"]
+};
+
+/**
  * Input- and height-aware variants. Screen width says nothing about the input:
  * a phone in landscape is wider than `md` yet still touch-driven and short.
  * - `coarse:` / `fine:` — primary pointer is touch / mouse (touch-target sizing).
@@ -134,7 +193,16 @@ const keyframes = {
     from: { opacity: "0", transform: "translateY(4px)" },
     to: { opacity: "1", transform: "none" }
   },
-  "orq-sheet-in": { from: { transform: "translateY(100%)" }, to: { transform: "none" } }
+  "orq-sheet-in": { from: { transform: "translateY(100%)" }, to: { transform: "none" } },
+  /** One bar of the activity pulse (`ui/activity-pulse.tsx`): an agent at work. */
+  "orq-beat": {
+    "0%, 100%": { transform: "scaleY(0.35)" },
+    "30%": { transform: "scaleY(1)" },
+    "60%": { transform: "scaleY(0.55)" }
+  },
+  /** The mascot's eyelids: shut for a moment once every few seconds. */
+  "orq-blink": { "0%, 94%, 100%": { transform: "scaleY(1)" }, "97%": { transform: "scaleY(0.08)" } },
+  "orq-float": { "0%, 100%": { transform: "translateY(0)" }, "50%": { transform: "translateY(-3px)" } }
 };
 
 const animation = {
@@ -144,14 +212,27 @@ const animation = {
   "menu-in-up": "orq-menu-in-up 140ms ease-out backwards",
   "sheet-in": "orq-sheet-in 240ms cubic-bezier(0.16, 1, 0.3, 1) backwards",
   /** A toast arriving in the column under the header: drops in from above. */
-  "toast-in": "orq-menu-in 200ms ease-out backwards"
+  "toast-in": "orq-menu-in 200ms ease-out backwards",
+  /** Content taking a place that was empty or loading: a view, a list, a result. */
+  rise: "orq-pop-in 260ms cubic-bezier(0.16, 1, 0.3, 1) backwards",
+  beat: "orq-beat 1100ms ease-in-out infinite",
+  blink: "orq-blink 5.2s ease-in-out infinite",
+  float: "orq-float 4.5s ease-in-out infinite"
 };
+
+/** `ease-out-expo`: arrivals and gliding selections. `duration-*` stays Tailwind's: 150 for feedback, 200–250 for a change of state. */
+const transitionTimingFunction = { "out-expo": "cubic-bezier(0.16, 1, 0.3, 1)" };
 
 export const orquesterPreset = {
   content: [],
   theme: {
     extend: {
-      colors: { neutral, ...status },
+      colors: { neutral, ...status, accent },
+      fontFamily,
+      fontSize,
+      borderRadius,
+      boxShadow,
+      transitionTimingFunction,
       keyframes,
       animation
     }

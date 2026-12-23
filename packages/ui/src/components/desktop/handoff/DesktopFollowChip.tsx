@@ -11,6 +11,9 @@ import { Monitor, X } from "lucide-react";
 import { desktopActionsStore } from "../../../lib/desktops/actions-store";
 import { desktopFollowChip, followedStints, type FollowChipDesktop } from "../../../lib/desktops/follow-chip.logic";
 import { jumpToProject, resolveProjectRef } from "../../../lib/session-nav";
+import { ActivityPulse } from "../../ui/activity-pulse";
+import { Button } from "../../ui/button";
+import { IconButton } from "../../ui/icon-button";
 import { serverViewOpen, useAppStore } from "../../../store/app";
 
 // Stints dismissed or followed in this page (desktop ids are a daemon's: stale keys never match).
@@ -68,32 +71,17 @@ export function DesktopFollowChip({ sessionId }: { sessionId: string }): React.R
     <div className="pointer-events-auto relative z-10 mx-auto flex w-full min-w-0 max-w-3xl justify-center px-3 pb-1.5 sm:px-5">
       <div
         role="status"
-        className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-neutral-900/95 py-0.5 pl-2.5 pr-0.5 text-[12px] text-neutral-300 shadow-sm ring-1 ring-warn-500/30 backdrop-blur"
+        className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-900 py-0.5 pl-3 pr-0.5 text-xs text-neutral-300 shadow-sm animate-rise motion-reduce:animate-none"
         data-desktop-follow={chip.desktopId}
       >
-        <span aria-hidden className="relative flex h-2 w-2 shrink-0">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-warn opacity-60 motion-reduce:animate-none" />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-warn" />
-        </span>
-        <Monitor size={12} aria-hidden className="shrink-0 text-neutral-500" />
+        <ActivityPulse size={11} />
         <span className="min-w-0 truncate">{chip.text}</span>
-        <button
-          type="button"
-          onClick={show}
-          aria-label={`Show ${chip.title}`}
-          className="shrink-0 rounded-full bg-warn/90 px-2.5 py-0.5 text-[11.5px] font-medium text-neutral-950 transition-colors hover:bg-warn focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 coarse:px-3 coarse:py-1.5"
-        >
-          Show
-        </button>
-        <button
-          type="button"
-          aria-label="Dismiss"
-          title="Dismiss"
-          onClick={() => dismiss([chip.key])}
-          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 coarse:h-8 coarse:w-8"
-        >
-          <X size={12} aria-hidden />
-        </button>
+        <Button size="sm" variant="ghost" onClick={show} aria-label={`Show ${chip.title}`} className="text-accent can-hover:hover:text-accent">
+          <Monitor size={13} aria-hidden /> Show
+        </Button>
+        <IconButton label="Dismiss" onClick={() => dismiss([chip.key])} className="-ml-1.5">
+          <X size={14} aria-hidden />
+        </IconButton>
       </div>
     </div>
   );

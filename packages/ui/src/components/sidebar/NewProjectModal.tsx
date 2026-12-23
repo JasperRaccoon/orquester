@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   Check,
-  ChevronDown,
   FolderGit2,
   FolderPlus,
   GitBranch,
@@ -12,6 +11,7 @@ import {
   Search,
   Settings2
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import type { ProjectTemplateSummary, ProjectTemplateVariantSummary } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import {
@@ -22,10 +22,12 @@ import {
   DropdownLabel,
   Input,
   Modal,
-  ModalCloseButton,
+  Segmented,
+  Skeleton,
   Switch
 } from "../ui";
 import { useAppStore } from "../../store/app";
+import { CommandPreview, DialogHeader, Field, SelectTrigger } from "./dialog-parts";
 import { ApiError } from "../../lib/api-client";
 import { ProjectSetupError } from "../../lib/project-setup-error";
 import type { AccountSummary, OwnerSummary, RepoSummary } from "../../types";
@@ -158,8 +160,8 @@ const TemplateMark: React.FC<{ icon: string; size?: "sm" | "md" }> = ({ icon, si
     <span
       aria-hidden
       className={cn(
-        "flex shrink-0 items-center justify-center rounded-lg bg-neutral-800/80 font-semibold",
-        size === "sm" ? "h-7 w-7 text-[11px]" : "h-10 w-10 text-sm",
+        "flex shrink-0 items-center justify-center rounded-md font-semibold",
+        size === "sm" ? "h-7 w-7 bg-neutral-800 text-micro" : "h-10 w-10 bg-neutral-900 text-sm",
         mark.className
       )}
     >
@@ -167,6 +169,16 @@ const TemplateMark: React.FC<{ icon: string; size?: "sm" | "md" }> = ({ icon, si
     </span>
   );
 };
+
+const TEMPLATE_GRID = "grid grid-cols-2 gap-2 min-[380px]:grid-cols-3 sm:grid-cols-4";
+
+/** The way back from a step to the one before it. */
+const BackButton: React.FC<{ onClick: () => void; children: React.ReactNode }> = ({ onClick, children }) => (
+  <Button variant="ghost" size="sm" onClick={onClick} className="-ml-2.5 self-start">
+    <ArrowLeft size={13} aria-hidden />
+    {children}
+  </Button>
+);
 
 const CategoryChip: React.FC<{ label: string; selected: boolean; onClick: () => void }> = ({
   label,
@@ -178,11 +190,11 @@ const CategoryChip: React.FC<{ label: string; selected: boolean; onClick: () => 
     onClick={onClick}
     aria-pressed={selected}
     className={cn(
-      "rounded-full border px-2.5 py-1 text-[11px] transition-colors coarse:px-3 coarse:py-2 coarse:text-xs",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+      "h-7 rounded-md px-2.5 text-xs font-medium transition-colors duration-150 coarse:h-9 coarse:px-3",
+      "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
       selected
-        ? "border-neutral-500 bg-neutral-700 text-neutral-100"
-        : "border-neutral-800 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200"
+        ? "bg-neutral-800 text-neutral-50"
+        : "text-neutral-400 can-hover:hover:bg-neutral-800/50 can-hover:hover:text-neutral-100 active:bg-neutral-800/70"
     )}
   >
     {label}
@@ -203,14 +215,16 @@ const TemplateCard: React.FC<{
     onClick={onClick}
     title={disabledReason ?? name}
     className={cn(
-      "flex min-w-0 flex-col items-center gap-2 rounded-lg border border-neutral-800 px-2 py-3 text-center transition-colors",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-      disabled ? "cursor-not-allowed opacity-40" : "hover:border-neutral-600 hover:bg-neutral-800/40 active:bg-neutral-800/70"
+      "flex min-w-0 flex-col items-center gap-2 rounded-lg bg-neutral-800/40 px-2 py-3.5 text-center transition-[background-color,transform] duration-150",
+      "focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+      disabled
+        ? "cursor-not-allowed opacity-50"
+        : "can-hover:hover:bg-neutral-800 active:scale-[0.98] active:bg-neutral-800 motion-reduce:active:scale-100"
     )}
   >
     <TemplateMark icon={icon} />
-    <span className="w-full truncate text-xs text-neutral-100">{name}</span>
-    {subtitle && <span className="w-full text-[10px] text-neutral-500 [overflow-wrap:anywhere]">{subtitle}</span>}
+    <span className="w-full truncate text-xs font-medium text-neutral-100">{name}</span>
+    {subtitle && <span className="w-full text-micro text-neutral-500 [overflow-wrap:anywhere]">{subtitle}</span>}
   </button>
 );
 
@@ -557,9 +571,9 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
    */
   const nameCollision = Boolean(intendedName) && projects.some((p) => p.name === intendedName);
   const collisionNote = nameCollision ? (
-    <p className="text-[11px] text-warn">
+    <p className="text-warn">
       This workspace already has a project called{" "}
-      <span className="text-warn-300">{intendedName}</span>. Pick another name.
+      <span className="font-medium text-warn-300">{intendedName}</span>. Pick another name.
     </p>
   ) : null;
 
@@ -781,13 +795,15 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
     }
   };
 
-  const tabs: { id: Mode; label: string; icon: React.ReactNode; disabled?: boolean }[] = [
-    { id: "empty", label: "Empty", icon: <FolderPlus size={13} /> },
-    { id: "clone", label: "Clone", icon: <FolderGit2 size={13} /> },
-    { id: "create", label: "New repo", icon: <GitBranch size={13} />, disabled: !canServerClone },
-    { id: "template", label: "Template", icon: <LayoutTemplate size={13} /> }
+  const modeIcon = (Icon: LucideIcon) => <Icon size={14} aria-hidden className="shrink-0 max-sm:hidden" />;
+  const modes: { value: Mode; label: string; icon: React.ReactNode }[] = [
+    { value: "empty", label: "Empty", icon: modeIcon(FolderPlus) },
+    { value: "clone", label: "Clone", icon: modeIcon(FolderGit2) },
+    { value: "create", label: "New repo", icon: modeIcon(GitBranch) },
+    { value: "template", label: "Template", icon: modeIcon(LayoutTemplate) }
   ];
 
+  const title = preset ? `New clone of ${preset.repoLabel}` : "New project";
   const pickedRepoLabel = picked ? picked.fullName : "Select a repository…";
   const ownerLabel =
     ownerList.find((o) => o.id === resolvedOwner)?.label ?? resolvedOwner ?? "Select owner…";
@@ -823,140 +839,124 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
     <Modal
       open={open}
       onClose={requestClose}
-      className={browsing ? "max-h-[min(80dvh,100%)] max-w-2xl" : runsOn.enabled ? "max-w-lg" : "max-w-md"}
+      ariaLabel={title}
+      className={cn(
+        "transition-[max-width] duration-200 ease-out-expo motion-reduce:transition-none",
+        browsing ? "max-h-[min(80dvh,100%)] max-w-2xl" : runsOn.enabled ? "max-w-lg" : "max-w-md"
+      )}
     >
       <div className="flex min-h-0 w-full flex-col">
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-neutral-800 px-4">
-          <span className="min-w-0 truncate text-sm font-medium text-neutral-100">
-            {preset ? `New clone of ${preset.repoLabel}` : "New project"}
-          </span>
-          <ModalCloseButton onClose={requestClose} />
-        </div>
+        <DialogHeader title={title} onClose={requestClose} />
 
         {/* Browsing owns its own scroll region (the card grid); every other
             step is short enough to scroll as one block. */}
         <div
           className={cn(
-            "flex min-h-0 flex-1 flex-col gap-3 p-4",
+            "flex min-h-0 flex-1 flex-col gap-4 px-5 pb-1",
             browsing ? "overflow-hidden" : "overflow-y-auto"
           )}
         >
-          {/* Mode switch. Wraps rather than overflowing on a phone-width modal.
-              A preset fixes the mode. */}
+          {/* How the project starts. A preset fixes it. */}
           {!preset && (
-            <div className="flex flex-wrap gap-0.5 self-start rounded-lg bg-neutral-800/60 p-0.5 text-xs">
-              {tabs.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  disabled={t.disabled}
-                  aria-pressed={mode === t.id}
-                  onClick={() => {
-                    setMode(t.id);
-                    setError(null);
-                    setCloneReview(false);
-                  }}
-                  className={cn(
-                    "flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors coarse:py-2",
-                    "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                    "disabled:cursor-not-allowed disabled:opacity-40",
-                    mode === t.id ? "bg-neutral-700 text-neutral-100" : "text-neutral-400 hover:text-neutral-200"
-                  )}
-                >
-                  {t.icon}
-                  {t.label}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              label="Start from"
+              fill
+              // Four words side by side: on a phone the padding gives way before a word does.
+              className="max-sm:[&>button]:px-1"
+              value={mode}
+              options={modes}
+              onChange={(next) => {
+                setMode(next);
+                setError(null);
+                setCloneReview(false);
+              }}
+            />
           )}
 
-          {/* Gating hints for the account-backed repo modes. */}
+          {/* What the account-backed modes are missing, and where to get it. */}
           {mode === "create" && !account && (
-            <p className="text-[11px] text-neutral-500">
-              Link this workspace to a git account to create repositories. Empty, cloned and
-              templated projects are always available.
+            <p className="text-ui text-neutral-400">
+              This workspace has no git account, so it cannot create repositories. An account is chosen when a workspace is
+              created; empty, cloned and template projects work without one.
             </p>
           )}
           {(mode === "clone" || mode === "create") && account && !repoAccess && (
-            <div className="flex items-center justify-between gap-3 rounded-md border border-neutral-800 bg-neutral-950 p-3">
-              <p className="text-[11px] text-neutral-400">
-                Repo access is off for <span className="text-neutral-200">{account.label}</span>. Add a{" "}
-                {account.provider === "github" ? "GitHub" : "Bitbucket"} token to browse and create
-                repositories.
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-neutral-800/50 p-3">
+              <p className="min-w-0 flex-1 basis-48 text-xs text-neutral-300">
+                <span className="font-medium text-neutral-100">{account.label}</span> has no repo access. Add a{" "}
+                {account.provider === "github" ? "GitHub" : "Bitbucket"} token to browse and create repositories.
               </p>
-              <Button size="sm" variant="outline" className="shrink-0" onClick={() => { close(); openSettings("git-hosting"); }}>
-                <Settings2 size={13} /> Enable repo access
+              <Button size="sm" variant="secondary" className="shrink-0" onClick={() => { close(); openSettings("git-hosting"); }}>
+                <Settings2 size={13} aria-hidden /> Enable repo access
               </Button>
             </div>
           )}
 
           {mode === "empty" && (
-            <div className="space-y-1.5">
-              <label className="text-xs text-neutral-400">Name</label>
-              <Input
-                autoFocus
-                placeholder="project-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={onEnter}
-              />
-              {collisionNote}
-            </div>
+            <Field label="Name" hint={collisionNote}>
+              {(id) => (
+                <Input
+                  id={id}
+                  autoFocus
+                  placeholder="project-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onKeyDown={onEnter}
+                />
+              )}
+            </Field>
           )}
           {mode === "empty" && runsOnRow}
 
           {mode === "clone" && !cloneReview && preset && (
-            <div className="space-y-1.5">
-              <label htmlFor="new-clone-name" className="text-xs text-neutral-400">
-                Name
-              </label>
-              <Input
-                id="new-clone-name"
-                autoFocus
-                required
-                placeholder="e.g. Shader optimization"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={onEnter}
-              />
-              {collisionNote}
-              <p className="text-[11px] text-neutral-500">
-                {runsOn.inBox
+            <Field
+              label="Name"
+              id="new-clone-name"
+              hint={
+                collisionNote ??
+                (runsOn.inBox
                   ? "A fresh clone of the repo's default branch, in a new VM."
                   : typedFallback
                     ? "The clone runs in a terminal tab with the server's own git credentials."
                     : canServerClone
                       ? "A fresh clone of the repo's default branch, in a new folder of this workspace."
-                      : "No git account with repo access is linked to this workspace, so the clone runs in a terminal tab with the server's own git credentials."}
-              </p>
-            </div>
+                      : "This workspace has no git account with repo access, so the clone runs in a terminal tab with the server's own git credentials.")
+              }
+            >
+              {(id) => (
+                <Input
+                  id={id}
+                  autoFocus
+                  required
+                  placeholder="e.g. Shader optimization"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onKeyDown={onEnter}
+                />
+              )}
+            </Field>
           )}
           {mode === "clone" && !cloneReview && preset && runsOnRow}
 
           {mode === "clone" && !cloneReview && !preset && (
-            <div className="space-y-3">
+            <div className="space-y-4">
               {canServerClone && (
-                <div className="space-y-1.5">
-                  <label className="text-xs text-neutral-400">Repository</label>
+                <Field label="Repository">
                   <Dropdown
                     width="w-[26rem]"
                     triggerClassName="w-full max-w-full"
-                    trigger={
-                      <span className="flex h-8 w-full min-w-0 max-w-[26rem] items-center justify-between gap-2 rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-sm text-neutral-200 transition-colors hover:border-neutral-600 coarse:h-10">
-                        <span className="min-w-0 truncate">{pickedRepoLabel}</span>
-                        <ChevronDown size={14} aria-hidden className="shrink-0 text-neutral-500" />
-                      </span>
-                    }
+                    trigger={<SelectTrigger>{pickedRepoLabel}</SelectTrigger>}
                   >
                     <div className="px-1 pb-1 pt-0.5">
-                      <div className="flex items-center gap-1.5 rounded border border-neutral-700 bg-neutral-900 px-2">
+                      <div className="flex items-center gap-1.5 rounded-md bg-neutral-800/60 px-2">
                         <Search size={13} className="shrink-0 text-neutral-500" />
                         <input
                           autoFocus
                           value={repoQuery}
                           placeholder="Search repositories…"
                           onChange={(e) => setRepoQuery(e.target.value)}
-                          className="h-7 w-full bg-transparent text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none coarse:h-9 max-sm:text-base"
+                          aria-label="Search repositories"
+                          className="h-7 w-full bg-transparent text-ui text-neutral-100 placeholder:text-neutral-500 focus:outline-none coarse:h-9 max-sm:text-base"
                         />
                       </div>
                     </div>
@@ -994,14 +994,20 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
                         </DropdownItem>
                       ))}
                   </Dropdown>
-                </div>
+                </Field>
               )}
 
-              <div className="space-y-1.5">
-                <label className="text-xs text-neutral-400">
-                  {canServerClone ? "…or paste a URL" : "Repository URL"}
-                </label>
+              <Field
+                label={canServerClone ? "Or paste a URL" : "Repository URL"}
+                hint={
+                  !canServerClone && !runsOn.inBox
+                    ? "This workspace has no git account, so the clone runs in a terminal tab with the server's own git credentials. Public repositories work as they are."
+                    : null
+                }
+              >
+                {(id) => (
                 <Input
+                  id={id}
                   autoFocus={!canServerClone}
                   placeholder={
                     canServerClone
@@ -1020,66 +1026,42 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
                   }}
                   onKeyDown={onEnter}
                 />
-                {!canServerClone && !runsOn.inBox && (
-                  <p className="text-[11px] text-neutral-500">
-                    No git account is linked to this workspace, so the clone runs in a terminal tab
-                    with the server's own git credentials. Public repositories work as-is.
-                  </p>
                 )}
-              </div>
+              </Field>
 
-              <div className="space-y-1.5">
-                <label className="text-xs text-neutral-400">
-                  Folder name{canServerClone ? " (optional)" : ""}
-                </label>
-                <Input
-                  placeholder="defaults to the repo name"
-                  value={name}
-                  onChange={(e) => {
-                    setNameTouched(true);
-                    setName(e.target.value);
-                  }}
-                  onKeyDown={onEnter}
-                />
-                {collisionNote}
-              </div>
+              <Field label={`Folder name${canServerClone ? " (optional)" : ""}`} hint={collisionNote}>
+                {(id) => (
+                  <Input
+                    id={id}
+                    placeholder="defaults to the repo name"
+                    value={name}
+                    onChange={(e) => {
+                      setNameTouched(true);
+                      setName(e.target.value);
+                    }}
+                    onKeyDown={onEnter}
+                  />
+                )}
+              </Field>
               {runsOnRow}
             </div>
           )}
 
           {mode === "clone" && cloneReview && (
             <div className="space-y-3">
-              <button
-                type="button"
-                onClick={() => setCloneReview(false)}
-                className="flex items-center gap-1.5 text-xs text-neutral-400 transition-colors hover:text-neutral-200"
-              >
-                <ArrowLeft size={12} /> Back
-              </button>
-              <p className="text-[11px] text-neutral-500">
-                <span className="text-neutral-300">{name}</span> will be created, then this runs in a
-                terminal tab so you can watch it and answer any prompts:
+              <BackButton onClick={() => setCloneReview(false)}>Back</BackButton>
+              <p className="text-ui text-neutral-400">
+                <span className="font-medium text-neutral-100">{name}</span> is created, then this runs in a terminal tab, where
+                you can watch it and answer its prompts:
               </p>
-              <pre className="overflow-x-auto rounded-md border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-300">
-                <code>{cloneCommand}</code>
-              </pre>
+              <CommandPreview>{cloneCommand}</CommandPreview>
             </div>
           )}
 
-          {mode === "create" && (
-            <div className="space-y-3">
-              <div className="space-y-1.5">
-                <label className="text-xs text-neutral-400">Owner</label>
-                <Dropdown
-                  width="w-[26rem]"
-                  triggerClassName="w-full max-w-full"
-                  trigger={
-                    <span className="flex h-8 w-full min-w-0 max-w-[26rem] items-center justify-between gap-2 rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-sm text-neutral-200 transition-colors hover:border-neutral-600 coarse:h-10">
-                      <span className="min-w-0 truncate">{ownerLabel}</span>
-                      <ChevronDown size={14} aria-hidden className="shrink-0 text-neutral-500" />
-                    </span>
-                  }
-                >
+          {mode === "create" && canServerClone && (
+            <div className="space-y-4">
+              <Field label="Owner">
+                <Dropdown width="w-[26rem]" triggerClassName="w-full max-w-full" trigger={<SelectTrigger>{ownerLabel}</SelectTrigger>}>
                   <DropdownLabel>Owner</DropdownLabel>
                   {ownerList.map((o) => (
                     <DropdownItem
@@ -1092,42 +1074,37 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
                     </DropdownItem>
                   ))}
                 </Dropdown>
-              </div>
+              </Field>
 
-              <div className="space-y-1.5">
-                <label className="text-xs text-neutral-400">Name</label>
-                <Input placeholder="repo-name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={onEnter} />
-                {collisionNote}
-              </div>
+              <Field label="Name" hint={collisionNote}>
+                {(id) => (
+                  <Input id={id} placeholder="repo-name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={onEnter} />
+                )}
+              </Field>
 
-              <div className="space-y-1.5">
-                <label className="text-xs text-neutral-400">Visibility</label>
-                <div className="inline-flex rounded-lg bg-neutral-800/60 p-0.5 text-xs">
-                  {(["private", "public"] as const).map((v) => (
-                    <button
-                      key={v}
-                      type="button"
-                      onClick={() => setVisibility(v)}
-                      className={cn(
-                        "rounded-md px-3 py-1 capitalize transition-colors",
-                        visibility === v ? "bg-neutral-700 text-neutral-100" : "text-neutral-400 hover:text-neutral-200"
-                      )}
-                    >
-                      {v}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs text-neutral-400">Description (optional)</label>
-                <Input
-                  placeholder="A short description"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  onKeyDown={onEnter}
+              <Field label="Visibility">
+                <Segmented
+                  label="Visibility"
+                  value={visibility}
+                  options={[
+                    { value: "private", label: "Private" },
+                    { value: "public", label: "Public" }
+                  ]}
+                  onChange={setVisibility}
                 />
-              </div>
+              </Field>
+
+              <Field label="Description (optional)">
+                {(id) => (
+                  <Input
+                    id={id}
+                    placeholder="A short description"
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    onKeyDown={onEnter}
+                  />
+                )}
+              </Field>
               {runsOnRow}
             </div>
           )}
@@ -1135,9 +1112,10 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
           {mode === "template" && templateStep === "browse" && (
             <div className="flex min-h-0 flex-1 flex-col gap-3">
               <div className="relative">
-                <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
+                <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
                 <Input
                   autoFocus
+                  aria-label="Search templates"
                   placeholder="Search templates…"
                   value={templateQuery}
                   onChange={(e) => setTemplateQuery(e.target.value)}
@@ -1146,7 +1124,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
               </div>
 
               {categories.length > 1 && (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-0.5">
                   <CategoryChip label="All" selected={category === "all"} onClick={() => setCategory("all")} />
                   {categories.map((c) => (
                     <CategoryChip key={c} label={c} selected={category === c} onClick={() => setCategory(c)} />
@@ -1171,15 +1149,29 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
                   </div>
                 )}
                 {!templatesError && !templates && (
-                  <div className="flex items-center gap-2 px-1 py-3 text-xs text-neutral-500">
-                    <Loader2 size={13} className="animate-spin" /> Loading templates…
+                  <div role="status" aria-label="Loading templates" className={cn(TEMPLATE_GRID, "animate-pulse motion-reduce:animate-none")}>
+                    {Array.from({ length: 8 }, (_, index) => (
+                      <Skeleton key={index} className="h-24 rounded-lg" />
+                    ))}
                   </div>
                 )}
                 {templates && filteredTemplates.length === 0 && (
-                  <p className="px-1 py-3 text-xs text-neutral-600">No templates match.</p>
+                  <div className="flex items-center gap-3 py-2">
+                    <p className="text-ui text-neutral-400">No template matches.</p>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setTemplateQuery("");
+                        setCategory("all");
+                      }}
+                    >
+                      Show all
+                    </Button>
+                  </div>
                 )}
                 {filteredTemplates.length > 0 && (
-                  <div className="grid grid-cols-2 gap-2 min-[380px]:grid-cols-3 sm:grid-cols-4">
+                  <div className={TEMPLATE_GRID}>
                     {filteredTemplates.map((template) => (
                       <TemplateCard
                         key={template.id}
@@ -1209,18 +1201,12 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
 
           {mode === "template" && templateStep === "variant" && selectedTemplate && (
             <div className="flex min-h-0 flex-1 flex-col gap-3">
-              <button
-                type="button"
-                onClick={templateBack}
-                className="flex items-center gap-1.5 self-start text-xs text-neutral-400 transition-colors hover:text-neutral-200"
-              >
-                <ArrowLeft size={12} /> Back to templates
-              </button>
+              <BackButton onClick={templateBack}>Back to templates</BackButton>
               <div className="flex items-center gap-2">
                 <TemplateMark icon={selectedTemplate.icon} size="sm" />
-                <span className="min-w-0 text-sm text-neutral-200 [overflow-wrap:anywhere]">{selectedTemplate.name} — choose a flavor</span>
+                <span className="min-w-0 text-sm font-medium text-neutral-100 [overflow-wrap:anywhere]">Choose a {selectedTemplate.name} variant</span>
               </div>
-              <div className="grid min-h-0 flex-1 grid-cols-2 content-start gap-2 overflow-y-auto min-[380px]:grid-cols-3 sm:grid-cols-4">
+              <div className={cn(TEMPLATE_GRID, "min-h-0 flex-1 content-start overflow-y-auto")}>
                 {selectedTemplate.variants.map((variant) => (
                   <TemplateCard
                     key={variant.id}
@@ -1234,41 +1220,36 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
           )}
 
           {mode === "template" && templateStep === "review" && selectedTemplate && selectedVariant && (
-            <div className="space-y-3">
-              <button
-                type="button"
-                onClick={templateBack}
-                className="flex items-center gap-1.5 text-xs text-neutral-400 transition-colors hover:text-neutral-200"
-              >
-                <ArrowLeft size={12} /> Back
-              </button>
+            <div className="space-y-4">
+              <BackButton onClick={templateBack}>Back</BackButton>
 
-              <div className="flex items-center gap-2 rounded-md border border-neutral-800 px-3 py-2">
+              <div className="flex items-center gap-2.5">
                 <TemplateMark icon={selectedVariant.icon} size="sm" />
-                <span className="min-w-0 flex-1 truncate text-sm text-neutral-100">
+                <span className="min-w-0 flex-1 text-sm font-medium text-neutral-100 [overflow-wrap:anywhere]">
                   {selectedTemplate.name}
                   {selectedVariant.name !== "Default" && (
-                    <span className="text-neutral-400"> · {selectedVariant.name}</span>
+                    <span className="font-normal text-neutral-400"> · {selectedVariant.name}</span>
                   )}
                 </span>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs text-neutral-400">Project name</label>
-                <Input
-                  autoFocus
-                  placeholder="project-name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  onKeyDown={onEnter}
-                />
-                {collisionNote}
-              </div>
+              <Field label="Project name" hint={collisionNote}>
+                {(id) => (
+                  <Input
+                    id={id}
+                    autoFocus
+                    placeholder="project-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    onKeyDown={onEnter}
+                  />
+                )}
+              </Field>
 
               {selectedVariant.options.length > 0 && (
                 <div className="space-y-2">
                   {selectedVariant.options.map((opt) => (
-                    <div key={opt.id} className="flex items-center justify-between gap-3 text-xs text-neutral-300">
+                    <div key={opt.id} className="flex items-center justify-between gap-3 text-ui text-neutral-200 coarse:min-h-10">
                       <span className="min-w-0 flex-1">{opt.label}</span>
                       <Switch
                         checked={optionOverrides[opt.id] ?? opt.defaultOn}
@@ -1280,14 +1261,9 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
                 </div>
               )}
 
-              <div className="space-y-1.5">
-                <label className="text-xs text-neutral-400">
-                  {runsOn.inBox ? "Runs in the VM's first terminal tab" : "Runs in a terminal tab"}
-                </label>
-                <pre className="overflow-x-auto rounded-md border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-300">
-                  <code>{templateCommand}</code>
-                </pre>
-              </div>
+              <Field label={runsOn.inBox ? "Runs in the VM's first terminal tab" : "Runs in a terminal tab"}>
+                <CommandPreview>{templateCommand}</CommandPreview>
+              </Field>
               {runsOnRow}
             </div>
           )}
@@ -1300,15 +1276,15 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
           )}
         </div>
 
-        <div className="flex shrink-0 justify-end gap-2 border-t border-neutral-800 px-4 py-3">
-          <Button size="sm" variant="outline" disabled={busy} onClick={requestClose}>
+        <div className="flex shrink-0 justify-end gap-2 px-5 pb-5 pt-4">
+          <Button variant="ghost" disabled={busy} onClick={requestClose}>
             Cancel
           </Button>
           {!browsing && (
-            <Button ref={confirmRef} size="sm" disabled={!canSubmit} onClick={() => void submit()}>
+            <Button ref={confirmRef} disabled={!canSubmit} onClick={() => void submit()}>
               {busy ? (
                 <>
-                  <Loader2 size={13} className="animate-spin" /> Creating…
+                  <Loader2 size={13} aria-hidden className="animate-spin motion-reduce:animate-none" /> Creating…
                 </>
               ) : (
                 submitLabel

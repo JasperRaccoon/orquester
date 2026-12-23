@@ -74,6 +74,43 @@ const floatingPanelsAt = (rowWidth: number): string =>
 
 const closeDock = (): void => setRightRailOpen(null);
 
+/** How long a closed dock stays drawn, sliding away over the content (`RightRailDock`'s exit). */
+export const DOCK_EXIT_MS = 160;
+
+/** Whether the user asked for less motion (or there is no way to know: no motion). */
+function reducedMotion(): boolean {
+  return typeof window === "undefined" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches !== false;
+}
+
+/**
+ * What the row draws of the dock, a moment behind what is open: a panel that
+ * just closed is still drawn while it slides away, and one opened from its
+ * button (not already open when the row appeared) slides in. The tab content
+ * takes its new width once, in the frame the dock opens or closes; only the
+ * dock, over the frame, moves after that.
+ */
+function useDockPresence(open: DockPanelId | null, available: boolean): {
+  panel: DockPanelId | null;
+  leaving: boolean;
+  arrive: boolean;
+} {
+  const [leaving, setLeaving] = React.useState<DockPanelId | null>(null);
+  // The previous render's answer, so the closing render itself already keeps the panel.
+  const [before, setBefore] = React.useState({ open, available });
+  const [arrive, setArrive] = React.useState(false);
+  if (before.open !== open || before.available !== available) {
+    setBefore({ open, available });
+    setArrive(before.available && before.open === null && open !== null);
+    setLeaving(available && before.available && open === null && !reducedMotion() ? before.open : null);
+  }
+  React.useEffect(() => {
+    if (leaving === null) return undefined;
+    const timer = setTimeout(() => setLeaving(null), DOCK_EXIT_MS);
+    return () => clearTimeout(timer);
+  }, [leaving]);
+  return { panel: open ?? leaving, leaving: open === null && leaving !== null, arrive };
+}
+
 /**
  * The row under the top bar: `[tab content | dock | rail]`, and on a phone a
  * section drawn over the tab content. In a row too narrow for the dock beside
@@ -103,12 +140,20 @@ export const RightRailRow: React.FC<RightRailRowProps> = ({
     },
     [measureRow]
   );
-  const floating = projectPath !== null && open !== null && (floatingPanels?.split(" ").includes(open) ?? false);
+  const dock = useDockPresence(open, projectPath !== null);
+  // A panel on its way out keeps the width it had (each panel stores its own).
+  const drawnWidth = React.useRef(width);
+  if (open !== null) drawnWidth.current = width;
+  const floating = projectPath !== null && dock.panel !== null && (floatingPanels?.split(" ").includes(dock.panel) ?? false);
   return (
     <div
       ref={setRow}
       className={cn(
-        "relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
+        "relative flex min-h-0 min-w-0 flex-1 overflow-hidden md:gap-1.5 md:pb-1.5 short:!pb-0",
+        // With no rail beside it, the pane keeps the frame's margin itself.
+        projectPath === null && "md:pr-1.5",
+        // The tab content is a pane on the shell's frame; a phone gives it the whole screen.
+        "md:[&>:first-child]:rounded-xl md:[&>:first-child]:border md:[&>:first-child]:border-neutral-800",
         isolateContent && "[&>:first-child]:isolate"
       )}
     >
@@ -121,14 +166,19 @@ export const RightRailRow: React.FC<RightRailRowProps> = ({
           aria-hidden
           data-right-rail-scrim=""
           onClick={closeDock}
-          className="absolute inset-y-0 left-0 right-11 z-20 bg-black/50 animate-fade-in motion-reduce:animate-none"
+          className={cn(
+            "absolute bottom-1.5 left-0 right-11 top-0 z-20 rounded-xl bg-black/50 animate-fade-in motion-reduce:animate-none short:bottom-0",
+            dock.leaving && "pointer-events-none opacity-0 transition-opacity duration-150"
+          )}
         />
       ) : null}
-      {projectPath !== null && open !== null ? (
+      {projectPath !== null && dock.panel !== null ? (
         <RightRailDock
-          panel={open}
+          panel={dock.panel}
           projectPath={projectPath}
-          width={width}
+          width={drawnWidth.current}
+          arrive={dock.arrive}
+          leaving={dock.leaving}
           rowRef={rowRef}
           floating={floating}
           onClose={closeDock}

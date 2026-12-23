@@ -21,7 +21,7 @@ import {
   type ContinueHandoffTarget,
   type ContinueSource
 } from "../../lib/agent-chat/continue-in.logic";
-import { Button, Modal, ModalCloseButton } from "../ui";
+import { Button, Input, Modal, ModalCloseButton } from "../ui";
 import {
   applyModelSelection,
   applyOptionSelection,
@@ -33,40 +33,31 @@ import {
 /** Stable while a provider has published no catalogue. */
 const NO_MODELS: readonly ProviderModel[] = [];
 
-/** One choice chip: the new-chat menu's chip, as a radio. */
+/** One choice in a row of them: the accent wash marks the picked one. */
+function choiceClass(selected: boolean): string {
+  return cn(
+    "ac-press inline-flex h-7 max-w-full items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors duration-150 coarse:h-10 coarse:px-3.5 coarse:text-ui",
+    "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+    selected
+      ? "bg-accent-solid/15 text-accent"
+      : "bg-neutral-800 text-neutral-300 can-hover:hover:bg-neutral-700 can-hover:hover:text-neutral-100"
+  );
+}
+
 function ChoiceChip({
   selected,
   onSelect,
   title,
-  tone = "neutral",
   children
 }: {
   selected: boolean;
   onSelect: () => void;
   title?: string;
-  tone?: "neutral" | "warn" | "info";
   children: React.ReactNode;
 }): React.ReactElement {
   return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={selected}
-      onClick={onSelect}
-      title={title}
-      className={cn(
-        "ac-press max-w-full truncate rounded px-1.5 py-0.5 text-[11px] coarse:px-2.5 coarse:py-2 coarse:text-xs",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-        selected
-          ? tone === "warn"
-            ? "bg-warn-500/15 text-warn-300 ring-1 ring-warn-500/40"
-            : tone === "info"
-              ? "bg-info-500/15 text-info-300 ring-1 ring-info-500/40"
-              : "bg-neutral-700 text-neutral-100 ring-1 ring-neutral-500"
-          : "bg-neutral-800 text-neutral-400 ring-1 ring-transparent hover:bg-neutral-700 hover:text-neutral-200"
-      )}
-    >
-      {children}
+    <button type="button" role="radio" aria-checked={selected} onClick={onSelect} title={title} className={choiceClass(selected)}>
+      <span className="min-w-0 truncate">{children}</span>
     </button>
   );
 }
@@ -75,10 +66,10 @@ function Section({ label, children }: { label: string; children: React.ReactNode
   const id = React.useId();
   return (
     <section aria-labelledby={id} className="flex flex-col gap-1.5">
-      <h3 id={id} className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">
+      <h3 id={id} className="text-xs font-medium text-neutral-400">
         {label}
       </h3>
-      <div role="radiogroup" aria-labelledby={id} className="flex flex-wrap gap-1">
+      <div role="radiogroup" aria-labelledby={id} className="flex flex-wrap gap-1.5">
         {children}
       </div>
     </section>
@@ -235,23 +226,20 @@ function ContinueInAgentPanel({
           }
         }}
       >
-        <header className="flex items-start justify-between gap-3 border-b border-neutral-800 px-4 py-3">
+        <header className="flex items-start justify-between gap-3 px-5 pb-3 pt-4">
           <div className="min-w-0">
-            <h2 className="flex items-center gap-1.5 text-sm font-medium text-neutral-100">
-              <ArrowRightLeft size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-400" />
-              Continue in another agent
-            </h2>
-            <p className="mt-0.5 truncate text-xs text-neutral-500" title={source.title}>
+            <h2 className="text-base font-medium text-neutral-50">Continue in another agent</h2>
+            <p className="mt-0.5 truncate text-xs text-neutral-400" title={source.title}>
               “{source.title}”, {pointLabel}
             </p>
           </div>
           <ModalCloseButton onClose={onClose} />
         </header>
 
-        <div className="ac-scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3">
+        <div className="ac-scroll-thin flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pb-4 pt-1">
           <Section label="Agent">
             {agents.length === 0 ? (
-              <p className="text-xs text-neutral-500">No agent with a chat is installed.</p>
+              <p className="text-xs text-neutral-400">No agent with a chat is installed.</p>
             ) : null}
             {agents.map((option) => (
               <button
@@ -265,20 +253,14 @@ function ContinueInAgentPanel({
                   setModelQuery("");
                   setError(null);
                 }}
-                className={cn(
-                  "ac-press inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs coarse:px-3 coarse:py-2.5",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                  option.refId === refId
-                    ? "bg-neutral-700 text-neutral-100 ring-1 ring-neutral-500"
-                    : "bg-neutral-800 text-neutral-300 ring-1 ring-transparent hover:bg-neutral-700 hover:text-neutral-100"
-                )}
+                className={choiceClass(option.refId === refId)}
               >
                 <span className="flex h-4 w-4 shrink-0 items-center justify-center">
                   {getRegistryIcon("agent", option.refId, 13)}
                 </span>
-                <span className="truncate">{option.name}</span>
+                <span className={option.same ? "shrink-0" : "truncate"}>{option.name}</span>
                 {option.same ? (
-                  <span className="shrink-0 text-[10px] text-neutral-500">
+                  <span className="min-w-0 truncate text-xs font-normal text-neutral-400">
                     same agent{option.adapter === "grok" || option.adapter === "antigravity" ? "" : " · native fork"}
                   </span>
                 ) : null}
@@ -287,31 +269,29 @@ function ContinueInAgentPanel({
           </Section>
 
           <section className="flex flex-col gap-1.5" aria-label="Model">
-            <h3 className="text-[11px] font-medium uppercase tracking-wide text-neutral-500">Model</h3>
+            <h3 className="text-xs font-medium text-neutral-400">Model</h3>
             {models.length === 0 ? (
-              <p className="flex items-center gap-1.5 text-xs text-neutral-500">
+              <p className="flex items-center gap-1.5 text-xs text-neutral-400">
                 <LoaderCircle size={12} className="animate-spin" aria-hidden />
                 Loading {targetName}'s models…
               </p>
             ) : (
               <>
                 {modelList.searchable ? (
-                  <input
+                  <Input
                     type="search"
                     value={modelQuery}
                     onChange={(event) => setModelQuery(event.target.value)}
                     placeholder="Search models…"
                     aria-label={`Search ${targetName} models`}
-                    className="h-7 w-full rounded bg-neutral-900 px-2 text-base text-neutral-200 outline-none ring-1 ring-neutral-700 placeholder:text-neutral-600 focus:ring-neutral-500 fine:sm:text-xs coarse:h-10"
                   />
                 ) : null}
-                <div role="radiogroup" aria-label="Model" className="flex flex-wrap gap-1">
+                <div role="radiogroup" aria-label="Model" className="flex flex-wrap gap-1.5">
                   {modelList.shown.map((choice) => {
                     const model = models.find((candidate) => candidate.slug === choice.slug);
                     return (
                       <ChoiceChip
                         key={choice.slug}
-                        tone="warn"
                         selected={choice.slug === selectedModel?.slug}
                         title={choice.provider ? `${choice.slug} · ${choice.provider}` : choice.slug}
                         onSelect={() => model && setSelection(applyModelSelection(selection, model))}
@@ -321,7 +301,7 @@ function ContinueInAgentPanel({
                     );
                   })}
                   {modelList.hidden > 0 ? (
-                    <span className="px-1 py-0.5 text-[11px] text-neutral-500">…and {modelList.hidden} more</span>
+                    <span className="px-1 py-0.5 text-micro text-neutral-500">…and {modelList.hidden} more</span>
                   ) : null}
                 </div>
               </>
@@ -367,7 +347,6 @@ function ContinueInAgentPanel({
               {accountOptions.map((option) => (
                 <ChoiceChip
                   key={option.id}
-                  tone="info"
                   selected={option.id === accountId}
                   title={option.needsReauth ? `${option.label} — needs to sign in again` : option.label}
                   onSelect={() => setAccounts((current) => ({ ...current, [refId]: option.id }))}
@@ -382,12 +361,12 @@ function ContinueInAgentPanel({
           <div
             role="status"
             data-continue-summary={mode}
-            className="flex items-start gap-2 rounded-md border border-neutral-800 bg-neutral-950/60 px-2.5 py-2 text-xs leading-snug text-neutral-300"
+            className="flex items-start gap-2 rounded-lg bg-neutral-800/50 px-3 py-2.5 text-xs text-neutral-200"
           >
             {mode === "handoff" ? (
-              <ArrowRightLeft size={13} strokeWidth={1.8} aria-hidden className="mt-px shrink-0 text-neutral-500" />
+              <ArrowRightLeft size={14} aria-hidden className="mt-px shrink-0 text-neutral-400" />
             ) : (
-              <GitFork size={13} strokeWidth={1.8} aria-hidden className="mt-px shrink-0 text-neutral-500" />
+              <GitFork size={14} aria-hidden className="mt-px shrink-0 text-neutral-400" />
             )}
             <span>{summary}</span>
           </div>
@@ -398,11 +377,11 @@ function ContinueInAgentPanel({
           ) : null}
         </div>
 
-        <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-neutral-800 px-4 py-3">
-          <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
+        <footer className="flex flex-wrap items-center justify-end gap-2 px-5 pb-4 pt-2">
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button size="sm" onClick={submit} disabled={busy || loadingModels || agent === null} aria-busy={busy || undefined}>
+          <Button onClick={submit} disabled={busy || loadingModels || agent === null} aria-busy={busy || undefined}>
             {busy ? <LoaderCircle size={12} className="animate-spin" aria-hidden /> : null}
             {continueActionLabel(mode, targetName)}
           </Button>

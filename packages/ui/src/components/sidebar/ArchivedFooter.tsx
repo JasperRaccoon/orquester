@@ -9,6 +9,7 @@ import {
   PasswordVerify
 } from "../ui";
 import { useAppStore } from "../../store/app";
+import { Count, ROW_ICON } from "./parts";
 // boxes:
 import { ArchivedBoxNote } from "../boxes/surfaces/BoxBadge";
 
@@ -37,11 +38,14 @@ export const ArchivedFooter: React.FC<{ scope: ArchivedScope }> = ({ scope }) =>
   }
 
   const trigger = (
-    <span className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-neutral-500 transition-colors hover:bg-neutral-800/40 hover:text-neutral-300 coarse:py-2.5">
-      <Archive size={13} className="shrink-0" />
-      <span className="flex-1 truncate text-xs">
-        {scope === "projects" ? "Archived projects" : "Archived workspaces"} ({count})
+    <span className="flex h-8 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-neutral-500 transition-colors duration-150 can-hover:hover:bg-neutral-800/50 can-hover:hover:text-neutral-300 active:bg-neutral-800/70 coarse:h-11">
+      <span className={ROW_ICON}>
+        <Archive size={13} aria-hidden />
       </span>
+      <span className="min-w-0 flex-1 truncate text-xs">
+        {scope === "projects" ? "Archived projects" : "Archived workspaces"}
+      </span>
+      <Count>{count}</Count>
     </span>
   );
 
@@ -133,7 +137,11 @@ const ArchivedList: React.FC<{ scope: ArchivedScope }> = ({ scope }) => {
           icon={<ArchiveRestore size={14} />}
           onClick={row.unarchive}
         >
-          {row.name}
+          {/* The row opens nothing: it says what its click does. */}
+          <span className="flex min-w-0 items-baseline gap-3">
+            <span className="min-w-0 flex-1 truncate">{row.name}</span>
+            <span className="shrink-0 text-xs text-neutral-500">Unarchive</span>
+          </span>
           {row.note}
         </DropdownItem>
       ))}

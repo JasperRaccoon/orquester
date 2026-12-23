@@ -18,6 +18,8 @@ import React from "react";
 import { ArrowUpRight } from "lucide-react";
 
 import { cn } from "../../../../lib/cn";
+import { ActivityPulse } from "../../../ui/activity-pulse";
+import { Unfold } from "../Unfold";
 import type { AgentChatTimelineRow } from "../../../../lib/agent-chat/contracts";
 import {
   delegateChildView,
@@ -70,7 +72,7 @@ export const DelegateGroupRow = React.memo(function DelegateGroupRow({
     <section
       aria-label={label}
       data-delegate-group={row.groupId}
-      className="my-0.5 overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900/40"
+      className="overflow-hidden rounded-lg bg-neutral-900"
     >
       <button
         type="button"
@@ -79,33 +81,33 @@ export const DelegateGroupRow = React.memo(function DelegateGroupRow({
         aria-label={summary === null ? label : `${label}: ${summary}`}
         onClick={() => ctx.setExpanded(row.groupId, !expanded)}
         className={cn(
-          "flex w-full min-w-0 items-center gap-2 px-2.5 py-2 text-left transition-colors sm:gap-3",
-          "hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+          "flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left transition-colors",
+          "can-hover:hover:bg-neutral-800/50 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
         )}
       >
         <DelegateAvatars refIds={views.map((view) => view.refId)} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-xs font-semibold text-neutral-200">{label}</span>
+          <span className="block truncate text-ui font-medium text-neutral-100">{label}</span>
           {summary !== null ? (
-            <span className={cn("block truncate text-[11px]", delegateSummaryTone(statuses))} title={summary}>
+            <span className={cn("block truncate text-xs", delegateSummaryTone(statuses))} title={summary}>
               {summary}
             </span>
           ) : null}
         </span>
         {showTimer ? (
-          <span className="shrink-0 font-mono text-[11px] text-neutral-500">
+          <span className="ac-tabular shrink-0 text-xs text-neutral-500">
             <ElapsedTicker startedAt={timing.startedAt} endedAt={timing.endedAt} live={timing.live} />
           </span>
         ) : null}
         <DisclosureChevron open={expanded} />
       </button>
-      {expanded ? (
-        <ul id={panelId} className="ac-unfold flex flex-col gap-0.5 border-t border-neutral-800/80 p-1">
+      <Unfold open={expanded} className="px-2 pb-2">
+        <ul id={panelId} className="flex flex-col gap-0.5">
           {views.map((view) => (
             <DelegateChildLine key={view.ref.callId} view={view} recorded={recorded} />
           ))}
         </ul>
-      ) : null}
+      </Unfold>
     </section>
   );
 });
@@ -125,23 +127,28 @@ function DelegateChildLine({ view, recorded }: { view: DelegateChildView; record
     <li
       data-delegate-child={threadId ?? view.ref.callId}
       data-status={recorded ? undefined : view.status}
-      className={cn("flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1.5", !recorded && view.status === "closed" && "opacity-70")}
+      className={cn("flex min-w-0 items-start gap-2.5 rounded-md px-2 py-2", !recorded && view.status === "closed" && "opacity-70")}
     >
       {recorded ? null : (
-        <span className="flex h-5 shrink-0 items-center">
-          <StatusDot tone={visual.tone} size="xs" pulse={visual.pulse} ping={visual.ping} label={visual.label} />
+        <span className="flex h-5 w-3 shrink-0 items-center justify-center">
+          {/* Working is the pulse; a dot asks for the user or says how it ended. */}
+          {visual.pulse ? (
+            <ActivityPulse size={10} label={visual.label} />
+          ) : (
+            <StatusDot tone={visual.tone} size="xs" ping={visual.ping} label={visual.label} />
+          )}
         </span>
       )}
       <DelegateAvatar refId={view.refId} className="h-5 w-5 ring-0" />
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="min-w-0 truncate text-sm text-neutral-200" title={view.title}>
+          <span className="min-w-0 truncate text-ui font-medium text-neutral-200" title={view.title}>
             {view.title}
           </span>
           {recorded ? null : (
             <span
               className={cn(
-                "shrink-0 text-[11px]",
+                "shrink-0 text-xs",
                 view.status === "needs-input"
                   ? "text-warn-300"
                   : view.status === "failed"
@@ -154,12 +161,12 @@ function DelegateChildLine({ view, recorded }: { view: DelegateChildView; record
           )}
         </span>
         {meta ? (
-          <span className="block truncate font-mono text-[11px] text-neutral-500" title={meta}>
+          <span className="block truncate text-xs text-neutral-500" title={meta}>
             {meta}
           </span>
         ) : null}
         {view.preview ? (
-          <span className="mt-0.5 line-clamp-2 block break-words text-xs leading-relaxed text-neutral-400">{view.preview}</span>
+          <span className="mt-1 line-clamp-2 block break-words text-ui text-neutral-400">{view.preview}</span>
         ) : !recorded && view.status === "closed" ? (
           <span className="mt-0.5 block text-xs text-neutral-500">Its tab was closed.</span>
         ) : null}
@@ -174,15 +181,15 @@ function DelegateChildLine({ view, recorded }: { view: DelegateChildView; record
           title={openable ? `Open “${view.title}”` : view.status === "closed" ? "That chat's tab was closed" : "Opening the chat…"}
           aria-label={openable ? `Open ${view.title}` : `${view.title} cannot be opened`}
           className={cn(
-            "inline-flex h-6 shrink-0 items-center gap-0.5 rounded px-1.5 text-[11px] transition-colors coarse:h-8 coarse:px-2.5",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+            "inline-flex h-7 shrink-0 items-center gap-0.5 rounded-md px-2 text-xs font-medium transition-colors coarse:h-10 coarse:px-3",
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
             openable
-              ? "text-neutral-400 hover:bg-neutral-800/60 hover:text-neutral-100"
+              ? "text-neutral-300 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-50"
               : "cursor-not-allowed text-neutral-600"
           )}
         >
           Open
-          <ArrowUpRight size={11} strokeWidth={1.8} aria-hidden />
+          <ArrowUpRight size={12} strokeWidth={1.8} aria-hidden />
         </button>
       ) : null}
     </li>

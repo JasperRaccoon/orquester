@@ -14,8 +14,7 @@ import {
   pluginBoxIssues,
   pluginSourceHref,
   pluginToggleDecision,
-  secretVaultRows,
-  selectedPlugin
+  secretVaultRows
 } from "./plugins.logic.ts";
 
 function plugin(overrides: Partial<PluginInfo> = {}): PluginInfo {
@@ -51,13 +50,6 @@ test("search matches name and description, case-insensitively", () => {
   assert.deepEqual(filterPlugins([ts], "TSC-RS"), [ts]);
   assert.deepEqual(filterPlugins([ts], "  typecheck "), [ts]);
   assert.deepEqual(filterPlugins([ts], "eslint"), []);
-});
-
-test("the detail panel shows the selected plugin while listed, else the first", () => {
-  const ts = plugin();
-  assert.equal(selectedPlugin([ts], "ts-rust"), ts);
-  assert.equal(selectedPlugin([ts], null), ts);
-  assert.equal(selectedPlugin([], "ts-rust"), null);
 });
 
 test("turning tsc-rs on asks first; turning it off, or another plugin on, goes ahead", () => {

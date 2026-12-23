@@ -7,20 +7,21 @@
  */
 
 import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { KeyRound, Plus } from "lucide-react";
 
 import type { BoxMcpRunInBoxResponse, ProfileItemDetail } from "@orquester/api";
 
 import type { ApiClient } from "../../../../lib/api-client";
 import { useBoxesEnabled } from "../../../../lib/boxes/hooks";
 import { runsInBox, sanitizeBoxMcpRunInBoxResponse } from "../../../../lib/boxes/validate";
-import { cn } from "../../../../lib/cn";
 import { profileError } from "./errors";
 import { useEditorEnv, useEditorWide, useReportDirty, useTouch } from "./env";
 import { EditorShell } from "./EditorShell";
 import {
+  Disclosure,
   Field,
-  FOCUS_RING,
+  FieldError,
+  Hint,
   IconAction,
   RemoveIcon,
   SectionHeading,
@@ -217,7 +218,7 @@ export const McpFormView: React.FC<McpFormViewProps> = ({
         label="Name"
         required
         error={nameMessage}
-        hint={mode === "edit" ? "Renaming moves the server to the new name." : "How the agent names its tools: mcp__<name>__…"}
+        hint={mode === "edit" ? undefined : "Agents see its tools as mcp__name__tool."}
       >
         <TextInput
           id={`${ids}-name`}
@@ -227,15 +228,15 @@ export const McpFormView: React.FC<McpFormViewProps> = ({
           autoFocus={!touch && mode === "create"}
           invalid={Boolean(nameMessage)}
           aria-required
-          aria-describedby={describedBy(`${ids}-name`, nameMessage, true)}
+          aria-describedby={describedBy(`${ids}-name`, nameMessage, mode === "create")}
           onChange={(event) => onChange({ name: event.target.value })}
         />
       </Field>
 
       {transports.length > 1 ? (
         <div className="space-y-1.5">
-          <div className="text-xs font-medium text-neutral-300" id={`${ids}-transport`}>
-            Transport
+          <div aria-hidden className="text-xs font-medium text-neutral-300">
+            How it connects
           </div>
           <Segmented
             label="Transport"
@@ -257,7 +258,7 @@ export const McpFormView: React.FC<McpFormViewProps> = ({
             label="Command"
             required
             error={shown(errors.command, form.command)}
-            hint="Paste a whole command line to split it into the command and its arguments."
+            hint="Paste a whole command line here: it is split for you."
           >
             <TextInput
               id={`${ids}-command`}
@@ -327,49 +328,30 @@ export const McpFormView: React.FC<McpFormViewProps> = ({
             disabled={runInBox.disabled}
             onChange={runInBox.onChange}
           />
-          {runInBox.note ? <p className="mt-1 text-[11px] text-neutral-500">{runInBox.note}</p> : null}
+          {runInBox.note ? <Hint className="mt-1">{runInBox.note}</Hint> : null}
         </div>
       ) : null}
 
       {advancedFields.length > 0 ? (
-        <div className="rounded-md border border-neutral-800">
-          <button
-            type="button"
-            aria-expanded={advanced}
-            aria-controls={`${ids}-advanced`}
-            onClick={() => setAdvanced((open) => !open)}
-            className={cn(
-              "flex w-full min-w-0 items-center gap-1.5 rounded-md px-3 text-left text-xs font-medium text-neutral-300 hover:text-neutral-100",
-              FOCUS_RING,
-              touch ? "h-11" : "h-9"
-            )}
-          >
-            {advanced ? (
-              <ChevronDown size={14} aria-hidden className="shrink-0" />
-            ) : (
-              <ChevronRight size={14} aria-hidden className="shrink-0" />
-            )}
-            {/* Never wraps: Codex's long list of field names beside it gives way instead. */}
-            <span className="shrink-0 whitespace-nowrap">Advanced</span>
-            <span className="ml-auto min-w-0 truncate pl-2 font-normal text-neutral-500">
-              {advancedFields.map((spec) => spec.label.replace(/ \(.*\)$/, "")).join(", ")}
-            </span>
-          </button>
-          {advanced ? (
-            <div id={`${ids}-advanced`} className="space-y-3 border-t border-neutral-800 p-3">
-              {advancedFields.map((spec) => (
-                <SpecInput
-                  key={spec.key}
-                  id={`${ids}-adv-${spec.key}`}
-                  spec={spec}
-                  value={form.advanced[spec.key] ?? (spec.type === "boolean" ? false : "")}
-                  error={errors.advanced[spec.key]}
-                  onChange={(value) => onChange({ advanced: { ...form.advanced, [spec.key]: value } })}
-                />
-              ))}
-            </div>
-          ) : null}
-        </div>
+        <Disclosure
+          label="Advanced"
+          summary={advancedFields.map((spec) => spec.label.replace(/ \(.*\)$/, "")).join(", ")}
+          open={advanced}
+          onToggle={() => setAdvanced((open) => !open)}
+        >
+          <div className="space-y-4">
+            {advancedFields.map((spec) => (
+              <SpecInput
+                key={spec.key}
+                id={`${ids}-adv-${spec.key}`}
+                spec={spec}
+                value={form.advanced[spec.key] ?? (spec.type === "boolean" ? false : "")}
+                error={errors.advanced[spec.key]}
+                onChange={(value) => onChange({ advanced: { ...form.advanced, [spec.key]: value } })}
+              />
+            ))}
+          </div>
+        </Disclosure>
       ) : null}
     </>
   );
@@ -383,18 +365,17 @@ const ArgsEditor: React.FC<{ idPrefix: string; args: string[]; onChange: (args: 
   <div className="space-y-1.5">
     <SectionHeading
       aside={
-        <SmallButton onClick={() => onChange([...args, ""])}>
+        <SmallButton tone="ghost" className="-mr-2" onClick={() => onChange([...args, ""])}>
           <Plus size={13} aria-hidden /> Add argument
         </SmallButton>
       }
     >
       Arguments
     </SectionHeading>
-    {args.length === 0 ? <p className="text-[11px] text-neutral-500">No arguments.</p> : null}
-    <ol className="space-y-1.5">
+    <ol className="space-y-1.5 empty:hidden">
       {args.map((arg, index) => (
         <li key={index} className="flex min-w-0 items-center gap-1.5">
-          <span aria-hidden className="w-5 shrink-0 text-right text-[11px] tabular-nums text-neutral-600">
+          <span aria-hidden className="w-4 shrink-0 text-right text-micro tabular-nums text-neutral-500">
             {index + 1}
           </span>
           <TextInput
@@ -413,20 +394,18 @@ const ArgsEditor: React.FC<{ idPrefix: string; args: string[]; onChange: (args: 
   </div>
 );
 
-const SECRET_COPY: Record<SecretRowsKind, { heading: string; add: string; keyLabel: string; keyPlaceholder: string; empty: string }> = {
+const SECRET_COPY: Record<SecretRowsKind, { heading: string; add: string; keyLabel: string; keyPlaceholder: string }> = {
   env: {
     heading: "Environment",
     add: "Add variable",
     keyLabel: "Variable name",
-    keyPlaceholder: "API_KEY",
-    empty: "No environment variables."
+    keyPlaceholder: "API_KEY"
   },
   headers: {
     heading: "Headers",
     add: "Add header",
     keyLabel: "Header name",
-    keyPlaceholder: "Authorization",
-    empty: "No headers."
+    keyPlaceholder: "Authorization"
   }
 };
 
@@ -453,15 +432,14 @@ const SecretRowsEditor: React.FC<{
     <div className="space-y-1.5">
       <SectionHeading
         aside={
-          <SmallButton onClick={() => onChange([...rows, newSecretRow()])}>
+          <SmallButton tone="ghost" className="-mr-2" onClick={() => onChange([...rows, newSecretRow()])}>
             <Plus size={13} aria-hidden /> {copy.add}
           </SmallButton>
         }
       >
         {copy.heading}
       </SectionHeading>
-      {rows.length === 0 ? <p className="text-[11px] text-neutral-500">{copy.empty}</p> : null}
-      <ul className="space-y-2">
+      <ul className={wide ? "space-y-1.5 empty:hidden" : "space-y-4 empty:hidden"}>
         {rows.map((row) => {
           const rowId = `${idPrefix}-${row.id}`;
           const error = row.state === "new" && !showErrors && row.key.trim() === "" ? undefined : errors[row.id];
@@ -477,17 +455,15 @@ const SecretRowsEditor: React.FC<{
                 onChange={(event) => update(row.id, { key: event.target.value })}
               />
             ) : (
-              <span className="block min-w-0 truncate font-mono text-[13px] text-neutral-100" title={row.key}>
+              <span className="block min-w-0 truncate font-mono text-ui text-neutral-100" title={row.key}>
                 {row.key}
               </span>
             );
           const valueCell =
             row.state === "existing" ? (
-              <span className="inline-flex items-center gap-1.5 text-xs text-neutral-400">
-                <span aria-hidden className="tracking-widest">
-                  •••
-                </span>
-                set
+              <span className="inline-flex items-center gap-1.5 text-xs text-neutral-400" title="The value is on the server and is never shown">
+                <KeyRound size={12} aria-hidden className="text-neutral-500" />
+                Value set
               </span>
             ) : (
               <TextInput
@@ -505,12 +481,12 @@ const SecretRowsEditor: React.FC<{
           const actions = (
             <div className="flex shrink-0 items-center gap-1">
               {row.state === "existing" ? (
-                <SmallButton aria-label={`Replace ${row.key}`} onClick={() => update(row.id, { state: "replace", value: "" })}>
+                <SmallButton tone="ghost" aria-label={`Replace ${row.key}`} onClick={() => update(row.id, { state: "replace", value: "" })}>
                   Replace
                 </SmallButton>
               ) : null}
               {row.state === "replace" ? (
-                <SmallButton aria-label={`Keep the current value of ${row.key}`} onClick={() => update(row.id, { state: "existing", value: "" })}>
+                <SmallButton tone="ghost" aria-label={`Keep the current value of ${row.key}`} onClick={() => update(row.id, { state: "existing", value: "" })}>
                   Keep
                 </SmallButton>
               ) : null}
@@ -522,13 +498,13 @@ const SecretRowsEditor: React.FC<{
           return (
             <li key={row.id} data-secret-row={row.state} className="min-w-0">
               {wide ? (
-                <div className="grid min-w-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-2">
+                <div className="grid min-w-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-2 coarse:min-h-10">
                   <div className="min-w-0">{keyCell}</div>
                   <div className="min-w-0">{valueCell}</div>
                   {actions}
                 </div>
               ) : (
-                <div className="min-w-0 space-y-1.5 rounded-md border border-neutral-800 p-2">
+                <div className="min-w-0 space-y-1.5">
                   <div className="flex min-w-0 items-center gap-2">
                     <div className="min-w-0 flex-1">{keyCell}</div>
                     {actions}
@@ -536,7 +512,11 @@ const SecretRowsEditor: React.FC<{
                   <div className="min-w-0">{valueCell}</div>
                 </div>
               )}
-              {error ? <p className="mt-1 text-xs text-danger">{error}</p> : null}
+              {error ? (
+                <div className="mt-1.5">
+                  <FieldError>{error}</FieldError>
+                </div>
+              ) : null}
             </li>
           );
         })}

@@ -1,5 +1,8 @@
 import React from "react";
-import { RotateCcw, TriangleAlert } from "lucide-react";
+import { RotateCcw } from "lucide-react";
+
+import { EmptyState } from "../main/EmptyState";
+import { Button } from "../ui";
 
 /**
  * One error boundary **per thread** (spec §7.1).
@@ -59,22 +62,18 @@ export class ChatErrorBoundary extends React.Component<ChatErrorBoundaryProps, {
       return this.props.children;
     }
     return (
-      <div className="flex h-full min-h-0 flex-col items-center justify-center gap-3 px-6 text-center">
-        <TriangleAlert size={28} strokeWidth={1.25} className="text-danger" />
-        <div className="space-y-1">
-          <p className="text-sm font-medium text-neutral-200">This conversation failed to render</p>
-          <p className="max-w-md text-xs text-neutral-500 [overflow-wrap:anywhere]">
-            The agent and its history are untouched — only this view stopped. {error.message}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={this.reset}
-          className="ac-press flex items-center gap-1.5 rounded-md border border-neutral-700 px-2.5 py-1.5 text-xs text-neutral-300 transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10 coarse:px-3.5 coarse:text-sm"
-        >
-          <RotateCcw size={13} />
-          Try again
-        </button>
+      <div role="alert" className="h-full min-h-0">
+        <EmptyState
+          mascot="alert"
+          title="This conversation failed to render"
+          description={`The agent and its history are untouched. Only this view stopped: ${error.message}`}
+          action={
+            <Button onClick={this.reset}>
+              <RotateCcw size={14} aria-hidden />
+              Try again
+            </Button>
+          }
+        />
       </div>
     );
   }

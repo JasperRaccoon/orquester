@@ -6,7 +6,7 @@ import { useTimelineRowContext } from "../context";
 
 /**
  * An MCP App (spec 2026-10-14 §3), framed inline in place of the tool call
- * that produced it, left-aligned with the reply text. Keyed by the snapshot,
+ * that produced it, as wide as the column. Keyed by the snapshot,
  * so the frame — and the app's session with its host — survives
  * re-derivation. The frame is the chat host's (`ChatHost.McpAppFrame`); a
  * host without one names the app's tool instead.
@@ -22,8 +22,7 @@ export function McpAppRow({
     return null;
   }
   return (
-    // `px-1`: the assistant text's own inset, so the app lines up with the reply.
-    <div className="px-1">
+    <div>
       {McpAppFrame ? (
         <McpAppFrame sessionId={sessionId} itemId={row.itemId} app={row.mcpApp} readOnly={readOnly} />
       ) : (

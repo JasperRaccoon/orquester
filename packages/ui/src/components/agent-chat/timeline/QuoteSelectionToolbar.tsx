@@ -368,7 +368,7 @@ export function QuoteSelectionToolbar({
   const BUTTON = cn(
     "ac-press inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-neutral-300 coarse:h-10 coarse:px-3",
     "hover:bg-neutral-800 hover:text-neutral-100",
-    "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+    "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
     "disabled:pointer-events-none disabled:opacity-50"
   );
 
@@ -384,7 +384,7 @@ export function QuoteSelectionToolbar({
       onKeyDown={onToolbarKeyDown}
       style={{ position: "fixed", left: 0, top: 0, visibility: "hidden" }}
       className={cn(
-        "z-[110] flex select-none items-center gap-0.5 rounded-lg border border-neutral-700",
+        "z-[110] flex animate-fade-in select-none items-center gap-0.5 rounded-lg border border-neutral-800 motion-reduce:animate-none",
         "bg-neutral-900 p-0.5 shadow-lg"
       )}
     >

@@ -2,7 +2,8 @@
  * A profile's settings (agent profiles spec §4.3): name, icon, description,
  * and per agent "Hide built-in skills" (default on) plus Claude's Workflow
  * tool (default on). The header's gear opens it on a profile; "+ New" opens
- * it empty to create one (`mode: "create"`). Rename in the "⋯" menu opens it
+ * it empty to create one (`mode: "create"`): a name is enough there, so what
+ * its chats leave out is folded under "More options". Rename in the "⋯" menu opens it
  * with the name focused.
  *
  * While the Knowledge Graph plugin is on, a "Knowledge" section ticks the
@@ -19,7 +20,8 @@
  * revision — is shown in the dialog, which stays open.
  */
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
 
 import {
   KNOWLEDGE_GRAPH_PLUGIN_ID,
@@ -45,11 +47,12 @@ import { knowledgeErrorText } from "../../knowledge/knowledge.logic";
 import { isGlobalPluginEnabled } from "../../../lib/plugins-state";
 import { agentLabel } from "../../../lib/session-profiles/logic";
 import { Button } from "../../ui/button";
-import { Input } from "../../ui/input";
 import { Modal, ModalCloseButton } from "../../ui/modal";
 import { useAppStore } from "../../../store/app";
 import { CollectionDot } from "../../knowledge/parts";
-import { RailSwitch } from "../primitives";
+import { Switch } from "../../ui/switch";
+import { agentIcon } from "../agent-profile/AgentPicker";
+import { describedBy, Disclosure, Field, FieldError, FOCUS_RING, Hint, SwitchRow, TextArea, TextInput } from "../agent-profile/editor/fields";
 import { PROFILE_ICON_PRESETS, ProfileIcon } from "./ProfileIcon";
 
 export interface ProfileSettingsForm {
@@ -57,6 +60,12 @@ export interface ProfileSettingsForm {
   icon: string;
   description: string;
   settings: SessionProfileSettings;
+}
+
+/** Why a save was refused; `field`: the one to fix (a name another profile has), else it is about the whole form. */
+export interface ProfileSettingsRefusal {
+  text: string;
+  field?: "name";
 }
 
 export function profileSettingsForm(profile: SessionProfileDetail | null): ProfileSettingsForm {
@@ -173,12 +182,12 @@ export const ProfileSettingsDialog: React.FC<{
   sheet: boolean;
   onCancel: () => void;
   /**
-   * Resolves to the refusal's words, or `null` once saved (the dialog then closes). `base` is the
+   * Resolves to the refusal, or `null` once saved (the dialog then closes). `base` is the
    * profile the form was filled from (null when creating): diff against it, not the profile now.
    */
-  onSubmit: (form: ProfileSettingsForm, base: SessionProfileDetail | null) => Promise<string | null>;
+  onSubmit: (form: ProfileSettingsForm, base: SessionProfileDetail | null) => Promise<ProfileSettingsRefusal | null>;
 }> = ({ open, ...props }) => (
-  <Modal open={open} onClose={props.onCancel} className="max-h-[calc(100dvh-1.5rem)] max-w-md sm:max-h-[90dvh]">
+  <Modal open={open} onClose={props.onCancel} className="max-h-[calc(100dvh-1.5rem)] max-w-lg sm:max-h-[90dvh]">
     {open ? <SettingsBody {...props} /> : null}
   </Modal>
 );
@@ -189,15 +198,21 @@ const SettingsBody: React.FC<{
   focusName?: boolean;
   sheet: boolean;
   onCancel: () => void;
-  onSubmit: (form: ProfileSettingsForm, base: SessionProfileDetail | null) => Promise<string | null>;
+  onSubmit: (form: ProfileSettingsForm, base: SessionProfileDetail | null) => Promise<ProfileSettingsRefusal | null>;
 }> = ({ mode, profile, focusName = false, sheet, onCancel, onSubmit }) => {
   const ids = useId();
   // What the form was filled from: the profile may move on while the dialog is open.
   const [base] = useState(profile);
   const [form, setForm] = useState<ProfileSettingsForm>(() => profileSettingsForm(profile));
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ProfileSettingsRefusal | null>(null);
   const [busy, setBusy] = useState(false);
+  // What is missing is said once Save was pressed, not while the form is still being filled in.
+  const [showErrors, setShowErrors] = useState(false);
+  const [more, setMore] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
   const problem = profileSettingsProblem(form);
+  const nameless = form.name.trim() === "";
+  const nameError = showErrors && nameless ? "Name the profile" : error?.field === "name" ? error.text : undefined;
   const change = (patch: Partial<ProfileSettingsForm>) => {
     setForm((current) => ({ ...current, ...patch }));
     setError(null);
@@ -207,145 +222,155 @@ const SettingsBody: React.FC<{
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (problem !== null || busy) {
-      setError(problem);
+    if (busy) return;
+    if (problem !== null) {
+      setShowErrors(true);
+      if (nameless) nameRef.current?.focus();
+      else setError({ text: problem });
       return;
     }
     setBusy(true);
     const refusal = await onSubmit(form, base);
     setBusy(false);
-    if (refusal !== null) setError(refusal);
+    if (refusal === null) return;
+    setError(refusal);
+    if (refusal.field === "name") nameRef.current?.select();
   };
+
+  const options = (
+    <div className="space-y-6">
+      <fieldset className="space-y-1">
+        <legend className="text-xs font-medium text-neutral-300">Hide built-in skills</legend>
+        <Hint className="pb-1">The skills each agent ships with take up context in every chat. On, this profile's chats leave them out.</Hint>
+        {SESSION_PROFILE_AGENTS.map((agent) => (
+          <div key={agent} className="flex min-h-8 items-center gap-2.5 coarse:min-h-10">
+            <span aria-hidden className="inline-flex w-4 shrink-0 justify-center text-neutral-400">
+              {agentIcon(agent, 14)}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-ui text-neutral-200">{agentLabel(agent)}</span>
+            <Switch
+              checked={form.settings.hideBuiltinSkills[agent]}
+              label={`Hide ${agentLabel(agent)}'s built-in skills`}
+              onChange={(value) => setHide(agent, value)}
+            />
+          </div>
+        ))}
+      </fieldset>
+      <SwitchRow
+        id={`${ids}-workflow`}
+        label="Claude Workflow tool"
+        help="Off saves about 1.5k tokens in every Claude chat."
+        checked={form.settings.claudeWorkflowTool}
+        onChange={(value) => change({ settings: { ...form.settings, claudeWorkflowTool: value } })}
+      />
+      <KnowledgeSection
+        ids={form.settings.knowledgeCollections ?? []}
+        onChange={(next) => change({ settings: { ...form.settings, knowledgeCollections: next } })}
+        graphIds={form.settings.knowledgeGraphs ?? []}
+        onGraphsChange={(next) => change({ settings: { ...form.settings, knowledgeGraphs: next } })}
+      />
+    </div>
+  );
 
   return (
     <form
+      noValidate
       onSubmit={(event) => void submit(event)}
       className="flex max-h-[calc(100dvh-1.5rem)] w-full min-w-0 flex-col sm:max-h-[90dvh]"
       aria-label="Profile settings"
     >
-      <header className="flex shrink-0 items-center gap-3 border-b border-neutral-800 px-4 py-3 short:py-2">
-        <ProfileIcon icon={form.icon.trim() || undefined} size="md" />
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-neutral-50">
-          {mode === "create" ? "New Agent Profile" : "Profile settings"}
-        </h2>
+      <header className="flex shrink-0 items-start gap-3 px-5 pb-2 pt-4 short:pt-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-read font-semibold text-neutral-50">
+            {mode === "create" ? "New Agent Profile" : "Profile settings"}
+          </h2>
+          {mode === "create" ? (
+            <p className="text-pretty text-xs leading-4 text-neutral-400">A kit for one kind of work. You add its skills and servers next.</p>
+          ) : null}
+        </div>
         <ModalCloseButton onClose={onCancel} />
       </header>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 short:py-3">
-        <div className="space-y-1.5">
-          <label htmlFor={`${ids}-name`} className="text-xs font-medium text-neutral-300">
-            Name <span className="text-neutral-500">*</span>
-          </label>
-          <Input
-            id={`${ids}-name`}
-            value={form.name}
-            maxLength={SESSION_PROFILE_NAME_MAX}
-            placeholder="Developer, Editor, Research…"
-            autoFocus={mode === "create" || focusName}
-            onFocus={(event) => {
-              if (focusName) event.currentTarget.select();
-            }}
-            onChange={(event) => change({ name: event.target.value })}
-            className={cn(sheet ? "h-10 text-base" : "coarse:h-10 coarse:text-base")}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor={`${ids}-icon`} className="text-xs font-medium text-neutral-300">
-            Icon <span className="font-normal text-neutral-500">(an emoji)</span>
-          </label>
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 pb-5 pt-2 short:pb-3">
+        <Field id={`${ids}-name`} label="Name" error={nameError}>
+          <div className="flex items-center gap-2">
+            <ProfileIcon icon={form.icon.trim() || undefined} className="coarse:h-10 coarse:w-10" />
+            <TextInput
+              ref={nameRef}
+              id={`${ids}-name`}
+              value={form.name}
+              maxLength={SESSION_PROFILE_NAME_MAX}
+              placeholder="Developer, Editor, Research…"
+              autoCapitalize="sentences"
+              autoFocus={mode === "create" || focusName}
+              invalid={nameError !== undefined}
+              aria-describedby={describedBy(`${ids}-name`, nameError)}
+              onFocus={(event) => {
+                if (focusName) event.currentTarget.select();
+              }}
+              onChange={(event) => change({ name: event.target.value })}
+              className="text-ellipsis"
+            />
+          </div>
+        </Field>
+        <Field id={`${ids}-icon`} label="Icon" optional>
           <div className="flex flex-wrap items-center gap-1">
-            {PROFILE_ICON_PRESETS.map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                aria-label={`Use ${preset}`}
-                aria-pressed={form.icon.trim() === preset}
-                onClick={() => change({ icon: preset })}
-                className={cn(
-                  "flex items-center justify-center rounded-md text-[15px] transition-colors",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                  sheet ? "h-10 w-10" : "h-8 w-8 coarse:h-10 coarse:w-10",
-                  form.icon.trim() === preset ? "bg-neutral-700 ring-1 ring-neutral-500" : "hover:bg-neutral-800 active:bg-neutral-800"
-                )}
-              >
-                {preset}
-              </button>
-            ))}
-            <Input
+            {PROFILE_ICON_PRESETS.map((preset) => {
+              const picked = form.icon.trim() === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  aria-label={`Use ${preset}`}
+                  aria-pressed={picked}
+                  // Pressed again it lets go: the profile goes back to the plain glyph.
+                  onClick={() => change({ icon: picked ? "" : preset })}
+                  className={cn(
+                    "flex h-8 w-8 items-center justify-center rounded-md text-read transition-colors duration-150 coarse:h-10 coarse:w-10",
+                    FOCUS_RING,
+                    picked ? "bg-accent-solid/15 ring-1 ring-accent-solid/60" : "can-hover:hover:bg-neutral-800 active:bg-neutral-800"
+                  )}
+                >
+                  {preset}
+                </button>
+              );
+            })}
+            <TextInput
               id={`${ids}-icon`}
               value={form.icon}
               maxLength={SESSION_PROFILE_ICON_MAX}
               placeholder="Other"
-              aria-label="Icon"
+              aria-label="Icon: an emoji"
               onChange={(event) => change({ icon: event.target.value })}
-              className={cn("w-20", sheet ? "h-10 text-base" : "coarse:h-10 coarse:text-base")}
+              className="w-20"
             />
           </div>
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor={`${ids}-description`} className="text-xs font-medium text-neutral-300">
-            Description
-          </label>
-          <textarea
+        </Field>
+        <Field id={`${ids}-description`} label="Description" optional>
+          <TextArea
             id={`${ids}-description`}
-            rows={2}
+            rows={3}
             value={form.description}
             maxLength={SESSION_PROFILE_DESCRIPTION_MAX}
             placeholder="What kind of work this profile is for"
             onChange={(event) => change({ description: event.target.value })}
-            className={cn(
-              "w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-sm text-neutral-100 placeholder:text-neutral-500",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-              sheet ? "text-base" : "coarse:text-base"
-            )}
           />
-        </div>
-        <fieldset className="space-y-1">
-          <legend className="text-xs font-medium text-neutral-300">Hide built-in skills</legend>
-          <p className="pb-1 text-[11px] leading-4 text-neutral-500">
-            The skills each agent CLI ships with cost context in every chat; hide them in this profile's chats.
-          </p>
-          {SESSION_PROFILE_AGENTS.map((agent) => (
-            <div key={agent} className="flex items-center justify-between gap-3">
-              <span className="min-w-0 truncate text-[13px] text-neutral-200">{agentLabel(agent)}</span>
-              <RailSwitch
-                checked={form.settings.hideBuiltinSkills[agent]}
-                sheet={sheet}
-                label={`Hide ${agentLabel(agent)}'s built-in skills`}
-                onChange={(value) => setHide(agent, value)}
-              />
-            </div>
-          ))}
-        </fieldset>
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-xs font-medium text-neutral-300">Claude Workflow tool</div>
-            <p className="text-[11px] leading-4 text-neutral-500">Off saves about 1.5k tokens in every Claude chat.</p>
-          </div>
-          <RailSwitch
-            checked={form.settings.claudeWorkflowTool}
-            sheet={sheet}
-            label="Claude Workflow tool"
-            onChange={(value) => change({ settings: { ...form.settings, claudeWorkflowTool: value } })}
-          />
-        </div>
-        <KnowledgeSection
-          ids={form.settings.knowledgeCollections ?? []}
-          onChange={(next) => change({ settings: { ...form.settings, knowledgeCollections: next } })}
-          graphIds={form.settings.knowledgeGraphs ?? []}
-          onGraphsChange={(next) => change({ settings: { ...form.settings, knowledgeGraphs: next } })}
-        />
+        </Field>
+        {mode === "create" ? (
+          <Disclosure label="More options" summary="What its chats leave out" open={more} onToggle={() => setMore((open) => !open)}>
+            {options}
+          </Disclosure>
+        ) : (
+          options
+        )}
       </div>
-      <footer className="shrink-0 space-y-2 border-t border-neutral-800 px-4 py-3 short:py-2">
-        {error ? (
-          <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">
-            {error}
-          </p>
-        ) : null}
+      <footer className="shrink-0 space-y-2.5 border-t border-neutral-800 px-5 py-3 short:py-2">
+        {error !== null && error.field === undefined ? <FieldError announce>{error.text}</FieldError> : null}
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={onCancel} className={cn(sheet ? "h-10 flex-1" : "coarse:h-10")}>
+          <Button type="button" variant="ghost" onClick={onCancel} className={cn(sheet && "h-10 flex-1")}>
             Cancel
           </Button>
-          <Button type="submit" size="sm" disabled={busy || problem !== null} className={cn(sheet ? "h-10 flex-1" : "coarse:h-10")}>
+          <Button type="submit" disabled={busy} className={cn(sheet && "h-10 flex-1")}>
+            {busy ? <Loader2 size={14} aria-hidden className="animate-spin motion-reduce:animate-none" /> : null}
             {busy ? "Saving…" : mode === "create" ? "Create profile" : "Save"}
           </Button>
         </div>
@@ -357,19 +382,19 @@ const SettingsBody: React.FC<{
 /** One collection's checkbox; `whole`: its graph is selected whole, so it is shown ticked and cannot be unticked alone. */
 const CollectionTick: React.FC<{ collection: KnowledgeCollectionView; checked: boolean; whole?: boolean; onChange: (on: boolean) => void }> = ({ collection, checked, whole = false, onChange }) => (
   <li>
-    <label className={cn("flex items-start gap-2 rounded-md px-1 py-1 coarse:py-2", whole ? "opacity-60" : "cursor-pointer hover:bg-neutral-800/50")}>
+    <label className={cn("-mx-2 flex items-start gap-2 rounded-md px-2 py-1 transition-colors coarse:py-2", whole ? "opacity-60" : "cursor-pointer can-hover:hover:bg-neutral-800/50")}>
       <input
         type="checkbox"
         data-knowledge-collection={collection.id}
         checked={checked || whole}
         disabled={whole}
         onChange={(event) => onChange(event.target.checked)}
-        className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-neutral-300"
+        className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-accent-solid"
       />
       <CollectionDot color={collection.color} className="mt-[5px]" />
       <span className="min-w-0">
-        <span title={collection.name} className="block truncate text-[13px] text-neutral-200">{collection.name}</span>
-        {collection.description ? <span className="block text-[11px] leading-4 text-neutral-500 [overflow-wrap:anywhere]">{collection.description}</span> : null}
+        <span title={collection.name} className="block truncate text-ui text-neutral-200">{collection.name}</span>
+        {collection.description ? <span className="block text-xs leading-4 text-neutral-500 [overflow-wrap:anywhere]">{collection.description}</span> : null}
       </span>
     </label>
   </li>
@@ -377,17 +402,17 @@ const CollectionTick: React.FC<{ collection: KnowledgeCollectionView; checked: b
 
 /** "Whole graph": every collection of it, the ones created later too, and its Unfiled entries. */
 const WholeGraphTick: React.FC<{ graph: KnowledgeGraphView; checked: boolean; onChange: (on: boolean) => void }> = ({ graph, checked, onChange }) => (
-  <label className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 hover:bg-neutral-800/50 coarse:py-2">
+  <label className="-mx-2 flex cursor-pointer items-start gap-2 rounded-md px-2 py-1 transition-colors can-hover:hover:bg-neutral-800/50 coarse:py-2">
     <input
       type="checkbox"
       data-knowledge-graph={graph.id}
       checked={checked}
       onChange={(event) => onChange(event.target.checked)}
-      className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-neutral-300"
+      className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-accent-solid"
     />
     <span className="min-w-0">
-      <span className="block text-[13px] text-neutral-200">Whole graph</span>
-      <span className="block text-[11px] leading-4 text-neutral-500">Every collection, the ones created later too, and unfiled entries.</span>
+      <span className="block text-ui text-neutral-200">Whole graph</span>
+      <span className="block text-xs leading-4 text-neutral-500">Every collection, the ones created later too, and unfiled entries.</span>
     </span>
   </label>
 );
@@ -453,31 +478,31 @@ const KnowledgeSection: React.FC<{
     return (
       <fieldset className="space-y-2" aria-label="Knowledge">
         <legend className="text-xs font-medium text-neutral-300">Knowledge</legend>
-        <p className="text-[11px] leading-4 text-neutral-500">
+        <Hint>
           Chats with this profile search only what is ticked here. A private graph exists only for profiles that tick something in it; chats without a profile see every graph that
           is not private.
-        </p>
+        </Hint>
         {graphs.graphs.map((graph) => {
           const list = lists[graph.id];
           const whole = tickedGraphs.has(graph.id);
           return (
             <section key={graph.id} data-knowledge-graph-group={graph.id} aria-label={graph.name} className="space-y-0.5">
-              <h3 className="flex items-baseline gap-1.5 px-1 text-[12px] font-medium text-neutral-300">
+              <h3 className="flex items-baseline gap-1.5 text-xs font-medium text-neutral-300">
                 <span title={graph.name} className="min-w-0 truncate">{graph.name}</span>
-                {!graph.globalChats && <span className="shrink-0 text-[11px] font-normal text-neutral-500">· private</span>}
+                {!graph.globalChats && <span className="shrink-0 font-normal text-neutral-500">· private</span>}
               </h3>
               <WholeGraphTick graph={graph} checked={whole} onChange={(value) => toggleGraph(graph.id, value)} />
               {list === undefined ? (
-                <p className="px-1 text-[12px] text-neutral-500">Loading collections…</p>
+                <p className="text-xs text-neutral-500">Loading collections…</p>
               ) : !Array.isArray(list) ? (
-                <div className="flex items-center gap-2 px-1 text-[12px] text-danger">
+                <div className="flex items-center gap-2 text-xs text-danger">
                   <span className="min-w-0 flex-1 break-words">Could not read the collections: {knowledgeErrorText(list.error)}</span>
-                  <Button type="button" size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+                  <Button type="button" size="sm" variant="secondary" onClick={() => setAttempt((n) => n + 1)}>
                     Retry
                   </Button>
                 </div>
               ) : list.length === 0 ? (
-                <p className="px-1 text-[12px] text-neutral-500">No collections yet.</p>
+                <p className="text-xs text-neutral-500">No collections yet.</p>
               ) : (
                 <ul className="space-y-0.5">
                   {list.map((collection) => (
@@ -506,21 +531,21 @@ const KnowledgeSection: React.FC<{
   return (
     <fieldset className="space-y-1" aria-label="Knowledge">
       <legend className="text-xs font-medium text-neutral-300">Knowledge</legend>
-      <p className="pb-1 text-[11px] leading-4 text-neutral-500">
+      <Hint className="pb-1">
         Chats with this profile can only search the ticked collections. Chats without a profile see everything.
-      </p>
+      </Hint>
       {only !== null && <WholeGraphTick graph={only} checked={whole} onChange={(value) => toggleGraph(only.id, value)} />}
       {list === null && collectionsError ? (
-        <div className="flex items-center gap-2 text-[12px] text-danger">
+        <div className="flex items-center gap-2 text-xs text-danger">
           <span className="min-w-0 flex-1 break-words">Could not read the collections: {knowledgeErrorText(collectionsError)}</span>
-          <Button type="button" size="sm" variant="outline" onClick={read}>
+          <Button type="button" size="sm" variant="secondary" onClick={read}>
             Retry
           </Button>
         </div>
       ) : list === null ? (
-        <p className="text-[12px] text-neutral-500">Loading collections…</p>
+        <p className="text-xs text-neutral-500">Loading collections…</p>
       ) : list.length === 0 ? (
-        <p className="text-[12px] text-neutral-500">No collections yet. Create them in Knowledge.</p>
+        <p className="text-xs text-neutral-500">No collections yet. Create them in Knowledge.</p>
       ) : (
         <ul className="space-y-0.5">
           {list.map((collection) => (

@@ -8,7 +8,7 @@ import { useRepoIdentity } from "../../lib/repo-identities/hooks";
 import { useProjectSecretFiles, useSecretFilesEnabled } from "../../lib/secret-files/hooks";
 import { isContentChangedError, pushSecretFiles, resetCloneSecretFiles } from "../../lib/secret-files/store";
 import { useAppStore } from "../../store/app";
-import { Button, ConfirmDialog } from "../ui";
+import { Button, ConfirmDialog, IconButton } from "../ui";
 import { SecretFileCompareModal } from "./SecretFileCompareModal";
 import { lazyDialog, lazyNamed } from "../ui/lazy";
 import {
@@ -230,11 +230,11 @@ const ProjectBar: React.FC<{
         aria-label="Secret files"
         className={cn(
           // A finger gets taller buttons; the bar stays one dense row for a mouse.
-          "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-1.5 text-xs coarse:[&_button]:min-h-9",
-          drift ? "border-warn/30 bg-warn-soft/20 text-neutral-200" : "border-neutral-800 bg-neutral-900/60 text-neutral-300"
+          "flex shrink-0 animate-fade-in flex-wrap items-center gap-x-3 gap-y-1 border-b border-neutral-800 py-1.5 pl-3.5 pr-2 text-xs motion-reduce:animate-none coarse:[&_button]:min-h-9",
+          drift ? "bg-warn-soft/20 text-neutral-200" : "bg-neutral-900/60 text-neutral-300"
         )}
       >
-        <span className="flex min-w-0 flex-1 basis-56 items-center gap-2">
+        <span className="flex min-w-0 flex-1 basis-56 items-center gap-2 max-sm:basis-0">
           {drift ? (
             <KeyRound size={14} aria-hidden className="shrink-0 text-warn" />
           ) : (
@@ -245,16 +245,17 @@ const ProjectBar: React.FC<{
             {message.text}
           </span>
         </span>
-        {error && <span role="alert" className="min-w-0 text-danger [overflow-wrap:anywhere]">{error}</span>}
-        <span className="flex shrink-0 flex-wrap items-center gap-1.5">
+        {error && <span role="alert" className="min-w-0 max-sm:order-last max-sm:w-full text-danger [overflow-wrap:anywhere]">{error}</span>}
+        {/* On a phone: the sentence and Dismiss share the first line, the actions take the next. */}
+        <span className="flex max-w-full flex-wrap items-center gap-1 max-sm:order-last max-sm:w-full max-sm:[&_svg:not(.animate-spin)]:hidden">
           {drift ? (
             <>
               {model.pushPaths.length > 0 && (
-                <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => ask("push")}>
+                <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => ask("push")}>
                   {spinner("push") ?? <Upload size={13} />} Push to vault
                 </Button>
               )}
-              <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => ask("reset")}>
+              <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => ask("reset")}>
                 {spinner("reset") ?? <RotateCcw size={13} />} Reset to vault
               </Button>
               <Button
@@ -266,20 +267,14 @@ const ProjectBar: React.FC<{
               </Button>
             </>
           ) : (
-            <Button size="sm" variant="outline" onClick={() => setDialogOpen(true)}>
+            <Button size="sm" variant="secondary" onClick={() => setDialogOpen(true)}>
               <KeyRound size={13} /> Open secret files…
             </Button>
           )}
-          <button
-            type="button"
-            aria-label="Dismiss"
-            title="Hide until this changes again"
-            onClick={() => dismiss(dismissal)}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-9 coarse:w-9"
-          >
-            <X size={14} />
-          </button>
         </span>
+        <IconButton label="Dismiss" title="Hide until this changes again" onClick={() => dismiss(dismissal)}>
+          <X size={14} aria-hidden />
+        </IconButton>
 
         {model.kind === "drift" && (
           <ConfirmDialog

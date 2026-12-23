@@ -7,6 +7,8 @@
 import {
   AGENT_PROFILE_AGENTS,
   PROFILE_COPYABLE_KINDS,
+  PROFILE_ITEM_KIND_LABELS,
+  PROFILE_ITEM_KINDS,
   type AgentProfileAgentId,
   type AgentProfileSnapshot,
   type ProfileImportCandidate,
@@ -87,4 +89,22 @@ export function copyableItems(snapshot: AgentProfileSnapshot | null, kind: Profi
 export function uploadPercent(sent: number, total: number): number {
   if (!(total > 0)) return 0;
   return Math.max(0, Math.min(100, Math.round((sent / total) * 100)));
+}
+
+/**
+ * What an import is about to add, in words: "Adds 2 skills and 1 MCP server." —
+ * and how many of them exist already, which is asked before anything is sent.
+ * `null` with nothing picked.
+ */
+export function importSummary(picked: readonly { kind: ProfileItemKind; exists?: boolean }[]): string | null {
+  const parts = PROFILE_ITEM_KINDS.flatMap((kind) => {
+    const count = picked.filter((item) => item.kind === kind).length;
+    if (count === 0) return [];
+    const label = PROFILE_ITEM_KIND_LABELS[kind][count === 1 ? "one" : "many"];
+    return [`${count} ${kind === "mcp" ? label : label.toLowerCase()}`];
+  });
+  if (parts.length === 0) return null;
+  const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  const exist = picked.filter((item) => item.exists).length;
+  return `Adds ${list}.${exist === 0 ? "" : ` ${exist} already there: you choose what happens next.`}`;
 }

@@ -33,18 +33,18 @@ export function QuestionOptionPreview({
     <section
       aria-label={`Preview: ${option.label}`}
       data-question-preview={format}
-      className={cn("min-w-0 overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900/60", className)}
+      className={cn("min-w-0 overflow-hidden rounded-lg bg-neutral-950", className)}
     >
-      <div className="flex min-w-0 items-center gap-1.5 border-b border-neutral-800 px-2.5 py-1 text-[11px] text-neutral-500">
+      <div className="flex min-w-0 items-center gap-1.5 px-3 pb-1 pt-2 text-micro font-medium text-neutral-400">
         <Eye size={11} className="shrink-0" aria-hidden />
         <span className="truncate">{option.label}</span>
       </div>
       {format === "none" ? (
-        <p className="px-2.5 py-3 text-xs text-neutral-500">No preview for this option.</p>
+        <p className="px-3 pb-3 pt-1 text-xs text-neutral-400">No preview for this option.</p>
       ) : format === "html" ? (
         <VisualSnippet html={preview} title={`Preview of ${option.label}`} className="h-[min(16rem,32dvh)] w-full" />
       ) : (
-        <div className={cn("ac-scroll-thin overflow-auto px-2.5 py-2", PREVIEW_BODY_HEIGHT)}>
+        <div className={cn("ac-scroll-thin overflow-auto px-3 pb-2.5 pt-1", PREVIEW_BODY_HEIGHT)}>
           <ChatMarkdown
             text={preview}
             onOpenFile={onOpenFile}

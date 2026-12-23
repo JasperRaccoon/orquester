@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Archive, ChevronRight, Trash2 } from "lucide-react";
+import { relativeTime } from "../../lib/relative-time";
 import type { GitStashEntry } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { ApiError } from "../../lib/api-client";
-import { Button, ConfirmDialog, Input } from "../ui";
+import { Button, ConfirmDialog, IconButton, Input } from "../ui";
 import { useApi } from "../../context/orquester-context";
 
 interface StashSectionProps {
@@ -22,8 +23,8 @@ interface StashSectionProps {
 /**
  * The stash strip at the bottom of the Changes panel: a collapsible list of
  * `git stash list` entries with apply/pop/drop, plus a create box that stashes
- * the current working tree (untracked files included). Collapsed by default so
- * it costs one line until there is something in it.
+ * the current working tree (untracked files included). Collapsed by default, and
+ * not there at all while there is nothing stashed and nothing to stash.
  */
 export const StashSection: React.FC<StashSectionProps> = ({
   projectPath,
@@ -96,46 +97,55 @@ export const StashSection: React.FC<StashSectionProps> = ({
       setOpen(true);
     });
 
+  if (stashes.length === 0 && !hasChanges) return null;
+
   return (
-    <div className="shrink-0 border-t border-neutral-800">
-      <div className="flex h-8 items-center gap-1 pl-1.5 pr-2 coarse:h-11">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-          className={cn(
-            "flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded px-1 py-1 text-left text-xs text-neutral-400",
-            "transition-colors hover:text-neutral-200",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
-          )}
-        >
-          <ChevronRight
-            size={13}
-            className={cn("shrink-0 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")}
-          />
-          <Archive size={12} className="shrink-0" />
-          <span>Stashes</span>
-          <span className="font-mono text-neutral-600">{stashes.length}</span>
-        </button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={!hasChanges || busy}
-          title={hasChanges ? "Stash all changes" : "Nothing to stash"}
-          aria-expanded={creating}
-          className="shrink-0"
-          onClick={() => setCreating((v) => !v)}
-        >
-          Stash all
-        </Button>
+    <div className="shrink-0 px-1.5 pb-1">
+      <div className="flex h-8 items-center gap-1 coarse:h-11">
+        {stashes.length > 0 ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            className={cn(
+              "flex h-7 min-w-0 flex-1 items-center gap-1 rounded-md pl-1 pr-2 text-left text-xs font-medium text-neutral-400 coarse:h-10",
+              "transition-colors duration-150 can-hover:hover:text-neutral-100",
+              "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            )}
+          >
+            <ChevronRight
+              size={14}
+              aria-hidden
+              className={cn("shrink-0 transition-transform duration-200 ease-out-expo motion-reduce:transition-none", open && "rotate-90")}
+            />
+            <span>Stashes</span>
+            <span className="tabular-nums text-neutral-500">{stashes.length}</span>
+          </button>
+        ) : (
+          <span className="flex-1" />
+        )}
+        {hasChanges && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            title="Put every change aside, new files included, and bring them back later"
+            aria-expanded={creating}
+            className="shrink-0 px-2 text-neutral-400"
+            onClick={() => setCreating((v) => !v)}
+          >
+            <Archive size={13} aria-hidden />
+            Stash all
+          </Button>
+        )}
       </div>
 
-      {creating && (
-        <div className="flex items-center gap-1.5 px-2 pb-2">
+      {creating && hasChanges && (
+        <div className="flex items-center gap-1.5 px-1 pb-2 pt-0.5 animate-fade-in motion-reduce:animate-none">
           <Input
             autoFocus
             aria-label="Stash message"
-            placeholder="Stash message (optional)"
+            placeholder="Name it (optional)"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             onKeyDown={(e) => {
@@ -143,18 +153,15 @@ export const StashSection: React.FC<StashSectionProps> = ({
               if (e.key === "Escape") setCreating(false);
             }}
           />
-          <Button size="sm" disabled={busy} onClick={create} className="shrink-0">
+          <Button variant="secondary" disabled={busy} onClick={create} className="shrink-0">
             Stash
           </Button>
         </div>
       )}
 
-      {open && (
-        <div className="max-h-40 overflow-auto border-t border-neutral-900 short:max-h-28">
-          {stashes.length === 0 ? (
-            <p className="px-3 py-2 text-xs text-neutral-600">No stashes.</p>
-          ) : (
-            stashes.map((stash) => (
+      {open && stashes.length > 0 && (
+        <div className="max-h-44 overflow-auto pb-1 animate-fade-in motion-reduce:animate-none short:max-h-28">
+          {stashes.map((stash) => (
               <StashRow
                 key={`${stash.index}-${stash.sha}`}
                 stash={stash}
@@ -171,8 +178,7 @@ export const StashSection: React.FC<StashSectionProps> = ({
                 }
                 onDrop={() => setDropping(stash)}
               />
-            ))
-          )}
+          ))}
         </div>
       )}
       <ConfirmDialog
@@ -209,36 +215,35 @@ const StashRow: React.FC<{
   onPop: () => void;
   onDrop: () => void;
 }> = ({ stash, busy, onApply, onPop, onDrop }) => (
-  <div className="group flex items-center gap-2 py-1.5 pl-3 pr-2 text-sm can-hover:hover:bg-neutral-900">
+  <div className="group flex min-h-10 items-center gap-2 rounded-md py-1 pl-6 pr-1 can-hover:hover:bg-neutral-900">
     <div className="min-w-0 flex-1">
-      <div className="truncate text-neutral-200" title={stash.message}>
+      <div className="truncate text-ui text-neutral-200" title={stash.message}>
         {stash.message || `stash@{${stash.index}}`}
       </div>
-      <div className="truncate text-xs text-neutral-500">
-        {stash.branch && <span>{stash.branch} · </span>}
-        <span className="font-mono">{stash.sha.slice(0, 7)}</span>
+      <div className="truncate text-micro text-neutral-400">
+        {stash.branch && <span>on {stash.branch} · </span>}
+        <span title={new Date(stash.date).toLocaleString()}>{relativeTime(stash.date) || stash.sha.slice(0, 7)}</span>
       </div>
     </div>
     {/* Always shown where nothing can hover (phones, tablets); revealed on
         hover or keyboard focus with a mouse. */}
-    <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:focus-within:opacity-100">
-      <Button size="sm" variant="ghost" disabled={busy} onClick={onApply} title="Apply, keeping the stash">
+    <div className="flex shrink-0 items-center transition-opacity duration-150 can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:focus-within:opacity-100">
+      <Button size="sm" variant="ghost" disabled={busy} onClick={onApply} title="Bring these changes back and keep the stash" className="px-2">
         Apply
       </Button>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={onPop} title="Apply and remove the stash">
+      <Button size="sm" variant="ghost" disabled={busy} onClick={onPop} title="Bring these changes back and remove the stash" className="px-2">
         Pop
       </Button>
-      <Button
-        size="icon"
-        variant="ghost"
+      <span aria-hidden className="mx-1 h-4 w-px bg-neutral-800" />
+      <IconButton
+        label={`Drop stash ${stash.message}`}
+        title="Drop the stash"
         disabled={busy}
         onClick={onDrop}
-        aria-label={`Drop stash ${stash.message}`}
-        title="Drop the stash"
-        className="text-neutral-500 hover:text-danger"
+        className="can-hover:enabled:hover:bg-danger-500/10 can-hover:enabled:hover:text-danger"
       >
-        <Trash2 size={13} />
-      </Button>
+        <Trash2 size={14} />
+      </IconButton>
     </div>
   </div>
 );

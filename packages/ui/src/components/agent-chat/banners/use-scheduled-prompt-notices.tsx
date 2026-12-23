@@ -6,14 +6,8 @@ import type { ScheduledPrompt, ScheduledPromptView } from "@orquester/api/agent-
 import { ApiError, type ApiClient } from "../../../lib/api-client";
 import { cn } from "../../../lib/cn";
 import { scheduledPromptStatus, scheduledPromptsOf } from "../../../lib/agent-chat/scheduled-prompts.logic";
+import { Button } from "../../ui/button";
 import type { DockNotice } from "./ChatBannerDock";
-
-const BUTTON =
-  "ac-press inline-flex h-6 items-center rounded-md px-2 text-[11px] font-medium coarse:h-10 coarse:px-3 coarse:text-xs " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
-  "disabled:pointer-events-none disabled:opacity-50";
-const PRIMARY = "bg-neutral-200 text-neutral-900 hover:bg-neutral-50";
-const SECONDARY = "border border-neutral-700 text-neutral-200 hover:bg-neutral-800";
 
 /** The countdown shows minutes: a few redraws a minute keep it exact. */
 const TICK_MS = 10_000;
@@ -69,35 +63,42 @@ export function useScheduledPromptNotices(input: {
       const disabled = pending !== null || prompt.state === "sending";
       const busy = (kind: NonNullable<Pending>["kind"]) => pending?.id === prompt.id && pending.kind === kind;
       return (
-        <li key={prompt.id} className="flex min-w-0 flex-col gap-1 border-t border-neutral-800/70 pt-1.5 first:border-t-0 first:pt-0">
-          <p className="truncate text-xs text-neutral-200" title={prompt.preview}>
-            {prompt.preview || "(attachments only)"}
-            {prompt.attachmentCount > 0 ? (
-              <span className="text-neutral-500">
-                {" "}
-                · {prompt.attachmentCount} attachment{prompt.attachmentCount === 1 ? "" : "s"}
-              </span>
-            ) : null}
-          </p>
-          <p
-            className={cn("ac-tabular text-[11px] [overflow-wrap:anywhere]", prompt.state === "failed" ? "text-danger" : "text-neutral-400")}
-            aria-live="polite"
-          >
-            {scheduledPromptStatus(prompt, at)}
-          </p>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={disabled}
-              className={cn(BUTTON, PRIMARY)}
-              onClick={() => void run({ id: prompt.id, kind: "send" }, () => api.sendScheduledPromptNow(session.id, prompt.id))}
+        <li key={prompt.id} className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 py-1.5 first:pt-0 last:pb-0">
+          <div className="min-w-0 flex-1 basis-52">
+            <p className="truncate text-ui text-neutral-100" title={prompt.preview}>
+              {prompt.preview || "(attachments only)"}
+              {prompt.attachmentCount > 0 ? (
+                <span className="text-neutral-400">
+                  {" "}
+                  · {prompt.attachmentCount} attachment{prompt.attachmentCount === 1 ? "" : "s"}
+                </span>
+              ) : null}
+            </p>
+            <p
+              className={cn(
+                "text-xs tabular-nums [overflow-wrap:anywhere]",
+                prompt.state === "failed" ? "text-danger-300" : "text-neutral-400"
+              )}
+              aria-live="polite"
             >
-              {busy("send") ? "Sending…" : prompt.state === "failed" ? "Retry" : "Send now"}
-            </button>
-            <button
+              {scheduledPromptStatus(prompt, at)}
+            </p>
+          </div>
+          <div className="-mr-1 flex shrink-0 items-center gap-0.5">
+            <Button
               type="button"
+              size="sm"
+              variant="ghost"
               disabled={disabled}
-              className={cn(BUTTON, SECONDARY)}
+              onClick={() => void run({ id: prompt.id, kind: "cancel" }, () => api.cancelScheduledPrompt(session.id, prompt.id))}
+            >
+              {busy("cancel") ? "Cancelling…" : "Cancel"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={disabled}
               onClick={() =>
                 void run({ id: prompt.id, kind: "edit" }, async () => {
                   const result = await api.cancelScheduledPrompt(session.id, prompt.id);
@@ -106,15 +107,17 @@ export function useScheduledPromptNotices(input: {
               }
             >
               Edit
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              size="sm"
+              variant="secondary"
+              className="ml-1"
               disabled={disabled}
-              className={cn(BUTTON, SECONDARY)}
-              onClick={() => void run({ id: prompt.id, kind: "cancel" }, () => api.cancelScheduledPrompt(session.id, prompt.id))}
+              onClick={() => void run({ id: prompt.id, kind: "send" }, () => api.sendScheduledPromptNow(session.id, prompt.id))}
             >
-              {busy("cancel") ? "Cancelling…" : "Cancel"}
-            </button>
+              {busy("send") ? "Sending…" : prompt.state === "failed" ? "Retry" : "Send now"}
+            </Button>
           </div>
         </li>
       );
@@ -123,15 +126,15 @@ export function useScheduledPromptNotices(input: {
     return [
       {
         id: `scheduled-prompts:${session.id}`,
-        variant: failed ? "warning" : "info",
-        icon: <Clock size={14} aria-hidden />,
+        variant: failed ? "warning" : "default",
+        icon: <Clock size={15} aria-hidden />,
         title: prompts.length === 1 ? "Scheduled prompt" : `${prompts.length} scheduled prompts`,
         description: "Sent by the server at its time, even with every window closed.",
         body: (
           <div className="flex min-w-0 flex-col gap-1.5">
-            <ul className="flex min-w-0 flex-col gap-1.5">{prompts.map(row)}</ul>
+            <ul className="flex min-w-0 flex-col divide-y divide-neutral-800">{prompts.map(row)}</ul>
             {error ? (
-              <p role="alert" className="text-[11px] text-danger [overflow-wrap:anywhere]">
+              <p role="alert" className="text-xs text-danger-300 [overflow-wrap:anywhere]">
                 {error}
               </p>
             ) : null}

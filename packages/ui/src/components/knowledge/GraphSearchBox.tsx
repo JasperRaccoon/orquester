@@ -4,11 +4,13 @@
 // terms highlighted; "Show all N results" opens the List view on the same query.
 
 import React, { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
-import { ArrowRight, FileText, Loader2, Search, Waypoints, X } from "lucide-react";
+import { ArrowRight, FileText, Search, Waypoints } from "lucide-react";
 import type { KnowledgeCollectionView, KnowledgeMatchBand, KnowledgeSearchHit, KnowledgeSearchResponse } from "@orquester/api";
 
+import { Input, SkeletonRows } from "../ui";
 import { cn } from "../../lib/cn";
 import { ErrorLine } from "./parts";
+import { SearchClearButton } from "../right-rail/primitives";
 import { entryByline, searchHitKey, viaBadges } from "./knowledge.logic";
 import {
   bandLabel,
@@ -132,8 +134,8 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
 
   return (
     <div ref={rootRef} className={cn("relative max-w-full", className ?? "w-72")}>
-      <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
-      <input
+      <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
+      <Input
         type="search"
         role="combobox"
         aria-label="Search the knowledge"
@@ -149,26 +151,16 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
         }}
         onFocus={() => text.trim() && onOpen(true)}
         onKeyDown={onKeyDown}
-        // 16 px text on a phone (iOS zooms into a smaller field); the browser's own clear button
-        // gives way to the one below (two would show side by side).
-        className={cn(
-          "h-8 w-full text-ellipsis rounded-md border border-neutral-700 bg-neutral-900 pl-8 pr-8 text-[13px] text-neutral-100 transition-colors placeholder:text-neutral-500 max-sm:text-base coarse:h-10",
-          "hover:border-neutral-600 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-1 focus-visible:ring-neutral-500",
-          "[&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
-        )}
+        // The browser's own clear button gives way to the one below (two would show side by side).
+        className="text-ellipsis pl-8 pr-8 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
       />
       {text && (
-        <button
-          type="button"
-          aria-label="Clear the search"
+        <SearchClearButton
           onClick={() => {
             onText("");
             onOpen(false);
           }}
-          className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:right-0.5 coarse:h-9 coarse:w-9"
-        >
-          <X size={12} />
-        </button>
+        />
       )}
       {showing && (
         <div
@@ -176,21 +168,21 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
           className={cn(
             "absolute top-full",
             room?.fromRight ? "right-0" : "left-0",
-            "z-30 mt-1 flex max-h-[min(60dvh,32rem)] w-[28rem] max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-neutral-800 bg-neutral-900 shadow-xl shadow-black/30 animate-menu-in motion-reduce:animate-none short:max-h-[min(70dvh,32rem)]"
+            "z-30 mt-1 flex max-h-[min(60dvh,32rem)] w-[28rem] max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-neutral-800 bg-neutral-900 shadow-xl animate-menu-in motion-reduce:animate-none short:max-h-[min(70dvh,32rem)]"
           )}
         >
-          {narrowed && <p className="shrink-0 border-b border-neutral-800 px-3 py-1.5 text-[11px] text-neutral-500">Narrowed by the List view's filters.</p>}
+          {narrowed && <p className="shrink-0 border-b border-neutral-800 px-3 py-2 text-xs text-neutral-400">Narrowed by the List view's filters.</p>}
           <ul ref={listRef} id={listId} role="listbox" aria-label="Search results" className="min-h-0 flex-1 overflow-y-auto p-1">
             {state.status === "searching" || state.status === "idle" ? (
-              <li role="presentation" className="flex items-center gap-2 px-3 py-2 text-xs text-neutral-500">
-                <Loader2 size={12} className="motion-safe:animate-spin" /> Searching…
+              <li role="presentation">
+                <SkeletonRows rows={3} icon={false} label="Searching…" />
               </li>
             ) : state.status === "error" ? (
               <li role="presentation" className="px-3 py-2">
                 <ErrorLine>{state.message}</ErrorLine>
               </li>
             ) : state.answer.hits.length === 0 ? (
-              <li role="presentation" className="px-3 py-2 text-xs text-neutral-500">
+              <li role="presentation" className="px-3 py-4 text-center text-ui text-neutral-400">
                 Nothing matches.
               </li>
             ) : (
@@ -215,7 +207,7 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
                 onOpen(false);
                 onShowAll();
               }}
-              className="flex shrink-0 items-center justify-between gap-2 rounded-b-lg border-t border-neutral-800 px-3 py-2 text-left text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:bg-neutral-800 coarse:py-3"
+              className="flex shrink-0 items-center justify-between gap-2 rounded-b-lg border-t border-neutral-800 px-3 py-2.5 text-left text-ui font-medium text-neutral-200 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-50 focus:outline-none focus-visible:bg-neutral-800 coarse:py-3"
             >
               <span className="min-w-0">{showAllLabel(state.answer, filter)}</span>
               <ArrowRight size={12} className="shrink-0" />
@@ -228,9 +220,9 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
 };
 
 const BAND_CLASS: Record<KnowledgeMatchBand, string> = {
-  strong: "border-neutral-500 text-neutral-100",
-  good: "border-neutral-700 text-neutral-300",
-  weak: "border-neutral-800 text-neutral-500"
+  strong: "font-medium text-neutral-200",
+  good: "font-medium text-neutral-400",
+  weak: "text-neutral-500"
 };
 
 /** Text with the query terms marked; every part is rendered as text, never as HTML. */
@@ -238,7 +230,7 @@ const Highlighted: React.FC<{ text: string; terms: readonly string[] }> = ({ tex
   <>
     {highlightParts(text, terms).map((part, i) =>
       part.hit ? (
-        <mark key={i} className="rounded-sm bg-warn-500/20 text-warn-300">
+        <mark key={i} className="rounded-[2px] bg-warn-soft/60 px-px text-neutral-50">
           {part.text}
         </mark>
       ) : (
@@ -270,51 +262,51 @@ const SearchOption: React.FC<{
       onMouseMove={onPoint}
       onClick={() => onPick(hit)}
       className={cn(
-        "flex cursor-pointer items-start gap-2 rounded-md px-2.5 py-2 text-left transition-colors coarse:py-2.5",
-        selected ? "bg-neutral-800" : "hover:bg-neutral-800/60 active:bg-neutral-800"
+        "flex cursor-pointer items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors coarse:py-2.5",
+        selected ? "bg-neutral-800" : "can-hover:hover:bg-neutral-800/60 active:bg-neutral-800"
       )}
     >
       {hit.kind === "entry" ? (
-        <FileText size={13} className="mt-0.5 shrink-0 text-neutral-500" />
+        <FileText size={14} aria-hidden className="mt-[3px] shrink-0 text-neutral-500" />
       ) : (
-        <Waypoints size={13} className="mt-0.5 shrink-0 text-neutral-500" />
+        <Waypoints size={14} aria-hidden className="mt-[3px] shrink-0 text-neutral-500" />
       )}
       <span className="min-w-0 flex-1">
         {hit.kind === "entry" ? (
           <>
-            <span className="block truncate text-[13px] text-neutral-100">
+            <span className="block truncate text-ui font-medium text-neutral-100">
               <Highlighted text={hit.entry.title || "Untitled"} terms={terms} />
             </span>
             {match && (
-              <span className="mt-0.5 flex flex-wrap items-center gap-1">
-                <span className={cn("rounded border px-1 text-[10px] font-medium leading-4", BAND_CLASS[match.band])}>{bandLabel(match.band)}</span>
+              <span className="flex flex-wrap items-baseline gap-x-1.5 text-xs text-neutral-500">
+                <span className={BAND_CLASS[match.band]}>{bandLabel(match.band)}</span>
                 {viaBadges(match).map((badge) => (
-                  <span key={badge.key} className="max-w-[10rem] truncate rounded bg-neutral-800 px-1 text-[10px] leading-4 text-neutral-400">
+                  <span key={badge.key} className="max-w-[12rem] truncate">
                     {badge.label}
                   </span>
                 ))}
               </span>
             )}
-            <span className="block truncate text-[11px] text-neutral-500">
+            <span className="block truncate text-xs text-neutral-500">
               {[entryByline(hit.entry), ...hit.entry.collections.map((cid) => collections.find((c) => c.id === cid)?.name).filter(Boolean)].filter(Boolean).join(" · ")}
             </span>
             {hit.entry.snippet && (
-              <span className="line-clamp-2 block text-xs text-neutral-400">
+              <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400">
                 <Highlighted text={hit.entry.snippet} terms={terms} />
               </span>
             )}
           </>
         ) : (
           <>
-            <span className="block truncate text-[13px] text-neutral-100" title={hit.concept.name}>
+            <span className="block truncate text-ui font-medium text-neutral-100" title={hit.concept.name}>
               {hit.concept.name}
             </span>
-            <span className="block truncate text-[11px] text-neutral-500">
+            <span className="block truncate text-xs text-neutral-500">
               {hit.concept.type}
               {hit.concept.description ? ` · ${hit.concept.description}` : ""}
             </span>
             {hit.entries && hit.entries.length > 0 && (
-              <span className="block truncate text-[11px] text-neutral-500">In: {hit.entries.map((e) => e.title || "Untitled").join(", ")}</span>
+              <span className="block truncate text-xs text-neutral-500">In: {hit.entries.map((e) => e.title || "Untitled").join(", ")}</span>
             )}
           </>
         )}

@@ -13,6 +13,9 @@
  * button — always present, because §4.6.3 synthesises `/compact` on all four
  * adapters.
  *
+ * The trigger is the percentage and the ring; the token counts are one glance
+ * away, in the popover.
+ *
  * **Without a context window there is no ring and no percentage**, only a bare
  * token count: an adapter with `reportsContextWindow: false`, or a model whose
  * provider catalogue names no window, gets the degraded readout rather than a
@@ -77,17 +80,28 @@ export function ContextMeter({
       hoverOpenDelay={150}
       hoverCloseDelay={150}
       // The repo's focus ring on the trigger `<button>` itself.
-      triggerClassName="rounded-full focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+      triggerClassName="shrink-0 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       // Its Compact button is bound to this thread: close when the tab is left.
       dismissOn={dismissOn}
       trigger={
         <span
           className={cn(
-            "ac-press inline-flex h-7 w-7 items-center justify-center rounded-full coarse:h-9 coarse:w-9",
-            "text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300"
+            "ac-press inline-flex h-6 items-center gap-1.5 rounded-md px-1.5 tabular-nums coarse:h-9 coarse:px-2",
+            isMeterOverloaded(model.usedPercentage) ? "text-danger" : "text-neutral-500 can-hover:hover:text-neutral-200",
+            "can-hover:hover:bg-neutral-800"
           )}
         >
-          <MeterRing value={model.usedPercentage} size={20} label={label} />
+          {percent === null ? (
+            <>
+              <span aria-hidden>{formatContextTokens(model.usedTokens)} tokens</span>
+              <span className="sr-only">{label}</span>
+            </>
+          ) : (
+            <>
+              <span aria-hidden>{percent}</span>
+              <MeterRing value={model.usedPercentage} size={14} label={label} />
+            </>
+          )}
         </span>
       }
     >
@@ -119,12 +133,12 @@ function ContextMeterPanel({
   return (
     <div className="flex flex-col gap-2 p-3">
       <div className="flex items-center justify-between gap-3">
-        <div className="text-xs font-medium text-neutral-400">Context window</div>
-        <div className="ac-tabular text-[11px] leading-4 text-neutral-400">
+        <div className="text-ui font-medium text-neutral-100">Context window</div>
+        <div className="ac-tabular text-xs text-neutral-400">
           {model.maxTokens !== null && percent !== null ? (
             <>
               <span className={cn(overloaded && "text-danger-300")}>{percent}</span>
-              <span className="mx-1 text-neutral-600">·</span>
+              <span className="mx-1 text-neutral-500">·</span>
               <span>
                 {formatContextTokens(model.usedTokens)}/{formatContextTokens(model.maxTokens)}
               </span>
@@ -148,22 +162,22 @@ function ContextMeterPanel({
             className={cn(
               "h-full rounded-full transition-[width,background-color] duration-500 ease-out",
               "motion-reduce:transition-none",
-              overloaded ? "bg-danger" : "bg-neutral-400"
+              overloaded ? "bg-danger" : "bg-accent-solid"
             )}
             style={{ width: `${Math.max(0, Math.min(100, model.usedPercentage))}%` }}
           />
         </div>
       ) : (
         // Say why there is no ring. A silent absence reads as a bug.
-        <p className="text-[11px] leading-4 text-neutral-500">
+        <p className="text-xs text-neutral-400">
           This agent does not report a context window, so only the token count is known.
         </p>
       )}
 
       {model.totalProcessedTokens !== null ? (
-        <div className="flex items-center justify-between gap-3 text-[11px] leading-4">
-          <span className="text-neutral-500">Total processed</span>
-          <span className="ac-tabular font-medium text-neutral-400">
+        <div className="flex items-center justify-between gap-3 text-xs">
+          <span className="text-neutral-400">Total processed</span>
+          <span className="ac-tabular font-medium text-neutral-200">
             {formatContextTokens(model.totalProcessedTokens)}
           </span>
         </div>
@@ -172,7 +186,7 @@ function ContextMeterPanel({
       {model.autoCompactAtTokens !== null ||
       model.maxTokens !== null ||
       model.compactsAutomatically === false ? (
-        <p className="text-[11px] leading-4 text-neutral-500">
+        <p className="text-xs text-neutral-400">
           {formatAutoCompactionSentence(
             modelLabel,
             model.autoCompactAtTokens,
@@ -182,7 +196,7 @@ function ContextMeterPanel({
       ) : null}
 
       <Button
-        variant="outline"
+        variant="secondary"
         size="sm"
         className="mt-1 w-full justify-center"
         disabled={compactDisabled}
@@ -192,7 +206,7 @@ function ContextMeterPanel({
         Compact context
       </Button>
       {compactDisabled && compactDisabledReason ? (
-        <p className="text-[11px] leading-4 text-neutral-500">{compactDisabledReason}</p>
+        <p className="text-xs text-neutral-400">{compactDisabledReason}</p>
       ) : null}
     </div>
   );

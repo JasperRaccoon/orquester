@@ -3,6 +3,10 @@
  * "+" on a hovered edge, by Tab or a double-click on empty canvas. Search
  * first, arrows to move, Enter to add. From an output or into an edge it
  * offers only blocks that take an input.
+ *
+ * One line per block, so the whole catalogue is scanned at once; what the
+ * block under the highlight does is said below the list. A touch screen has no
+ * highlight, so there each row says it itself.
  */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -13,6 +17,8 @@ import { WORKFLOW_BLOCK_CATALOG, type WorkflowNodeType } from "@orquester/api";
 import { getRegistryIcon } from "../../icons";
 import { cn } from "../../lib/cn";
 import { accentClass, BLOCK_ICONS, filterPalette } from "../../lib/workflows/catalog-ui";
+import { Input } from "../ui/input";
+import { Kbd } from "../ui/kbd";
 import { Popover } from "./ui/Popover";
 
 export interface AddBlockMenuProps {
@@ -51,8 +57,8 @@ export const BlockTile: React.FC<{ type: WorkflowNodeType; agent?: string; size?
   <span
     aria-hidden
     className={cn(
-      "flex shrink-0 items-center justify-center rounded-lg",
-      "bg-[rgb(var(--wf-accent)/0.13)] text-[rgb(var(--wf-accent))] ring-1 ring-inset ring-[rgb(var(--wf-accent)/0.22)]",
+      "flex shrink-0 items-center justify-center rounded-md",
+      "bg-neutral-800/80 text-[rgb(var(--wf-accent))]",
       accentClass(type),
       size === "sm" ? "h-7 w-7" : "h-8 w-8"
     )}
@@ -86,18 +92,19 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
     listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
+  const highlighted = flat[active];
   let index = -1;
   return (
-    <Popover open={open} anchor={{ point }} onClose={onClose} role="dialog" ariaLabel="Add a block" className="w-[320px] max-w-[calc(100vw-16px)]">
-      <div className="border-b border-neutral-800 p-2">
+    <Popover open={open} anchor={{ point }} onClose={onClose} role="dialog" ariaLabel="Add a block" className="w-[300px] max-w-[calc(100vw-16px)]">
+      <div className="shrink-0 p-2 pb-1">
         {context ? (
-          <div className="mb-1.5 truncate px-1 text-[11px] text-neutral-500" title={context}>
+          <div className="truncate px-1 pb-1.5 text-xs text-neutral-400" title={context}>
             {context}
           </div>
         ) : null}
         <div className="relative">
-          <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
-          <input
+          <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 z-[1] -translate-y-1/2 text-neutral-500" />
+          <Input
             ref={inputRef}
             value={query}
             onChange={(event) => {
@@ -122,17 +129,18 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
             role="combobox"
             aria-expanded="true"
             aria-controls="wf-add-block-list"
-            className="h-9 w-full rounded-lg border border-neutral-800 bg-neutral-950/60 pl-8 pr-2 text-[13px] text-neutral-100 placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none coarse:h-10 coarse:text-[16px]"
+            aria-activedescendant={highlighted ? `wf-add-block-${highlighted}` : undefined}
+            className="pl-8 coarse:text-base"
           />
         </div>
       </div>
-      <div ref={listRef} id="wf-add-block-list" role="listbox" aria-label="Blocks" className="min-h-0 flex-1 overflow-y-auto p-1.5">
+      <div ref={listRef} id="wf-add-block-list" role="listbox" aria-label="Blocks" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
         {flat.length === 0 ? (
-          <div className="px-3 py-6 text-center text-xs text-neutral-500 [overflow-wrap:anywhere]">No block matches “{query}”.</div>
+          <div className="px-3 py-6 text-center text-ui text-neutral-400 [overflow-wrap:anywhere]">No block matches “{query}”.</div>
         ) : (
           groups.map((group) => (
-            <div key={group.id} className="mb-1 last:mb-0">
-              <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-neutral-500">{group.label}</div>
+            <div key={group.id} role="group" aria-label={group.label}>
+              <div className="px-1.5 pb-1 pt-2 text-xs font-medium text-neutral-400">{group.label}</div>
               {group.types.map((type) => {
                 index += 1;
                 const current = index;
@@ -140,22 +148,23 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
                 return (
                   <button
                     key={type}
+                    id={`wf-add-block-${type}`}
                     type="button"
                     role="option"
                     aria-selected={current === active}
                     data-index={current}
-                    onMouseEnter={() => setActive(current)}
+                    onMouseMove={() => setActive(current)}
                     onClick={() => onPick(type)}
                     className={cn(
-                      "flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors coarse:py-2.5",
-                      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                      current === active ? "bg-neutral-800/80" : "hover:bg-neutral-800/50"
+                      "flex w-full items-center gap-2.5 rounded-md p-1 pr-2 text-left coarse:items-start coarse:py-2",
+                      "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                      current === active && "bg-neutral-800 coarse:bg-transparent coarse:active:bg-neutral-800"
                     )}
                   >
                     <BlockTile type={type} size="sm" />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-medium leading-5 text-neutral-100">{entry.title}</span>
-                      <span className="line-clamp-2 text-[11px] leading-4 text-neutral-500">{entry.description}</span>
+                      <span className={cn("block truncate text-ui coarse:text-sm", current === active ? "text-neutral-50" : "text-neutral-200")}>{entry.title}</span>
+                      <span className="hidden text-xs text-neutral-400 coarse:line-clamp-2">{entry.description}</span>
                     </span>
                   </button>
                 );
@@ -164,18 +173,12 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
           ))
         )}
       </div>
-      {/* Keys only help where there is a keyboard; a touch screen keeps the room for blocks. */}
-      <div className="flex shrink-0 items-center gap-3 border-t border-neutral-800 px-3 py-1.5 text-[10.5px] text-neutral-500 coarse:hidden short:hidden">
-        <span>
-          <kbd className="font-sans text-neutral-400">↑↓</kbd> move
-        </span>
-        <span>
-          <kbd className="font-sans text-neutral-400">Enter</kbd> add
-        </span>
-        <span>
-          <kbd className="font-sans text-neutral-400">Esc</kbd> close
-        </span>
-      </div>
+      {highlighted ? (
+        <div className="flex shrink-0 items-start gap-3 border-t border-neutral-800 px-3 py-2.5 coarse:hidden short:hidden">
+          <p className="line-clamp-2 min-h-8 min-w-0 flex-1 text-xs text-neutral-400">{WORKFLOW_BLOCK_CATALOG[highlighted].description}</p>
+          <Kbd>Enter</Kbd>
+        </div>
+      ) : null}
     </Popover>
   );
 };

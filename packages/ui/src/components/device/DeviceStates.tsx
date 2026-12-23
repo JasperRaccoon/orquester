@@ -4,12 +4,15 @@
  */
 
 import React from "react";
-import { AlertTriangle, Check, CircleDashed, Loader2, Plus, Settings2, Smartphone, Tablet, TabletSmartphone, WifiOff, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronsUpDown, Loader2, Plus, Settings2, Smartphone, Tablet, TabletSmartphone, Unplug, WifiOff, X } from "lucide-react";
 
 import type { DeviceFormFactor, DeviceLeaseSummary, DevicePlatform, DeviceProfile } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
-import { lostDeviceText, pickerRowKey, type BootStep, type PickerGroup } from "./device-panel.logic";
+import { PANE_BAR, PANE_BAR_LINE } from "../files/pane-bar";
+import { ScreenState } from "../desktop/ScreenState";
+import { ActivityPulse, AdaptiveMenu, Badge, Button, DropdownItem, Glide, IconButton } from "../ui";
+import { lostDeviceText, pickerRowKey, pickerSections, type BootStep, type PickerGroup, type PickerRow, type PickerSection } from "./device-panel.logic";
 
 // ---------------------------------------------------------------------------
 // Glyphs and small pieces
@@ -40,24 +43,6 @@ function Spinner({ className }: { className?: string }) {
   return <Loader2 size={14} strokeWidth={2} aria-hidden className={cn("animate-spin motion-reduce:animate-none", className)} />;
 }
 
-export function PanelButton(props: React.ButtonHTMLAttributes<HTMLButtonElement> & { tone?: "primary" | "ghost" | "danger" }) {
-  const { tone = "ghost", className, ...rest } = props;
-  return (
-    <button
-      type="button"
-      {...rest}
-      className={cn(
-        "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors coarse:h-9 coarse:px-3",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:pointer-events-none disabled:opacity-40",
-        tone === "primary" && "bg-neutral-100 text-neutral-900 hover:bg-neutral-50",
-        tone === "ghost" && "text-neutral-300 ring-1 ring-inset ring-neutral-700 hover:bg-neutral-800 hover:text-neutral-100",
-        tone === "danger" && "text-danger ring-1 ring-inset ring-danger/40 hover:bg-danger-soft",
-        className
-      )}
-    />
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Tabs
 // ---------------------------------------------------------------------------
@@ -77,25 +62,21 @@ export function DeviceTabs(props: {
   onAdd: () => void;
 }): React.ReactElement {
   return (
-    <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-neutral-800/80 px-2 [scrollbar-width:none] coarse:h-12" role="tablist" aria-label="This chat's devices">
+    <div className={cn(PANE_BAR, PANE_BAR_LINE, "relative gap-0.5 overflow-x-auto px-1.5 [scrollbar-width:none]")} role="tablist" aria-label="This chat's devices">
+      <Glide active={props.picking ? null : props.selectedId} className="bg-neutral-800" />
       {props.tabs.map(({ lease, name }) => {
         const selected = !props.picking && lease.id === props.selectedId;
-        const dot =
-          lease.state === "lost" || lease.error
-            ? "bg-danger"
-            : lease.state !== "ready"
-              ? "bg-neutral-500"
-              : lease.controller === "agent"
-                ? "bg-warn"
-                : "bg-info";
-        const dotTitle =
+        const failed = lease.state === "lost" || Boolean(lease.error);
+        const agent = lease.state === "ready" && lease.controller === "agent";
+        const state =
           lease.state === "ready" ? (lease.controller === "agent" ? "The agent is controlling" : "You have control") : lease.state === "lost" ? "Lost" : lease.error ? "Couldn't start" : "Starting";
         return (
           <div
             key={lease.id}
+            data-glide={selected ? "" : undefined}
             className={cn(
-              "group/tab flex h-7 shrink-0 items-center rounded-md text-[12px] transition-colors coarse:h-10",
-              selected ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200"
+              "group/tab relative flex h-7 shrink-0 items-center rounded-md text-xs font-medium transition-colors coarse:h-10",
+              selected ? "text-neutral-50" : "text-neutral-400 can-hover:hover:bg-neutral-800/50 can-hover:hover:text-neutral-200"
             )}
             onAuxClick={(event) => {
               // Middle-click releases, as browsers close tabs.
@@ -110,12 +91,19 @@ export function DeviceTabs(props: {
               role="tab"
               aria-selected={selected}
               onClick={() => props.onSelect(lease.id)}
-              title={`${name} · ${lease.osVersion || lease.platform}`}
-              className="flex h-full items-center gap-1.5 rounded-md pl-2 pr-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              title={`${name} · ${lease.osVersion || lease.platform} · ${state}`}
+              className="flex h-full items-center gap-1.5 rounded-md pl-2 pr-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
             >
-              <PlatformGlyph platform={lease.platform} className={selected ? "text-neutral-300" : "text-neutral-500"} />
+              {/* Its platform, until something is happening on it: starting or an agent at work. */}
+              {agent || (lease.state !== "ready" && !failed) ? (
+                <span className="flex w-3.5 justify-center">
+                  <ActivityPulse size={10} label={state} className={agent ? undefined : "text-neutral-400"} />
+                </span>
+              ) : (
+                <PlatformGlyph platform={lease.platform} className="text-neutral-500" />
+              )}
               <span className="max-w-[9rem] truncate">{name}</span>
-              <span aria-label={dotTitle} title={dotTitle} className={cn("ml-0.5 h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
+              {failed ? <span role="img" aria-label={state} className="h-1.5 w-1.5 shrink-0 rounded-full bg-danger" /> : null}
             </button>
             <button
               type="button"
@@ -123,12 +111,12 @@ export function DeviceTabs(props: {
               title={`Release ${name} (middle-click)`}
               onClick={() => props.onRelease(lease.id)}
               className={cn(
-                "mr-0.5 flex h-5 w-5 items-center justify-center rounded text-neutral-500 transition-opacity hover:bg-neutral-700 hover:text-neutral-100 focus:opacity-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-8 coarse:w-8",
+                "mr-0.5 flex h-6 w-6 items-center justify-center rounded text-neutral-500 transition-[color,opacity] can-hover:hover:text-neutral-100 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:h-10 coarse:w-9",
                 // Revealed on hover where hovering exists; always there on touch.
                 selected ? "opacity-100" : "opacity-0 can-hover:group-hover/tab:opacity-100 no-hover:opacity-100"
               )}
             >
-              <X size={12} aria-hidden />
+              <X size={13} aria-hidden />
             </button>
           </div>
         );
@@ -141,11 +129,11 @@ export function DeviceTabs(props: {
         title={props.canAdd ? "Open another device" : "This chat has as many devices as it may hold"}
         aria-label={props.tabs.length === 0 ? undefined : "Open another device"}
         className={cn(
-          "ml-auto flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] text-neutral-400 transition-colors hover:bg-neutral-900 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40 coarse:h-10 coarse:min-w-10 coarse:justify-center",
+          "ml-auto flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-neutral-400 transition-colors can-hover:enabled:hover:bg-neutral-800 can-hover:enabled:hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:opacity-40 coarse:h-10 coarse:min-w-10 coarse:justify-center",
           props.picking && "bg-neutral-800 text-neutral-100"
         )}
       >
-        <Plus size={13} aria-hidden />
+        <Plus size={15} aria-hidden />
         {props.tabs.length === 0 ? "Open a device" : null}
       </button>
     </div>
@@ -166,116 +154,187 @@ export function DevicePicker(props: {
   onSettings: () => void;
   onCancel?: () => void;
 }): React.ReactElement {
-  const empty = props.groups.length === 0;
+  const [chosen, setChosen] = React.useState<Readonly<Record<string, string>>>({});
+  const shown = pickerSections(props.groups).map((section) => ({
+    section,
+    group: section.machines.find((machine) => machine.key === chosen[section.key]) ?? section.preferred
+  }));
+  const empty = shown.length === 0;
+  // One reason for every list (the chat's limit) is said once, above them.
+  const reasons = new Set(shown.map(({ group }) => group.rows[0]!.reason));
+  const blocked = shown.length > 1 && reasons.size === 1 ? [...reasons][0]! : null;
   return (
     <div className="ac-scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6 pt-5" data-device-picker="">
-      <div className="mb-4 flex items-start gap-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-neutral-800/80 text-neutral-300 ring-1 ring-inset ring-neutral-700/60">
-          <Smartphone size={18} strokeWidth={1.6} aria-hidden />
-        </div>
+      <div className="mb-5 flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h3 className="text-[13px] font-medium text-neutral-100">{props.adding ? "Open another device" : "No device in this chat yet"}</h3>
-          <p className="mt-0.5 text-[12px] leading-relaxed text-neutral-500">
+          <h3 className="text-read font-medium text-neutral-100">{props.adding ? "Open another device" : "No device in this chat yet"}</h3>
+          <p className="mt-1 text-ui text-pretty text-neutral-400">
             {props.adding
               ? "It joins this chat's devices; the agent can drive it too."
               : "When the agent opens a simulator or emulator it appears here. You can also open one yourself."}
           </p>
         </div>
         {props.onCancel ? (
-          <button
-            type="button"
-            onClick={props.onCancel}
-            aria-label="Back to the device"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-m-2 coarse:h-10 coarse:w-10"
-          >
-            <X size={14} aria-hidden />
-          </button>
+          <IconButton label="Back to the device" onClick={props.onCancel} className="-mr-1.5 -mt-0.5">
+            <X size={16} aria-hidden />
+          </IconButton>
         ) : null}
       </div>
       {props.error ? (
-        <div role="alert" className="mb-3 flex items-start gap-2 rounded-lg border border-danger-900/60 bg-danger-soft/25 px-3 py-2 text-[12px] text-neutral-200">
+        <div role="alert" className="mb-4 flex items-start gap-2 rounded-lg bg-danger-soft/40 px-3 py-2.5 text-xs text-neutral-200">
           <AlertTriangle size={14} aria-hidden className="mt-px shrink-0 text-danger" />
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{props.error}</span>
         </div>
       ) : null}
       {empty ? (
-        <div className="rounded-xl border border-dashed border-neutral-800 px-4 py-6 text-center">
-          <p className="text-[12px] text-neutral-400">No device profiles are offered.</p>
-          <button type="button" onClick={props.onSettings} className="mt-2 text-[12px] text-neutral-200 underline-offset-2 hover:underline">
-            Settings → Devices
-          </button>
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-ui text-neutral-400">No device profiles are offered. Choose which ones in the device settings.</p>
+          <Button size="sm" variant="secondary" onClick={props.onSettings}>
+            <Settings2 size={14} aria-hidden /> Device settings
+          </Button>
         </div>
       ) : null}
-      <div className="flex flex-col gap-4">
-        {props.groups.map((group) => (
-          <section key={group.key} aria-label={group.title}>
-            <div className="mb-1.5 flex min-w-0 items-center gap-1.5 px-0.5">
-              <PlatformGlyph platform={group.platform} className="shrink-0 text-neutral-500" />
-              <h4 className="truncate text-[11px] font-medium uppercase tracking-wider text-neutral-500">{group.title}</h4>
-            </div>
-            {group.note ? <p className="mb-2 px-0.5 text-[11.5px] leading-relaxed text-neutral-500">{group.note}</p> : null}
-            {group.problems?.map((problem) => (
-              <p key={problem.code} className="mb-2 flex items-start gap-1.5 px-0.5 text-[11.5px] leading-relaxed text-neutral-400">
-                <AlertTriangle size={12} aria-hidden className="mt-0.5 shrink-0 text-warn" />
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {problem.message}
-                  {problem.fix ? (
-                    <>
-                      {" "}
-                      <span className="text-neutral-500">Fix:</span> <span className="select-text text-neutral-300">{problem.fix}</span>
-                    </>
-                  ) : null}
-                </span>
-              </p>
-            ))}
-            <ul className="divide-y divide-neutral-800/70 overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/40">
-              {group.rows.map((row) => {
-                const opening = props.opening === pickerRowKey(row);
-                return (
-                  <li key={row.profile.id} className="flex items-center gap-3 px-3 py-2.5" aria-disabled={!row.enabled || undefined} title={row.hint ?? undefined}>
-                    <FormFactorIcon formFactor={row.profile.formFactor} className={row.enabled ? "text-neutral-400" : "text-neutral-600"} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className={cn("truncate text-[13px]", row.enabled ? "text-neutral-100" : "text-neutral-400")}>{row.profile.label}</span>
-                        <span className="shrink-0 text-[11px] text-neutral-500">{row.profile.os}</span>
-                      </div>
-                      {row.reason ? (
-                        <p className="mt-0.5 text-[11.5px] leading-snug text-neutral-500">
-                          {row.reason}{" "}
-                          {/Settings/.test(row.reason) ? (
-                            <button type="button" onClick={props.onSettings} className="inline-flex items-center gap-0.5 text-neutral-300 underline-offset-2 hover:underline">
-                              <Settings2 size={11} aria-hidden />
-                              Open
-                            </button>
-                          ) : null}
-                        </p>
-                      ) : null}
-                    </div>
-                    {row.enabled ? (
+      {blocked ? <PickerReason reason={blocked} onSettings={props.onSettings} className="mb-5" /> : null}
+      <div className="flex flex-col gap-7">
+        {shown.map(({ section, group }) => {
+          const { badge, reason } = group.rows[0]!;
+          return (
+            <section key={section.key} aria-label={section.title}>
+              <div className="flex min-h-8 min-w-0 items-center gap-2">
+                <PlatformGlyph platform={section.platform} className="shrink-0 text-neutral-400" />
+                <h4 className="truncate text-ui font-medium text-neutral-100">{section.title}</h4>
+                {badge !== "Ready" ? <Badge className="shrink-0">{badge}</Badge> : null}
+                <MachineChoice section={section} group={group} onChoose={(key) => setChosen((prev) => ({ ...prev, [section.key]: key }))} />
+              </div>
+              {/* Where they run and what opening one costs, before the devices. */}
+              {group.note ? <p className="text-xs text-pretty text-neutral-400">{group.note}</p> : null}
+              {reason && !blocked ? <PickerReason reason={reason} onSettings={props.onSettings} /> : null}
+              {group.problems?.map((problem) => (
+                <p key={problem.code} className="mt-1 flex items-start gap-1.5 text-xs text-neutral-300">
+                  <AlertTriangle size={13} aria-hidden className="mt-0.5 shrink-0 text-warn" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {problem.message}
+                    {problem.fix ? (
                       <>
-                        {row.badge !== "Ready" ? <span className="hidden shrink-0 text-[11px] text-neutral-500 min-[380px]:inline">{row.badge}</span> : null}
-                        <PanelButton
-                          tone="primary"
-                          disabled={props.opening !== null}
-                          onClick={() => props.onOpen(row.profile, row.hostId)}
-                          aria-label={`${row.action === "queue" ? "Queue" : "Open"} ${row.profile.label}`}
-                          title={row.hint ?? undefined}
-                        >
-                          {opening ? <Spinner /> : null}
-                          {opening ? "Opening" : row.action === "queue" ? "Queue" : "Open"}
-                        </PanelButton>
+                        {" "}
+                        <span className="text-neutral-500">Fix:</span> <span className="select-text text-neutral-300">{problem.fix}</span>
                       </>
-                    ) : (
-                      <span className="shrink-0 rounded-full bg-neutral-800 px-2 py-0.5 text-[10px] font-medium text-neutral-400">{row.badge}</span>
-                    )}
+                    ) : null}
+                  </span>
+                </p>
+              ))}
+              <ul className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(6.25rem,1fr))] gap-2">
+                {group.rows.map((row) => (
+                  <li key={row.profile.id} className="flex">
+                    <DeviceTile row={row} opening={props.opening === pickerRowKey(row)} busy={props.opening !== null} onOpen={() => props.onOpen(row.profile, row.hostId)} />
                   </li>
-                );
-              })}
-            </ul>
-          </section>
-        ))}
+                ))}
+              </ul>
+            </section>
+          );
+        })}
       </div>
     </div>
+  );
+}
+
+/** Why nothing here opens, with the way to Settings when that is where it is fixed. */
+function PickerReason({ reason, onSettings, className }: { reason: string; onSettings: () => void; className?: string }) {
+  return (
+    <p className={cn("text-xs text-pretty text-neutral-400", className)}>
+      {reason}{" "}
+      {/Settings/.test(reason) ? (
+        <button
+          type="button"
+          onClick={onSettings}
+          className="rounded font-medium text-neutral-100 underline decoration-neutral-600 underline-offset-2 transition-colors hover:decoration-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:min-h-8"
+        >
+          Open settings
+        </button>
+      ) : null}
+    </p>
+  );
+}
+
+/** Where a section's devices run: the machine's name, and a menu to change it when there is more than one. */
+function MachineChoice({ section, group, onChoose }: { section: PickerSection; group: PickerGroup; onChoose: (key: string) => void }) {
+  if (group.research || group.title === section.title) return null;
+  if (section.machines.length === 1) return <span className="ml-auto min-w-0 truncate text-xs text-neutral-400">{group.title}</span>;
+  return (
+    <div className="-mr-2 ml-auto min-w-0">
+      <AdaptiveMenu
+        title={`Run ${section.title} on`}
+        ariaLabel={`Run ${section.title} on`}
+        align="right"
+        width="w-72"
+        focusOnOpen
+        triggerClassName="max-w-full"
+        trigger={
+          <Button size="sm" variant="ghost" aria-label={`Runs on ${group.title}. Change machine`} className="max-w-full gap-1 px-2">
+            <span className="truncate">{group.title}</span>
+            <ChevronsUpDown size={12} aria-hidden className="shrink-0 text-neutral-500" />
+          </Button>
+        }
+      >
+        {section.machines.map((machine) => {
+          const { badge, reason } = machine.rows[0]!;
+          return (
+            <DropdownItem key={machine.key} onClick={() => onChoose(machine.key)} icon={machine.key === group.key ? <Check size={14} aria-label="Chosen" /> : <span />}>
+              <span className={cn("block truncate font-medium", reason ? "text-neutral-400" : "text-neutral-100")}>{machine.title}</span>
+              <span className="block truncate text-xs text-neutral-400">{reason ? badge : (machine.note ?? badge)}</span>
+            </DropdownItem>
+          );
+        })}
+      </AdaptiveMenu>
+    </div>
+  );
+}
+
+/** One device to open: its outline, whose screen lights up under the pointer and moves while it opens. */
+function DeviceTile({ row, opening, busy, onOpen }: { row: PickerRow; opening: boolean; busy: boolean; onOpen: () => void }) {
+  const { profile } = row;
+  const verb = row.action === "queue" ? "Queue" : "Open";
+  return (
+    <button
+      type="button"
+      disabled={!row.enabled || busy}
+      onClick={onOpen}
+      aria-label={`${verb} ${profile.label}`}
+      aria-busy={opening || undefined}
+      title={row.hint ?? undefined}
+      className={cn(
+        "group/tile flex w-full flex-col items-center rounded-lg bg-neutral-900 px-1.5 pb-2.5 pt-3 text-center transition-[background-color,opacity] duration-150",
+        "enabled:can-hover:hover:bg-neutral-800 enabled:active:bg-neutral-800",
+        "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+        !opening && "disabled:opacity-45"
+      )}
+    >
+      <span aria-hidden className="mb-2.5 flex h-14 items-center justify-center">
+        <DeviceOutline platform={profile.platform} formFactor={profile.formFactor} opening={opening} />
+      </span>
+      <span className="text-xs font-medium leading-4 text-balance text-neutral-100">{profile.label}</span>
+      <span className="mt-0.5 text-micro text-neutral-400">{opening ? "Opening…" : row.action === "queue" ? "Queue" : profile.os}</span>
+    </button>
+  );
+}
+
+function DeviceOutline({ platform, formFactor, opening }: { platform: DevicePlatform; formFactor: DeviceFormFactor; opening: boolean }) {
+  return (
+    <span
+      className={cn(
+        "relative flex items-center justify-center border-[1.5px] border-neutral-500 transition-[transform,border-color,background-color] duration-200 ease-out motion-reduce:transition-none",
+        "group-enabled/tile:can-hover:group-hover/tile:-translate-y-0.5 group-enabled/tile:can-hover:group-hover/tile:border-accent group-enabled/tile:can-hover:group-hover/tile:bg-accent/15",
+        opening && "border-accent bg-accent/15",
+        formFactor === "phone" ? "h-14 w-7 rounded-[7px]" : formFactor === "tablet" ? "h-14 w-[2.625rem] rounded-md" : "h-[3.125rem] w-12 rounded-md"
+      )}
+    >
+      {/* An iPhone's island, an Android's camera hole. */}
+      {formFactor === "tablet" ? null : (
+        <span className={cn("absolute top-1 rounded-full bg-neutral-500", platform === "ios" ? "h-[3px] w-2" : "h-[3px] w-[3px]", formFactor === "foldable" && "right-2")} />
+      )}
+      {formFactor === "foldable" ? <span className="absolute inset-y-0 left-1/2 w-px bg-neutral-700" /> : null}
+      {opening ? <ActivityPulse size={12} /> : null}
+    </span>
   );
 }
 
@@ -283,20 +342,35 @@ export function DevicePicker(props: {
 // Booting, failed, lost, unreachable
 // ---------------------------------------------------------------------------
 
-function DeviceCard(props: { name: string; lease: DeviceLeaseSummary; children: React.ReactNode; formFactor: DeviceFormFactor }) {
+/** A device with no picture yet: its outline (the bars moving inside while it starts), its name, and what is going on. */
+function DeviceCard(props: {
+  name: string;
+  lease: DeviceLeaseSummary;
+  children: React.ReactNode;
+  formFactor: DeviceFormFactor;
+  screen: React.ReactNode;
+}) {
+  const wide = props.formFactor !== "phone";
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8">
-      <div className="w-full max-w-[19rem]">
-        <div className="mb-5 flex flex-col items-center text-center">
-          <div className="relative mb-3 flex h-[72px] w-12 items-center justify-center rounded-[14px] border border-neutral-700/80 bg-gradient-to-b from-neutral-800/80 to-neutral-900 shadow-inner">
-            <FormFactorIcon formFactor={props.formFactor} size={18} className="text-neutral-500" />
-            <span aria-hidden className="absolute top-1.5 h-1 w-4 rounded-full bg-neutral-700/80" />
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-8 short:py-4">
+      <div className="mx-auto my-auto w-full max-w-[19rem]">
+        <div className="mb-6 flex flex-col items-center text-center short:mb-4">
+          <div
+            aria-hidden
+            className={cn(
+              "relative mb-4 flex items-center justify-center rounded-xl border-2 border-neutral-700 bg-neutral-900 short:hidden",
+              wide ? "h-[5.5rem] w-[4.5rem]" : "h-24 w-[3.25rem]"
+            )}
+          >
+            {props.formFactor === "phone" ? <span className="absolute top-1.5 h-1 w-3.5 rounded-full bg-neutral-700" /> : null}
+            {props.formFactor === "foldable" ? <span className="absolute inset-y-0 left-1/2 w-px bg-neutral-800" /> : null}
+            {props.screen}
           </div>
-          <div className="flex items-center gap-1.5 text-[13px] font-medium text-neutral-100">
+          <div className="flex items-center gap-1.5 text-read font-medium text-neutral-100">
             <PlatformGlyph platform={props.lease.platform} className="text-neutral-400" />
             {props.name}
           </div>
-          <div className="mt-0.5 text-[11.5px] text-neutral-500">{props.lease.osVersion || (props.lease.platform === "ios" ? "iOS simulator" : "Android emulator")}</div>
+          <div className="mt-0.5 text-xs text-neutral-500">{props.lease.osVersion || (props.lease.platform === "ios" ? "iOS simulator" : "Android emulator")}</div>
         </div>
         {props.children}
       </div>
@@ -316,54 +390,66 @@ export function DeviceBooting(props: {
   busy: boolean;
 }): React.ReactElement {
   return (
-    <DeviceCard name={props.name} lease={props.lease} formFactor={props.formFactor}>
-      <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-1.5" aria-live="polite">
-        <div className="flex items-center justify-between px-2 pb-1.5 pt-1 text-[11px] text-neutral-500">
+    <DeviceCard
+      name={props.name}
+      lease={props.lease}
+      formFactor={props.formFactor}
+      screen={props.failed ? <AlertTriangle size={18} strokeWidth={1.6} className="text-danger" /> : <ActivityPulse size={18} />}
+    >
+      <div aria-live="polite">
+        <div className="mb-2 flex items-baseline justify-between text-xs font-medium text-neutral-400">
           <span>{props.failed ? "Couldn't start" : "Starting"}</span>
-          <span className="tabular-nums">{props.elapsed}</span>
+          <span className="font-normal tabular-nums text-neutral-500">{props.elapsed}</span>
         </div>
-        <ol>
+        <ol className="space-y-2.5">
           {props.steps.map((step) => (
-            <li key={step.id} className={cn("flex items-start gap-2.5 rounded-lg px-2 py-1.5", step.state === "active" && "bg-neutral-800/60")}>
-              <span className="mt-[1px] flex h-4 w-4 shrink-0 items-center justify-center">
+            <li key={step.id} className="flex items-start gap-2.5">
+              <span className="flex h-5 w-4 shrink-0 items-center justify-center">
                 {step.state === "done" ? (
-                  <Check size={13} strokeWidth={2.4} aria-hidden className="text-ok" />
+                  <Check size={14} strokeWidth={2.2} aria-hidden className="text-ok" />
                 ) : step.state === "active" ? (
-                  <Spinner className="text-neutral-200" />
+                  <ActivityPulse size={11} />
                 ) : step.state === "failed" ? (
-                  <X size={13} strokeWidth={2.4} aria-hidden className="text-danger" />
+                  <X size={14} strokeWidth={2.2} aria-hidden className="text-danger" />
                 ) : (
-                  <CircleDashed size={13} aria-hidden className="text-neutral-600" />
+                  <span aria-hidden className="h-1.5 w-1.5 rounded-full border border-neutral-600" />
                 )}
               </span>
               <div className="min-w-0 flex-1">
-                <div className={cn("text-[12.5px]", step.state === "pending" ? "text-neutral-500" : step.state === "failed" ? "text-danger" : "text-neutral-200")}>{step.label}</div>
-                {step.detail ? <div className="text-[11px] text-neutral-500">{step.detail}</div> : null}
+                <div
+                  className={cn(
+                    "text-ui",
+                    step.state === "pending" ? "text-neutral-500" : step.state === "failed" ? "text-danger" : step.state === "active" ? "font-medium text-neutral-100" : "text-neutral-300"
+                  )}
+                >
+                  {step.label}
+                </div>
+                {step.detail ? <div className="text-xs text-neutral-500">{step.detail}</div> : null}
               </div>
-              {step.elapsed ? <span className="shrink-0 pt-px text-[11px] tabular-nums text-neutral-500">{step.elapsed}</span> : null}
+              {step.elapsed ? <span className="shrink-0 text-xs leading-5 tabular-nums text-neutral-500">{step.elapsed}</span> : null}
             </li>
           ))}
         </ol>
       </div>
       {props.failed ? (
         <>
-          <p role="alert" className="mt-3 text-center text-[12px] leading-relaxed text-danger [overflow-wrap:anywhere]">
+          <p role="alert" className="mt-4 text-ui text-neutral-300 [overflow-wrap:anywhere]">
             {props.lease.error}
           </p>
-          <div className="mt-3 flex justify-center gap-2">
-            <PanelButton tone="primary" onClick={props.onRetry} disabled={props.busy}>
+          <div className="mt-4 flex gap-2">
+            <Button size="sm" onClick={props.onRetry} disabled={props.busy}>
               Retry
-            </PanelButton>
-            <PanelButton onClick={props.onRelease} disabled={props.busy}>
+            </Button>
+            <Button size="sm" variant="ghost" onClick={props.onRelease} disabled={props.busy}>
               Dismiss
-            </PanelButton>
+            </Button>
           </div>
         </>
       ) : (
-        <div className="mt-3 flex justify-center">
-          <button type="button" onClick={props.onRelease} disabled={props.busy} className="text-[11.5px] text-neutral-500 underline-offset-2 hover:text-neutral-300 hover:underline disabled:opacity-40">
+        <div className="mt-5 flex justify-center">
+          <Button size="sm" variant="ghost" onClick={props.onRelease} disabled={props.busy}>
             Cancel
-          </button>
+          </Button>
         </div>
       )}
     </DeviceCard>
@@ -381,42 +467,42 @@ export function DeviceGone(props: {
 }): React.ReactElement {
   const lost = props.kind === "lost";
   return (
-    <DeviceCard name={props.name} lease={props.lease} formFactor={props.formFactor}>
-      <div className={cn("flex items-start gap-2.5 rounded-xl border px-3 py-2.5", lost ? "border-danger-900/60 bg-danger-soft/20" : "border-warn-900/60 bg-warn-soft/20")}>
-        {lost ? <AlertTriangle size={15} aria-hidden className="mt-px shrink-0 text-danger" /> : <WifiOff size={15} aria-hidden className="mt-px shrink-0 text-warn" />}
-        <div className="min-w-0 text-[12px] leading-relaxed text-neutral-300">
-          <p className="font-medium text-neutral-100">{lost ? "This device is gone" : "Can't reach this device's host"}</p>
-          <p className="text-neutral-400 [overflow-wrap:anywhere]">
-            {lost ? lostDeviceText(props.lease.error) : "The device keeps running; it comes back when the host does."}
-          </p>
-        </div>
+    <DeviceCard
+      name={props.name}
+      lease={props.lease}
+      formFactor={props.formFactor}
+      screen={lost ? <Unplug size={18} strokeWidth={1.6} className="text-danger" /> : <WifiOff size={18} strokeWidth={1.6} className="text-warn" />}
+    >
+      <div className="text-center text-ui">
+        <p className="font-medium text-neutral-100">{lost ? "This device is gone" : "Can't reach this device's host"}</p>
+        <p className="mt-1 text-pretty text-neutral-400 [overflow-wrap:anywhere]">
+          {lost ? lostDeviceText(props.lease.error) : "The device keeps running; it comes back when the host does."}
+        </p>
       </div>
-      <div className="mt-3 flex justify-center gap-2">
+      <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
         {lost ? (
-          <PanelButton tone="primary" onClick={props.onRetry} disabled={props.busy}>
+          <Button size="sm" onClick={props.onRetry} disabled={props.busy}>
             {props.busy ? <Spinner /> : null}
             Open a new {props.name}
-          </PanelButton>
+          </Button>
         ) : (
-          <span className="inline-flex items-center gap-1.5 text-[12px] text-neutral-500">
-            <Spinner /> Reconnecting…
+          <span className="inline-flex items-center gap-2 pr-1 text-xs text-neutral-400">
+            <ActivityPulse size={11} /> Reconnecting
           </span>
         )}
-        <PanelButton onClick={props.onRelease} disabled={props.busy}>
+        <Button size="sm" variant="ghost" onClick={props.onRelease} disabled={props.busy}>
           {lost ? "Dismiss" : "Release"}
-        </PanelButton>
+        </Button>
       </div>
     </DeviceCard>
   );
 }
 
-/** A centred line for "Open an agent chat", "Loading devices…". */
-export function PanelMessage({ title, hint, children }: { title: string; hint?: string; children?: React.ReactNode }) {
+/** The panel with no device to show, and what to do about it. */
+export function PanelMessage({ icon, title, hint }: { icon: React.ReactNode; title: string; hint?: string }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 px-6 py-10 text-center">
-      <p className="text-[13px] text-neutral-300">{title}</p>
-      {hint ? <p className="max-w-xs text-[12px] leading-relaxed text-neutral-500">{hint}</p> : null}
-      {children}
+    <div className="min-h-0 flex-1">
+      <ScreenState icon={icon} title={title} description={hint} />
     </div>
   );
 }

@@ -368,7 +368,7 @@ describe("a run held back by a gate (spec 2026-11-10 §6.2)", () => {
 
 describe("a block waiting on a gate", () => {
   it("says it waits on a decision, not on a reset", () => {
-    assert.equal(agentLiveLine(block("Review", { type: "agent", status: "waiting", gateId: "g1" }), NOW), "Waiting on a decision");
+    assert.equal(agentLiveLine(block("Review", { type: "agent", status: "waiting", gateId: "g1" }), NOW), "Needs your decision");
     assert.equal(agentLiveLine(block("Review", { type: "agent", status: "waiting" }), NOW), "Waiting for a reset");
     const definition = { nodes: [node("T", "trigger.manual"), node("Gate", "gate")], edges: [edge("T", "Gate")] };
     const items = runTimeline(
@@ -376,6 +376,6 @@ describe("a block waiting on a gate", () => {
       definition,
       NOW
     );
-    assert.equal(items.find((item) => item.nodeId === "Gate")?.liveLine, "Waiting on a decision");
+    assert.equal(items.find((item) => item.nodeId === "Gate")?.liveLine, "Needs your decision");
   });
 });

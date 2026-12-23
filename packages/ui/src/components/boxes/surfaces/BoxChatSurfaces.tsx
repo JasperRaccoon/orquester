@@ -20,7 +20,7 @@
  */
 
 import React from "react";
-import { ChevronDown, ChevronRight, Eye, Lock, Server, Trash2 } from "lucide-react";
+import { ChevronDown, Loader2, Lock, Server, SquareTerminal } from "lucide-react";
 import type { BoxConfigChangeSet, BoxSummary } from "@orquester/api";
 
 import { useApi } from "../../../context/orquester-context";
@@ -28,8 +28,7 @@ import { useUsageNow } from "../../../hooks/use-usage-display";
 import { ApiError } from "../../../lib/api-client";
 import { cn } from "../../../lib/cn";
 import { launchWithNotice } from "../../../lib/launch-notice";
-import { ConfirmDialog, ResizeHandle } from "../../ui";
-import { TONE_BAND, TONE_BAND_TEXT, type ChatTone } from "../../agent-chat/primitives/tone";
+import { ActivityPulse, Button, ConfirmDialog, ResizeHandle } from "../../ui";
 import { destroyBox, useBoxConfigChanges, useBoxes, watchBox, type ProjectBoxView } from "./box-data";
 import { BOX_PILL_TONE, BOX_TEXT_TONE } from "./BoxBadge";
 import {
@@ -39,24 +38,11 @@ import {
   chatTemporaryBoxes,
   clampBoxPanelHeight,
   parseBoxPanelHeight,
-  temporaryBoxCard,
-  type BoxTone
+  temporaryBoxCard
 } from "./box-surfaces.logic";
 import { ConfigChangeCard, useShownConfigChanges } from "./ConfigChangeCard";
 import { LentAccountsSection } from "./LentAccountsSection";
 import { lentAccountsModel } from "./lent-accounts.logic";
-
-const CHAT_TONE: Record<BoxTone, ChatTone> = {
-  neutral: "neutral",
-  info: "info",
-  warn: "warn",
-  danger: "danger"
-};
-
-const SMALL_BUTTON =
-  "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-medium " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
-  "disabled:pointer-events-none disabled:opacity-40";
 
 /** One temporary box the chat created. */
 const TemporaryBoxCard: React.FC<{ box: BoxSummary; now: number }> = ({ box, now }) => {
@@ -83,71 +69,79 @@ const TemporaryBoxCard: React.FC<{ box: BoxSummary; now: number }> = ({ box, now
     }
   };
 
+  // Said only when it is news: a running VM is the normal case, its cost and time left say it.
+  const stateText = box.state === "ready" && box.connected ? null : model.stateText;
   return (
     <div
       data-temporary-box={box.id}
       data-state={box.state}
-      className={cn(
-        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border px-2.5 py-1.5 text-xs",
-        box.state === "destroyed" ? "border-neutral-800/70 bg-neutral-900/30 opacity-70" : "border-neutral-800 bg-neutral-900/60"
-      )}
+      className={cn("min-w-0 space-y-1.5 py-2 text-xs", box.state === "destroyed" && "opacity-70")}
     >
-      <Server size={13} aria-hidden className="shrink-0 text-neutral-400" />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-neutral-100" title={model.title}>
-          {model.title}
-        </span>
-        <span className="truncate text-[11px] text-neutral-500" title={model.subtitle}>
-          {model.subtitle}
-        </span>
-      </span>
-      <span className="flex min-w-0 max-w-full flex-col items-end text-[11px] tabular-nums">
-        <span className={cn("max-w-full truncate", BOX_TEXT_TONE[model.tone])} title={box.stateReason ?? undefined}>
-          {model.stateText}
-        </span>
-        <span className="max-w-full truncate text-neutral-400">{model.cost}</span>
-      </span>
-      {model.countdown ? (
-        <span
-          className={cn(
-            "inline-flex h-5 shrink-0 items-center rounded-full px-1.5 text-[10px] font-medium tabular-nums",
-            BOX_PILL_TONE[model.countdown.urgency === "normal" ? "warn" : "danger"]
-          )}
-          title="Destroyed automatically when its time limit ends"
-        >
-          {model.countdown.text}
-        </span>
-      ) : null}
-      {box.state !== "destroyed" ? (
-        <span className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            disabled={!model.canWatch}
-            title={model.watchTitle}
-            onClick={() => launchWithNotice(watchBox(box), "the VM's terminal")}
-            className={cn(SMALL_BUTTON, "border border-neutral-700 text-neutral-200 hover:bg-neutral-800")}
-          >
-            <Eye size={11} aria-hidden />
-            Watch
-          </button>
-          <button
-            type="button"
-            disabled={!model.canDestroy || destroying}
-            onClick={() => setConfirming(true)}
-            className={cn(SMALL_BUTTON, "text-danger-300 hover:bg-danger-900/40")}
-            title="Destroy this VM now"
-          >
-            <Trash2 size={11} aria-hidden />
-            Destroy
-          </button>
-        </span>
-      ) : null}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex min-w-0 flex-1 basis-56 items-start gap-2">
+          <span className="flex h-5 w-4 shrink-0 items-center justify-center text-neutral-400">
+            {box.state === "provisioning" ? <ActivityPulse size={11} label={model.stateText} /> : <Server size={14} aria-hidden />}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-ui font-medium text-neutral-100" title={model.title}>
+              {model.title}
+            </span>
+            <span className="block truncate text-neutral-500" title={model.subtitle}>
+              {stateText ? (
+                <span className={BOX_TEXT_TONE[model.tone]} title={box.stateReason ?? undefined}>
+                  {stateText}
+                  {model.subtitle ? " · " : null}
+                </span>
+              ) : null}
+              {model.subtitle}
+            </span>
+          </span>
+        </div>
+        <div className="flex min-w-0 items-center gap-1 max-sm:w-full max-sm:pl-6">
+          <span className="min-w-0 tabular-nums max-sm:mr-auto sm:mr-1 sm:text-right">
+            <span className="block truncate text-neutral-200">{model.cost}</span>
+            {model.countdown ? (
+              <span
+                className={cn("block", model.countdown.urgency === "normal" ? "text-neutral-500" : "text-danger")}
+                title="Destroyed automatically when its time limit ends"
+              >
+                {model.countdown.text}
+              </span>
+            ) : null}
+          </span>
+          {box.state !== "destroyed" ? (
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!model.canWatch}
+                title={model.watchTitle}
+                onClick={() => launchWithNotice(watchBox(box), "the VM's terminal")}
+              >
+                <SquareTerminal size={13} aria-hidden />
+                Watch
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!model.canDestroy || destroying}
+                onClick={() => setConfirming(true)}
+                className="-mr-2.5 text-danger can-hover:hover:bg-danger-soft/40 can-hover:hover:text-danger"
+                title="Destroy this VM now"
+              >
+                {destroying ? <Loader2 size={12} aria-hidden className="animate-spin motion-reduce:animate-none" /> : null}
+                Destroy
+              </Button>
+            </>
+          ) : null}
+        </div>
+      </div>
       {error ? (
-        <p role="alert" className="basis-full text-[11px] text-danger">
+        <p role="alert" className="pl-6 text-danger">
           {error}
         </p>
       ) : null}
-      <LentAccountsSection box={box} now={now} className="basis-full border-t border-neutral-800/70 pt-1" />
+      <LentAccountsSection box={box} now={now} className="pl-6" />
       <ConfirmDialog
         open={confirming}
         title="Destroy VM"
@@ -234,7 +228,7 @@ export const BoxChatPanel: React.FC<{ sessionId: string; view: ProjectBoxView | 
     <div className="shrink-0 border-b border-neutral-800/70 bg-neutral-950" data-box-chat-panel="">
       <div
         className={cn(
-          "mx-auto flex w-full min-w-0 max-w-3xl items-center gap-1.5 px-3 pt-1.5 text-xs sm:px-5",
+          "mx-auto flex w-full min-w-0 max-w-3xl items-center gap-2 px-3 pt-1.5 text-xs sm:px-5",
           !open && "pb-1.5"
         )}
       >
@@ -245,14 +239,18 @@ export const BoxChatPanel: React.FC<{ sessionId: string; view: ProjectBoxView | 
             aria-expanded={!collapsed}
             title={collapsed ? "Show the VMs" : "Hide the VMs"}
             className={cn(
-              "-ml-1 inline-flex min-w-0 items-center gap-1 rounded px-1 py-0.5 text-[11px] text-neutral-500",
-              "hover:bg-neutral-800/40 hover:text-neutral-300 focus:outline-none",
-              "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+              "-ml-1 inline-flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-xs text-neutral-400 transition-colors duration-150",
+              "can-hover:hover:bg-neutral-800/40 can-hover:hover:text-neutral-200 focus:outline-none",
+              "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-10"
             )}
           >
-            {collapsed ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
+            <ChevronDown
+              size={13}
+              aria-hidden
+              className={cn("shrink-0 transition-transform duration-200 ease-out-expo motion-reduce:transition-none", collapsed && "-rotate-90")}
+            />
             {collapsed || !chip ? (
-              <span className={cn("truncate", pending > 0 && "text-warn-300")}>
+              <span className={cn("truncate", pending > 0 && "text-warn")}>
                 {boxPanelSummary(temporary, pending, projectLends + temporaryLends)}
               </span>
             ) : null}
@@ -265,7 +263,7 @@ export const BoxChatPanel: React.FC<{ sessionId: string; view: ProjectBoxView | 
             title={chip.title}
             data-box-chip={chip.tone}
             className={cn(
-              "inline-flex h-5 min-w-0 items-center truncate rounded-full px-2 text-[11px] font-medium tabular-nums",
+              "inline-flex h-[1.125rem] min-w-0 items-center truncate rounded px-1.5 text-micro font-medium tabular-nums",
               BOX_PILL_TONE[chip.tone]
             )}
           >
@@ -280,7 +278,7 @@ export const BoxChatPanel: React.FC<{ sessionId: string; view: ProjectBoxView | 
             data-box-panel-list=""
             style={height !== null ? { maxHeight: height } : undefined}
             className={cn(
-              "mx-auto w-full min-w-0 max-w-3xl space-y-1.5 overflow-y-auto overflow-x-hidden px-3 py-1.5 sm:px-5",
+              "mx-auto w-full min-w-0 max-w-3xl overflow-y-auto overflow-x-hidden px-3 pb-2 sm:px-5",
               height === null && "max-h-[33dvh]"
             )}
           >
@@ -288,36 +286,46 @@ export const BoxChatPanel: React.FC<{ sessionId: string; view: ProjectBoxView | 
               <div
                 role={gate.notice.tone === "danger" ? "alert" : "status"}
                 data-box-notice={view?.info.state}
-                className={cn(
-                  "rounded-lg border px-2.5 py-1.5 text-xs leading-snug",
-                  TONE_BAND[CHAT_TONE[gate.notice.tone]]
-                )}
+                className="flex items-start gap-2 py-2 text-xs"
               >
-                <p className={cn("font-medium", TONE_BAND_TEXT[CHAT_TONE[gate.notice.tone]])}>{gate.notice.title}</p>
-                <p className="text-neutral-300">{gate.notice.text}</p>
+                <span className="flex h-5 w-4 shrink-0 items-center justify-center">
+                  {gate.notice.tone === "danger" ? (
+                    <Server size={14} aria-hidden className="text-danger" />
+                  ) : (
+                    <ActivityPulse size={11} />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className={cn("text-ui font-medium", gate.notice.tone === "danger" ? "text-danger" : "text-neutral-50")}>{gate.notice.title}</p>
+                  <p className="text-pretty text-neutral-400 [overflow-wrap:anywhere]">{gate.notice.text}</p>
+                </div>
               </div>
             ) : null}
             {view?.box ? (
-              <LentAccountsSection
-                box={view.box}
-                now={now}
-                className="rounded-xl border border-neutral-800 bg-neutral-900/60 px-2.5 py-1.5"
-              />
+              <LentAccountsSection box={view.box} now={now} className="py-1" />
             ) : null}
-            {temporary.map((box) => (
-              <TemporaryBoxCard key={box.id} box={box} now={now} />
-            ))}
-            {shown.map((change) => (
-              <ConfigChangeCard key={change.id} change={change} onDismiss={() => dismiss(change.id)} />
-            ))}
+            {temporary.length > 0 ? (
+              <div className="divide-y divide-neutral-800/70">
+                {temporary.map((box) => (
+                  <TemporaryBoxCard key={box.id} box={box} now={now} />
+                ))}
+              </div>
+            ) : null}
+            {shown.length > 0 ? (
+              <div className="space-y-2 pt-1">
+                {shown.map((change) => (
+                  <ConfigChangeCard key={change.id} change={change} onDismiss={() => dismiss(change.id)} />
+                ))}
+              </div>
+            ) : null}
           </div>
           <ResizeHandle
-              orientation="horizontal"
-              aria-label="Resize the VM list"
-              getCurrent={() => listRef.current?.offsetHeight ?? height ?? 0}
-              clamp={(px) => clampBoxPanelHeight(px, viewportHeight())}
-              onResize={(px) => setHeight(px, false)}
-              onCommit={(px) => setHeight(px)}
+            orientation="horizontal"
+            aria-label="Resize the VM list"
+            getCurrent={() => listRef.current?.offsetHeight ?? height ?? 0}
+            clamp={(px) => clampBoxPanelHeight(px, viewportHeight())}
+            onResize={(px) => setHeight(px, false)}
+            onCommit={(px) => setHeight(px)}
             onReset={() => setHeight(null)}
           />
         </>
@@ -332,15 +340,13 @@ export const BoxChatPanel: React.FC<{ sessionId: string; view: ProjectBoxView | 
  * The thread's draft stays in its store and comes back with the composer.
  */
 export const BoxComposerLock: React.FC<{ reason: string }> = ({ reason }) => (
-  <div className="pointer-events-auto w-full min-w-0 px-2 pb-2 sm:px-4 sm:pb-3" data-box-composer-lock="">
-    <div className="mx-auto w-full min-w-0 max-w-3xl">
-      <div
-        aria-disabled="true"
-        className="flex min-h-[3.25rem] items-center gap-2 rounded-[1.375rem] border border-neutral-800 bg-neutral-900/70 px-4 py-3 text-sm text-neutral-500"
-      >
-        <Lock size={14} aria-hidden className="shrink-0" />
-        <span className="min-w-0 flex-1">{reason}</span>
-      </div>
+  <div className="pointer-events-auto w-full min-w-0 pb-2 sm:pb-3" data-box-composer-lock="">
+    <div
+      aria-disabled="true"
+      className="flex min-h-[3.25rem] items-center gap-2.5 rounded-2xl border border-neutral-800 bg-neutral-900/60 px-4 py-3 text-ui text-neutral-400"
+    >
+      <Lock size={14} aria-hidden className="shrink-0 text-neutral-500" />
+      <span className="min-w-0 flex-1">{reason}</span>
     </div>
   </div>
 );

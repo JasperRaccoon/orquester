@@ -120,16 +120,6 @@ const NO_SECRET_REQUESTS: readonly SecretRequestSummary[] = [];
 const DISMISS_TRANSITION_MS = 220;
 
 /**
- * Every card sits on the page background rather than straight on the timeline.
- *
- * `BannerCard`'s tone wash is a translucent tint by design (a `warn` card is
- * `bg-warn-soft/30`), and the timeline scrolls **behind** this dock — without
- * an opaque layer under it, rows would visibly slide through the approval the
- * user is reading.
- */
-const CARD_BACKDROP = "min-w-0 rounded-t-xl bg-neutral-950";
-
-/**
  * The docked banner — everything that needs the user *now*, between the status
  * line and the composer.
  *
@@ -279,7 +269,7 @@ export function ChatBannerDock({
   });
   /*
    * R8-m1: answering an approval or a question used to make the card vanish in
-   * one frame — only the ambient notices got T3's 64px drop. Hold the resolved
+   * one frame — only the ambient notices got the drop. Hold the resolved
    * card for the exit's duration so the user sees where it went. The held card
    * is `pointer-events: none` via `ac-banner-exit`, so a click cannot land on
    * something already half-way behind the composer.
@@ -446,24 +436,12 @@ export function ChatBannerDock({
 
   const frontItem = stackItems[0];
   const restItems = stackItems.slice(1);
-  // The card the composer's top edge overlaps carries the tuck as padding
-  // (`ac-banner-attached`, see `agent-chat.css`): the primary card when there
-  // is one, else the front notice. It is always a CARD — the stack's toggle
-  // sits above the notices, never at the bottom, so it can never be the
-  // element pulled behind the composer.
-  const primaryAttached = card !== null;
-
   return (
     <div
       data-agent-chat-banner-dock={sessionId}
-      // `-mb-[calc(1rem+1px)]` is the 17px pull behind the composer (T3
-      // `ComposerBanner.tsx:55`). It sits here, on the element that is absent
-      // when there is nothing to show, so an empty dock displaces nothing.
-      // The horizontal inset is the composer box's own inset (0, 16px from
-      // `sm:`) plus its 22px corner radius, so a card's straight sides meet the
-      // box's FLAT top edge and disappear behind it — an inset smaller than the
-      // radius left them notching into the rounded corners.
-      className="pointer-events-auto -mb-[calc(1rem+1px)] flex w-full min-w-0 flex-col gap-px px-[1.375rem] pt-1 sm:px-[2.375rem]"
+      // The gap to the composer sits here, on the element that is absent when
+      // there is nothing to show, so an empty dock displaces nothing.
+      className="pointer-events-auto mb-2 flex min-h-0 w-full min-w-0 flex-col gap-1.5 pt-1"
     >
       {restItems.length > 0 ? (
         <>
@@ -472,18 +450,18 @@ export function ChatBannerDock({
             aria-expanded={stackExpanded}
             onClick={() => setStackExpanded((value) => !value)}
             className={cn(
-              "ac-press self-end rounded-md px-2 py-0.5 text-[11px] text-neutral-500 coarse:px-3 coarse:py-2",
-              "hover:bg-neutral-800 hover:text-neutral-300",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              "ac-press shrink-0 self-end rounded-md bg-neutral-950 px-4 py-1 text-xs font-medium text-neutral-400 coarse:py-2.5",
+              "can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-200",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
             )}
           >
             {stackExpanded ? "Show less" : `${restItems.length} more`}
           </button>
-          <div className="ac-stack" data-open={stackExpanded ? "true" : "false"}>
+          <div className="ac-stack shrink-0" data-open={stackExpanded ? "true" : "false"}>
             <div className="ac-stack-panel">
-              <div className="ac-stack-items flex flex-col gap-px">
+              <div className="ac-stack-items flex flex-col gap-1.5">
                 {restItems.map((item) => (
-                  <div key={item.id} className={CARD_BACKDROP}>
+                  <div key={item.id} className="min-w-0">
                     {item.render}
                   </div>
                 ))}
@@ -492,15 +470,13 @@ export function ChatBannerDock({
           </div>
         </>
       ) : null}
-      {frontItem ? (
-        <div className={cn(CARD_BACKDROP, !primaryAttached && "ac-banner-attached")}>
-          {frontItem.render}
-        </div>
-      ) : null}
+      {frontItem ? <div className="min-w-0 shrink-0">{frontItem.render}</div> : null}
 
       <div
+        // What the roster steps aside for on a short screen (`ac-roster-band`).
+        data-dock-card={card !== null && card !== "plan-ready" ? card : undefined}
         className={cn(
-          card === null ? "hidden" : cn(CARD_BACKDROP, "ac-banner-attached"),
+          card === null ? "hidden" : "flex min-h-0 min-w-0 flex-col",
           cardLeaving && "ac-banner-exit"
         )}
       >

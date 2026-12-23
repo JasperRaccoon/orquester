@@ -94,19 +94,19 @@ export function splitApprovalOptions(options?: readonly ApprovalOption[]): {
   };
 }
 
-/** The header label, from the request type. *T3: `…ApprovalPanel.tsx:17-36`.* */
+/** The card's question, from the request type. *T3: `…ApprovalPanel.tsx:17-36`.* */
 export function approvalKindLabel(kind: ProviderRequestKind): string {
   switch (kind) {
     case "command":
-      return "Command approval";
+      return "Run this command?";
     case "file-read":
-      return "File read approval";
+      return "Read this file?";
     case "file-change":
-      return "File change approval";
+      return "Make this change?";
     case "mcp-elicitation":
-      return "App access approval";
+      return "Allow this app request?";
     case "permission":
-      return "App permission approval";
+      return "Grant this permission?";
   }
 }
 

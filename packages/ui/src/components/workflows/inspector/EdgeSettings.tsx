@@ -29,7 +29,9 @@ import {
   setLoopSettings
 } from "../../../lib/workflows/loops";
 import { listWords } from "../steps/StepsView";
-import { Callout, FOCUS_RING, IconButton, RadioCards, ReadOnlyFieldset } from "../ui/controls";
+import { Button } from "../../ui/button";
+import { Callout, FOCUS_RING, IconButton, ReadOnlyFieldset, Segmented } from "../ui/controls";
+import { GroupLabel, Hint } from "./form";
 
 type Graph = Pick<Workflow, "nodes" | "edges">;
 
@@ -48,7 +50,7 @@ export interface EdgeDetailsProps {
 }
 
 const LOOP_HINT =
-  "Each time the run comes back here it starts these steps again as a new pass. When the limit is reached, you are asked: allow one more loop, or stop.";
+  "Each time round is a new pass. At the limit you are asked: allow one more, or stop.";
 
 export const LoopLimitStepper: React.FC<{
   value: number;
@@ -59,43 +61,44 @@ export const LoopLimitStepper: React.FC<{
 }> = ({ value, onValue, sheet = false, disabled = false, labelId }) => {
   const { min, max } = WORKFLOW_LIMITS.loops;
   const button = cn(
-    "inline-flex shrink-0 items-center justify-center rounded-md border border-neutral-800 text-neutral-300 transition-colors",
-    "hover:border-neutral-700 hover:bg-neutral-800/60 hover:text-neutral-50 active:bg-neutral-800 disabled:pointer-events-none disabled:opacity-35",
-    FOCUS_RING,
+    "inline-flex shrink-0 items-center justify-center text-neutral-400 transition-colors",
+    "can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-50 active:bg-neutral-800 disabled:pointer-events-none disabled:opacity-35",
+    "focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
     sheet ? "h-11 w-11" : "h-8 w-8"
   );
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <button type="button" aria-label="One loop fewer" disabled={disabled || value <= min} onClick={() => onValue(clampMaxLoops(value - 1))} className={button}>
-        <Minus size={sheet ? 18 : 14} aria-hidden />
-      </button>
-      <input
-        type="text"
-        inputMode="numeric"
-        aria-labelledby={labelId}
-        aria-label={labelId ? undefined : "Most loops per run"}
-        disabled={disabled}
-        value={value}
-        onChange={(event) => {
-          const parsed = Number.parseInt(event.target.value, 10);
-          if (Number.isFinite(parsed)) onValue(clampMaxLoops(parsed));
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-          event.preventDefault();
-          onValue(clampMaxLoops(value + (event.key === "ArrowUp" ? 1 : -1)));
-        }}
-        className={cn(
-          "w-14 rounded-md border border-neutral-800 bg-neutral-950/60 text-center tabular-nums text-neutral-100",
-          "hover:border-neutral-700 focus:border-neutral-600 focus:outline-none disabled:opacity-50",
-          sheet ? "h-11 text-base" : "h-8 text-[13px]"
-        )}
-      />
-      <button type="button" aria-label="One loop more" disabled={disabled || value >= max} onClick={() => onValue(clampMaxLoops(value + 1))} className={button}>
-        <Plus size={sheet ? 18 : 14} aria-hidden />
-      </button>
-      <span className={cn("min-w-0 pl-1 text-neutral-500", sheet ? "text-[13px]" : "text-[12px]")}>
-        {value === 1 ? "time per run" : "times per run"} · {min}–{max}
+    <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex items-center overflow-hidden rounded-md border border-neutral-700/80 bg-neutral-900/60 focus-within:border-accent">
+        <button type="button" aria-label="One loop fewer" disabled={disabled || value <= min} onClick={() => onValue(clampMaxLoops(value - 1))} className={button}>
+          <Minus size={sheet ? 18 : 14} aria-hidden />
+        </button>
+        <input
+          type="text"
+          inputMode="numeric"
+          aria-labelledby={labelId}
+          aria-label={labelId ? undefined : "Most loops per run"}
+          disabled={disabled}
+          value={value}
+          onChange={(event) => {
+            const parsed = Number.parseInt(event.target.value, 10);
+            if (Number.isFinite(parsed)) onValue(clampMaxLoops(parsed));
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+            event.preventDefault();
+            onValue(clampMaxLoops(value + (event.key === "ArrowUp" ? 1 : -1)));
+          }}
+          className={cn(
+            "w-10 border-0 bg-transparent p-0 text-center tabular-nums text-neutral-100 focus:outline-none disabled:opacity-50",
+            sheet ? "h-11 text-base" : "h-8 text-ui coarse:text-base"
+          )}
+        />
+        <button type="button" aria-label="One loop more" disabled={disabled || value >= max} onClick={() => onValue(clampMaxLoops(value + 1))} className={button}>
+          <Plus size={sheet ? 18 : 14} aria-hidden />
+        </button>
+      </div>
+      <span className={cn("min-w-0 text-neutral-400", sheet ? "text-ui" : "text-xs")}>
+        {value === 1 ? "time" : "times"} per run <span className="text-neutral-500">({min} to {max})</span>
       </span>
     </div>
   );
@@ -113,30 +116,28 @@ export const LoopSettingsForm: React.FC<{
 }> = ({ loop, onChange, sheet = false, resetNames, agentNames }) => {
   const limitId = React.useId();
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="space-y-1.5">
-        <div id={limitId} className={cn("font-medium text-neutral-200", sheet ? "text-[14px]" : "text-[12.5px]")}>
-          Loop at most
-        </div>
+        <GroupLabel id={limitId}>Loop at most</GroupLabel>
         <LoopLimitStepper value={loop.maxLoops} onValue={(maxLoops) => onChange({ maxLoops })} sheet={sheet} labelId={limitId} />
-        <p className="text-[11.5px] leading-4 text-neutral-500">
+        <Hint>
           {resetNames.length > 0 ? <>Runs again: {listWords(resetNames, "and")}. </> : null}
           {LOOP_HINT}
-        </p>
+        </Hint>
       </div>
       <div className="space-y-1.5">
-        <div className={cn("font-medium text-neutral-200", sheet ? "text-[14px]" : "text-[12.5px]")}>Each agent step it runs again</div>
-        <RadioCards
-          ariaLabel="Each agent step the loop runs again"
+        <GroupLabel>Each agent step it runs again</GroupLabel>
+        <Segmented
+          label="Each agent step the loop runs again"
           value={loop.session}
-          onValue={(session) => onChange({ session })}
-          options={LOOP_SESSION_OPTIONS.map((option) => ({ value: option.id, label: option.label, description: option.hint }))}
+          onChange={(session) => onChange({ session })}
+          options={LOOP_SESSION_OPTIONS.map((option) => ({ id: option.id, label: option.short.replace(/^./, (first) => first.toUpperCase()), title: option.label, description: option.hint }))}
         />
-        <p className="text-[11.5px] leading-4 text-neutral-500">
+        <Hint>
           {agentNames.length > 0
-            ? `Applies to ${listWords(agentNames, "and")}. If a chat can't be continued, that step starts a new one and its pass says why.`
+            ? `Applies to ${listWords(agentNames, "and")}. A chat that can't be continued becomes a new one, and its pass says why.`
             : "No agent step runs again in this loop, so this changes nothing yet."}
-        </p>
+        </Hint>
       </div>
     </div>
   );
@@ -146,7 +147,7 @@ export const EdgeDetails: React.FC<EdgeDetailsProps> = ({ workflow, edgeId, prob
   const edge = workflow.edges.find((candidate) => candidate.id === edgeId);
   const conversion = useMemo(() => edgeConversion(workflow, edgeId), [workflow, edgeId]);
   const reset = useMemo(() => (edge?.loop ? loopResetSet(workflow, edge) : []), [workflow, edge]);
-  if (!edge) return <p className="px-1 py-6 text-center text-xs text-neutral-500">This connection no longer exists.</p>;
+  if (!edge) return <p className="px-1 py-6 text-center text-xs text-neutral-400">This connection no longer exists.</p>;
   const source = workflow.nodes.find((node) => node.id === edge.source);
   const target = workflow.nodes.find((node) => node.id === edge.target);
   const handleLabel = source ? workflowHandleLabel(source, edge.sourceHandle) : edge.sourceHandle;
@@ -167,19 +168,15 @@ export const EdgeDetails: React.FC<EdgeDetailsProps> = ({ workflow, edgeId, prob
         {fallback}
       </span>
     );
-  const action = cn(
-    "inline-flex max-w-full items-center justify-center gap-1.5 rounded-md px-3 font-medium transition-colors disabled:pointer-events-none disabled:opacity-40",
-    FOCUS_RING,
-    sheet ? "h-11 text-[14px]" : "h-8 text-xs"
-  );
+  const action = cn("max-w-full", sheet && "h-11 px-4 text-sm");
 
   return (
-    <div className={cn("space-y-4", sheet ? "text-[14px]" : "text-[12.5px]")}>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-neutral-400">
+    <div className={cn("space-y-5", sheet ? "text-sm" : "text-ui")}>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-neutral-400">
         {name(edge.source, source?.name ?? edge.source)}
         {handleLabel !== "success" ? <span className="text-neutral-500">· {handleLabel}</span> : null}
         {edge.loop ? (
-          <IterationCcw size={14} role="img" aria-label="loops back to" className="shrink-0 text-info" />
+          <IterationCcw size={14} role="img" aria-label="loops back to" className="shrink-0 text-neutral-300" />
         ) : (
           <ArrowRight size={14} role="img" aria-label="to" className="shrink-0" />
         )}
@@ -205,14 +202,10 @@ export const EdgeDetails: React.FC<EdgeDetailsProps> = ({ workflow, edgeId, prob
             {conversion.toOrdinary === null ? (
               <Callout tone="info" title="Nothing makes this point back any more">
                 {target?.name ?? "Its target"} no longer runs before {source?.name ?? "its source"}, so this can be an ordinary connection.
-                <div className="pt-1.5">
-                  <button
-                    type="button"
-                    onClick={() => onChange((current) => convertToOrdinary(current, edgeId))}
-                    className={cn(action, "border border-neutral-700 text-neutral-100 hover:bg-neutral-800 active:bg-neutral-700/70")}
-                  >
+                <div className="pt-2">
+                  <Button type="button" variant="outline" size="sm" onClick={() => onChange((current) => convertToOrdinary(current, edgeId))} className={action}>
                     Make it an ordinary connection
-                  </button>
+                  </Button>
                 </div>
               </Callout>
             ) : null}
@@ -220,26 +213,33 @@ export const EdgeDetails: React.FC<EdgeDetailsProps> = ({ workflow, edgeId, prob
         ) : conversion.toLoop !== undefined ? (
           <Callout tone="warn" title={`This goes back to ${target?.name ?? "an earlier step"}`}>
             {target?.name ?? "It"} runs before {source?.name ?? "this step"}, and workflows run in one direction. A loop goes back with a limit.
-            <div className="space-y-1 pt-1.5">
-              <button
+            <div className="space-y-1.5 pt-2">
+              <Button
                 type="button"
+                size="sm"
                 disabled={conversion.toLoop !== null}
                 onClick={() => onChange((current) => convertToLoop(current, edgeId))}
-                className={cn(action, "bg-neutral-100 text-neutral-900 hover:bg-neutral-50 active:bg-neutral-200")}
+                className={action}
               >
                 <IterationCcw size={sheet ? 16 : 13} aria-hidden />
                 Make it a loop (max {WORKFLOW_LIMITS.defaultLoop.maxLoops})
-              </button>
-              {conversion.toLoop ? <p className="text-[11.5px] leading-4 text-neutral-400">{conversion.toLoop}</p> : null}
+              </Button>
+              {conversion.toLoop ? <p className="text-xs text-neutral-400">{conversion.toLoop}</p> : null}
             </div>
           </Callout>
         ) : null}
 
-        <div className="border-t border-neutral-800 pt-3">
-          <button type="button" onClick={onDelete} className={cn(action, "text-danger hover:bg-danger-soft/30 active:bg-danger-soft/50")}>
+        <div className="border-t border-neutral-800/70 pt-3">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onDelete}
+            className={cn(action, "-ml-2.5 text-danger can-hover:hover:bg-danger-soft/30 can-hover:hover:text-danger")}
+          >
             <Trash2 size={sheet ? 16 : 13} aria-hidden />
             {edge.loop ? "Delete loop" : "Delete connection"}
-          </button>
+          </Button>
         </div>
       </ReadOnlyFieldset>
     </div>
@@ -260,22 +260,16 @@ export const EdgeInspector: React.FC<
       aria-label={edge?.loop ? "Loop settings" : "Connection settings"}
       className={cn("flex min-h-0 flex-1 flex-col", coarse && "wf-touch")}
     >
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-800 px-3">
-        <span
-          aria-hidden
-          className={cn(
-            "flex h-7 w-7 items-center justify-center rounded-lg ring-1 ring-inset",
-            edge?.loop ? "bg-info/10 text-info ring-info/25" : "bg-neutral-800/70 text-neutral-400 ring-neutral-700/70"
-          )}
-        >
+      <header className="flex h-12 shrink-0 items-center gap-2.5 border-b border-neutral-800/70 pl-4 pr-2">
+        <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-neutral-800 text-neutral-300">
           {edge?.loop ? <IterationCcw size={14} /> : <ArrowRight size={14} />}
         </span>
-        <h2 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-neutral-100">{edge?.loop ? "Loop" : "Connection"}</h2>
+        <h2 className="min-w-0 flex-1 truncate text-read font-semibold text-neutral-50">{edge?.loop ? "Loop" : "Connection"}</h2>
         <IconButton label="Close" onClick={onClose}>
           <X size={15} />
         </IconButton>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
         <EdgeDetails {...props} sheet={coarse} />
       </div>
     </section>

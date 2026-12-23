@@ -4,10 +4,11 @@
 // with one graph too, so a second one can be made.
 
 import React from "react";
-import { Check, ChevronDown, Download, Loader2, Lock, Pencil, Plus, Upload, Waypoints } from "lucide-react";
+import { Check, ChevronDown, Download, Lock, Pencil, Plus, Upload, Waypoints } from "lucide-react";
 import type { KnowledgeGraphView } from "@orquester/api";
 
 import { AdaptiveMenu, DropdownItem, DropdownSeparator } from "../ui";
+import { ActivityPulse } from "../ui/activity-pulse";
 import { graphLineText } from "./knowledge.logic";
 
 export interface KnowledgeGraphMenuProps {
@@ -33,14 +34,14 @@ export const KnowledgeGraphMenu: React.FC<KnowledgeGraphMenuProps> = ({ graphs, 
       width="w-72"
       focusOnOpen
       // May shrink in a crowded toolbar, never below a few letters of the name and the chevron.
-      triggerClassName="min-w-[5.5rem] max-w-full shrink rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+      triggerClassName="min-w-[5.5rem] max-w-full shrink rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       trigger={
         <span
           data-knowledge-graph-trigger
           title={current.description ? `${current.name}: ${current.description}` : current.name}
-          className="inline-flex h-7 w-full min-w-0 max-w-[14rem] items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-900 px-2 text-[12.5px] text-neutral-200 transition-colors hover:border-neutral-600 coarse:h-10 coarse:px-3"
+          className="inline-flex h-8 w-full min-w-0 max-w-[14rem] items-center gap-2 rounded-md px-2 text-ui font-medium text-neutral-100 transition-colors duration-150 active:bg-neutral-800 can-hover:hover:bg-neutral-800/60 coarse:h-10"
         >
-          {current.globalChats ? <Waypoints size={12} aria-hidden className="shrink-0 text-neutral-500" /> : <Lock size={12} aria-hidden className="shrink-0 text-neutral-500" />}
+          {current.globalChats ? <Waypoints size={14} aria-hidden className="shrink-0 text-neutral-500" /> : <Lock size={14} aria-hidden className="shrink-0 text-neutral-500" />}
           <span className="sr-only">Knowledge graph: </span>
           <span className="min-w-0 flex-1 truncate text-left">{current.name}</span>
           <ChevronDown size={12} aria-hidden className="shrink-0 text-neutral-500" />
@@ -56,9 +57,9 @@ export const KnowledgeGraphMenu: React.FC<KnowledgeGraphMenuProps> = ({ graphs, 
           onClick={() => onSelect(graph.id)}
         >
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-neutral-100">{graph.name}</span>
-            <span className="flex items-center gap-1 truncate text-[11px] text-neutral-500">
-              {graph.linking.state === "running" && <Loader2 size={10} aria-hidden className="shrink-0 motion-safe:animate-spin" />}
+            <span className="truncate font-medium text-neutral-100">{graph.name}</span>
+            <span className="flex items-center gap-1.5 truncate text-xs text-neutral-500">
+              {graph.linking.state === "running" && <ActivityPulse />}
               <span className="truncate">{graphLineText(graph)}</span>
             </span>
           </span>

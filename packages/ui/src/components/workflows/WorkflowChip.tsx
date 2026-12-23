@@ -33,8 +33,8 @@ export const WorkflowChip: React.FC<{
         if (openWorkflowRun(target)) onOpened?.();
       }}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded bg-info-500/15 text-info-300 hover:bg-info-500/25",
-        compact ? "h-9 w-9 justify-center" : "px-1 text-[10px] leading-4",
+        "inline-flex shrink-0 items-center gap-1 rounded bg-neutral-800 text-neutral-300 transition-colors can-hover:hover:bg-neutral-700 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+        compact ? "h-9 w-9 justify-center" : "h-[1.125rem] px-1.5 text-micro font-medium",
         className
       )}
     >

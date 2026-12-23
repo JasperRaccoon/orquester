@@ -111,6 +111,8 @@ export function countsLine(profile: Pick<SessionProfileSummary, "counts">): stri
   add(profile.counts.skill.total, "skill", "skills");
   add(profile.counts.mcp.total, "MCP", "MCPs");
   add(profile.counts.plugin.total, "plugin", "plugins");
+  add(profile.counts.hook.total, "hook", "hooks");
+  add(profile.counts.command.total, "command", "commands");
   return parts.length > 0 ? parts.join(" · ") : "Empty";
 }
 

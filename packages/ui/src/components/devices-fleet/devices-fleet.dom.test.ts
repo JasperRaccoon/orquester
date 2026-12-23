@@ -22,7 +22,6 @@ import type { ThumbnailDeps } from "./thumbnail-poller";
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let ActivityBar: typeof import("../sidebar/ActivityBar").ActivityBar;
-let DevicesDrawerEntry: typeof import("./DevicesFleetEntry").DevicesDrawerEntry;
 let DevicesFleetHeader: typeof import("./DevicesFleetEntry").DevicesFleetHeader;
 let DevicesFleetView: typeof import("./DevicesFleetView").DevicesFleetView;
 let useAppStore: typeof import("../../store/app").useAppStore;
@@ -49,7 +48,7 @@ before(async () => {
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ ActivityBar } = await import("../sidebar/ActivityBar"));
-  ({ DevicesDrawerEntry, DevicesFleetHeader } = await import("./DevicesFleetEntry"));
+  ({ DevicesFleetHeader } = await import("./DevicesFleetEntry"));
   ({ DevicesFleetView } = await import("./DevicesFleetView"));
   ({ useAppStore } = await import("../../store/app"));
   ({ resetDevices } = await import("../../lib/devices/store"));
@@ -182,14 +181,14 @@ describe("the Devices fleet view", () => {
     return api;
   };
 
-  it("the activity bar and the drawer offer Devices only while the plugin is on", async () => {
-    await render(createElement("div", null, createElement(ActivityBar), createElement(DevicesDrawerEntry), createElement(DevicesFleetHeader)));
+  it("the activity bar offers Devices only while the plugin is on", async () => {
+    await render(createElement("div", null, createElement(ActivityBar), createElement(DevicesFleetHeader)));
     assert.equal(buttonNamed("Devices") === null, true, "no plugins list yet");
     await act(async () => useAppStore.setState({ plugins: [devicesPlugin(false)] }));
     assert.equal(buttonNamed("Devices") === null, true, "plugin off");
     await act(async () => useAppStore.setState({ plugins: [devicesPlugin(true)] }));
-    const [bar, row] = [...document.querySelectorAll("button")].filter((b) => b.getAttribute("aria-label") === "Devices" || b.textContent?.trim() === "Devices");
-    assert.ok(bar && row);
+    const bar = buttonNamed("Devices");
+    assert.ok(bar);
 
     await click(bar);
     assert.equal(useAppStore.getState().devicesFleetOpen, true);
@@ -198,13 +197,13 @@ describe("the Devices fleet view", () => {
     assert.equal(useAppStore.getState().devicesFleetOpen, false, "a second click goes back");
 
     useAppStore.setState({ sidebarDrawerOpen: true });
-    await click(row);
+    await click(bar);
     assert.equal(useAppStore.getState().devicesFleetOpen, true);
     assert.equal(useAppStore.getState().sidebarDrawerOpen, false);
 
     await click(buttonNamed("Close Devices")!);
     assert.equal(useAppStore.getState().devicesFleetOpen, false);
-    await click(row);
+    await click(bar);
     await act(async () => useAppStore.setState({ plugins: [devicesPlugin(false)] }));
     assert.equal(useAppStore.getState().devicesFleetOpen, false, "the plugin turning off closes it");
   });

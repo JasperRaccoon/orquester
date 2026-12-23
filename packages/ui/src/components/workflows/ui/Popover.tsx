@@ -152,8 +152,8 @@ export const Popover: React.FC<PopoverProps> = ({
         visibility: placement ? "visible" : "hidden"
       }}
       className={cn(
-        "app-no-drag z-[120] flex max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900",
-        "shadow-2xl shadow-black/40",
+        "app-no-drag z-[120] flex max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl border border-neutral-700/80 bg-neutral-900",
+        "shadow-2xl",
         placement && (placement.above ? "animate-menu-in-up" : "animate-menu-in"),
         "motion-reduce:animate-none",
         className

@@ -6,7 +6,7 @@
  */
 
 import React, { useEffect, useId, useRef, useState } from "react";
-import { FileUp, Loader2 } from "lucide-react";
+import { FileUp } from "lucide-react";
 
 import type {
   AgentProfileAgentId,
@@ -18,9 +18,13 @@ import type {
 
 import { agentProfileStore, sanitizeAgentProfileSnapshot } from "../../../../lib/agent-profile/store";
 import { cn } from "../../../../lib/cn";
+import { ActivityPulse } from "../../../ui/activity-pulse";
+import { Badge } from "../../../ui/badge";
+import { Skeleton } from "../../../ui/skeleton";
+import { RailLoading } from "../../primitives";
 import { useEditorEnv, useReportDirty, useTouch } from "./env";
 import { EditorShell } from "./EditorShell";
-import { Banner, Field, FOCUS_RING, SelectInput, SmallButton, TextInput, describedBy } from "./fields";
+import { Banner, ChoiceList, ChoiceRow, ExistsBadge, Field, SelectInput, SmallButton, TextInput, describedBy } from "./fields";
 import { profileError, isAbort } from "./errors";
 import {
   copyableItems,
@@ -28,6 +32,7 @@ import {
   defaultCopySource,
   defaultPicks,
   gitUrlError,
+  importSummary,
   pickedCollisions,
   toggleAllPicks,
   togglePick,
@@ -130,80 +135,78 @@ export const CandidateChecklist: React.FC<{
   onChange: (picks: string[]) => void;
 }> = ({ candidates, picks, notes, onChange }) => {
   const ids = useId();
-  const touch = useTouch();
   if (candidates.length === 0) {
     return (
-      <Banner tone="info" title="Nothing to import">
-        No SKILL.md folders or command .md files were found there.
+      <Banner tone="info" title="Nothing to import there">
+        It holds no SKILL.md folders and no command .md files.
         {notes.length > 0 ? <NotesList notes={notes} /> : null}
       </Banner>
     );
   }
   const all = candidates.every((candidate) => picks.includes(candidate.ref));
+  const mixed = new Set(candidates.map((candidate) => candidate.kind)).size > 1;
   return (
-    <div role="group" aria-labelledby={`${ids}-legend`} className="min-w-0 space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <p id={`${ids}-legend`} className="text-xs font-medium text-neutral-300">
-          Found {candidates.length} · {picks.length} selected
-        </p>
-        <SmallButton onClick={() => onChange(toggleAllPicks(candidates, picks))}>{all ? "Select none" : "Select all"}</SmallButton>
-      </div>
-      <ul className="divide-y divide-neutral-800 overflow-hidden rounded-md border border-neutral-800">
-        {candidates.map((candidate, index) => {
-          const id = `${ids}-c${index}`;
-          const checked = picks.includes(candidate.ref);
-          return (
-            <li key={candidate.ref}>
-              <label
-                htmlFor={id}
-                className={cn(
-                  "flex min-w-0 cursor-pointer items-start gap-3 px-3 hover:bg-neutral-800/40",
-                  touch ? "min-h-12 py-2.5" : "py-2"
-                )}
-              >
-                <input
-                  id={id}
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() => onChange(togglePick(picks, candidate.ref))}
-                  className={cn("mt-0.5 shrink-0 accent-neutral-300", touch ? "h-5 w-5" : "h-4 w-4", FOCUS_RING)}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="flex min-w-0 items-start gap-2">
-                    <span className="min-w-0 font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={candidate.name}>
-                      {candidate.name}
-                    </span>
-                    <span className="mt-0.5 shrink-0 rounded border border-neutral-700 px-1 text-[10px] uppercase tracking-wide text-neutral-400">
-                      {candidate.kind}
-                    </span>
-                    {candidate.exists ? (
-                      <span className="mt-0.5 shrink-0 rounded border border-warn-500/40 px-1 text-[10px] text-warn">exists</span>
-                    ) : null}
-                  </span>
-                  {candidate.description ? (
-                    <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{candidate.description}</span>
-                  ) : null}
-                  <span className="block truncate text-[11px] text-neutral-600" title={candidate.ref}>
-                    {candidate.ref}
-                  </span>
-                </span>
-              </label>
-            </li>
-          );
-        })}
-      </ul>
+    <div role="group" aria-labelledby={`${ids}-legend`} className="min-w-0 animate-rise space-y-1.5 motion-reduce:animate-none">
+      <ChoiceLegend id={`${ids}-legend`} label="Found" count={candidates.length} all={all} onToggleAll={() => onChange(toggleAllPicks(candidates, picks))} />
+      <ChoiceList>
+        {candidates.map((candidate, index) => (
+          <ChoiceRow
+            key={candidate.ref}
+            type="checkbox"
+            id={`${ids}-c${index}`}
+            name={candidate.name}
+            checked={picks.includes(candidate.ref)}
+            onPick={() => onChange(togglePick(picks, candidate.ref))}
+            badge={
+              mixed || candidate.exists ? (
+                <>
+                  {mixed ? <Badge>{candidate.kind}</Badge> : null}
+                  {candidate.exists ? <ExistsBadge /> : null}
+                </>
+              ) : undefined
+            }
+            description={candidate.description}
+            detail={candidate.ref}
+          />
+        ))}
+      </ChoiceList>
       {notes.length > 0 ? <NotesList notes={notes} /> : null}
     </div>
   );
 };
 
+/** Over a list to tick: what it is, how many, and all or none at once. */
+export const ChoiceLegend: React.FC<{ id: string; label: string; count: number; all: boolean; onToggleAll?: () => void }> = ({
+  id,
+  label,
+  count,
+  all,
+  onToggleAll
+}) => (
+  <div className="flex min-h-7 items-center justify-between gap-2">
+    <p id={id} className="min-w-0 text-xs font-medium text-neutral-300 [overflow-wrap:anywhere]">
+      {label} <span className="font-normal tabular-nums text-neutral-500">{count}</span>
+    </p>
+    {onToggleAll ? (
+      <SmallButton tone="ghost" className="-mr-2" onClick={onToggleAll}>
+        {all ? "Select none" : "Select all"}
+      </SmallButton>
+    ) : null}
+  </div>
+);
+
 const NotesList: React.FC<{ notes: readonly string[] }> = ({ notes }) => (
-  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-neutral-500 [overflow-wrap:anywhere]">
+  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs leading-4 text-neutral-500 [overflow-wrap:anywhere]">
     {notes.map((note) => (
       <li key={note}>{note}</li>
     ))}
   </ul>
 );
+
+/** What Import will add, for the ticked candidates. */
+function stepSummary({ scan, picks }: ScanState): string | undefined {
+  return importSummary(scan.candidates.filter((candidate) => picks.includes(candidate.ref))) ?? undefined;
+}
 
 function importLabel(count: number): string {
   return count === 0 ? "Import" : `Import ${count}`;
@@ -258,7 +261,8 @@ export const GitSource: React.FC<{
           {step.status}
         </>
       }
-      secondary={scanned ? <SmallButton onClick={step.reset}>Scan another</SmallButton> : undefined}
+      summary={scanned ? stepSummary(scanned) : undefined}
+      secondary={scanned ? <SmallButton tone="ghost" onClick={step.reset}>Scan another</SmallButton> : undefined}
       primary={
         scanned
           ? {
@@ -277,7 +281,7 @@ export const GitSource: React.FC<{
         label="Repository URL"
         required
         error={urlMessage}
-        hint="A …/tree/<branch>/<folder> URL scans just that folder. Files are copied; nothing stays linked to the repository."
+        hint="A …/tree/<branch>/<folder> URL reads just that folder. You pick what to import; files are copied, not linked."
       >
         <TextInput
           id={`${ids}-url`}
@@ -331,7 +335,6 @@ export const UploadSource: React.FC<{
   const [fileName, setFileName] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
   const step = useImportStep();
   const uploading = progress !== null;
   useReportDirty(carriedDirty || uploading || step.state !== null);
@@ -371,7 +374,7 @@ export const UploadSource: React.FC<{
           {step.status}
         </>
       }
-      secondary={scanned ? <SmallButton onClick={pick}>Choose another</SmallButton> : undefined}
+      summary={scanned ? stepSummary(scanned) : undefined}
       primary={
         scanned
           ? {
@@ -399,47 +402,14 @@ export const UploadSource: React.FC<{
           if (file) void upload(file);
         }}
       />
-      <div
-        onDragOver={
-          desktop
-            ? (event) => {
-                event.preventDefault();
-                setDragging(true);
-              }
-            : undefined
-        }
-        onDragLeave={desktop ? () => setDragging(false) : undefined}
-        onDrop={
-          desktop
-            ? (event) => {
-                event.preventDefault();
-                setDragging(false);
-                const file = event.dataTransfer.files?.[0];
-                if (file && !uploading) void upload(file);
-              }
-            : undefined
-        }
-        className={cn(
-          "flex min-w-0 flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center",
-          dragging ? "border-neutral-400 bg-neutral-800/50" : "border-neutral-700"
-        )}
-      >
-        <FileUp size={20} aria-hidden className="text-neutral-500" />
-        <p className="text-sm text-neutral-300">
-          {desktop ? "Drop a .zip or .md file here, or" : "A .zip of skill folders, or one .md file"}
-        </p>
-        <SmallButton onClick={pick} disabled={uploading} aria-describedby={`${ids}-file-hint`}>
-          {fileName ? "Choose another file" : "Choose a file"}
-        </SmallButton>
-        <p id={`${ids}-file-hint`} className="text-[11px] text-neutral-500">
-          A zip may hold several SKILL.md folders or command files; you pick which to import.
-        </p>
-        {fileName ? (
-          <p className="max-w-full truncate font-mono text-xs text-neutral-400" title={fileName}>
-            {fileName}
-          </p>
-        ) : null}
-      </div>
+      <FileDrop
+        fileName={fileName}
+        busy={uploading}
+        what={desktop ? "Drop a .zip or .md file here" : "A .zip or one .md file"}
+        hint="A zip may hold several skill folders and commands; you pick which to import."
+        onPick={pick}
+        onFile={desktop ? (file) => void upload(file) : undefined}
+      />
       {uploading ? <Progress label={`Uploading ${fileName ?? "file"}…`} value={progress} /> : null}
       {scanned ? (
         <CandidateChecklist
@@ -453,12 +423,87 @@ export const UploadSource: React.FC<{
   );
 };
 
+/** Where a file goes: dropped (desktop) or chosen, then named. One target for the whole box. */
+export const FileDrop: React.FC<{
+  fileName: string | null;
+  busy: boolean;
+  /** "Drop a .zip or .md file here". */
+  what: string;
+  hint?: string;
+  onPick: () => void;
+  /** A dropped file; absent where nothing can be dragged (a phone). */
+  onFile?: (file: File) => void;
+}> = ({ fileName, busy, what, hint, onPick, onFile }) => {
+  const [dragging, setDragging] = useState(false);
+  // Before a file, the whole box chooses one (the dialog's own button does the same from the keyboard).
+  const waiting = fileName === null && !busy;
+  return (
+    <div
+      onClick={waiting ? onPick : undefined}
+      onDragOver={
+        onFile
+          ? (event) => {
+              event.preventDefault();
+              setDragging(true);
+            }
+          : undefined
+      }
+      onDragLeave={
+        onFile
+          ? (event) => {
+              // Moving onto the box's own icon or button is not leaving it.
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+            }
+          : undefined
+      }
+      onDrop={
+        onFile
+          ? (event) => {
+              event.preventDefault();
+              setDragging(false);
+              const file = event.dataTransfer.files?.[0];
+              if (file && !busy) onFile(file);
+            }
+          : undefined
+      }
+      className={cn(
+        "flex min-w-0 flex-col items-center justify-center rounded-lg border border-dashed px-4 py-8 text-center transition-colors duration-150 short:py-4",
+        dragging ? "border-accent bg-accent-solid/10" : "border-neutral-700 bg-neutral-800/20",
+        waiting && "cursor-pointer can-hover:hover:border-neutral-600 can-hover:hover:bg-neutral-800/40"
+      )}
+    >
+      <FileUp
+        size={22}
+        aria-hidden
+        className={cn(
+          "transition-[color,transform] duration-200 ease-out-expo motion-reduce:transition-none",
+          dragging ? "-translate-y-0.5 text-accent" : "text-neutral-500"
+        )}
+      />
+      <p className="mt-3 max-w-full text-ui font-medium text-neutral-200 [overflow-wrap:anywhere]" title={fileName ?? undefined}>
+        {fileName ?? what}
+      </p>
+      {hint ? (
+        <p className="mt-1 max-w-sm text-pretty text-xs leading-4 text-neutral-500">
+          {hint}
+        </p>
+      ) : null}
+      {fileName !== null ? (
+        <SmallButton onClick={onPick} disabled={busy} className="mt-4">
+          Choose another file
+        </SmallButton>
+      ) : null}
+    </div>
+  );
+};
+
+/** Something running now (a clone, an upload): what, and how far when it is known. */
 export const Progress: React.FC<{ label: string; value?: number | null }> = ({ label, value }) => (
-  <div className="space-y-1.5" role="status">
-    <div className="flex items-center gap-2 text-xs text-neutral-400">
-      <Loader2 size={13} aria-hidden className="animate-spin" />
+  <div className="space-y-2" role="status">
+    <div className="flex items-center gap-2.5 text-xs text-neutral-300">
+      <ActivityPulse size={11} />
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {typeof value === "number" ? <span className="tabular-nums">{value}%</span> : null}
+      {typeof value === "number" ? <span className="tabular-nums text-neutral-400">{value}%</span> : null}
     </div>
     {typeof value === "number" ? (
       <div
@@ -467,13 +512,37 @@ export const Progress: React.FC<{ label: string; value?: number | null }> = ({ l
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={value}
-        className="h-1.5 overflow-hidden rounded-full bg-neutral-800"
+        className="h-1 overflow-hidden rounded-full bg-neutral-800"
       >
-        <div className="h-full rounded-full bg-neutral-300 transition-[width]" style={{ width: `${value}%` }} />
+        <div className="h-full rounded-full bg-accent-solid transition-[width] duration-200" style={{ width: `${value}%` }} />
       </div>
     ) : null}
   </div>
 );
+
+/** A form on its way: a label over a field, a few times. */
+export const FormLoading: React.FC<{ label: string }> = ({ label }) => (
+  <div role="status" aria-label={label} className="animate-pulse space-y-6 motion-reduce:animate-none">
+    {["w-16", "w-24", "w-20"].map((width) => (
+      <div key={width} className="space-y-2">
+        <Skeleton className={cn("h-2.5", width)} />
+        <Skeleton className="h-8 rounded-md opacity-70" />
+      </div>
+    ))}
+  </div>
+);
+
+/** A text on its way, in an editor's box. */
+export const TextLoading: React.FC<{ label: string }> = ({ label }) => (
+  <div role="status" aria-label={label} className="min-h-[20rem] flex-1 animate-pulse space-y-3 rounded-md bg-neutral-800/20 p-4 motion-reduce:animate-none">
+    {["w-1/3", "w-4/5", "w-3/5", "w-2/3", "w-1/4", "w-3/4"].map((width) => (
+      <Skeleton key={width} className={width} />
+    ))}
+  </div>
+);
+
+/** The rows of a list being read. */
+export const ListLoading: React.FC<{ label: string }> = ({ label }) => <RailLoading label={label} rows={5} className="-mx-2" />;
 
 // ---------------------------------------------------------------------------
 // Copy from agent
@@ -540,7 +609,7 @@ export const CopySource: React.FC<{
         onClick: copy
       }}
     >
-      <Field id={`${ids}-from`} label="Copy from" hint={`Only ${agentLabel(from)}'s own ${noun} can be copied.`}>
+      <Field id={`${ids}-from`} label="Copy from" hint={`Frontmatter keys ${agentLabel(agent)} does not know are dropped, and the copy says which.`}>
         <SelectInput
           id={`${ids}-from`}
           value={from}
@@ -556,7 +625,7 @@ export const CopySource: React.FC<{
           }}
         />
       </Field>
-      {load.status === "loading" ? <Progress label={`Reading ${agentLabel(from)}'s config…`} /> : null}
+      {load.status === "loading" ? <ListLoading label={`Reading ${agentLabel(from)}'s config…`} /> : null}
       {load.status === "error" ? (
         <Banner tone="error" title={`Couldn't read ${agentLabel(from)}'s config`} actions={<SmallButton onClick={() => setAttempt((n) => n + 1)}>Retry</SmallButton>}>
           {load.message}
@@ -580,9 +649,6 @@ export const CopySource: React.FC<{
           legend={`${agentLabel(from)}'s ${noun}`}
         />
       ) : null}
-      <p className="text-[11px] leading-4 text-neutral-500">
-        Frontmatter keys {agentLabel(agent)} does not know are dropped, and the copy says which.
-      </p>
     </EditorShell>
   );
 };
@@ -593,47 +659,24 @@ const CopyItemList: React.FC<{
   items: { id: string; name: string; description?: string }[];
   selected: string | null;
   onSelect: (id: string) => void;
-}> = ({ name, legend, items, selected, onSelect }) => {
-  const touch = useTouch();
-  return (
-    <div role="radiogroup" aria-labelledby={`${name}-legend`} className="min-w-0 space-y-1.5">
-      <p id={`${name}-legend`} className="text-xs font-medium text-neutral-300">
-        {legend}
-      </p>
-      <ul className="max-h-[50dvh] divide-y divide-neutral-800 overflow-y-auto overscroll-contain rounded-md border border-neutral-800 short:max-h-none short:overflow-visible">
-        {items.map((item, index) => {
-          const id = `${name}-${index}`;
-          return (
-            <li key={item.id}>
-              <label
-                htmlFor={id}
-                className={cn(
-                  "flex min-w-0 cursor-pointer items-start gap-3 px-3 hover:bg-neutral-800/40",
-                  touch ? "min-h-12 py-2.5" : "py-2",
-                  selected === item.id && "bg-neutral-800/60"
-                )}
-              >
-                <input
-                  id={id}
-                  type="radio"
-                  name={name}
-                  checked={selected === item.id}
-                  onChange={() => onSelect(item.id)}
-                  className={cn("mt-0.5 shrink-0 accent-neutral-300", touch ? "h-5 w-5" : "h-4 w-4", FOCUS_RING)}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={item.name}>
-                    {item.name}
-                  </span>
-                  {item.description ? (
-                    <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{item.description}</span>
-                  ) : null}
-                </span>
-              </label>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
-};
+}> = ({ name, legend, items, selected, onSelect }) => (
+  <div role="radiogroup" aria-labelledby={`${name}-legend`} className="min-w-0 animate-rise space-y-1.5 motion-reduce:animate-none">
+    <p id={`${name}-legend`} className="text-xs font-medium text-neutral-300">
+      {legend} <span className="font-normal tabular-nums text-neutral-500">{items.length}</span>
+    </p>
+    <ChoiceList>
+      {items.map((item, index) => (
+        <ChoiceRow
+          key={item.id}
+          type="radio"
+          id={`${name}-${index}`}
+          group={name}
+          name={item.name}
+          checked={selected === item.id}
+          onPick={() => onSelect(item.id)}
+          description={item.description}
+        />
+      ))}
+    </ChoiceList>
+  </div>
+);

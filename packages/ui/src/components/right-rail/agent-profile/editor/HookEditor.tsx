@@ -10,7 +10,7 @@ import type { ProfileItemDetail } from "@orquester/api";
 
 import { useEditorEnv, useEditorWide, useReportDirty, useTouch } from "./env";
 import { EditorShell } from "./EditorShell";
-import { Field, SelectInput, TextArea, TextInput, describedBy } from "./fields";
+import { Field, Hint, SelectInput, TextArea, TextInput, describedBy } from "./fields";
 import {
   eventTakesMatcher,
   HOOK_MATCHER_PLACEHOLDER,
@@ -80,11 +80,11 @@ export const HookFormView: React.FC<{
   const wide = useEditorWide();
   const errors = showErrors ? validation.errors : { timeout: form.timeout.trim() !== "" ? validation.errors.timeout : undefined };
   const withMatcher = eventTakesMatcher(form.event);
-  const matcherHint = "A tool name or a regex; empty runs it for every tool.";
+  const matcherHint = "A tool name or a regex. Empty: every tool.";
 
   return (
     <>
-      <div className={wide && withMatcher ? "grid grid-cols-2 gap-3" : "space-y-4"}>
+      <div className={wide && withMatcher ? "grid grid-cols-2 gap-4" : "space-y-5"}>
         <Field id={`${ids}-event`} label="Event" required error={errors.event}>
           <SelectInput
             id={`${ids}-event`}
@@ -107,13 +107,13 @@ export const HookFormView: React.FC<{
           </Field>
         ) : null}
       </div>
-      {!withMatcher ? <p className="text-[11px] text-neutral-500">{form.event} hooks run every time; they take no matcher.</p> : null}
+      {!withMatcher ? <Hint>{form.event} hooks run every time: there is no tool to match.</Hint> : null}
       <Field
         id={`${ids}-command`}
         label="Command"
         required
         error={errors.command}
-        hint="Runs in a shell with the event's JSON on stdin. Several lines are fine."
+        hint="Runs in a shell, with the event as JSON on stdin."
       >
         <TextArea
           id={`${ids}-command`}

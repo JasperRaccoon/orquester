@@ -23,7 +23,7 @@ export function LimitedMarker({
       title={marker.title}
       aria-label={marker.title}
       data-limited="true"
-      className={cn("shrink-0 rounded bg-warn-soft/60 px-1 text-[10px] font-medium leading-4 text-warn", className)}
+      className={cn("inline-flex h-[1.125rem] shrink-0 items-center rounded bg-warn-soft/50 px-1.5 text-micro font-medium text-warn", className)}
     >
       {marker.label}
     </span>

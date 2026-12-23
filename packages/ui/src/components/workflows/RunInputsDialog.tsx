@@ -26,7 +26,10 @@ import {
   runInputValuesFromJson,
   type RunInputValue
 } from "../../lib/workflows/run-inputs";
-import { Modal, ModalCloseButton } from "../ui/modal";
+import { DialogHeader } from "../right-rail/workflows/dialog-parts";
+import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
+import { Modal } from "../ui/modal";
 import { WorkflowSheet } from "./phone/WorkflowSheet";
 import type { RunNowResult } from "./RunNowPopover";
 import {
@@ -293,11 +296,11 @@ export const RunInputsDialog: React.FC<RunInputsDialogProps> = ({ open, onClose,
           event.preventDefault();
         }
       }}
-      className={cn("space-y-4", phone ? "px-4 pb-4 pt-1" : "p-4")}
+      className={cn("space-y-4", phone ? "px-4 pb-4 pt-1" : "px-5 pb-5 pt-1")}
     >
       <div className="flex items-start justify-between gap-3">
-        <p className={cn("leading-4 text-neutral-500", phone ? "text-[13px] leading-5" : "text-[11.5px]")}>
-          Read as <code className="text-neutral-400">{"{{ trigger.input.<name> }}"}</code>. Runs even while the workflow is disabled.
+        <p className={cn("text-neutral-400", phone ? "text-ui" : "text-xs")}>
+          Read as <code className="font-mono text-neutral-200">{"{{ trigger.input.<name> }}"}</code>. It runs even while the workflow is off.
           {required ? (
             <>
               {" "}
@@ -313,7 +316,7 @@ export const RunInputsDialog: React.FC<RunInputsDialogProps> = ({ open, onClose,
           icon={mode === "form" ? <Braces size={12} /> : <ListChecks size={12} />}
           onClick={mode === "form" ? toJson : toForm}
           aria-pressed={mode === "json"}
-          className={cn("shrink-0", phone && "h-10 px-3 text-[13px]")}
+          className={cn("shrink-0", phone && "h-10 px-3 text-ui")}
         >
           {mode === "form" ? "Edit as JSON" : "Edit as form"}
         </SmallButton>
@@ -343,7 +346,7 @@ export const RunInputsDialog: React.FC<RunInputsDialogProps> = ({ open, onClose,
                     label={<InputLabel decl={decl} />}
                     description={decl.description}
                   />
-                  {error ? <p className="text-[11px] leading-4 text-danger">{error}</p> : null}
+                  {error ? <p className="text-xs text-danger">{error}</p> : null}
                 </div>
               );
             }
@@ -382,11 +385,11 @@ export const RunInputsDialog: React.FC<RunInputsDialogProps> = ({ open, onClose,
         </Field>
       )}
 
-      {problem ? <p className="text-[11px] leading-4 text-danger">{problem}</p> : null}
+      {problem ? <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">{problem}</p> : null}
       {blockingErrors > 0 ? (
-        <p className="flex items-start gap-1.5 text-[11px] leading-4 text-warn">
-          <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-          {blockingErrors === 1 ? "1 problem" : `${blockingErrors} problems`} may stop the run — see the red badges.
+        <p className="flex items-start gap-1.5 text-xs text-warn">
+          <AlertTriangle size={13} aria-hidden className="mt-0.5 shrink-0" />
+          {blockingErrors === 1 ? "1 problem" : `${blockingErrors} problems`} may stop the run: see the red badges.
         </p>
       ) : null}
       {skipped ? (
@@ -405,16 +408,10 @@ export const RunInputsDialog: React.FC<RunInputsDialogProps> = ({ open, onClose,
   );
 
   const runButton = (
-    <SmallButton
-      type="submit"
-      form={formId}
-      variant="solid"
-      icon={busy ? <Loader2 size={12} className="motion-safe:animate-spin" /> : <Play size={12} />}
-      disabled={busy}
-      className={cn(phone && "h-10 flex-1 text-[14px]")}
-    >
+    <Button type="submit" form={formId} disabled={busy} className={cn(phone && "h-11 flex-1 text-sm coarse:h-11")}>
+      {busy ? <Loader2 size={13} aria-hidden className="motion-safe:animate-spin" /> : <Play size={13} aria-hidden className="fill-current" />}
       Run
-    </SmallButton>
+    </Button>
   );
 
   if (phone) {
@@ -440,24 +437,16 @@ export const RunInputsDialog: React.FC<RunInputsDialogProps> = ({ open, onClose,
       ariaLabel={`Run ${workflowName}`}
       className="max-h-[calc(100dvh-1.5rem)] max-w-lg flex-col sm:max-h-[88vh]"
     >
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-neutral-800 px-4">
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-neutral-100">Run now</div>
-          <div className="truncate text-xs text-neutral-500">{workflowName}</div>
-        </div>
-        <ModalCloseButton onClose={onClose} />
-      </div>
+      <DialogHeader title="Run now" subtitle={workflowName} onClose={onClose} />
       <div className="min-h-0 flex-1 overflow-y-auto" data-keyboard-surface="">
         {body}
       </div>
-      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-neutral-800 px-4 py-3">
-        <span className="text-[10.5px] text-neutral-600">⌘/Ctrl Enter</span>
-        <div className="flex items-center gap-2">
-          <SmallButton variant="ghost" onClick={onClose}>
-            Cancel
-          </SmallButton>
-          {runButton}
-        </div>
+      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-neutral-800 px-5 py-3">
+        <Kbd className="mr-auto">⌘/Ctrl Enter</Kbd>
+        <Button type="button" variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+        {runButton}
       </div>
     </Modal>
   );

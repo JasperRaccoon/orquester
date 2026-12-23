@@ -8,7 +8,6 @@ import {
   FolderOpen,
   FolderTree,
   HardDrive,
-  Loader2,
   Pencil,
   ScanSearch,
   ServerOff,
@@ -29,10 +28,10 @@ import { copyText } from "../../../lib/clipboard";
 import { downloadBlob, downloadUrl } from "../../../lib/files";
 import type { ApiClient } from "../../../lib/api-client";
 import { useAppStore } from "../../../store/app";
-import { Button, ContextMenu, type ContextMenuItem } from "../../ui";
+import { ActivityPulse, Button, ContextMenu, Glide, IconButton, Skeleton, type ContextMenuItem } from "../../ui";
 import { Badge, EmptyState, Notice } from "../../settings/primitives";
-import { SystemUnsupported } from "../SystemResources";
-import { barWidth, formatBytes, formatDuration } from "../system-format";
+import { levelTone, SystemUnsupported } from "../SystemResources";
+import { barWidth, formatBytes, formatDuration, formatPercent } from "../system-format";
 import { StorageDeleteDialog, StorageRenameDialog } from "./StorageDialogs";
 import { StorageList } from "./StorageList";
 import { StorageTreemap } from "./StorageTreemap";
@@ -115,39 +114,36 @@ const VolumeChip: React.FC<{ volume: StorageVolume; active: boolean; onSelect: (
     <button
       type="button"
       aria-pressed={active}
+      data-glide={active ? "" : undefined}
       onClick={onSelect}
       title={`${volume.device} · ${volume.fsType}`}
       className={cn(
-        "flex min-w-[9rem] max-w-full flex-1 flex-col gap-1.5 rounded-lg border px-3 py-2 text-left transition-colors sm:flex-none",
-        "active:bg-neutral-800/80",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-        active ? "border-neutral-500 bg-neutral-800/70" : "border-neutral-800 bg-neutral-900/40 hover:border-neutral-700"
+        "relative flex min-w-[10rem] max-w-full flex-1 flex-col gap-1.5 rounded-md px-3 py-2 text-left transition-colors duration-150 sm:max-w-60",
+        "focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+        !active && "active:bg-neutral-900 can-hover:hover:bg-neutral-900"
       )}
     >
-      <span className="flex min-w-0 items-center gap-1.5 text-sm text-neutral-200">
-        <HardDrive size={13} className="shrink-0 text-neutral-500" />
-        <span className="truncate font-mono text-xs" title={volume.mountPoint}>
+      <span className="flex min-w-0 items-baseline justify-between gap-3 text-xs">
+        <span className={cn("truncate font-mono", active ? "text-neutral-50" : "text-neutral-300")} title={volume.mountPoint}>
           {volume.mountPoint}
         </span>
+        <span className="shrink-0 tabular-nums text-neutral-400">{formatPercent(share)}</span>
       </span>
-      <span className="text-[11px] tabular-nums text-neutral-500">
-        {formatBytes(volume.usedBytes)} / {formatBytes(volume.totalBytes)}
-      </span>
-      <span className="h-1 w-full overflow-hidden rounded-full bg-neutral-800">
+      <span className="h-[3px] w-full overflow-hidden rounded-full bg-neutral-700/60">
         <span
           className={cn(
-            "block h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none",
-            share !== null && share >= 90 ? "bg-danger" : "bg-neutral-400"
+            "block h-full rounded-full bg-current transition-[width] duration-500 ease-out-expo motion-reduce:transition-none",
+            levelTone(share)
           )}
           style={{ width: barWidth(share) }}
         />
       </span>
+      <span className="text-xs tabular-nums text-neutral-500">
+        {formatBytes(volume.usedBytes)} of {formatBytes(volume.totalBytes)}
+      </span>
     </button>
   );
 };
-
-const DISMISS =
-  "-m-1 shrink-0 rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-m-2 coarse:p-2.5";
 
 /** Elapsed vs the previous scan's duration (gdu reports no live progress); indeterminate without one. */
 const ScanProgress: React.FC<{ scan: Extract<StorageStatusResponse["scan"], { state: "scanning" }>; now: number }> = ({
@@ -158,10 +154,10 @@ const ScanProgress: React.FC<{ scan: Extract<StorageStatusResponse["scan"], { st
   const expected = scan.expectedDurationMs;
   const percent = expected ? Math.min(99, (elapsedMs / expected) * 100) : null;
   return (
-    <div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-900/40 px-3 py-2.5">
+    <div className="space-y-2 py-1">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-neutral-300">
-          <Loader2 size={12} className="shrink-0 animate-spin motion-reduce:animate-none" />
+          <ActivityPulse size={11} />
           Scanning <code className="text-neutral-200 [overflow-wrap:anywhere]">{scan.volume}</code>
           {scan.trigger === "schedule" && <Badge>Scheduled</Badge>}
         </span>
@@ -176,24 +172,34 @@ const ScanProgress: React.FC<{ scan: Extract<StorageStatusResponse["scan"], { st
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent === null ? undefined : Math.round(percent)}
-        className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-800"
+        className="h-1 w-full overflow-hidden rounded-full bg-neutral-800"
       >
         <div
           className={cn(
-            "h-full rounded-full bg-neutral-300",
+            "h-full rounded-full bg-accent-solid transition-[width] duration-1000 ease-linear motion-reduce:transition-none",
             percent === null && "w-1/3 animate-pulse motion-reduce:animate-none"
           )}
           style={percent === null ? undefined : { width: `${percent}%` }}
         />
       </div>
       {scan.queued.length > 0 && (
-        <p className="text-[11px] text-neutral-500">
+        <p className="text-xs text-neutral-500">
           Queued: {scan.queued.map((v) => <code key={v} className="mr-1.5 text-neutral-400">{v}</code>)}
         </p>
       )}
     </div>
   );
 };
+
+/** The map and its list, while they are read. */
+const MapSkeleton: React.FC<{ label: string }> = ({ label }) => (
+  <div role="status" aria-label={label} className="animate-pulse space-y-3 motion-reduce:animate-none">
+    <Skeleton className="hidden h-[420px] w-full rounded-lg md:block" />
+    {[0, 1, 2, 3].map((row) => (
+      <Skeleton key={row} className="h-8 w-full" />
+    ))}
+  </div>
+);
 
 /**
  * Settings → Host status → Storage: a WizTree-style map of one volume's latest
@@ -382,12 +388,11 @@ export const StorageView: React.FC = () => {
   if (unavailable) {
     return (
       <EmptyState
-        className="rounded-xl border border-dashed border-neutral-800"
-        icon={<ServerOff size={18} />}
+        icon={<ServerOff size={20} />}
         title="This daemon does not report host storage"
         description={
           <>
-            It predates the <code className="text-neutral-400">/api/system/storage</code> routes — update it to see what
+            It predates the <code className="text-neutral-400">/api/system/storage</code> routes. Update it to see what
             fills each disk here.
           </>
         }
@@ -409,13 +414,7 @@ export const StorageView: React.FC = () => {
         <p className="break-words">{statusError}</p>
       </Notice>
     ) : (
-      <div
-        role="status"
-        className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-6 text-xs text-neutral-500"
-      >
-        <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />
-        Reading host storage…
-      </div>
+      <MapSkeleton label="Reading host storage" />
     );
   }
 
@@ -426,8 +425,7 @@ export const StorageView: React.FC = () => {
   if (!status.scanner.installed) {
     return (
       <EmptyState
-        className="rounded-xl border border-dashed border-neutral-800"
-        icon={<ScanSearch size={18} />}
+        icon={<ScanSearch size={20} />}
         title="The disk scanner is not installed"
         description={
           <>
@@ -443,8 +441,7 @@ export const StorageView: React.FC = () => {
   if (!volume) {
     return (
       <EmptyState
-        className="rounded-xl border border-dashed border-neutral-800"
-        icon={<HardDrive size={18} />}
+        icon={<HardDrive size={20} />}
         title="No local filesystems to scan"
       />
     );
@@ -459,7 +456,7 @@ export const StorageView: React.FC = () => {
   const menuItems = (node: StorageNode): ContextMenuItem[] => {
     // Synthetic blocks ("smaller", "other", "unaccounted") stand for their folder: only its path.
     if (node.kind !== "dir" && node.kind !== "file") {
-      return [{ label: "Copy Folder Path", icon: <ClipboardCopy size={14} />, onClick: () => void copyText(node.path) }];
+      return [{ label: "Copy folder path", icon: <ClipboardCopy size={14} />, onClick: () => void copyText(node.path) }];
     }
     const actions = node.actions;
     const refused = (reason: string | null | undefined) =>
@@ -478,17 +475,17 @@ export const StorageView: React.FC = () => {
     }
     items.push(
       {
-        label: node.kind === "dir" ? "Download as Zip" : "Download",
+        label: node.kind === "dir" ? "Download as zip" : "Download",
         icon: node.kind === "dir" ? <FolderDown size={14} /> : <Download size={14} />,
         onClick: () => void downloadNode(api, node).catch((error: unknown) => setActionError(errorText(error))),
         ...refused(actions?.download)
       },
       {
-        label: "Copy Relative Path",
+        label: "Copy relative path",
         icon: <Copy size={14} />,
         onClick: () => void copyText(relativeToVolume(volume.id, node.path))
       },
-      { label: "Copy Full Path", icon: <ClipboardCopy size={14} />, onClick: () => void copyText(node.path) },
+      { label: "Copy full path", icon: <ClipboardCopy size={14} />, onClick: () => void copyText(node.path) },
       { label: "Rename", icon: <Pencil size={14} />, onClick: () => setRenaming(node), ...refused(actions?.rename) },
       {
         label: "Delete",
@@ -513,7 +510,8 @@ export const StorageView: React.FC = () => {
 
   return (
     <div className="space-y-3">
-      <div role="group" aria-label="Volumes" className="flex flex-wrap gap-2">
+      <div role="group" aria-label="Volumes" className="relative -mx-2 flex flex-wrap gap-1">
+        <Glide active={volume.id} />
         {volumes.map((v) => (
           <VolumeChip key={v.id} volume={v} active={v.id === volume.id} onSelect={() => selectVolume(v.id)} />
         ))}
@@ -535,20 +533,22 @@ export const StorageView: React.FC = () => {
         <div className="flex shrink-0 items-center gap-2">
           {scanning && (
             <Button size="sm" variant="outline" onClick={() => void cancelScan()}>
-              <X size={13} />
               Cancel
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={scanning !== null}
-            title={scanning ? "One scan runs at a time" : `Scan ${volume.mountPoint} now`}
-            onClick={() => void startScan(volume.id)}
-          >
-            <ScanSearch size={13} />
-            Scan now
-          </Button>
+          {/* A volume never scanned has its own invitation below. */}
+          {lastScan && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={scanning !== null}
+              title={scanning ? "One scan runs at a time" : `Scan ${volume.mountPoint} now`}
+              onClick={() => void startScan(volume.id)}
+            >
+              <ScanSearch size={14} />
+              Scan now
+            </Button>
+          )}
         </div>
       </div>
 
@@ -584,9 +584,9 @@ export const StorageView: React.FC = () => {
         <Notice
           tone="danger"
           action={
-            <button type="button" aria-label="Dismiss" onClick={() => setActionError(null)} className={DISMISS}>
-              <X size={13} />
-            </button>
+            <IconButton label="Dismiss" onClick={() => setActionError(null)} className="-my-1">
+              <X size={14} />
+            </IconButton>
           }
         >
           <p className="break-words">{actionError}</p>
@@ -597,9 +597,9 @@ export const StorageView: React.FC = () => {
         <Notice
           tone="ok"
           action={
-            <button type="button" aria-label="Dismiss" onClick={() => setDone(null)} className={DISMISS}>
-              <X size={13} />
-            </button>
+            <IconButton label="Dismiss" onClick={() => setDone(null)} className="-my-1">
+              <X size={14} />
+            </IconButton>
           }
         >
           <p className="break-all">{done}</p>
@@ -608,8 +608,7 @@ export const StorageView: React.FC = () => {
 
       {!lastScan || errorHere?.noScan ? (
         <EmptyState
-          className="rounded-xl border border-dashed border-neutral-800"
-          icon={scanningThis ? <Loader2 size={18} className="animate-spin" /> : <HardDrive size={18} />}
+            icon={scanningThis ? <ActivityPulse size={18} /> : <HardDrive size={20} />}
           title={
             scanningThis ? (
               <>
@@ -652,7 +651,7 @@ export const StorageView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => navigate(crumb.path)}
-                    className="rounded px-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-1.5 coarse:py-1.5"
+                    className="rounded px-1 text-neutral-400 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:px-2 coarse:py-2.5"
                   >
                     {crumb.name}
                   </button>
@@ -663,20 +662,20 @@ export const StorageView: React.FC = () => {
                 {shown.root.name}
               </li>
             </ol>
-            {(treeLoading || stale) && <Loader2 size={12} className="shrink-0 animate-spin text-neutral-500" />}
+            {(treeLoading || stale) && <ActivityPulse size={10} label="Reading the folder" />}
           </nav>
 
-          <div className={cn("space-y-3", stale && "opacity-60")}>
+          <div className={cn("space-y-3 transition-opacity duration-200 motion-reduce:transition-none", stale && "opacity-60")}>
             {isDesktop && (
               <StorageTreemap
                 {...mapProps}
-                className="h-[420px] w-full overflow-hidden rounded-xl border border-neutral-800 short:h-[min(420px,70dvh)]"
+                className="h-[420px] w-full overflow-hidden rounded-lg short:h-[min(420px,70dvh)]"
               />
             )}
             <StorageList {...mapProps} className="w-full" />
           </div>
 
-          <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-800 pt-3 text-[11px] tabular-nums text-neutral-500">
+          <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-neutral-500">
             {shown.root.path !== volume.id && (
               <span>
                 This folder: {formatBytes(shown.root.sizeBytes)} · {shown.root.items.toLocaleString()} items
@@ -694,13 +693,7 @@ export const StorageView: React.FC = () => {
           </footer>
         </>
       ) : (
-        <div
-          role="status"
-          className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-6 text-xs text-neutral-500"
-        >
-          <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />
-          Reading the map…
-        </div>
+        <MapSkeleton label="Reading the saved scan" />
       )}
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.node)} onClose={() => setMenu(null)} />}

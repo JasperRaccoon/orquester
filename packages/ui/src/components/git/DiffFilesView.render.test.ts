@@ -38,7 +38,8 @@ test("each file is its own section, named, with its markers and counts", () => {
   assert.match(html, /4 changed files/);
   assert.match(html, /aria-label="src\/a.ts"/);
   assert.match(html, /aria-label="old\/name.md → docs\/name.md"/);
-  assert.match(html, /const a = 2;/, "the text file beside the binary one is shown");
+  // The changed word sits in a span of its own.
+  assert.match(html.replace(/<[^>]*>/g, ""), /const a = 2;/, "the text file beside the binary one is shown");
   assert.match(html, /Binary file not shown/);
   assert.match(html, /Renamed without content changes/);
   assert.match(html, />Added</);

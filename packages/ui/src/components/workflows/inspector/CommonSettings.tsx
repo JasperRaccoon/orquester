@@ -20,6 +20,7 @@ import {
 } from "../../../lib/workflows/run-behaviour";
 import { updateNode } from "../canvas/ops";
 import { Callout, DurationInput, NumberInput, SmallButton, TextArea, ToggleRow } from "../ui/controls";
+import { Hint, Messages } from "./form";
 import { ProjectSelect } from "../ui/ProjectSelect";
 import {
   ConfigField,
@@ -33,7 +34,7 @@ import {
 /** Every field path this section holds, so a picked problem on one opens it. */
 const ANCHORS = ["disabled", "retry", "timeoutMinutes", "projectOverride", "notes"] as const;
 
-const SENTENCE = "flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px] leading-5 text-neutral-300";
+const SENTENCE = "flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs leading-5 text-neutral-300";
 
 const RetryFields: React.FC = () => {
   const { node } = useInspector();
@@ -45,12 +46,12 @@ const RetryFields: React.FC = () => {
         checked={retry !== undefined}
         onChange={(on) => setNode({ retry: on ? { maxTries: 3, delaySeconds: 30 } : undefined }, "retry")}
         label="Try again if it fails"
-        description={retry ? undefined : "Off: a failure fails the block at once."}
+        description={retry ? undefined : "Off: the first failure fails the block."}
       />
       {retry ? (
-        <div className="space-y-2.5 rounded-lg border border-neutral-800 bg-neutral-900/40 px-3 py-2.5">
+        <div className="animate-menu-in space-y-2 motion-reduce:animate-none">
           <div className={SENTENCE}>
-            <span>Run it up to</span>
+            <span>Up to</span>
             <NumberInput
               value={retry.maxTries}
               onValue={(maxTries) => setNode({ retry: { ...retry, maxTries: Math.round(maxTries ?? 3) } }, "retry-tries")}
@@ -60,7 +61,7 @@ const RetryFields: React.FC = () => {
               aria-label="Tries in all"
               className="w-14"
             />
-            <span>times in all,</span>
+            <span>tries in all,</span>
           </div>
           <div className={SENTENCE}>
             <span>waiting</span>
@@ -75,12 +76,10 @@ const RetryFields: React.FC = () => {
             />
             <span>between tries.</span>
           </div>
-          <p className="text-[11px] leading-4 text-neutral-500">
-            The first try counts: 3 means the first try and up to 2 more. A timeout counts as a failure and is tried again.
-            {node.type === "agent"
-              ? " A usage limit doesn't use a try — the next account or agent takes over; when every account is out of quota, it isn't retried."
-              : null}
-          </p>
+          <Hint>
+            The first run counts as a try, and so does a timeout.
+            {node.type === "agent" ? " A usage limit doesn't: the next account or agent takes over." : null}
+          </Hint>
         </div>
       ) : null}
     </FieldAnchor>
@@ -101,8 +100,8 @@ const TimeoutField: React.FC = () => {
         path="timeoutMinutes"
         label="Time limit"
         optional
-        hint="If the other workflow hasn't finished by then, its run is cancelled and this block fails."
-        defaultNote="none — it waits as long as the other workflow takes"
+        hint="Past it, the other run is cancelled and this block fails."
+        defaultNote="none"
       >
         <DurationInput
           value={timeout.minutes}
@@ -147,8 +146,7 @@ const TimeoutField: React.FC = () => {
           </>
         }
       >
-        An older block-level time limit. It still applies because Timeout under {own.section} is empty — move it there to
-        keep it in one place.
+        It comes from an older setting, and applies because Timeout under {own.section} is empty.
       </Callout>
     );
   } else if (timeout.kind === "overridden") {
@@ -168,7 +166,7 @@ const TimeoutField: React.FC = () => {
           </>
         }
       >
-        An older block-level setting. Timeout under {own.section} ({own.value}) is the limit this block uses.
+        Timeout under {own.section} ({own.value}) is the limit this block uses.
       </Callout>
     );
   } else if (node.type === "agent") {
@@ -187,8 +185,7 @@ const TimeoutField: React.FC = () => {
           </>
         }
       >
-        An older block-level setting that agents don't read. The agent's own time limit ({formatMinutes(node.config.maxMinutes)}) is
-        what stops it.
+        Agents don't read it. “Stop after” ({formatMinutes(node.config.maxMinutes)}) is what stops this one.
       </Callout>
     );
   } else {
@@ -201,8 +198,7 @@ const TimeoutField: React.FC = () => {
   return (
     <FieldAnchor field="timeoutMinutes" className="space-y-1">
       {callout}
-      {messages.error ? <p className="text-[11px] leading-4 text-danger">{messages.error}</p> : null}
-      {messages.warning ? <p className="text-[11px] leading-4 text-warn">{messages.warning}</p> : null}
+      <Messages {...messages} />
     </FieldAnchor>
   );
 };
@@ -221,7 +217,7 @@ export const CommonSettings: React.FC = () => {
           onChange={(disabled) => setNode({ disabled: disabled ? true : undefined }, "disabled")}
           label={trigger ? "Disable this trigger" : "Disable this block"}
           description={
-            trigger ? "It won't start the workflow until it's on again." : "Runs skip it and pass its input straight to the next block."
+            trigger ? "It won't start the workflow." : "Runs skip it and pass its input on."
           }
         />
       </FieldAnchor>
@@ -235,8 +231,8 @@ export const CommonSettings: React.FC = () => {
               label="Runs in"
               hint={
                 takesProjectOverride(node.type)
-                  ? "The project folder it works in."
-                  : "This kind of block doesn't work in a project folder — pick the workflow's project to clear it."
+                  ? undefined
+                  : "This block doesn't work in a folder: pick the workflow's project to clear it."
               }
             >
               <ProjectSelect
@@ -249,12 +245,12 @@ export const CommonSettings: React.FC = () => {
           ) : null}
         </>
       ) : null}
-      <ConfigField path="notes" label="Notes" optional hint="For people reading this workflow — runs ignore them.">
+      <ConfigField path="notes" label="Notes" optional>
         <TextArea
           value={node.notes ?? ""}
           onValue={(notes) => setNode({ notes: notes || undefined }, "notes")}
           autosize
-          placeholder="Why this block is here, what to check before changing it…"
+          placeholder="Why this block is here, for whoever reads the workflow"
         />
       </ConfigField>
     </InspectorSection>

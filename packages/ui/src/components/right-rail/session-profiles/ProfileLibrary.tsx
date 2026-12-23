@@ -1,30 +1,34 @@
 /**
- * The Agent Profiles library (agent profiles spec §5.1): a header with
- * "+ New", the search, Global first as a dashed card (not editable here — it
- * is each agent's own setup, managed in Settings → Agent config), then one
- * card per profile: its icon, name, description, counts and a status pill
- * while it is being prepared or when preparing it failed. A card drills into
- * the profile's editor.
+ * The Agent Profiles library (agent profiles spec §5.1): the search and
+ * "New", Global first (not editable here — it is each agent's own setup,
+ * managed in Settings → Agent config), then one row per profile: its icon,
+ * name, description, what is in it, and while it is being prepared, or when
+ * that failed, its state. A row drills into the profile's editor. With no
+ * profile yet the page says what one is and offers to make it.
  *
  * Presentational: the container (`SessionProfilesPanel`) owns the store.
  */
 
 import React from "react";
-import { AlertTriangle, ArrowUpRight, ChevronRight, FileUp, Loader2, Plus } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, ChevronRight, FileUp, Layers, Plus } from "lucide-react";
 
-import type { SessionProfileListError, SessionProfileSummary } from "@orquester/api";
+import type { SessionProfileItemKind, SessionProfileListError, SessionProfileSummary } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
 import { profileStatusPill } from "../../../lib/session-profiles/logic";
 import type { SessionProfilesNotice } from "../../../lib/session-profiles/store";
+import { ActivityPulse } from "../../ui/activity-pulse";
 import { AdaptiveMenu } from "../../ui/adaptive-menu";
 import { Button } from "../../ui/button";
 import { DropdownItem } from "../../ui/dropdown";
-import { RailChip, RailEmptyState, RailSearchInput, railCardClass } from "../primitives";
-import { NoticeLine } from "./NoticeLine";
+import { RailEmptyState, RailLoading, RailSearchInput, railCardClass } from "../primitives";
+import { NoticeLine, UnreadableNote } from "./NoticeLine";
 import { ProfileIcon } from "./ProfileIcon";
 
-const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+
+/** What a profile is, for someone who has never made one. */
+const PROFILE_IS = "A profile is a kit for one kind of work. A chat that uses one loads only what is in it.";
 
 export interface ProfileLibraryProps {
   sheet: boolean;
@@ -39,7 +43,7 @@ export interface ProfileLibraryProps {
   notice: SessionProfilesNotice | null;
   onDismissNotice: () => void;
   onNew: () => void;
-  /** "+ New" → "Import profile from file" (an export `.zip`); absent: "+ New" makes a new profile directly. */
+  /** "New" → "Import profile from file" (an export `.zip`); absent: "New" makes a new profile directly. */
   onImportFile?: () => void;
   onOpen: (profileId: string) => void;
   onOpenAgentConfig: () => void;
@@ -49,32 +53,34 @@ export interface ProfileLibraryProps {
 export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
   const { sheet, profiles } = props;
   const searching = props.query.trim() !== "";
+  // Nothing to search or to list: the page is its explanation and its one next step.
+  const none = profiles !== null && profiles.length === 0;
+  const button = cn(sheet && "h-10");
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Docked, the sidebar's own header already names the panel: "+ New" sits beside the search. */}
-      <div className="shrink-0 space-y-2 px-3 pb-2 pt-1">
-        {sheet ? (
-          <div className="flex items-center gap-2">
-            <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-neutral-100">Agent Profiles</h3>
-            <NewButton sheet onNew={props.onNew} onImportFile={props.onImportFile} />
-          </div>
-        ) : null}
-        <div className="flex items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <RailSearchInput value={props.query} onChange={props.onQueryChange} placeholder="Search…" label="Search profiles" />
-          </div>
-          {sheet ? null : <NewButton sheet={false} onNew={props.onNew} onImportFile={props.onImportFile} />}
+      {/* A phone's section bar already names the page, as it does the other sections'. */}
+      {sheet ? <h3 className="sr-only">Agent Profiles</h3> : null}
+      {none ? null : (
+        <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-0.5">
+          <RailSearchInput
+            value={props.query}
+            onChange={props.onQueryChange}
+            // Short in the sidebar, which is narrow, with New beside it.
+            placeholder={sheet ? "Search profiles…" : "Search…"}
+            label="Search profiles"
+          />
+          <NewButton sheet={sheet} onNew={props.onNew} onImportFile={props.onImportFile} />
         </div>
-      </div>
+      )}
 
       <div
         aria-label="Agent Profiles"
         aria-busy={profiles === null && props.loadError === null ? true : undefined}
-        className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 pb-3"
+        className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3"
       >
-        {props.notice !== null ? <NoticeLine notice={props.notice} sheet={sheet} onDismiss={props.onDismissNotice} /> : null}
+        {props.notice !== null ? <NoticeLine notice={props.notice} onDismiss={props.onDismissNotice} /> : null}
 
-        {searching ? null : <GlobalCard sheet={sheet} onOpenAgentConfig={props.onOpenAgentConfig} />}
+        {searching || none ? null : <GlobalCard sheet={sheet} onOpenAgentConfig={props.onOpenAgentConfig} />}
 
         {profiles === null ? (
           props.loadError !== null ? (
@@ -82,34 +88,41 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
               title="Couldn't load the profiles"
               hint={props.loadError}
               action={
-                <Button type="button" size="sm" variant="outline" onClick={props.onRetry} className={cn(sheet ? "h-10" : "coarse:h-10")}>
+                <Button type="button" size="sm" variant="secondary" onClick={props.onRetry} className={button}>
                   Retry
                 </Button>
               }
             />
           ) : (
-            <LoadingCards />
+            <RailLoading label="Loading the profiles" />
           )
         ) : props.shown.length === 0 ? (
           searching ? (
             <RailEmptyState
-              title={`Nothing matches “${props.query.trim()}”`}
-              hint="Profiles match on their name and description."
+              title={`No profiles match “${props.query.trim()}”`}
               action={
-                <Button type="button" size="sm" variant="outline" onClick={() => props.onQueryChange("")} className={cn(sheet ? "h-10" : "coarse:h-10")}>
+                <Button type="button" size="sm" variant="secondary" onClick={() => props.onQueryChange("")} className={button}>
                   Clear search
                 </Button>
               }
             />
           ) : (
             <RailEmptyState
-              title="No profiles yet"
-              hint="A profile is a kit for one kind of work: chats with it load only its skills, MCP servers, plugins and instructions."
+              icon={<Layers size={24} strokeWidth={1.5} aria-hidden />}
+              title="Make a kit for each kind of work"
+              hint={PROFILE_IS}
               action={
-                <Button type="button" size="sm" variant="outline" onClick={props.onNew} className={cn(sheet ? "h-10" : "coarse:h-10")}>
-                  <Plus size={13} aria-hidden />
-                  New profile
-                </Button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button type="button" size="sm" onClick={props.onNew} className={button}>
+                    <Plus size={13} aria-hidden />
+                    New profile
+                  </Button>
+                  {props.onImportFile ? (
+                    <Button type="button" size="sm" variant="ghost" onClick={props.onImportFile} className={button}>
+                      Import from a file
+                    </Button>
+                  ) : null}
+                </div>
               }
             />
           )
@@ -120,22 +133,17 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
         )}
 
         {props.errors.length > 0 ? (
-          <div role="note" className="space-y-1 rounded-lg border border-warn-500/40 bg-warn-500/10 px-2.5 py-2 text-xs">
-            <p className="flex items-start gap-1.5 leading-5 text-warn">
-              <AlertTriangle size={13} aria-hidden className="mt-[3px] shrink-0" />
-              <span className="min-w-0 break-words">
-                {props.errors.length === 1 ? "A profile could not be read" : "Some profiles could not be read"} — it is
-                kept on disk and never loaded.
-              </span>
-            </p>
-            <ul className="space-y-0.5 pl-5 text-[11px] text-neutral-400">
-              {props.errors.map((error) => (
-                <li key={error.profileId} className="[overflow-wrap:anywhere]">
-                  <span className="font-mono text-neutral-300">{error.profileId}</span>: {error.message}
-                </li>
-              ))}
-            </ul>
-          </div>
+          <UnreadableNote entries={props.errors.map((error) => ({ name: error.profileId, message: error.message }))}>
+            {props.errors.length === 1
+              ? "A profile could not be read. It stays on disk and is never loaded."
+              : "Some profiles could not be read. They stay on disk and are never loaded."}
+          </UnreadableNote>
+        ) : null}
+
+        {none ? (
+          <GlobalCard sheet={sheet} onOpenAgentConfig={props.onOpenAgentConfig} />
+        ) : profiles !== null && !searching ? (
+          <p className="text-pretty px-2 pt-3 text-xs leading-4 text-neutral-500">{PROFILE_IS}</p>
         ) : null}
       </div>
     </div>
@@ -144,8 +152,8 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
 
 const NewButton: React.FC<{ sheet: boolean; onNew: () => void; onImportFile?: () => void }> = ({ sheet, onNew, onImportFile }) =>
   onImportFile === undefined ? (
-    <Button type="button" size="sm" onClick={onNew} title="New Agent Profile" className={cn("shrink-0 gap-1", sheet ? "h-10" : "h-9 coarse:h-10")}>
-      <Plus size={13} aria-hidden />
+    <Button type="button" variant="secondary" onClick={onNew} title="New Agent Profile" className={cn("shrink-0 gap-1.5 px-2.5", sheet && "h-10")}>
+      <Plus size={15} aria-hidden />
       New
     </Button>
   ) : (
@@ -156,15 +164,16 @@ const NewButton: React.FC<{ sheet: boolean; onNew: () => void; onImportFile?: ()
       focusOnOpen
       triggerClassName={cn("shrink-0 rounded-md", FOCUS_RING)}
       trigger={
+        // A span dressed as the other panels' New: the menu wraps it in its own <button>.
         <span
           title="New Agent Profile"
           data-profile-new=""
           className={cn(
-            "inline-flex items-center gap-1 rounded-md bg-neutral-200 px-2.5 text-xs font-medium text-neutral-900 transition-colors hover:bg-neutral-50 active:bg-neutral-300",
-            sheet ? "h-10" : "h-9 coarse:h-10"
+            "inline-flex items-center gap-1.5 rounded-md bg-neutral-800 px-2.5 text-ui font-medium text-neutral-100 transition-colors duration-150 can-hover:hover:bg-neutral-700",
+            sheet ? "h-10" : "h-8 coarse:h-10"
           )}
         >
-          <Plus size={13} aria-hidden />
+          <Plus size={15} aria-hidden />
           New
         </span>
       }
@@ -178,33 +187,53 @@ const NewButton: React.FC<{ sheet: boolean; onNew: () => void; onImportFile?: ()
     </AdaptiveMenu>
   );
 
+/** The glyph at a row's end: where the row goes. */
+const ROW_END =
+  "shrink-0 text-neutral-600 transition-[color,transform] duration-150 can-hover:group-hover:text-neutral-300 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0";
+
+const rowClass = (sheet: boolean) =>
+  cn(
+    railCardClass(false),
+    "group flex w-full items-center gap-2.5 px-2 text-left active:bg-neutral-800/60",
+    FOCUS_RING,
+    sheet ? "min-h-14 py-2.5" : "min-h-12 py-2"
+  );
+
 const GlobalCard: React.FC<{ sheet: boolean; onOpenAgentConfig: () => void }> = ({ sheet, onOpenAgentConfig }) => (
-  <div
+  <button
+    type="button"
     data-profile-card="global"
-    className="flex items-start gap-3 rounded-xl border border-dashed border-neutral-700 bg-transparent px-3 py-2.5"
+    title="Open Settings → Agent config"
+    onClick={onOpenAgentConfig}
+    className={rowClass(sheet)}
   >
     <ProfileIcon global />
-    <div className="min-w-0 flex-1">
-      <div className="text-[13px] font-medium text-neutral-100">Global</div>
-      {/* A landscape phone keeps the profiles in view: two lines of this are enough there. */}
-      <p className="mt-0.5 text-xs leading-4 text-neutral-400 short:line-clamp-2">
-        Each agent's own setup: its global skills, MCP servers, plugins and instructions. Chats without a profile use it.
-      </p>
-      <button
-        type="button"
-        onClick={onOpenAgentConfig}
-        className={cn(
-          "mt-1 inline-flex items-center gap-1 rounded text-[11px] text-neutral-400 underline-offset-2 transition-colors hover:text-neutral-200 hover:underline",
-          FOCUS_RING,
-          sheet ? "min-h-10" : "coarse:-my-2.5 coarse:min-h-10"
-        )}
-      >
-        Settings → Agent config
-        <ArrowUpRight size={11} aria-hidden />
-      </button>
-    </div>
-  </div>
+    <span className="min-w-0 flex-1">
+      <span className="block text-ui font-medium leading-5 text-neutral-100">Global</span>
+      <span className="line-clamp-2 text-xs leading-4 text-neutral-400">Each agent's own setup, for chats without a profile</span>
+    </span>
+    <ArrowUpRight size={14} aria-hidden className={ROW_END} />
+  </button>
 );
+
+const COUNT_WORDS: readonly [SessionProfileItemKind, string, string][] = [
+  ["skill", "skill", "skills"],
+  ["mcp", "MCP", "MCPs"],
+  ["plugin", "plugin", "plugins"],
+  ["hook", "hook", "hooks"],
+  ["command", "command", "commands"]
+];
+
+/** "2 skills · 1 MCP · instructions": what is in the profile, only the kinds it has. */
+function contentsLine(profile: SessionProfileSummary): string {
+  const parts = COUNT_WORDS.flatMap(([kind, one, many]) => {
+    const total = profile.counts[kind].total;
+    // Kept on one line: a count never parts from its word.
+    return total > 0 ? [`${total}\u00a0${total === 1 ? one : many}`] : [];
+  });
+  if (profile.hasInstructions) parts.push("instructions");
+  return parts.length > 0 ? parts.join(" · ") : "Nothing in it yet";
+}
 
 const ProfileCard: React.FC<{ profile: SessionProfileSummary; sheet: boolean; onOpen: () => void }> = ({
   profile,
@@ -212,87 +241,31 @@ const ProfileCard: React.FC<{ profile: SessionProfileSummary; sheet: boolean; on
   onOpen
 }) => {
   const pill = profileStatusPill(profile);
-  const chips: string[] = [];
-  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  chips.push(count(profile.counts.skill.total, "skill", "skills"));
-  chips.push(count(profile.counts.mcp.total, "MCP", "MCPs"));
-  chips.push(count(profile.counts.plugin.total, "plugin", "plugins"));
   return (
-    <button
-      type="button"
-      data-profile-card={profile.id}
-      onClick={onOpen}
-      title={profile.name}
-      className={cn(
-        railCardClass(false),
-        "group flex w-full items-start gap-3 pl-3 pr-1 text-left transition-colors active:bg-neutral-800/60",
-        FOCUS_RING,
-        sheet ? "py-3" : "py-2.5"
-      )}
-    >
+    <button type="button" data-profile-card={profile.id} onClick={onOpen} title={profile.name} className={rowClass(sheet)}>
       <ProfileIcon icon={profile.icon} />
       <span className="min-w-0 flex-1">
         {/* Up to two lines, never pushing the chevron: a name without spaces breaks anywhere. */}
-        <span className="line-clamp-2 text-[13px] font-medium leading-5 text-neutral-100 [overflow-wrap:anywhere]">{profile.name}</span>
+        <span className="line-clamp-2 text-ui font-medium leading-5 text-neutral-100 [overflow-wrap:anywhere]">{profile.name}</span>
         {profile.description ? (
-          // No `block` here: it would override line-clamp's own display and show the whole description.
-          <span className="mt-0.5 line-clamp-2 text-xs leading-4 text-neutral-400 [overflow-wrap:anywhere]">{profile.description}</span>
+          <span className="block truncate text-xs leading-4 text-neutral-400">{profile.description}</span>
         ) : null}
-        <span className="mt-1.5 flex flex-wrap items-center gap-1">
-          {chips.map((chip) => (
-            <RailChip key={chip} className="text-neutral-400">
-              {chip}
-            </RailChip>
-          ))}
-          {pill !== null ? (
-            <span
-              data-profile-status={pill.tone}
-              title={pill.title}
-              className={cn(
-                "inline-flex max-w-full items-center gap-1 truncate rounded-md border px-1.5 py-px text-[11px] leading-4",
-                pill.tone === "busy"
-                  ? "border-info-500/40 bg-info-soft/30 text-info-300"
-                  : "border-danger-500/40 bg-danger-500/10 text-danger"
-              )}
-            >
-              {pill.tone === "busy" ? (
-                <Loader2 size={10} aria-hidden className="shrink-0 animate-spin" />
-              ) : (
-                <AlertTriangle size={10} aria-hidden className="shrink-0" />
-              )}
-              {pill.text}
-            </span>
-          ) : null}
-        </span>
+        <span className="mt-0.5 line-clamp-2 text-xs leading-4 tabular-nums text-neutral-500">{contentsLine(profile)}</span>
+        {pill !== null ? (
+          <span
+            data-profile-status={pill.tone}
+            title={pill.title}
+            className={cn(
+              "mt-1 flex min-w-0 items-start gap-1.5 text-xs leading-4",
+              pill.tone === "busy" ? "text-neutral-200" : "text-danger"
+            )}
+          >
+            <span className="flex h-4 shrink-0 items-center">{pill.tone === "busy" ? <ActivityPulse /> : <AlertTriangle size={12} aria-hidden />}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{pill.text}</span>
+          </span>
+        ) : null}
       </span>
-      <span
-        aria-hidden
-        className={cn(
-          "flex shrink-0 items-center justify-center self-center text-neutral-500 transition-[color,transform] duration-150 can-hover:group-hover:translate-x-0.5 can-hover:group-hover:text-neutral-200 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0",
-          sheet ? "w-10" : "w-7"
-        )}
-      >
-        <ChevronRight size={15} />
-      </span>
+      <ChevronRight size={15} aria-hidden className={cn(ROW_END, "can-hover:group-hover:translate-x-0.5")} />
     </button>
   );
 };
-
-/** The first load: two card-shaped placeholders where the profiles will be. */
-const LoadingCards: React.FC = () => (
-  <div role="status" aria-label="Loading the profiles" className="space-y-1.5">
-    {[0, 1].map((index) => (
-      <div key={index} className="flex items-start gap-3 rounded-xl border border-neutral-800 bg-neutral-900/40 px-3 py-2.5">
-        <span className="h-8 w-8 shrink-0 rounded-lg bg-neutral-800/80 motion-safe:animate-pulse" />
-        <span className="flex-1 space-y-2 pt-1">
-          <span className="block h-3 w-2/5 rounded bg-neutral-800/80 motion-safe:animate-pulse" />
-          <span className="block h-2.5 w-3/5 rounded bg-neutral-800/60 motion-safe:animate-pulse" />
-          <span className="flex gap-1 pt-0.5">
-            <span className="h-4 w-12 rounded-md bg-neutral-800/60" />
-            <span className="h-4 w-12 rounded-md bg-neutral-800/60" />
-          </span>
-        </span>
-      </div>
-    ))}
-  </div>
-);

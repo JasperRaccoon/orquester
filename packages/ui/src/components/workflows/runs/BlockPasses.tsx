@@ -15,7 +15,7 @@ import type { WorkflowBlockRun } from "@orquester/api";
 import { cn } from "../../../lib/cn";
 import { passChips, passNotes, type PassChip } from "../../../lib/workflows/passes";
 import { formatStepDuration } from "../../../lib/workflows/run-view";
-import { FOCUS_RING, RunSectionLabel, StatusGlyph, TONE_TEXT } from "./shared";
+import { FOCUS_RING, RunSectionLabel, StatusGlyph } from "./shared";
 
 type ChipNode = Parameters<typeof passChips>[1];
 
@@ -35,10 +35,10 @@ export const PassChips: React.FC<{
   if (chips.length === 0) return null;
   return (
     <div className={cn("space-y-1.5", className)}>
-      <RunSectionLabel aside={<span className="text-[11px] tabular-nums text-neutral-500">{chips.length} passes</span>}>
-        Passes
+      <RunSectionLabel>
+        Passes <span className="font-normal tabular-nums text-neutral-500">{chips.length}</span>
       </RunSectionLabel>
-      <div role="group" aria-label="Passes" className="flex flex-wrap gap-1.5">
+      <div role="group" aria-label="Passes" className="flex flex-wrap gap-1">
         {chips.map((chip) => (
           <PassChipButton key={chip.pass} chip={chip} selected={chip.pass === selected} onSelect={onSelect} sheet={sheet} />
         ))}
@@ -62,17 +62,17 @@ const PassChipButton: React.FC<{ chip: PassChip; selected: boolean; onSelect: (p
       title={chip.description}
       onClick={() => onSelect(chip.pass)}
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium tabular-nums transition-colors",
+        "inline-flex items-center gap-1.5 rounded-md px-2.5 text-xs font-medium tabular-nums transition-colors duration-150",
         FOCUS_RING,
         sheet ? "h-10 min-w-12 px-3" : "h-7 coarse:h-10",
         selected
-          ? "border-neutral-500 bg-neutral-800 text-neutral-50"
-          : "border-neutral-800 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800/50"
+          ? "bg-neutral-800 text-neutral-50"
+          : "text-neutral-400 can-hover:hover:bg-neutral-800/50 can-hover:hover:text-neutral-200"
       )}
     >
-      <StatusGlyph icon={chip.view.icon} tone={chip.view.tone} size={sheet ? 14 : 12} />
+      <StatusGlyph icon={chip.view.icon} size={sheet ? 14 : 12} />
       {chip.label}
-      {chip.latest ? <span className={cn("text-[10px] font-normal", selected ? "text-neutral-400" : "text-neutral-500")}>latest</span> : null}
+      {chip.latest ? <span className="font-normal text-neutral-500">latest</span> : null}
     </button>
   );
 };
@@ -84,18 +84,18 @@ export const PassNotes: React.FC<{ block: WorkflowBlockRun | undefined; classNam
   return (
     <div className={cn("space-y-2", className)}>
       {notes.sessionNote ? (
-        <p className="flex items-start gap-1.5 rounded-lg border border-warn/25 bg-warn/5 px-3 py-2 text-xs leading-5 text-warn">
-          <MessageSquareWarning size={13} aria-hidden className="mt-[3px] shrink-0" />
+        <p className="flex items-start gap-2 text-xs leading-5 text-neutral-300">
+          <MessageSquareWarning size={13} aria-hidden className="mt-[3px] shrink-0 text-warn" />
           <span className="min-w-0 break-words">{capitalised(notes.sessionNote)}</span>
         </p>
       ) : null}
       {notes.feedback ? (
-        <figure className="rounded-lg border border-info/25 bg-info/5 px-3 py-2">
-          <figcaption className={cn("flex items-center gap-1.5 text-[11px] font-medium", TONE_TEXT.info)}>
+        <figure className="space-y-1.5">
+          <figcaption className="flex items-center gap-1.5 text-xs font-medium text-neutral-400">
             <IterationCcw size={12} aria-hidden />
             Feedback from the loop
           </figcaption>
-          <blockquote className="mt-1 max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-5 text-neutral-200">
+          <blockquote className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg bg-neutral-900 px-3 py-2 text-ui text-neutral-200 [overflow-wrap:anywhere]">
             {notes.feedback}
           </blockquote>
         </figure>

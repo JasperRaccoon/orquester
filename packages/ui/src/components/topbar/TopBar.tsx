@@ -11,10 +11,9 @@ import { WindowControls } from "../layout/WindowControls";
 import { IconButton } from "../ui";
 import { useIsDesktop } from "../../hooks";
 import { useOrquester } from "../../context/orquester-context";
-import { serverViewOpen, useAppStore, useCurrentContext } from "../../store/app";
+import { serverViewOpen, useAppStore, useCurrentContext, useProjectTabs } from "../../store/app";
 import { DevicesFleetHeader } from "../devices-fleet/DevicesFleetEntry";
 import { UsageHeader } from "../usage/UsageEntry";
-import { showProjectsPanel } from "../sidebar/sidebar-view";
 
 /** The phone header's icon buttons: a full touch target, a little tighter on a 320px screen. */
 const PHONE_ICON_BUTTON = "h-9 w-9 shrink-0 coarse:h-10 coarse:w-10 active:bg-neutral-800";
@@ -64,11 +63,17 @@ const KnowledgeHeader: React.FC = () => {
   );
 };
 
+/** With no project open the bar says where you are (the open workspace, or Home); the ways into a project are on the page and in the sidebar. */
+const HomeLabel: React.FC<{ workspace?: string | undefined }> = ({ workspace }) => (
+  <span className="min-w-0 truncate px-2 text-ui font-medium text-neutral-300">{workspace ?? "Home"}</span>
+);
+
 /**
  * Desktop: a single titlebar row (project switcher · tabs · new tab | usage ·
  * window controls); settings sit at the bottom of the sidebar's activity bar.
  * Mobile: a two-row header (menu · project · usage · settings) then a tab row
- * (current tab switcher · new tab); the right rail's panels are the bottom
+ * (current tab switcher · new tab), gone while no tab is open ("+" then sits in
+ * the first row); the right rail's panels are the bottom
  * section bar's (`MobileSections.tsx`). While a server-level view (Knowledge,
  * Devices, Usage) shows, its header takes the project's place and the tab row goes.
  */
@@ -81,6 +86,7 @@ export const TopBar: React.FC = () => {
   const devicesOpen = useAppStore((s) => s.devicesFleetOpen);
   const usageOpen = useAppStore((s) => s.usageViewOpen);
   const serverView = useAppStore(serverViewOpen);
+  const hasTabs = useProjectTabs().length > 0;
   const serverHeader = knowledgeOpen ? (
     <KnowledgeHeader />
   ) : devicesOpen ? (
@@ -91,8 +97,8 @@ export const TopBar: React.FC = () => {
 
   if (!isDesktop) {
     return (
-      <header className="flex shrink-0 flex-col border-b border-neutral-800 bg-neutral-900/60">
-        <div className="flex h-11 min-w-0 items-center gap-0.5 px-1">
+      <header className="flex shrink-0 flex-col border-b border-neutral-800/80 bg-neutral-900/60">
+        <div className="flex h-12 min-w-0 items-center gap-0.5 px-1">
           <IconButton label="Open menu" className={PHONE_ICON_BUTTON} onClick={() => setSidebarDrawer(true)}>
             <Menu size={19} />
           </IconButton>
@@ -102,23 +108,18 @@ export const TopBar: React.FC = () => {
             ) : ctx?.kind === "project" ? (
               <ProjectSwitcher shrink />
             ) : (
-              <button
-                type="button"
-                onClick={() => setSidebarDrawer(true)}
-                className="min-w-0 truncate rounded-md px-1.5 py-2 text-left text-sm text-neutral-500 transition-colors hover:text-neutral-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
-              >
-                Select a project
-              </button>
+              <HomeLabel workspace={ctx?.key} />
             )}
           </div>
+          {ctx && !serverView && !hasTabs ? <NewTabMenu /> : null}
           <CommandPaletteButton />
           <div className="app-no-drag shrink-0">
             <UsageWidget compact />
           </div>
           <SettingsButton />
         </div>
-        {ctx && !serverView && (
-          <div className="flex h-11 min-w-0 items-center gap-2 border-t border-neutral-800 px-2">
+        {ctx && !serverView && hasTabs && (
+          <div className="flex min-w-0 items-center gap-1 px-2 pb-1.5">
             <TabSwitcher />
             <NewTabMenu />
           </div>
@@ -128,37 +129,28 @@ export const TopBar: React.FC = () => {
   }
 
   return (
-    <header className="app-drag flex h-11 shrink-0 items-stretch border-b border-neutral-800 bg-neutral-900/60">
-      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden pl-2">
+    <header className="app-drag flex h-11 shrink-0 items-stretch">
+      {/* `overflow-x-clip`, not hidden: the tabs hang 1px over the pane's top edge. */}
+      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-clip pl-1">
         {serverHeader ? (
           serverHeader
         ) : ctx ? (
           <>
-            {ctx.kind === "project" && (
-              <>
-                <ProjectSwitcher />
-                <div className="h-4 w-px shrink-0 bg-neutral-800" />
-              </>
-            )}
-            {/* The strip scrolls inside the room left; "+" stays put after it. */}
-            <div className="flex min-w-0 items-center gap-1">
+            {ctx.kind === "project" ? <ProjectSwitcher /> : <HomeLabel workspace={ctx.key} />}
+            {/* The strip shrinks, then scrolls, inside the room left; "+" stays put after it. */}
+            <div className="flex min-w-0 items-center self-stretch">
               <TabStrip />
               <NewTabMenu />
             </div>
           </>
         ) : (
-          // A hidden panel (collapsed, or the overlay mode's) is one click away.
-          <button
-            type="button"
-            onClick={showProjectsPanel}
-            className="app-no-drag min-w-0 truncate rounded-md px-2 py-1 text-left text-sm text-neutral-500 transition-colors coarse:py-2.5 hover:text-neutral-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
-          >
-            Select a project to begin
-          </button>
+          <HomeLabel />
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1 pl-2 pr-1">
+      {/* The window's handle, however many tabs fill the bar. */}
+      {useTitlebar && <div aria-hidden className="w-8 shrink-0" />}
+      <div className="flex shrink-0 items-center gap-1 pl-1.5 pr-1.5">
         {ctx?.kind === "project" && !serverView && (
           <div className="app-no-drag">
             <ViewModeToggle />
@@ -174,7 +166,6 @@ export const TopBar: React.FC = () => {
         <div className="app-no-drag">
           <UsageWidget />
         </div>
-        {useTitlebar && <div className="mx-1 h-4 w-px self-center bg-neutral-800" />}
         {useTitlebar && <WindowControls />}
       </div>
     </header>

@@ -7,7 +7,7 @@
  */
 
 import React, { useId, useMemo, useState } from "react";
-import { AlertTriangle, Eye, EyeOff, KeyRound, Loader2, Pencil, Trash2 } from "lucide-react";
+import { AlertTriangle, Eye, EyeOff, Loader2, Pencil, Trash2 } from "lucide-react";
 
 import type { WorkflowSecretName, WorkflowSummary } from "@orquester/api";
 
@@ -20,9 +20,11 @@ import { useWorkflowSecrets } from "../../../lib/workflows/hooks";
 import { isValidSecretName, normalizeSecretName } from "../../../lib/workflows/new-workflow";
 import { deleteWorkflowSecret, setWorkflowSecret } from "../../../lib/workflows/store";
 import { Button } from "../../ui/button";
+import { IconButton } from "../../ui/icon-button";
 import { Input } from "../../ui/input";
 import { Modal } from "../../ui/modal";
-import { RailChip, RailSectionLabel, RailSegmented } from "../primitives";
+import { SkeletonRows } from "../../ui/skeleton";
+import { RailChip, RailNotice, RailSectionLabel, RailSegmented } from "../primitives";
 import { DialogHeader, Field, SelectField } from "./dialog-parts";
 
 /** Values under this many characters are not redacted (spec §5.7). */
@@ -107,10 +109,10 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
       <div {...KEYBOARD_SURFACE_PROPS} className="flex min-h-0 w-full flex-col">
         <DialogHeader
           title="Workflow secrets"
-          subtitle="Read by blocks as {{secrets.NAME}} — values are never shown again."
+          subtitle="Blocks read them as {{secrets.NAME}}. A value is never shown again."
           onClose={onClose}
         />
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-5 pt-1">
           <div className="space-y-2">
             <RailSegmented
               label="Which secrets"
@@ -119,7 +121,7 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
                 {
                   id: "workflow",
                   label: "One workflow",
-                  title: workflows.length ? "Only this workflow — shadows a global of the same name" : "No workflows yet",
+                  title: workflows.length ? "Only this workflow; it wins over a global of the same name" : "No workflows yet",
                   disabled: workflows.length === 0
                 }
               ]}
@@ -146,23 +148,21 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
           </div>
 
           <section aria-label={`${scopeTitle} secrets`} className="space-y-1.5">
-            <RailSectionLabel>{scopeTitle}</RailSectionLabel>
             {listed.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-neutral-800 px-3 py-4 text-center text-xs text-neutral-500">
-                {view.status === "loading"
-                  ? "Loading…"
-                  : view.status === "error"
-                    ? view.error
-                    : "No secrets here yet."}
-              </div>
+              view.status === "loading" ? (
+                <SkeletonRows rows={2} label="Loading the secrets" />
+              ) : view.status === "error" ? (
+                <RailNotice>{view.error}</RailNotice>
+              ) : (
+                <p className="text-ui text-neutral-400">None yet. Add the first below.</p>
+              )
             ) : (
-              <ul className="divide-y divide-neutral-800 overflow-hidden rounded-lg border border-neutral-800">
+              <ul className="-mx-2">
                 {listed.map((secret) => (
-                  <li key={secret.name} className="flex min-w-0 items-center gap-2 bg-neutral-900/40 px-3 py-2">
-                    <KeyRound size={13} aria-hidden className="shrink-0 text-neutral-500" />
+                  <li key={secret.name} className="flex min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 transition-colors duration-150 can-hover:hover:bg-neutral-800/40">
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <span title={secret.name} className="truncate font-mono text-[13px] text-neutral-100">
+                        <span title={secret.name} className="truncate font-mono text-ui text-neutral-100">
                           {secret.name}
                         </span>
                         {secret.short ? (
@@ -176,7 +176,7 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
                         ) : null}
                       </div>
                       {secret.updatedAt ? (
-                        <div className="text-[11px] text-neutral-500">
+                        <div className="text-xs text-neutral-500">
                           Updated {formatAgo(secret.updatedAt, Date.now()) || "—"}
                         </div>
                       ) : null}
@@ -186,7 +186,7 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
                         <Button
                           type="button"
                           size="sm"
-                          variant="outline"
+                          variant="ghost"
                           onClick={() => setConfirming(null)}
                           className={cn(touch && "h-10")}
                         >
@@ -195,43 +195,36 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
                         <Button
                           type="button"
                           size="sm"
+                          variant="danger"
                           onClick={() => void remove(secret)}
-                          className={cn("bg-danger-600 text-white hover:bg-danger-500", touch && "h-10")}
+                          className={cn(touch && "h-10")}
                         >
                           Delete
                         </Button>
                       </div>
                     ) : (
                       <div className="flex shrink-0 items-center gap-0.5">
-                        <button
+                        <IconButton
                           type="button"
-                          title={`Replace ${secret.name}`}
+                          label={`Replace ${secret.name}`}
                           onClick={() => {
                             setName(secret.name);
                             setValue("");
                             setFormError(null);
                             document.getElementById(`${ids}-value`)?.focus();
                           }}
-                          className={cn(
-                            "inline-flex items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100",
-                            touch ? "h-10 w-10" : "h-7 w-7"
-                          )}
+                          className={cn(touch && "h-10 w-10")}
                         >
                           <Pencil size={13} aria-hidden />
-                          <span className="sr-only">Replace {secret.name}</span>
-                        </button>
-                        <button
+                        </IconButton>
+                        <IconButton
                           type="button"
-                          title={`Delete ${secret.name}`}
+                          label={`Delete ${secret.name}`}
                           onClick={() => setConfirming(secret.name)}
-                          className={cn(
-                            "inline-flex items-center justify-center rounded-md text-neutral-400 hover:bg-danger-500/10 hover:text-danger",
-                            touch ? "h-10 w-10" : "h-7 w-7"
-                          )}
+                          className={cn("can-hover:hover:text-danger", touch && "h-10 w-10")}
                         >
                           <Trash2 size={13} aria-hidden />
-                          <span className="sr-only">Delete {secret.name}</span>
-                        </button>
+                        </IconButton>
                       </div>
                     )}
                   </li>
@@ -239,20 +232,20 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
               </ul>
             )}
             {rowError ? (
-              <p role="alert" className="break-words text-xs text-danger">
+              <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">
                 {rowError}
               </p>
             ) : null}
           </section>
 
           <form
-            className="space-y-3 rounded-lg border border-neutral-800 bg-neutral-950/40 p-3"
+            className="space-y-3 border-t border-neutral-800 pt-4"
             onSubmit={(event) => {
               event.preventDefault();
               void save();
             }}
           >
-            <RailSectionLabel>{replacing ? `Replace ${name}` : "Add a secret"}</RailSectionLabel>
+            <RailSectionLabel className="px-0">{replacing ? `Replace ${name}` : "Add a secret"}</RailSectionLabel>
             <Field
               id={`${ids}-name`}
               label="Name"
@@ -310,7 +303,8 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
                   title={reveal ? "Hide" : "Show while typing"}
                   onClick={() => setReveal((current) => !current)}
                   className={cn(
-                    "absolute right-0.5 top-1/2 inline-flex -translate-y-1/2 items-center justify-center rounded-md text-neutral-500 hover:text-neutral-200",
+                    "absolute right-0.5 top-1/2 inline-flex -translate-y-1/2 items-center justify-center rounded-md text-neutral-500 transition-colors duration-150 can-hover:hover:text-neutral-200",
+                    "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
                     touch ? "h-9 w-9" : "h-7 w-8"
                   )}
                 >
@@ -319,13 +313,13 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
               </div>
             </Field>
             {formError ? (
-              <p role="alert" className="break-words text-xs text-danger">
+              <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">
                 {formError}
               </p>
             ) : null}
             <div className="flex justify-end">
               <Button type="submit" disabled={!canSave} className={cn(touch && "h-10 w-full")}>
-                {saving ? <Loader2 size={14} aria-hidden className="animate-spin" /> : null}
+                {saving ? <Loader2 size={14} aria-hidden className="motion-safe:animate-spin" /> : null}
                 {replacing ? "Replace" : "Save secret"}
               </Button>
             </div>

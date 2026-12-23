@@ -3,27 +3,24 @@
 /**
  * One roster row — the agent rows and the thread's own `main` row (§7.6).
  *
- * **Three fixed lines, one fixed height (62px).** Identity, activity, metrics.
- * A row must never change height when its data changes: a roster that reflows
- * while the pointer is over it moves the click target out from under the user,
- * and with a live agent updating twice a second it would never be still.
- * Every slot is therefore always rendered — the token count shows `— tok`
- * rather than disappearing, and the drill-in chevron keeps its 12px whether or
- * not the row is hovered.
+ * The shape — columns, fixed height, how a narrow roster stacks it — is
+ * `RosterRow.tsx`, shared by every row. Every slot is always rendered: the
+ * token count shows `— tok` rather than disappearing.
  *
  * *T3: `AgentsPanel.tsx:1-12` (the visualization rules) and `:158` (the grid).*
  */
 
 import React from "react";
-import { Bot, Check, ChevronRight, Repeat, Target, Terminal } from "lucide-react";
+import { Bot, Repeat, Target, Terminal } from "lucide-react";
 import type { RuntimeSubagent } from "@orquester/api/agent-chat";
 import { isTerminalSubagentStatus, type TaskStopControl } from "../../../lib/agent-chat/roster.logic";
 import { cn } from "../../../lib/cn";
-import { ElapsedTicker, StatusDot } from "../primitives";
+import { Badge } from "../../ui/badge";
 import type { ChatTone } from "../primitives/tone";
 import { agentActivityText, rosterRoleChip, rosterRowMetrics } from "./format";
 import { rosterRowTicks, rosterRowVisual, rosterStatusVisual } from "./roster-rows";
-import { TaskStopButton, taskStop, type TaskStop } from "./TaskStopButton";
+import { ROSTER_ROW, ROSTER_ROW_BUTTON, RosterRowCells, RosterRowFrame, RosterStateMark, rosterRowPresence, tokensFirst } from "./RosterRow";
+import { taskStop } from "./TaskStopButton";
 
 /**
  * The identity glyph: a bot for an agent, and for the two rows that drive work
@@ -35,20 +32,12 @@ export function rosterRowIcon(agent: Pick<RuntimeSubagent, "kind">): typeof Bot 
   return Bot;
 }
 
-/** The grid every roster row shares. Changing this changes all of them. */
-const ROW_GRID = cn(
-  "grid h-[3.875rem] w-full grid-cols-[0.375rem_minmax(0,1fr)_auto]",
-  "grid-rows-[1.25rem_1.125rem_1rem] items-center gap-x-2 rounded-md px-1.5 py-1 text-left"
-);
-
-const ACTIVITY_LINE = "col-start-2 col-end-4 row-start-2 block truncate text-xs";
-const METRICS_LINE =
-  "ac-tabular col-start-2 col-end-4 row-start-3 truncate font-mono text-[11px] text-neutral-500";
-
 export interface AgentRosterRowProps {
   agent: RuntimeSubagent;
   /** Rendered, but on its way out after the turn settled (§7.6). */
   fading?: boolean;
+  /** Under its phase's own heading, which is then not repeated beside the name. */
+  inPhase?: boolean;
   /** This agent's timeline is the one open in the main area. */
   active?: boolean;
   onOpen: (agentId: string) => void;
@@ -60,40 +49,9 @@ export interface AgentRosterRowProps {
   onStopTask?: (taskId: string) => void;
 }
 
-/**
- * A row and, while it can be stopped, its own Stop: beside the row's button
- * and never inside it — a button in a button — pinned over the row's last
- * line in the grid's right column (the row's own padding, that line's track
- * height). The row keeps its grid and its height, so it lines up with every
- * other row; its last line ends where the column starts while the Stop is
- * there. The frame is there with or without a Stop: a row whose Stop comes
- * and goes keeps its element, so it neither replays its entry nor drops focus.
- */
-function RowWithStop({
-  label,
-  stop,
-  trackClassName,
-  children
-}: {
-  label: string;
-  stop: TaskStop | null;
-  trackClassName: string;
-  children: React.ReactElement;
-}): React.ReactElement {
-  return (
-    <div className="relative">
-      {children}
-      {stop ? (
-        <span className={cn("absolute bottom-1 right-1.5 flex items-center", trackClassName)}>
-          <TaskStopButton label={label} stop={stop} className="h-4" />
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
 export function AgentRosterRow({
   agent,
+  inPhase = false,
   fading = false,
   active = false,
   onOpen,
@@ -108,13 +66,15 @@ export function AgentRosterRow({
   const statusLabel =
     agent.kind === "subagent_batch" && agent.status === "idle" ? "Idle" : visuals.label;
   const activity = agentActivityText(agent);
-  const role = rosterRoleChip(agent);
-  const metrics = rosterRowMetrics(agent);
-  const Icon = rosterRowIcon(agent);
+  const role = rosterRoleChip(inPhase ? { ...agent, phaseTitle: null } : agent);
+  const metrics = tokensFirst(rosterRowMetrics(agent));
+  // A plain agent needs no glyph: the state column already leads the row. A
+  // loop and a goal say what they are.
+  const Icon = agent.kind === "loop" || agent.kind === "goal" ? rosterRowIcon(agent) : null;
   const stop = taskStop(stopControl, agent.id, onStopTask);
 
   return (
-    <RowWithStop label={agent.title} stop={stop} trackClassName="h-4">
+    <RosterRowFrame label={agent.title} stop={stop}>
       <button
         type="button"
         onClick={() => onOpen(agent.id)}
@@ -127,78 +87,44 @@ export function AgentRosterRow({
           // keeps the same element, so a spawn animates and a status change does
           // not. *T3: `AgentsPanel.tsx:4-5` — "Activity and completion update
           // rows in place".*
-          "group ac-press ac-enter",
-          ROW_GRID,
-          "transition-opacity duration-300 motion-reduce:transition-none",
-          "hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1",
-          "focus-visible:ring-inset focus-visible:ring-neutral-500",
+          "ac-enter",
+          ROSTER_ROW,
+          ROSTER_ROW_BUTTON,
           active && "bg-neutral-800",
-          fading ? "pointer-events-none opacity-0" : isTerminalSubagentStatus(agent.status) && "opacity-70 hover:opacity-100"
+          rosterRowPresence(fading, isTerminalSubagentStatus(agent.status))
         )}
       >
-        <span className="col-start-1 row-start-1 flex items-center">
-          <StatusDot tone={visuals.tone} size="xs" pulse={visuals.pulse} />
-        </span>
-
-        <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5">
-          <Icon size={13} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
-          <span className="min-w-0 truncate text-sm font-medium text-neutral-200">{agent.title}</span>
-          {role ? (
-            <span className="max-w-28 shrink-0 truncate rounded-sm border border-neutral-800 px-1 font-mono text-[10px] text-neutral-500">
-              {role}
-            </span>
-          ) : null}
-        </span>
-
-        <span className="col-start-3 row-start-1 flex items-center gap-1 text-right font-mono text-[11px] text-neutral-500">
-          <span className="inline-flex min-w-14 items-center justify-end gap-1">
-            <ElapsedTicker
-              startedAt={agent.startedAt}
-              endedAt={agent.completedAt}
-              live={rosterRowTicks(agent.status)}
-            />
-            {agent.status === "completed" ? (
-              <Check size={12} aria-hidden className="shrink-0 text-ok" />
-            ) : null}
-          </span>
-          {/* The slot is always 12px wide, so revealing the chevron on hover
-              cannot shift the elapsed readout beside it. */}
-          <span className="flex w-3 shrink-0 items-center justify-center">
-            <ChevronRight size={12} aria-hidden className="ac-reveal text-neutral-500" />
-          </span>
-        </span>
-
-        <span
-          className={cn(
-            ACTIVITY_LINE,
-            agent.status === "failed" ? "text-danger-300" : "text-neutral-500"
-          )}
-        >
-          {activity ?? statusLabel}
-        </span>
-        <span className={cn(METRICS_LINE, stop && "col-end-3")}>{metrics.join(" · ")}</span>
+        <RosterRowCells
+          mark={<RosterStateMark tone={visuals.tone} pulse={visuals.pulse} />}
+          name={
+            <>
+              {Icon ? <Icon size={13} aria-hidden className="mr-1.5 inline-block align-[-2px] text-neutral-400" /> : null}
+              {agent.title}
+            </>
+          }
+          tag={role ? <span className="min-w-12 max-w-28 shrink-[2] truncate text-xs text-neutral-500">{role}</span> : null}
+          activity={activity ?? statusLabel}
+          activityClassName={agent.status === "failed" ? "text-danger-300" : undefined}
+          metrics={metrics}
+          startedAt={agent.startedAt}
+          endedAt={agent.completedAt}
+          live={rosterRowTicks(agent.status)}
+          stoppable={stop !== null}
+        />
         <span className="sr-only">{statusLabel}</span>
       </button>
-    </RowWithStop>
+    </RosterRowFrame>
   );
 }
 
 /**
- * A background shell's row (§7.6) — **two lines, not three, and its own shape.**
+ * A background shell's row (§7.6).
  *
  * A shell is a command, not a persona: it has no model, spends no tokens and
- * calls no tools, so the agent row's third line had nothing true to say about
- * it and a chip reading "shell" was the only thing telling the two apart. The
- * shell row is therefore shorter and denser — identity, then the one fact a
- * process has (running, or how it exited) — with the terminal glyph framed as
- * a process box and the exit code as a badge whose tone says success or
- * failure at a glance. Fixed height like every roster row (2.875rem).
+ * calls no tools. Its row carries the one fact a process has — running, or how
+ * it exited — with the terminal glyph and, once it ended, the exit code as a
+ * badge whose tone says success or failure at a glance.
  */
-const SHELL_ROW_GRID = cn(
-  "grid h-[2.875rem] w-full grid-cols-[0.375rem_minmax(0,1fr)_auto]",
-  "grid-rows-[1.25rem_1.125rem] items-center gap-x-2 rounded-md px-1.5 py-1 text-left"
-);
-
 export function BackgroundShellRow({
   agent,
   fading = false,
@@ -214,7 +140,7 @@ export function BackgroundShellRow({
   const stop = taskStop(stopControl, agent.id, onStopTask);
 
   return (
-    <RowWithStop label={agent.title} stop={stop} trackClassName="h-[1.125rem]">
+    <RosterRowFrame label={agent.title} stop={stop}>
       <button
         type="button"
         onClick={() => onOpen(agent.id)}
@@ -223,61 +149,39 @@ export function BackgroundShellRow({
         data-status={agent.status}
         data-agent-kind={agent.agentKind}
         className={cn(
-          "group ac-press ac-enter",
-          SHELL_ROW_GRID,
-          "transition-opacity duration-300 motion-reduce:transition-none",
-          "hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1",
-          "focus-visible:ring-inset focus-visible:ring-neutral-500",
+          "ac-enter",
+          ROSTER_ROW,
+          ROSTER_ROW_BUTTON,
           active && "bg-neutral-800",
-          fading ? "pointer-events-none opacity-0" : isTerminalSubagentStatus(agent.status) && "opacity-70 hover:opacity-100"
+          rosterRowPresence(fading, isTerminalSubagentStatus(agent.status))
         )}
       >
-        <span className="col-start-1 row-start-1 flex items-center">
-          <StatusDot tone={visuals.tone} size="xs" pulse={visuals.pulse} />
-        </span>
-
-        <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5">
-          <span
-            aria-hidden
-            className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-neutral-800 text-neutral-400"
-          >
-            <Terminal size={11} strokeWidth={2} />
-          </span>
-          <span className="min-w-0 truncate text-sm text-neutral-300">{agent.title}</span>
-        </span>
-
-        <span className="col-start-3 row-start-1 flex items-center gap-1 font-mono text-[11px] text-neutral-500">
-          <span className="inline-flex min-w-14 items-center justify-end gap-1.5">
-            {exit !== null ? (
-              <span
-                data-shell-exit={exit}
-                className={cn(
-                  "rounded-sm px-1 text-[10px] leading-4",
-                  exit === 0 ? "bg-ok-soft/40 text-ok" : "bg-danger-soft/40 text-danger-300"
-                )}
-              >
+        <RosterRowCells
+          mark={
+            live ? (
+              <RosterStateMark tone={visuals.tone} pulse={visuals.pulse} />
+            ) : (
+              <Terminal size={13} aria-hidden className="text-neutral-500" />
+            )
+          }
+          name={agent.title}
+          activity={activity}
+          activityClassName={agent.status === "failed" ? "text-danger-300" : undefined}
+          metrics={
+            exit !== null ? (
+              <Badge tone={exit === 0 ? "ok" : "danger"} data-shell-exit={exit}>
                 exit {exit}
-              </span>
-            ) : null}
-            <ElapsedTicker startedAt={agent.startedAt} endedAt={agent.completedAt} live={live} />
-          </span>
-          <span className="flex w-3 shrink-0 items-center justify-center">
-            <ChevronRight size={12} aria-hidden className="ac-reveal text-neutral-500" />
-          </span>
-        </span>
-
-        <span
-          className={cn(
-            "col-start-2 col-end-4 row-start-2 block truncate font-mono text-[11px]",
-            agent.status === "failed" ? "text-danger-300" : "text-neutral-500",
-            stop && "col-end-3"
-          )}
-        >
-          {activity}
-        </span>
+              </Badge>
+            ) : null
+          }
+          startedAt={agent.startedAt}
+          endedAt={agent.completedAt}
+          live={live}
+          stoppable={stop !== null}
+        />
         <span className="sr-only">{visuals.label}</span>
       </button>
-    </RowWithStop>
+    </RosterRowFrame>
   );
 }
 
@@ -304,8 +208,8 @@ export interface RosterMainRowProps {
 
 /**
  * The thread's own row, first in the list and never interactive: you are
- * already looking at it. It carries the same three lines so the roster reads
- * as one list rather than a header plus a list.
+ * already looking at it. It has the same columns, so the roster reads as one
+ * list rather than a header plus a list.
  */
 export function RosterMainRow({
   title,
@@ -324,28 +228,18 @@ export function RosterMainRow({
   return (
     <Tag
       {...(onOpen ? { type: "button" as const, onClick: onOpen } : {})}
-      className={cn(
-        ROW_GRID,
-        onOpen
-          ? "cursor-pointer rounded-md text-left transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
-          : "cursor-default"
-      )}
+      className={cn(ROSTER_ROW, onOpen ? ROSTER_ROW_BUTTON : "cursor-default")}
       data-roster-main="true"
     >
-      <span className="col-start-1 row-start-1 flex items-center">
-        <StatusDot tone={tone} size="xs" pulse={pulse} ping={ping} label={statusLabel} />
-      </span>
-      <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5">
-        <span className="min-w-0 truncate text-sm font-medium text-neutral-200">{title}</span>
-      </span>
-      <span className="col-start-3 row-start-1 flex items-center gap-1 font-mono text-[11px] text-neutral-500">
-        <span className="inline-flex min-w-14 items-center justify-end">
-          <ElapsedTicker startedAt={startedAt} endedAt={endedAt} live={live} />
-        </span>
-        <span className="w-3 shrink-0" aria-hidden />
-      </span>
-      <span className={cn(ACTIVITY_LINE, "text-neutral-500")}>{activityLabel ?? statusLabel}</span>
-      <span className={METRICS_LINE}>{metrics.join(" · ")}</span>
+      <RosterRowCells
+        mark={<RosterStateMark tone={tone} pulse={pulse} ping={ping} label={statusLabel} />}
+        name={title}
+        activity={activityLabel ?? statusLabel}
+        metrics={tokensFirst(metrics)}
+        startedAt={startedAt}
+        endedAt={endedAt}
+        live={live}
+      />
       <span className="sr-only">{statusLabel}</span>
     </Tag>
   );

@@ -9,13 +9,14 @@ import {
   prepareBoxWindowsImage,
   removeBoxProviderCredentials,
   saveBoxProviderCredentials,
-  useBoxesTotals,
   useBoxProviders
 } from "../../../lib/boxes/store";
-import { Button, ConfirmDialog } from "../../ui";
-import { Badge, EmptyState, FormField, Notice, SettingsSection } from "../../settings/primitives";
+import { Button, ConfirmDialog, Input, Textarea } from "../../ui";
+import { EmptyState, FormField, Notice, RowsSkeleton, SettingsSection } from "../../settings/primitives";
 import { BlacksmithRow } from "./BlacksmithSetup";
 import { ProviderTile } from "./ProviderTile";
+import { PROVIDER_ROW, RowChevron } from "./provider-row";
+import { StateBadge } from "./bits";
 import {
   BLACKSMITH_PROVIDER_ID,
   credentialFieldMultiline,
@@ -25,32 +26,27 @@ import {
   providerConfigured,
   providerStatusView,
   providerSubline,
-  totalsLine,
   windowsImageView,
   type CredentialValues
 } from "./providers.logic";
 
 /**
- * The Providers card: the totals line, one row per provider (clicking opens
+ * The Providers card: one row per provider (clicking opens
  * its credentials form), and the Blacksmith macOS checklist.
  */
 export const ProvidersCard: React.FC = () => {
   const providers = useBoxProviders();
-  const totals = useBoxesTotals();
   const [openId, setOpenId] = useState<BoxProviderId | null>(null);
-  const line = totalsLine(totals);
   const rows = keyProviders(providers);
   const blacksmith = providers?.find((provider) => provider.id === BLACKSMITH_PROVIDER_ID) ?? null;
 
   return (
     <SettingsSection
       title="Providers"
-      actions={line ? <span className="text-xs text-neutral-500">{line}</span> : undefined}
+      description="Where boxes are rented. Connect one with its API key."
     >
       {providers === null ? (
-        <div className="flex items-center gap-2 px-4 py-6 text-sm text-neutral-500">
-          <Loader2 size={14} className="animate-spin" /> Loading providers…
-        </div>
+        <RowsSkeleton rows={4} icon label="Loading providers" />
       ) : rows.length === 0 && !blacksmith ? (
         <EmptyState icon={<KeyRound size={18} />} title="No providers" description="This server offers no box providers." />
       ) : (
@@ -105,25 +101,27 @@ const ProviderRow: React.FC<{
           aria-expanded={open}
           aria-label={`${provider.label} credentials`}
           onClick={onToggle}
-          className="flex min-w-0 flex-1 basis-48 items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          className={PROVIDER_ROW}
         >
           <ProviderTile provider={provider} />
           <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium text-neutral-100">{provider.label}</span>
-            {subline && <span className="block truncate text-xs text-neutral-500" title={subline}>{subline}</span>}
+            <span className="block text-ui font-medium text-neutral-100 max-sm:text-sm">{provider.label}</span>
+            {subline && <span className="block text-pretty text-xs text-neutral-500 [overflow-wrap:anywhere]">{subline}</span>}
             {provider.status === "error" && provider.error && (
-              <span className="block truncate text-xs text-danger" title={provider.error}>
-                {provider.error}
-              </span>
+              <span className="block text-xs text-danger [overflow-wrap:anywhere]">{provider.error}</span>
             )}
           </span>
+          {status.kind === "pill" && (
+            <>
+              <StateBadge tone={status.tone} title={status.title}>
+                {status.label}
+              </StateBadge>
+              <RowChevron open={open} />
+            </>
+          )}
         </button>
-        {status.kind === "pill" ? (
-          <Badge tone={status.tone} title={status.title ?? undefined}>
-            {status.label}
-          </Badge>
-        ) : (
-          <Button size="sm" variant="outline" onClick={onToggle}>
+        {status.kind !== "pill" && (
+          <Button size="sm" variant="secondary" aria-expanded={open} onClick={onToggle}>
             <KeyRound size={12} /> Add API key
           </Button>
         )}
@@ -133,17 +131,17 @@ const ProviderRow: React.FC<{
         <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-xs text-neutral-400 sm:pl-16">
           <MonitorCog size={12} aria-hidden className="text-neutral-500" />
           Windows image
-          <Badge tone={windows.tone} title={windows.message ?? undefined}>
+          <StateBadge tone={windows.tone} title={windows.message}>
             {windows.label}
-          </Badge>
+          </StateBadge>
           {windows.message && (
-            <span className="min-w-0 truncate text-neutral-500" title={windows.message}>
+            <span className="min-w-0 text-pretty text-neutral-500 [overflow-wrap:anywhere]">
               {windows.message}
             </span>
           )}
           {windows.canPrepare && (
-            <Button size="sm" variant="outline" className="ml-auto" disabled={preparing} onClick={() => void prepare()}>
-              {preparing && <Loader2 size={12} className="animate-spin" />} Prepare Windows image
+            <Button size="sm" variant="secondary" className="ml-auto" disabled={preparing} onClick={() => void prepare()}>
+              {preparing && <Loader2 size={12} className="animate-spin motion-reduce:animate-none" />} Prepare Windows image
             </Button>
           )}
           {prepareError && <p className="basis-full text-danger">{prepareError}</p>}
@@ -154,10 +152,6 @@ const ProviderRow: React.FC<{
     </div>
   );
 };
-
-// 16px text on a phone, which iOS would otherwise zoom into on focus.
-const inputClass =
-  "w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-base text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 sm:text-sm";
 
 /**
  * A provider's credentials form. Fields start empty and secrets are masked:
@@ -212,7 +206,7 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
     <>
       <form
         aria-label={`${provider.label} credentials`}
-        className="space-y-3 border-t border-neutral-800/80 bg-neutral-950/40 px-4 py-3"
+        className="space-y-3 px-4 pb-4 pt-1 animate-rise motion-reduce:animate-none sm:pl-16"
         onSubmit={(e) => {
           e.preventDefault();
           void save();
@@ -249,13 +243,9 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
               hint={problem ? <span className="text-danger">{problem}</span> : field.help}
             >
               {credentialFieldMultiline(field) ? (
-                <textarea
-                  {...common}
-                  rows={4}
-                  className={cn(inputClass, "py-1.5 font-mono sm:text-xs", field.secret && "[-webkit-text-security:disc]")}
-                />
+                <Textarea {...common} rows={4} className={cn("font-mono", field.secret && "[-webkit-text-security:disc]")} />
               ) : (
-                <input
+                <Input
                   {...common}
                   type={field.secret ? "password" : "text"}
                   // Chrome ignores "off" on a password field and would fill a saved
@@ -264,7 +254,6 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
                   // Keeps password managers from offering to save a provider key as a login.
                   data-1p-ignore
                   data-lpignore="true"
-                  className={cn(inputClass, "h-10 sm:h-8")}
                 />
               )}
             </FormField>
@@ -280,13 +269,13 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
         <div className="flex flex-wrap items-center gap-2">
           {provider.credentialFields.length > 0 && (
             <Button size="sm" type="submit" disabled={busy !== null}>
-              {busy === "save" && <Loader2 size={12} className="animate-spin" />}
+              {busy === "save" && <Loader2 size={12} className="animate-spin motion-reduce:animate-none" />}
               {busy === "save" ? "Checking…" : "Save"}
             </Button>
           )}
           {configured && (
-            <Button size="sm" variant="outline" type="button" disabled={busy !== null} onClick={() => setConfirmRemove(true)}>
-              {busy === "remove" ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />} Remove
+            <Button size="sm" variant="ghost" type="button" disabled={busy !== null} onClick={() => setConfirmRemove(true)}>
+              {busy === "remove" ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <Trash2 size={12} />} Remove
             </Button>
           )}
           {provider.credentialsUrl && (
@@ -294,7 +283,7 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
               href={provider.credentialsUrl}
               target="_blank"
               rel="noreferrer"
-              className="ml-auto inline-flex items-center gap-1 rounded text-xs text-neutral-400 underline underline-offset-2 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5"
+              className="ml-auto inline-flex items-center gap-1 rounded text-xs text-neutral-400 underline underline-offset-2 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2.5"
             >
               Get a key <ExternalLink size={11} />
             </a>

@@ -1,18 +1,18 @@
 /**
- * The server-level Usage view (spec §6.2–6.5): a toolbar — the window shown, the agent filter,
- * the range, the tab (Cost · Tokens · Limits), refresh and a menu with "Model prices…" — over the
+ * The server-level Usage view (spec §6.2–6.5): a toolbar — the tab (Cost · Tokens · Limits), the
+ * range, the agent filter, refresh and a menu with "Model prices…" — over the
  * Cost / Tokens overview or the Limits panel. It owns the history fetch (`useUsageHistory`: the
  * last answer stays while a newer one loads), the per-device prefs, the keyboard shortcuts and
  * the price editor's open state. The parts themselves draw the figures and their footnotes.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Loader2, MoreHorizontal, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { Check, ChevronDown, CircleAlert, MoreHorizontal, RefreshCw, SlidersHorizontal } from "lucide-react";
 
 import { getRegistryIcon } from "../../icons";
 import { cn } from "../../lib/cn";
 import { isAnyLayerOpen } from "../../lib/open-layers";
-import { formatWindow, localTimeZone, sortAgents, USAGE_AGENT_ORDER } from "../../lib/usage-history-format";
+import { localTimeZone, sortAgents, USAGE_AGENT_ORDER } from "../../lib/usage-history-format";
 import {
   useUsageHistory,
   usageHistoryLoading,
@@ -66,10 +66,13 @@ const AgentFilter: React.FC<{
       title="Agents"
       align="left"
       width="w-56"
-      triggerClassName="rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+      triggerClassName="rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       trigger={
         <span
-          className="flex h-7 min-w-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-800 coarse:h-10 coarse:px-2.5"
+          className={cn(
+            "flex h-7 min-w-0 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors duration-150 can-hover:hover:bg-neutral-800 coarse:h-10 coarse:px-2.5",
+            shown.length === agents.length ? "text-neutral-300" : "bg-neutral-800 text-neutral-50"
+          )}
           aria-label={`Agents: ${label}`}
         >
           <span className="truncate">{label}</span>
@@ -111,9 +114,13 @@ const Notice: React.FC<{ kind: "too-old" | "failed"; children: React.ReactNode; 
   <div
     data-usage-notice={kind}
     role={kind === "failed" ? "alert" : undefined}
-    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-3 text-sm text-neutral-300"
+    className={cn(
+      "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-4 py-3 text-ui",
+      kind === "failed" ? "bg-danger-soft/30 text-neutral-200" : "bg-neutral-900 text-neutral-300"
+    )}
   >
-    <span className="min-w-0">{children}</span>
+    <CircleAlert size={15} aria-hidden className={cn("shrink-0", kind === "failed" ? "text-danger" : "text-neutral-400")} />
+    <span className="min-w-0 flex-1">{children}</span>
     {action}
   </div>
 );
@@ -222,7 +229,7 @@ export const UsageView: React.FC = () => {
             </Button>
           }
         >
-          Couldn't load usage.
+          Couldn't load usage{data ? ". Showing the last figures read." : "."}
         </Notice>
       ) : null}
       {data ? (
@@ -234,6 +241,7 @@ export const UsageView: React.FC = () => {
           breakdown={prefs.breakdown}
           onBreakdownChange={(breakdown) => update({ breakdown })}
           onSetPrice={(model) => openPrices(model)}
+          onOpenLimits={() => update({ tab: "limits" })}
         />
       ) : error === null ? (
         <UsageOverviewSkeleton />
@@ -243,42 +251,35 @@ export const UsageView: React.FC = () => {
 
   return (
     <div ref={viewRef} tabIndex={-1} data-usage-view className="flex min-h-0 flex-1 flex-col overflow-y-auto outline-none">
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-5 sm:px-6 sm:py-6 short:gap-4 short:!py-3">
-        {/* A phone: the window, filter and actions on one line, the period and tabs on the next.
-            From `sm` up, one row. */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          {/* Wraps the filter under the window on the narrowest phones rather than cutting either. */}
-          <div className="flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 coarse:min-h-10">
-            {metricTab ? (
-              <>
-                <span data-usage-window className="min-w-0 truncate text-sm font-medium leading-7 tabular-nums text-neutral-200 coarse:leading-10">
-                  {data ? formatWindow(data.periods, data.resolution, data.timeZone) : " "}
-                </span>
-                <AgentFilter agents={agents} hidden={prefs.hiddenAgents} onChange={(hiddenAgents) => update({ hiddenAgents })} />
-              </>
-            ) : null}
-          </div>
-          <div className="order-last flex w-full flex-wrap items-center gap-2 sm:order-none sm:w-auto">
-            {/* Hidden on Limits but keeping its slot (from `sm` up), so the tabs don't shift. */}
-            <div className={cn(!metricTab && "max-sm:hidden sm:invisible")} aria-hidden={!metricTab || undefined}>
-              <SegmentedControl
-                size="xs"
-                ariaLabel="Period"
-                value={range}
-                onChange={(next) => update({ range: next })}
-                options={RANGE_OPTIONS.map((o) => ({ value: o.value, label: o.label, title: shortcutTitle(o.long, USAGE_RANGE_SHORTCUTS[o.value]) }))}
-              />
-            </div>
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-7 px-4 py-4 sm:px-8 sm:py-6 short:gap-4 short:!py-3">
+        {/* What is shown on the left, over which period on the right. A phone puts the period and
+            filter on their own line under the tabs. */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+          <SegmentedControl
+            ariaLabel="Usage tab"
+            value={tab}
+            onChange={(next) => update({ tab: next })}
+            options={TAB_OPTIONS.map((o) => ({ value: o.value, label: o.label, title: shortcutTitle(o.label, USAGE_TAB_SHORTCUTS[o.value]) }))}
+          />
+          <div
+            className={cn("order-last flex w-full items-center gap-2 sm:order-none sm:ml-auto sm:w-auto", !metricTab && "hidden")}
+            aria-hidden={!metricTab || undefined}
+          >
             <SegmentedControl
               size="xs"
-              ariaLabel="Usage tab"
-              value={tab}
-              onChange={(next) => update({ tab: next })}
-              options={TAB_OPTIONS.map((o) => ({ value: o.value, label: o.label, title: shortcutTitle(o.label, USAGE_TAB_SHORTCUTS[o.value]) }))}
+              ariaLabel="Period"
+              value={range}
+              onChange={(next) => update({ range: next })}
+              options={RANGE_OPTIONS.map((o) => ({ value: o.value, label: o.label, title: shortcutTitle(o.long, USAGE_RANGE_SHORTCUTS[o.value]) }))}
             />
+            <AgentFilter agents={agents} hidden={prefs.hiddenAgents} onChange={(hiddenAgents) => update({ hiddenAgents })} />
           </div>
-          {/* Level with the first line when a narrow phone wraps the filter under the window. */}
-          <div className="flex shrink-0 items-center gap-1 max-sm:self-start">
+          <div className={cn("ml-auto flex shrink-0 items-center gap-1", metricTab && "sm:ml-0")}>
+            {metricTab && updating ? (
+              <span role="status" className="sr-only">
+                Updating…
+              </span>
+            ) : null}
             <IconButton
               label={metricTab ? "Refresh usage" : "Refresh limits"}
               aria-busy={refreshing || undefined}
@@ -291,12 +292,12 @@ export const UsageView: React.FC = () => {
               title="Usage"
               align="right"
               width="w-48"
-              triggerClassName="rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              triggerClassName="rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               trigger={
                 // A span, not a button: the menu wraps its trigger in its own <button>.
                 <span
                   title="More"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-10 coarse:w-10"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors duration-150 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 coarse:h-10 coarse:w-10"
                 >
                   <MoreHorizontal size={15} aria-hidden />
                   <span className="sr-only">More usage actions</span>
@@ -309,18 +310,7 @@ export const UsageView: React.FC = () => {
             </AdaptiveMenu>
           </div>
         </div>
-        <div className="relative flex flex-col gap-6">
-          {metricTab && updating ? (
-            <div
-              role="status"
-              className="pointer-events-none absolute -top-5 right-0 z-10 flex items-center gap-1.5 text-[11px] text-neutral-400"
-            >
-              <Loader2 size={12} aria-hidden className="motion-safe:animate-spin" />
-              Updating…
-            </div>
-          ) : null}
-          {content}
-        </div>
+        <div className="flex flex-col gap-7">{content}</div>
       </div>
       <UsagePricesDialog open={prices.open} initialModel={prices.model} onClose={closePrices} />
     </div>

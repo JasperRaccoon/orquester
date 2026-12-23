@@ -116,7 +116,8 @@ const FUNCTION_KEYS: BarKey[] = Array.from({ length: 12 }, (_, i) => ({
 
 const MODIFIER_LABEL: Record<LatchModifier, string> = { shift: "Shift", ctrl: "Ctrl", alt: "Alt", super: "Super" };
 
-const Divider = () => <span aria-hidden className="mx-0.5 w-px shrink-0 self-stretch bg-neutral-800" />;
+/** Space between groups of keys, not a line. */
+const Divider = () => <span aria-hidden className="w-2 shrink-0" />;
 
 /**
  * The desktop's touch key bar (spec 2026-11-10 R3.3): `Esc Tab | Shift Ctrl Alt
@@ -138,7 +139,7 @@ export const DesktopKeyBar: React.FC<{
   const [fnOpen, setFnOpen] = useState(false);
   const key = (k: BarKey) => <KeyBarButton key={k.aria} label={k.label} ariaLabel={k.aria} onPress={() => onKey(k.keysym)} />;
   return (
-    <div className="flex shrink-0 items-stretch gap-1 overflow-x-auto overscroll-x-contain border-t border-neutral-800 bg-neutral-900 px-2 py-1.5 short:py-1" role="toolbar" aria-label="Desktop keys" data-desktop-handoff="">
+    <div className="flex shrink-0 items-stretch gap-1 overflow-x-auto overscroll-x-contain border-t border-neutral-800/70 bg-neutral-950 px-2 py-1.5 [scrollbar-width:none] short:py-1" role="toolbar" aria-label="Desktop keys" data-desktop-handoff="">
       {EDIT_KEYS.map(key)}
       <Divider />
       {LATCH_MODIFIERS.map((m) => (

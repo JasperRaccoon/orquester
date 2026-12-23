@@ -10,7 +10,7 @@
  */
 
 import React, { useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 
 import { WORKFLOW_LIMITS, type AgentBlockConfig, type WorkflowOutcomeDecl, type WorkflowOutputDecl, type WorkflowOutputType } from "@orquester/api";
 import { WORKFLOW_OUTPUT_TYPES } from "@orquester/config";
@@ -32,9 +32,17 @@ import {
   toOutputName,
   withOutputType
 } from "../../../lib/workflows/outcomes-edit";
-import { usePhoneLayout } from "../phone/phone-context";
-import { Field, IconButton, SelectInput, SmallButton, TextArea, TextInput, ToggleRow } from "../ui/controls";
-import { FieldAnchor, InspectorSection, useConfigSetter, useFieldMessages, useInspector } from "./inspector-context";
+import { CopyChip, Field, SelectInput, SmallButton, TextArea, TextInput, ToggleRow } from "../ui/controls";
+import { GroupLabel, Hint, Item, ITEM_NAME_INPUT, ItemIndex, ItemList, Messages, useMoveFocus } from "./form";
+import {
+  FieldAnchor,
+  InspectorSection,
+  useConfigSetter,
+  useFieldMessages,
+  useInspector,
+  useRevealOpen,
+  useSectionProblems
+} from "./inspector-context";
 
 const OUTPUT_TYPE_LABELS: Record<WorkflowOutputType, string> = {
   string: "Text",
@@ -44,18 +52,15 @@ const OUTPUT_TYPE_LABELS: Record<WorkflowOutputType, string> = {
   json: "Any JSON"
 };
 
-/** Row buttons: 24 px on the desktop, 40 px touch targets in the phone's sheet. */
-function useRowButtonClass(): string | undefined {
-  return usePhoneLayout() ? "h-10 w-10" : undefined;
-}
-
 /**
  * A stable key per row, so a row's drafts follow its entry when entries move or
  * go (as the inputs and gate choices do). Rows added or removed elsewhere (undo,
  * another client) keep the first keys and mint the rest.
  */
-function useRowKeys(count: number): { keys: readonly number[]; move: (index: number, delta: number) => void; remove: (index: number) => void } {
+function useRowKeys(count: number): { keys: readonly number[]; isNew: (key: number) => boolean; add: () => void; move: (index: number, delta: number) => void; remove: (index: number) => void } {
   const nextKey = useRef(count);
+  // Rows this form added: their settings start open.
+  const added = useRef(new Set<number>());
   const [keys, setKeys] = useState<number[]>(() => Array.from({ length: count }, (_, index) => index));
   if (keys.length !== count) {
     const fitted = keys.slice(0, count);
@@ -64,6 +69,12 @@ function useRowKeys(count: number): { keys: readonly number[]; move: (index: num
   }
   return {
     keys,
+    isNew: (key) => added.current.has(key),
+    add: () => {
+      const key = (nextKey.current += 1);
+      added.current.add(key);
+      setKeys([...keys, key]);
+    },
     move: (index, delta) => {
       const target = index + delta;
       if (target < 0 || target >= keys.length) return;
@@ -83,12 +94,13 @@ const DraftNameInput: React.FC<{
   apply: (text: string) => boolean;
   refusal: string;
   invalid?: boolean;
-  className?: string;
-}> = ({ value, ariaLabel, apply, refusal, invalid, className }) => {
+  /** The field's own look (an item's name in its row). */
+  inputClassName?: string;
+}> = ({ value, ariaLabel, apply, refusal, invalid, inputClassName }) => {
   const [draft, setDraft] = useState<string | null>(null);
   const refused = draft !== null && draft !== value;
   return (
-    <div className={cn("min-w-0", className)}>
+    <div className="min-w-0">
       <TextInput
         value={draft ?? value}
         aria-label={ariaLabel}
@@ -98,32 +110,38 @@ const DraftNameInput: React.FC<{
           setDraft(applied ? null : text);
         }}
         onBlur={() => setDraft(null)}
-        className="font-mono text-[12px]"
+        className={cn("font-mono text-xs", inputClassName)}
       />
-      {refused ? <p className="mt-0.5 text-[11px] leading-4 text-warn">{refusal}</p> : null}
+      {refused ? <Messages warning={refusal} className="mt-1" /> : null}
     </div>
   );
 };
 
-type RowMoves = {
+type RowProps = {
+  /** The row's stable key (its focus follows it when it moves). */
+  rowKey: number;
+  isNew: boolean;
   /** The row moved by `delta` (its key follows it). */
   onMoved: (delta: -1 | 1) => void;
   /** The row was removed (its key goes with it). */
   onRemoved: () => void;
 };
 
-const OutcomeRow: React.FC<{ outcome: WorkflowOutcomeDecl; index: number; count: number; outcomes: readonly WorkflowOutcomeDecl[] } & RowMoves> = ({
+const OutcomeRow: React.FC<{ outcome: WorkflowOutcomeDecl; index: number; count: number; outcomes: readonly WorkflowOutcomeDecl[] } & RowProps> = ({
   outcome,
   index,
   count,
   outcomes,
+  rowKey,
+  isNew,
   onMoved,
   onRemoved
 }) => {
   const { editor, node, readOnly, workflow } = useInspector();
   const setConfig = useConfigSetter<AgentBlockConfig>();
-  const buttonClass = useRowButtonClass();
   const field = `config.outcomes.${index}`;
+  const [open, setOpen] = useRevealOpen([field], isNew);
+  const counts = useSectionProblems([field]);
   const idMessages = useFieldMessages(`${field}.id`);
   const descriptionMessages = useFieldMessages(`${field}.description`);
   const connections = workflow.edges.filter((edge) => edge.source === node.id && edge.sourceHandle === `outcome:${outcome.id}`).length;
@@ -139,57 +157,48 @@ const OutcomeRow: React.FC<{ outcome: WorkflowOutcomeDecl; index: number; count:
       return { ...current, outcomes: outcomesNow };
     }, `${key}-${index}`);
   return (
-    <FieldAnchor field={field}>
-      <div className="space-y-2 rounded-xl border border-neutral-800 bg-neutral-900/60 p-2.5">
-        <div className="flex items-start gap-1">
-          <span className="mt-1.5 flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-info-soft/40 px-1 text-[10.5px] font-semibold tabular-nums text-info">{index + 1}</span>
+    <FieldAnchor field={field} item={rowKey}>
+      <Item
+        lead={<ItemIndex>{index + 1}</ItemIndex>}
+        title={
           <TextInput
             value={outcome.label ?? ""}
             aria-label={`Outcome ${index + 1} label`}
             maxLength={WORKFLOW_LIMITS.labelChars}
             placeholder={outcome.id}
             onValue={(label) => strip({ label }, "outcome-label")}
-            className="min-w-0 flex-1 font-medium"
+            className={ITEM_NAME_INPUT}
           />
-          <IconButton
-            size="sm"
-            className={buttonClass}
-            label={`Move outcome ${index + 1} up`}
-            disabled={readOnly || index === 0}
-            onClick={() => {
-              onMoved(-1);
-              editor.change((draft) => moveOutcome(draft, node.id, index, -1), { coalesce: null });
-            }}
-          >
-            <ArrowUp size={12} />
-          </IconButton>
-          <IconButton
-            size="sm"
-            className={buttonClass}
-            label={`Move outcome ${index + 1} down`}
-            disabled={readOnly || index === count - 1}
-            onClick={() => {
-              onMoved(1);
-              editor.change((draft) => moveOutcome(draft, node.id, index, 1), { coalesce: null });
-            }}
-          >
-            <ArrowDown size={12} />
-          </IconButton>
-          <IconButton
-            size="sm"
-            className={buttonClass}
-            tone="danger"
-            label={`Remove outcome ${index + 1}${connections > 0 ? ` and its ${connections === 1 ? "connection" : `${connections} connections`}` : ""}`}
-            disabled={readOnly || !canRemoveOutcome(outcomes)}
-            onClick={() => {
-              onRemoved();
-              editor.change((draft) => removeOutcome(draft, node.id, index), { coalesce: null });
-            }}
-          >
-            <Trash2 size={12} />
-          </IconButton>
-        </div>
-        <Field label="Id" hint={`Its output is “outcome:${outcome.id}”; the agent reports this id.`} error={idMessages.error} warning={idMessages.warning}>
+        }
+        problems={counts}
+        open={open}
+        onOpenChange={setOpen}
+        contents={`the settings of outcome ${index + 1}`}
+        summary={
+          <>
+            <code className="font-mono text-neutral-400">{outcome.id}</code>
+            {outcome.description ? ` · ${outcome.description}` : connections === 0 ? " · not connected" : null}
+          </>
+        }
+        actions={{
+          name: `outcome ${index + 1}`,
+          index,
+          count,
+          onMove: (delta) => {
+            onMoved(delta);
+            editor.change((draft) => moveOutcome(draft, node.id, index, delta), { coalesce: null });
+          },
+          onRemove: canRemoveOutcome(outcomes)
+            ? () => {
+                onRemoved();
+                editor.change((draft) => removeOutcome(draft, node.id, index), { coalesce: null });
+              }
+            : null,
+          keepReason: `A block that branches keeps at least ${WORKFLOW_LIMITS.outcomes.min} outcomes`,
+          removeLabel: `Remove outcome ${index + 1}${connections > 0 ? ` and its ${connections === 1 ? "connection" : `${connections} connections`}` : ""}`
+        }}
+      >
+        <Field label="Id" hint="The agent reports this id." error={idMessages.error} warning={idMessages.warning}>
           <DraftNameInput
             value={outcome.id}
             ariaLabel={`Outcome ${index + 1} id`}
@@ -210,7 +219,7 @@ const OutcomeRow: React.FC<{ outcome: WorkflowOutcomeDecl; index: number; count:
             }}
           />
         </Field>
-        <Field label="When to pick it" optional hint="Shown to the agent beside the id." error={descriptionMessages.error} warning={descriptionMessages.warning}>
+        <Field label="When to pick it" optional error={descriptionMessages.error} warning={descriptionMessages.warning}>
           <TextArea
             value={outcome.description ?? ""}
             rows={1}
@@ -218,19 +227,21 @@ const OutcomeRow: React.FC<{ outcome: WorkflowOutcomeDecl; index: number; count:
             maxRows={4}
             maxLength={WORKFLOW_LIMITS.inputDescriptionChars}
             aria-label={`Outcome ${index + 1} description`}
+            placeholder="A note the agent reads"
             onValue={(description) => strip({ description }, "outcome-description")}
           />
         </Field>
-      </div>
+      </Item>
     </FieldAnchor>
   );
 };
 
-const OutputRow: React.FC<{ output: WorkflowOutputDecl; index: number; count: number } & RowMoves> = ({ output, index, count, onMoved, onRemoved }) => {
+const OutputRow: React.FC<{ output: WorkflowOutputDecl; index: number; count: number } & RowProps> = ({ output, index, count, rowKey, isNew, onMoved, onRemoved }) => {
   const { readOnly } = useInspector();
   const setConfig = useConfigSetter<AgentBlockConfig>();
-  const buttonClass = useRowButtonClass();
   const field = `config.outputs.${index}`;
+  const [open, setOpen] = useRevealOpen([field], isNew);
+  const counts = useSectionProblems([field]);
   const nameMessages = useFieldMessages(`${field}.name`);
   const valuesMessages = useFieldMessages(`${field}.values`);
   const descriptionMessages = useFieldMessages(`${field}.description`);
@@ -267,11 +278,11 @@ const OutputRow: React.FC<{ output: WorkflowOutputDecl; index: number; count: nu
     }, `output-remove-${index}`);
   };
   return (
-    <FieldAnchor field={field}>
-      <div className="space-y-2 rounded-xl border border-neutral-800 bg-neutral-900/60 p-2.5">
-        <div className="flex items-start gap-1">
+    <FieldAnchor field={field} item={rowKey}>
+      <Item
+        title={
           <DraftNameInput
-            className="flex-1"
+            inputClassName={ITEM_NAME_INPUT}
             value={output.name}
             ariaLabel={`Output ${index + 1} name`}
             invalid={nameMessages.error !== null}
@@ -285,17 +296,21 @@ const OutputRow: React.FC<{ output: WorkflowOutputDecl; index: number; count: nu
               }, "output-name");
             }}
           />
-          <IconButton size="sm" className={buttonClass} label={`Move output ${output.name} up`} disabled={readOnly || index === 0} onClick={() => move(-1)}>
-            <ArrowUp size={12} />
-          </IconButton>
-          <IconButton size="sm" className={buttonClass} label={`Move output ${output.name} down`} disabled={readOnly || index === count - 1} onClick={() => move(1)}>
-            <ArrowDown size={12} />
-          </IconButton>
-          <IconButton size="sm" className={buttonClass} tone="danger" label={`Remove output ${output.name}`} disabled={readOnly} onClick={remove}>
-            <Trash2 size={12} />
-          </IconButton>
-        </div>
-        {nameMessages.error ? <p className="text-[11px] leading-4 text-danger">{nameMessages.error}</p> : null}
+        }
+        messages={<Messages error={nameMessages.error} />}
+        problems={counts}
+        open={open}
+        onOpenChange={setOpen}
+        contents={`the settings of output ${output.name}`}
+        summary={[
+          output.type === "enum" && output.values?.length ? output.values.join(", ") : OUTPUT_TYPE_LABELS[output.type],
+          output.required === false ? "optional" : null,
+          output.description
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        actions={{ name: `output ${output.name}`, index, count, onMove: move, onRemove: remove }}
+      >
         <Field label="Type">
           <SelectInput value={output.type} onValue={(type) => replace((current) => withOutputType(current, type as WorkflowOutputType), "output-type")}>
             {WORKFLOW_OUTPUT_TYPES.map((type) => (
@@ -307,7 +322,7 @@ const OutputRow: React.FC<{ output: WorkflowOutputDecl; index: number; count: nu
         </Field>
         {output.type === "enum" ? (
           <FieldAnchor field={`${field}.values`}>
-            <Field label="Allowed values" hint="Separated by commas or new lines." error={valuesMessages.error} warning={valuesMessages.warning}>
+            <Field label="Allowed values" hint="Separate them with commas or new lines." error={valuesMessages.error} warning={valuesMessages.warning}>
               <TextArea
                 value={valuesDraft ?? (output.values ?? []).join(", ")}
                 rows={1}
@@ -333,10 +348,10 @@ const OutputRow: React.FC<{ output: WorkflowOutputDecl; index: number; count: nu
             }, "output-required")
           }
           label="Required"
-          description={output.required !== false ? "The report is refused without it." : "The agent may leave it out."}
+          description={output.required !== false ? "A report without it is refused." : "The agent may leave it out."}
           disabled={readOnly}
         />
-        <Field label="Description" optional hint="Shown to the agent: what to put here." error={descriptionMessages.error} warning={descriptionMessages.warning}>
+        <Field label="What to put here" optional error={descriptionMessages.error} warning={descriptionMessages.warning}>
           <TextArea
             value={output.description ?? ""}
             rows={1}
@@ -344,6 +359,7 @@ const OutputRow: React.FC<{ output: WorkflowOutputDecl; index: number; count: nu
             maxRows={4}
             maxLength={WORKFLOW_LIMITS.inputDescriptionChars}
             aria-label={`Description of ${output.name}`}
+            placeholder="A note the agent reads"
             onValue={(description) =>
               replace((current) => {
                 const { description: _description, ...rest } = current;
@@ -352,7 +368,7 @@ const OutputRow: React.FC<{ output: WorkflowOutputDecl; index: number; count: nu
             }
           />
         </Field>
-      </div>
+      </Item>
     </FieldAnchor>
   );
 };
@@ -368,69 +384,112 @@ export const AgentReportSection: React.FC<{ config: AgentBlockConfig }> = ({ con
   const hasOutcomes = config.outcomes !== undefined;
   const outcomeKeys = useRowKeys(outcomes.length);
   const outputKeys = useRowKeys(outputs.length);
-  const addClass = usePhoneLayout() ? "h-10 px-3.5" : undefined;
+  const outcomeFocus = useMoveFocus(config.outcomes);
+  const outputFocus = useMoveFocus(config.outputs);
   return (
     <InspectorSection
       title="Result"
       anchors={["config.outcomes", "config.outputs"]}
       summary={reportSummary(config)}
-      description="Outcomes give the block one output per result, so the run can branch on the agent's judgment. Outputs are typed values it hands on. With either, the agent must report them with a tool before it ends; if it doesn't, it is reminded once, then the block fails."
+      help={
+        <>
+          <p>Outcomes give the block one output per result, so the run can branch on the agent's judgment. Outputs are typed values it hands on.</p>
+          <p>With either, the agent has to report them before it ends. If it doesn't, it is reminded once, then the block fails.</p>
+        </>
+      }
       sticky
     >
       <ToggleRow
         checked={hasOutcomes}
         onChange={(on) => editor.change((draft) => (on ? enableOutcomes(draft, node.id) : disableOutcomes(draft, node.id)), { coalesce: null })}
         label="Branch on outcomes"
-        description={
-          hasOutcomes
-            ? "Each outcome is its own output; the “success” output is replaced (its connections moved to the first outcome)."
-            : "One “success” output, as now."
-        }
+        description={hasOutcomes ? "The agent picks one; each is its own output on the canvas." : "Give the block one output per result the agent can report."}
         disabled={readOnly}
       />
       {hasOutcomes ? (
         <FieldAnchor field="config.outcomes" className="space-y-2">
-          {outcomesMessages.error ? <p className="text-[11px] leading-4 text-danger">{outcomesMessages.error}</p> : null}
-          {outcomes.map((outcome, index) => (
-            <OutcomeRow
-              key={outcomeKeys.keys[index] ?? `extra-${index}`}
-              outcome={outcome}
-              index={index}
-              count={outcomes.length}
-              outcomes={outcomes}
-              onMoved={(delta) => outcomeKeys.move(index, delta)}
-              onRemoved={() => outcomeKeys.remove(index)}
-            />
-          ))}
+          <Messages error={outcomesMessages.error} />
+          <div ref={outcomeFocus.ref}>
+            <ItemList label="Outcomes">
+              {outcomes.map((outcome, index) => {
+                const key = outcomeKeys.keys[index] ?? -1 - index;
+                return (
+                  <OutcomeRow
+                    key={key}
+                    rowKey={key}
+                    isNew={outcomeKeys.isNew(key)}
+                    outcome={outcome}
+                    index={index}
+                    count={outcomes.length}
+                    outcomes={outcomes}
+                    onMoved={(delta) => {
+                      outcomeFocus.moved(key, delta);
+                      outcomeKeys.move(index, delta);
+                    }}
+                    onRemoved={() => outcomeKeys.remove(index)}
+                  />
+                );
+              })}
+            </ItemList>
+          </div>
           <SmallButton
+            variant="ghost"
             icon={<Plus size={13} />}
-            className={addClass}
+            className="-ml-1"
             disabled={readOnly || !canAddOutcome(outcomes)}
-            onClick={() => setConfig((current) => ({ ...current, outcomes: [...(current.outcomes ?? []), newOutcome(current.outcomes ?? [])] }), "add-outcome")}
+            onClick={() => {
+              outcomeKeys.add();
+              setConfig((current) => ({ ...current, outcomes: [...(current.outcomes ?? []), newOutcome(current.outcomes ?? [])] }), "add-outcome");
+            }}
           >
             Add an outcome
           </SmallButton>
         </FieldAnchor>
       ) : null}
       <FieldAnchor field="config.outputs" className="space-y-2">
-        <div className="text-xs font-medium text-neutral-400">Outputs</div>
-        {outputsMessages.error ? <p className="text-[11px] leading-4 text-danger">{outputsMessages.error}</p> : null}
-        {outputs.length === 0 ? <p className="text-[11px] leading-4 text-neutral-500 [overflow-wrap:anywhere]">None. Read them later as nodes.{node.name}.output.outputs.&lt;name&gt;.</p> : null}
-        {outputs.map((output, index) => (
-          <OutputRow
-            key={outputKeys.keys[index] ?? `extra-${index}`}
-            output={output}
-            index={index}
-            count={outputs.length}
-            onMoved={(delta) => outputKeys.move(index, delta)}
-            onRemoved={() => outputKeys.remove(index)}
-          />
-        ))}
+        <GroupLabel>Outputs</GroupLabel>
+        <Messages error={outputsMessages.error} />
+        {outputs.length === 0 ? (
+          <Hint>Typed values the agent reports, for the blocks after it.</Hint>
+        ) : (
+          <div ref={outputFocus.ref}>
+            <ItemList label="Outputs">
+              {outputs.map((output, index) => {
+                const key = outputKeys.keys[index] ?? -1 - index;
+                return (
+                  <OutputRow
+                    key={key}
+                    rowKey={key}
+                    isNew={outputKeys.isNew(key)}
+                    output={output}
+                    index={index}
+                    count={outputs.length}
+                    onMoved={(delta) => {
+                      outputFocus.moved(key, delta);
+                      outputKeys.move(index, delta);
+                    }}
+                    onRemoved={() => outputKeys.remove(index)}
+                  />
+                );
+              })}
+            </ItemList>
+          </div>
+        )}
+        {outputs.length > 0 ? (
+          <Hint>
+            Read one as{" "}
+            <CopyChip text={`{{ nodes.${node.name}.output.outputs.${outputs[0]!.name} }}`} className="align-middle" />
+          </Hint>
+        ) : null}
         <SmallButton
+          variant="ghost"
           icon={<Plus size={13} />}
-          className={addClass}
+          className="-ml-1"
           disabled={readOnly || !canAddOutput(outputs)}
-          onClick={() => setConfig((current) => ({ ...current, outputs: [...(current.outputs ?? []), newOutput(current.outputs ?? [])] }), "add-output")}
+          onClick={() => {
+            outputKeys.add();
+            setConfig((current) => ({ ...current, outputs: [...(current.outputs ?? []), newOutput(current.outputs ?? [])] }), "add-output");
+          }}
         >
           Add an output
         </SmallButton>

@@ -10,7 +10,8 @@ import { cn } from "../../../lib/cn";
 import { insideKeyboardOwner } from "../../../lib/keyboard-surfaces";
 import { isAnyLayerOpen } from "../../../lib/open-layers";
 import { useChatHost } from "../chat-host";
-import { BannerCard, ChatIconButton, DisclosureChevron, DisclosurePanel, Kbd } from "../primitives";
+import { Button } from "../../ui/button";
+import { BannerCard, ChatIconButton, DisclosureChevron, DisclosurePanel } from "../primitives";
 import { ChatInlineMarkdown, ChatMarkdown } from "../timeline/markdown/ChatMarkdown";
 import {
   allowsAnswerAttachments,
@@ -32,6 +33,7 @@ import {
 } from "./pending-answer";
 import { QuestionOptionPreview } from "./QuestionOptionPreview";
 import { registerQuestionComposerAnswer, type QuestionComposerAnswer } from "./question-composer-bridge";
+import { CARD_DECISION } from "./card-parts";
 import { CARD_INPUT_CLASS, SECRET_INPUT_ATTRIBUTES } from "./secret-input";
 
 /** A file staged against one question, with the upload's own state. */
@@ -449,7 +451,7 @@ export function QuestionCard({
     <BannerCard
       variant="info"
       density="spacious"
-      icon={<MessageCircleQuestion size={14} aria-hidden />}
+      icon={<MessageCircleQuestion size={15} aria-hidden />}
       title={
         <button
           type="button"
@@ -459,12 +461,12 @@ export function QuestionCard({
           onClick={() => setCollapsedQuestionId(isCollapsed ? null : activeQuestion.id)}
           className={cn(
             "-mx-0.5 flex min-w-0 items-center gap-1 rounded px-0.5 text-left",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
           )}
         >
+          <span className="min-w-0">{activeQuestion.header}</span>
           {/* R8-m2: without this, nothing signals the header is a toggle. */}
           <DisclosureChevron open={!isCollapsed} />
-          <span className="min-w-0">{activeQuestion.header}</span>
         </button>
       }
       description={isCollapsed ? activeQuestion.question : undefined}
@@ -481,24 +483,24 @@ export function QuestionCard({
          */}
         <div
           ref={setCardRef}
-          className="ac-scroll-thin max-h-[min(24rem,40dvh)] min-w-0 overflow-y-auto pb-0.5"
+          className="ac-scroll-thin max-h-[min(24rem,40dvh)] short:max-h-[26dvh] min-w-0 overflow-y-auto pb-0.5"
         >
           <ChatMarkdown
             text={activeQuestion.question}
             onOpenFile={onOpenFile}
-            className="text-neutral-200"
+            className="text-read text-neutral-50"
           />
           {activeQuestion.multiSelect ? (
-            <p className="mt-1 text-[11px] text-neutral-500">Select one or more options.</p>
+            <p className="mt-1 text-xs text-neutral-400">Select one or more options.</p>
           ) : null}
 
           <div
             className={cn(
-              "mt-2",
+              "mt-3",
               sideBySide && "grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start gap-3"
             )}
           >
-            <div className="min-w-0 space-y-0.5" onKeyDown={focusSiblingOption}>
+            <div className="min-w-0 space-y-1" onKeyDown={focusSiblingOption}>
               {activeQuestion.options.map((option, index) => {
                 const optionValue = questionOptionValue(option);
                 const optimistic =
@@ -521,35 +523,44 @@ export function QuestionCard({
                     onFocus={() => inspect(optionValue)}
                     onMouseEnter={() => inspect(optionValue)}
                     className={cn(
-                      "group flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left",
-                      "transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+                      "group flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left",
+                      "transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
                       selected
-                        ? "bg-neutral-800/60 text-neutral-100"
+                        ? "bg-accent-solid/15 text-neutral-50"
                         : previewed
-                          ? "bg-neutral-800/30 text-neutral-200"
-                          : "bg-transparent text-neutral-300 hover:bg-neutral-800/40",
+                          ? "bg-neutral-800/70 text-neutral-100"
+                          : "bg-neutral-800/40 text-neutral-200 can-hover:hover:bg-neutral-800/70",
                       isResponding ? "cursor-not-allowed opacity-50" : "cursor-pointer"
                     )}
                   >
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="break-words text-sm font-medium [overflow-wrap:anywhere]">
+                      <span className="break-words text-ui font-medium [overflow-wrap:anywhere]">
                         {option.label}
                       </span>
                       {option.description && option.description !== option.label ? (
                         <ChatInlineMarkdown
                           text={option.description}
-                          className="text-[11px] leading-snug text-neutral-500"
+                          className={cn("text-xs", selected ? "text-neutral-300" : "text-neutral-400")}
                         />
                       ) : null}
                     </span>
-                    {/* `mt-0.5` sits the mark on the label's first line when it wraps. */}
-                    {selected ? (
-                      <Check size={14} className="mt-0.5 shrink-0 text-info" aria-hidden />
-                    ) : shortcut !== null ? (
-                      <Kbd variant="plain" className="mt-px">
-                        {shortcut}
-                      </Kbd>
-                    ) : null}
+                    {/* The mark leads the row (`-order-1`): the digit that picks it, or the
+                        tick once picked. Square where several can be picked. */}
+                    <span
+                      className={cn(
+                        "-order-1 flex h-5 w-5 shrink-0 items-center justify-center text-micro font-medium tabular-nums transition-colors duration-150",
+                        activeQuestion.multiSelect ? "rounded" : "rounded-full",
+                        selected
+                          ? "bg-accent-solid text-accent-ink"
+                          : "border border-neutral-600 text-neutral-400 group-hover:border-neutral-500 group-hover:text-neutral-200"
+                      )}
+                    >
+                      {selected ? (
+                        <Check size={12} strokeWidth={2.5} aria-hidden />
+                      ) : shortcut !== null ? (
+                        <kbd className="font-sans">{shortcut}</kbd>
+                      ) : null}
+                    </span>
                   </button>
                 );
               })}
@@ -586,8 +597,9 @@ export function QuestionCard({
                     queueMicrotask(() => customAnswerRef.current?.focus());
                   }}
                   className={cn(
-                    "w-full truncate rounded-lg border border-neutral-800 bg-neutral-900/60 px-3 py-2",
-                    "text-left text-sm text-neutral-500 transition-colors hover:bg-neutral-900"
+                    "w-full truncate rounded-lg border border-neutral-700/70 bg-neutral-950 px-3 py-2 coarse:min-h-10",
+                    "text-left text-sm text-neutral-400 transition-colors duration-150 can-hover:hover:border-neutral-700",
+                    "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
                   )}
                 >
                   {mergedProgress.customAnswer || "Write a custom answer"}
@@ -625,41 +637,16 @@ export function QuestionCard({
             </div>
           ) : null}
 
-          {attachAllowed ? (
+          {attachAllowed && activeAttachments.length > 0 ? (
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(event) => {
-                  const files = Array.from(event.target.files ?? []);
-                  event.target.value = "";
-                  if (files.length > 0) onAttachFiles?.(activeQuestion.id, files);
-                }}
-              />
-              <button
-                type="button"
-                disabled={isResponding || activeAttachments.length >= MAX_TURN_ATTACHMENTS}
-                onClick={() => fileInputRef.current?.click()}
-                className={cn(
-                  "ac-press inline-flex h-6 items-center gap-1 rounded-md border border-neutral-800 coarse:h-9 coarse:px-3",
-                  "px-2 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                  "disabled:pointer-events-none disabled:opacity-40"
-                )}
-              >
-                <Paperclip size={11} aria-hidden />
-                Attach
-              </button>
               {activeAttachments.map((attachment) => (
                 <span
                   key={attachment.key}
                   className={cn(
-                    "inline-flex h-6 min-w-0 max-w-48 items-center gap-1 rounded-md border px-2 text-[11px] coarse:h-9 coarse:pe-0.5",
+                    "inline-flex h-7 min-w-0 max-w-48 items-center gap-1 rounded-md pe-1 ps-2 text-xs coarse:h-10 coarse:pe-0.5",
                     attachment.status === "failed"
-                      ? "border-danger-900/50 bg-danger-soft/40 text-danger-300"
-                      : "border-neutral-800 bg-neutral-900/60 text-neutral-300"
+                      ? "bg-danger-soft/40 text-danger-300"
+                      : "bg-neutral-800 text-neutral-200"
                   )}
                 >
                   <span className="truncate">{attachment.name}</span>
@@ -672,53 +659,70 @@ export function QuestionCard({
                       size="micro"
                       onClick={() => onRemoveAttachment(activeQuestion.id, attachment.key)}
                     >
-                      <X size={10} aria-hidden />
+                      <X size={12} aria-hidden />
                     </ChatIconButton>
                   ) : null}
                 </span>
               ))}
             </div>
           ) : null}
+        </div>
 
-          <div className="mt-3 flex items-center justify-end gap-2">
-            {mergedProgress.questionIndex > 0 ? (
-              <button
+        {/* Outside the scroll: the answer stays in reach however long the options run. */}
+        <div className="flex items-center justify-end gap-2 pt-3">
+          {attachAllowed ? (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(event) => {
+                  const files = Array.from(event.target.files ?? []);
+                  event.target.value = "";
+                  if (files.length > 0) onAttachFiles?.(activeQuestion.id, files);
+                }}
+              />
+              <Button
                 type="button"
-                disabled={isResponding}
-                onClick={() => setQuestionIndex((index) => Math.max(0, index - 1))}
-                className={cn(
-                  "ac-press inline-flex h-7 items-center gap-1 rounded-full border border-neutral-700 coarse:h-10 coarse:px-4",
-                  "px-3 text-xs text-neutral-200 hover:bg-neutral-800",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                  "disabled:pointer-events-none disabled:opacity-50"
-                )}
+                variant="ghost"
+                disabled={isResponding || activeAttachments.length >= MAX_TURN_ATTACHMENTS}
+                onClick={() => fileInputRef.current?.click()}
+                className="-ml-1 mr-auto shrink-0 text-neutral-400"
               >
-                <ChevronLeft size={12} aria-hidden />
-                Previous
-              </button>
-            ) : null}
-            <button
+                <Paperclip size={13} aria-hidden />
+                Attach
+              </Button>
+            </>
+          ) : null}
+          {mergedProgress.questionIndex > 0 ? (
+            <Button
               type="button"
-              disabled={primaryDisabled}
-              onClick={() => (mergedProgress.isLastQuestion ? submit() : advance())}
-              className={cn(
-                "ac-press inline-flex h-7 items-center rounded-full bg-neutral-200 px-4 coarse:h-10 coarse:px-5",
-                "text-xs font-medium text-neutral-900 hover:bg-neutral-50",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                "disabled:pointer-events-none disabled:opacity-50"
-              )}
+              variant="secondary"
+              disabled={isResponding}
+              className={CARD_DECISION}
+              onClick={() => setQuestionIndex((index) => Math.max(0, index - 1))}
             >
-              {isResponding
-                ? "Submitting…"
-                : !mergedProgress.isLastQuestion
-                  ? compact
-                    ? "Next"
-                    : "Next question"
-                  : mergedProgress.questionIndex > 0
-                    ? "Submit answers"
-                    : "Submit answer"}
-            </button>
-          </div>
+              <ChevronLeft size={14} aria-hidden />
+              Previous
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            disabled={primaryDisabled}
+            className={CARD_DECISION}
+            onClick={() => (mergedProgress.isLastQuestion ? submit() : advance())}
+          >
+            {isResponding
+              ? "Submitting…"
+              : !mergedProgress.isLastQuestion
+                ? compact
+                  ? "Next"
+                  : "Next question"
+                : mergedProgress.questionIndex > 0
+                  ? "Submit answers"
+                  : "Submit answer"}
+          </Button>
         </div>
       </DisclosurePanel>
     </BannerCard>

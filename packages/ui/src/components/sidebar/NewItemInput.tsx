@@ -28,7 +28,7 @@ export const NewItemInput: React.FC<NewItemInputProps> = ({
   };
 
   return (
-    <div className="px-1 py-1">
+    <div className="px-0.5 py-1">
       <Input
         autoFocus
         value={value}

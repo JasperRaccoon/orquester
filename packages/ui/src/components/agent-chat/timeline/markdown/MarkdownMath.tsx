@@ -41,7 +41,7 @@ export const MarkdownMath = React.memo(function MarkdownMath({
     <span
       className={cn(
         display
-          ? "ac-math-display relative my-[0.65rem] block first:mt-0 last:mb-0"
+          ? "ac-math-display relative my-4 block"
           : "inline-block max-w-full align-middle whitespace-nowrap [overflow-wrap:normal]"
       )}
       {...{ [MATH_ATTR]: display ? "display" : "inline", [MATH_COPY_ATTR]: source }}
@@ -49,7 +49,7 @@ export const MarkdownMath = React.memo(function MarkdownMath({
       aria-label={focusable ? (display ? "Display equation" : "Inline equation") : undefined}
     >
       <span
-        className="ac-scroll-thin block max-w-full overflow-x-auto overflow-y-hidden px-0.5 py-[3px] focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-neutral-600"
+        className="ac-scroll-thin block max-w-full overflow-x-auto overflow-y-hidden px-0.5 py-[3px] rounded focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent"
         tabIndex={focusable ? 0 : -1}
         aria-label={focusable ? (display ? "Scroll display equation" : "Scroll inline equation") : undefined}
       >
@@ -58,7 +58,7 @@ export const MarkdownMath = React.memo(function MarkdownMath({
             // KaTeX's own markup, never provider text (see `math-typeset.ts`).
             <span dangerouslySetInnerHTML={{ __html: html }} />
           ) : (
-            <span className="whitespace-pre-wrap">{source}</span>
+            <span className="whitespace-pre-wrap font-mono text-[0.86em] leading-none text-neutral-300">{source}</span>
           )}
         </span>
       </span>

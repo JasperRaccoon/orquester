@@ -84,11 +84,6 @@ export function profileItemKindOfId(id: string): ProfileItemKind | null {
   return isProfileItemKind(prefix) ? prefix : null;
 }
 
-/** "+ Add"'s kinds: the shown tab's kind first when it can be created, then the rest in their order. */
-export function addMenuKinds(creatable: readonly ProfileItemKind[], active: ProfileItemKind): ProfileItemKind[] {
-  return creatable.includes(active) ? [active, ...creatable.filter((kind) => kind !== active)] : [...creatable];
-}
-
 /** Every whitespace-separated word of `query` appears in the item's name, description, source or meta line. */
 function matchesProfileQuery(item: ProfileItem, query: string): boolean {
   const words = query.trim().toLowerCase().split(/\s+/).filter((word) => word.length > 0);
@@ -300,7 +295,7 @@ export type AgentProfileEmptyState =
   | { kind: "loading" }
   | { kind: "not-installed"; agent: AgentProfileAgentId }
   | { kind: "error"; message: string }
-  /** A tab with nothing under it: "No MCP servers yet." */
+  /** A tab with nothing under it: "No MCP servers yet" */
   | { kind: "empty-kind"; itemKind: ProfileItemKind }
   | { kind: "no-matches"; query: string };
 
@@ -328,15 +323,15 @@ export function agentProfileEmptyState(input: {
   return { kind: "empty-kind", itemKind: input.kind };
 }
 
-/** "No MCP servers yet." */
+/** "No MCP servers yet" */
 export function emptyKindTitle(kind: ProfileItemKind): string {
   const many = PROFILE_ITEM_KIND_LABELS[kind].many;
-  // "MCP" stays upper case; the rest read as words ("No skills yet.").
-  return `No ${kind === "mcp" ? many : many.toLowerCase()} yet.`;
+  // "MCP" stays upper case; the rest read as words ("No skills yet").
+  return `No ${kind === "mcp" ? many : many.toLowerCase()} yet`;
 }
 
 export function notInstalledTitle(agent: AgentProfileAgentId): string {
-  return `${AGENT_PROFILE_AGENT_LABELS[agent]} is not installed.`;
+  return `${AGENT_PROFILE_AGENT_LABELS[agent]} is not installed`;
 }
 
 export const NOT_INSTALLED_HINT = "Install it from Settings → Agents.";

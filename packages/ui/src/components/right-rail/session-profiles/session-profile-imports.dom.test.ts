@@ -240,6 +240,12 @@ describe("Agent Profiles — filling a profile", () => {
   const calls = (method: string) => server.calls.filter((call) => call.method === method);
   const notice = () => document.querySelector("[data-session-profiles-notice]")?.textContent ?? "";
 
+  /** The editor's Import menu, one of its ways picked. */
+  const importFrom = async (way: string) => {
+    await click(document.querySelector("[data-profile-import-menu]"));
+    await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.trim() === way));
+  };
+
   const openDeveloper = async () => {
     await render();
     await click(document.querySelector('[data-profile-card="p1"]'));
@@ -256,7 +262,7 @@ describe("Agent Profiles — filling a profile", () => {
 
   it("Import from Global: unavailable rows are disabled, an existing pick asks first, the revision is sent", async () => {
     await openDeveloper();
-    await click(buttonByText("Import from Global"));
+    await importFrom("Import from Global");
     assert.ok(dialog(), "the dialog opened");
     assert.deepEqual(calls("globalSource")[0]!.args.slice(0, 2), ["p1", "claude"]);
     const plugin = dialog()!.querySelector<HTMLInputElement>('[data-pick="skill:p:brainstorm"]')!;
@@ -276,7 +282,7 @@ describe("Agent Profiles — filling a profile", () => {
 
   it("a stale revision reloads the profile and says so; the retry carries the fresh one", async () => {
     await openDeveloper();
-    await click(buttonByText("Import from Global"));
+    await importFrom("Import from Global");
     await click(dialog()!.querySelector('[data-pick="mcp:jira"]'));
     server.conflictNext = true;
     const before = server.gets;
@@ -291,7 +297,7 @@ describe("Agent Profiles — filling a profile", () => {
 
   it("Git: scans, then takes the picks with the chosen scope", async () => {
     await openDeveloper();
-    await click(buttonByText("Git"));
+    await importFrom("From a Git repository");
     await typeInto(dialog()!.querySelector<HTMLInputElement>('input[type="url"]')!, "https://github.com/acme/repo");
     await click(buttonByText("Scan", dialog()!));
     assert.deepEqual(calls("scanGit")[0]!.args, ["p1", { url: "https://github.com/acme/repo" }]);
@@ -302,7 +308,7 @@ describe("Agent Profiles — filling a profile", () => {
 
   it("Copy from profile: picks another profile's items", async () => {
     await openDeveloper();
-    await click(buttonByText("Copy from profile"));
+    await importFrom("Copy from another profile");
     await click(dialog()!.querySelector('[data-pick="x1"]'));
     await click(buttonByText("Copy 1", dialog()!));
     assert.deepEqual(calls("copy")[0]!.args, ["p1", { revision: "1", fromProfileId: "p2", itemIds: ["x1"], onConflict: "fail" }]);
