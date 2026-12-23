@@ -246,17 +246,25 @@ export const TabStrip: React.FC = () => {
     const show = () => tabRefs.current.get(activeTabId)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     show();
     if (typeof ResizeObserver === "undefined") return undefined;
+    const list = scroller.firstElementChild;
+    const size = () => `${scroller.clientWidth}/${list?.clientWidth ?? 0}`;
+    let measured = size();
     let inView = true;
     const look = () => {
+      // Resized since the observer last ran (the menu of all tabs just took its
+      // room): the size moved the tab, not the user.
+      if (size() !== measured) return;
       const tab = tabRefs.current.get(activeTabId)?.getBoundingClientRect();
       const strip = scroller.getBoundingClientRect();
       inView = tab !== undefined && tab.left >= strip.left - 1 && tab.right <= strip.right + 1;
     };
     const observer = new ResizeObserver(() => {
+      measured = size();
       if (inView) show();
     });
     scroller.addEventListener("scroll", look, { passive: true });
     observer.observe(scroller);
+    if (list) observer.observe(list);
     return () => {
       scroller.removeEventListener("scroll", look);
       observer.disconnect();
