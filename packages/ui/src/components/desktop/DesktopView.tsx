@@ -810,7 +810,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
       type="button"
       onClick={restart}
       disabled={busy !== null || !api}
-      className="flex items-center gap-1.5 rounded-md border border-neutral-700 px-3 py-1.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-50"
+      className="flex items-center gap-1.5 rounded-md border border-neutral-700 px-3 py-1.5 text-xs text-neutral-200 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50 coarse:min-h-10 coarse:px-4"
     >
       {busy === "restart" ? <Loader2 size={14} className="animate-spin" /> : <RotateCw size={14} />}
       Restart
@@ -827,7 +827,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
   } else if (desktop.status === "starting") {
     overlay = (
       <>
-        <Loader2 size={20} className="animate-spin text-neutral-500" />
+        <Loader2 size={20} className="animate-spin text-neutral-500 motion-reduce:animate-none" />
         <span>Starting desktop…</span>
         {/* boxes: what a VM desktop is waiting on (its VM, the desktop packages' install). */}
         {desktop.statusDetail && <span className="w-full max-w-sm truncate text-xs text-neutral-500">{desktop.statusDetail}</span>}
@@ -891,7 +891,13 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
     <div
       ref={rootRef}
       data-desktop-view
-      className={cn("flex flex-col bg-neutral-950", fullscreen ? "app-no-drag fixed inset-0 z-[90]" : "h-full w-full")}
+      className={cn(
+        "flex flex-col bg-neutral-950",
+        // Fullscreen covers the app shell, which owned the safe-area insets: take them over (notch, home bar).
+        fullscreen
+          ? "app-no-drag fixed inset-0 z-[90] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]"
+          : "h-full w-full"
+      )}
       style={fullscreen && touch ? { top: viewportBox.top, height: viewportBox.height, bottom: "auto" } : undefined}
       onPaste={onPaste}
     >
@@ -926,7 +932,11 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
           <span className="min-w-0 flex-1 truncate" title={actionError}>
             {actionError}
           </span>
-          <button type="button" onClick={() => setActionError(null)} className="shrink-0 underline">
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="shrink-0 rounded underline underline-offset-2 focus:outline-none focus-visible:ring-1 focus-visible:ring-danger coarse:-my-1 coarse:min-h-8 coarse:px-1"
+          >
             Dismiss
           </button>
         </div>

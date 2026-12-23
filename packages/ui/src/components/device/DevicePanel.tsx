@@ -312,8 +312,13 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
           )}
         >
           {notice.tone === "danger" ? <AlertTriangle size={12} aria-hidden className="shrink-0" /> : <Info size={12} aria-hidden className="shrink-0 text-neutral-400" />}
-          <span className="min-w-0 truncate">{notice.text}</span>
-          <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)} className="-mr-1 rounded-full p-0.5 opacity-70 hover:opacity-100">
+          <span className="min-w-0 truncate" title={notice.text}>{notice.text}</span>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setNotice(null)}
+            className="-mr-1 inline-flex shrink-0 items-center justify-center rounded-full p-0.5 opacity-70 transition-opacity hover:opacity-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-1.5 coarse:h-8 coarse:w-8"
+          >
             <X size={11} aria-hidden />
           </button>
         </div>

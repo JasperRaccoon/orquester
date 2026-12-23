@@ -144,14 +144,14 @@ export const WhiteboardView: React.FC<{ path: string; title: string; active: boo
   );
 
   if (load.status === "loading") {
-    return <Centered><Loader2 size={16} className="animate-spin" /> Opening whiteboard…</Centered>;
+    return <Centered><Loader2 size={16} className="animate-spin motion-reduce:animate-none" /> Opening whiteboard…</Centered>;
   }
   if (load.status === "error") {
     return (
       <Centered>
         <AlertTriangle size={16} className="text-warn" />
         <span className="max-w-md text-center [overflow-wrap:anywhere]">Could not open {nameOf(path)}: {load.message}</span>
-        <Button size="sm" variant="outline" onClick={() => void read(false)}>
+        <Button size="sm" variant="outline" onClick={() => void read(false)} className="coarse:h-10 coarse:px-4">
           <RefreshCw size={13} /> Retry
         </Button>
       </Centered>
@@ -159,7 +159,7 @@ export const WhiteboardView: React.FC<{ path: string; title: string; active: boo
   }
   return (
     <div className="orq-whiteboard relative h-full w-full">
-      <Suspense fallback={<Centered><Loader2 size={16} className="animate-spin" /> Loading Excalidraw…</Centered>}>
+      <Suspense fallback={<Centered><Loader2 size={16} className="animate-spin motion-reduce:animate-none" /> Loading Excalidraw…</Centered>}>
         <ExcalidrawBoard
           key={load.generation}
           initialText={load.text}
@@ -177,7 +177,7 @@ export const WhiteboardView: React.FC<{ path: string; title: string; active: boo
 };
 
 const Centered: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-sm text-neutral-400">
+  <div role="status" className="flex h-full w-full flex-col items-center justify-center gap-3 overflow-y-auto px-6 py-4 text-center text-sm text-neutral-400">
     {children}
   </div>
 );

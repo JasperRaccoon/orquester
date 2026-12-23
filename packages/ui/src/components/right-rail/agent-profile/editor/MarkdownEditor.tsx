@@ -261,7 +261,7 @@ export const MarkdownWriteView: React.FC<MarkdownWriteViewProps> = ({
         ) : null}
         {model.keptKeys.length > 0 ? (
           <p className="text-[11px] leading-4 text-neutral-500">
-            Other keys kept as they are: <span className="font-mono text-neutral-400">{model.keptKeys.join(", ")}</span>
+            Other keys kept as they are: <span className="font-mono text-neutral-400 [overflow-wrap:anywhere]">{model.keptKeys.join(", ")}</span>
           </p>
         ) : null}
         {files && files.length > 0 ? (
@@ -278,7 +278,7 @@ export const MarkdownWriteView: React.FC<MarkdownWriteViewProps> = ({
           </div>
         ) : null}
       </div>
-      <div className="flex min-h-[260px] flex-1 flex-col gap-1.5">
+      <div className="flex min-h-[260px] flex-1 flex-col gap-1.5 short:min-h-[11rem]">
         <div className="flex items-baseline justify-between gap-2">
           {/* The editor names itself (`aria-label`): a <label> cannot point at CodeMirror's group. */}
           <span aria-hidden className="text-xs font-medium text-neutral-300">

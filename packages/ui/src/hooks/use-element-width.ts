@@ -23,10 +23,15 @@ export function useElementWidth<T extends HTMLElement, V = number>(
   const selectRef = useRef(select);
   selectRef.current = select;
 
-  const ref = useCallback((node: T | null) => {
+  // The element last handed to the ref, so the effect below can observe it
+  // again: React 18's StrictMode (dev) runs effect cleanups and re-runs the
+  // effects once on mount, but not ref callbacks, so an observer set up only
+  // in the ref would stay disconnected for the element's whole life.
+  const nodeRef = useRef<T | null>(null);
+
+  const observe = useCallback((node: T) => {
     observer.current?.disconnect();
     observer.current = null;
-    if (node === null) return;
     const measure = () => {
       const width = Math.round(node.getBoundingClientRect().width);
       const next = (selectRef.current ? selectRef.current(width) : width) as V;
@@ -39,13 +44,26 @@ export function useElementWidth<T extends HTMLElement, V = number>(
     observer.current.observe(node);
   }, []);
 
-  useEffect(
-    () => () => {
+  const ref = useCallback(
+    (node: T | null) => {
+      nodeRef.current = node;
+      if (node === null) {
+        observer.current?.disconnect();
+        observer.current = null;
+        return;
+      }
+      observe(node);
+    },
+    [observe]
+  );
+
+  useEffect(() => {
+    if (nodeRef.current !== null && observer.current === null) observe(nodeRef.current);
+    return () => {
       observer.current?.disconnect();
       observer.current = null;
-    },
-    []
-  );
+    };
+  }, [observe]);
 
   return [ref, value];
 }

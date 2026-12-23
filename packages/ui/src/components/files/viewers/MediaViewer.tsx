@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useObjectUrl } from "../../../hooks";
+import { ViewerMessage } from "../FileHeader";
 
 type MediaKind = "audio" | "video";
 
@@ -25,18 +26,20 @@ const BufferedMedia: React.FC<{
   fetchBytes: (path: string, signal?: AbortSignal) => Promise<ArrayBuffer>;
 }> = ({ kind, path, mime, fetchBytes }) => {
   const { url, loading, error } = useObjectUrl(fetchBytes, path, mime, true);
-  if (loading) return <p className="p-3 text-xs text-neutral-600">Loading…</p>;
-  if (error || !url) return <p className="p-3 text-xs text-danger">Could not load media.</p>;
+  if (loading) return <ViewerMessage>Loading…</ViewerMessage>;
+  if (error || !url) return <ViewerMessage tone="error">Could not load this file.</ViewerMessage>;
   return <MediaElement kind={kind} src={url} />;
 };
 
 const MediaElement: React.FC<{ kind: MediaKind; src: string }> = ({ kind, src }) => {
   // A load the browser can't play (a codec it lacks, a failed request) leaves a dead player.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  if (failedSrc === src) return <p className="p-3 text-xs text-danger">This file can't be played here.</p>;
+  if (failedSrc === src) {
+    return <ViewerMessage tone="error">This file can't be played here. Download it to play it in another app.</ViewerMessage>;
+  }
   const onError = () => setFailedSrc(src);
   return (
-    <div className="flex h-full min-h-0 items-center justify-center bg-neutral-900 p-4">
+    <div className="flex h-full min-h-0 items-center justify-center bg-neutral-900 p-2 sm:p-4">
       {kind === "video" ? (
         <video src={src} controls playsInline preload="metadata" onError={onError} className="max-h-full max-w-full" />
       ) : (

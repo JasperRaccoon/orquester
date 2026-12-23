@@ -5,7 +5,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { TERMINAL_SCROLLBACK_LINES } from "@orquester/api";
 import { useApi } from "../../context/orquester-context";
-import { useIsDesktop } from "../../hooks";
+import { useIsDesktop, useMediaQuery } from "../../hooks";
+import { cn } from "../../lib/cn";
 import { useAppStore, useTerminalFontSize } from "../../store/app";
 import { uploadFilesToSession, type UploadStatus } from "../../lib/session-upload";
 // This view only ever renders the `"session"` tab arm, so its "is this an
@@ -134,14 +135,22 @@ export const TerminalView: React.FC<{
   fontSizeRef.current = fontSize;
   // Same ref trick (avoid re-running the terminal effect): on mobile a bare Enter
   // from the soft keyboard inserts a newline instead of submitting — see onData.
+  // "Soft keyboard" means the touch key bar is up (MobileKeyBar: the phone
+  // layout, or any coarse-pointer device such as a phone in landscape), since
+  // its ↵ key is how such a user submits.
   const isDesktop = useIsDesktop();
-  const isDesktopRef = useRef(isDesktop);
-  isDesktopRef.current = isDesktop;
+  const coarse = useMediaQuery("(pointer: coarse)");
+  const softKeys = !isDesktop || coarse;
+  const softKeysRef = useRef(softKeys);
+  softKeysRef.current = softKeys;
   const fitRef = useRef<FitAddon | null>(null);
   // Drag-over highlight + a short-lived inline status line (uploading / errors).
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState<UploadStatus | null>(null);
   const [menu, setMenu] = useState<TerminalMenu | null>(null);
+  // Scrolled up into the history: a "jump to latest" pill offers the way back
+  // (a touch user has no right-click menu or End key to do it).
+  const [scrolledBack, setScrolledBack] = useState(false);
 
   // Upload dropped/pasted files, then inject all returned paths in one input.
   // Stored in a ref so the (effect-mounted) DOM listeners always see the latest
@@ -686,7 +695,7 @@ export const TerminalView: React.FC<{
       // sendSessionInput directly, bypassing this handler, so it sends a real CR.
       // Shells keep Enter = run, and desktop is unaffected.
       if (
-        !isDesktopRef.current &&
+        softKeysRef.current &&
         isLegacyAgentTerminal(session) &&
         (data === "\r" || data === "\n")
       ) {
@@ -695,6 +704,17 @@ export const TerminalView: React.FC<{
       }
       void api.sendSessionInput(session.id, data);
     });
+
+    // Track whether the viewport sits above the newest output. Checked on
+    // scroll and after each parsed write (output arriving while scrolled up
+    // moves the bottom away without a scroll event); the setter bails on an
+    // unchanged boolean, so this re-renders only at the transitions.
+    const noteScrollPosition = () => {
+      const buffer = term.buffer.active;
+      setScrolledBack(buffer.viewportY < buffer.baseY);
+    };
+    const scrollSub = term.onScroll(noteScrollPosition);
+    const writeSub = term.onWriteParsed(noteScrollPosition);
 
     const resizeObserver = new ResizeObserver(() => applyFit());
     resizeObserver.observe(container);
@@ -800,6 +820,8 @@ export const TerminalView: React.FC<{
         cancelAnimationFrame(repaintRaf);
       }
       inputSub.dispose();
+      scrollSub.dispose();
+      writeSub.dispose();
       firstRenderFit.dispose();
       resizeObserver.disconnect();
       term.dispose();
@@ -907,18 +929,43 @@ export const TerminalView: React.FC<{
     <div className="relative h-full w-full">
       <div ref={containerRef} className="h-full w-full overflow-hidden bg-[#0a0a0a] p-2" />
       {dragging && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded ring-2 ring-inset ring-blue-400/70 bg-blue-400/10">
-          <span className="rounded bg-zinc-900/80 px-3 py-1 text-xs text-zinc-100">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded bg-info-soft/30 ring-2 ring-inset ring-info/70">
+          <span className="rounded bg-neutral-900/90 px-3 py-1 text-xs text-neutral-100">
             Drop to attach to this session
           </span>
         </div>
       )}
+      {/* Always mounted so it can fade/slide in and out (150–200ms). */}
+      <button
+        type="button"
+        aria-label="Jump to latest output"
+        title="Jump to latest output"
+        aria-hidden={!scrolledBack}
+        tabIndex={scrolledBack ? 0 : -1}
+        // Keep the soft keyboard (and xterm's focus) where it is.
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={() => {
+          termRef.current?.scrollToBottom();
+          termRef.current?.focus();
+        }}
+        className={cn(
+          "absolute bottom-3 right-4 z-10 inline-flex h-8 items-center gap-1.5 rounded-full border border-neutral-700 bg-neutral-900/95 px-3 text-xs text-neutral-200 shadow-lg shadow-black/30",
+          "transition-[opacity,transform,background-color] duration-200 ease-out hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 motion-reduce:transition-none coarse:h-10 coarse:px-4",
+          scrolledBack && !dragging ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0"
+        )}
+      >
+        <ArrowDownToLine size={14} aria-hidden />
+        Latest
+      </button>
       {status && status.kind === "uploading" ? (
-        <div className="pointer-events-none absolute bottom-2 left-2 w-80 max-w-[calc(100%-1rem)] rounded-md border border-neutral-700/80 bg-neutral-900/95 px-3 py-2 shadow-lg shadow-black/30 backdrop-blur">
+        <div className="pointer-events-none absolute bottom-2 left-2 w-80 max-w-[calc(100%-1rem)] rounded-md border border-neutral-700/80 bg-neutral-900/95 px-3 py-2 shadow-lg shadow-black/30">
           <UploadProgressBar progress={status.progress} label="Attaching" />
         </div>
       ) : status ? (
-        <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-red-500/90 px-2 py-1 text-xs text-white">
+        <div
+          role="status"
+          className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-1rem)] rounded border border-danger-800 bg-danger-soft px-2 py-1 text-xs text-danger [overflow-wrap:anywhere]"
+        >
           {status.text}
         </div>
       ) : null}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronRight,
   ExternalLink,
@@ -120,6 +120,20 @@ export const PluginsSettings: React.FC = () => {
   const [pending, setPending] = useState<{ pluginId: PluginId; action: PluginAction } | null>(null);
   const [actionError, setActionError] = useState<ActionError | null>(null);
   const [confirmEnable, setConfirmEnable] = useState<PluginInfo | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  // Below `lg` the detail stacks under the whole list: picking a plugin brings
+  // its detail into view instead of leaving it a long scroll away.
+  const [revealDetail, setRevealDetail] = useState(0);
+  useEffect(() => {
+    if (revealDetail === 0 || typeof window === "undefined") return;
+    if (window.matchMedia?.("(min-width: 1024px)").matches) return;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    detailRef.current?.scrollIntoView?.({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  }, [revealDetail]);
+  const showDetail = (id: PluginId) => {
+    setSelectedId(id);
+    setRevealDetail((n) => n + 1);
+  };
 
   // boxes: the New project dialog's "Set up more…" opens this page on the plugin.
   const boxesFocus = useBoxesSettingsFocus();
@@ -204,8 +218,9 @@ export const PluginsSettings: React.FC = () => {
               }
             }}
             className={cn(
-              "h-8 w-full rounded-md border border-neutral-800 bg-neutral-900 pl-8 pr-7 text-sm text-neutral-100",
-              "placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none",
+              "h-8 w-full rounded-md border border-neutral-800 bg-neutral-900 pl-8 pr-8 text-sm text-neutral-100 coarse:h-10",
+              "placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none coarse:placeholder:text-sm",
+              "focus-visible:ring-1 focus-visible:ring-neutral-600",
               "[&::-webkit-search-cancel-button]:hidden"
             )}
           />
@@ -214,7 +229,7 @@ export const PluginsSettings: React.FC = () => {
               type="button"
               aria-label="Clear plugin search"
               onClick={() => setQuery("")}
-              className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 hover:text-neutral-200"
+              className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-8 coarse:w-8"
             >
               <X size={12} />
             </button>
@@ -262,6 +277,7 @@ export const PluginsSettings: React.FC = () => {
                     selected={selected?.id === plugin.id}
                     pending={pendingFor(plugin)}
                     onSelect={() => setSelectedId(plugin.id)}
+                    onOpen={() => showDetail(plugin.id)}
                     onToggle={(enabled) => toggle(plugin, enabled)}
                   />
                 ))}
@@ -270,16 +286,18 @@ export const PluginsSettings: React.FC = () => {
           </SettingsCard>
 
           {selected && (
-            <PluginDetail
-              plugin={selected}
-              pending={pendingFor(selected)}
-              error={actionError?.pluginId === selected.id ? actionError : null}
-              onToggle={(enabled) => toggle(selected, enabled)}
-              onEngine={(engine) => chooseEngine(selected, engine)}
-              onCheck={() => api && void run(selected, "check", () => api.checkPluginUpdates(selected.id))}
-              onRollback={() => api && void run(selected, "rollback", () => api.rollbackPlugin(selected.id))}
-              onRemove={() => api && void run(selected, "remove", () => api.removePluginDownloads(selected.id))}
-            />
+            <div ref={detailRef} className="min-w-0 scroll-mt-2 md:scroll-mt-12">
+              <PluginDetail
+                plugin={selected}
+                pending={pendingFor(selected)}
+                error={actionError?.pluginId === selected.id ? actionError : null}
+                onToggle={(enabled) => toggle(selected, enabled)}
+                onEngine={(engine) => chooseEngine(selected, engine)}
+                onCheck={() => api && void run(selected, "check", () => api.checkPluginUpdates(selected.id))}
+                onRollback={() => api && void run(selected, "rollback", () => api.rollbackPlugin(selected.id))}
+                onRemove={() => api && void run(selected, "remove", () => api.removePluginDownloads(selected.id))}
+              />
+            </div>
           )}
         </div>
       )}
@@ -300,34 +318,39 @@ export const PluginsSettings: React.FC = () => {
   );
 };
 
-/** One list entry: identity, status badge, the toggle; clicking selects it. */
+/**
+ * One list entry: identity, status badge, the toggle; clicking selects it.
+ * `onOpen` is the entry itself being picked (not its switch), which also
+ * scrolls a stacked detail into view.
+ */
 const PluginRow: React.FC<{
   plugin: PluginInfo;
   selected: boolean;
   pending: PluginAction | null;
   onSelect: () => void;
+  onOpen: () => void;
   onToggle: (enabled: boolean) => void;
-}> = ({ plugin, selected, pending, onSelect, onToggle }) => {
+}> = ({ plugin, selected, pending, onSelect, onOpen, onToggle }) => {
   const controls = pluginControls(plugin, pending !== null);
   return (
     <li
       onClick={onSelect}
       className={cn(
-        "flex cursor-pointer items-center gap-3 px-3 py-3 transition-colors",
-        selected ? "bg-neutral-800/60" : "hover:bg-neutral-800/30"
+        "flex cursor-pointer items-center gap-3 px-3 py-3 transition-colors duration-150",
+        selected ? "bg-neutral-800/60" : "hover:bg-neutral-800/30 active:bg-neutral-800/50"
       )}
     >
       <button
         type="button"
         aria-current={selected ? "true" : undefined}
         aria-label={`Show ${plugin.name}`}
-        onClick={onSelect}
+        onClick={onOpen}
         className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
       >
         <PluginTile plugin={plugin} />
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="text-sm font-medium text-neutral-100">{plugin.name}</span>
+            <span className="min-w-0 text-sm font-medium text-neutral-100 [overflow-wrap:anywhere]">{plugin.name}</span>
             {plugin.platform === "unsupported" ? (
               <Badge>Unavailable</Badge>
             ) : plugin.job === "installing" ? (
@@ -340,7 +363,7 @@ const PluginRow: React.FC<{
               plugin.current && <Badge tone="ok">Installed</Badge>
             )}
           </span>
-          <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-neutral-500">
+          <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-neutral-500">
             {plugin.description}
           </span>
         </span>
@@ -402,10 +425,10 @@ const PluginDetail: React.FC<{
   return (
     <div className="space-y-6">
       <SettingsCard>
-        <div className="flex gap-4 px-4 py-4">
+        <div className="flex gap-4 px-4 py-4 max-[359px]:gap-3 max-[359px]:px-3.5">
           <PluginTile plugin={plugin} large />
           <div className="min-w-0 space-y-1">
-            <h3 className="text-base font-semibold text-neutral-100">{plugin.name}</h3>
+            <h3 className="text-base font-semibold text-neutral-100 [overflow-wrap:anywhere]">{plugin.name}</h3>
             <p className="text-sm leading-relaxed text-neutral-400">{plugin.description}</p>
           </div>
         </div>
@@ -417,7 +440,7 @@ const PluginDetail: React.FC<{
                 href={sourceHref}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-neutral-300 underline underline-offset-2 hover:text-neutral-100"
+                className="inline-flex max-w-full items-center gap-1 rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-2.5 coarse:py-2.5"
               >
                 {plugin.source.label}
                 <ExternalLink size={11} />
@@ -623,8 +646,11 @@ const SecretFilesPluginSection: React.FC<{ enabled: boolean }> = ({ enabled }) =
           ) : (
             <ul aria-label="Secret file vaults" className="divide-y divide-neutral-800/80">
               {rows.map((row) => (
-                <li key={`${row.workspace}\u0000${row.repoKey}`} className="flex items-center gap-3 px-4 py-2.5">
-                  <div className="min-w-0 flex-1">
+                <li
+                  key={`${row.workspace}\u0000${row.repoKey}`}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5"
+                >
+                  <div className="min-w-0 flex-1 basis-40">
                     <p className="truncate text-sm text-neutral-100" title={row.repoKey}>
                       {row.label}
                     </p>

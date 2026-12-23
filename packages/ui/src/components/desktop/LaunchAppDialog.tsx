@@ -22,7 +22,7 @@ import {
 
 import type { DesktopSuggestionsResponse, RecentLaunch } from "@orquester/api";
 
-import { useIsDesktop } from "../../hooks/use-media-query";
+import { useIsDesktop, useMediaQuery } from "../../hooks/use-media-query";
 import { cn } from "../../lib/cn";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { useAppStore, type LaunchDialogTarget } from "../../store/app";
@@ -72,7 +72,9 @@ const SUGGESTION_ICONS: Record<LaunchSuggestion["kind"], React.ReactNode> = {
 
 const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void }> = ({ target, onClose }) => {
   const ids = useId();
-  const touch = !useIsDesktop();
+  // Touch sizing: the phone layout, and any coarse pointer (a phone in landscape gets the wide layout).
+  const coarse = useMediaQuery("(pointer: coarse)");
+  const touch = !useIsDesktop() || coarse;
   const api = useAppStore((s) => s.api);
   const allDesktops = useAppStore((s) => s.desktops);
   const createDesktopWithApp = useAppStore((s) => s.createDesktopWithApp);
@@ -198,16 +200,18 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
     }
   };
 
-  const inputSize = touch ? "h-10 text-[15px]" : undefined;
+  // 16px: a smaller field makes iOS zoom the page on focus.
+  const inputSize = touch ? "h-10 text-base" : undefined;
 
   return (
     <Modal
       open
       onClose={onClose}
       className={cn(
-        "max-w-lg sm:max-h-[90vh]",
-        // Full-screen sheet on phones.
-        "max-sm:fixed max-sm:inset-0 max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none max-sm:border-0"
+        "max-w-lg sm:max-h-[90dvh]",
+        // Full-screen sheet on phones, clear of the notch and the home bar.
+        "max-sm:fixed max-sm:inset-0 max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none max-sm:border-0",
+        "max-sm:pb-[env(safe-area-inset-bottom)] max-sm:pt-[env(safe-area-inset-top)]"
       )}
     >
       <form
@@ -232,7 +236,10 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
                   type="button"
                   onClick={() => applyRecent(launch)}
                   title={launch.cwd ? `${launch.command}\nin ${launch.cwd}` : launch.command}
-                  className="flex max-w-full items-center gap-1 truncate rounded bg-neutral-800 px-1.5 py-0.5 text-[11px] text-neutral-300 ring-1 ring-transparent transition-colors hover:bg-neutral-700 hover:text-neutral-100"
+                  className={cn(
+                    "flex max-w-full items-center gap-1 truncate rounded bg-neutral-800 px-1.5 py-0.5 text-[11px] text-neutral-300 ring-1 ring-transparent transition-colors hover:bg-neutral-700 hover:text-neutral-100 focus:outline-none focus-visible:ring-neutral-500",
+                    touch && "min-h-8 px-2 text-xs"
+                  )}
                 >
                   <History size={11} aria-hidden className="shrink-0 text-neutral-500" />
                   <span className="truncate font-mono">{launch.command}</span>
@@ -273,7 +280,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
                 <ul
                   id={`${ids}-suggestions`}
                   role="listbox"
-                  className="absolute left-0 right-0 top-full z-10 mt-1 max-h-64 overflow-y-auto rounded-md border border-neutral-800 bg-neutral-900 p-1 shadow-xl shadow-black/40"
+                  className="absolute left-0 right-0 top-full z-10 mt-1 max-h-64 overflow-y-auto overscroll-contain short:max-h-40 rounded-md border border-neutral-800 bg-neutral-900 p-1 shadow-xl shadow-black/40"
                 >
                   {ranked.map((item, index) => (
                     <li
@@ -385,7 +392,10 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
                             return next;
                           })
                         }
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-800 hover:text-neutral-100"
+                        className={cn(
+                          "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                          touch && "h-10 w-10"
+                        )}
                       >
                         {revealed.has(row.id) ? <EyeOff size={13} /> : <Eye size={13} />}
                       </button>
@@ -394,7 +404,10 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
                         aria-label="Remove variable"
                         title="Remove variable"
                         onClick={() => setEnvRows((rows) => rows.filter((r) => r.id !== row.id))}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-800 hover:text-danger"
+                        className={cn(
+                          "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-danger focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                          touch && "h-10 w-10"
+                        )}
                       >
                         <Trash2 size={13} />
                       </button>
@@ -431,12 +444,15 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
                 type="button"
                 aria-expanded={advancedOpen}
                 onClick={() => setAdvancedOpen((open) => !open)}
-                className="flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-200"
+                className={cn(
+                  "flex items-center gap-1 rounded text-xs text-neutral-400 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  touch && "-mx-1 min-h-10 px-1"
+                )}
               >
                 <ChevronRight
                   size={12}
                   aria-hidden
-                  className={cn("transition-transform", advancedOpen && "rotate-90")}
+                  className={cn("transition-transform duration-150 motion-reduce:transition-none", advancedOpen && "rotate-90")}
                 />
                 Advanced
               </button>
@@ -504,7 +520,7 @@ const LaunchAppForm: React.FC<{ target: LaunchDialogTarget; onClose: () => void 
           <Button type="button" variant="outline" onClick={onClose} className={cn(touch && "h-10 flex-1")}>
             Cancel
           </Button>
-          <Button type="submit" disabled={submitting} className={cn(touch && "h-10 flex-1")}>
+          <Button type="submit" disabled={submitting} className={cn("whitespace-nowrap", touch && "h-10 flex-1")}>
             {submitting ? (
               <Loader2 size={14} aria-hidden className="animate-spin" />
             ) : (

@@ -93,7 +93,7 @@ import { Badge, EmptyState, Notice, SegmentedControl, SettingRow, SettingsPage, 
 const ANDROID_LICENCE_URL = "https://developer.android.com/studio/terms";
 
 const selectClass =
-  "h-7 min-w-0 max-w-full rounded-md border border-neutral-700 bg-neutral-900 px-1.5 text-base text-neutral-100 disabled:opacity-50 sm:text-xs";
+  "h-7 min-w-0 max-w-full rounded-md border border-neutral-700 bg-neutral-900 px-1.5 text-base text-neutral-100 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50 sm:text-xs";
 
 /** What the page's controls share: the saver, and which control is saving now. */
 interface SaveContext {
@@ -193,7 +193,7 @@ const TextField: React.FC<{
   return (
     <Input
       aria-label={label}
-      className="h-7 w-48 text-xs"
+      className="h-7 w-48 max-w-full text-xs"
       placeholder={placeholder}
       value={text}
       disabled={disabled || ctx.saving === id}
@@ -244,7 +244,7 @@ const ProfilesRow: React.FC<{ platform: DevicePlatform; settings: DevicesSetting
               disabled={disabled || ctx.saving === key}
               onClick={() => ctx.save(key, profilesPatch(settings, platform, profile.id, !on))}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors coarse:min-h-9 coarse:px-3",
                 "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50",
                 on
                   ? "border-neutral-600 bg-neutral-800 text-neutral-100"
@@ -305,7 +305,11 @@ const SetupProgress: React.FC<{ platform: DevicePlatform }> = ({ platform }) => 
             <li key={step.id} className="flex items-start gap-2 text-xs">
               <span className="mt-0.5 shrink-0">{STEP_ICON[step.icon]}</span>
               <span className={cn(step.icon === "pending" || step.icon === "skipped" ? "text-neutral-500" : "text-neutral-300")}>{step.label}</span>
-              {step.detail && <span className="min-w-0 truncate text-neutral-500">{step.detail}</span>}
+              {step.detail && (
+                <span className="min-w-0 truncate text-neutral-500" title={step.detail}>
+                  {step.detail}
+                </span>
+              )}
             </li>
           ))}
         </ol>
@@ -455,7 +459,9 @@ const HostsSection: React.FC<{ hosts: readonly DeviceHostSummary[]; settings: De
             label={
               <span className="inline-flex min-w-0 items-center gap-1.5">
                 {row.order !== null ? <span className="shrink-0 text-[11px] tabular-nums text-neutral-500">{row.order}.</span> : null}
-                <span className="truncate">{row.label}</span>
+                <span className="truncate" title={row.label}>
+                  {row.label}
+                </span>
               </span>
             }
             icon={row.owner === "rented" ? <Server size={14} /> : <Laptop size={14} />}
@@ -851,7 +857,11 @@ const AgentsSection: React.FC<{ settings: DevicesSettingsValue; ctx: SaveContext
         description={
           <>
             Agent chats get the device tools (list, open, drive, screenshot, close) while a platform is on.{" "}
-            <button type="button" className="text-neutral-300 underline underline-offset-2 hover:text-neutral-100" onClick={() => openSettings("agent-tools")}>
+            <button
+              type="button"
+              className="rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              onClick={() => openSettings("agent-tools")}
+            >
               Agent tools settings
             </button>
           </>
@@ -930,7 +940,7 @@ const FleetSection: React.FC<{ settings: DevicesSettingsValue; ctx: SaveContext 
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="flex items-center gap-1.5 rounded text-sm font-medium text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        className="-mx-1 flex items-center gap-1.5 rounded px-1 text-sm font-medium text-neutral-200 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10"
       >
         <ChevronRight size={14} className={cn("text-neutral-500 transition-transform", open && "rotate-90")} aria-hidden />
         Fleet (preview)
@@ -1105,9 +1115,10 @@ export const DevicesSettings: React.FC = () => {
           tone="info"
           title="Device simulators is off"
           action={
-            <button type="button" className="text-xs text-neutral-200 underline" onClick={() => openSettings("plugins")}>
+            // The same affordance as Machines' "Open Plugins".
+            <Button size="sm" variant="outline" onClick={() => openSettings("plugins")}>
               Open Plugins
-            </button>
+            </Button>
           }
         >
           Turn the plugin on in Settings → Plugins to run devices.

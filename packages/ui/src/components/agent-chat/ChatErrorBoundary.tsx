@@ -70,7 +70,7 @@ export class ChatErrorBoundary extends React.Component<ChatErrorBoundaryProps, {
         <button
           type="button"
           onClick={this.reset}
-          className="flex items-center gap-1.5 rounded-md border border-neutral-700 px-2.5 py-1.5 text-xs text-neutral-300 transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-neutral-100"
+          className="ac-press flex items-center gap-1.5 rounded-md border border-neutral-700 px-2.5 py-1.5 text-xs text-neutral-300 transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10 coarse:px-3.5 coarse:text-sm"
         >
           <RotateCcw size={13} />
           Try again

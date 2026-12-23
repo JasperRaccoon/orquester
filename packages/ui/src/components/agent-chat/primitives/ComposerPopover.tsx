@@ -99,8 +99,15 @@ export function ComposerPopover({
     const element = triggerRef.current;
     if (!element) return;
     const rect = element.getBoundingClientRect();
-    const spaceAbove = rect.top - MARGIN;
-    const spaceBelow = window.innerHeight - rect.bottom - MARGIN;
+    // The room that is actually visible: with a phone's keyboard up only the
+    // visual viewport shrinks, so the layout viewport overstates it and a
+    // panel sized from it would sit under the keyboard. The panel's own
+    // `bottom` stays in layout-viewport terms, like the trigger's rect.
+    const visual = window.visualViewport;
+    const visibleTop = visual?.offsetTop ?? 0;
+    const visibleBottom = visual ? visual.offsetTop + visual.height : window.innerHeight;
+    const spaceAbove = rect.top - visibleTop - MARGIN;
+    const spaceBelow = visibleBottom - rect.bottom - MARGIN;
     // Upwards by default: every caller sits in a bottom-pinned bar.
     const openUp = spaceAbove >= 200 || spaceAbove >= spaceBelow;
     const maxWidth = Math.max(180, window.innerWidth - MARGIN * 2);
@@ -190,11 +197,14 @@ export function ComposerPopover({
     document.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("resize", onReflow);
     window.addEventListener("scroll", onReflow, true);
+    // The keyboard opening or closing resizes only the visual viewport.
+    window.visualViewport?.addEventListener("resize", onReflow);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("resize", onReflow);
       window.removeEventListener("scroll", onReflow, true);
+      window.visualViewport?.removeEventListener("resize", onReflow);
     };
   }, [close, open, setOpenState, updatePosition]);
 
@@ -263,7 +273,7 @@ export function ComposerMenuRow({
       role="menuitem"
       data-selected={selected ? "true" : undefined}
       className={cn(
-        "ac-press flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left",
+        "ac-press flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left coarse:py-2.5",
         "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
         "disabled:pointer-events-none disabled:opacity-40",
         selected

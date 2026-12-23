@@ -2,6 +2,7 @@ import React from "react";
 import { Bot, Boxes, Layers, Server, type LucideIcon } from "lucide-react";
 import type { SystemProcessInfo, SystemProcessRole, SystemProcessesResponse } from "@orquester/api";
 import { cn } from "../../lib/cn";
+import { CARD_GRID } from "./HostResourceCards";
 import { coreProcesses, managedTotals } from "./process-table";
 import { formatBytes, formatCpu, formatDuration } from "./system-format";
 
@@ -60,27 +61,39 @@ const CoreCard: React.FC<{
       onClick={() => proc && onSelect(proc.pid)}
       title={proc ? `${ROLE_ABOUT[role]} Show PID ${proc.pid} in the process list.` : ROLE_ABOUT[role]}
       className={cn(
-        "group relative flex min-w-0 flex-col gap-2.5 overflow-hidden rounded-xl border px-3.5 py-3 text-left transition-colors",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-info",
+        "group relative flex min-w-0 flex-col gap-2.5 overflow-hidden rounded-xl border px-3.5 py-3 text-left",
+        "transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-info",
         selected
           ? "border-info/60 bg-info-soft/25"
-          : "border-info-900/50 bg-info-soft/10 hover:border-info-900 hover:bg-info-soft/20",
+          : "border-info-900/50 bg-info-soft/10 hover:border-info-900 hover:bg-info-soft/20 active:bg-info-soft/30",
         !proc && "cursor-default border-danger-900/60 bg-danger-soft/15"
       )}
     >
-      <span aria-hidden className={cn("absolute inset-y-0 left-0 w-0.5", proc ? "bg-info" : "bg-danger")} />
-      <div className="flex items-center gap-2">
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-info-soft/40 text-info">
+      <div className="flex min-w-0 items-center gap-2">
+        <span
+          className={cn(
+            "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
+            proc ? "bg-info-soft/40 text-info" : "bg-danger-soft/40 text-danger"
+          )}
+        >
           <Icon size={15} />
         </span>
+        {/* The state shares the PID's line, so a narrow card never cuts the role's name. */}
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-neutral-100">{ROLE_LABEL[role]}</p>
-          <p className="truncate text-[10px] tabular-nums text-neutral-500">{proc ? `PID ${proc.pid}` : "—"}</p>
+          <p className="truncate text-sm font-medium text-neutral-100" title={ROLE_LABEL[role]}>
+            {ROLE_LABEL[role]}
+          </p>
+          <p className="flex min-w-0 items-center gap-1.5 text-[10px] tabular-nums text-neutral-500">
+            <span className="truncate">{proc ? `PID ${proc.pid}` : "—"}</span>
+            <span aria-hidden className="text-neutral-700">
+              ·
+            </span>
+            <span className="flex shrink-0 items-center gap-1 text-neutral-400">
+              <span className={cn("h-1.5 w-1.5 rounded-full", DOT[status.tone])} />
+              {status.label}
+            </span>
+          </p>
         </div>
-        <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-neutral-400">
-          <span className={cn("h-1.5 w-1.5 rounded-full", DOT[status.tone])} />
-          {status.label}
-        </span>
       </div>
       <div className="grid grid-cols-3 gap-2">
         <Stat label="CPU" value={formatCpu(proc?.cpuPercent)} />
@@ -113,12 +126,7 @@ export const OrquesterCore: React.FC<{
   if (core.tmux) roles.push("tmux");
 
   return (
-    <div
-      className={cn(
-        "grid gap-2 sm:grid-cols-2",
-        roles.length === 3 ? "xl:grid-cols-4" : roles.length === 2 ? "xl:grid-cols-3" : "xl:grid-cols-2"
-      )}
-    >
+    <div className={CARD_GRID}>
       {roles.map((role) => (
         <CoreCard
           key={role}

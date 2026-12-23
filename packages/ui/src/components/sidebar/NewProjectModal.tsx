@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   FolderGit2,
   FolderPlus,
   GitBranch,
@@ -177,7 +178,8 @@ const CategoryChip: React.FC<{ label: string; selected: boolean; onClick: () => 
     onClick={onClick}
     aria-pressed={selected}
     className={cn(
-      "rounded-full border px-2.5 py-1 text-[11px] transition-colors",
+      "rounded-full border px-2.5 py-1 text-[11px] transition-colors coarse:px-3 coarse:py-2 coarse:text-xs",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
       selected
         ? "border-neutral-500 bg-neutral-700 text-neutral-100"
         : "border-neutral-800 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200"
@@ -199,15 +201,16 @@ const TemplateCard: React.FC<{
     type="button"
     disabled={disabled}
     onClick={onClick}
-    title={disabledReason}
+    title={disabledReason ?? name}
     className={cn(
-      "flex flex-col items-center gap-2 rounded-lg border border-neutral-800 px-2 py-3 text-center transition-colors",
-      disabled ? "cursor-not-allowed opacity-40" : "hover:border-neutral-600 hover:bg-neutral-800/40"
+      "flex min-w-0 flex-col items-center gap-2 rounded-lg border border-neutral-800 px-2 py-3 text-center transition-colors",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+      disabled ? "cursor-not-allowed opacity-40" : "hover:border-neutral-600 hover:bg-neutral-800/40 active:bg-neutral-800/70"
     )}
   >
     <TemplateMark icon={icon} />
-    <span className="text-xs text-neutral-100">{name}</span>
-    {subtitle && <span className="text-[10px] text-neutral-500">{subtitle}</span>}
+    <span className="w-full truncate text-xs text-neutral-100">{name}</span>
+    {subtitle && <span className="w-full text-[10px] text-neutral-500 [overflow-wrap:anywhere]">{subtitle}</span>}
   </button>
 );
 
@@ -820,7 +823,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
     <Modal
       open={open}
       onClose={requestClose}
-      className={browsing ? "max-h-[80vh] max-w-2xl" : runsOn.enabled ? "max-w-lg" : "max-w-md"}
+      className={browsing ? "max-h-[min(80dvh,100%)] max-w-2xl" : runsOn.enabled ? "max-w-lg" : "max-w-md"}
     >
       <div className="flex min-h-0 w-full flex-col">
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-neutral-800 px-4">
@@ -854,7 +857,8 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
                     setCloneReview(false);
                   }}
                   className={cn(
-                    "flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors",
+                    "flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors coarse:py-2",
+                    "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
                     "disabled:cursor-not-allowed disabled:opacity-40",
                     mode === t.id ? "bg-neutral-700 text-neutral-100" : "text-neutral-400 hover:text-neutral-200"
                   )}
@@ -936,10 +940,11 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
                   <label className="text-xs text-neutral-400">Repository</label>
                   <Dropdown
                     width="w-[26rem]"
-                    triggerClassName="max-w-full"
+                    triggerClassName="w-full max-w-full"
                     trigger={
-                      <span className="flex h-8 w-full max-w-[26rem] items-center justify-between rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-sm text-neutral-200">
-                        <span className="truncate">{pickedRepoLabel}</span>
+                      <span className="flex h-8 w-full min-w-0 max-w-[26rem] items-center justify-between gap-2 rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-sm text-neutral-200 transition-colors hover:border-neutral-600 coarse:h-10">
+                        <span className="min-w-0 truncate">{pickedRepoLabel}</span>
+                        <ChevronDown size={14} aria-hidden className="shrink-0 text-neutral-500" />
                       </span>
                     }
                   >
@@ -951,7 +956,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
                           value={repoQuery}
                           placeholder="Search repositories…"
                           onChange={(e) => setRepoQuery(e.target.value)}
-                          className="h-7 w-full bg-transparent text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none"
+                          className="h-7 w-full bg-transparent text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none coarse:h-9 max-sm:text-base"
                         />
                       </div>
                     </div>
@@ -1067,9 +1072,11 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
                 <label className="text-xs text-neutral-400">Owner</label>
                 <Dropdown
                   width="w-[26rem]"
+                  triggerClassName="w-full max-w-full"
                   trigger={
-                    <span className="flex h-8 w-full max-w-[26rem] items-center justify-between rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-sm text-neutral-200">
-                      <span className="truncate">{ownerLabel}</span>
+                    <span className="flex h-8 w-full min-w-0 max-w-[26rem] items-center justify-between gap-2 rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-sm text-neutral-200 transition-colors hover:border-neutral-600 coarse:h-10">
+                      <span className="min-w-0 truncate">{ownerLabel}</span>
+                      <ChevronDown size={14} aria-hidden className="shrink-0 text-neutral-500" />
                     </span>
                   }
                 >
@@ -1172,7 +1179,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
                   <p className="px-1 py-3 text-xs text-neutral-600">No templates match.</p>
                 )}
                 {filteredTemplates.length > 0 && (
-                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-2 min-[380px]:grid-cols-3 sm:grid-cols-4">
                     {filteredTemplates.map((template) => (
                       <TemplateCard
                         key={template.id}
@@ -1211,9 +1218,9 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
               </button>
               <div className="flex items-center gap-2">
                 <TemplateMark icon={selectedTemplate.icon} size="sm" />
-                <span className="text-sm text-neutral-200">{selectedTemplate.name} — choose a flavor</span>
+                <span className="min-w-0 text-sm text-neutral-200 [overflow-wrap:anywhere]">{selectedTemplate.name} — choose a flavor</span>
               </div>
-              <div className="grid min-h-0 flex-1 grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
+              <div className="grid min-h-0 flex-1 grid-cols-2 content-start gap-2 overflow-y-auto min-[380px]:grid-cols-3 sm:grid-cols-4">
                 {selectedTemplate.variants.map((variant) => (
                   <TemplateCard
                     key={variant.id}
@@ -1285,7 +1292,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({ open, onClose,
             </div>
           )}
 
-          {error && <p className="text-xs text-danger">{error}</p>}
+          {error && <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">{error}</p>}
           {serverCloneFailed && !typedFallback && mode === "clone" && preset && (
             <Button size="sm" variant="outline" className="self-start" disabled={busy} onClick={cloneInTerminal}>
               Clone in a terminal instead

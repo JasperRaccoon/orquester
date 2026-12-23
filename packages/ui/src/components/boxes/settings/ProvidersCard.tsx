@@ -99,13 +99,13 @@ const ProviderRow: React.FC<{
 
   return (
     <div>
-      <div className="flex items-center gap-3 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
         <button
           type="button"
           aria-expanded={open}
           aria-label={`${provider.label} credentials`}
           onClick={onToggle}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          className="flex min-w-0 flex-1 basis-48 items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
         >
           <ProviderTile provider={provider} />
           <span className="min-w-0 flex-1">
@@ -130,13 +130,17 @@ const ProviderRow: React.FC<{
       </div>
 
       {windows && (
-        <div className="flex flex-wrap items-center gap-2 px-4 pb-3 pl-16 text-xs text-neutral-400">
+        <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-xs text-neutral-400 sm:pl-16">
           <MonitorCog size={12} aria-hidden className="text-neutral-500" />
           Windows image
           <Badge tone={windows.tone} title={windows.message ?? undefined}>
             {windows.label}
           </Badge>
-          {windows.message && <span className="min-w-0 truncate text-neutral-500">{windows.message}</span>}
+          {windows.message && (
+            <span className="min-w-0 truncate text-neutral-500" title={windows.message}>
+              {windows.message}
+            </span>
+          )}
           {windows.canPrepare && (
             <Button size="sm" variant="outline" className="ml-auto" disabled={preparing} onClick={() => void prepare()}>
               {preparing && <Loader2 size={12} className="animate-spin" />} Prepare Windows image
@@ -151,8 +155,9 @@ const ProviderRow: React.FC<{
   );
 };
 
+// 16px text on a phone, which iOS would otherwise zoom into on focus.
 const inputClass =
-  "w-full rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+  "w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-base text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 sm:text-sm";
 
 /**
  * A provider's credentials form. Fields start empty and secrets are masked:
@@ -247,7 +252,7 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
                 <textarea
                   {...common}
                   rows={4}
-                  className={cn(inputClass, "py-1.5 font-mono text-xs", field.secret && "[-webkit-text-security:disc]")}
+                  className={cn(inputClass, "py-1.5 font-mono sm:text-xs", field.secret && "[-webkit-text-security:disc]")}
                 />
               ) : (
                 <input
@@ -259,7 +264,7 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
                   // Keeps password managers from offering to save a provider key as a login.
                   data-1p-ignore
                   data-lpignore="true"
-                  className={cn(inputClass, "h-8")}
+                  className={cn(inputClass, "h-10 sm:h-8")}
                 />
               )}
             </FormField>
@@ -289,7 +294,7 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
               href={provider.credentialsUrl}
               target="_blank"
               rel="noreferrer"
-              className="ml-auto inline-flex items-center gap-1 text-xs text-neutral-400 underline underline-offset-2 hover:text-neutral-200"
+              className="ml-auto inline-flex items-center gap-1 rounded text-xs text-neutral-400 underline underline-offset-2 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5"
             >
               Get a key <ExternalLink size={11} />
             </a>

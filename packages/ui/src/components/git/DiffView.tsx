@@ -1,4 +1,5 @@
 import React, { useMemo } from "react";
+import { CircleSlash } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { parseUnifiedDiff, type DiffHunk, type DiffRow } from "./git-diff";
 
@@ -42,12 +43,20 @@ export const DiffHunks: React.FC<{ hunks: readonly DiffHunk[] }> = ({ hunks }) =
   </>
 );
 
+/**
+ * Line-number gutters: two of {@link LINE_NO} side by side, and the hunk
+ * header's spacer of the same total width. Narrower on a phone, where every
+ * pixel of the code column counts (four digits still fit).
+ */
+const LINE_NO = "w-9 px-0.5 text-right tabular-nums sm:w-10 sm:px-1";
+const GUTTER_W = "w-[4.5rem] sm:w-20";
+
 const DiffLine: React.FC<{ row: DiffRow }> = ({ row }) => {
   if (row.type === "hunk") {
     return (
       <div className="flex bg-neutral-900 text-neutral-500">
-        <span className="w-20 shrink-0 select-none border-r border-neutral-800" />
-        <span className="min-w-0 whitespace-pre-wrap break-words px-2">{row.text}</span>
+        <span className={cn(GUTTER_W, "shrink-0 select-none border-r border-neutral-800")} />
+        <span className="min-w-0 whitespace-pre-wrap px-2 [overflow-wrap:anywhere]">{row.text}</span>
       </div>
     );
   }
@@ -65,22 +74,22 @@ const DiffLine: React.FC<{ row: DiffRow }> = ({ row }) => {
       )}
     >
       <span className="flex shrink-0 select-none border-r border-neutral-800 text-neutral-600">
-        <span className="w-10 px-1 text-right tabular-nums">{row.oldNo ?? ""}</span>
-        <span className="w-10 px-1 text-right tabular-nums">{row.newNo ?? ""}</span>
+        <span className={LINE_NO}>{row.oldNo ?? ""}</span>
+        <span className={LINE_NO}>{row.newNo ?? ""}</span>
       </span>
       <span className="w-4 shrink-0 select-none text-center">
         {row.type === "add" ? "+" : row.type === "del" ? "-" : ""}
       </span>
-      <span className="min-w-0 whitespace-pre-wrap break-words pr-2">
+      <span className="min-w-0 whitespace-pre-wrap pr-2 [overflow-wrap:anywhere]">
         {row.text}
         {row.noNewline ? (
           <span
             role="img"
             aria-label="No newline at end of file"
             title="No newline at end of file"
-            className="ml-1 select-none text-neutral-600"
+            className="ml-1 inline-flex select-none align-[-1px] text-neutral-600"
           >
-            ⊘
+            <CircleSlash size={11} aria-hidden />
           </span>
         ) : null}
       </span>
@@ -89,5 +98,5 @@ const DiffLine: React.FC<{ row: DiffRow }> = ({ row }) => {
 };
 
 const Centered: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="flex flex-1 items-center justify-center text-sm text-neutral-600">{children}</div>
+  <div className="flex flex-1 items-center justify-center px-4 py-6 text-center text-sm text-neutral-600">{children}</div>
 );

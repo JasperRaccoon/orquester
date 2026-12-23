@@ -114,7 +114,7 @@ const ResumeSection: React.FC<{
             event.stopPropagation();
             setExpanded((v) => !v);
           }}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200 coarse:py-2 coarse:text-xs"
           aria-expanded={expanded}
         >
           {expanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
@@ -165,7 +165,7 @@ const ResumeSection: React.FC<{
               }
             >
               <span className="flex min-w-0 items-baseline gap-2">
-                <span className="min-w-0 flex-1 truncate">{conversation.title}</span>
+                <span className="min-w-0 flex-1 truncate">{conversation.title || "Untitled conversation"}</span>
                 <span className="shrink-0 text-[10px] text-neutral-600">
                   {relativeTime(conversation.updatedAt)}
                 </span>
@@ -330,7 +330,7 @@ const AgentRow: React.FC<{ agent: RegistryEntry; projectPath?: string; inBox?: b
           event.stopPropagation();
           setOptionsOpen((open) => !open);
         }}
-        className="mb-1 ml-8 mr-2 flex max-w-[calc(100%-2.5rem)] items-center gap-1 rounded px-1 py-0.5 text-left text-[11px] text-neutral-500 transition-colors hover:bg-neutral-800/60 hover:text-neutral-300"
+        className="mb-1 ml-8 mr-2 flex max-w-[calc(100%-2.5rem)] items-center gap-1 rounded px-1 py-0.5 text-left text-[11px] text-neutral-500 transition-colors hover:bg-neutral-800/60 hover:text-neutral-300 coarse:py-2 coarse:text-xs"
         title={optionsOpen ? "Hide launch options" : "Launch options"}
       >
         <SlidersHorizontal size={11} className="shrink-0" aria-hidden />
@@ -369,7 +369,7 @@ const AgentRow: React.FC<{ agent: RegistryEntry; projectPath?: string; inBox?: b
               onChange={(event) => setModelQuery(event.target.value)}
               placeholder="Search models…"
               aria-label={`Search ${agent.name} models`}
-              className="h-6 w-full rounded bg-neutral-900 px-1.5 text-[11px] text-neutral-200 outline-none ring-1 ring-neutral-700 placeholder:text-neutral-600 focus:ring-neutral-500"
+              className="h-6 w-full rounded bg-neutral-900 px-1.5 text-[11px] text-neutral-200 outline-none ring-1 ring-neutral-700 placeholder:text-neutral-600 focus:ring-neutral-500 coarse:h-9 max-sm:text-base"
             />
           ) : null}
           <div className="flex flex-wrap gap-1">
@@ -379,7 +379,7 @@ const AgentRow: React.FC<{ agent: RegistryEntry; projectPath?: string; inBox?: b
                 type="button"
                 onClick={() => setPreferredModel(agent.id, choice.slug)}
                 className={cn(
-                  "max-w-full truncate rounded px-1.5 py-0.5 text-[11px] transition-colors",
+                  "max-w-full truncate rounded px-1.5 py-0.5 text-[11px] transition-colors coarse:px-2.5 coarse:py-1.5 coarse:text-xs",
                   choice.slug === selectedModel
                     ? "bg-warn-500/15 text-warn-300 ring-1 ring-warn-500/40"
                     : "bg-neutral-800 text-neutral-400 ring-1 ring-transparent hover:bg-neutral-700 hover:text-neutral-200"
@@ -413,7 +413,7 @@ const AgentRow: React.FC<{ agent: RegistryEntry; projectPath?: string; inBox?: b
             type="button"
             onClick={() => setPreferredRuntimeMode(agent.id, mode)}
             className={cn(
-              "max-w-full truncate rounded px-1.5 py-0.5 text-[11px] transition-colors",
+              "max-w-full truncate rounded px-1.5 py-0.5 text-[11px] transition-colors coarse:px-2.5 coarse:py-1.5 coarse:text-xs",
               mode === runtimeMode
                 ? mode === "full-access"
                   ? "bg-danger-500/15 text-danger-300 ring-1 ring-danger-500/40"
@@ -438,7 +438,7 @@ const AgentRow: React.FC<{ agent: RegistryEntry; projectPath?: string; inBox?: b
               type="button"
               onClick={() => setPreferredAccount(agent.id, o.id)}
               className={cn(
-                "max-w-full truncate rounded px-1.5 py-0.5 text-[11px] transition-colors",
+                "max-w-full truncate rounded px-1.5 py-0.5 text-[11px] transition-colors coarse:px-2.5 coarse:py-1.5 coarse:text-xs",
                 o.id === selectedAccount
                   ? "bg-info-500/15 text-info-300 ring-1 ring-info-500/40"
                   : "bg-neutral-800 text-neutral-400 ring-1 ring-transparent hover:bg-neutral-700 hover:text-neutral-200"
@@ -533,7 +533,7 @@ const DesktopEntries: React.FC<{ projectPath: string; inVm?: boolean }> = ({ pro
                 event.stopPropagation();
                 void installDesktopHost();
               }}
-              className="mt-1.5 flex items-center gap-1.5 rounded bg-neutral-800 px-2 py-1 text-xs not-italic text-neutral-200 transition-colors hover:bg-neutral-700 disabled:cursor-default disabled:opacity-70"
+              className="mt-1.5 flex items-center gap-1.5 rounded bg-neutral-800 px-2 py-1 text-xs not-italic text-neutral-200 transition-colors hover:bg-neutral-700 disabled:cursor-default disabled:opacity-70 coarse:py-2"
             >
               {install.installing ? <LoaderCircle size={12} className="animate-spin" /> : <Download size={12} />}
               {install.installing ? "Installing… this can take a few minutes" : "Install desktop tools"}
@@ -555,7 +555,7 @@ const DesktopEntries: React.FC<{ projectPath: string; inVm?: boolean }> = ({ pro
                 event.stopPropagation();
                 void copyText(hint).then(() => setCopied(true));
               }}
-              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 coarse:h-9 coarse:w-9"
             >
               <Copy size={11} />
             </button>
@@ -683,7 +683,7 @@ export const NewTabMenu: React.FC = () => {
   const trigger = (
     // Opening the menu refreshes the desktop prerequisites: an install done
     // since connect shows up without a reconnect.
-    <IconButton label="New tab" className="app-no-drag" onClick={() => void loadDesktopHost()}>
+    <IconButton label="New tab" className="app-no-drag shrink-0 coarse:h-10 coarse:w-10" onClick={() => void loadDesktopHost()}>
       <Plus size={16} />
     </IconButton>
   );

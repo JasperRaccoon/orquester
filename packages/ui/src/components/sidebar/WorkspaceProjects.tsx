@@ -80,11 +80,12 @@ export const ProjectRow: React.FC<{
         type="button"
         onClick={onOpen}
         aria-current={active ? "page" : undefined}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        title={project.name}
+        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5"
       >
         <Box size={15} className={cn("shrink-0", active ? "text-neutral-300" : "text-neutral-500")} />
         {/* boxes: the name keeps at least 40% of the row; the badge's detail truncates first. */}
-        <span className={cn("flex-1 truncate", boxView && "min-w-[40%]", boxDestroyed && "text-neutral-500 line-through")}>
+        <span className={cn("min-w-0 flex-1 truncate", boxView && "min-w-[40%]", boxDestroyed && "text-neutral-500 line-through")}>
           {project.name}
         </span>
         {boxView ? <ProjectRowBoxBadge view={boxView} /> : null}
@@ -252,10 +253,15 @@ export const WorkspaceProjects: React.FC<{
       )}
 
       {loading && visibleProjects.length === 0 && (
-        <p className="px-2 py-1.5 text-xs text-neutral-600">Loading…</p>
+        <div role="status" aria-label="Loading projects" className="space-y-1 py-1">
+          <div className="h-7 animate-pulse rounded-lg bg-neutral-800/50 motion-reduce:animate-none" />
+          <div className="h-7 w-3/4 animate-pulse rounded-lg bg-neutral-800/40 motion-reduce:animate-none" />
+        </div>
       )}
       {!loading && visibleProjects.length === 0 && creating !== "folder" && (
-        <p className="px-2 py-1.5 text-xs text-neutral-600">No projects yet</p>
+        <p className="px-2 py-1.5 text-xs text-neutral-500">
+          No projects yet. Add one from the Workspaces + menu.
+        </p>
       )}
       {groups.length > 0 && (
         <div className="divide-y divide-neutral-800/60">
@@ -281,12 +287,15 @@ export const WorkspaceProjects: React.FC<{
 
       {other.length > 0 && (
         <div className={cn(groups.length > 0 && "pt-1")}>
-          <div className="flex items-center gap-2 px-2 pb-1 pt-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
-              Other projects
-            </span>
-            <span aria-hidden className="h-px flex-1 bg-neutral-800/80" />
-          </div>
+          {/* "Other" only reads right after the repo groups or above the to-do lists. */}
+          {(groups.length > 0 || creating === "todo" || todoLists.length > 0) && (
+            <div className="flex items-center gap-2 px-2 pb-1 pt-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                Other projects
+              </span>
+              <span aria-hidden className="h-px flex-1 bg-neutral-800/80" />
+            </div>
+          )}
           <div className="space-y-px">{other.map(renderRow)}</div>
         </div>
       )}
@@ -329,10 +338,11 @@ export const WorkspaceProjects: React.FC<{
                 <button
                   type="button"
                   onClick={() => openTodo(todo)}
-                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                  title={todo.name}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5"
                 >
                   <ListTodo size={15} className="shrink-0 text-neutral-500" />
-                  <span className="flex-1 truncate">{todo.name}</span>
+                  <span className="min-w-0 flex-1 truncate">{todo.name}</span>
                 </button>
                 <RowActionsButton
                   label={`Actions for ${todo.name}`}
@@ -354,6 +364,7 @@ export const WorkspaceProjects: React.FC<{
           y={menu.y}
           items={menuItems(menu.project)}
           onClose={() => setMenu(null)}
+          title={menu.project.name}
         />
       )}
 
@@ -363,6 +374,7 @@ export const WorkspaceProjects: React.FC<{
           y={todoMenu.y}
           items={todoMenuItems(todoMenu.todo)}
           onClose={() => setTodoMenu(null)}
+          title={todoMenu.todo.name}
         />
       )}
 

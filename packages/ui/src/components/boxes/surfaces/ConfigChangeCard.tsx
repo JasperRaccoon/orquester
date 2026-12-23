@@ -246,7 +246,7 @@ export const ConfigChangesDialog: React.FC<{
 }> = ({ open, projectName, changes, onClose }) => {
   const pending = changes.filter((change) => change.state === "pending").length;
   return (
-    <Modal open={open} onClose={onClose} className="max-h-[85vh] max-w-2xl">
+    <Modal open={open} onClose={onClose} className="max-h-[min(85dvh,100%)] max-w-2xl">
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3">
           <span className="truncate text-sm text-neutral-200">

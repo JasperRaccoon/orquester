@@ -672,10 +672,10 @@ describe("the Knowledge view", () => {
     const classes = (element: Element | null) => new Set((element?.getAttribute("class") ?? "").split(/\s+/));
     const running = { state: "running" as const, runId: "r1", mode: "update" as const, step: "pass2", progress: { done: 3, total: 10 }, pendingEntries: 0 };
     await act(async () => knowledgeStore.setState({ status: status({ entries: 2, linking: running }) }));
-    assert.ok(!classes(bar().querySelector('[role="progressbar"]')).has("max-md:hidden"), "shown on a phone without re-linking");
+    assert.ok(!classes(bar().querySelector('[role="progressbar"]')).has("[@container(width<40rem)]:hidden"), "shown on a phone without re-linking");
 
     await act(async () => knowledgeStore.setState({ status: status({ entries: 2, linking: running, relink: { pending: 89, done: 37, total: 126 } }) }));
-    assert.ok(classes(bar().querySelector('[role="progressbar"]')).has("max-md:hidden"), "below md, the progress bar steps aside for the re-linking");
+    assert.ok(classes(bar().querySelector('[role="progressbar"]')).has("[@container(width<40rem)]:hidden"), "in a narrow view, the progress bar steps aside for the re-linking");
     assert.ok(!classes(bar().querySelector('[role="progressbar"]')).has("hidden"), "still shown on a desktop");
     const relink = bar().querySelector("[data-knowledge-relink]");
     assert.ok(classes(relink).has("min-w-0") && !classes(relink).has("shrink-0"), "the re-linking may shrink");

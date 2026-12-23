@@ -23,7 +23,9 @@ import { ComposerMenuRow, ComposerPopover } from "../primitives/ComposerPopover"
 
 const CHIP =
   "ac-press inline-flex h-7 max-w-40 items-center gap-1 rounded-md px-2 text-xs " +
-  "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 " +
+  "coarse:h-10 coarse:gap-1.5 coarse:px-2.5 " +
+  "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800 " +
+  "aria-expanded:bg-neutral-800 aria-expanded:text-neutral-100 " +
   "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
   "disabled:pointer-events-none disabled:opacity-40";
 

@@ -207,7 +207,7 @@ export const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
       aria-label={`${label} details`}
       className="flex h-full w-full min-w-0 flex-col border-l border-neutral-800 bg-neutral-950"
     >
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-neutral-800 px-2">
+      <div className="flex min-h-10 shrink-0 items-center gap-1 border-b border-neutral-800 px-2">
         {onBack && (
           <IconButton label="Back" onClick={onBack}>
             <ArrowLeft size={14} />
@@ -219,7 +219,7 @@ export const KnowledgePanel: React.FC<KnowledgePanelProps> = ({
           <X size={14} />
         </IconButton>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         {load.status === "gone" && merging ? (
           <div className="flex items-center gap-2 py-6 text-sm text-neutral-500">
             <Loader2 size={14} className="motion-safe:animate-spin" /> Merging…
@@ -324,7 +324,7 @@ const EntryActions: React.FC<{
             href={url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-neutral-700 px-2.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-neutral-700 px-2.5 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-800 active:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:px-3.5"
           >
             <ExternalLink size={12} /> Open post
           </a>
@@ -373,7 +373,7 @@ const EntryDetailView: React.FC<{
           {entry.kind} · {LINK_STATE_TEXT[entry.linkState]}
         </Eyebrow>
         <h2 className="text-base font-semibold leading-snug text-neutral-100 [overflow-wrap:anywhere]">{entry.title || "Untitled"}</h2>
-        {(byline || date) && <p className="text-xs text-neutral-400">{[byline, date].filter(Boolean).join(" · ")}</p>}
+        {(byline || date) && <p className="text-xs text-neutral-400 [overflow-wrap:anywhere]">{[byline, date].filter(Boolean).join(" · ")}</p>}
         <div className="flex flex-wrap gap-1 pt-0.5">
           <CollectionChips ids={entry.collections} collections={collections} />
         </div>
@@ -396,7 +396,7 @@ const EntryDetailView: React.FC<{
         </>
       )}
 
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
         <dt className="text-neutral-500">Saved</dt>
         <dd className="text-neutral-300">
           {formatKnowledgeDate(entry.savedAt) ?? "—"} {entry.savedFrom.by === "agent" ? "by an agent" : "by you"}
@@ -404,7 +404,8 @@ const EntryDetailView: React.FC<{
         {entry.url && (
           <>
             <dt className="text-neutral-500">URL</dt>
-            <dd className="truncate text-neutral-300" title={entry.url}>
+            {/* Wrapped, not truncated: a finger cannot hover the tooltip. */}
+            <dd className="line-clamp-3 min-w-0 break-all text-neutral-300" title={entry.url}>
               {entry.url}
             </dd>
           </>
@@ -424,8 +425,8 @@ const EntryDetailView: React.FC<{
                 key={c.id}
                 type="button"
                 onClick={() => onSelect({ kind: "concept", id: c.id })}
-                className="rounded-full border border-neutral-800 px-2 py-0.5 text-[11px] text-neutral-300 hover:border-neutral-600 hover:text-neutral-100"
-                title={c.type}
+                className="max-w-full truncate rounded-full border border-neutral-800 px-2 py-0.5 text-[11px] text-neutral-300 transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-8 coarse:px-3"
+                title={`${c.type}: ${c.name}`}
               >
                 {c.name}
               </button>
@@ -465,7 +466,7 @@ const ConceptDetailView: React.FC<{
         <Eyebrow>
           {concept.type} · {confidence}% confidence
         </Eyebrow>
-        <h2 className="text-base font-semibold leading-snug text-neutral-100">{concept.name}</h2>
+        <h2 className="text-base font-semibold leading-snug text-neutral-100 [overflow-wrap:anywhere]">{concept.name}</h2>
         {/* The neutral summary when there is one. myKG's description is then often one entry's claim
             stated as the concept's (that entry's position says it): kept, folded, for checking. */}
         {detail.summary ? (
@@ -475,17 +476,22 @@ const ConceptDetailView: React.FC<{
             </p>
             {concept.description && (
               <details data-knowledge-original className="text-[11px] leading-relaxed text-neutral-500">
-                <summary className="cursor-pointer select-none" title="Extracted from the entries; it may be one entry's claim">
+                <summary
+                  className="cursor-pointer select-none rounded transition-colors hover:text-neutral-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-1.5"
+                  title="Extracted from the entries; it may be one entry's claim"
+                >
                   Original extraction
                 </summary>
                 <p className="mt-1">{concept.description}</p>
+                {/* The summary's tooltip, in reach of a finger once unfolded. */}
+                <span className="mt-0.5 block italic">Extracted from the entries; it may be one entry's claim.</span>
               </details>
             )}
           </>
         ) : (
           concept.description && <p className="text-[13px] leading-relaxed text-neutral-300">{concept.description}</p>
         )}
-        {concept.aliases.length > 0 && <p className="text-xs text-neutral-500">Also: {concept.aliases.join(", ")}</p>}
+        {concept.aliases.length > 0 && <p className="text-xs text-neutral-500 [overflow-wrap:anywhere]">Also: {concept.aliases.join(", ")}</p>}
         {detail.collections.length > 0 && (
           <div className="flex flex-wrap gap-1 pt-0.5">
             <CollectionChips ids={detail.collections} collections={collections} />
@@ -510,9 +516,13 @@ const ConceptDetailView: React.FC<{
           <ul className="space-y-2">
             {detail.entries.map((entry) => (
               <li key={entry.id} className="space-y-1.5 rounded-md border border-neutral-800 px-3 py-2">
-                <button type="button" className="block w-full text-left" onClick={() => onSelect({ kind: "entry", id: entry.id })}>
+                <button
+                  type="button"
+                  className="block w-full rounded text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                  onClick={() => onSelect({ kind: "entry", id: entry.id })}
+                >
                   <span className="block text-xs font-medium text-neutral-200 [overflow-wrap:anywhere] hover:underline">{entry.title || "Untitled"}</span>
-                  {entryByline(entry) && <span className="block text-[11px] text-neutral-500">{entryByline(entry)}</span>}
+                  {entryByline(entry) && <span className="block text-[11px] text-neutral-500 [overflow-wrap:anywhere]">{entryByline(entry)}</span>}
                 </button>
                 {entry.snippet && (
                   <blockquote className="border-l-2 border-neutral-700 pl-2 text-xs italic leading-relaxed text-neutral-400">
@@ -537,7 +547,8 @@ const ConceptDetailView: React.FC<{
                 <button
                   type="button"
                   onClick={() => onSelect({ kind: "concept", id: other.id })}
-                  className="flex w-full items-baseline gap-2 rounded-md px-2 py-1 text-left hover:bg-neutral-900"
+                  title={other.name}
+                  className="flex w-full items-baseline gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
                 >
                   <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">{other.name}</span>
                   {edge.type && <span className="shrink-0 text-[10.5px] text-neutral-500">{edge.type.replace(/_/g, " ").toLowerCase()}</span>}

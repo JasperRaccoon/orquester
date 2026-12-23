@@ -32,16 +32,17 @@ export const KnowledgeGraphMenu: React.FC<KnowledgeGraphMenuProps> = ({ graphs, 
       align="left"
       width="w-72"
       focusOnOpen
-      triggerClassName="min-w-0 shrink rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+      // May shrink in a crowded toolbar, never below a few letters of the name and the chevron.
+      triggerClassName="min-w-[5.5rem] max-w-full shrink rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
       trigger={
         <span
           data-knowledge-graph-trigger
-          title={current.description || "Knowledge graph"}
-          className="inline-flex h-7 min-w-0 max-w-[14rem] items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-900 px-2 text-[12.5px] text-neutral-200 hover:border-neutral-600"
+          title={current.description ? `${current.name}: ${current.description}` : current.name}
+          className="inline-flex h-7 w-full min-w-0 max-w-[14rem] items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-900 px-2 text-[12.5px] text-neutral-200 transition-colors hover:border-neutral-600 coarse:h-10 coarse:px-3"
         >
           {current.globalChats ? <Waypoints size={12} aria-hidden className="shrink-0 text-neutral-500" /> : <Lock size={12} aria-hidden className="shrink-0 text-neutral-500" />}
           <span className="sr-only">Knowledge graph: </span>
-          <span className="truncate">{current.name}</span>
+          <span className="min-w-0 flex-1 truncate text-left">{current.name}</span>
           <ChevronDown size={12} aria-hidden className="shrink-0 text-neutral-500" />
         </span>
       }

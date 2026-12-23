@@ -69,11 +69,11 @@ const AgentFilter: React.FC<{
       triggerClassName="rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
       trigger={
         <span
-          className="flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-neutral-300 hover:bg-neutral-800"
+          className="flex h-7 min-w-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-800 coarse:h-10 coarse:px-2.5"
           aria-label={`Agents: ${label}`}
         >
-          {label}
-          <ChevronDown size={13} aria-hidden className="text-neutral-500" />
+          <span className="truncate">{label}</span>
+          <ChevronDown size={13} aria-hidden className="shrink-0 text-neutral-500" />
         </span>
       }
     >
@@ -96,9 +96,9 @@ const AgentFilter: React.FC<{
           icon={check(!hidden.includes(id))}
           onClick={() => toggle(id)}
         >
-          <span className="flex items-center gap-2">
+          <span className="flex min-w-0 items-center gap-2">
             <span className="shrink-0">{getRegistryIcon("agent", id, 14)}</span>
-            {labelForAgent(id)}
+            <span className="truncate">{labelForAgent(id)}</span>
           </span>
         </DropdownItem>
       ))}
@@ -110,9 +110,10 @@ const AgentFilter: React.FC<{
 const Notice: React.FC<{ kind: "too-old" | "failed"; children: React.ReactNode; action?: React.ReactNode }> = ({ kind, children, action }) => (
   <div
     data-usage-notice={kind}
+    role={kind === "failed" ? "alert" : undefined}
     className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-3 text-sm text-neutral-300"
   >
-    <span>{children}</span>
+    <span className="min-w-0">{children}</span>
     {action}
   </div>
 );
@@ -242,21 +243,24 @@ export const UsageView: React.FC = () => {
 
   return (
     <div ref={viewRef} tabIndex={-1} data-usage-view className="flex min-h-0 flex-1 flex-col overflow-y-auto outline-none">
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-5 py-6 sm:px-6">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <div className="flex min-w-0 items-center gap-2">
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-5 sm:px-6 sm:py-6 short:gap-4 short:!py-3">
+        {/* A phone: the window, filter and actions on one line, the period and tabs on the next.
+            From `sm` up, one row. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {/* Wraps the filter under the window on the narrowest phones rather than cutting either. */}
+          <div className="flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 coarse:min-h-10">
             {metricTab ? (
               <>
-                <span data-usage-window className="truncate text-sm font-medium tabular-nums text-neutral-200">
+                <span data-usage-window className="min-w-0 truncate text-sm font-medium leading-7 tabular-nums text-neutral-200 coarse:leading-10">
                   {data ? formatWindow(data.periods, data.resolution, data.timeZone) : " "}
                 </span>
                 <AgentFilter agents={agents} hidden={prefs.hiddenAgents} onChange={(hiddenAgents) => update({ hiddenAgents })} />
               </>
             ) : null}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Hidden on Limits but keeping its slot, so the tabs don't shift. */}
-            <div className={cn(!metricTab && "invisible")} aria-hidden={!metricTab || undefined}>
+          <div className="order-last flex w-full flex-wrap items-center gap-2 sm:order-none sm:w-auto">
+            {/* Hidden on Limits but keeping its slot (from `sm` up), so the tabs don't shift. */}
+            <div className={cn(!metricTab && "max-sm:hidden sm:invisible")} aria-hidden={!metricTab || undefined}>
               <SegmentedControl
                 size="xs"
                 ariaLabel="Period"
@@ -272,6 +276,9 @@ export const UsageView: React.FC = () => {
               onChange={(next) => update({ tab: next })}
               options={TAB_OPTIONS.map((o) => ({ value: o.value, label: o.label, title: shortcutTitle(o.label, USAGE_TAB_SHORTCUTS[o.value]) }))}
             />
+          </div>
+          {/* Level with the first line when a narrow phone wraps the filter under the window. */}
+          <div className="flex shrink-0 items-center gap-1 max-sm:self-start">
             <IconButton
               label={metricTab ? "Refresh usage" : "Refresh limits"}
               aria-busy={refreshing || undefined}
@@ -289,7 +296,7 @@ export const UsageView: React.FC = () => {
                 // A span, not a button: the menu wraps its trigger in its own <button>.
                 <span
                   title="More"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-10 coarse:w-10"
                 >
                   <MoreHorizontal size={15} aria-hidden />
                   <span className="sr-only">More usage actions</span>

@@ -1,10 +1,11 @@
-import React, { useState } from "react";
-import { ArrowRightLeft, Dot, FolderTree, GitBranch, Globe, ListTodo, MessageCircleQuestion, Monitor, Pencil, PenTool, Trash2, Workflow, X } from "lucide-react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowRightLeft, ChevronDown, Dot, FolderTree, GitBranch, Globe, ListTodo, MessageCircleQuestion, Monitor, Pencil, PenTool, Trash2, Workflow, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "../../lib/cn";
 import { shortAccountLabel } from "../../lib/account-label";
 import { getRegistryIcon } from "../../icons";
-import { ConfirmDialog } from "../ui";
+import { AdaptiveMenu, ConfirmDialog, DropdownItem, DropdownLabel } from "../ui";
+import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
 import { ContextMenu, type ContextMenuItem } from "../ui/context-menu";
 import { SessionStatusDot } from "../ui/session-status-dot";
 import { LimitedMarker } from "../ui/limited-marker";
@@ -103,12 +104,139 @@ const TabRenameInput: React.FC<{
           onCancel();
         }
       }}
-      className="h-5 w-[120px] rounded bg-neutral-900 px-1 text-xs text-neutral-100 outline-none ring-1 ring-neutral-600"
+      aria-label="Tab name"
+      className="h-5 w-[120px] rounded bg-neutral-900 px-1 text-xs text-neutral-100 outline-none ring-1 ring-neutral-600 focus:ring-neutral-400 coarse:h-7 max-sm:text-base"
     />
   );
 };
 
-/** Tabs for the current project — daemon sessions (drag/rename) plus file tabs. */
+/** A tab's label as the strip shows it. */
+function tabTitle(tab: ProjectTab): string {
+  return isSessionTab(tab)
+    ? tab.session.title
+    : tab.type === "browser"
+      ? tab.browser.title || "Browser"
+      : tab.type === "desktop"
+        ? desktopTabTitle(tab.desktop)
+        : tab.title;
+}
+
+/** A tab's icon at `size` px. */
+function tabIcon(tab: ProjectTab, size: number): React.ReactNode {
+  const session = tabSession(tab);
+  return session ? (
+    getRegistryIcon(session.kind, session.refId, size)
+  ) : tab.type === "git" ? (
+    <GitBranch size={size} />
+  ) : tab.type === "todo" ? (
+    <ListTodo size={size} />
+  ) : tab.type === "workflow" ? (
+    <Workflow size={size} />
+  ) : tab.type === "whiteboard" ? (
+    <PenTool size={size} />
+  ) : tab.type === "browser" ? (
+    <Globe size={size} />
+  ) : tab.type === "desktop" ? (
+    <Monitor size={size} />
+  ) : (
+    <FolderTree size={size} />
+  );
+}
+
+/** Px of fade at a scrolled edge: there are more tabs that way. */
+const EDGE_FADE = 20;
+
+/**
+ * The strip's scroll state: whether tabs hide past either edge. Re-read on
+ * scroll and whenever the strip or its tabs change size.
+ */
+function useScrollEdges(node: HTMLDivElement | null, count: number): { start: boolean; end: boolean } {
+  const [edges, setEdges] = useState({ start: false, end: false });
+  const update = useCallback(() => {
+    if (!node) return;
+    const start = node.scrollLeft > 1;
+    const end = node.scrollLeft + node.clientWidth < node.scrollWidth - 1;
+    setEdges((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+  }, [node]);
+  useLayoutEffect(() => {
+    if (!node) return undefined;
+    update();
+    node.addEventListener("scroll", update, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(node);
+    for (const child of Array.from(node.children)) observer?.observe(child);
+    return () => {
+      node.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
+  }, [node, update, count]);
+  return edges;
+}
+
+/**
+ * The strip's overflow menu: every tab of the project in one list, for when
+ * they no longer fit — the strip scrolls, and this is the one-click way to a
+ * tab scrolled out of sight. Shown only while some tab is hidden.
+ */
+const AllTabsMenu: React.FC<{ tabs: readonly ProjectTab[]; activeTabId: string | null; onPick: (id: string) => void }> = ({
+  tabs,
+  activeTabId,
+  onPick
+}) => (
+  <AdaptiveMenu
+    title="Tabs"
+    align="right"
+    width="w-72"
+    trigger={
+      <span
+        aria-label={`All tabs (${tabs.length})`}
+        title={`All tabs (${tabs.length})`}
+        className="flex h-7 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[11px] font-medium tabular-nums text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-9 coarse:px-2"
+      >
+        {tabs.length}
+        <ChevronDown size={13} aria-hidden />
+      </span>
+    }
+  >
+    <DropdownLabel>Tabs</DropdownLabel>
+    {tabs.map((tab) => {
+      const session = tabSession(tab);
+      const title = tabTitle(tab);
+      return (
+        <DropdownItem
+          key={tab.id}
+          icon={<span className="flex h-4 w-4 items-center justify-center text-neutral-500">{tabIcon(tab, 14)}</span>}
+          title={title}
+          className={cn(tab.id === activeTabId && "bg-neutral-800/60 text-neutral-50")}
+          onClick={() => onPick(tab.id)}
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 flex-1 truncate">{title}</span>
+            {session ? (
+              <SessionStatusDot
+                sessionId={tab.id}
+                status={session.status}
+                backgroundLiveness={session.backgroundLiveness}
+                goal={session.goal}
+              />
+            ) : null}
+          </span>
+        </DropdownItem>
+      );
+    })}
+  </AdaptiveMenu>
+);
+
+/**
+ * Tabs for the current project — daemon sessions (drag/rename) plus file tabs.
+ *
+ * However many tabs there are, the strip keeps to the room it is given: it
+ * scrolls sideways (a vertical wheel scrolls it too), fades the edge where
+ * tabs hide, keeps the active tab in view, and offers every tab in one menu
+ * while any is out of sight. Tabs are a keyboard tablist (←/→, Home/End,
+ * Enter; F2 renames, Delete closes); a long press opens a tab's menu on touch,
+ * and the active tab's close button stays visible where nothing can hover.
+ */
 export const TabStrip: React.FC = () => {
   const tabs = useProjectTabs();
   const activeTabId = useActiveTabId();
@@ -128,10 +256,34 @@ export const TabStrip: React.FC = () => {
   const [overId, setOverId] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; tab: ProjectTab } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{ todoId: string; name: string } | null>(null);
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const edges = useScrollEdges(scroller, tabs.length);
+  const tabRefs = useRef(new Map<string, HTMLDivElement>());
+
+  // A long press opens the pressed tab's menu, as a right click does.
+  const press = useLongPress((point, target) => {
+    const id = target instanceof Element ? target.closest("[data-tab-id]")?.getAttribute("data-tab-id") : null;
+    const tab = id ? tabs.find((candidate) => candidate.id === id) : undefined;
+    if (tab) setMenu({ ...point, tab });
+  });
+
+  // The active tab is always on screen: a tab opened at the end of a long
+  // strip, or picked from the overflow menu, scrolls into view.
+  useEffect(() => {
+    if (!activeTabId) return;
+    tabRefs.current.get(activeTabId)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeTabId, tabs.length]);
 
   if (tabs.length === 0) {
     return null;
   }
+
+  // The one tab Tab reaches: the active one (or the first, while none is).
+  const focusableId = tabs.some((tab) => tab.id === activeTabId) ? activeTabId : tabs[0].id;
+  const focusTab = (index: number) => {
+    const tab = tabs[(index + tabs.length) % tabs.length];
+    tabRefs.current.get(tab.id)?.focus();
+  };
 
   // Both session arms reorder together: `POST /api/sessions/reorder` takes the
   // project's session ids in strip order and does not care what renders them.
@@ -201,8 +353,28 @@ export const TabStrip: React.FC = () => {
     return [{ label: "Close", icon: <X size={13} />, danger: true, onClick: () => void requestCloseTab(tab.id) }];
   };
 
+  const fade = edges.start || edges.end
+    ? `linear-gradient(to right, ${edges.start ? "transparent" : "black"} 0, black ${EDGE_FADE}px, black calc(100% - ${EDGE_FADE}px), ${edges.end ? "transparent" : "black"} 100%)`
+    : undefined;
+
   return (
-    <div className="app-no-drag flex items-center gap-1">
+    <div className="app-no-drag flex min-w-0 items-center gap-1">
+    <div
+      ref={setScroller}
+      role="tablist"
+      aria-label="Tabs"
+      {...press}
+      onWheel={(event) => {
+        // A mouse wheel has no sideways axis: let it scroll the strip.
+        if (scroller && Math.abs(event.deltaY) > Math.abs(event.deltaX)) scroller.scrollLeft += event.deltaY;
+      }}
+      style={fade ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
+      className={cn(
+        "flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain py-1",
+        "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        LONG_PRESS_SURFACE
+      )}
+    >
       {tabs.map((tab) => {
         const active = tab.id === activeTabId;
         const session = tabSession(tab);
@@ -217,41 +389,46 @@ export const TabStrip: React.FC = () => {
         // tab that failed to render. Nothing creates one any more.
         const legacy = session !== null && isLegacyAgentTerminal(session);
         const editing = editingId === tab.id;
-        const title = isSessionTab(tab)
-          ? tab.session.title
-          : tab.type === "browser"
-            ? tab.browser.title || "Browser"
-            : tab.type === "desktop"
-              ? desktopTabTitle(tab.desktop)
-              : tab.title;
-        const icon = session ? (
-          getRegistryIcon(session.kind, session.refId, 13)
-        ) : tab.type === "git" ? (
-          <GitBranch size={13} />
-        ) : tab.type === "todo" ? (
-          <ListTodo size={13} />
-        ) : tab.type === "workflow" ? (
-          <Workflow size={13} />
-        ) : tab.type === "whiteboard" ? (
-          <PenTool size={13} />
-        ) : tab.type === "browser" ? (
-          <Globe size={13} />
-        ) : tab.type === "desktop" ? (
-          <Monitor size={13} />
-        ) : (
-          <FolderTree size={13} />
-        );
+        const title = tabTitle(tab);
+        const icon = tabIcon(tab, 13);
         return (
           <div
             key={tab.id}
+            ref={(node) => {
+              if (node) tabRefs.current.set(tab.id, node);
+              else tabRefs.current.delete(tab.id);
+            }}
+            data-tab-id={tab.id}
             role="tab"
             aria-selected={active}
+            tabIndex={tab.id === focusableId ? 0 : -1}
+            title={title}
             draggable={isSession && !editing}
             onClick={() => activateTab(tab.id)}
             onDoubleClick={() => canRename && setEditingId(tab.id)}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              setMenu({ x: event.clientX, y: event.clientY, tab });
+            onKeyDown={(event) => {
+              if (editing || event.target !== event.currentTarget) return;
+              const at = tabs.indexOf(tab);
+              if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+                event.preventDefault();
+                focusTab(at + (event.key === "ArrowRight" ? 1 : -1));
+              } else if (event.key === "Home" || event.key === "End") {
+                event.preventDefault();
+                focusTab(event.key === "Home" ? 0 : tabs.length - 1);
+              } else if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                activateTab(tab.id);
+              } else if (event.key === "F2" && canRename) {
+                event.preventDefault();
+                setEditingId(tab.id);
+              } else if (event.key === "Delete") {
+                event.preventDefault();
+                void requestCloseTab(tab.id);
+              } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                event.preventDefault();
+                const r = event.currentTarget.getBoundingClientRect();
+                setMenu({ x: r.left, y: r.bottom + 4, tab });
+              }
             }}
             onDragStart={() => isSession && setDragId(tab.id)}
             onDragEnd={() => {
@@ -271,7 +448,8 @@ export const TabStrip: React.FC = () => {
               }
             }}
             className={cn(
-              "group flex h-7 items-center gap-1.5 rounded-md pl-2 pr-1 text-xs",
+              "group flex h-7 max-w-[15rem] shrink-0 items-center gap-1.5 rounded-md pl-2 pr-1 text-xs coarse:h-9",
+              "transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
               editing ? "cursor-text" : "cursor-pointer",
               dragId === tab.id && "opacity-50",
               overId === tab.id && dragId !== tab.id && "ring-1 ring-neutral-500",
@@ -280,7 +458,7 @@ export const TabStrip: React.FC = () => {
                 : "text-neutral-400 hover:bg-neutral-800/60 hover:text-neutral-200"
             )}
           >
-            <span className="text-neutral-500">{icon}</span>
+            <span className="shrink-0 text-neutral-500">{icon}</span>
             {tab.type === "desktop" && tab.desktop.box ? (
               // boxes: this desktop runs in the project's VM.
               <span
@@ -311,7 +489,7 @@ export const TabStrip: React.FC = () => {
                 onCancel={() => setEditingId(null)}
               />
             ) : (
-              <span className="max-w-[140px] truncate">{title}</span>
+              <span className="min-w-0 max-w-[140px] truncate">{title}</span>
             )}
             {legacy ? (
               <span
@@ -323,7 +501,7 @@ export const TabStrip: React.FC = () => {
             ) : null}
             <WorkflowChip session={session} className="ml-1" />
             {accountLabel ? (
-              <span className="ml-1 rounded bg-neutral-800 px-1 text-[10px] text-neutral-400">
+              <span className="ml-1 max-w-[6rem] shrink-0 truncate rounded bg-neutral-800 px-1 text-[10px] text-neutral-400" title={accountLabel}>
                 {accountLabel}
               </span>
             ) : null}
@@ -340,18 +518,31 @@ export const TabStrip: React.FC = () => {
             ) : null}
             <button
               type="button"
-              aria-label="Close tab"
+              aria-label={`Close ${title}`}
+              title="Close tab"
+              tabIndex={-1}
               onClick={(event) => {
                 event.stopPropagation();
                 void requestCloseTab(tab.id);
               }}
-              className="flex h-4 w-4 items-center justify-center rounded text-neutral-500 opacity-0 transition-opacity hover:bg-neutral-700 hover:text-neutral-100 group-hover:opacity-100"
+              className={cn(
+                "flex h-4 w-4 shrink-0 items-center justify-center rounded text-neutral-500 transition-[opacity,background-color,color] duration-150 hover:bg-neutral-700 hover:text-neutral-100 coarse:-mr-0.5 coarse:h-8 coarse:w-8",
+                // Hover reveals it where a pointer can hover; the active tab always
+                // shows its own, and nothing hides it where nothing can hover.
+                active
+                  ? "opacity-100"
+                  : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 no-hover:hidden"
+              )}
             >
               <X size={12} />
             </button>
           </div>
         );
       })}
+    </div>
+      {(edges.start || edges.end) && (
+        <AllTabsMenu tabs={tabs} activeTabId={activeTabId} onPick={(id) => activateTab(id)} />
+      )}
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.tab)} onClose={() => setMenu(null)} />
       )}

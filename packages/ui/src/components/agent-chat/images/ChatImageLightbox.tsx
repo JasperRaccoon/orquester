@@ -8,6 +8,9 @@ import { ChatImageActions } from "./ChatImageActions";
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** How far a finger must travel sideways for a swipe to change the image. */
+const SWIPE_MIN_PX = 48;
+
 /**
  * An image of the chat enlarged (design 2026-11-10 §9.1): the app's modal
  * (a portal over a dimmed backdrop; Escape, a click outside and Back close
@@ -89,7 +92,10 @@ export function ChatImageLightbox(props: {
       open
       onClose={onClose}
       ariaLabel={many ? `Image ${index + 1} of ${items.length}: ${label}` : label}
-      className="h-[min(92vh,calc(100vh-32px))] max-w-[min(96vw,1600px)] bg-neutral-950"
+      // All the room the modal leaves on a phone, `dvh` so a browser's toolbars
+      // never cover the caption. No `max-h` here: the modal's own `max-h-full`
+      // keeps the box inside its safe-area padding, so the backdrop never scrolls.
+      className="h-[calc(100dvh-24px)] max-w-[min(96vw,1600px)] bg-neutral-950 sm:h-[min(92dvh,calc(100dvh-48px))]"
     >
       <div
         ref={containerRef}
@@ -119,10 +125,24 @@ function LightboxContent(props: {
 }): React.ReactElement {
   const { item, onStep, onClose } = props;
   const { url, loading, error } = useChatImageUrl(item);
+  // A horizontal swipe on a touch screen steps through the row's images, as
+  // the arrow buttons and ←/→ do; a vertical drag or a pinch is left alone.
+  const swipeStart = React.useRef<{ x: number; y: number } | null>(null);
+  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    swipeStart.current = onStep !== null && event.pointerType === "touch" ? { x: event.clientX, y: event.clientY } : null;
+  };
+  const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = swipeStart.current;
+    swipeStart.current = null;
+    if (start === null || onStep === null) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (Math.abs(dx) >= SWIPE_MIN_PX && Math.abs(dx) > Math.abs(dy) * 1.5) onStep(dx < 0 ? 1 : -1);
+  };
   return (
     <>
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-800 px-3">
-        <span className="min-w-0 flex-1 truncate text-sm text-neutral-200">
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-800 px-3 coarse:h-12 coarse:gap-1">
+        <span className="min-w-0 flex-1 truncate text-sm text-neutral-200" title={item.title ?? item.caption ?? item.alt}>
           {item.title ?? item.caption ?? item.alt}
         </span>
         {props.position !== null ? (
@@ -133,13 +153,18 @@ function LightboxContent(props: {
           <ModalCloseButton onClose={onClose} />
         </div>
       </div>
-      <div className="relative flex min-h-0 flex-1 items-center justify-center p-4">
+      <div
+        className="relative flex min-h-0 flex-1 touch-pan-y touch-pinch-zoom items-center justify-center p-2 sm:p-4"
+        onPointerDown={onPointerDown}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => (swipeStart.current = null)}
+      >
         {error ? (
           <p className="text-sm text-neutral-500">Image unavailable</p>
         ) : loading || url === null ? (
           <p className="text-sm text-neutral-600">Loading image…</p>
         ) : (
-          <img src={url} alt={item.alt} className="max-h-full max-w-full object-contain" />
+          <img src={url} alt={item.alt} draggable={false} className="max-h-full max-w-full select-none object-contain" />
         )}
         {onStep !== null ? (
           <>
@@ -147,7 +172,7 @@ function LightboxContent(props: {
               label="Previous image"
               size="sm"
               variant="outline"
-              className="absolute left-3 top-1/2 -translate-y-1/2 bg-neutral-900/80"
+              className="absolute left-2 top-1/2 -translate-y-1/2 bg-neutral-900/80 sm:left-3"
               onClick={() => onStep(-1)}
             >
               <ChevronLeft size={16} aria-hidden />
@@ -156,7 +181,7 @@ function LightboxContent(props: {
               label="Next image"
               size="sm"
               variant="outline"
-              className="absolute right-3 top-1/2 -translate-y-1/2 bg-neutral-900/80"
+              className="absolute right-2 top-1/2 -translate-y-1/2 bg-neutral-900/80 sm:right-3"
               onClick={() => onStep(1)}
             >
               <ChevronRight size={16} aria-hidden />
@@ -165,7 +190,9 @@ function LightboxContent(props: {
         ) : null}
       </div>
       {item.caption !== undefined && item.caption !== item.title ? (
-        <p className="shrink-0 border-t border-neutral-800 px-4 py-2 text-xs text-neutral-400">{item.caption}</p>
+        <p className="ac-scroll-thin max-h-24 shrink-0 overflow-y-auto border-t border-neutral-800 px-4 py-2 text-xs leading-relaxed text-neutral-400 [overflow-wrap:anywhere]">
+          {item.caption}
+        </p>
       ) : null}
     </>
   );

@@ -51,7 +51,7 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = ({
       <span
         aria-hidden
         className={cn(
-          "pointer-events-none absolute transition-colors group-hover:bg-neutral-600",
+          "pointer-events-none absolute transition-colors can-hover:group-hover:bg-neutral-600",
           dragging && "bg-neutral-500",
           vertical ? "inset-y-0 left-0 w-px" : "inset-x-0 top-0 h-px"
         )}
@@ -64,8 +64,8 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = ({
         className={cn(
           "app-no-drag absolute z-10",
           vertical
-            ? "inset-y-0 left-1/2 w-3 -translate-x-1/2 cursor-col-resize"
-            : "inset-x-0 top-1/2 h-3 -translate-y-1/2 cursor-row-resize",
+            ? "inset-y-0 left-1/2 w-3 -translate-x-1/2 cursor-col-resize coarse:w-4"
+            : "inset-x-0 top-1/2 h-3 -translate-y-1/2 cursor-row-resize coarse:h-4",
           dragOpts.disabled && "pointer-events-none"
         )}
         style={{ touchAction: "none" }}

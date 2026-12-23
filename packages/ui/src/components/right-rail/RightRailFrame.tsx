@@ -1,6 +1,7 @@
 import React from "react";
 
 import { useIsDesktop } from "../../hooks";
+import { useElementWidth } from "../../hooks/use-element-width";
 import { cn } from "../../lib/cn";
 import { serverViewOpen, useAppStore, useCurrentContext, type TabContext } from "../../store/app";
 import { RightRail } from "./RightRail";
@@ -10,7 +11,13 @@ import { useSecretFilesEnabled } from "../../lib/secret-files/hooks";
 import { useFollowAgentDevices } from "../../lib/devices/use-follow-agent";
 import { MobileSectionOverlay } from "./MobileSections";
 import { RIGHT_RAIL_PANEL_ORDER, visibleRailPanels } from "./panels";
-import { rightRailWidthOf, toggleRightRailPanel, useRightRailState } from "./right-rail-state";
+import {
+  rightRailDockFloats,
+  rightRailWidthOf,
+  setRightRailOpen,
+  toggleRightRailPanel,
+  useRightRailState
+} from "./right-rail-state";
 import { SavedPromptEditorHost } from "./saved-prompts/SavedPromptEditorHost";
 import type { DockPanelId } from "./types";
 
@@ -54,8 +61,24 @@ export interface RightRailRowProps {
 }
 
 /**
+ * Which panels would float over the tab content in a row this wide
+ * (`rightRailDockFloats`: a tablet in portrait, a phone in landscape — both get
+ * the desktop layout with a left sidebar; squeezed beside the content there,
+ * the dock came down to a sliver its own title and buttons no longer fit in).
+ * A string, so the row re-renders only when the answer changes, never on
+ * every pixel of a window resize.
+ */
+const FLOATING_PANELS: readonly DockPanelId[] = ["prompts", "history", "device", "secrets"];
+const floatingPanelsAt = (rowWidth: number): string =>
+  FLOATING_PANELS.filter((panel) => rightRailDockFloats(rowWidth, panel)).join(" ");
+
+const closeDock = (): void => setRightRailOpen(null);
+
+/**
  * The row under the top bar: `[tab content | dock | rail]`, and on a phone a
- * section drawn over the tab content.
+ * section drawn over the tab content. In a row too narrow for the dock beside
+ * the content, the dock floats over the content's right edge over a scrim
+ * that closes it.
  *
  * `children` always renders FIRST, in the same element, whatever else is
  * shown: moving the `MainView` in the tree would remount every tab — every
@@ -72,9 +95,18 @@ export const RightRailRow: React.FC<RightRailRowProps> = ({
   isolateContent = false
 }) => {
   const rowRef = React.useRef<HTMLDivElement | null>(null);
+  const [measureRow, floatingPanels] = useElementWidth<HTMLDivElement, string>(floatingPanelsAt);
+  const setRow = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      rowRef.current = node;
+      measureRow(node);
+    },
+    [measureRow]
+  );
+  const floating = projectPath !== null && open !== null && (floatingPanels?.split(" ").includes(open) ?? false);
   return (
     <div
-      ref={rowRef}
+      ref={setRow}
       className={cn(
         "relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
         isolateContent && "[&>:first-child]:isolate"
@@ -82,12 +114,24 @@ export const RightRailRow: React.FC<RightRailRowProps> = ({
     >
       {children}
       {overlay}
+      {floating ? (
+        // Not a control of its own (the rail button and Escape close the
+        // panel too): a click beside the floating panel puts it away.
+        <div
+          aria-hidden
+          data-right-rail-scrim=""
+          onClick={closeDock}
+          className="absolute inset-y-0 left-0 right-11 z-20 bg-black/50 animate-fade-in motion-reduce:animate-none"
+        />
+      ) : null}
       {projectPath !== null && open !== null ? (
         <RightRailDock
           panel={open}
           projectPath={projectPath}
           width={width}
           rowRef={rowRef}
+          floating={floating}
+          onClose={closeDock}
         />
       ) : null}
       {projectPath !== null ? (

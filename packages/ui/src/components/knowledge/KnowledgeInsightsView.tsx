@@ -179,11 +179,11 @@ export const KnowledgeInsightsView: React.FC<KnowledgeInsightsViewProps> = ({
   } else {
     const link = { selected, openEntry, openConcept };
     body = (
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 [@container(width<40rem)]:px-3">
         <div className="mx-auto max-w-3xl space-y-6">
           {load.status === "error" && (
             <div className="flex items-center gap-3">
-              <ErrorLine className="flex-1">{load.message}</ErrorLine>
+              <ErrorLine className="min-w-0 flex-1">{load.message}</ErrorLine>
               <Button size="sm" variant="ghost" onClick={retry}>
                 <RefreshCw size={12} /> Retry
               </Button>
@@ -193,7 +193,7 @@ export const KnowledgeInsightsView: React.FC<KnowledgeInsightsViewProps> = ({
             const items = itemsOf(insights, section.key);
             return (
               <section key={section.key} aria-label={section.title} data-insights-section={section.key}>
-                <div className="mb-0.5 flex items-baseline gap-2">
+                <div className="mb-0.5 flex flex-wrap items-baseline gap-x-2">
                   <h3 className="text-[11px] font-medium uppercase tracking-wide text-neutral-400">{section.title}</h3>
                   <span data-insights-count className="text-[11px] tabular-nums text-neutral-500">
                     {insightsCountText(insights.totals[section.key], items.length)}
@@ -222,9 +222,9 @@ export const KnowledgeInsightsView: React.FC<KnowledgeInsightsViewProps> = ({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
-      {/* On a phone: the title and the view toggle, then one sideways-scrolling row of chips. */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-800 px-3 py-2">
-        {toolbarStart}
+      {/* Where the view is narrow: the title and the view toggle, then one sideways-scrolling row of chips. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-800 px-3 py-2 short:gap-1.5 short:py-1.5">
+        {toolbarStart && <div className="flex min-w-0 max-w-[45%] shrink-0">{toolbarStart}</div>}
         <h2 className="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-neutral-100">
           <Lightbulb size={14} className="text-neutral-400" /> Insights
         </h2>
@@ -232,7 +232,11 @@ export const KnowledgeInsightsView: React.FC<KnowledgeInsightsViewProps> = ({
         <div
           role="group"
           aria-label="Filter by collection"
-          className={cn("flex min-w-0 items-center gap-1 md:min-w-[12rem] md:flex-1 md:flex-wrap max-md:order-last max-md:basis-full", PHONE_CHIP_ROW)}
+          className={cn(
+            "flex min-w-[12rem] flex-1 flex-wrap items-center gap-1",
+            "[@container(width<40rem)]:order-last [@container(width<40rem)]:min-w-0 [@container(width<40rem)]:basis-full",
+            PHONE_CHIP_ROW
+          )}
         >
           <CollectionChip name="All" color={null} active={filter.length === 0} onClick={() => onFilter([])} dot={false} className={PHONE_CHIP} />
           {collections.map((c) => (
@@ -286,7 +290,13 @@ const EntryLink: React.FC<{ entry: KnowledgeEntrySummary; selected: string | nul
       data-insight-entry={entry.id}
       aria-current={current || undefined}
       onClick={() => onOpen(entry.id)}
-      className={cn("block min-w-0 max-w-full rounded px-1 py-0.5 text-left hover:bg-neutral-900", current && "bg-neutral-800/70", className)}
+      title={entry.title || undefined}
+      className={cn(
+        "block min-w-0 max-w-full rounded px-1 py-0.5 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 coarse:py-1.5",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+        current && "bg-neutral-800/70",
+        className
+      )}
     >
       <span className="block truncate text-xs font-medium text-neutral-200">{entry.title || "Untitled"}</span>
       {byline && <span className="block truncate text-[11px] text-neutral-500">{byline}</span>}
@@ -307,7 +317,7 @@ const ConceptLink: React.FC<{ concept: KnowledgeConceptRef; selected: string | n
     aria-current={selected === `concept:${concept.id}` || undefined}
     onClick={() => onOpen(concept.id)}
     className={cn(
-      "max-w-full truncate rounded-full border px-2 py-0.5 text-[11px] hover:border-neutral-600 hover:text-neutral-100 max-md:min-h-7",
+      "max-w-full truncate rounded-full border px-2 py-0.5 text-[11px] transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-8 coarse:px-3",
       strong ? "border-neutral-700 font-medium text-neutral-100" : "border-neutral-800 text-neutral-300",
       selected === `concept:${concept.id}` && "border-neutral-500 bg-neutral-800"
     )}
@@ -333,7 +343,7 @@ const EntryPair: React.FC<{ a: KnowledgeEntrySummary; b: KnowledgeEntrySummary; 
   selected,
   openEntry
 }) => (
-  <div className="grid grid-cols-1 items-center gap-0.5 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:gap-2">
+  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 [@container(width<40rem)]:grid-cols-1 [@container(width<40rem)]:gap-0.5">
     <EntryLink entry={a} selected={selected} onOpen={openEntry} />
     <span className="px-1 text-[11px] text-neutral-500">{between}</span>
     <EntryLink entry={b} selected={selected} onOpen={openEntry} />

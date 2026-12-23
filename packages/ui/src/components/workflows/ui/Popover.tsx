@@ -36,6 +36,8 @@ interface Placement {
   top: number;
   left: number;
   maxHeight: number;
+  /** Opened upwards (no room below): it slides in from below. */
+  above: boolean;
 }
 
 export const Popover: React.FC<PopoverProps> = ({
@@ -86,13 +88,19 @@ export const Popover: React.FC<PopoverProps> = ({
       }
       const roomBelow = viewportH - top - MARGIN;
       const roomAbove = bottomEdge - MARGIN;
-      let maxHeight = Math.max(160, roomBelow);
+      // Never taller than the viewport (a landscape phone is ~375 px tall): the panel scrolls inside.
+      const fullHeight = Math.max(0, viewportH - 2 * MARGIN);
+      let maxHeight = Math.min(fullHeight, Math.max(160, roomBelow));
+      let above = false;
       if (height > roomBelow && roomAbove > roomBelow) {
-        maxHeight = Math.max(160, roomAbove);
+        above = true;
+        maxHeight = Math.min(fullHeight, Math.max(160, roomAbove));
         top = Math.max(MARGIN, bottomEdge - Math.min(height, maxHeight));
       }
+      // Whichever way it opened, its bottom stays on screen.
+      top = Math.max(MARGIN, Math.min(top, viewportH - MARGIN - Math.min(height, maxHeight)));
       const left = Math.min(Math.max(MARGIN, x), Math.max(MARGIN, viewportW - width - MARGIN));
-      setPlacement({ top, left, maxHeight });
+      setPlacement({ top, left, maxHeight, above });
     };
     place();
     const frame = requestAnimationFrame(place);
@@ -144,8 +152,10 @@ export const Popover: React.FC<PopoverProps> = ({
         visibility: placement ? "visible" : "hidden"
       }}
       className={cn(
-        "app-no-drag z-[120] flex flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900",
+        "app-no-drag z-[120] flex max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900",
         "shadow-2xl shadow-black/40",
+        placement && (placement.above ? "animate-menu-in-up" : "animate-menu-in"),
+        "motion-reduce:animate-none",
         className
       )}
     >

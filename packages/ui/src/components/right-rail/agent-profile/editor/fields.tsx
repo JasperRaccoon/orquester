@@ -76,9 +76,10 @@ const inputBase = (touch: boolean, invalid: boolean, mono: boolean): string =>
   cn(
     "block w-full min-w-0 rounded-md border bg-neutral-900 px-2.5 text-neutral-100 placeholder:text-neutral-500",
     FOCUS_RING,
-    touch ? "h-10 text-base" : "h-8 text-sm",
+    // A touch tablet gets the desktop dialog: still finger-sized, still 16 px (no iOS zoom on focus).
+    touch ? "h-10 text-base" : "h-8 text-sm coarse:h-10 coarse:text-base",
     mono && "font-mono",
-    mono && !touch && "text-[13px]",
+    mono && !touch && "text-[13px] coarse:text-base",
     invalid ? "border-danger-500/70" : "border-neutral-700"
   );
 
@@ -113,9 +114,9 @@ export const TextArea = React.forwardRef<
       className={cn(
         "block w-full min-w-0 resize-y rounded-md border bg-neutral-900 px-2.5 py-2 leading-5 text-neutral-100 placeholder:text-neutral-500",
         FOCUS_RING,
-        touch ? "text-base" : "text-sm",
+        touch ? "text-base" : "text-sm coarse:text-base",
         mono && "font-mono",
-        mono && !touch && "text-[13px]",
+        mono && !touch && "text-[13px] coarse:text-base",
         invalid ? "border-danger-500/70" : "border-neutral-700",
         className
       )}
@@ -208,7 +209,7 @@ export function Segmented<T extends string>({
             className={cn(
               "min-w-0 flex-1 truncate rounded-md px-1.5 font-medium transition-colors",
               FOCUS_RING,
-              touch ? "h-10 text-sm" : "h-7 text-xs",
+              touch ? "h-10 text-sm" : "h-7 text-xs coarse:h-10",
               "disabled:cursor-not-allowed disabled:opacity-40",
               active ? "bg-neutral-700/70 text-neutral-50" : "text-neutral-400 hover:text-neutral-200"
             )}
@@ -232,7 +233,7 @@ export const SwitchRow: React.FC<{
 }> = ({ id, label, help, checked, onChange, disabled }) => {
   const touch = useTouch();
   return (
-    <div className={cn("flex items-center justify-between gap-3", touch && "min-h-10")}>
+    <div className={cn("flex items-center justify-between gap-3", touch ? "min-h-10" : "coarse:min-h-10")}>
       <div className="min-w-0">
         <label htmlFor={id} className="text-xs font-medium text-neutral-300">
           {label}
@@ -250,7 +251,7 @@ export const SwitchRow: React.FC<{
           "relative inline-flex shrink-0 items-center justify-center rounded-full",
           FOCUS_RING,
           disabled && "cursor-not-allowed opacity-50",
-          touch ? "h-10 w-12" : "h-6 w-10"
+          touch ? "h-10 w-12" : "h-6 w-10 coarse:h-10 coarse:w-12"
         )}
       >
         <span
@@ -287,7 +288,7 @@ export const SmallButton: React.FC<
         "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md px-2.5 font-medium transition-colors",
         FOCUS_RING,
         "disabled:cursor-not-allowed disabled:opacity-50",
-        touch ? "h-10 text-sm" : "h-7 text-xs",
+        touch ? "h-10 text-sm" : "h-7 text-xs coarse:h-10",
         tone === "primary"
           ? "bg-neutral-200 text-neutral-900 hover:bg-neutral-50"
           : tone === "danger"
@@ -319,7 +320,7 @@ export const IconAction: React.FC<{
       className={cn(
         "inline-flex shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
         FOCUS_RING,
-        touch ? "h-10 w-10" : "h-8 w-8",
+        touch ? "h-10 w-10" : "h-8 w-8 coarse:h-10 coarse:w-10",
         tone === "danger" ? "hover:bg-danger-500/10 hover:text-danger" : "hover:bg-neutral-800 hover:text-neutral-100"
       )}
     >

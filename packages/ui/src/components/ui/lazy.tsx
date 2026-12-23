@@ -50,9 +50,12 @@ export function lazyNamed<M, K extends keyof M>(
 export const LoadingPane: React.FC<{ label?: string; className?: string }> = ({ label = "Loading…", className }) => (
   <div
     role="status"
-    className={cn("flex h-full w-full items-center justify-center gap-2 text-sm text-neutral-500", className)}
+    className={cn(
+      "flex h-full w-full items-center justify-center gap-2 p-4 text-center text-sm text-neutral-500 animate-fade-in motion-reduce:animate-none",
+      className
+    )}
   >
-    <Loader2 size={16} className="motion-safe:animate-spin" /> {label}
+    <Loader2 size={16} className="shrink-0 motion-safe:animate-spin" /> <span className="min-w-0">{label}</span>
   </div>
 );
 
@@ -87,16 +90,19 @@ class LazyErrorBoundary extends React.Component<
         role="alert"
         className={cn(
           "flex flex-col items-center justify-center gap-2 p-4 text-center text-sm text-neutral-400",
-          this.props.inline ? "h-full w-full" : "fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded border border-neutral-800 bg-neutral-900"
+          this.props.inline
+            ? "h-full w-full"
+            : "fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-md border border-neutral-800 bg-neutral-900 shadow-xl"
         )}
       >
-        <div className="flex items-center gap-2">
-          <AlertTriangle size={16} className="text-warn" /> This part of the app could not be loaded.
+        <div className="flex items-start gap-2 text-left">
+          <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+          <span>This part of the app could not be loaded. Check the connection, then reload.</span>
         </div>
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="rounded border border-neutral-700 px-3 py-1 text-xs hover:bg-neutral-800"
+          className="rounded-md border border-neutral-700 px-3 py-1 text-xs transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-4 coarse:py-2.5 coarse:text-sm"
         >
           Reload
         </button>

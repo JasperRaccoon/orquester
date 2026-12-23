@@ -65,7 +65,7 @@ export const RepoIconDialog: React.FC<{
   repoLabel: string;
   onClose: () => void;
 }> = ({ open, repoKey, repoLabel, onClose }) => (
-  <Modal open={open} onClose={onClose} className="max-w-md">
+  <Modal open={open} onClose={onClose} className="max-w-md" ariaLabel={`Repo icon — ${repoLabel}`}>
     {open && <RepoIconDialogBody key={repoKey} repoKey={repoKey} repoLabel={repoLabel} onClose={onClose} />}
   </Modal>
 );
@@ -207,7 +207,7 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
   const spinner = <Loader2 size={13} className="animate-spin" aria-hidden />;
 
   return (
-    <div className="flex max-h-[90vh] w-full flex-col overflow-y-auto p-4 sm:p-5">
+    <div className="flex min-h-0 w-full flex-col overflow-y-auto p-4 sm:p-5">
       <div className="mb-4 flex items-center gap-3">
         <RepoIcon repoKey={repoKey} size={40} />
         <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-100" title={repoLabel}>
@@ -226,7 +226,7 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
             disabled={disabled && tab !== item.id}
             onClick={() => switchTab(item.id)}
             className={cn(
-              "flex h-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors",
+              "flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors coarse:h-10",
               "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50",
               tab === item.id ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:text-neutral-200"
             )}
@@ -252,9 +252,9 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
                   setError(null);
                 }}
                 onKeyDown={onEnter(submitEmoji)}
-                className="h-9 flex-1 text-center text-lg"
+                className="h-9 min-w-0 flex-1 text-center text-lg"
               />
-              <Button onClick={submitEmoji} disabled={disabled || emoji.trim().length === 0} className="h-9">
+              <Button onClick={submitEmoji} disabled={disabled || emoji.trim().length === 0} className="h-9 shrink-0">
                 {busy === "emoji" && spinner}
                 Use emoji
               </Button>
@@ -327,28 +327,28 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
                   setError(null);
                 }}
                 onKeyDown={onEnter(submitWebsite)}
-                className="h-9 flex-1 text-base sm:text-sm"
+                className="h-9 min-w-0 flex-1 text-base sm:text-sm"
               />
-              <Button onClick={submitWebsite} disabled={disabled || domain.trim().length === 0} className="h-9">
+              <Button onClick={submitWebsite} disabled={disabled || domain.trim().length === 0} className="h-9 shrink-0">
                 {busy === "website" && spinner}
                 {icon?.kind === "image" && icon.source && shownDomain(domain) === icon.source.domain
                   ? "Refresh icon"
                   : "Fetch icon"}
               </Button>
             </div>
-            <p className="text-xs text-neutral-500">
+            <p className="text-xs text-neutral-500 [overflow-wrap:anywhere]">
               {busy === "website" ? `Fetching the icon from ${shownDomain(domain)}…` : "Uses the site's own favicon."}
             </p>
           </>
         )}
 
         {error !== null && (
-          <p role="alert" className="text-xs text-danger-300">
+          <p role="alert" className="text-xs text-danger-300 [overflow-wrap:anywhere]">
             {error}
           </p>
         )}
         {notice !== null && error === null && (
-          <p role="status" className="text-xs text-neutral-300">
+          <p role="status" className="text-xs text-neutral-300 [overflow-wrap:anywhere]">
             {notice}
           </p>
         )}

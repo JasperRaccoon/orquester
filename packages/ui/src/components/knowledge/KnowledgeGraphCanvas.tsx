@@ -404,9 +404,9 @@ const KnowledgeGraphCanvas: React.FC<KnowledgeGraphCanvasProps> = ({
 
   return (
     <div className="relative h-full w-full">
-      <div ref={containerRef} className={cn("absolute inset-0 transition-opacity", arranging ? "opacity-0" : "opacity-100")} />
+      <div ref={containerRef} className={cn("absolute inset-0 transition-opacity duration-200 ease-out motion-reduce:transition-none", arranging ? "opacity-0" : "opacity-100")} />
       {layoutError && (
-        <p className="pointer-events-none absolute bottom-3 right-3 max-w-xs text-right text-[11px] text-neutral-500">
+        <p className="pointer-events-none absolute bottom-3 right-3 max-w-[min(20rem,calc(100%-5rem))] text-right text-[11px] text-neutral-500">
           Could not arrange the graph ({layoutError}); showing a grid.
         </p>
       )}
@@ -415,7 +415,12 @@ const KnowledgeGraphCanvas: React.FC<KnowledgeGraphCanvasProps> = ({
           <Loader2 size={14} className="motion-safe:animate-spin" /> Arranging {nodes.length.toLocaleString("en-US")} {itemNoun}…
         </div>
       )}
-      <div className="absolute bottom-3 left-3 flex flex-col gap-0.5 rounded-md border border-neutral-800 bg-neutral-900/90 p-0.5 shadow-sm">
+      {/* A column in the corner; a row where the screen is short (a phone held sideways), so it stays clear of the overlays above. */}
+      <div
+        role="group"
+        aria-label="Zoom"
+        className="absolute bottom-3 left-3 flex flex-col gap-0.5 rounded-md border border-neutral-800 bg-neutral-900/90 p-0.5 shadow-sm short:bottom-2 short:left-2 short:flex-row"
+      >
         <IconButton label="Zoom in" onClick={() => zoomBy(1.25)}>
           <Plus size={14} />
         </IconButton>

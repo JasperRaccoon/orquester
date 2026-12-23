@@ -169,19 +169,19 @@ export const CandidateChecklist: React.FC<{
                   className={cn("mt-0.5 shrink-0 accent-neutral-300", touch ? "h-5 w-5" : "h-4 w-4", FOCUS_RING)}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-mono text-[13px] text-neutral-100" title={candidate.name}>
+                  <span className="flex min-w-0 items-start gap-2">
+                    <span className="min-w-0 font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={candidate.name}>
                       {candidate.name}
                     </span>
-                    <span className="shrink-0 rounded border border-neutral-700 px-1 text-[10px] uppercase tracking-wide text-neutral-400">
+                    <span className="mt-0.5 shrink-0 rounded border border-neutral-700 px-1 text-[10px] uppercase tracking-wide text-neutral-400">
                       {candidate.kind}
                     </span>
                     {candidate.exists ? (
-                      <span className="shrink-0 rounded border border-warn-500/40 px-1 text-[10px] text-warn">exists</span>
+                      <span className="mt-0.5 shrink-0 rounded border border-warn-500/40 px-1 text-[10px] text-warn">exists</span>
                     ) : null}
                   </span>
                   {candidate.description ? (
-                    <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400">{candidate.description}</span>
+                    <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{candidate.description}</span>
                   ) : null}
                   <span className="block truncate text-[11px] text-neutral-600" title={candidate.ref}>
                     {candidate.ref}
@@ -600,7 +600,7 @@ const CopyItemList: React.FC<{
       <p id={`${name}-legend`} className="text-xs font-medium text-neutral-300">
         {legend}
       </p>
-      <ul className="max-h-[50vh] divide-y divide-neutral-800 overflow-y-auto rounded-md border border-neutral-800">
+      <ul className="max-h-[50dvh] divide-y divide-neutral-800 overflow-y-auto overscroll-contain rounded-md border border-neutral-800 short:max-h-none short:overflow-visible">
         {items.map((item, index) => {
           const id = `${name}-${index}`;
           return (
@@ -622,11 +622,11 @@ const CopyItemList: React.FC<{
                   className={cn("mt-0.5 shrink-0 accent-neutral-300", touch ? "h-5 w-5" : "h-4 w-4", FOCUS_RING)}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-mono text-[13px] text-neutral-100" title={item.name}>
+                  <span className="block font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={item.name}>
                     {item.name}
                   </span>
                   {item.description ? (
-                    <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400">{item.description}</span>
+                    <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{item.description}</span>
                   ) : null}
                 </span>
               </label>

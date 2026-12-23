@@ -317,11 +317,11 @@ function useItemSave(base: ItemSaveBase | null) {
 }
 
 const CreateBody: React.FC<{ kind: Exclude<SessionProfileItemKind, "plugin"> }> = ({ kind }) => {
-  const { profileId } = useSessionEditor();
+  const { profileId, profileName } = useSessionEditor();
   const [loaded] = useState(() => currentRevision(profileId) !== null);
   if (!loaded) {
     return (
-      <EditorShell title={`New ${PROFILE_KIND_LABELS[kind].one}`} primary={null} cancelLabel="Close">
+      <EditorShell title={`New ${PROFILE_KIND_LABELS[kind].one}`} subtitle={profileName} primary={null} cancelLabel="Close">
         <Banner tone="error">The profile is not loaded — close this and try again.</Banner>
       </EditorShell>
     );
@@ -343,7 +343,7 @@ type DetailLoad =
 
 const EditLoader: React.FC<{ itemId: string }> = ({ itemId }) => {
   const { api } = useEditorEnv();
-  const { profileId } = useSessionEditor();
+  const { profileId, profileName } = useSessionEditor();
   const [load, setLoad] = useState<DetailLoad>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -374,7 +374,8 @@ const EditLoader: React.FC<{ itemId: string }> = ({ itemId }) => {
 
   if (load.status !== "loaded") {
     return (
-      <EditorShell title="Edit" primary={null} cancelLabel="Close">
+      // The profile's name under the title, as in the loaded editor (not the env's stand-in agent).
+      <EditorShell title="Edit" subtitle={profileName} primary={null} cancelLabel="Close">
         {load.status === "loading" ? (
           <Progress label="Reading the item…" />
         ) : (
@@ -676,7 +677,7 @@ const PluginDetails: React.FC<{ detail: Extract<SessionProfileItemDetail, { kind
         {rows.map(([label, value]) => (
           <React.Fragment key={label}>
             <dt className="text-neutral-500">{label}</dt>
-            <dd className="min-w-0 break-words text-neutral-200">{value}</dd>
+            <dd className="min-w-0 text-neutral-200 [overflow-wrap:anywhere]">{value}</dd>
           </React.Fragment>
         ))}
       </dl>

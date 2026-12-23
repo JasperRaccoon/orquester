@@ -222,8 +222,10 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
           <StatusGlyph icon={view.icon} tone={view.tone} size={16} />
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-sm font-medium leading-5 text-neutral-100">{name}</h3>
-          <p className="text-xs leading-5 text-neutral-500">
+          <h3 className="truncate text-sm font-medium leading-5 text-neutral-100" title={name}>
+            {name}
+          </h3>
+          <p className="text-xs leading-5 text-neutral-500 [overflow-wrap:anywhere]">
             {type ? blockTypeLabel(type) : "Block"} ·{" "}
             <span className={view.tone === "neutral" ? undefined : TONE_TEXT[view.tone]}>{view.label}</span>
             {block?.pinned ? " · pinned output" : ""}
@@ -282,7 +284,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
           className={cn(
             "inline-flex w-fit items-center gap-1.5 rounded-md border border-neutral-700 px-2.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-60",
             FOCUS_RING,
-            sheet ? "h-10" : "h-7"
+            sheet ? "h-10" : "h-7 coarse:h-10"
           )}
         >
           <ArrowUpRight size={13} aria-hidden />
@@ -305,7 +307,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
       <div
         role="tablist"
         aria-label="Block data"
-        className="flex shrink-0 items-center gap-0.5 border-b border-neutral-800"
+        className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-neutral-800 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {tabs.map((id) => (
           <button
@@ -315,9 +317,9 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
             aria-selected={activeTab === id}
             onClick={() => setTab(id)}
             className={cn(
-              "-mb-px border-b-2 px-3 text-xs font-medium capitalize transition-colors",
+              "-mb-px shrink-0 border-b-2 px-3 text-xs font-medium capitalize transition-colors",
               FOCUS_RING,
-              sheet ? "h-10" : "h-8",
+              sheet ? "h-10" : "h-8 coarse:h-10",
               activeTab === id
                 ? id === "error"
                   ? "border-danger text-danger"
@@ -478,10 +480,10 @@ const OutputPanel: React.FC<{
             className={cn(
               "inline-flex shrink-0 items-center gap-1.5 rounded-md border border-neutral-700 px-2 text-neutral-200 hover:bg-neutral-800 disabled:opacity-60",
               FOCUS_RING,
-              sheet ? "h-10" : "h-7"
+              sheet ? "h-10" : "h-7 coarse:h-10"
             )}
           >
-            {full.status === "loading" ? <Loader2 size={13} aria-hidden className="animate-spin" /> : null}
+            {full.status === "loading" ? <Loader2 size={13} aria-hidden className="motion-safe:animate-spin" /> : null}
             {full.status === "error" ? "Try again" : "Load full output"}
           </button>
         </div>
@@ -553,7 +555,7 @@ const AgentSection: React.FC<{
               className={cn(
                 "inline-flex shrink-0 items-center gap-1.5 rounded-md bg-neutral-200 px-2.5 text-xs font-medium text-neutral-900 hover:bg-neutral-50",
                 FOCUS_RING,
-                sheet ? "h-10" : "h-7"
+                sheet ? "h-10" : "h-7 coarse:h-10"
               )}
             >
               <MessageSquare size={13} aria-hidden />

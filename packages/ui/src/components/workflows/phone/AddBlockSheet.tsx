@@ -107,7 +107,7 @@ export const AddBlockSheet: React.FC<AddBlockSheetProps> = ({ open, onClose, con
                     }}
                     className={cn(
                       "flex min-h-[60px] w-full items-center gap-3.5 rounded-xl px-3 py-2 text-left transition-colors",
-                      "hover:bg-neutral-900 active:bg-neutral-800 focus:outline-none focus-visible:bg-neutral-900"
+                      "hover:bg-neutral-900 active:bg-neutral-800 focus:outline-none focus-visible:bg-neutral-900 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-600"
                     )}
                   >
                     <BlockTile type={type} />

@@ -54,7 +54,7 @@ export function ImageRow({
     // `px-1`: the assistant text's own inset, so the images line up with the reply.
     <figure className="m-0 px-1">
       {row.image.title !== undefined ? (
-        <figcaption className="mb-1.5 text-sm text-neutral-300">{row.image.title}</figcaption>
+        <figcaption className="mb-1.5 text-sm text-neutral-300 [overflow-wrap:anywhere]">{row.image.title}</figcaption>
       ) : null}
       <div
         className={cn(
@@ -66,7 +66,7 @@ export function ImageRow({
           <div key={item.key} className={cn("min-w-0", single && "max-w-full")}>
             <ChatImageView item={item} layout={single ? "single" : "grid"} onOpen={() => setOpen(index)} />
             {item.caption !== undefined ? (
-              <p className={cn("mt-1 text-xs text-neutral-400", !single && "line-clamp-2")} title={item.caption}>
+              <p className={cn("mt-1 text-xs text-neutral-400 [overflow-wrap:anywhere]", !single && "line-clamp-2")} title={item.caption}>
                 {item.caption}
               </p>
             ) : null}
@@ -74,7 +74,7 @@ export function ImageRow({
         ))}
       </div>
       {revisedPrompt !== undefined ? (
-        <p className="mt-1 text-xs text-neutral-500" title="The prompt the image was made from">
+        <p className="mt-1 text-xs text-neutral-500 [overflow-wrap:anywhere]" title="The prompt the image was made from">
           Revised prompt: {revisedPrompt}
         </p>
       ) : null}

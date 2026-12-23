@@ -37,7 +37,9 @@ export const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible
 export const INPUT_CLASS = cn(
   "h-8 w-full min-w-0 rounded-md border border-neutral-800 bg-neutral-950/60 px-2.5 text-[13px] text-neutral-100",
   "placeholder:text-neutral-600 hover:border-neutral-700 focus:border-neutral-600 focus:outline-none",
-  "disabled:opacity-50"
+  "disabled:opacity-50",
+  // 16 px on touch screens: iOS zooms the page into any smaller field on focus (tablets in the desktop layout too).
+  "coarse:text-[16px]"
 );
 
 const INVALID_CLASS = "border-danger/60 hover:border-danger/70";
@@ -130,7 +132,8 @@ export const ReadOnlyFieldset: React.FC<{ readOnly: boolean; className?: string;
   className,
   children
 }) => (
-  <fieldset disabled={readOnly} className={className}>
+  // `min-w-0`: a fieldset's default min-inline-size is its content's, so a long value would widen the panel.
+  <fieldset disabled={readOnly} className={cn("min-w-0", className)}>
     <ReadOnlyContext.Provider value={readOnly}>{children}</ReadOnlyContext.Provider>
   </fieldset>
 );
@@ -212,7 +215,8 @@ export const HelpTip: React.FC<{
         onClick={() => setOpen(!open)}
         className={cn(
           "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-neutral-500 transition-colors hover:text-neutral-200",
-          "[.wf-touch_&]:h-7 [.wf-touch_&]:w-7",
+          // A finger-sized hit area that doesn't make the label row taller.
+          "[.wf-touch_&]:-mx-2 [.wf-touch_&]:-my-2.5 [.wf-touch_&]:h-9 [.wf-touch_&]:w-9",
           open && "text-neutral-200",
           FOCUS_RING,
           className
@@ -231,7 +235,9 @@ export const HelpTip: React.FC<{
           ignoreOutside={ignoreOutside}
           className="w-max max-w-[min(280px,calc(100vw-16px))]"
         >
-          <div className="space-y-1.5 overflow-y-auto px-3 py-2.5 text-[12px] leading-[18px] text-neutral-300 [overflow-wrap:anywhere]">{children}</div>
+          <div className="min-h-0 space-y-1.5 overflow-y-auto overscroll-contain px-3 py-2.5 text-[12px] leading-[18px] text-neutral-300 [overflow-wrap:anywhere]">
+            {children}
+          </div>
         </Popover>
       ) : null}
     </>
@@ -286,7 +292,7 @@ export const Field: React.FC<{
       <div className="flex min-h-4 flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <div className="flex min-w-0 items-center gap-1.5">
           {htmlFor !== undefined ? (
-            <label htmlFor={htmlFor} id={labelId} className="text-xs font-medium text-neutral-400">
+            <label htmlFor={htmlFor} id={labelId} className="min-w-0 break-words text-xs font-medium text-neutral-400">
               {label}
             </label>
           ) : (
@@ -296,12 +302,12 @@ export const Field: React.FC<{
               onClick={() => {
                 if (owner.current !== null) document.getElementById(id)?.focus();
               }}
-              className="text-xs font-medium text-neutral-400"
+              className="min-w-0 break-words text-xs font-medium text-neutral-400"
             >
               {label}
             </label>
           )}
-          {optional ? <span className="text-[10.5px] text-neutral-600">optional</span> : null}
+          {optional ? <span className="shrink-0 text-[10.5px] text-neutral-600">optional</span> : null}
           {present(help) ? <HelpTip label={typeof label === "string" ? label : "this setting"}>{help}</HelpTip> : null}
         </div>
         {aside}
@@ -396,7 +402,8 @@ export const TextArea = React.forwardRef<
         "placeholder:text-neutral-600 hover:border-neutral-700 focus:border-neutral-600 focus:outline-none disabled:opacity-50",
         mono && "font-mono text-[12px] leading-[18px]",
         invalid && INVALID_CLASS,
-        className
+        className,
+        "coarse:text-[16px]"
       )}
     />
   );
@@ -522,7 +529,7 @@ export const TimeInput: React.FC<{
         if (event.target.value) onValue(event.target.value);
       }}
       className={cn(
-        "h-8 rounded-md border border-neutral-800 bg-neutral-950/60 px-2 text-[13px] tabular-nums text-neutral-100 [color-scheme:inherit]",
+        "h-8 rounded-md border border-neutral-800 bg-neutral-950/60 px-2 text-[13px] tabular-nums text-neutral-100 [color-scheme:inherit] coarse:text-[16px]",
         "hover:border-neutral-700 focus:border-neutral-600 focus:outline-none disabled:opacity-50",
         invalid && INVALID_CLASS,
         className
@@ -693,7 +700,7 @@ export function Segmented<T extends string>({
       role="radiogroup"
       aria-label={label}
       className={cn(
-        "flex items-center gap-0.5 rounded-lg bg-neutral-950/60 p-0.5 ring-1 ring-neutral-800",
+        "flex min-w-0 max-w-full items-center gap-0.5 rounded-lg bg-neutral-950/60 p-0.5 ring-1 ring-neutral-800",
         wrap && "flex-wrap",
         !hasDescriptions && className
       )}
@@ -707,21 +714,24 @@ export function Segmented<T extends string>({
             role="radio"
             aria-checked={active}
             disabled={option.disabled}
-            title={option.title}
+            title={option.title ?? (typeof option.label === "string" ? option.label : undefined)}
             onClick={() => {
               // Re-picking the active option changes nothing (callers may rebuild config on a change).
               if (!active) onChange(option.id);
             }}
             className={cn(
-              "flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 font-medium transition-colors",
+              "flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 font-medium transition-colors duration-150",
               wrap ? "flex-auto" : "flex-1",
               FOCUS_RING,
-              size === "sm" ? "h-6 text-[11px]" : "h-7 text-xs",
+              // A finger gets a taller segment on any touch screen, not only inside `wf-touch`.
+              size === "sm" ? "h-6 text-[11px] coarse:h-9" : "h-7 text-xs coarse:h-10",
               "disabled:cursor-not-allowed disabled:opacity-40",
-              active ? "bg-neutral-800 text-neutral-50 shadow-sm shadow-black/20" : "text-neutral-400 hover:text-neutral-200"
+              active
+                ? "bg-neutral-800 text-neutral-50 shadow-sm shadow-black/20"
+                : "text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200 active:bg-neutral-800/70"
             )}
           >
-            {option.label}
+            {typeof option.label === "string" ? <span className="min-w-0 truncate">{option.label}</span> : option.label}
           </button>
         );
       })}
@@ -816,6 +826,7 @@ export function RadioCards<T extends string>({
                 }}
                 className={cn(
                   "flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left disabled:cursor-not-allowed",
+                  !active && "active:bg-neutral-900/60",
                   FOCUS_RING
                 )}
               >
@@ -838,7 +849,9 @@ export function RadioCards<T extends string>({
                   ) : null}
                 </span>
               </button>
-              {active && present(option.children) ? <div className="space-y-3 pb-3 pl-9 pr-3">{option.children}</div> : null}
+              {active && present(option.children) ? (
+                <div className="min-w-0 animate-fade-in space-y-3 pb-3 pl-9 pr-3 motion-reduce:animate-none">{option.children}</div>
+              ) : null}
             </div>
           );
         })}
@@ -888,7 +901,9 @@ export function ChipGroup<T extends string>({
             className={cn(
               "h-8 min-w-10 max-w-full truncate rounded-md px-2.5 text-[12px] font-medium transition-colors [.wf-touch_&]:h-10",
               FOCUS_RING,
-              on ? "bg-neutral-100 text-neutral-900" : "bg-neutral-900 text-neutral-400 ring-1 ring-inset ring-neutral-800 hover:text-neutral-100"
+              on
+                ? "bg-neutral-100 text-neutral-900"
+                : "bg-neutral-900 text-neutral-400 ring-1 ring-inset ring-neutral-800 hover:text-neutral-100 active:bg-neutral-800"
             )}
           >
             {option.label}
@@ -911,10 +926,10 @@ export const ToggleRow: React.FC<{
   return (
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
-        <label htmlFor={id} className="block text-[13px] text-neutral-200">
+        <label htmlFor={id} className={cn("block break-words text-[13px] text-neutral-200", !disabled && "cursor-pointer")}>
           {label}
         </label>
-        {description ? <p className="mt-0.5 text-[11px] leading-4 text-neutral-500">{description}</p> : null}
+        {description ? <p className="mt-0.5 break-words text-[11px] leading-4 text-neutral-500">{description}</p> : null}
       </div>
       <button
         id={id}
@@ -925,6 +940,7 @@ export const ToggleRow: React.FC<{
         onClick={() => onChange(!checked)}
         className={cn(
           "relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-40",
+          "[.wf-touch_&]:after:absolute [.wf-touch_&]:after:-inset-2.5 [.wf-touch_&]:after:content-['']",
           FOCUS_RING,
           checked ? "bg-neutral-200" : "bg-neutral-700 hover:bg-neutral-600"
         )}
@@ -1043,30 +1059,36 @@ export const Section: React.FC<{
               aria-expanded={isOpen}
               aria-controls={shown ? bodyId : undefined}
               onClick={() => change(!isOpen)}
-              className={cn("-ml-1 flex min-w-0 flex-col items-start rounded px-1 text-left", FOCUS_RING)}
+              className={cn(
+                "group/section -ml-1 flex min-w-0 flex-col items-start rounded px-1 text-left",
+                FOCUS_RING
+              )}
             >
-              <span className="flex min-h-5 items-center gap-1 text-[13px] font-medium text-neutral-100">
-                {isOpen ? (
-                  <ChevronDown size={13} className="shrink-0 text-neutral-500" />
-                ) : (
-                  <ChevronRight size={13} className="shrink-0 text-neutral-500" />
-                )}
-                {title}
+              <span className="flex min-h-5 min-w-0 items-center gap-1 text-[13px] font-medium text-neutral-100 [.wf-touch_&]:min-h-10">
+                <ChevronRight
+                  size={13}
+                  aria-hidden
+                  className={cn(
+                    "shrink-0 text-neutral-500 transition-transform duration-150 ease-out group-hover/section:text-neutral-300 motion-reduce:transition-none",
+                    isOpen && "rotate-90"
+                  )}
+                />
+                <span className="min-w-0 break-words">{title}</span>
               </span>
               {summaryShown ? (
                 <span className="line-clamp-2 w-full min-w-0 pl-[17px] text-[11.5px] font-normal leading-4 text-neutral-500">{summary}</span>
               ) : null}
             </ViewButton>
           ) : (
-            <h3 className="flex min-h-5 items-center text-[13px] font-medium text-neutral-100">{title}</h3>
+            <h3 className="flex min-h-5 min-w-0 items-center break-words text-[13px] font-medium text-neutral-100">{title}</h3>
           )}
-          {badge ? <span className="flex min-h-5 items-center">{badge}</span> : null}
+          {badge ? <span className={cn("flex min-h-5 items-center", collapsible && "[.wf-touch_&]:min-h-10")}>{badge}</span> : null}
         </div>
         {aside}
       </div>
-      {present(description) ? <p className="-mt-1.5 mb-3 text-[11.5px] leading-4 text-neutral-500">{description}</p> : null}
+      {present(description) ? <p className="-mt-1.5 mb-3 break-words text-[11.5px] leading-4 text-neutral-500">{description}</p> : null}
       {shown ? (
-        <div id={bodyId} className="space-y-4">
+        <div id={bodyId} className={cn("min-w-0 space-y-4", collapsible && "animate-fade-in motion-reduce:animate-none")}>
           {children}
         </div>
       ) : null}
@@ -1103,22 +1125,25 @@ export const Disclosure: React.FC<{
         }}
         className={cn(
           "-ml-1 flex max-w-full items-start gap-1 rounded px-1 text-left text-xs font-medium text-neutral-400 transition-colors hover:text-neutral-200",
-          "[.wf-touch_&]:min-h-9 [.wf-touch_&]:items-center",
+          "[.wf-touch_&]:min-h-10 [.wf-touch_&]:items-center",
           FOCUS_RING
         )}
       >
-        {isOpen ? (
-          <ChevronDown size={13} className="mt-px shrink-0 text-neutral-500" />
-        ) : (
-          <ChevronRight size={13} className="mt-px shrink-0 text-neutral-500" />
-        )}
+        <ChevronRight
+          size={13}
+          aria-hidden
+          className={cn(
+            "mt-px shrink-0 text-neutral-500 transition-transform duration-150 ease-out motion-reduce:transition-none",
+            isOpen && "rotate-90"
+          )}
+        />
         <span className="min-w-0">
           {label}
           {!isOpen && present(summary) ? <span className="font-normal text-neutral-500"> · {summary}</span> : null}
         </span>
       </ViewButton>
       {isOpen ? (
-        <div id={bodyId} className="mt-3 space-y-4">
+        <div id={bodyId} className="mt-3 min-w-0 animate-fade-in space-y-4 motion-reduce:animate-none">
           {children}
         </div>
       ) : null}
@@ -1187,8 +1212,11 @@ export const IconButton: React.FC<
       "inline-flex shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
       "disabled:pointer-events-none disabled:opacity-35",
       FOCUS_RING,
-      size === "sm" ? "h-6 w-6" : "h-8 w-8",
-      tone === "danger" ? "hover:bg-danger-soft/40 hover:text-danger" : "hover:bg-neutral-800 hover:text-neutral-100",
+      // Touch sizes as minimums: a caller's own size (`h-10 w-10` on a phone row) still wins over them.
+      size === "sm" ? "h-6 w-6 [.wf-touch_&]:min-h-9 [.wf-touch_&]:min-w-9" : "h-8 w-8 [.wf-touch_&]:min-h-10 [.wf-touch_&]:min-w-10",
+      tone === "danger"
+        ? "hover:bg-danger-soft/40 hover:text-danger active:bg-danger-soft/60"
+        : "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700/70",
       className
     )}
   >
@@ -1204,12 +1232,15 @@ export const SmallButton: React.FC<
     type="button"
     {...props}
     className={cn(
-      "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors",
+      "inline-flex h-7 max-w-full shrink-0 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors [.wf-touch_&]:min-h-9",
+      // 40px under a finger wherever it sits (an inspector, a settings dialog).
+      "coarse:min-h-10 coarse:px-3",
       "disabled:pointer-events-none disabled:opacity-40",
       FOCUS_RING,
-      variant === "outline" && "border border-neutral-800 text-neutral-200 hover:border-neutral-700 hover:bg-neutral-800/60",
-      variant === "solid" && "bg-neutral-100 text-neutral-900 hover:bg-neutral-50",
-      variant === "ghost" && "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100",
+      variant === "outline" &&
+        "border border-neutral-800 text-neutral-200 hover:border-neutral-700 hover:bg-neutral-800/60 active:bg-neutral-800",
+      variant === "solid" && "bg-neutral-100 text-neutral-900 hover:bg-neutral-50 active:bg-neutral-200",
+      variant === "ghost" && "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700/70",
       className
     )}
   >
@@ -1243,8 +1274,10 @@ export const CopyChip: React.FC<{ text: string; label?: string; className?: stri
         });
       }}
       className={cn(
-        "inline-flex max-w-full items-start gap-1.5 rounded-md bg-neutral-900 px-1.5 py-0.5 text-left font-mono text-[11.5px] leading-[18px] text-neutral-300",
-        "ring-1 ring-inset ring-neutral-800 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
+        "relative inline-flex max-w-full items-start gap-1.5 rounded-md bg-neutral-900 px-1.5 py-0.5 text-left font-mono text-[11.5px] leading-[18px] text-neutral-300",
+        "ring-1 ring-inset ring-neutral-800 transition-colors hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800",
+        // A taller hit area on touch that doesn't push the text lines around it apart.
+        "[.wf-touch_&]:after:absolute [.wf-touch_&]:after:inset-x-0 [.wf-touch_&]:after:-inset-y-2.5 [.wf-touch_&]:after:content-['']",
         FOCUS_RING,
         className
       )}

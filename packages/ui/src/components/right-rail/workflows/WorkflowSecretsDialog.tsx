@@ -12,7 +12,7 @@ import { AlertTriangle, Eye, EyeOff, KeyRound, Loader2, Pencil, Trash2 } from "l
 import type { WorkflowSecretName, WorkflowSummary } from "@orquester/api";
 
 import { useApi } from "../../../context/orquester-context";
-import { useIsDesktop } from "../../../hooks/use-media-query";
+import { useIsDesktop, useMediaQuery } from "../../../hooks/use-media-query";
 import { cn } from "../../../lib/cn";
 import { KEYBOARD_SURFACE_PROPS } from "../../../lib/keyboard-surfaces";
 import { formatAgo } from "../../../lib/workflows/format";
@@ -45,7 +45,10 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
 }) => {
   const api = useApi();
   const ids = useId();
-  const touch = !useIsDesktop();
+  // Finger-sized on a phone, and on any touch screen (a tablet, a landscape
+  // phone) that gets the desktop layout.
+  const coarsePointer = useMediaQuery("(pointer: coarse)");
+  const touch = !useIsDesktop() || coarsePointer;
   const [scope, setScope] = useState<Scope>(initialWorkflowId ? "workflow" : "global");
   const [workflowId, setWorkflowId] = useState<string>(initialWorkflowId ?? workflows[0]?.id ?? "");
   const scopedId = scope === "workflow" && workflowId ? workflowId : null;
@@ -159,7 +162,9 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
                     <KeyRound size={13} aria-hidden className="shrink-0 text-neutral-500" />
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate font-mono text-[13px] text-neutral-100">{secret.name}</span>
+                        <span title={secret.name} className="truncate font-mono text-[13px] text-neutral-100">
+                          {secret.name}
+                        </span>
                         {secret.short ? (
                           <span title="Under 4 characters: not redacted from logs" className="shrink-0 text-warn">
                             <AlertTriangle size={12} aria-hidden />
@@ -265,7 +270,7 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
                   setName(normalizeSecretName(event.target.value));
                   setFormError(null);
                 }}
-                className={cn("font-mono", touch && "h-10")}
+                className={cn("font-mono", touch && "h-10 text-base")}
               />
             </Field>
             <Field
@@ -296,7 +301,7 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
                     setValue(event.target.value);
                     setFormError(null);
                   }}
-                  className={cn("pr-10 font-mono", touch && "h-10")}
+                  className={cn("pr-10 font-mono", touch && "h-10 text-base")}
                 />
                 <button
                   type="button"

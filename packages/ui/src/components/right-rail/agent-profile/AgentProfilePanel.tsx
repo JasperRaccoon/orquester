@@ -359,22 +359,22 @@ const CopyConflictDialog: React.FC<{
   onCancel: () => void;
 }> = ({ open, name, target, onResolve, onCancel }) => (
   <Modal open={open} onClose={onCancel} className="max-w-sm">
-    <div className="w-full p-5">
-      <p className="mb-2 text-sm font-medium text-neutral-100">
+    <div className="w-full overflow-y-auto p-5">
+      <p className="mb-2 text-sm font-medium text-neutral-100 [overflow-wrap:anywhere]">
         {target} already has {name}
       </p>
-      <p className="text-sm text-neutral-400">
+      <p className="text-sm text-neutral-400 [overflow-wrap:anywhere]">
         Replace {target}'s <span className="text-neutral-200">{name}</span> with this one, or keep both — the copy then
         gets a new name.
       </p>
       <div className="mt-4 flex flex-wrap justify-end gap-2">
-        <Button variant="ghost" size="sm" onClick={onCancel}>
+        <Button variant="ghost" size="sm" onClick={onCancel} className="coarse:h-10">
           Cancel
         </Button>
-        <Button variant="outline" size="sm" onClick={() => onResolve("keep-both")}>
+        <Button variant="outline" size="sm" onClick={() => onResolve("keep-both")} className="coarse:h-10">
           Keep both
         </Button>
-        <Button size="sm" onClick={() => onResolve("replace")}>
+        <Button size="sm" onClick={() => onResolve("replace")} className="coarse:h-10">
           Replace
         </Button>
       </div>

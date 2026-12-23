@@ -47,9 +47,9 @@ export function PanelButton(props: React.ButtonHTMLAttributes<HTMLButtonElement>
       type="button"
       {...rest}
       className={cn(
-        "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
+        "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors coarse:h-9 coarse:px-3",
         "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:pointer-events-none disabled:opacity-40",
-        tone === "primary" && "bg-neutral-100 text-neutral-900 hover:bg-white",
+        tone === "primary" && "bg-neutral-100 text-neutral-900 hover:bg-neutral-50",
         tone === "ghost" && "text-neutral-300 ring-1 ring-inset ring-neutral-700 hover:bg-neutral-800 hover:text-neutral-100",
         tone === "danger" && "text-danger ring-1 ring-inset ring-danger/40 hover:bg-danger-soft",
         className
@@ -77,7 +77,7 @@ export function DeviceTabs(props: {
   onAdd: () => void;
 }): React.ReactElement {
   return (
-    <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-neutral-800/80 px-2 [scrollbar-width:none]" role="tablist" aria-label="This chat's devices">
+    <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-neutral-800/80 px-2 [scrollbar-width:none] coarse:h-12" role="tablist" aria-label="This chat's devices">
       {props.tabs.map(({ lease, name }) => {
         const selected = !props.picking && lease.id === props.selectedId;
         const dot =
@@ -94,7 +94,7 @@ export function DeviceTabs(props: {
           <div
             key={lease.id}
             className={cn(
-              "group/tab flex h-7 shrink-0 items-center rounded-md text-[12px] transition-colors",
+              "group/tab flex h-7 shrink-0 items-center rounded-md text-[12px] transition-colors coarse:h-10",
               selected ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200"
             )}
             onAuxClick={(event) => {
@@ -123,8 +123,9 @@ export function DeviceTabs(props: {
               title={`Release ${name} (middle-click)`}
               onClick={() => props.onRelease(lease.id)}
               className={cn(
-                "mr-0.5 flex h-5 w-5 items-center justify-center rounded text-neutral-500 transition-opacity hover:bg-neutral-700 hover:text-neutral-100 focus:opacity-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                selected ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100"
+                "mr-0.5 flex h-5 w-5 items-center justify-center rounded text-neutral-500 transition-opacity hover:bg-neutral-700 hover:text-neutral-100 focus:opacity-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-8 coarse:w-8",
+                // Revealed on hover where hovering exists; always there on touch.
+                selected ? "opacity-100" : "opacity-0 can-hover:group-hover/tab:opacity-100 no-hover:opacity-100"
               )}
             >
               <X size={12} aria-hidden />
@@ -138,8 +139,9 @@ export function DeviceTabs(props: {
         disabled={!props.canAdd}
         aria-pressed={props.picking}
         title={props.canAdd ? "Open another device" : "This chat has as many devices as it may hold"}
+        aria-label={props.tabs.length === 0 ? undefined : "Open another device"}
         className={cn(
-          "ml-auto flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] text-neutral-400 transition-colors hover:bg-neutral-900 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40",
+          "ml-auto flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] text-neutral-400 transition-colors hover:bg-neutral-900 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40 coarse:h-10 coarse:min-w-10 coarse:justify-center",
           props.picking && "bg-neutral-800 text-neutral-100"
         )}
       >
@@ -184,7 +186,7 @@ export function DevicePicker(props: {
             type="button"
             onClick={props.onCancel}
             aria-label="Back to the device"
-            className="flex h-6 w-6 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-100"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-m-2 coarse:h-10 coarse:w-10"
           >
             <X size={14} aria-hidden />
           </button>
@@ -214,7 +216,7 @@ export function DevicePicker(props: {
             {group.note ? <p className="mb-2 px-0.5 text-[11.5px] leading-relaxed text-neutral-500">{group.note}</p> : null}
             {group.problems?.map((problem) => (
               <p key={problem.code} className="mb-2 flex items-start gap-1.5 px-0.5 text-[11.5px] leading-relaxed text-neutral-400">
-                <AlertTriangle size={12} aria-hidden className="mt-0.5 shrink-0 text-warning" />
+                <AlertTriangle size={12} aria-hidden className="mt-0.5 shrink-0 text-warn" />
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {problem.message}
                   {problem.fix ? (

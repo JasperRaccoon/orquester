@@ -28,6 +28,7 @@ import { cn } from "../../lib/cn";
 import { SegmentedControl } from "../settings/primitives";
 import { knowledgeStore } from "../../lib/knowledge/store";
 import { useAppStore } from "../../store/app";
+import { useElementWidth } from "../../hooks/use-element-width";
 import { CollectionChip, Centered, ErrorLine, PHONE_CHIP, PHONE_CHIP_ROW, TOOLBAR_SEGMENTED } from "./parts";
 import {
   canvasNodes,
@@ -236,6 +237,13 @@ export interface ConceptMarksRequest {
 
 const NO_IDS: ReadonlySet<string> = new Set();
 
+/** An action inside an overlay pill: a link-like button with a finger-sized hit area (the pill keeps its height). */
+const PILL_ACTION =
+  "rounded font-medium text-neutral-200 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-2 coarse:px-1 coarse:py-2";
+
+/** Below this canvas width the similarity legend starts folded (it would cover most of the graph); a width of 0 is not laid out yet. */
+const narrowCanvas = (width: number) => width > 0 && width < 560;
+
 export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   api,
   status,
@@ -258,6 +266,8 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   onSimilaritySupport
 }) => {
   const openSettings = useAppStore((s) => s.openSettings);
+  const [rootRef, narrowWidth] = useElementWidth<HTMLDivElement, boolean>(narrowCanvas);
+  const narrow = narrowWidth === true;
 
   // The layer, remembered for the session; Similarity only where the daemon serves it.
   const [layerChoice, setLayerChoice] = useState<GraphLayer>(sessionLayer);
@@ -554,10 +564,16 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-800 px-3 py-2">
-        {toolbarStart}
+    <div ref={rootRef} className="flex h-full min-h-0 w-full flex-col">
+      {/* Two lines where there is room: the graph, the search and the view toggle, then the layer
+          and the collection chips. Where the view is narrow: the graph and the search, then the
+          layer and the toggle, then the chips scrolling sideways; on a short screen (a phone held
+          sideways) the toggle joins the first line and the chips the layer's, so the canvas keeps
+          its height. The order classes place each item; `N`/`NS` below = narrow / narrow and short. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-800 px-3 py-2 short:gap-1.5 short:py-1.5">
+        {toolbarStart && <div className="order-1 flex min-w-0 max-w-[45%] shrink-0">{toolbarStart}</div>}
         <GraphSearchBox
+          className="order-2 w-64 [@container(width>=56rem)]:w-80 [@container(width<40rem)]:w-auto [@container(width<40rem)]:min-w-0 [@container(width<40rem)]:flex-1"
           text={query.text}
           onText={setText}
           state={search}
@@ -569,26 +585,45 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
           filter={filter}
           narrowed={searchIsNarrowed(query)}
         />
+        {toolbarEnd && (
+          <div className="order-4 ml-auto flex shrink-0 items-center [@container(width<40rem)]:order-7 [@container(width<40rem)]:short:order-2">{toolbarEnd}</div>
+        )}
         {searchNote && (
-          <span role="status" className="inline-flex min-w-0 items-center gap-1.5 text-[11.5px] text-neutral-400 max-md:basis-full">
-            <span className="truncate">{searchNote}</span>
+          <span
+            role="status"
+            className="order-3 inline-flex min-w-0 flex-1 items-center gap-1.5 text-[11.5px] text-neutral-400 animate-fade-in motion-reduce:animate-none [@container(width<40rem)]:basis-full"
+          >
+            <span className="min-w-0 truncate" title={searchNote}>
+              {searchNote}
+            </span>
             {hits && hits.length > 0 && (
-              <button type="button" className="shrink-0 font-medium text-neutral-200 hover:underline" onClick={() => setResultsOpen(true)}>
+              <button
+                type="button"
+                className={cn("shrink-0", PILL_ACTION)}
+                onClick={() => setResultsOpen(true)}
+              >
                 Show results
               </button>
             )}
           </span>
         )}
+        {/* Line breaks: before the layer where there is room; after the search where narrow. */}
+        <span aria-hidden className="order-5 h-0 basis-full [@container(width<40rem)]:hidden" />
+        <span aria-hidden className="order-4 hidden h-0 basis-full [@container(width<40rem)]:block" />
         {showLayerSwitch && (
-          <SegmentedControl value={layer} options={LAYER_OPTIONS} onChange={chooseLayer} size="xs" ariaLabel="Layer" className={TOOLBAR_SEGMENTED} />
+          <SegmentedControl value={layer} options={LAYER_OPTIONS} onChange={chooseLayer} size="xs" ariaLabel="Layer" className={cn("order-6", TOOLBAR_SEGMENTED)} />
         )}
         {/* Never narrower than its widest chip (a flex-1 group may otherwise share a line squeezed
-            to nothing, its chips spilling under the controls after it). On a phone: its own last
-            line, scrolling sideways. */}
+            to nothing, its chips spilling under the controls after it). Where narrow: its own last
+            line, scrolling sideways (on a short screen, beside the layer switch). */}
         <div
           role="group"
           aria-label="Filter by collection"
-          className={cn("flex min-w-0 items-center gap-1 md:min-w-[12rem] md:flex-1 md:flex-wrap max-md:order-last max-md:basis-full", PHONE_CHIP_ROW)}
+          className={cn(
+            "order-8 flex min-w-[12rem] flex-1 flex-wrap items-center gap-1",
+            "[@container(width<40rem)]:min-w-0 [@container(width<40rem)]:basis-full [@container(width<40rem)]:short:basis-0",
+            PHONE_CHIP_ROW
+          )}
         >
           <CollectionChip name="All" color={null} active={filter.length === 0} onClick={() => onFilter([])} dot={false} className={PHONE_CHIP} />
           {collections.map((c) => (
@@ -603,10 +638,9 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
             />
           ))}
         </div>
-        {toolbarEnd && <div className="ml-auto flex shrink-0 items-center">{toolbarEnd}</div>}
       </div>
 
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1 overflow-hidden">
         {noEntries ? (
           <Centered>
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-neutral-800/80 text-neutral-500">
@@ -642,15 +676,15 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
               <div className="pointer-events-none absolute left-3 right-3 top-3 flex items-start gap-2">
                 <div className="flex min-w-0 flex-1 flex-wrap items-start gap-2">
                   {note && (
-                    <span className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-[11.5px] text-neutral-400 shadow-sm">
-                      {note}
+                    <span className="pointer-events-auto inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-2xl border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-[11.5px] leading-snug text-neutral-400 shadow-sm animate-fade-in motion-reduce:animate-none">
+                      <span className="min-w-0">{note}</span>
                       {layer === "concepts" && focus !== null && (
-                        <button type="button" className="font-medium text-neutral-200 hover:underline" onClick={() => setFocus(null)}>
+                        <button type="button" className={PILL_ACTION} onClick={() => setFocus(null)}>
                           Back to the overview
                         </button>
                       )}
                       {layer === "similarity" && similarity && similarity.totals.entries > similarity.totals.embedded && (
-                        <button type="button" className="font-medium text-neutral-200 hover:underline" onClick={retrySimilarity}>
+                        <button type="button" className={PILL_ACTION} onClick={retrySimilarity}>
                           Refresh
                         </button>
                       )}
@@ -662,21 +696,25 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
                       className="pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full border border-neutral-800 bg-neutral-900/90 px-3 py-1 text-[11.5px] text-neutral-400 shadow-sm"
                     >
                       <span className="min-w-0 truncate">{conceptMarksText(conceptMarks, markedConceptIds.length)}</span>
-                      <button type="button" className="shrink-0 font-medium text-neutral-200 hover:underline" onClick={() => setConceptMarks(null)}>
+                      <button type="button" className={cn("shrink-0", PILL_ACTION)} onClick={() => setConceptMarks(null)}>
                         Clear
                       </button>
                     </span>
                   )}
                   {current.status === "loading" && <Loader2 size={14} className="mt-1 text-neutral-500 motion-safe:animate-spin" />}
                   {current.status === "error" && (
-                    <span className="pointer-events-auto rounded-full border border-danger-900/60 bg-neutral-900/90 px-3 py-1 text-[11.5px] text-danger">
-                      {current.message}
+                    <span className="pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-2xl border border-danger-900/60 bg-neutral-900/90 px-3 py-1 text-[11.5px] text-danger">
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{current.message}</span>
+                      <button type="button" className={cn("shrink-0", PILL_ACTION)} onClick={retry}>
+                        Retry
+                      </button>
                     </span>
                   )}
                 </div>
                 {layer === "similarity" && similarity && (
-                  <div className="flex max-h-[calc(100%-1.5rem)] shrink-0">
+                  <div className="flex max-h-[calc(100%-4.5rem)] min-w-0 shrink-0 short:max-h-[calc(100%-1.5rem)]">
                     <SimilarityLegend
+                      defaultCollapsed={narrow}
                       colorBy={colorBy}
                       onColorBy={setColorBy}
                       legend={legend}

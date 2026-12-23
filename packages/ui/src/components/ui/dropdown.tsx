@@ -85,10 +85,39 @@ interface PanelPosition {
   right?: number;
   maxHeight: number;
   maxWidth: number;
+  /** Opened above its trigger (it then slides in from below). */
+  up: boolean;
 }
 
 const GAP = 4;
 const MARGIN = 8;
+
+/**
+ * Arrow keys, Home and End walk a menu's enabled items (the WAI-ARIA menu
+ * pattern), wrapping at the ends. Shared with `ContextMenu`. A key typed into
+ * a field inside the panel (a filter box) is left to the field.
+ */
+export function moveMenuFocus(event: React.KeyboardEvent<HTMLElement>): void {
+  const { key } = event;
+  if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
+  const target = event.target as HTMLElement;
+  if (target.closest("input, textarea, select, [contenteditable='true']")) return;
+  const items = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled]), [role="menuitemradio"]:not([disabled])')
+  );
+  if (items.length === 0) return;
+  event.preventDefault();
+  const at = items.indexOf(target);
+  const next =
+    key === "Home"
+      ? 0
+      : key === "End"
+        ? items.length - 1
+        : key === "ArrowDown"
+          ? (at + 1) % items.length
+          : (at <= 0 ? items.length : at) - 1;
+  items[next].focus();
+}
 
 /**
  * Lightweight popover menu. The panel is rendered in a portal (`usePortalContainer`: `document.body` in the app)
@@ -211,7 +240,8 @@ export const Dropdown: React.FC<DropdownProps> = ({
       ...vertical,
       ...horizontal,
       maxHeight: Math.max(120, (openUp ? spaceAbove : spaceBelow) - GAP),
-      maxWidth: dropdownPanelMaxWidth(window.innerWidth, MARGIN)
+      maxWidth: dropdownPanelMaxWidth(window.innerWidth, MARGIN),
+      up: openUp
     });
   }, [align]);
 
@@ -275,13 +305,15 @@ export const Dropdown: React.FC<DropdownProps> = ({
     };
     const onReflow = () => updatePosition();
 
-    document.addEventListener("mousedown", onPointerDown);
+    // Capture phase: a surface that stops the press from bubbling (the
+    // workflow canvas's pan/zoom, a terminal) must still close the menu.
+    document.addEventListener("mousedown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown);
     window.addEventListener("resize", onReflow);
     // Reposition (capture phase) when any ancestor scrolls.
     window.addEventListener("scroll", onReflow, true);
     return () => {
-      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("mousedown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", onReflow);
       window.removeEventListener("scroll", onReflow, true);
@@ -293,7 +325,12 @@ export const Dropdown: React.FC<DropdownProps> = ({
       <button
         ref={triggerRef}
         type="button"
-        className={cn("inline-flex app-no-drag", triggerClassName)}
+        className={cn(
+          "inline-flex app-no-drag rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          // A finger gets at least a 40px target; the trigger itself keeps its look.
+          "coarse:min-h-10 coarse:min-w-10 coarse:items-center",
+          triggerClassName
+        )}
         onClick={() => {
           // A click is decisive: it must not be undone by a hover timer that
           // was already in flight when the pointer arrived.
@@ -322,6 +359,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
             role={role ?? "menu"}
             aria-label={ariaLabel}
             tabIndex={focusOnOpen ? -1 : undefined}
+            onKeyDown={role === "dialog" ? undefined : moveMenuFocus}
             {...hoverProps}
             style={{
               position: "fixed",
@@ -335,8 +373,10 @@ export const Dropdown: React.FC<DropdownProps> = ({
             className={cn(
               // z-[120] so the panel sits above Modal (z-[100]) / BottomSheet
               // (z-[110]) when composed inside one — matches ContextMenu.
-              "z-[120] overflow-y-auto rounded-md border border-neutral-800",
+              "z-[120] overflow-y-auto overscroll-contain rounded-md border border-neutral-800",
               "bg-neutral-900 p-1 shadow-xl shadow-black/40 app-no-drag",
+              position.up ? "animate-menu-in-up" : "animate-menu-in",
+              "motion-reduce:animate-none",
               focusOnOpen && "focus:outline-none",
               width,
               className
@@ -370,8 +410,11 @@ export const DropdownItem: React.FC<DropdownItemProps> = ({
       type="button"
       role="menuitem"
       className={cn(
-        "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-neutral-300",
-        "transition-colors hover:bg-neutral-800 hover:text-neutral-100",
+        "flex w-full min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-neutral-300",
+        // A finger gets a 40px row.
+        "coarse:py-2.5",
+        "transition-colors hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700",
+        "focus:outline-none focus-visible:bg-neutral-800 focus-visible:text-neutral-100",
         "disabled:pointer-events-none disabled:opacity-40",
         className
       )}
@@ -383,8 +426,8 @@ export const DropdownItem: React.FC<DropdownItemProps> = ({
       }}
       {...props}
     >
-      {icon && <span className="flex h-4 w-4 items-center justify-center text-neutral-500">{icon}</span>}
-      <span className="flex-1 truncate">{children}</span>
+      {icon && <span className="flex h-4 w-4 shrink-0 items-center justify-center text-neutral-500">{icon}</span>}
+      <span className="min-w-0 flex-1 truncate">{children}</span>
     </button>
   );
 };
@@ -400,5 +443,5 @@ export const DropdownSeparator: React.FC = () => (
 );
 
 export const DropdownEmpty: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="px-2 py-1.5 text-sm italic text-neutral-600">{children}</div>
+  <div className="px-2 py-1.5 text-sm italic text-neutral-500">{children}</div>
 );

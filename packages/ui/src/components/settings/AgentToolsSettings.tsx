@@ -5,7 +5,7 @@
  */
 
 import React from "react";
-import { KeyRound, Wrench } from "lucide-react";
+import { KeyRound, Loader2, Wrench } from "lucide-react";
 
 import { relativeTime } from "../../lib/relative-time";
 import { useAgentToolsSettings } from "../../lib/agent-tools/hooks";
@@ -62,7 +62,11 @@ export const AgentToolsSettings: React.FC = () => {
           {settingsError}
         </Notice>
       ) : (
-        <p className="text-sm text-neutral-500">{settingsLoading ? "Loading…" : ""}</p>
+        settingsLoading && (
+          <p role="status" className="flex items-center gap-2 text-sm text-neutral-500">
+            <Loader2 size={14} className="animate-spin" /> Loading…
+          </p>
+        )
       )
     );
   }

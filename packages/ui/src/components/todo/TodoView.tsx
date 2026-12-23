@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Eye, EyeOff, GripVertical, ListTodo, Plus, X } from "lucide-react";
+import { Eye, EyeOff, GripVertical, ListTodo, Plus, Trash2, X } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { ConfirmDialog } from "../ui";
 import { EmptyState } from "../main/EmptyState";
@@ -34,7 +34,7 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
   const addRef = useRef<HTMLInputElement>(null);
 
   // Live DOM inputs keyed by item id, plus a queued focus request applied after render.
-  const inputs = useRef(new Map<string, HTMLInputElement>());
+  const inputs = useRef(new Map<string, HTMLTextAreaElement>());
 
   // Move the caret to a row that already exists in the DOM, right now. Used for pure
   // navigation (arrows, add-line backspace) that doesn't mutate the list — there's no
@@ -97,7 +97,27 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
     if (dragId) moveItemToSlot(dragId, targetId);
   };
 
-  const onItemKeyDown = (e: React.KeyboardEvent<HTMLInputElement>, item: TodoItem) => {
+  // Touch has no HTML drag and drop: a finger on the grip drags the row with
+  // pointer events instead, moving it into the slot of the row under the
+  // finger as it goes. A mouse keeps the native drag above.
+  const touchDrag = (item: TodoItem): React.HTMLAttributes<HTMLSpanElement> => ({
+    onPointerDown: (event) => {
+      if (event.pointerType === "mouse") return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setDragId(item.id);
+    },
+    onPointerMove: (event) => {
+      if (event.pointerType === "mouse" || dragId !== item.id) return;
+      const under = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-todo-item]");
+      const targetId = under?.getAttribute("data-todo-item");
+      if (targetId && targetId !== item.id) moveItemToSlot(item.id, targetId);
+    },
+    onPointerUp: () => setDragId(null),
+    onPointerCancel: () => setDragId(null)
+  });
+
+  const onItemKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>, item: TodoItem) => {
     const el = e.currentTarget;
     const start = el.selectionStart ?? 0;
     const end = el.selectionEnd ?? start;
@@ -204,27 +224,45 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
     }
   };
 
+  const headerButton =
+    "flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200 " +
+    "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:pointer-events-none disabled:opacity-40 coarse:h-9 coarse:min-w-9 coarse:justify-center coarse:px-2";
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-neutral-950">
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-neutral-800 bg-neutral-900/40 px-3">
-        <ListTodo size={14} className="text-neutral-500" />
-        <span className="flex-1 truncate text-sm text-neutral-200">{record.name}</span>
-        {saving ? <span className="text-xs text-neutral-600">saving…</span> : null}
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-neutral-800 bg-neutral-900/40 px-3 coarse:h-11">
+        <ListTodo size={14} className="shrink-0 text-neutral-500" />
+        <span className="min-w-0 flex-1 truncate text-sm text-neutral-200" title={record.name}>
+          {record.name}
+        </span>
+        {saving ? (
+          <span className="shrink-0 text-xs text-neutral-600">saving…</span>
+        ) : items.length > 0 ? (
+          <span className="shrink-0 text-xs tabular-nums text-neutral-500" title={`${completedCount} of ${items.length} done`}>
+            {completedCount}/{items.length}
+          </span>
+        ) : null}
         <button
           type="button"
+          aria-pressed={hideDone}
+          aria-label={hideDone ? "Show done" : "Hide done"}
+          title={hideDone ? "Show done" : "Hide done"}
           onClick={() => setHideDone((v) => !v)}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-neutral-400 hover:bg-neutral-800"
+          className={headerButton}
         >
           {hideDone ? <EyeOff size={13} /> : <Eye size={13} />}
-          {hideDone ? "Show done" : "Hide done"}
+          <span className="max-sm:hidden">{hideDone ? "Show done" : "Hide done"}</span>
         </button>
         <button
           type="button"
           disabled={completedCount === 0}
+          aria-label="Clear completed"
+          title="Clear completed"
           onClick={() => setConfirmClear(true)}
-          className="rounded px-1.5 py-0.5 text-xs text-neutral-400 hover:bg-neutral-800 disabled:opacity-40"
+          className={headerButton}
         >
-          Clear completed
+          <Trash2 size={13} className="sm:hidden" aria-hidden />
+          <span className="max-sm:hidden">Clear completed</span>
         </button>
       </div>
 
@@ -233,64 +271,100 @@ export const TodoView: React.FC<TodoViewProps> = ({ todoId, active }) => {
           {visible.map((item: TodoItem) => (
             <li
               key={item.id}
+              data-todo-item={item.id}
               onDragOver={(e) => e.preventDefault()}
               onDrop={() => {
                 reorder(item.id);
                 setDragId(null);
               }}
-              className="group flex items-center gap-2 rounded px-1 py-1 hover:bg-neutral-900"
+              className={cn(
+                "group flex items-start gap-2 rounded px-1 py-1 transition-colors hover:bg-neutral-900 coarse:py-0.5",
+                dragId === item.id && "bg-neutral-900 ring-1 ring-neutral-700"
+              )}
             >
               <span
                 draggable
+                aria-hidden
+                title="Drag to reorder (Alt+↑/↓ from the keyboard)"
                 onDragStart={() => setDragId(item.id)}
                 onDragEnd={() => setDragId(null)}
-                className="flex shrink-0 cursor-grab items-center text-neutral-700 opacity-0 group-hover:opacity-100"
+                {...touchDrag(item)}
+                className={cn(
+                  "flex h-5 shrink-0 cursor-grab touch-none items-center justify-center text-neutral-700 transition-opacity",
+                  "opacity-0 group-hover:opacity-100 no-hover:opacity-100 coarse:h-9 coarse:w-6 coarse:text-neutral-600"
+                )}
               >
                 <GripVertical size={13} />
               </span>
-              <input
-                type="checkbox"
-                checked={item.checked}
-                onChange={() => toggle(item.id)}
-                className="h-3.5 w-3.5 shrink-0 accent-neutral-400"
-              />
-              <input
+              <label className="flex h-5 shrink-0 cursor-pointer items-center justify-center coarse:h-9 coarse:w-7">
+                <input
+                  type="checkbox"
+                  checked={item.checked}
+                  aria-label={item.text ? `Done: ${item.text}` : "Done"}
+                  onChange={() => toggle(item.id)}
+                  className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-neutral-400 coarse:h-5 coarse:w-5"
+                />
+              </label>
+              {/* A one-row textarea that grows with its text, so a long to-do wraps instead of
+                  being cut off on a narrow screen. Line breaks are folded to spaces: an item is
+                  one markdown line. */}
+              <textarea
                 ref={(el) => {
-                  if (el) inputs.current.set(item.id, el);
-                  else inputs.current.delete(item.id);
+                  if (el) {
+                    inputs.current.set(item.id, el);
+                    el.style.height = "auto";
+                    el.style.height = `${el.scrollHeight}px`;
+                  } else inputs.current.delete(item.id);
                 }}
+                rows={1}
                 value={item.text}
                 placeholder="To-do"
-                onChange={(e) => updateText(item.id, e.target.value)}
+                onChange={(e) => updateText(item.id, e.target.value.replace(/\r?\n/g, " "))}
                 onKeyDown={(e) => onItemKeyDown(e, item)}
                 className={cn(
-                  "flex-1 bg-transparent text-sm outline-none placeholder:text-neutral-700",
+                  "block min-w-0 flex-1 resize-none overflow-hidden bg-transparent py-0 text-sm leading-5 outline-none [overflow-wrap:anywhere] placeholder:text-neutral-700 max-sm:text-base max-sm:leading-6 coarse:py-1.5",
                   item.checked ? "text-neutral-500 line-through" : "text-neutral-200"
                 )}
               />
               <button
                 type="button"
                 aria-label="Delete item"
+                title="Delete item"
                 onClick={() => remove(item.id)}
-                className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-neutral-600 opacity-0 hover:bg-neutral-700 hover:text-neutral-100 group-hover:opacity-100"
+                className={cn(
+                  "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded text-neutral-600 transition-opacity hover:bg-neutral-700 hover:text-neutral-100 coarse:mt-0",
+                  "focus:outline-none focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 no-hover:opacity-100 coarse:h-9 coarse:w-9"
+                )}
               >
                 <X size={12} />
               </button>
             </li>
           ))}
-          <li className="flex items-center gap-2 rounded px-1 py-1">
-            <span className="w-3.5 shrink-0" aria-hidden />
-            <Plus size={14} className="shrink-0 text-neutral-600" />
+          <li className="flex items-center gap-2 rounded px-1 py-1 coarse:py-0.5">
+            <span className="w-3.5 shrink-0 coarse:w-6" aria-hidden />
+            <span className="flex shrink-0 items-center justify-center coarse:h-9 coarse:w-7">
+              <Plus size={14} className="text-neutral-600" aria-hidden />
+            </span>
             <input
               ref={addRef}
               value={adding}
               placeholder="Add a to-do…"
+              aria-label="Add a to-do"
+              enterKeyHint="enter"
               onChange={(e) => setAdding(e.target.value)}
               onKeyDown={onAddKeyDown}
-              className="flex-1 bg-transparent text-sm text-neutral-200 outline-none placeholder:text-neutral-600"
+              className="min-w-0 flex-1 bg-transparent text-sm text-neutral-200 outline-none placeholder:text-neutral-600 max-sm:text-base coarse:h-9"
             />
           </li>
         </ul>
+        {items.length === 0 ? (
+          <p className="px-1 pt-3 text-xs text-neutral-600">
+            Type a to-do and press Enter. Enter on a line starts the next one; Ctrl+Enter ticks it off.
+          </p>
+        ) : hideDone && visible.length === 0 ? (
+          <p className="px-1 pt-3 text-xs text-neutral-600">Everything here is done.</p>
+        ) : null}
       </div>
 
       <ConfirmDialog

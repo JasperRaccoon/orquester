@@ -51,7 +51,7 @@ export function ScrollToBottomButton({
         // control, not a focus target.
         onPointerDown={(event) => event.preventDefault()}
         className={cn(
-          "ac-banner-enter ac-press pointer-events-auto inline-flex h-6 items-center gap-1.5",
+          "ac-banner-enter ac-press pointer-events-auto inline-flex h-6 items-center gap-1.5 coarse:h-9 coarse:px-4",
           "rounded-full border border-neutral-700 bg-neutral-900/90 px-3 text-xs",
           "text-neutral-400 shadow-lg shadow-black/20 backdrop-blur",
           "hover:border-neutral-600 hover:text-neutral-100",

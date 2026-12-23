@@ -42,18 +42,21 @@ export const SettingsPage: React.FC<{
       {(showTitle || description || actions) && (
         <header
           className={cn(
-            "flex shrink-0 flex-wrap items-start justify-between gap-3 sm:flex-nowrap",
+            "flex shrink-0 flex-wrap items-start justify-between gap-3",
             // Clear the desktop modal's floating close button.
             showTitle && "pr-8"
           )}
         >
-          <div className="min-w-0">
+          {/* The title keeps at least 16rem beside the actions; where the page
+              is narrower than that plus the actions (a landscape phone, a
+              tablet's settings column) the actions wrap under it instead. */}
+          <div className="min-w-[min(100%,16rem)] flex-1">
             {showTitle && <h2 className="text-lg font-semibold tracking-tight text-neutral-100">{title}</h2>}
             {description && (
               <p className={cn("text-sm text-neutral-500", showTitle && "mt-0.5")}>{description}</p>
             )}
           </div>
-          {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+          {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
       {children}
@@ -78,10 +81,12 @@ export const SettingsSection: React.FC<{
     {(title || actions) && (
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          {title && <h3 className="text-sm font-medium text-neutral-200">{title}</h3>}
-          {description && <p className="mt-0.5 text-xs leading-relaxed text-neutral-500">{description}</p>}
+          {title && <h3 className="text-sm font-medium text-neutral-200 [overflow-wrap:anywhere]">{title}</h3>}
+          {description && (
+            <p className="mt-0.5 text-xs leading-relaxed text-neutral-500 [overflow-wrap:anywhere]">{description}</p>
+          )}
         </div>
-        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+        {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
       </div>
     )}
     {bare ? children : <SettingsCard>{children}</SettingsCard>}
@@ -106,7 +111,10 @@ export const SettingsCard: React.FC<{ className?: string; children: React.ReactN
 /**
  * One setting: label + description on the left, control on the right. `stacked`
  * puts the control under the text for wide controls (inputs, pickers). On
- * narrow screens a non-stacked row still wraps its control below the text.
+ * narrow screens a non-stacked row still wraps its control below the text —
+ * but a small control (a switch) keeps its place on the right down to 320px,
+ * and a control group wider than the row wraps its own items rather than
+ * running off the card.
  */
 export const SettingRow: React.FC<{
   label: React.ReactNode;
@@ -120,12 +128,12 @@ export const SettingRow: React.FC<{
 }> = ({ label, description, icon, stacked, htmlFor, className, children }) => (
   <div
     className={cn(
-      "px-4 py-3.5",
-      stacked ? "space-y-2.5" : "flex flex-wrap items-center justify-between gap-x-6 gap-y-2",
+      "px-4 py-3.5 max-[359px]:px-3.5",
+      stacked ? "space-y-2.5" : "flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 sm:gap-x-6",
       className
     )}
   >
-    <div className={cn("flex min-w-0 gap-3", !stacked && "flex-1 basis-60")}>
+    <div className={cn("flex min-w-0 gap-3", !stacked && "flex-1 basis-40 sm:basis-60")}>
       {icon && (
         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-neutral-800/80 text-neutral-400">
           {icon}
@@ -133,30 +141,42 @@ export const SettingRow: React.FC<{
       )}
       <div className="min-w-0">
         {htmlFor ? (
-          <label htmlFor={htmlFor} className="text-sm text-neutral-200">
+          <label htmlFor={htmlFor} className="block text-sm text-neutral-200 [overflow-wrap:anywhere]">
             {label}
           </label>
         ) : (
-          <p className="text-sm text-neutral-200">{label}</p>
+          <p className="text-sm text-neutral-200 [overflow-wrap:anywhere]">{label}</p>
         )}
         {description && <div className="mt-0.5 text-xs leading-relaxed text-neutral-500 [overflow-wrap:anywhere]">{description}</div>}
       </div>
     </div>
     {children !== undefined && children !== null && (
-      <div className={cn(stacked ? "min-w-0" : "flex shrink-0 items-center gap-2")}>{children}</div>
+      <div className={cn(stacked ? "min-w-0" : "flex max-w-full shrink-0 flex-wrap items-center gap-2")}>
+        {children}
+      </div>
     )}
   </div>
 );
 
-/** Read-only key/value row (runtime, versions, paths). */
+/**
+ * Read-only key/value row (runtime, versions, paths). A long value truncates
+ * on wide screens (full text in its tooltip) and wraps on phones, where there
+ * is no hover to reveal it.
+ */
 export const InfoRow: React.FC<{ label: React.ReactNode; value: React.ReactNode; mono?: boolean }> = ({
   label,
   value,
   mono
 }) => (
-  <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+  <div className="flex items-baseline justify-between gap-4 px-4 py-2.5 max-[359px]:px-3.5">
     <span className="shrink-0 text-sm text-neutral-400">{label}</span>
-    <span className={cn("min-w-0 truncate text-right text-sm text-neutral-200", mono && "font-mono text-xs")}>
+    <span
+      title={typeof value === "string" ? value : undefined}
+      className={cn(
+        "min-w-0 text-right text-sm text-neutral-200 [overflow-wrap:anywhere] sm:truncate",
+        mono && "font-mono text-xs"
+      )}
+    >
       {value}
     </span>
   </div>
@@ -202,12 +222,17 @@ export function SegmentedControl<T extends string>({
             title={o.title}
             onClick={() => onChange(o.value)}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md font-medium transition-colors",
+              // `flex-auto`: when a narrow row wraps the group, each line fills
+              // the width instead of leaving ragged pills.
+              "inline-flex flex-auto items-center justify-center gap-1.5 rounded-md font-medium transition-colors duration-150",
               "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-              size === "xs" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs",
+              // Finger-sized on touch: the pill grows, the group's look stays.
+              size === "xs"
+                ? "px-2 py-0.5 text-[11px] coarse:min-h-8 coarse:px-2.5"
+                : "px-2.5 py-1 text-xs coarse:min-h-9 coarse:px-3",
               selected
                 ? "bg-neutral-700 text-neutral-100 shadow-sm"
-                : "text-neutral-400 hover:text-neutral-200"
+                : "text-neutral-400 hover:text-neutral-200 active:bg-neutral-700/40"
             )}
           >
             {o.icon}
@@ -240,13 +265,14 @@ export const Badge: React.FC<{
   <span
     title={title}
     className={cn(
-      "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium",
+      "inline-flex max-w-full shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium [&>svg]:shrink-0",
       BADGE_TONE[tone],
       className
     )}
   >
     {icon}
-    {children}
+    {/* A long badge (a host:port, a version) truncates rather than leaving its card. */}
+    <span className="min-w-0 truncate">{children}</span>
   </span>
 );
 

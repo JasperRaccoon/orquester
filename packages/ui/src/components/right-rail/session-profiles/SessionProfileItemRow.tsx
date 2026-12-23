@@ -1,9 +1,11 @@
 /**
- * One item of an Agent Profile (spec §5.2): its name, a short description,
- * the agent-scope tag ("all agents", "Claude only"), the on/off switch and a
- * "…" menu (Edit · Delete). Agents in scope that cannot load it (an MCP
- * transport the agent lacks) are an amber note — the item still loads for
- * the others. Off rows are dimmed; the row never shifts around its controls.
+ * One item of an Agent Profile (spec §5.2): its name, then the agent-scope
+ * tag ("all agents", "Claude only") and a short description on the second
+ * line, the on/off switch and a "…" menu (Edit · Delete). The name and
+ * description are a button too: a tap opens the editor (the menu's Edit).
+ * Agents in scope that cannot load it (an MCP transport the agent lacks) are
+ * an amber note — the item still loads for the others. Off rows are dimmed;
+ * the row never shifts around its controls.
  *
  * Presentational: everything arrives as props.
  */
@@ -51,27 +53,43 @@ export const SessionProfileItemRow: React.FC<{
       className={cn(railCardClass(false), highlighted && "border-neutral-500 bg-neutral-900/80 ring-1 ring-neutral-500/50")}
     >
       <div className={cn("flex items-center gap-1 pl-3 pr-1", sheet ? "min-h-14 py-1" : "min-h-12 py-1.5")}>
-        <div className={cn("min-w-0 flex-1 transition-opacity", !item.enabled && "opacity-55")}>
-          <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+        <button
+          type="button"
+          onClick={onEdit}
+          data-item-open=""
+          className={cn(
+            "-my-1 -ml-2 min-w-0 flex-1 rounded-lg py-1 pl-2 pr-1 text-left transition-[opacity,background-color] duration-150 can-hover:hover:bg-neutral-800/40 active:bg-neutral-800/60",
+            FOCUS_RING,
+            !item.enabled && "opacity-55"
+          )}
+        >
+          {/* The name has the first line to itself; the scope tag leads the second. */}
+          <span className="flex min-w-0 items-center gap-1.5">
             <span title={item.name} className="min-w-0 truncate text-[13px] font-medium text-neutral-100">
               {item.name}
             </span>
             {!item.enabled ? <span className="sr-only">(off)</span> : null}
+            {busy ? <Loader2 size={12} aria-hidden className="shrink-0 animate-spin text-neutral-500" /> : null}
+          </span>
+          {/* Flows inline and wraps to two lines: a narrow dock still shows a useful part of a command or URL. */}
+          <span
+            title={secondLine || undefined}
+            className={cn(
+              "mt-1 line-clamp-2 text-xs leading-[18px] text-neutral-400 [overflow-wrap:anywhere]",
+              // A command line or URL fills the first line rather than jumping whole to the second.
+              item.description === undefined && (item.kind === "mcp" || item.kind === "hook") && "break-all"
+            )}
+          >
             <span
               data-scope-tag=""
               title={`Applies to ${scope}`}
-              className="inline-block min-w-[2.5rem] shrink-[100] truncate rounded-md border border-neutral-700/80 px-1.5 py-px text-[10px] leading-4 text-neutral-400"
+              className="mr-1.5 inline-block max-w-full truncate rounded-md border border-neutral-700/80 px-1.5 align-top text-[10px] leading-4 text-neutral-400"
             >
               {scope}
             </span>
-            {busy ? <Loader2 size={12} aria-hidden className="shrink-0 animate-spin text-neutral-500" /> : null}
-          </div>
-          {secondLine ? (
-            <p title={secondLine} className="mt-0.5 line-clamp-1 break-words text-xs leading-4 text-neutral-400">
-              {secondLine}
-            </p>
-          ) : null}
-        </div>
+            {secondLine}
+          </span>
+        </button>
         <RailSwitch
           checked={item.enabled}
           sheet={sheet}
@@ -91,7 +109,7 @@ export const SessionProfileItemRow: React.FC<{
               title="More actions"
               className={cn(
                 "inline-flex shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
-                sheet ? "h-10 w-10" : "h-7 w-7"
+                sheet ? "h-10 w-10" : "h-7 w-7 coarse:h-10 coarse:w-10"
               )}
             >
               <MoreHorizontal size={15} aria-hidden />

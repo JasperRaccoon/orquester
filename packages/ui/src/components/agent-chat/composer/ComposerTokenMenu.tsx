@@ -67,7 +67,9 @@ export function ComposerTokenMenu({
       data-chat-composer-floating-layer="true"
       ref={listRef}
       className={cn(
-        "ac-scroll-thin ac-banner-enter mb-1 max-h-64 overflow-y-auto rounded-xl border",
+        // Never taller than a third of the screen: on a phone on its side, or
+        // with the keyboard up, 16rem above the composer ran off the top.
+        "ac-scroll-thin ac-banner-enter mb-1 max-h-[min(16rem,35dvh)] overflow-y-auto overscroll-contain rounded-xl border",
         "border-neutral-800 bg-neutral-900 p-1 shadow-xl shadow-black/40"
       )}
     >
@@ -91,7 +93,7 @@ export function ComposerTokenMenu({
               onMouseEnter={() => onHighlight(index)}
               onClick={() => onPick(item)}
               className={cn(
-                "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5",
+                "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 coarse:py-2.5",
                 highlighted ? "bg-neutral-800 text-neutral-100" : "text-neutral-300"
               )}
             >

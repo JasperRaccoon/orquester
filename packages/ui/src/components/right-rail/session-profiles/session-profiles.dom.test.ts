@@ -369,6 +369,14 @@ describe("Agent Profiles panel", () => {
     assert.equal("runInBox" in (body.draft.mcp as object), false);
   });
 
+  it("a tap on an item's name opens its editor, as the menu's Edit does", async () => {
+    await openDeveloper();
+    await click(document.querySelector('[data-session-profile-item="m1"] [data-item-open]'));
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.ok(dialog, "the editor opened");
+    assert.ok(dialog!.querySelector('[data-secret-row="existing"]'), "on that item");
+  });
+
   // boxes: the MCP item's "Run in box" switch, while the Ephemeral AI VMs plugin is on.
   it("the MCP editor offers Run in box with the plugin on, and sends the switch with the item", async () => {
     useAppStore.setState({

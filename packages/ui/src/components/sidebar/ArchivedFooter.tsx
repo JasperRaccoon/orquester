@@ -37,7 +37,7 @@ export const ArchivedFooter: React.FC<{ scope: ArchivedScope }> = ({ scope }) =>
   }
 
   const trigger = (
-    <span className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-neutral-500 transition-colors hover:text-neutral-300">
+    <span className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-neutral-500 transition-colors hover:bg-neutral-800/40 hover:text-neutral-300 coarse:py-2.5">
       <Archive size={13} className="shrink-0" />
       <span className="flex-1 truncate text-xs">
         {scope === "projects" ? "Archived projects" : "Archived workspaces"} ({count})

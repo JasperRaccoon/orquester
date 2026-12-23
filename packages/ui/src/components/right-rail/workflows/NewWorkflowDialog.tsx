@@ -12,7 +12,7 @@ import { FolderGit2, FolderOpen, Loader2, Sparkles } from "lucide-react";
 import type { Workflow } from "@orquester/api";
 
 import { useApi } from "../../../context/orquester-context";
-import { useIsDesktop } from "../../../hooks/use-media-query";
+import { useIsDesktop, useMediaQuery } from "../../../hooks/use-media-query";
 import { cn } from "../../../lib/cn";
 import { KEYBOARD_SURFACE_PROPS } from "../../../lib/keyboard-surfaces";
 import { ensureProjectIndex, useProjectIndex } from "../../../lib/project-index";
@@ -44,7 +44,10 @@ const baseName = (path: string): string => path.replace(/\/+$/, "").split("/").p
 export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ projectPath, onClose, onCreated }) => {
   const api = useApi();
   const ids = useId();
-  const touch = !useIsDesktop();
+  // Finger-sized on a phone, and on any touch screen (a tablet, a landscape
+  // phone) that gets the desktop layout.
+  const coarsePointer = useMediaQuery("(pointer: coarse)");
+  const touch = !useIsDesktop() || coarsePointer;
   const workspaces = useAppStore((state) => state.workspaces);
   const index = useProjectIndex();
   const [draft, setDraft] = useState<NewWorkflowDraft>(() => initialNewWorkflowDraft(projectPath));
@@ -119,7 +122,7 @@ export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ projectPat
               maxLength={200}
               placeholder="Nightly dependency bump"
               onChange={(event) => change({ name: event.target.value })}
-              className={cn(touch && "h-10 text-[15px]")}
+              className={cn(touch && "h-10 text-base")}
             />
           </Field>
 
@@ -136,8 +139,12 @@ export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ projectPat
                 <div className="flex items-center gap-2.5 text-sm">
                   <FolderOpen size={15} aria-hidden className="shrink-0 text-neutral-500" />
                   <div className="min-w-0">
-                    <div className="truncate text-neutral-200">{baseName(projectPath)}</div>
-                    <div className="truncate text-xs text-neutral-500">{projectPath}</div>
+                    <div title={baseName(projectPath)} className="truncate text-neutral-200">
+                      {baseName(projectPath)}
+                    </div>
+                    <div title={projectPath} className="truncate text-xs text-neutral-500 [direction:rtl] [text-align:left]">
+                      <bdi>{projectPath}</bdi>
+                    </div>
                   </div>
                 </div>
               ) : draft.target === "other" ? (

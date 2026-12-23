@@ -260,7 +260,7 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
         title="Delete profile"
         message={
           <>
-            Delete <span className="font-medium text-neutral-200">{profile?.name}</span> and everything in it?{" "}
+            Delete <span className="font-medium text-neutral-200 [overflow-wrap:anywhere]">{profile?.name}</span> and everything in it?{" "}
             {profileDeleteChatsLine(profile !== null ? openChatsUsingProfile(sessions, profile.id) : 0)}
             <ProfileDeleteWorkflows uses={deleteUses} />
           </>
@@ -292,7 +292,7 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
         title={`Delete ${deletingItem ? PROFILE_KIND_LABELS[deletingItem.kind].one : "item"}`}
         message={
           <>
-            Delete <span className="font-medium text-neutral-200">{deletingItem?.name}</span> from {profile?.name ?? "this profile"}?
+            Delete <span className="font-medium text-neutral-200 [overflow-wrap:anywhere]">{deletingItem?.name}</span> from {profile?.name ?? "this profile"}?
             New chats with the profile no longer load it.
           </>
         }
@@ -374,7 +374,7 @@ const ProfileDeleteWorkflows: React.FC<{ uses: ProfileWorkflowUsesResult | null 
       another profile is picked{uses.unknown ? " (there may be more)" : ""}:
       <span className="mt-1 block">
         {uses.workflows.map((use) => (
-          <span key={use.workflowId} className="block font-medium text-neutral-200" data-profile-delete-workflow={use.workflowId}>
+          <span key={use.workflowId} className="block font-medium text-neutral-200 [overflow-wrap:anywhere]" data-profile-delete-workflow={use.workflowId}>
             {use.name}
             {use.workspace ? <span className="font-normal text-neutral-500"> · {use.workspace}</span> : null}
           </span>

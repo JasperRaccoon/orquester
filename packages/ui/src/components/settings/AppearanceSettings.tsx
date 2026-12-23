@@ -95,7 +95,7 @@ export const AppearanceSettings: React.FC = () => {
                 aria-checked={selected}
                 onClick={() => setThemeMode(m.id)}
                 className={cn(
-                  "overflow-hidden rounded-xl border text-left transition-colors",
+                  "min-w-0 overflow-hidden rounded-xl border text-left transition-colors",
                   TILE_FOCUS,
                   selected
                     ? "border-neutral-300 ring-1 ring-neutral-300"
@@ -118,7 +118,10 @@ export const AppearanceSettings: React.FC = () => {
                     >
                       {m.label}
                     </span>
-                    <span className="block truncate text-[11px] text-neutral-500">
+                    <span
+                      className="block truncate text-[11px] text-neutral-500"
+                      title={selected && follows ? `Now ${resolvedMode}` : MODE_HINT[m.id]}
+                    >
                       {selected && follows ? `Now ${resolvedMode}` : MODE_HINT[m.id]}
                     </span>
                   </span>
@@ -140,7 +143,11 @@ export const AppearanceSettings: React.FC = () => {
         bare
       >
         <SettingsCard className="p-2">
-          <div role="radiogroup" aria-label="Colour scheme" className="flex flex-wrap gap-1">
+          <div
+            role="radiogroup"
+            aria-label="Colour scheme"
+            className="grid grid-cols-[repeat(auto-fill,minmax(5rem,1fr))] gap-1"
+          >
             {COLOR_SCHEMES.map((s) => {
               const selected = s.id === scheme;
               return (
@@ -151,7 +158,7 @@ export const AppearanceSettings: React.FC = () => {
                   aria-checked={selected}
                   onClick={() => setColorScheme(s.id)}
                   className={cn(
-                    "group flex w-[5.25rem] flex-col items-center gap-2 rounded-lg px-1 py-2.5 transition-colors",
+                    "group flex min-w-0 flex-col items-center gap-2 rounded-lg px-1 py-2.5 transition-colors active:bg-neutral-800/60",
                     TILE_FOCUS,
                     !selected && "hover:bg-neutral-800/40"
                   )}
@@ -171,7 +178,7 @@ export const AppearanceSettings: React.FC = () => {
                   </span>
                   <span
                     className={cn(
-                      "text-[11px]",
+                      "max-w-full truncate text-[11px]",
                       selected ? "font-medium text-neutral-100" : "text-neutral-400 group-hover:text-neutral-200"
                     )}
                   >

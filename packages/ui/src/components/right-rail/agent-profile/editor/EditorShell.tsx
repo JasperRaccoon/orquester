@@ -81,7 +81,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         "flex min-h-0 w-full min-w-0 flex-col",
         // A phone's sheet is a column: take all of it. A desktop dialog grows
         // to its content, or to this height for an editor that fills.
-        phone ? "flex-1" : fill && "h-[min(88vh,860px)]"
+        phone ? "flex-1" : fill && "h-[min(88dvh,860px)]"
       )}
       // Capture, so the chord saves from inside CodeMirror too: its own keymap
       // binds Mod-Enter (insert a blank line) and would take the key first.
@@ -95,12 +95,18 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       <header
         className={cn(
           "flex shrink-0 items-center gap-3 border-b border-neutral-800",
-          phone ? "min-h-14 bg-neutral-950 px-4 py-1.5" : "h-14 px-4"
+          phone ? "min-h-14 bg-neutral-950 px-4 py-1.5 short:min-h-11 short:py-1" : "h-14 px-4 short:h-12"
         )}
       >
         <div className="min-w-0 flex-1">
-          <h2 className={cn("truncate font-semibold text-neutral-50", phone ? "text-[15px] leading-5" : "text-sm")}>{title}</h2>
-          {sub ? <p className="truncate text-xs text-neutral-500">{sub}</p> : null}
+          <h2 title={title} className={cn("truncate font-semibold text-neutral-50", phone ? "text-[15px] leading-5" : "text-sm")}>
+            {title}
+          </h2>
+          {sub ? (
+            <p title={sub} className="truncate text-xs text-neutral-500">
+              {sub}
+            </p>
+          ) : null}
         </div>
         {phone ? (
           <button
@@ -116,7 +122,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             aria-label={cancelLabel}
             title={cancelLabel}
             onClick={env.requestClose}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
+            className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10"
           >
             <X size={16} aria-hidden />
           </button>
@@ -125,11 +131,11 @@ export const EditorShell: React.FC<EditorShellProps> = ({
 
       {/* The toolbar reads the width too: the source switcher's short labels on a phone. */}
       <EditorWideContext.Provider value={isWide(width)}>
-        {toolbar ? <div className="shrink-0 border-b border-neutral-800 px-4 py-2.5">{toolbar}</div> : null}
+        {toolbar ? <div className="shrink-0 border-b border-neutral-800 px-4 py-2.5 short:py-1.5">{toolbar}</div> : null}
 
         <div
           className={cn(
-            "min-h-0 min-w-0 flex-1 overscroll-contain px-4 py-4",
+            "min-h-0 min-w-0 flex-1 overscroll-contain px-4 py-4 short:py-3",
             fill ? "flex flex-col gap-3 overflow-y-auto" : "space-y-4 overflow-y-auto"
           )}
         >
@@ -137,7 +143,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         </div>
       </EditorWideContext.Provider>
 
-      <footer className={cn("shrink-0 border-t border-neutral-800", phone ? "bg-neutral-950 px-4 py-2.5" : "px-4 py-3")}>
+      <footer className={cn("shrink-0 border-t border-neutral-800", phone ? "bg-neutral-950 px-4 py-2.5 short:py-1.5" : "px-4 py-3 short:py-2")}>
         {status ? <div className="mb-2.5 min-w-0">{status}</div> : null}
         <div className="flex items-center justify-end gap-2">
           {!phone && primary !== null ? (
@@ -150,7 +156,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             <button
               type="button"
               onClick={env.requestClose}
-              className="inline-flex h-8 items-center justify-center rounded-md border border-neutral-700 px-3 text-xs font-medium text-neutral-200 hover:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
+              className="inline-flex h-8 items-center justify-center rounded-md border border-neutral-700 px-3 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 coarse:h-10"
             >
               {cancelLabel}
             </button>
@@ -165,7 +171,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors",
                 "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-1 focus-visible:ring-offset-neutral-900",
                 "disabled:cursor-not-allowed disabled:opacity-50",
-                phone ? "h-11 min-w-0 flex-1 px-4 text-[15px]" : "h-8 px-3 text-xs",
+                phone ? "h-11 min-w-0 flex-1 px-4 text-[15px] short:h-10" : "h-8 px-3 text-xs coarse:h-10",
                 primary.tone === "danger"
                   ? "bg-danger-600 text-white hover:bg-danger-500"
                   : "bg-neutral-200 text-neutral-900 hover:bg-neutral-50"
@@ -184,7 +190,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             <button
               type="button"
               onClick={env.requestClose}
-              className="inline-flex h-11 flex-1 items-center justify-center rounded-md border border-neutral-700 text-[15px] font-medium text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
+              className="inline-flex h-11 flex-1 items-center justify-center rounded-md border border-neutral-700 text-[15px] font-medium text-neutral-200 transition-colors active:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 short:h-10"
             >
               {cancelLabel}
             </button>

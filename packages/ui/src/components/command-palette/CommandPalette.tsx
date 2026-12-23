@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Box, Search } from "lucide-react";
+import { Box, Search, X } from "lucide-react";
 import { useBackClose } from "../../hooks/use-back-close";
+import { useViewportHeight } from "../../hooks/use-viewport-height";
 import { useOpenLayer } from "../../hooks/use-open-layer";
 import { cn } from "../../lib/cn";
 import { LimitedMarker } from "../ui/limited-marker";
@@ -432,6 +433,10 @@ export const CommandPalette: React.FC = () => {
     }
   }, [highlighted]);
 
+  // The visual viewport: on a phone the palette's own field raises the
+  // keyboard, and the dialog must fit above it rather than run under it.
+  const viewportHeight = useViewportHeight();
+
   const select = (item: PaletteItem) => {
     const changed = jumpToProject({
       project: item.project,
@@ -548,7 +553,7 @@ export const CommandPalette: React.FC = () => {
         }}
         onClick={() => select(item)}
         className={cn(
-          "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors",
+          "flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors coarse:py-3",
           selected ? "bg-neutral-800 text-neutral-100" : "text-neutral-300 hover:bg-neutral-800/60"
         )}
       >
@@ -583,7 +588,8 @@ export const CommandPalette: React.FC = () => {
 
   return createPortal(
     <div
-      className="app-no-drag fixed inset-0 z-[100] flex items-start justify-center bg-black/60 p-3 pt-[10vh] sm:p-6 sm:pt-[14vh]"
+      className="app-no-drag fixed inset-x-0 top-0 z-[100] flex items-start justify-center bg-black/60 p-3 pt-[max(0.75rem,env(safe-area-inset-top),10vh)] sm:p-6 sm:pt-[14vh] short:!pt-3"
+      style={{ height: viewportHeight > 0 ? viewportHeight : "100dvh" }}
       onMouseDown={() => close(true)}
     >
       <div
@@ -592,9 +598,9 @@ export const CommandPalette: React.FC = () => {
         aria-label="Command palette"
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={onDialogKeyDown}
-        className="flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900 shadow-2xl"
+        className="flex max-h-[min(70dvh,100%)] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900 shadow-2xl short:max-h-full"
       >
-        <div className="flex items-center gap-2 border-b border-neutral-800 px-3 py-2.5">
+        <div className="flex items-center gap-2 border-b border-neutral-800 px-3 py-2.5 coarse:py-1.5">
           <Search size={15} className="shrink-0 text-neutral-500" />
           <input
             ref={inputRef}
@@ -615,6 +621,17 @@ export const CommandPalette: React.FC = () => {
             className="min-w-0 flex-1 bg-transparent text-base text-neutral-100 placeholder:text-neutral-500 focus:outline-none md:text-sm"
           />
           <ConversationSearchChip active={mode === "search"} onToggle={toggleMode} />
+          {/* A touch screen has no Escape key: a visible way out. */}
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Close"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => close(true)}
+            className="-mr-1.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:flex"
+          >
+            <X size={17} aria-hidden />
+          </button>
         </div>
 
         <div
@@ -641,7 +658,7 @@ export const CommandPalette: React.FC = () => {
             <>
               {flat.length === 0 && (
                 <p className="px-3 py-6 text-center text-xs text-neutral-500">
-                  {index === null ? "Loading…" : "Nothing found."}
+                  {index === null ? "Loading…" : trimmedQuery ? "Nothing found. Type ? first to search inside conversations." : "Nothing found."}
                 </p>
               )}
               {(() => {

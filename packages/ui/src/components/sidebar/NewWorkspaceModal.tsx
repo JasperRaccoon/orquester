@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Check, Github, Plus } from "lucide-react";
+import { Check, ChevronDown, Github, Plus } from "lucide-react";
 import { BitbucketIcon } from "../../icons";
 import {
   AdaptiveMenu,
@@ -61,8 +61,11 @@ export const NewWorkspaceModal: React.FC<{ open: boolean; onClose: () => void }>
         </div>
         <div className="space-y-3 p-4">
           <div className="space-y-1.5">
-            <label className="text-xs text-neutral-400">Name</label>
+            <label htmlFor="new-workspace-name" className="text-xs text-neutral-400">
+              Name
+            </label>
             <Input
+              id="new-workspace-name"
               autoFocus
               placeholder="workspace-name"
               value={name}
@@ -71,13 +74,19 @@ export const NewWorkspaceModal: React.FC<{ open: boolean; onClose: () => void }>
             />
           </div>
           <div className="space-y-1.5">
-            <label className="text-xs text-neutral-400">Git account</label>
+            <span className="block text-xs text-neutral-400">
+              Git account
+            </span>
             <AdaptiveMenu
               width="w-72"
               title="Identity"
+              triggerClassName="flex w-full"
               trigger={
-                <span className="flex h-8 w-72 items-center justify-between rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-sm text-neutral-200">
-                  <span className="truncate">{pickedLabel}</span>
+                <span
+                  className="flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-sm text-neutral-200 transition-colors hover:border-neutral-600 coarse:h-10 max-sm:text-base"
+                >
+                  <span className="min-w-0 truncate">{pickedLabel}</span>
+                  <ChevronDown size={14} aria-hidden className="shrink-0 text-neutral-500" />
                 </span>
               }
             >
@@ -95,7 +104,7 @@ export const NewWorkspaceModal: React.FC<{ open: boolean; onClose: () => void }>
                   onClick={() => setAccountId(account.id)}
                 >
                   {account.label}{" "}
-                  <span className="inline-flex items-center gap-1 text-neutral-500">
+                  <span className="inline-flex min-w-0 items-center gap-1 text-neutral-500 [overflow-wrap:anywhere]">
                     {account.provider === "github" ? (
                       <Github size={12} />
                     ) : (

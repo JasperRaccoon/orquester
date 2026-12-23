@@ -57,7 +57,7 @@ export function ComposerQuotes({
     <ul
       data-chat-composer-quotes="true"
       aria-label={quotes.length === 1 ? "Quoted passage" : `${quotes.length} quoted passages`}
-      className="ac-scroll-thin flex max-h-[40vh] flex-col gap-1.5 overflow-y-auto pb-2"
+      className="ac-scroll-thin flex max-h-[40dvh] flex-col gap-1.5 overflow-y-auto overscroll-contain pb-2 short:max-h-[30dvh]"
     >
       {quotes.map((quote) => {
         const expanded = open.has(quote.id);
@@ -68,7 +68,7 @@ export function ComposerQuotes({
           <li
             key={quote.id}
             data-composer-quote={quote.id}
-            className="min-w-0 rounded-md border border-l-2 border-neutral-800 border-l-neutral-600 bg-neutral-900/60"
+            className="min-w-0 rounded-md border border-neutral-800 bg-neutral-950/60"
           >
             <div className="flex min-w-0 items-start gap-1 py-1 pl-2 pr-1">
               <button
@@ -78,8 +78,8 @@ export function ComposerQuotes({
                 title={expanded ? "Hide the whole quote" : "Show the whole quote"}
                 onClick={() => toggle(quote.id)}
                 className={cn(
-                  "flex min-w-0 flex-1 items-start gap-1.5 rounded text-left",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                  "flex min-w-0 flex-1 items-start gap-1.5 rounded text-left coarse:py-1",
+                  "hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
                 )}
               >
                 <Icon size={12} strokeWidth={1.8} aria-hidden className="mt-[3px] shrink-0 text-neutral-500" />
@@ -110,7 +110,7 @@ export function ComposerQuotes({
             {expanded ? (
               <div
                 id={panelId}
-                className="ac-scroll-thin max-h-60 overflow-y-auto border-t border-neutral-800 px-2.5 py-2"
+                className="ac-unfold ac-scroll-thin max-h-[min(15rem,35dvh)] overflow-y-auto overscroll-contain border-t border-neutral-800 px-2.5 py-2"
               >
                 <ChatMarkdown text={quote.text} className="text-[13px]" />
               </div>

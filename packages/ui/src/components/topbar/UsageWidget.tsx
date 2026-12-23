@@ -20,6 +20,7 @@ import {
 } from "../../lib/usage-history-format";
 import { onUsagePricesChanged } from "../../lib/usage-prices-events";
 import { useAppStore } from "../../store/app";
+import { cn } from "../../lib/cn";
 import { popoverCostFromHistory, popoverCostFromTokenRows, type PopoverCostSummary } from "./usage-cost.logic";
 import { STALE_MIN, formatAgo, formatChipWindows, formatClock, gaugeClass, labelForAgent, minutesSince, missingUsageAgents, normalizeUsageWindows, pickDriver, usageLoginHint, windowMax } from "./usage-format";
 
@@ -246,7 +247,7 @@ const OpenUsageLink: React.FC<{ tab: "windows" | "cost" }> = ({ tab }) => {
   return (
     <button
       type="button"
-      className="flex items-center gap-1 rounded px-1.5 py-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+      className="flex items-center gap-1 rounded px-1.5 py-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 coarse:py-2.5"
       onClick={() => {
         close();
         openUsageView(tab === "cost" ? "cost" : "limits");
@@ -305,7 +306,7 @@ const AgentSection: React.FC<{ agent: AgentUsage }> = ({ agent }) => {
         {accounts.length === 0 && agent.plan && <span className="shrink-0 text-[11px] text-neutral-500">{agent.plan}</span>}
         <button
           type="button"
-          className="shrink-0 rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+          className="shrink-0 rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 coarse:p-2.5"
           aria-label={`Open ${label} usage settings`}
           title="Open usage settings"
           onClick={() => {
@@ -349,7 +350,12 @@ const AgentSection: React.FC<{ agent: AgentUsage }> = ({ agent }) => {
   );
 };
 
-export const UsageWidget: React.FC = () => {
+/**
+ * The top bar's usage chip and its popover (a bottom sheet on a phone).
+ * `compact` (the phone header) drops the chip's agent icon and chevron under
+ * `sm`, so the project name beside it keeps its room on a 320px screen.
+ */
+export const UsageWidget: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const usage = useAppStore((s) => s.usage);
   const prefs = useAppStore((s) => s.appConfig.usage);
   const loadUsage = useAppStore((s) => s.loadUsage);
@@ -378,11 +384,17 @@ export const UsageWidget: React.FC = () => {
   // still real); grey only when there's no reading yet.
   const gauge = driver.session || driver.weekly ? gaugeClass(windowMax(driver)) : "text-neutral-600";
   const trigger = (
-    <span className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-neutral-300 hover:bg-neutral-800">
-      {getRegistryIcon("agent", driver.id, 13)}
-      <Gauge size={13} className={gauge} />
+    <span
+      title={`${labelForAgent(driver.id)} usage: ${chipText}`}
+      className={cn(
+        "flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-medium tabular-nums text-neutral-300 transition-colors hover:bg-neutral-800",
+        compact && "h-9 gap-1 px-1.5 coarse:h-10 sm:gap-1.5 sm:px-2"
+      )}
+    >
+      <span className={cn("flex shrink-0", compact && "max-sm:hidden")}>{getRegistryIcon("agent", driver.id, 13)}</span>
+      <Gauge size={13} className={cn("shrink-0", gauge)} />
       <span>{chipText}</span>
-      <ChevronDown size={13} className="text-neutral-500" />
+      <ChevronDown size={13} className={cn("shrink-0 text-neutral-500", compact && "max-sm:hidden")} />
     </span>
   );
 
@@ -406,13 +418,14 @@ export const UsageWidget: React.FC = () => {
         className={tab === "windows" ? "md:w-[min(var(--usage-panel-w),calc(100vw_-_2rem))] md:max-w-full" : undefined}
         style={{ "--usage-panel-w": windowsWidth } as React.CSSProperties}
       >
-        <div className="flex items-center justify-between px-3 pt-2 text-[11px] text-neutral-500">
-          <span>{freshestAsOf ? `Updated ${formatClock(freshestAsOf)}` : "Updating…"}</span>
+        <div className="flex items-center justify-between gap-2 px-3 pt-2 text-[11px] text-neutral-500">
+          <span className="min-w-0 truncate">{freshestAsOf ? `Updated ${formatClock(freshestAsOf)}` : "Updating…"}</span>
           <div className="flex items-center gap-0.5">
             <OpenUsageLink tab={tab} />
             <button
               type="button"
-              className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+              title="Refresh usage"
+              className="rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 coarse:p-2.5"
               onClick={(e) => {
                 e.stopPropagation();
                 void loadUsage(true);
@@ -446,7 +459,7 @@ export const UsageWidget: React.FC = () => {
               ))}
             </div>
             {missing.map((id) => (
-              <div key={id} className="px-3 pb-2 text-xs text-neutral-500">
+              <div key={id} className="px-3 pb-2 text-xs text-neutral-500 [overflow-wrap:anywhere]">
                 {labelForAgent(id)} — not logged in <span className="text-neutral-600">({usageLoginHint(id)})</span>
               </div>
             ))}

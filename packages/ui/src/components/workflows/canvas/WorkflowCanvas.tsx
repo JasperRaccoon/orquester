@@ -783,6 +783,8 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
                 return `rgb(var(--wf-${accent === "note" ? "flow" : accent}) / 0.75)`;
               }}
               maskColor="rgb(var(--n-950) / 0.6)"
+              // A short window has no room for it above the zoom controls.
+              className="short:!hidden"
               style={{ width: 176, height: 116 }}
             />
           ) : null}
@@ -791,7 +793,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
           <div className="pointer-events-none absolute inset-x-0 bottom-14 z-20 flex justify-center px-4">
             <div
               role="status"
-              className="max-w-md rounded-lg border border-danger/40 bg-neutral-900/95 px-3 py-1.5 text-[12.5px] text-danger shadow-lg shadow-black/40"
+              className="wf-toast max-w-md rounded-lg border border-danger/40 bg-neutral-900/95 px-3 py-1.5 text-[12.5px] text-danger shadow-lg shadow-black/40 [overflow-wrap:anywhere]"
             >
               {refusal}
             </div>

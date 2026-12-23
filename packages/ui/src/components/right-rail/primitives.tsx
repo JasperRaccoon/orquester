@@ -41,9 +41,10 @@ export const RailSearchInput: React.FC<{
         }
       }}
       className={cn(
-        "h-9 w-full rounded-lg border border-neutral-800 bg-neutral-900/60 pl-8 pr-8 text-[13px]",
-        "text-neutral-100 placeholder:text-neutral-500",
-        "focus:border-neutral-600 focus:outline-none",
+        // 16px on touch screens: iOS zooms the page into any smaller field.
+        "h-9 w-full rounded-lg border border-neutral-800 bg-neutral-900/60 pl-8 pr-8 text-[13px] coarse:h-10 coarse:pr-10 coarse:text-base",
+        "text-ellipsis text-neutral-100 placeholder:text-neutral-500 transition-colors",
+        "focus:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-600",
         // The native clear button duplicates ours and ignores the theme.
         "[&::-webkit-search-cancel-button]:appearance-none"
       )}
@@ -54,7 +55,7 @@ export const RailSearchInput: React.FC<{
         aria-label="Clear search"
         title="Clear search"
         onClick={() => onChange("")}
-        className="absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        className="absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:right-0.5 coarse:h-9 coarse:w-9"
       >
         <X size={13} />
       </button>
@@ -100,14 +101,17 @@ export function RailSegmented<T extends string>({
             title={option.title}
             onClick={() => onChange(option.id)}
             className={cn(
-              "h-7 flex-1 rounded-md text-xs font-medium transition-colors",
+              // Equal shares, yet never narrower than the label: in a narrow
+              // panel the longest one ("This project") takes what it needs
+              // and the others share the rest, instead of it being cut.
+              "h-7 min-w-fit flex-1 whitespace-nowrap rounded-md px-1.5 text-xs font-medium transition-colors coarse:h-9",
               "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
               // Hoverable while disabled, so its tooltip can say why ("Open a
               // project to list its prompts"); the browser ignores the click.
               "disabled:cursor-not-allowed disabled:opacity-40",
               active
                 ? "bg-neutral-700/70 text-neutral-50"
-                : "text-neutral-400 hover:text-neutral-200 disabled:hover:text-neutral-400"
+                : "text-neutral-400 can-hover:hover:text-neutral-200 disabled:hover:text-neutral-400"
             )}
           >
             {option.label}
@@ -196,7 +200,7 @@ export const RailSwitch: React.FC<{
       "group inline-flex shrink-0 items-center justify-center rounded-md",
       "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
       "disabled:cursor-not-allowed aria-disabled:cursor-progress",
-      sheet ? "h-10 w-12" : "h-7 w-10",
+      sheet ? "h-10 w-12" : "h-7 w-10 coarse:h-10 coarse:w-12",
       className
     )}
   >
@@ -227,6 +231,6 @@ export function railCardClass(expanded: boolean): string {
     "rounded-xl border transition-colors",
     expanded
       ? "border-neutral-600 bg-neutral-900/80"
-      : "border-neutral-800 bg-neutral-900/40 hover:border-neutral-700 hover:bg-neutral-900/70"
+      : "border-neutral-800 bg-neutral-900/40 can-hover:hover:border-neutral-700 can-hover:hover:bg-neutral-900/70"
   );
 }

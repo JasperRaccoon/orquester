@@ -137,7 +137,7 @@ export function ThreadLineageBar({
             type="button"
             onClick={composing ? () => setComposing(false) : openComposer}
             className={cn(
-              "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-neutral-300",
+              "ac-press inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-neutral-300 coarse:px-2.5 coarse:py-2",
               "hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
               composing && "bg-neutral-800 text-neutral-100"
             )}
@@ -155,7 +155,7 @@ export function ThreadLineageBar({
             ariaLabel="Forks, delegated tasks and opened chats"
             triggerClassName="rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
             trigger={
-              <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100">
+              <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100 coarse:px-2.5 coarse:py-2">
                 <GitFork size={12} strokeWidth={1.8} aria-hidden />
                 {lineageChildrenLabel(children)}
               </span>
@@ -181,14 +181,15 @@ export function ThreadLineageBar({
               notice.tone === "error" ? "text-danger-300" : "text-neutral-300"
             )}
           >
-            <span className="min-w-0 truncate" title={notice.text}>
+            {/* No hover on touch to read a title: there the notice wraps. */}
+            <span className="min-w-0 truncate no-hover:whitespace-normal no-hover:[overflow-wrap:anywhere]" title={notice.text}>
               {notice.text}
             </span>
             <button
               type="button"
               onClick={onDismissNotice}
               aria-label="Dismiss"
-              className="shrink-0 rounded p-0.5 text-neutral-500 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              className="shrink-0 rounded p-0.5 text-neutral-500 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:p-2"
             >
               <X size={12} aria-hidden />
             </button>
@@ -211,7 +212,7 @@ export function ThreadLineageBar({
                 data-merge-state={merge.state}
               >
                 <GitMerge size={12} strokeWidth={1.8} className="shrink-0" aria-hidden />
-                <span className="min-w-0 flex-1 truncate" title={merge.error ?? merge.preview}>
+                <span className="min-w-0 flex-1 truncate no-hover:whitespace-normal no-hover:[overflow-wrap:anywhere]" title={merge.error ?? merge.preview}>
                   {held
                     ? outgoing
                       ? `Reply to “${other}” is held: that chat was stopped`
@@ -233,7 +234,7 @@ export function ThreadLineageBar({
                   type="button"
                   disabled={acting !== null}
                   onClick={() => act(merge.mergeId, "deliver")}
-                  className="shrink-0 rounded px-1.5 py-0.5 text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100 disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                  className="shrink-0 rounded px-1.5 py-0.5 text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100 disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-2.5 coarse:py-2"
                   title="Send it now: a running turn takes it as a message sent mid-turn"
                 >
                   {failed ? "Retry" : "Deliver now"}
@@ -242,7 +243,7 @@ export function ThreadLineageBar({
                   type="button"
                   disabled={acting !== null}
                   onClick={() => act(merge.mergeId, "discard")}
-                  className="shrink-0 rounded px-1.5 py-0.5 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-100 disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                  className="shrink-0 rounded px-1.5 py-0.5 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-100 disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-2.5 coarse:py-2"
                 >
                   Discard
                 </button>
@@ -272,13 +273,13 @@ export function ThreadLineageBar({
             }}
             rows={4}
             placeholder="What should the original conversation hear?"
-            className="max-h-60 w-full resize-y rounded-lg border border-neutral-700 bg-neutral-900 px-2.5 py-2 text-sm text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
+            className="max-h-[min(15rem,40dvh)] w-full resize-y rounded-lg border border-neutral-700 bg-neutral-900 px-2.5 py-2 text-base text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none fine:sm:text-sm"
           />
           <div className="mt-1.5 flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={() => setComposing(false)}
-              className="rounded px-2 py-1 text-xs text-neutral-400 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              className="rounded px-2 py-1 text-xs text-neutral-400 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-3 coarse:py-2.5"
             >
               Cancel
             </button>
@@ -286,7 +287,7 @@ export function ThreadLineageBar({
               type="button"
               onClick={submit}
               disabled={sending || draft.trim().length === 0}
-              className="inline-flex items-center gap-1 rounded-md bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-900 hover:bg-white disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400"
+              className="inline-flex items-center gap-1 rounded-md bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-900 hover:bg-neutral-50 disabled:opacity-40 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 coarse:px-3.5 coarse:py-2.5"
             >
               <GitMerge size={12} strokeWidth={1.8} aria-hidden />
               {sending ? "Sending…" : "Merge back"}

@@ -160,6 +160,8 @@ export const CodeBlock = React.memo(function CodeBlock({
               label={wrapped ? "Disable line wrap" : "Wrap lines"}
               aria-pressed={wrapped}
               onClick={toggleWrap}
+              // The pressed state shows, not just its tooltip: wrapped reads as "on".
+              className="aria-pressed:bg-neutral-800 aria-pressed:text-neutral-200"
             >
               <WrapText size={12} strokeWidth={1.8} aria-hidden />
             </ChatIconButton>
@@ -174,7 +176,9 @@ export const CodeBlock = React.memo(function CodeBlock({
       ) : (
         <pre
           className={cn(
-            "ac-scroll-thin m-0 overflow-x-auto px-[0.9rem] pb-[0.8rem] pt-1",
+            // `overscroll-x-contain`: a sideways flick at the end of a long line
+            // does not hand the gesture to the page (a phone's back swipe).
+            "ac-scroll-thin m-0 overflow-x-auto overscroll-x-contain px-[0.9rem] pb-[0.8rem] pt-1",
             "font-mono text-[length:var(--font-size-code,0.8125rem)] leading-relaxed",
             "text-neutral-200",
             wrapped && "whitespace-pre-wrap [overflow-wrap:anywhere]"

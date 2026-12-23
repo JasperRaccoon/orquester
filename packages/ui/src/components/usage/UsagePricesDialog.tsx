@@ -34,8 +34,9 @@ const RATE_LABELS: Record<RateField, string> = {
 /** Which cell takes focus once the rows render: a row's model id or one of its rates. */
 type FocusTarget = { key: string; field: "model" | "mapTo" | RateField };
 
+// 16px text on a phone, which iOS would otherwise zoom into on focus; compact from `sm` up.
 const CELL_INPUT =
-  "h-7 w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-xs text-neutral-100 " +
+  "h-9 w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-base text-neutral-100 sm:h-7 sm:text-xs " +
   "placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50";
 
 function errorText(error: unknown, fallback: string): string {
@@ -246,7 +247,10 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                         <span className="flex h-4 w-4 shrink-0 items-center justify-center">
                           {getRegistryIcon("agent", info.agent, 13)}
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-neutral-400">
+                        <span
+                          className="min-w-0 flex-1 truncate text-neutral-400"
+                          title={`No price: ${info.model} · ${formatTokens(info.tokens)} tokens`}
+                        >
                           No price: <span className="font-mono text-neutral-200">{info.model}</span> ·{" "}
                           <span className="tabular-nums">{formatTokens(info.tokens)}</span> tokens
                         </span>
@@ -262,7 +266,7 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                   <span className="text-[11px] text-neutral-500">USD / million tokens</span>
                 </div>
 
-                <div className="overflow-x-auto rounded-lg border border-neutral-800">
+                <div className="overflow-x-auto overscroll-x-contain rounded-lg border border-neutral-800">
                   <table className="w-full min-w-[52rem] table-fixed border-collapse text-xs">
                     <colgroup>
                       <col className="w-[22%]" />
@@ -270,7 +274,7 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                       {RATE_FIELDS.map((field) => (
                         <col key={field} />
                       ))}
-                      <col className="w-10" />
+                      <col className="w-10 coarse:w-12" />
                     </colgroup>
                     <thead>
                       <tr className="border-b border-neutral-800 bg-neutral-900/60 text-left text-[10px] uppercase tracking-wider text-neutral-500">
@@ -446,9 +450,9 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
             )}
           </div>
 
-          <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-neutral-800 px-4 py-3">
+          <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-neutral-800 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {saveError && (
-              <p role="alert" className="mr-auto min-w-0 text-xs text-danger">
+              <p role="alert" className="mr-auto min-w-0 text-xs text-danger [overflow-wrap:anywhere]">
                 {saveError}
               </p>
             )}

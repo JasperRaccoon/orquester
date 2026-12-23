@@ -18,7 +18,7 @@ export const ViewModeToggle: React.FC = () => {
   const viewMode = useViewMode();
   const setViewMode = useAppStore((s) => s.setViewMode);
   return (
-    <div className="inline-flex items-center gap-0.5 rounded-md bg-neutral-900/60 p-0.5 ring-1 ring-neutral-800">
+    <div role="group" aria-label="View mode" className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-neutral-900/60 p-0.5 ring-1 ring-neutral-800">
       {MODES.map(({ mode, label, icon }) => {
         const active = viewMode === mode;
         return (
@@ -30,7 +30,7 @@ export const ViewModeToggle: React.FC = () => {
             title={label}
             onClick={() => setViewMode(mode)}
             className={cn(
-              "inline-flex h-6 w-6 items-center justify-center rounded transition-colors",
+              "inline-flex h-6 w-6 items-center justify-center rounded transition-colors coarse:h-9 coarse:w-9",
               "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
               active
                 ? "bg-neutral-800 text-neutral-100"

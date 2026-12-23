@@ -1,8 +1,9 @@
 import React, { useCallback, useState } from "react";
-import { ArrowLeft, Download, File, FileCode, PenTool, Save } from "lucide-react";
+import { Download, FileCode, PenTool, Save } from "lucide-react";
 import { EXCALIDRAW_PLUGIN_ID } from "@orquester/api";
 import { Button, IconButton } from "../ui";
 import { Editor } from "./Editor";
+import { DirtyDot, FileHeader, HeaderNote, SaveErrorNote, ViewerMessage } from "./FileHeader";
 import { ImageViewer } from "./viewers/ImageViewer";
 import { BinaryCard } from "./viewers/BinaryCard";
 import { MediaViewer } from "./viewers/MediaViewer";
@@ -50,7 +51,7 @@ export const FilePreview: React.FC<{
 
   if (!path) {
     return (
-      <div className="flex flex-1 items-center justify-center text-sm text-neutral-600">
+      <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-neutral-600">
         Select a file to view its contents
       </div>
     );
@@ -160,8 +161,8 @@ const WhiteboardFilePreview: React.FC<{ path: string; name: string; text: React.
   return (
     <>
       <PreviewHeader path={path} name={name} onBack={onBack} />
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-sm text-neutral-400">
-        <PenTool size={22} className="text-neutral-500" />
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-y-auto px-6 py-4 text-center text-sm text-neutral-400">
+        <PenTool size={22} className="text-neutral-500" aria-hidden />
         <span>An Excalidraw drawing.</span>
         <div className="flex flex-wrap justify-center gap-2">
           <Button size="sm" onClick={() => openWhiteboard(path)}>
@@ -180,22 +181,15 @@ const WhiteboardFilePreview: React.FC<{ path: string; name: string; text: React.
 const PreviewHeader: React.FC<{ path: string; name: string; onBack: () => void }> = ({ path, name, onBack }) => {
   const api = useApi();
   return (
-    <div className="flex h-9 items-center gap-2 border-b border-neutral-800 px-2">
-      <button
-        type="button"
-        aria-label="Back to files"
-        onClick={onBack}
-        className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 md:hidden"
-      >
-        <ArrowLeft size={15} />
-      </button>
-      <File size={13} className="text-neutral-500" />
-      <span className="truncate text-xs text-neutral-300">{name}</span>
-      <div className="flex-1" />
-      <IconButton label="Download" onClick={() => void downloadPath(api, { path, name, kind: "file" })}>
-        <Download size={14} />
-      </IconButton>
-    </div>
+    <FileHeader
+      path={path}
+      onBack={onBack}
+      actions={() => (
+        <IconButton label="Download" onClick={() => void downloadPath(api, { path, name, kind: "file" })}>
+          <Download size={14} />
+        </IconButton>
+      )}
+    />
   );
 };
 
@@ -204,7 +198,7 @@ const PreviewHeader: React.FC<{ path: string; name: string; onBack: () => void }
 const TextPreview: React.FC<{ path: string; mime: string; size: number; onBack: () => void; jumpToLine?: number; jumpToColumn?: number; jumpLength?: number; jumpNonce?: number }> = ({ path, mime, size, onBack, jumpToLine, jumpToColumn, jumpLength, jumpNonce }) => {
   const api = useApi();
   const fetchBytes = useCallback((p: string, signal?: AbortSignal) => api.readFileBytes(p, signal), [api]);
-  const { content, setContent, original, truncated, state, saving, save } = useFileText(path);
+  const { content, setContent, original, truncated, state, saving, saveError, save } = useFileText(path);
 
   const name = baseName(path);
   // Same NUL-byte guard the original viewer used to force read-only;
@@ -215,33 +209,45 @@ const TextPreview: React.FC<{ path: string; mime: string; size: number; onBack: 
 
   return (
     <>
-      <div className="flex h-9 items-center gap-2 border-b border-neutral-800 px-2">
-        <button
-          type="button"
-          aria-label="Back to files"
-          onClick={onBack}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 md:hidden"
-        >
-          <ArrowLeft size={15} />
-        </button>
-        <File size={13} className="text-neutral-500" />
-        <span className="truncate text-xs text-neutral-300">{name}</span>
-        {dirty && <span className="h-1.5 w-1.5 rounded-full bg-neutral-300" title="Unsaved changes" />}
-        {truncated && <span className="text-[10px] text-neutral-600">(truncated · read-only)</span>}
-        <div className="flex-1" />
-        <IconButton label="Download" onClick={() => void downloadPath(api, { path, name, kind: "file" })}>
-          <Download size={14} />
-        </IconButton>
-        {!readOnly && state === "idle" && (
-          <Button size="sm" variant="outline" disabled={!dirty || saving} onClick={() => void save()}>
-            <Save size={13} />
-            {saving ? "Saving…" : "Save"}
-          </Button>
+      <FileHeader
+        path={path}
+        onBack={onBack}
+        status={(compact) => (
+          <>
+            {dirty && <DirtyDot />}
+            {dirty && saveError && <SaveErrorNote compact={compact} message={saveError} />}
+            {truncated && (
+              <HeaderNote compact={compact} short="read-only">
+                truncated · read-only
+              </HeaderNote>
+            )}
+          </>
         )}
-      </div>
+        actions={(compact) => (
+          <>
+            <IconButton label="Download" onClick={() => void downloadPath(api, { path, name, kind: "file" })}>
+              <Download size={14} />
+            </IconButton>
+            {!readOnly && state === "idle" && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!dirty || saving}
+                onClick={() => void save()}
+                aria-label={saving ? "Saving…" : "Save"}
+                title="Save (Ctrl+S / ⌘S)"
+                className="shrink-0"
+              >
+                <Save size={13} aria-hidden />
+                {!compact && (saving ? "Saving…" : "Save")}
+              </Button>
+            )}
+          </>
+        )}
+      />
       <div className="min-h-0 flex-1 overflow-hidden">
-        {state === "loading" && <p className="p-3 text-xs text-neutral-600">Loading…</p>}
-        {state === "error" && <p className="p-3 text-xs text-danger">Could not read file.</p>}
+        {state === "loading" && <ViewerMessage>Loading…</ViewerMessage>}
+        {state === "error" && <ViewerMessage tone="error">Could not read this file. It may have been moved or deleted.</ViewerMessage>}
         {state === "idle" && isBinary && (
           <BinaryCard path={path} name={name} size={size} mime={mime} downloadable title="Binary file" fetchBytes={fetchBytes} />
         )}

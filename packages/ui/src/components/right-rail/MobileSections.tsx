@@ -157,7 +157,7 @@ function splitSectionItems<T>(items: readonly T[]): {
 }
 
 const ITEM =
-  "flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium " +
+  "group flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium " +
   "transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500";
 
 /** A section's dot: something in it wants the user (a gate waiting for them, a failed run). */
@@ -181,11 +181,12 @@ const BarButton: React.FC<{
     aria-current={active ? "page" : undefined}
     aria-haspopup={haspopup ? "dialog" : undefined}
     onClick={onClick}
-    className={cn(ITEM, active ? "text-neutral-100" : "text-neutral-500 hover:text-neutral-300")}
+    className={cn(ITEM, active ? "text-neutral-100" : "text-neutral-500 can-hover:hover:text-neutral-300")}
   >
     <span
       className={cn(
-        "flex h-7 w-14 items-center justify-center rounded-full transition-colors",
+        "flex h-7 w-full max-w-14 items-center justify-center rounded-full transition-[background-color,transform] duration-200 ease-out",
+        "group-active:scale-95 motion-reduce:transition-none motion-reduce:group-active:scale-100",
         active && "bg-neutral-800"
       )}
     >
@@ -202,7 +203,7 @@ const BarButton: React.FC<{
         ) : null}
       </span>
     </span>
-    <span className="max-w-full truncate px-1">{label}</span>
+    <span className="max-w-full truncate px-0.5 tracking-tight">{label}</span>
   </button>
 );
 
@@ -238,7 +239,7 @@ export const MobileSectionBar: React.FC<MobileSectionBarProps> = ({
   return (
     <nav
       aria-label="Sections"
-      className="flex h-14 shrink-0 items-stretch gap-1 border-t border-neutral-800 bg-neutral-900/60 px-1 py-1"
+      className="flex h-14 shrink-0 items-stretch gap-0.5 border-t border-neutral-800 bg-neutral-900/60 px-1 py-1"
     >
       {shown.map((item) => (
         <BarButton

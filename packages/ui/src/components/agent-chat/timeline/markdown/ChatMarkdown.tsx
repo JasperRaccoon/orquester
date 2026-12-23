@@ -130,7 +130,9 @@ function MarkdownCode({
         className={cn(
           "rounded-[0.375rem] border border-neutral-800 bg-neutral-900/70 px-[0.35rem] py-[0.1rem]",
           // 12px inside a 14px sentence, so inline code never towers over it.
-          "font-mono text-[0.75rem] text-neutral-200"
+          "font-mono text-[0.75rem] text-neutral-200",
+          // A long path that wraps keeps its chip on every line it spans.
+          "[-webkit-box-decoration-break:clone] [box-decoration-break:clone]"
         )}
       >
         {children}
@@ -222,12 +224,13 @@ function MarkdownAnchor({
   // bubble restyled by a host (`--orq-user-bubble-fg`), the bubble's colour, underlined.
   const linkClass =
     "text-[color:var(--ac-ub-fg,rgb(var(--sem-info-300)))] [text-decoration:var(--ac-ub-link-decoration,none)] " +
-    "underline-offset-2 hover:underline hover:decoration-dotted";
+    "underline-offset-2 hover:underline hover:decoration-dotted " +
+    "rounded-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
   if (onOpenFile !== undefined && looksLikeWorkspacePath(target)) {
     // With no opener, a workspace path is not a link: there is nowhere to go.
     if (onOpenFile === null) return <span data-workspace-link-text={target}>{children}</span>;
     return (
-      <button type="button" onClick={() => onOpenFile(target)} className={cn("cursor-pointer", linkClass)}>
+      <button type="button" onClick={() => onOpenFile(target)} className={cn("cursor-pointer text-left", linkClass)}>
         {children}
       </button>
     );
@@ -287,7 +290,7 @@ function ClickToLoadImage({ src, alt }: { src: string; alt: string }): React.Rea
       type="button"
       title={src}
       onClick={() => setLoad(true)}
-      className="inline-flex max-w-full items-center gap-1 rounded border border-neutral-800 px-1.5 py-0.5 align-middle text-xs text-neutral-400 hover:border-neutral-700 hover:text-neutral-200"
+      className="inline-flex max-w-full items-center gap-1 rounded border border-neutral-800 px-1.5 py-0.5 align-middle text-xs text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-1.5"
     >
       <ImageIcon size={12} className="shrink-0" />
       <span className="truncate">Load image{label ? `: ${label}` : ""}</span>
@@ -362,19 +365,24 @@ const COMPONENTS: Components = {
   code: MarkdownCode,
   a: MarkdownLink,
   img: ({ src, alt }) => <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} />,
+  // The table scrolls inside its own box. Cells wrap at word boundaries only
+  // (`break-words`, not the message's `anywhere`, which would let every column
+  // shrink to one character and stack "Dura / tion" in a header); a column too
+  // wide for the column scrolls instead. `overscroll-x-contain`: a sideways
+  // flick at either edge does not swipe the page.
   table: ({ children }) => (
-    <div className={cn(BLOCK_SPACING, "ac-scroll-thin overflow-x-auto")}>
-      <table className="w-full border-collapse text-xs">{children}</table>
+    <div className={cn(BLOCK_SPACING, "ac-scroll-thin overflow-x-auto overscroll-x-contain")}>
+      <table className="w-full border-collapse text-xs [overflow-wrap:normal]">{children}</table>
     </div>
   ),
   thead: ({ children }) => <thead className="text-neutral-300">{children}</thead>,
   // Row separators only, no zebra. *T3: `index.css:1915-1939`.*
   tr: ({ children }) => <tr className="border-b border-neutral-800 last:border-b-0">{children}</tr>,
   th: ({ children }) => (
-    <th className="px-3 py-[0.45rem] text-left font-semibold text-neutral-200">{children}</th>
+    <th className="min-w-[6ch] px-3 py-[0.45rem] text-left align-bottom font-semibold text-neutral-200">{children}</th>
   ),
   td: ({ children }) => (
-    <td className="px-3 py-[0.45rem] align-top break-words text-neutral-300">{children}</td>
+    <td className="min-w-[10ch] px-3 py-[0.45rem] align-top break-words text-neutral-300">{children}</td>
   )
 };
 

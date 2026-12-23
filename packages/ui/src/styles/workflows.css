@@ -172,6 +172,19 @@
   max-height: 13px;
 }
 
+/* A touch screen with the desktop layout (a tablet on its side): finger-sized zoom buttons. */
+@media (pointer: coarse) {
+  .wf-canvas .react-flow__controls-button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .wf-canvas .react-flow__controls-button svg {
+    max-width: 15px;
+    max-height: 15px;
+  }
+}
+
 .wf-canvas .react-flow__minimap {
   border-radius: 10px;
   overflow: hidden;
@@ -423,6 +436,30 @@
   }
 }
 
+/* A panel opened over the canvas (a narrow tab's runs list) slides in from its edge. */
+.wf-panel-in {
+  animation: wf-panel-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes wf-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+}
+
+/* A transient note (deleted — Undo brings it back; a refused connection) rises into place. */
+.wf-toast {
+  animation: wf-toast-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes wf-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
 /* Finger-sized forms: fields at least 40 px, 16 px text (no zoom on focus),
    selects that open the phone's own picker, sliders with a big thumb. */
 .wf-touch input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
@@ -466,9 +503,12 @@
   height: 26px;
 }
 
-/* The full-screen editor fills its box. */
+/* The full-screen editor fills its box. @uiw/react-codemirror names its
+   wrapper `cm-theme-<name>` (`cm-theme-none` for theme="none"), so the wrapper
+   is matched by prefix. */
 .wf-fullscreen-editor .wf-cm,
-.wf-fullscreen-editor .cm-theme,
+.wf-fullscreen-editor [class^="cm-theme"],
+.wf-fullscreen-editor [class*=" cm-theme"],
 .wf-fullscreen-editor .cm-editor {
   height: 100%;
 }
@@ -484,7 +524,9 @@
     animation: none;
   }
   .wf-sheet,
-  .wf-sheet-backdrop {
+  .wf-sheet-backdrop,
+  .wf-toast,
+  .wf-panel-in {
     animation: none;
   }
 }

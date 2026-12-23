@@ -216,13 +216,13 @@ function ExpandedDiagram({ svg, onClose }: { svg: SVGSVGElement; onClose: () => 
     }
   }, [svg]);
   return (
-    <Modal open onClose={onClose} className="max-h-[90vh] max-w-6xl">
+    <Modal open onClose={onClose} className="max-w-6xl">
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3">
           <span className="truncate text-sm text-neutral-200">Mermaid diagram</span>
           <ModalCloseButton onClose={onClose} />
         </div>
-        <div className="ac-scroll-thin min-h-0 flex-1 overflow-auto p-3">
+        <div className="ac-scroll-thin min-h-0 flex-1 overflow-auto overscroll-contain p-3">
           {view !== null && "error" in view ? (
             <p className="m-0 text-sm text-danger-300">{view.error}</p>
           ) : view !== null ? (
@@ -267,7 +267,7 @@ function SourceWithNotice({
             <button
               type="button"
               onClick={onRetry}
-              className="shrink-0 rounded-md px-2 py-0.5 text-xs text-neutral-300 hover:bg-neutral-800"
+              className="ac-press shrink-0 rounded-md px-2 py-0.5 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
             >
               Retry
             </button>

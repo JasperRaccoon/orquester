@@ -9,7 +9,7 @@
  */
 
 import React, { useEffect, useId, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Plus, Trash2 } from "lucide-react";
 
 import type { WorkflowInputDecl, WorkflowInputType } from "@orquester/api";
 
@@ -159,9 +159,13 @@ const InputCard: React.FC<{
             aria-controls={open ? bodyId : undefined}
             aria-label={`${open ? "Hide" : "Show"} the settings of input ${decl.name || index + 1}`}
             onClick={() => setOpen(!open)}
-            className={cn("flex h-6 shrink-0 items-center rounded-md px-1 text-neutral-500 hover:text-neutral-200 [.wf-touch_&]:h-10", FOCUS_RING)}
+            className={cn("flex h-6 shrink-0 items-center rounded-md px-1 text-neutral-500 transition-colors hover:text-neutral-200 [.wf-touch_&]:h-10", FOCUS_RING)}
           >
-            {open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+            <ChevronRight
+              size={13}
+              aria-hidden
+              className={cn("transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")}
+            />
           </ViewButton>
           <FieldAnchor field={`${field}.name`} className="min-w-0 flex-1">
             <TextInput

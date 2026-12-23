@@ -323,7 +323,9 @@ const AccountRow: React.FC<{
         </span>
         <div className="min-w-0 flex-1 basis-48">
           <div className="flex flex-wrap items-center gap-1.5">
-            <p className="mr-0.5 truncate text-sm font-medium text-neutral-100">{account.label}</p>
+            <p className="mr-0.5 min-w-0 max-w-full truncate text-sm font-medium text-neutral-100" title={account.label}>
+              {account.label}
+            </p>
             {account.repoAccess ? (
               <Badge tone="ok" icon={<Check size={10} />}>
                 Repo access
@@ -432,7 +434,7 @@ const RepoTokenForm: React.FC<{
       onSubmit={(e) => void submit(e)}
       className="space-y-3 rounded-lg border border-neutral-800 bg-neutral-950/40 p-3"
     >
-      <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
         <FormField label="Access token" htmlFor={tokenId} hint={REPO_TOKEN_HINT[account.provider]}>
           <Input
             id={tokenId}
@@ -531,7 +533,7 @@ const ConnectAccountForm: React.FC<{
       <form onSubmit={(e) => void submit(e)}>
         <SettingsCard>
           <div className="space-y-5 p-4">
-            <div role="radiogroup" aria-label="Provider" className="grid gap-2 sm:grid-cols-3">
+            <div role="radiogroup" aria-label="Provider" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {PROVIDERS.map((p) => {
                 const selected = provider === p.id;
                 return (
@@ -542,7 +544,7 @@ const ConnectAccountForm: React.FC<{
                     aria-checked={selected}
                     onClick={() => setProvider(p.id)}
                     className={cn(
-                      "flex items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
+                      "flex min-w-0 items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors active:bg-neutral-800/60",
                       "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
                       selected
                         ? "border-neutral-500 bg-neutral-800/70"
@@ -651,7 +653,7 @@ const ConnectAccountForm: React.FC<{
 
             {provider === "bitbucket-server" && (
               <details className="group rounded-lg border border-neutral-800">
-                <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-xs font-medium text-neutral-400 hover:text-neutral-200 [&::-webkit-details-marker]:hidden">
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium text-neutral-400 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-3 [&::-webkit-details-marker]:hidden">
                   <ChevronRight size={13} className="transition-transform group-open:rotate-90" />
                   Advanced
                   {caCertPem.trim() && <Badge className="ml-1">CA bundle set</Badge>}
@@ -694,7 +696,7 @@ const ConnectAccountForm: React.FC<{
             {error && <Notice tone="danger">{error}</Notice>}
           </div>
 
-          <div className="flex justify-end gap-2 bg-neutral-900/40 px-4 py-3">
+          <div className="flex flex-wrap justify-end gap-2 bg-neutral-900/40 px-4 py-3">
             <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
               Cancel
             </Button>
@@ -742,12 +744,17 @@ const ManualKeyModal: React.FC<{ account: AccountSummary; onClose: () => void }>
   };
 
   return (
-    <Modal open onClose={onClose} className="w-full max-w-xl">
-      <div className="flex min-w-0 flex-1 flex-col gap-4 p-5">
+    <Modal
+      open
+      onClose={onClose}
+      className="w-full max-w-xl"
+    >
+      {/* Scrolls inside the dialog when a short screen can't fit the steps and the key. */}
+      <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-5 max-sm:p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-sm font-medium text-neutral-100">Add the SSH key manually</p>
-            <p className="mt-0.5 text-xs text-neutral-500">
+            <p className="mt-0.5 text-xs text-neutral-500 [overflow-wrap:anywhere]">
               {account.label} (@{account.login}) on {account.host}
             </p>
           </div>
@@ -776,7 +783,7 @@ const ManualKeyModal: React.FC<{ account: AccountSummary; onClose: () => void }>
           </Button>
         </div>
         {error && <Notice tone="danger">{error}</Notice>}
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>
             Later
           </Button>

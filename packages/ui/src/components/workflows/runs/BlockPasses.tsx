@@ -64,7 +64,7 @@ const PassChipButton: React.FC<{ chip: PassChip; selected: boolean; onSelect: (p
       className={cn(
         "inline-flex items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium tabular-nums transition-colors",
         FOCUS_RING,
-        sheet ? "h-10 min-w-12 px-3" : "h-7",
+        sheet ? "h-10 min-w-12 px-3" : "h-7 coarse:h-10",
         selected
           ? "border-neutral-500 bg-neutral-800 text-neutral-50"
           : "border-neutral-800 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800/50"

@@ -459,11 +459,11 @@ export function ChatBannerDock({
       // `-mb-[calc(1rem+1px)]` is the 17px pull behind the composer (T3
       // `ComposerBanner.tsx:55`). It sits here, on the element that is absent
       // when there is nothing to show, so an empty dock displaces nothing.
-      // The horizontal inset is the composer box's own inset (8px, 16px from
+      // The horizontal inset is the composer box's own inset (0, 16px from
       // `sm:`) plus its 22px corner radius, so a card's straight sides meet the
       // box's FLAT top edge and disappear behind it — an inset smaller than the
       // radius left them notching into the rounded corners.
-      className="pointer-events-auto -mb-[calc(1rem+1px)] flex w-full min-w-0 flex-col gap-px px-[1.875rem] pt-1 sm:px-[2.375rem]"
+      className="pointer-events-auto -mb-[calc(1rem+1px)] flex w-full min-w-0 flex-col gap-px px-[1.375rem] pt-1 sm:px-[2.375rem]"
     >
       {restItems.length > 0 ? (
         <>
@@ -472,7 +472,7 @@ export function ChatBannerDock({
             aria-expanded={stackExpanded}
             onClick={() => setStackExpanded((value) => !value)}
             className={cn(
-              "ac-press self-end rounded-md px-2 py-0.5 text-[11px] text-neutral-500",
+              "ac-press self-end rounded-md px-2 py-0.5 text-[11px] text-neutral-500 coarse:px-3 coarse:py-2",
               "hover:bg-neutral-800 hover:text-neutral-300",
               "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
             )}

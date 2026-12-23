@@ -26,7 +26,7 @@ export interface ComposerPrimaryActionsProps {
 }
 
 const ROUND =
-  "ac-press inline-flex items-center justify-center rounded-full " +
+  "ac-press inline-flex shrink-0 items-center justify-center rounded-full " +
   "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
   "disabled:pointer-events-none disabled:opacity-30";
 
@@ -73,7 +73,7 @@ export const ComposerPrimaryActions = React.memo(function ComposerPrimaryActions
       title="Stop generation (Esc)"
       className={cn(
         ROUND,
-        "h-8 w-8 bg-danger-900/70 text-danger-200 hover:bg-danger-900 sm:h-8 sm:w-8"
+        "h-9 w-9 bg-danger-900/70 text-danger-200 hover:bg-danger-900 active:bg-danger-900 fine:sm:h-8 fine:sm:w-8 coarse:h-10 coarse:w-10"
       )}
     >
       <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
@@ -94,7 +94,7 @@ export const ComposerPrimaryActions = React.memo(function ComposerPrimaryActions
           title={sendDisabledReason ?? undefined}
           className={cn(
             ROUND,
-            "h-8 bg-neutral-200 px-4 text-xs font-medium text-neutral-900 hover:bg-neutral-50"
+            "h-8 bg-neutral-200 px-4 text-xs font-medium text-neutral-900 hover:bg-neutral-50 coarse:h-10 coarse:px-5 coarse:text-sm"
           )}
         >
           {isSendBusy ? "Sending…" : promptHasText ? "Refine" : "Implement"}
@@ -119,7 +119,7 @@ export const ComposerPrimaryActions = React.memo(function ComposerPrimaryActions
       }
       className={cn(
         ROUND,
-        "h-9 w-9 bg-neutral-200 text-neutral-900 hover:bg-neutral-50 sm:h-8 sm:w-8"
+        "h-9 w-9 bg-neutral-200 text-neutral-900 hover:bg-neutral-50 fine:sm:h-8 fine:sm:w-8 coarse:h-10 coarse:w-10"
       )}
     >
       {isSendBusy ? (

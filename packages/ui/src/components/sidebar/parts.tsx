@@ -30,7 +30,7 @@ export const SectionHeader: React.FC<{
   children?: React.ReactNode;
 }> = ({ title, count, children }) => (
   <div className="flex h-8 items-center gap-2 px-1">
-    <h3 className="text-[13px] font-medium text-neutral-200">{title}</h3>
+    <h3 className="min-w-0 truncate text-[13px] font-medium text-neutral-200">{title}</h3>
     {count}
     <div className="flex-1" />
     {children}
@@ -39,8 +39,9 @@ export const SectionHeader: React.FC<{
 
 /**
  * A row's "…" button: the same menu as its right-click, anchored under the
- * button — touch has no right-click. Always shown on touch; revealed on hover
- * or focus from `md` up (the row carries `group`).
+ * button — touch has no right-click. Always shown where nothing can hover (a
+ * phone, a tablet in either layout); revealed on hover or focus where a
+ * pointer can hover (the row carries `group`). Touch-sized on a coarse pointer.
  */
 export const RowActionsButton: React.FC<{
   label: string;
@@ -56,10 +57,10 @@ export const RowActionsButton: React.FC<{
       onOpen({ x: r.right, y: r.bottom + 4 });
     }}
     className={cn(
-      "mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-500",
-      "transition-colors hover:bg-neutral-700 hover:text-neutral-200",
+      "mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-500 coarse:mr-0 coarse:h-9 coarse:w-9",
+      "transition-[color,background-color,opacity] duration-150 hover:bg-neutral-700 hover:text-neutral-200",
       "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-      "opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+      "opacity-100 can-hover:opacity-0 can-hover:group-focus-within:opacity-100 can-hover:group-hover:opacity-100 can-hover:focus-visible:opacity-100"
     )}
   >
     <MoreHorizontal size={15} />

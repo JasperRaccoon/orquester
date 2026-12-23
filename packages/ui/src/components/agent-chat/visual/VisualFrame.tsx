@@ -117,7 +117,8 @@ export function VisualFrame(props: { sessionId: string; htmlRender: HtmlRenderRe
             onContentHeight={setContentHeight}
             themeAnchor={boxRef}
           />
-          <div className="absolute end-1 top-1 flex items-center gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/visual:opacity-100 [@media(pointer:coarse)]:opacity-100">
+          {/* Hover-revealed where something can hover; always there on touch. */}
+          <div className="absolute end-1 top-1 flex items-center gap-1 transition-opacity duration-150 can-hover:opacity-0 can-hover:focus-within:opacity-100 can-hover:group-hover/visual:opacity-100 [@media(pointer:coarse)]:opacity-100">
             {expandFailed ? <span className="rounded bg-neutral-900/90 px-1.5 py-0.5 text-[11px] text-danger">Page unavailable</span> : null}
             <ChatIconButton
               label="Open full screen"
@@ -130,7 +131,9 @@ export function VisualFrame(props: { sessionId: string; htmlRender: HtmlRenderRe
           {expandedSrc !== null ? <VisualViewer src={expandedSrc} title={title} onClose={closeViewer} themeAnchor={boxRef} /> : null}
         </>
       ) : failed ? (
-        <p className="flex size-full items-center justify-center text-xs text-neutral-500">Unable to load {title}</p>
+        <p className="flex size-full items-center justify-center rounded-md border border-dashed border-neutral-800 px-3 text-center text-xs text-neutral-500 [overflow-wrap:anywhere]">
+          Unable to load {title}
+        </p>
       ) : null}
     </div>
   );

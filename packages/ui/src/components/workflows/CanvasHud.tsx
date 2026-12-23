@@ -29,7 +29,7 @@ const SHORTCUTS: [string, string][] = [
 ];
 
 const PILL = cn(
-  "pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium shadow-lg shadow-black/20 backdrop-blur transition-colors",
+  "pointer-events-auto inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[12px] font-medium shadow-lg shadow-black/20 backdrop-blur transition-colors coarse:h-10 coarse:px-3",
   FOCUS_RING
 );
 
@@ -68,7 +68,13 @@ export const CanvasHud: React.FC<{
               : "border-neutral-800 bg-neutral-900/80 text-neutral-400 hover:text-neutral-100"
         )}
       >
-        {errors > 0 ? <AlertCircle size={13} /> : warnings > 0 ? <AlertTriangle size={13} /> : <CheckCircle2 size={13} className="text-ok" />}
+        {errors > 0 ? (
+          <AlertCircle size={13} aria-hidden />
+        ) : warnings > 0 ? (
+          <AlertTriangle size={13} aria-hidden />
+        ) : (
+          <CheckCircle2 size={13} aria-hidden className="text-ok" />
+        )}
         {errors > 0
           ? `${errors} ${errors === 1 ? "problem" : "problems"}`
           : warnings > 0
@@ -82,9 +88,9 @@ export const CanvasHud: React.FC<{
         title="Keyboard shortcuts"
         aria-expanded={open === "keys"}
         onClick={() => setOpen(open === "keys" ? null : "keys")}
-        className={cn(PILL, "w-8 justify-center border-neutral-800 bg-neutral-900/80 px-0 text-neutral-400 hover:text-neutral-100")}
+        className={cn(PILL, "w-8 justify-center border-neutral-800 bg-neutral-900/80 px-0 text-neutral-400 hover:text-neutral-100 coarse:w-10")}
       >
-        <Keyboard size={14} />
+        <Keyboard size={14} aria-hidden />
       </button>
 
       <Popover
@@ -93,7 +99,7 @@ export const CanvasHud: React.FC<{
         onClose={() => setOpen(null)}
         ignoreOutside={(target) => problemsRef.current?.contains(target) ?? false}
         ariaLabel="Problems"
-        className="w-[360px]"
+        className="w-[360px] max-w-[calc(100vw-16px)]"
       >
         <div className="border-b border-neutral-800 px-3 py-2.5">
           <div className="text-[13px] font-medium text-neutral-100">Problems</div>
@@ -121,9 +127,9 @@ export const CanvasHud: React.FC<{
         onClose={() => setOpen(null)}
         ignoreOutside={(target) => keysRef.current?.contains(target) ?? false}
         ariaLabel="Keyboard shortcuts"
-        className="w-[300px]"
+        className="w-[300px] max-w-[calc(100vw-16px)]"
       >
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 p-3 text-[11.5px] text-neutral-500">
+        <dl className="grid min-h-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 overflow-y-auto p-3 text-[11.5px] text-neutral-500">
           {SHORTCUTS.map(([keys, text]) => (
             <React.Fragment key={keys}>
               <dt className="font-medium text-neutral-300">{keys}</dt>

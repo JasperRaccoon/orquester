@@ -11,6 +11,7 @@ import { KeyRound, Search } from "lucide-react";
 
 import { isValidTimeZone, type Workflow, type WorkflowProject, type WorkflowSettings } from "@orquester/api";
 
+import { useMediaQuery } from "../../hooks/use-media-query";
 import { cn } from "../../lib/cn";
 import type { WorkflowEditor } from "../../lib/workflows/editor-store";
 import { browserTimeZone } from "../../lib/workflows/templates";
@@ -19,6 +20,7 @@ import { WorkspaceRepoPicker } from "./RepoPicker";
 import { Modal, ModalCloseButton } from "../ui/modal";
 import { Field, NumberInput, Section, Segmented, SelectInput, SmallButton, TextInput, ToggleRow } from "./ui/controls";
 import { ProjectSelect } from "./ui/ProjectSelect";
+import { usePhoneLayout } from "./phone/phone-context";
 
 export { browserTimeZone };
 
@@ -68,7 +70,7 @@ const TimeZonePicker: React.FC<{ value: string; onChange: (zone: string) => void
             aria-selected={zone === value}
             onClick={() => onChange(zone)}
             className={cn(
-              "flex w-full items-center justify-between rounded px-2 py-1 text-left text-[12px]",
+              "flex w-full min-w-0 items-center justify-between gap-2 rounded px-2 py-1 text-left text-[12px] focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10",
               zone === value ? "bg-neutral-800 text-neutral-50" : "text-neutral-300 hover:bg-neutral-900"
             )}
           >
@@ -103,6 +105,10 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
   defaultProjectPath
 }) => {
   const ids = useId();
+  // The modal portals out of the editor's `wf-touch` box: on a phone — or any touch screen (a tablet
+  // on its side gets the desktop layout) — its fields take the finger sizes here.
+  const phone = usePhoneLayout();
+  const coarse = useMediaQuery("(pointer: coarse)");
   const workspaces = useAppStore((state) => state.workspaces);
   const liveWorkspaces = useMemo(() => workspaces.filter((ws) => !ws.isArchived), [workspaces]);
   const settings = workflow.settings;
@@ -132,11 +138,19 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-neutral-800 px-4">
         <div className="min-w-0">
           <div className="truncate text-sm font-medium text-neutral-100">Workflow settings</div>
-          <div className="truncate text-xs text-neutral-500">{workflow.name}</div>
+          <div className="truncate text-xs text-neutral-500" title={workflow.name}>
+            {workflow.name}
+          </div>
         </div>
         <ModalCloseButton onClose={onClose} />
       </div>
-      <fieldset disabled={readOnly} className="min-h-0 flex-1 overflow-y-auto" data-keyboard-surface="">
+      <fieldset
+        disabled={readOnly}
+        // `min-w-0`: a fieldset is at least as wide as its widest child by default, which pushed a
+        // segmented control's long options past a phone's edge.
+        className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain", (phone || coarse) && "wf-touch", phone && "pb-[env(safe-area-inset-bottom)]")}
+        data-keyboard-surface=""
+      >
         <Section title="About">
           <Field label="Description" htmlFor={`${ids}-description`}>
             <textarea
@@ -145,7 +159,7 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
               onChange={(event) => setDescription(event.target.value)}
               rows={2}
               placeholder="What this workflow is for"
-              className="w-full resize-y rounded-md border border-neutral-800 bg-neutral-950/60 px-2.5 py-2 text-[13px] text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-600 focus:outline-none"
+              className="w-full resize-y rounded-md border border-neutral-800 bg-neutral-950/60 px-2.5 py-2 text-[13px] text-neutral-100 placeholder:text-neutral-600 hover:border-neutral-700 focus:border-neutral-600 focus:outline-none coarse:text-[16px]"
             />
           </Field>
         </Section>
@@ -153,6 +167,8 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
         <Section title="Where it runs">
           <Segmented
             label="Project kind"
+            // Long labels flow onto a second row on a narrow phone instead of truncating.
+            wrap
             value={project.kind}
             onChange={(kind) =>
               setProject(
@@ -241,6 +257,8 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
         <Section title="When it is already running">
           <Segmented
             label="Overlap"
+            // Long labels flow onto a second row on a narrow phone instead of truncating.
+            wrap
             value={settings.overlap}
             onChange={(overlap) => setSettings({ overlap }, "overlap")}
             options={[
@@ -306,7 +324,7 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
             Values the blocks read as <code className="text-neutral-300">{"{{ secrets.NAME }}"}</code> — write-only, and replaced by a
             placeholder in every stored output and log.
           </p>
-          <SmallButton icon={<KeyRound size={12} />} onClick={onOpenSecrets}>
+          <SmallButton icon={<KeyRound size={12} aria-hidden />} onClick={onOpenSecrets} className="coarse:h-10 coarse:px-3.5 coarse:text-[13px]">
             Manage this workflow's secrets
           </SmallButton>
         </Section>

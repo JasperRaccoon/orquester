@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { EyeOff, File, Folder, FolderLock, Layers, MoreHorizontal } from "lucide-react";
 import type { StorageNode } from "@orquester/api";
+import { useLongPress } from "../../../hooks/use-long-press";
 import { cn } from "../../../lib/cn";
 import { useAppStore } from "../../../store/app";
 import { formatBytes } from "../system-format";
@@ -22,7 +23,7 @@ function NodeIcon({ node }: { node: StorageNode }) {
 }
 
 const COLUMNS =
-  "grid grid-cols-[1rem_minmax(0,1fr)_4rem_1.75rem] sm:grid-cols-[1rem_minmax(0,1fr)_5rem_3.5rem_6.5rem_1.75rem] items-center gap-x-3";
+  "grid grid-cols-[1rem_minmax(0,1fr)_4.25rem_1.75rem] sm:grid-cols-[1rem_minmax(0,1fr)_5rem_3.5rem_6.5rem_1.75rem] items-center gap-x-3 coarse:grid-cols-[1rem_minmax(0,1fr)_4.25rem_2.5rem] coarse:sm:grid-cols-[1rem_minmax(0,1fr)_5rem_3.5rem_6.5rem_2.5rem]";
 
 /** Where a keyboard-opened menu appears: just under the row's name. */
 function rowAnchor(el: HTMLElement): { x: number; y: number } {
@@ -46,6 +47,15 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
   // The menu key also fires a native `contextmenu` on some platforms; the key
   // already opened the menu, so that one is swallowed (reset by any pointer press).
   const keyboardMenu = useRef(false);
+  // Touch: a long press on a row opens the menu a right click does (the row is found from the press' target).
+  const press = useLongPress((point, target) => {
+    const el = target instanceof Element ? target.closest<HTMLElement>("[data-storage-row]") : null;
+    const index = el ? Number(el.dataset.storageRow) : NaN;
+    const node = Number.isInteger(index) ? rows[index] : undefined;
+    if (!node) return;
+    setActive(index);
+    onContextMenu(node, point);
+  });
 
   useEffect(() => setActive(0), [root]);
   const current = Math.min(active, Math.max(0, rows.length - 1));
@@ -141,6 +151,7 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
                 rowRefs.current[index] = el;
               }}
               role="option"
+              data-storage-row={index}
               aria-selected={index === current}
               aria-label={`${node.name}, ${formatBytes(node.sizeBytes)}${share ? `, ${share}` : ""}${
                 showItems ? `, ${formatItems(node.items)}` : ""
@@ -149,9 +160,16 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
               tabIndex={index === current ? 0 : -1}
               onFocus={() => setActive(index)}
               onKeyDown={(event) => onKeyDown(event, index, node)}
-              onPointerDown={() => {
+              onPointerDown={(event) => {
                 keyboardMenu.current = false;
+                press.onPointerDown(event);
               }}
+              onPointerMove={press.onPointerMove}
+              onPointerUp={press.onPointerUp}
+              onPointerCancel={press.onPointerCancel}
+              onPointerLeave={press.onPointerLeave}
+              onClickCapture={press.onClickCapture}
+              onMouseDown={press.onMouseDown}
               onClick={() => {
                 setActive(index);
                 if (openable) onOpen(node);
@@ -162,13 +180,15 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
                   keyboardMenu.current = false;
                   return;
                 }
-                setActive(index);
-                onContextMenu(node, { x: event.clientX, y: event.clientY });
+                // The long press' own handler: it opens the menu once between Android's native
+                // `contextmenu` and its timer (a mouse's right click goes straight through).
+                press.onContextMenu(event);
               }}
               className={cn(
                 COLUMNS,
-                "group px-3 py-1.5 text-xs outline-none transition-colors motion-reduce:transition-none",
+                "group px-3 py-1.5 text-xs outline-none transition-colors motion-reduce:transition-none coarse:py-2.5",
                 "hover:bg-neutral-800/50 focus-visible:bg-neutral-800/70 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+                "active:bg-neutral-800/70 coarse:select-none coarse:[-webkit-touch-callout:none]",
                 openable && "cursor-pointer"
               )}
             >
@@ -203,7 +223,11 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
                 type="button"
                 tabIndex={-1}
                 aria-hidden="true"
-                className="flex h-6 w-6 items-center justify-center rounded text-neutral-500 opacity-100 hover:bg-neutral-700/60 hover:text-neutral-200 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-visible:opacity-100"
+                className={cn(
+                  "flex h-6 w-6 items-center justify-center rounded text-neutral-500 transition-opacity hover:bg-neutral-700/60 hover:text-neutral-200 coarse:-my-1 coarse:h-9 coarse:w-9",
+                  // Revealed on hover where a pointer can hover; always there on touch.
+                  "can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-visible:opacity-100"
+                )}
                 onClick={(event) => {
                   event.stopPropagation();
                   setActive(index);

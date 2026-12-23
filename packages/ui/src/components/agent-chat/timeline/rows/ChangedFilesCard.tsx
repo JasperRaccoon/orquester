@@ -97,7 +97,8 @@ export const ChangedFilesCard = React.memo(function ChangedFilesCard({
             aria-expanded={open}
             style={{ paddingLeft: `${paddingLeft}px` }}
             onClick={() => toggleDirectory(node.path)}
-            className="group flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left transition-colors hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+            title={node.path}
+            className="group flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pr-2 text-left transition-colors hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-9"
           >
             <ChevronRight
               size={14}
@@ -111,7 +112,7 @@ export const ChangedFilesCard = React.memo(function ChangedFilesCard({
             ) : (
               <FolderClosed size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
             )}
-            <span className="truncate font-mono text-[11px] text-neutral-400 group-hover:text-neutral-200">
+            <span className="min-w-0 truncate font-mono text-[11px] text-neutral-400 group-hover:text-neutral-200">
               {node.name}
             </span>
             <DiffStatLabel stat={node.stat} />
@@ -124,7 +125,7 @@ export const ChangedFilesCard = React.memo(function ChangedFilesCard({
       <>
         {hasDirectories || depth > 0 ? <span aria-hidden className="h-3.5 w-3.5 shrink-0" /> : null}
         <FileIcon size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
-        <span className="truncate font-mono text-xs text-neutral-300 group-hover:text-neutral-100">
+        <span className="min-w-0 truncate font-mono text-xs text-neutral-300 group-hover:text-neutral-100">
           {node.name}
         </span>
         {node.stat ? <DiffStatLabel stat={node.stat} /> : null}
@@ -137,7 +138,8 @@ export const ChangedFilesCard = React.memo(function ChangedFilesCard({
         <div
           key={`file:${node.path}`}
           style={{ paddingLeft: `${paddingLeft}px` }}
-          className="flex w-full items-center gap-2 py-1.5 pr-2"
+          title={node.path}
+          className="flex w-full min-w-0 items-center gap-2 py-1.5 pr-2"
         >
           {fileLine}
         </div>
@@ -148,8 +150,9 @@ export const ChangedFilesCard = React.memo(function ChangedFilesCard({
         key={`file:${node.path}`}
         type="button"
         style={{ paddingLeft: `${paddingLeft}px` }}
+        title={node.path}
         onClick={() => onOpenFile(node.path)}
-        className="group flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left transition-colors hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+        className="group flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pr-2 text-left transition-colors hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-9"
       >
         {fileLine}
       </button>
@@ -168,7 +171,7 @@ export const ChangedFilesCard = React.memo(function ChangedFilesCard({
           type="button"
           aria-expanded={listOpen}
           onClick={() => setListOpen((value) => !value)}
-          className="group -ml-1 flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-1 py-0.5 text-left text-xs font-medium text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          className="group -ml-1 flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-1 py-0.5 text-left text-xs font-medium text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-8"
         >
           <span className="flex items-center gap-1.5">
             <ChevronRight
@@ -213,7 +216,7 @@ export const ChangedFilesCard = React.memo(function ChangedFilesCard({
           ) : null}
         </div>
       </div>
-      {listOpen ? <div className="p-2 pt-0">{tree.map((node) => renderNode(node, 0))}</div> : null}
+      {listOpen ? <div className="ac-unfold p-2 pt-0">{tree.map((node) => renderNode(node, 0))}</div> : null}
     </div>
   );
 });

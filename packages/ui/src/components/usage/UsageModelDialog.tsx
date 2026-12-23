@@ -1,6 +1,7 @@
 import React from "react";
 
 import { getRegistryIcon } from "../../icons/registry-icons";
+import { cn } from "../../lib/cn";
 import { formatCount, formatPercent, formatTokens, formatUsd, formatUsdTick } from "../../lib/usage-history-format";
 import { Button } from "../ui/button";
 import { Modal, ModalCloseButton } from "../ui/modal";
@@ -52,11 +53,11 @@ const ModelDialogBody: React.FC<{
   const chartNoun = detail.chartMetric === "cost" ? "cost" : "processed tokens";
   return (
     <div className="flex min-h-0 w-full flex-col">
-      <header className="flex items-start justify-between gap-3 border-b border-neutral-800 px-5 py-4">
+      <header className="flex items-start justify-between gap-3 border-b border-neutral-800 px-4 py-3.5 sm:px-5 sm:py-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="shrink-0">{getRegistryIcon("agent", detail.agent, 18)}</span>
-            <h2 className="break-all text-base font-semibold text-neutral-100">
+            <h2 className="min-w-0 text-base font-semibold text-neutral-100 [overflow-wrap:anywhere]">
               {detail.model}
             </h2>
           </div>
@@ -67,12 +68,17 @@ const ModelDialogBody: React.FC<{
         </div>
         <ModalCloseButton onClose={onClose} />
       </header>
-      <div className="flex min-h-0 flex-col gap-7 overflow-y-auto px-5 py-5">
+      <div className="flex min-h-0 flex-col gap-7 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5 sm:py-5">
         <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
           {stats.map((s) => (
             <div key={s.label} className="flex min-w-0 flex-col gap-0.5">
               <dt className="text-xs text-neutral-500">{s.label}</dt>
-              <dd className={s.muted ? "text-2xl font-semibold text-neutral-500" : "text-2xl font-semibold tabular-nums text-neutral-100"}>
+              <dd
+                className={cn(
+                  "text-xl font-semibold tabular-nums [overflow-wrap:anywhere] sm:text-2xl",
+                  s.muted ? "text-neutral-500" : "text-neutral-100"
+                )}
+              >
                 {s.value}
               </dd>
             </div>
@@ -108,7 +114,7 @@ const ModelDialogBody: React.FC<{
         </div>
       </div>
       {detail.unpricedTokens > 0 ? (
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-neutral-800 bg-neutral-900/60 px-5 py-3">
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-neutral-800 bg-neutral-900/60 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
           <span className="text-xs text-neutral-400">
             <span className="tabular-nums text-neutral-200">{formatTokens(detail.unpricedTokens)}</span> tokens have no known price
           </span>

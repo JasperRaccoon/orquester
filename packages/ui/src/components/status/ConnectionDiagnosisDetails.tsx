@@ -140,7 +140,7 @@ export const ConnectionDiagnosisDetails: React.FC<{
         <button
           type="button"
           onClick={() => void copy()}
-          className="inline-flex items-center gap-1.5 rounded-full border border-neutral-700 px-3 py-1 text-xs text-neutral-200 hover:bg-neutral-800"
+          className="inline-flex items-center gap-1.5 rounded-full border border-neutral-700 px-3 py-1 text-xs text-neutral-200 hover:bg-neutral-800 coarse:py-2"
         >
           <Copy size={12} />
           Copy diagnostics

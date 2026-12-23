@@ -3,6 +3,7 @@ import * as pdfjs from "pdfjs-dist";
 // Vite bundles the worker for both apps/web and apps/desktop (both build the
 // renderer with Vite and consume @orquester/ui as source).
 import PdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?worker";
+import { ViewerMessage } from "../FileHeader";
 
 pdfjs.GlobalWorkerOptions.workerPort = new PdfWorker();
 
@@ -55,9 +56,9 @@ export const PdfViewer: React.FC<{
   }, [fetchBytes, path]);
 
   return (
-    <div className="relative h-full min-h-0 overflow-auto bg-neutral-900 p-4">
-      {state === "loading" && <p className="p-3 text-xs text-neutral-600">Rendering PDF…</p>}
-      {state === "error" && <p className="p-3 text-xs text-danger">Could not render PDF.</p>}
+    <div className="relative h-full min-h-0 overflow-auto bg-neutral-900 p-2 sm:p-4">
+      {state === "loading" && <ViewerMessage>Rendering PDF…</ViewerMessage>}
+      {state === "error" && <ViewerMessage tone="error">Could not render this PDF. Download it to open it elsewhere.</ViewerMessage>}
       <div ref={containerRef} />
     </div>
   );

@@ -182,7 +182,7 @@ const AccountRow: React.FC<{
         ) : null}
       </div>
       {row.session || row.weekly || row.scoped.length > 0 ? (
-        <div className={cn("mt-1.5 space-y-1 pl-[22px]", !checked && "opacity-60")}>
+        <div className={cn("mt-1.5 space-y-1 pl-[22px] [.wf-touch_&]:pl-7", !checked && "opacity-60")}>
           {row.session ? <Bar bar={row.session} threshold={policy.maxSessionPct} now={now} /> : null}
           {row.weekly ? <Bar bar={row.weekly} threshold={policy.maxWeeklyPct} now={now} /> : null}
           {row.scoped.map((bar) => (
@@ -207,7 +207,7 @@ const ThresholdRow: React.FC<{
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-neutral-200">
+        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-neutral-200 [.wf-touch_&]:min-h-10">
           <input
             type="checkbox"
             checked={on}
@@ -219,7 +219,7 @@ const ThresholdRow: React.FC<{
         {on ? <span className="text-[11px] tabular-nums text-neutral-400">skipped at {formatPercent(value)} or more</span> : null}
       </div>
       {on ? (
-        <div className="flex items-center gap-2.5 pl-[22px]">
+        <div className="flex items-center gap-2.5 pl-[22px] [.wf-touch_&]:pl-7">
           <input
             type="range"
             min={5}
@@ -242,9 +242,9 @@ const ThresholdRow: React.FC<{
           />
         </div>
       ) : (
-        <p className="pl-[22px] text-[11px] leading-4 text-neutral-500">{offText}</p>
+        <p className="pl-[22px] [.wf-touch_&]:pl-7 text-[11px] leading-4 text-neutral-500">{offText}</p>
       )}
-      {children ? <div className="pl-[22px]">{children}</div> : null}
+      {children ? <div className="pl-[22px] [.wf-touch_&]:pl-7">{children}</div> : null}
     </div>
   );
 };

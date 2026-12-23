@@ -4,6 +4,7 @@ import type { FsArchiveResponse } from "@orquester/api";
 import { useApi } from "../../../context/orquester-context";
 import { DOWNLOAD_MAX_BYTES } from "../../../lib/file-kind";
 import { BinaryCard } from "./BinaryCard";
+import { ViewerMessage } from "../FileHeader";
 
 export const ArchiveViewer: React.FC<{
   path: string;
@@ -41,8 +42,8 @@ export const ArchiveViewer: React.FC<{
       <BinaryCard path={path} name={name} size={size} mime={mime} downloadable={size <= DOWNLOAD_MAX_BYTES} title="Archive (no 7z or bsdtar in this VM)" fetchBytes={fetchBytes} />
     );
   }
-  if (state.loading) return <p className="p-3 text-xs text-neutral-600">Reading archive…</p>;
-  if (state.error || !state.data) return <p className="p-3 text-xs text-danger">Could not read archive.</p>;
+  if (state.loading) return <ViewerMessage>Reading archive…</ViewerMessage>;
+  if (state.error || !state.data) return <ViewerMessage tone="error">Could not read this archive.</ViewerMessage>;
   if (!state.data.supported) {
     return (
       <BinaryCard path={path} name={name} size={size} mime={mime} downloadable={size <= DOWNLOAD_MAX_BYTES} title="Archive (no preview tool)" fetchBytes={fetchBytes} />
@@ -56,16 +57,21 @@ export const ArchiveViewer: React.FC<{
           Listing truncated to {state.data.entries.length.toLocaleString()} entries.
         </p>
       )}
+      {state.data.entries.length === 0 && <p className="px-2 py-1 text-xs text-neutral-600">This archive is empty.</p>}
       <ul>
         {state.data.entries.map((entry) => (
-          <li key={entry.name} className="flex items-center gap-2 px-2 py-0.5 text-neutral-300">
+          <li key={entry.name} className="flex min-w-0 items-center gap-2 rounded px-2 py-0.5 text-neutral-300 coarse:py-1.5">
             {entry.dir ? (
               <Folder size={13} className="shrink-0 text-neutral-500" />
             ) : (
               <FileIcon size={13} className="shrink-0 text-neutral-600" />
             )}
-            <span className="flex-1 truncate">{entry.name}</span>
-            {!entry.dir && <span className="text-[11px] text-neutral-600">{entry.size.toLocaleString()} B</span>}
+            <span className="min-w-0 flex-1 truncate" title={entry.name}>
+              {entry.name}
+            </span>
+            {!entry.dir && (
+              <span className="shrink-0 text-[11px] tabular-nums text-neutral-600">{entry.size.toLocaleString()} B</span>
+            )}
           </li>
         ))}
       </ul>

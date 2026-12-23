@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Dropdown } from "./dropdown";
+import type { DropdownRole } from "./dropdown-logic";
 import { BottomSheet } from "./sheet";
 import { useIsDesktop } from "../../hooks/use-media-query";
 import { cn } from "../../lib/cn";
@@ -23,6 +24,16 @@ export interface AdaptiveMenuProps {
    * w-full` for a full-width trigger (Agent config's "+ Add").
    */
   triggerClassName?: string;
+  /**
+   * The panel's accessible name (the dropdown's `ariaLabel`, the sheet's
+   * label when it has no `title`).
+   */
+  ariaLabel?: string;
+  /**
+   * `dialog` for a panel holding controls rather than menu items (a filter
+   * popover) — `Dropdown`'s `role`. The phone sheet is a dialog either way.
+   */
+  role?: DropdownRole;
 }
 
 /**
@@ -37,7 +48,9 @@ export const AdaptiveMenu: React.FC<AdaptiveMenuProps> = ({
   width,
   title,
   focusOnOpen,
-  triggerClassName
+  triggerClassName,
+  ariaLabel,
+  role
 }) => {
   const isDesktop = useIsDesktop();
   const [open, setOpen] = useState(false);
@@ -50,6 +63,8 @@ export const AdaptiveMenu: React.FC<AdaptiveMenuProps> = ({
         width={width}
         focusOnOpen={focusOnOpen}
         triggerClassName={triggerClassName}
+        ariaLabel={ariaLabel}
+        role={role}
       >
         {children}
       </Dropdown>
@@ -58,10 +73,21 @@ export const AdaptiveMenu: React.FC<AdaptiveMenuProps> = ({
 
   return (
     <>
-      <button type="button" className={cn("app-no-drag inline-flex", triggerClassName)} onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className={cn(
+          "app-no-drag inline-flex rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          // A finger gets at least a 40px target; the trigger itself keeps its look.
+          "coarse:min-h-10 coarse:min-w-10 coarse:items-center",
+          triggerClassName
+        )}
+        onClick={() => setOpen(true)}
+      >
         {trigger}
       </button>
-      <BottomSheet open={open} onClose={() => setOpen(false)} title={title}>
+      <BottomSheet open={open} onClose={() => setOpen(false)} title={title} label={ariaLabel}>
         {children}
       </BottomSheet>
     </>

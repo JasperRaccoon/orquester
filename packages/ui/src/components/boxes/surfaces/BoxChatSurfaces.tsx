@@ -281,7 +281,7 @@ export const BoxChatPanel: React.FC<{ sessionId: string; view: ProjectBoxView | 
             style={height !== null ? { maxHeight: height } : undefined}
             className={cn(
               "mx-auto w-full min-w-0 max-w-3xl space-y-1.5 overflow-y-auto overflow-x-hidden px-3 py-1.5 sm:px-5",
-              height === null && "max-h-[33vh]"
+              height === null && "max-h-[33dvh]"
             )}
           >
             {gate.notice ? (

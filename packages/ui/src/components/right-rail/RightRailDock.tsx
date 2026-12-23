@@ -27,10 +27,12 @@
  */
 
 import React from "react";
+import { X } from "lucide-react";
 
 import { activeChatTab } from "../../lib/agent-chat-active-tab";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { composerHandle, focusComposer } from "../agent-chat/composer/composer-bridge";
+import { cn } from "../../lib/cn";
 import { ResizeHandle } from "../ui/resize-handle";
 import { useActiveChatTarget } from "./chat-target";
 import { dockKeyAction, useDockKeyboardLayer, useFocusInside } from "./dock-keyboard";
@@ -47,6 +49,11 @@ import type { DockPanelId, RightRailPanelProps } from "./types";
 
 const TITLE_ID = `${RIGHT_RAIL_DOCK_ID}-title`;
 
+/** The floating dock's narrowest (px) when the row allows it — a phone's width. */
+const RIGHT_RAIL_MIN_FLOATING = 300;
+/** What the floating dock leaves of the row (px): a strip of tab content to tap away on. */
+const FLOATING_ROW_GAP = 48;
+
 export interface RightRailDockProps {
   panel: DockPanelId;
   /** The open project's directory. */
@@ -55,6 +62,15 @@ export interface RightRailDockProps {
   width: number;
   /** The row the dock shares with the tab content and the rail: its width caps the dock's. */
   rowRef?: { readonly current: HTMLElement | null };
+  /**
+   * The row is too narrow to hold the dock beside the tab content: it floats
+   * over the content's right edge instead, at its stored width (capped to the
+   * row), with a close button and no resize handle — a drag there would store
+   * a width sized for the squeezed row. An Escape that leaves it also closes it.
+   */
+  floating?: boolean;
+  /** Close the panel (the floating dock's close button and its Escape). */
+  onClose?: () => void;
 }
 
 /**
@@ -124,9 +140,23 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
   panel,
   projectPath,
   width,
-  rowRef
+  rowRef,
+  floating = false,
+  onClose
 }) => {
   const { title, Icon, Component } = RIGHT_RAIL_PANEL_REGISTRY[panel];
+  // The floating dock eases in from the right edge (one frame at rest first,
+  // so the transition has a start); the docked one simply takes its place.
+  const [entered, setEntered] = React.useState(!floating);
+  React.useEffect(() => {
+    if (!floating) {
+      setEntered(true);
+      return;
+    }
+    setEntered(false);
+    const frame = requestAnimationFrame(() => setEntered(true));
+    return () => cancelAnimationFrame(frame);
+  }, [floating]);
   const [node, setNode] = React.useState<HTMLElement | null>(null);
   // An open layer while focus is inside: the chat's Escape arms and
   // Ctrl+Shift+A stand down while the user works in the panel.
@@ -146,7 +176,25 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
     return -drawnWidth();
   };
 
-  const onKeyDown = dockKeyDownHandler(otherLayerOpen);
+  // Opened floating from its rail button, the panel takes the keyboard (the
+  // button's focus would leave Escape with nothing to close). Only from the
+  // button or from nowhere: a window narrowed while the user types in the
+  // composer must not pull focus out of it.
+  React.useEffect(() => {
+    if (!floating || node === null) return;
+    const active = node.ownerDocument.activeElement;
+    const fromRail = active instanceof HTMLElement && active.getAttribute("aria-controls") === RIGHT_RAIL_DOCK_ID;
+    if (active === null || active === node.ownerDocument.body || fromRail) node.focus({ preventScroll: true });
+  }, [floating, node, panel]);
+
+  const keyDown = dockKeyDownHandler(otherLayerOpen);
+  const onKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
+    const handledBefore = event.defaultPrevented;
+    keyDown(event);
+    // Floating over the tab content, leaving the panel puts it away: the
+    // composer it hands the keyboard to may sit under it.
+    if (floating && event.key === "Escape" && !handledBefore && event.defaultPrevented) onClose?.();
+  };
 
   return (
     <aside
@@ -161,16 +209,36 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
       onKeyDown={onKeyDown}
       // The chat's chords stand down for keys typed in here (`lib/keyboard-surfaces.ts`).
       {...KEYBOARD_SURFACE_PROPS}
-      className="relative flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-neutral-800 bg-neutral-950 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
-      style={{
-        width,
-        // The render-time guard behind the drag clamp, against the live
-        // row: a window narrowed after the drag still leaves the tab
-        // content its floor, which wins over the dock's minimum — the dock
-        // gives way (down to nothing) and the rail stays whole.
-        minWidth: bounds.minWidth,
-        maxWidth: bounds.maxWidth
-      }}
+      data-floating={floating ? "" : undefined}
+      className={cn(
+        "flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-neutral-800 bg-neutral-950 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+        floating
+          ? cn(
+              "absolute inset-y-0 right-11 z-30 shadow-2xl shadow-black/50",
+              "transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none",
+              entered ? "translate-x-0 opacity-100" : "translate-x-3 opacity-0"
+            )
+          : "relative"
+      )}
+      style={
+        floating
+          ? {
+              width,
+              // Over the content, it keeps a strip of the content in view
+              // (the scrim there closes it), and never spills past the row.
+              minWidth: `min(${RIGHT_RAIL_MIN_FLOATING}px, 100% - ${FLOATING_ROW_GAP}px)`,
+              maxWidth: `calc(100% - ${FLOATING_ROW_GAP}px)`
+            }
+          : {
+              width,
+              // The render-time guard behind the drag clamp, against the live
+              // row: a window narrowed after the drag still leaves the tab
+              // content its floor, which wins over the dock's minimum — the dock
+              // gives way (down to nothing) and the rail stays whole.
+              minWidth: bounds.minWidth,
+              maxWidth: bounds.maxWidth
+            }
+      }
     >
       {/* The handle grows its value to the RIGHT (`base + (x − start)`); the
           dock sits on the right and grows to the LEFT, so the handle drives
@@ -182,21 +250,34 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
           `overflow-hidden` clips the grip to the dock, so nothing ever covers
           the tab content, nor the rail when a narrow row squeezes the dock
           to nothing. */}
-      <ResizeHandle
-        orientation="vertical"
-        aria-label="Resize side panel"
-        className="absolute inset-y-0 left-0 [&>[role=separator]]:left-0 [&>[role=separator]]:translate-x-0"
-        getCurrent={startDrag}
-        clamp={(next) => -clampRightRailWidth(-next, dragRowWidth.current, panel)}
-        onResize={(next) => setRightRailWidth(-next, { persist: false, rowWidth: dragRowWidth.current, panel })}
-        onCommit={(next) => setRightRailWidth(-next, { persist: true, rowWidth: dragRowWidth.current, panel })}
-        onReset={() => resetRightRailWidth(panel)}
-      />
-      <header className="flex h-12 shrink-0 items-center gap-2 px-3">
+      {floating ? null : (
+        <ResizeHandle
+          orientation="vertical"
+          aria-label="Resize side panel"
+          className="absolute inset-y-0 left-0 [&>[role=separator]]:left-0 [&>[role=separator]]:translate-x-0"
+          getCurrent={startDrag}
+          clamp={(next) => -clampRightRailWidth(-next, dragRowWidth.current, panel)}
+          onResize={(next) => setRightRailWidth(-next, { persist: false, rowWidth: dragRowWidth.current, panel })}
+          onCommit={(next) => setRightRailWidth(-next, { persist: true, rowWidth: dragRowWidth.current, panel })}
+          onReset={() => resetRightRailWidth(panel)}
+        />
+      )}
+      <header className="flex h-12 shrink-0 items-center gap-2 px-3 short:h-10">
         <Icon size={16} aria-hidden className="shrink-0 text-neutral-300" />
-        <h2 id={TITLE_ID} className="min-w-0 truncate text-[15px] font-medium text-neutral-100">
+        <h2 id={TITLE_ID} title={title} className="min-w-0 flex-1 truncate text-[15px] font-medium text-neutral-100">
           {title}
         </h2>
+        {floating && onClose ? (
+          <button
+            type="button"
+            aria-label={`Close ${title}`}
+            title="Close"
+            onClick={onClose}
+            className="-mr-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10"
+          >
+            <X size={16} aria-hidden />
+          </button>
+        ) : null}
       </header>
       <DockBody Component={Component} projectPath={projectPath} />
     </aside>

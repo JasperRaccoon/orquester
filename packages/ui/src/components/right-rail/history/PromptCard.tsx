@@ -140,7 +140,7 @@ function PromptCardView(props: PromptCardViewProps): React.ReactElement {
       <div className="px-3 pt-2.5">
         <div
           className={cn(
-            "max-h-[40vh] select-text overflow-y-auto whitespace-pre-wrap text-[13px] leading-5 [overflow-wrap:anywhere]",
+            "max-h-[40dvh] select-text overflow-y-auto overscroll-contain whitespace-pre-wrap text-[13px] leading-5 [overflow-wrap:anywhere] short:max-h-[30vh]",
             wholeText !== null ? "text-neutral-100" : "text-neutral-400"
           )}
         >
@@ -157,7 +157,7 @@ function PromptCardView(props: PromptCardViewProps): React.ReactElement {
             <button
               type="button"
               onClick={props.onRetryWhole}
-              className="rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              className="rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-1 coarse:py-2"
             >
               Retry
             </button>
@@ -172,7 +172,10 @@ function PromptCardView(props: PromptCardViewProps): React.ReactElement {
         aria-expanded={true}
         onClick={props.onToggle}
         title="Collapse"
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+        className={cn(
+          "flex w-full items-center gap-2 px-3 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+          sheet ? "min-h-10 py-2" : "py-1.5 coarse:min-h-10"
+        )}
       >
         <span className="ac-tabular min-w-0 flex-1 truncate text-[11px] text-neutral-500">{meta}</span>
         {chip}

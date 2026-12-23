@@ -107,7 +107,7 @@ export function TurnDiffBody({ request }: { request: TurnDiffRequest }): React.R
       onClick={() => setIgnoreWhitespace((value) => !value)}
       title={ignoreWhitespace ? "Whitespace-only changes are hidden" : "Hide whitespace-only changes"}
       className={cn(
-        "h-6 rounded px-1.5 text-[11px] focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+        "ac-press h-6 shrink-0 rounded px-1.5 text-[11px] focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-9 coarse:px-2.5",
         ignoreWhitespace
           ? "bg-neutral-700 text-neutral-100 hover:bg-neutral-600"
           : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
@@ -120,7 +120,7 @@ export function TurnDiffBody({ request }: { request: TurnDiffRequest }): React.R
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex shrink-0 justify-end border-b border-neutral-800 px-3 py-1.5">{toggle}</div>
-        <p className="px-4 py-6 text-sm text-danger">{state.error}</p>
+        <p className="px-4 py-6 text-sm text-danger [overflow-wrap:anywhere]">{state.error}</p>
       </div>
     );
   }
@@ -148,7 +148,7 @@ export interface TurnDiffModalProps {
  */
 export function TurnDiffModal({ request, onClose }: TurnDiffModalProps): React.ReactElement {
   return (
-    <Modal open={request !== null} onClose={onClose} className="max-h-[85vh] max-w-4xl">
+    <Modal open={request !== null} onClose={onClose} className="max-h-[85dvh] max-w-4xl">
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3">
           <span className="truncate text-sm text-neutral-200">

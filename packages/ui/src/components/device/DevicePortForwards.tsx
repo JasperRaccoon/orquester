@@ -82,7 +82,7 @@ export function DevicePortForwards(props: {
   };
 
   const inputClass =
-    "h-6 w-[4.5rem] rounded border border-neutral-700 bg-neutral-900 px-1.5 text-base text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none sm:text-[11.5px]";
+    "h-6 w-[4.5rem] rounded border border-neutral-700 bg-neutral-900 px-1.5 text-base text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none sm:text-[11.5px] coarse:h-9 coarse:w-20";
 
   return (
     <section className="shrink-0 border-t border-neutral-800/80 px-3 py-1.5" aria-label="Port forwards">
@@ -100,7 +100,7 @@ export function DevicePortForwards(props: {
               onClick={() => remove(forward.devicePort)}
               disabled={saving !== null}
               aria-label={`Stop forwarding port ${forward.devicePort}`}
-              className="flex h-4 w-4 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-700 hover:text-neutral-100 disabled:opacity-50"
+              className="flex h-4 w-4 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-700 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50 coarse:h-7 coarse:w-7"
             >
               {saving === forward.devicePort ? <Loader2 size={10} className="animate-spin" aria-hidden /> : <X size={10} aria-hidden />}
             </button>
@@ -110,7 +110,7 @@ export function DevicePortForwards(props: {
           <button
             type="button"
             onClick={() => setAdding(true)}
-            className="inline-flex items-center gap-0.5 rounded px-1 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+            className="inline-flex items-center gap-0.5 rounded px-1 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-8 coarse:px-2"
           >
             <Plus size={11} aria-hidden />
             Add port
@@ -125,7 +125,7 @@ export function DevicePortForwards(props: {
           <button
             type="submit"
             disabled={saving !== null}
-            className="inline-flex h-6 items-center gap-1 rounded bg-neutral-100 px-2 text-[11px] font-medium text-neutral-900 hover:bg-white disabled:opacity-50"
+            className="inline-flex h-6 items-center gap-1 rounded bg-neutral-100 px-2 text-[11px] font-medium text-neutral-900 transition-colors hover:bg-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 disabled:opacity-50 coarse:h-9 coarse:px-3"
           >
             {saving === "add" ? <Loader2 size={11} className="animate-spin" aria-hidden /> : null}
             Forward
@@ -136,7 +136,7 @@ export function DevicePortForwards(props: {
               setAdding(false);
               setError(null);
             }}
-            className="h-6 rounded px-1.5 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+            className="h-6 rounded px-1.5 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-9 coarse:px-3"
           >
             Cancel
           </button>

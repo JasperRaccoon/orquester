@@ -128,7 +128,7 @@ const TimelineRow: React.FC<{
           className={cn(
             "flex w-full items-center gap-2 rounded-md pl-[7px] pr-2 text-left text-xs text-neutral-500 hover:bg-neutral-800/40 hover:text-neutral-300",
             FOCUS_RING,
-            sheet ? "min-h-10" : "min-h-7"
+            sheet ? "min-h-10" : "min-h-7 coarse:min-h-10"
           )}
         >
           <CornerDownRight size={13} aria-hidden className="shrink-0" />
@@ -274,7 +274,7 @@ const TimelinePasses: React.FC<{
         className={cn(
           "inline-flex items-center gap-1 rounded-full border border-neutral-800 bg-neutral-950 px-2 text-[11px] font-medium tabular-nums text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800/50",
           FOCUS_RING,
-          sheet ? "h-10 min-w-12 px-3 text-xs" : "h-6"
+          sheet ? "h-10 min-w-12 px-3 text-xs" : "h-6 coarse:h-9"
         )}
       >
         <StatusGlyph icon={chip.view.icon} tone={chip.view.tone} size={sheet ? 13 : 11} />

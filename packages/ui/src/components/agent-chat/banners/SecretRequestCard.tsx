@@ -124,7 +124,7 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
           />
         </div>
         {error !== null ? (
-          <p role="alert" className="mt-1.5 text-[11px] text-danger-300">
+          <p role="alert" className="mt-1.5 text-[11px] text-danger-300 [overflow-wrap:anywhere]">
             {error}
           </p>
         ) : null}
@@ -141,7 +141,7 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
               disabled={submitting}
               onClick={() => void send({ answer: "decline" })}
               className={cn(
-                "ac-press inline-flex h-7 items-center rounded-full border border-neutral-700 px-3",
+                "ac-press inline-flex h-7 items-center rounded-full border border-neutral-700 px-3 coarse:h-10 coarse:px-4",
                 "text-xs text-neutral-200 hover:bg-neutral-800",
                 "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
                 "disabled:pointer-events-none disabled:opacity-50"
@@ -154,7 +154,7 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
               disabled={!canSave}
               onClick={() => void send({ answer: "provide", value })}
               className={cn(
-                "ac-press inline-flex h-7 items-center rounded-full bg-neutral-200 px-4",
+                "ac-press inline-flex h-7 items-center rounded-full bg-neutral-200 px-4 coarse:h-10 coarse:px-5",
                 "text-xs font-medium text-neutral-900 hover:bg-neutral-50",
                 "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
                 "disabled:pointer-events-none disabled:opacity-50"

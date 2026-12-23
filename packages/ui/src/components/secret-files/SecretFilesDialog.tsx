@@ -131,7 +131,7 @@ function useRequests() {
   return { busy, error, setError, run, liveRef };
 }
 
-const spinner = <Loader2 size={13} className="animate-spin" aria-hidden />;
+const spinner = <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden />;
 
 const ErrorLine: React.FC<{ error: string | null }> = ({ error }) =>
   error === null ? null : (
@@ -188,7 +188,7 @@ const SecretFilesDialogBody: React.FC<{
   }, [api, workspace, repoKey, attempt]);
 
   return (
-    <div className="flex max-h-[90vh] w-full flex-col">
+    <div className="flex max-h-[90dvh] w-full flex-col">
       <div className="flex items-center gap-3 border-b border-neutral-800 px-4 py-3 sm:px-5">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-neutral-800 text-neutral-300">
           <KeyRound size={15} aria-hidden />
@@ -201,7 +201,8 @@ const SecretFilesDialogBody: React.FC<{
         </div>
         <ModalCloseButton onClose={onClose} />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+      {/* A finger gets taller buttons and option rows; the dense mouse layout is unchanged. */}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5 coarse:[&_button]:min-h-9">
         {vault ? (
           <ManageView api={api} vault={vault} repoLabel={repoLabel} />
         ) : checked ? (
@@ -250,7 +251,7 @@ const SourcePicker: React.FC<{
         {candidate.variants.map((variant, index) => (
           <label
             key={variant.variantId}
-            className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 text-xs hover:bg-neutral-800/60"
+            className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 text-xs transition-colors hover:bg-neutral-800/60 coarse:py-2"
           >
             <input
               type="radio"
@@ -262,7 +263,7 @@ const SourcePicker: React.FC<{
             />
             <span className="min-w-0 flex-1">
               <span className="font-medium text-neutral-200">{copyLabel(index)}</span>
-              {variant === newest && <span className="ml-1.5 text-[11px] text-emerald-400">newest</span>}
+              {variant === newest && <span className="ml-1.5 text-[11px] text-ok">newest</span>}
               <span className="block text-neutral-400">
                 {listText(variant.projectPaths.map((path) => cloneName(clones, path)))}
               </span>
@@ -274,7 +275,7 @@ const SourcePicker: React.FC<{
           </label>
         ))}
         {mergeable && (
-          <div className="rounded px-1.5 py-1 text-xs hover:bg-neutral-800/60">
+          <div className="rounded px-1.5 py-1 text-xs transition-colors hover:bg-neutral-800/60 coarse:py-2">
             <label className="flex cursor-pointer items-start gap-2">
               <input
                 type="radio"
@@ -330,14 +331,14 @@ const SourcePicker: React.FC<{
               </thead>
               <tbody>
                 {rows.map((row) => (
-                  <tr key={row.key} className={cn("border-t border-neutral-800", !row.agree && "bg-amber-500/5")}>
-                    <th scope="row" className="max-w-[14rem] truncate px-2 py-1 font-mono font-normal text-neutral-200" title={row.key}>
+                  <tr key={row.key} className={cn("border-t border-neutral-800", !row.agree && "bg-warn-500/5")}>
+                    <th scope="row" className="max-w-[min(14rem,40vw)] truncate px-2 py-1 font-mono font-normal text-neutral-200" title={row.key}>
                       {row.key}
                     </th>
                     {row.cells.map((cell) => (
                       <td key={cell.variantId} className="px-2 py-1 text-center font-mono">
                         {cell.present ? (
-                          <span className={cn(row.agree ? "text-neutral-400" : "text-amber-300")}>{cell.letter}</span>
+                          <span className={cn(row.agree ? "text-neutral-400" : "text-warn-300")}>{cell.letter}</span>
                         ) : (
                           <span className="text-neutral-600" aria-label="absent">
                             —
@@ -361,7 +362,7 @@ const SourcePicker: React.FC<{
 
 const RefusedLines: React.FC<{ candidate: SecretFileCandidate; clones: readonly CloneRef[] }> = ({ candidate, clones }) =>
   candidate.refused.length === 0 ? null : (
-    <ul className="space-y-0.5 text-xs text-amber-300/90">
+    <ul className="space-y-0.5 text-xs text-warn-300/90">
       {candidate.refused.map((entry) => (
         <li key={entry.projectPath}>
           Not synced in {cloneName(clones, entry.projectPath)}: {refusalText(entry.refusal)}
@@ -622,9 +623,9 @@ interface PendingAdd {
 }
 
 const TONE_CLASS = {
-  ok: "text-emerald-400",
+  ok: "text-ok",
   pending: "text-neutral-400",
-  attention: "text-amber-300"
+  attention: "text-warn-300"
 } as const;
 
 function updatedByText(file: SecretVaultFile): string {
@@ -729,7 +730,7 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
         {vault.files.length} {vault.files.length === 1 ? "file" : "files"} in the vault ·{" "}
         {vault.clones.length} {vault.clones.length === 1 ? "clone" : "clones"}
         {vault.clonesNeedingAttention > 0 && (
-          <span className="text-amber-300"> · {vault.clonesNeedingAttention} need attention</span>
+          <span className="text-warn-300"> · {vault.clonesNeedingAttention} need attention</span>
         )}
       </p>
 
@@ -776,12 +777,12 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
 
       <Section title="Add files">
         {vault.candidates.length > 0 && (
-          <ul className="divide-y divide-neutral-800 rounded-md border border-amber-500/30">
+          <ul className="divide-y divide-neutral-800 rounded-md border border-warn-500/30">
             {vault.candidates.map((path) => (
               <li key={path} className="flex flex-wrap items-center gap-2 px-2.5 py-2">
                 <span className="min-w-0 flex-1">
                   <span className="block break-all font-mono text-xs text-neutral-100">{path}</span>
-                  <span className="block text-xs text-amber-300/90">New secret file found</span>
+                  <span className="block text-xs text-warn-300/90">New secret file found</span>
                 </span>
                 <Button variant="outline" size="sm" disabled={disabled} onClick={() => startAdd(path)}>
                   {busy === `scan:${path}` ? spinner : <Plus size={13} aria-hidden />}
@@ -867,7 +868,7 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
                 aria-label={clone.projectName}
                 className={cn(
                   "space-y-1.5 rounded-md border p-2.5",
-                  clone.needsAttention ? "border-amber-500/30" : "border-neutral-800"
+                  clone.needsAttention ? "border-warn-500/30" : "border-neutral-800"
                 )}
               >
                 <div className="flex flex-wrap items-center gap-2">

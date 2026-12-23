@@ -273,7 +273,7 @@ export const WorkflowsPanel: React.FC<RightRailPanelProps> = ({ projectPath, var
         title="Delete workflow?"
         message={
           <>
-            <span className="text-neutral-200">{pendingDelete?.name}</span> is deleted for every device connected to
+            <span className="text-neutral-200 [overflow-wrap:anywhere]">{pendingDelete?.name}</span> is deleted for every device connected to
             this server — its running runs are cancelled, and its run history and secrets go with it.
           </>
         }

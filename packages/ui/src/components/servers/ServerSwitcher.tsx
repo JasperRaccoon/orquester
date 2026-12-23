@@ -12,6 +12,7 @@ import {
   Input
 } from "../ui";
 import { SystemStatusChip } from "../system";
+import { useIsDesktop } from "../../hooks/use-media-query";
 import { useAppStore } from "../../store/app";
 import type { ConnectionStatus } from "../../types";
 
@@ -34,11 +35,15 @@ const RemoveServerButton: React.FC<{ onRequest: () => void }> = ({ onRequest }) 
     <button
       type="button"
       aria-label="Remove server"
-      // 32px hit box with a gap from the row, so a thumb can't catch the
-      // adjacent "switch server" item. Always visible on the mobile sheet —
-      // touch has no hover, so the reveal-on-hover affordance only works from
-      // md up.
-      className="mx-1 flex h-8 w-8 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-danger md:hidden md:group-hover:flex"
+      // 32px hit box (40px on touch) with a gap from the row, so a thumb can't
+      // catch the adjacent "switch server" item. Revealed on hover only where
+      // a pointer can hover (and on keyboard focus); always visible on touch,
+      // a landscape phone's desktop dropdown included.
+      className={cn(
+        "mx-1 flex h-8 w-8 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors",
+        "hover:bg-neutral-800 hover:text-danger focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10",
+        "md:can-hover:opacity-0 md:can-hover:group-hover:opacity-100 md:can-hover:group-focus-within:opacity-100"
+      )}
       onClick={() => {
         close();
         onRequest();
@@ -67,6 +72,7 @@ export const ServerSwitcher: React.FC = () => {
   const [pendingRemove, setPendingRemove] = useState<{ id: string; name: string } | null>(null);
 
   const active = connections.find((c) => c.id === activeId);
+  const isDesktop = useIsDesktop();
 
   // No credential is collected here: a protected server prompts via AuthModal on
   // first connect, which derives the hash + builds the bearer client-side (the
@@ -83,18 +89,21 @@ export const ServerSwitcher: React.FC = () => {
   };
 
   const trigger = (
-    <span className="flex w-full min-w-0 items-center gap-2 px-1 py-0.5 text-left">
+    <span className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-left transition-colors can-hover:hover:bg-neutral-800/60 active:bg-neutral-800/60 coarse:py-2.5 short:coarse:py-2">
       <span className={cn("h-2 w-2 shrink-0 rounded-full", STATUS_COLOR[status])} />
-      <span className="flex-1 truncate text-xs text-neutral-300">{active?.name ?? "No server"}</span>
+      <span className="flex-1 truncate text-xs text-neutral-300" title={active?.name ?? "No server"}>
+        {active?.name ?? "No server"}
+      </span>
       <Server size={13} className="shrink-0 text-neutral-600" />
     </span>
   );
 
   return (
-    <div className="flex items-center gap-1 border-t border-neutral-800 p-2">
+    <div className="flex items-center gap-1 border-t border-neutral-800 p-2 short:py-1">
       <div className="min-w-0 flex-1">
         <AdaptiveMenu trigger={trigger} width="w-64" title="Servers" triggerClassName="w-full">
-          <DropdownLabel>Servers</DropdownLabel>
+          {/* The phone's bottom sheet already carries the "Servers" title. */}
+          {isDesktop && <DropdownLabel>Servers</DropdownLabel>}
           {connections.map((connection) => (
             <div key={connection.id} className="group flex items-center">
               <DropdownItem
@@ -108,7 +117,9 @@ export const ServerSwitcher: React.FC = () => {
                 }
                 onClick={() => void select(connection.id)}
               >
-                <span className="truncate">{connection.name}</span>
+                <span className="block truncate" title={connection.name}>
+                  {connection.name}
+                </span>
               </DropdownItem>
               {connection.kind === "remote" && (
                 <RemoveServerButton
@@ -121,22 +132,40 @@ export const ServerSwitcher: React.FC = () => {
           <DropdownSeparator />
 
           {adding ? (
-            <div className="space-y-1.5 p-1.5" onClick={(e) => e.stopPropagation()}>
-              <Input placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
+            <form
+              className="space-y-1.5 p-1.5"
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submit();
+              }}
+            >
               <Input
+                aria-label="Server name"
+                placeholder="Name"
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+              <Input
+                aria-label="Server URL"
+                inputMode="url"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 placeholder="https://host:47831"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
               />
               <div className="flex gap-1.5">
-                <Button size="sm" className="flex-1" onClick={() => void submit()}>
+                <Button type="submit" size="sm" className="flex-1" disabled={!url.trim()}>
                   Add
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => setAdding(false)}>
+                <Button type="button" size="sm" variant="outline" onClick={() => setAdding(false)}>
                   Cancel
                 </Button>
               </div>
-            </div>
+            </form>
           ) : (
             <DropdownItem icon={<Plus size={14} />} keepOpen onClick={() => setAdding(true)}>
               Add server…

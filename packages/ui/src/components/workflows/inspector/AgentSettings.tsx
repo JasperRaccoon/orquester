@@ -80,9 +80,11 @@ const PromptEditorModal: React.FC<{
     );
   }
   return (
-    <Modal open={open} onClose={onClose} className="h-[80vh] max-w-4xl flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-neutral-800 px-4">
-        <div className="text-sm font-medium text-neutral-100">{title}</div>
+    <Modal open={open} onClose={onClose} className="h-[80dvh] max-w-4xl flex-col">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 px-4">
+        <div className="min-w-0 truncate text-sm font-medium text-neutral-100" title={title}>
+          {title}
+        </div>
         <ModalCloseButton onClose={onClose} />
       </div>
       <div className="min-h-0 flex-1 overflow-hidden p-4" data-keyboard-surface="">
@@ -91,11 +93,12 @@ const PromptEditorModal: React.FC<{
           onChange={onChange}
           scope={promptScope}
           multiline
-          minHeight={420}
+          minHeight={120}
           maxHeight={2000}
           ariaLabel={title}
           autoFocus
-          className="h-full"
+          // Fills the dialog and scrolls inside it: a long prompt is never cut off below the box.
+          className="h-full [&_.cm-editor]:!h-full [&_.cm-editor]:!max-h-full [&>div]:h-full"
         />
       </div>
     </Modal>

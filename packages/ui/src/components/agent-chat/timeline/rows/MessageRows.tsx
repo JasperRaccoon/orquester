@@ -87,7 +87,9 @@ function AttachmentChips({ attachments }: { attachments: readonly AttachmentRef[
           className="flex min-w-0 items-center gap-1.5 text-xs text-[color:var(--ac-ub-muted,rgb(var(--n-400)))]"
         >
           <FileTypeIcon name={attachment.name} mimeType={attachment.mimeType} size={14} className="shrink-0" />
-          <span className="min-w-0 flex-1 truncate">{attachment.name}</span>
+          <span className="min-w-0 flex-1 truncate" title={attachment.name}>
+            {attachment.name}
+          </span>
           <span className="ac-tabular shrink-0 text-[color:var(--ac-ub-muted,rgb(var(--n-500)))]">
             {formatBytes(attachment.sizeBytes)}
           </span>
@@ -284,7 +286,8 @@ function ClampedBubbleText({
           type="button"
           onClick={onShowFull ?? (() => setExpanded((value) => !value))}
           className={cn(
-            "mt-1.5 rounded text-xs focus:outline-none focus-visible:ring-1",
+            // A thumb-sized hit area on touch without moving the text: padding, pulled back by margin.
+            "mt-1.5 rounded text-xs focus:outline-none focus-visible:ring-1 coarse:-mx-1.5 coarse:-mb-1.5 coarse:px-1.5 coarse:py-2",
             // In the user's bubble, the tones of a host's `--orq-user-bubble-fg` (`.ac-user-bubble`).
             "text-[color:var(--ac-ub-muted,rgb(var(--n-400)))] hover:text-[color:var(--ac-ub-fg,rgb(var(--n-100)))]",
             "focus-visible:ring-[color:var(--ac-ub-fg,rgb(var(--n-500)))]"
@@ -348,7 +351,7 @@ function FoldedThreadMessage({
 
   return (
     <div
-      className={cn("relative min-w-0 max-w-[80%] rounded-2xl bg-neutral-800 text-neutral-100", expanded && "w-full")}
+      className={cn("relative min-w-0 max-w-[88%] rounded-2xl bg-neutral-800 text-neutral-100 sm:max-w-[80%]", expanded && "w-full")}
       data-from-thread={message.origin}
       data-folded={expanded ? undefined : "true"}
     >
@@ -363,7 +366,7 @@ function FoldedThreadMessage({
           headerTopRef.current = headerRef.current?.getBoundingClientRect().top ?? null;
           setExpanded((value) => !value);
         }}
-        className="flex min-h-9 w-full min-w-0 select-none items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        className="flex min-h-9 w-full min-w-0 select-none items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm transition-colors hover:bg-neutral-700/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-11"
       >
         <MessagesSquare size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
         <span className="max-w-[50%] shrink-0 truncate text-xs text-neutral-400">{caption}</span>
@@ -420,9 +423,13 @@ export const UserMessageRow = React.memo(function UserMessageRow({
   return (
     <div className="group flex flex-col items-end gap-1">
       {merged ? (
-        <span className="inline-flex items-center gap-1 pe-1 text-[11px] text-neutral-500" data-merged-back="true">
-          <GitMerge size={11} strokeWidth={1.8} aria-hidden />
-          {mergedBackCaption(merged.relation, merged.childTitle)}
+        <span
+          className="inline-flex min-w-0 max-w-[88%] items-center gap-1 pe-1 text-[11px] text-neutral-500 sm:max-w-[80%]"
+          title={mergedBackCaption(merged.relation, merged.childTitle)}
+          data-merged-back="true"
+        >
+          <GitMerge size={11} strokeWidth={1.8} aria-hidden className="shrink-0" />
+          <span className="min-w-0 truncate">{mergedBackCaption(merged.relation, merged.childTitle)}</span>
         </span>
       ) : null}
       {fromThread && foldsThreadMessage(fromThread.origin) ? (
@@ -430,12 +437,16 @@ export const UserMessageRow = React.memo(function UserMessageRow({
       ) : (
         <>
           {fromThread ? (
-            <span className="inline-flex items-center gap-1 pe-1 text-[11px] text-neutral-500" data-from-thread={fromThread.origin}>
+            <span
+              className="max-w-[88%] truncate pe-1 text-[11px] text-neutral-500 sm:max-w-[80%]"
+              title={threadMessageCaption(fromThread)}
+              data-from-thread={fromThread.origin}
+            >
               {threadMessageCaption(fromThread)}
             </span>
           ) : null}
           {/* `.ac-user-bubble`: the neutral fill, or a host page's `--orq-user-bubble-*`. */}
-          <div className="ac-user-bubble relative max-w-[80%] p-3">
+          <div className="ac-user-bubble relative min-w-0 max-w-[88%] p-3 sm:max-w-[80%]">
             {/* The chip alone says another chat sent it, even when its header is one this build no
                 longer reads (an agent's scheduled task from before scheduling was removed). */}
             <AuthorHeading>{fromThread || markedThread ? "Another chat" : fromOrquester ? "Orquester" : "You"}</AuthorHeading>
@@ -449,7 +460,7 @@ export const UserMessageRow = React.memo(function UserMessageRow({
         </>
       )}
       <div
-        className="ac-reveal ac-tabular flex w-full max-w-[80%] items-center justify-end gap-2 pe-1 text-xs"
+        className="ac-reveal ac-tabular flex w-full max-w-[88%] items-center justify-end gap-2 pe-1 text-xs sm:max-w-[80%] coarse:gap-0.5"
         data-visible={rewindOpen ? "true" : undefined}
       >
         <span className="text-neutral-500" title={formatRowTimestampTooltip(row.createdAt)}>
@@ -516,7 +527,7 @@ export const AgentPromptRow = React.memo(function AgentPromptRow({
       <div
         className={cn(
           "relative rounded-2xl bg-neutral-800 p-3 text-neutral-100",
-          script ? "w-full" : "max-w-[80%]"
+          script ? "w-full" : "min-w-0 max-w-[88%] sm:max-w-[80%]"
         )}
       >
         <AuthorHeading>{caption}</AuthorHeading>
@@ -534,7 +545,7 @@ export const AgentPromptRow = React.memo(function AgentPromptRow({
           <p className="mt-1.5 text-xs text-neutral-400">{PROMPT_CUT_AT_REST_NOTE}</p>
         ) : null}
       </div>
-      <div className="ac-reveal ac-tabular flex w-full max-w-[80%] items-center justify-end gap-2 pe-1 text-xs">
+      <div className="ac-reveal ac-tabular flex w-full max-w-[88%] items-center justify-end gap-2 pe-1 text-xs sm:max-w-[80%] coarse:gap-0.5">
         <span className="text-neutral-500" title={formatRowTimestampTooltip(row.createdAt)}>
           {formatRowTimestamp(row.createdAt)}
         </span>
@@ -590,7 +601,7 @@ export const AssistantMetaRow = React.memo(function AssistantMetaRow({
   row: Row<"assistant-meta">;
 }): React.ReactElement {
   return (
-    <div className="group/assistant ac-reveal ac-tabular flex items-center gap-2 px-1 text-xs text-neutral-500">
+    <div className="group/assistant ac-reveal ac-tabular flex items-center gap-2 px-1 text-xs text-neutral-500 coarse:gap-0.5">
       <span title={formatRowTimestampTooltip(row.createdAt)}>{formatRowTimestamp(row.createdAt)}</span>
       <ForkFromHereButton
         messageId={row.message.id}
@@ -665,7 +676,7 @@ export const ReasoningRow = React.memo(function ReasoningRow({
           type="button"
           aria-expanded={expanded}
           onClick={() => ctx.setReasoningExpanded(id, !expanded)}
-          className="flex min-h-6 w-fit max-w-full min-w-0 cursor-pointer select-none items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-sm leading-relaxed transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+          className="flex min-h-6 w-fit max-w-full min-w-0 cursor-pointer select-none items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-sm leading-relaxed transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-8"
         >
           {header}
           <DisclosureChevron open={expanded} />
@@ -676,7 +687,7 @@ export const ReasoningRow = React.memo(function ReasoningRow({
         </div>
       )}
       {expanded ? (
-        <div className="ms-7 mt-1 max-h-96 overflow-auto select-text text-sm leading-relaxed text-neutral-400">
+        <div className="ac-unfold ac-scroll-thin ms-7 mt-1 max-h-96 overflow-auto overscroll-contain select-text text-sm leading-relaxed text-neutral-400">
           <ChatMarkdown text={text} onOpenFile={ctx.onOpenFile} />
         </div>
       ) : null}
@@ -709,7 +720,7 @@ export const QueuedMessageRow = React.memo(function QueuedMessageRow({
 
   return (
     <div className="flex flex-col items-end" data-queued-message-id={queued.id}>
-      <div className="max-w-[80%] rounded-2xl border border-dashed border-neutral-700 p-3 text-neutral-300">
+      <div className="min-w-0 max-w-[88%] rounded-2xl border border-dashed border-neutral-700 p-3 text-neutral-300 sm:max-w-[80%]">
         {text.length > 0 ? (
           <div className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">
             <QuotedBodyText text={text} />

@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useBackClose } from "../../hooks/use-back-close";
+import { useViewportHeight } from "../../hooks/use-viewport-height";
 import { cn } from "../../lib/cn";
 import { openTrackedLayer } from "../../lib/open-layers";
 import { usePortalContainer } from "../../lib/portal-container";
@@ -120,25 +121,115 @@ export const Modal: React.FC<ModalProps> = ({ open, onClose, onBackdropClick, ch
   }
 
   return createPortal(
+    <ModalSurface dialogRef={dialogRef} onBackdrop={onBackdropClick ?? onClose} className={className} ariaLabel={ariaLabel}>
+      {children}
+    </ModalSurface>,
+    portalContainer
+  );
+};
+
+/** What keyboard focus may land on inside the dialog (Tab's ring). */
+const FOCUSABLE = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled]):not([type='hidden'])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "[contenteditable='true']",
+  "[tabindex]:not([tabindex='-1'])"
+].join(", ");
+
+/** The focused element as the dialog's own root sees it (a shadow root — the embedded chat — has its own). */
+function activeIn(node: Node): Element | null {
+  const root = node.getRootNode() as Document | ShadowRoot;
+  return root.activeElement ?? null;
+}
+
+/**
+ * The open modal's backdrop and box. Mounted only while open, so the viewport
+ * listener below exists only for a modal on screen.
+ *
+ * Sized to the *visual* viewport like the app shell (`AppWrapper`): a phone's
+ * keyboard shrinks the backdrop, and the box (`max-h-full`, scrolling inside)
+ * stays above it instead of under it. The padding keeps clear of the notch and
+ * home indicator and grows with the height (~92% box on a desktop).
+ * `my-auto` rather than `items-center` centres it: a box a caller made taller
+ * than the room left scrolls the backdrop from its top instead of losing it.
+ */
+const ModalSurface: React.FC<{
+  dialogRef: React.MutableRefObject<HTMLDivElement | null>;
+  onBackdrop: () => void;
+  className?: string;
+  ariaLabel?: string;
+  children: React.ReactNode;
+}> = ({ dialogRef, onBackdrop, className, ariaLabel, children }) => {
+  const height = useViewportHeight();
+
+  // Focus starts inside the dialog: a field that autofocused keeps it,
+  // otherwise the box itself takes it, so Tab walks the dialog and a screen
+  // reader announces it — never the page behind.
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.contains(activeIn(dialog))) dialog.focus({ preventScroll: true });
+  }, [dialogRef]);
+
+  // Tab and Shift+Tab wrap inside the dialog instead of walking out into the
+  // app behind it (a portaled menu opened from it handles its own keys).
+  const trapTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Tab" || event.defaultPrevented) return;
+    const dialog = dialogRef.current;
+    if (!dialog || !(event.target instanceof Node) || !dialog.contains(event.target)) return;
+    const stops = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+      (el) => el.getClientRects().length > 0
+    );
+    if (stops.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    const active = activeIn(dialog);
+    if (event.shiftKey && (active === first || active === dialog)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  return (
     <div
-      className="app-no-drag fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-3 sm:p-6"
-      onMouseDown={onBackdropClick ?? onClose}
+      style={height ? { height } : undefined}
+      className={cn(
+        "app-no-drag fixed inset-x-0 top-0 z-[100] flex h-[100dvh] justify-center overflow-y-auto overscroll-contain",
+        "bg-black/60 animate-fade-in motion-reduce:animate-none",
+        // Vertical room scales with the height (≈15px on a landscape phone,
+        // ≈36px on a desktop); sideways it is a phone's 12px or 24px.
+        "pb-[max(env(safe-area-inset-bottom),clamp(0.5rem,4dvh,3rem))]",
+        "pt-[max(env(safe-area-inset-top),clamp(0.5rem,4dvh,3rem))]",
+        "px-[max(0.75rem,env(safe-area-inset-left),env(safe-area-inset-right))]",
+        "sm:px-[max(1.5rem,env(safe-area-inset-left),env(safe-area-inset-right))]"
+      )}
+      onMouseDown={onBackdrop}
     >
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
+        tabIndex={-1}
         onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={trapTab}
         className={cn(
-          "flex max-h-[90vh] w-full max-w-3xl overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900 shadow-2xl",
+          "my-auto flex max-h-full w-full max-w-3xl overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900 shadow-2xl",
+          "outline-none animate-pop-in motion-reduce:animate-none",
           className
         )}
       >
         {children}
       </div>
-    </div>,
-    portalContainer
+    </div>
   );
 };
 
@@ -147,7 +238,15 @@ export const ModalCloseButton: React.FC<{ onClose: () => void }> = ({ onClose })
     type="button"
     aria-label="Close"
     onClick={onClose}
-    className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+    title="Close"
+    className={cn(
+      "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
+      // No sticky hover after a tap on a touch screen; `active:` is the press.
+      "can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 active:bg-neutral-700",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+      // A finger gets a 40px target; the header keeps its height (negative margin).
+      "coarse:-m-1.5 coarse:h-10 coarse:w-10"
+    )}
   >
     <X size={16} />
   </button>

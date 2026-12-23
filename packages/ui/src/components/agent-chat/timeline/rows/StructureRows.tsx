@@ -54,15 +54,19 @@ export const CompactionRow = React.memo(function CompactionRow({
   return (
     <div className={cn("text-xs", failed ? "text-danger" : "text-neutral-500")}>
       <div role="separator" aria-label={label} className="ac-hairline py-1">
-        <span className="flex shrink-0 items-center gap-1.5">
-          <Minimize2 size={12} strokeWidth={1.8} aria-hidden />
-          {label}
+        {/* On a narrow column the label wraps under its rules rather than run
+            off the edge; the toggle keeps its words together. */}
+        <span className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-center">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Minimize2 size={12} strokeWidth={1.8} aria-hidden className="shrink-0" />
+            <span className="min-w-0">{label}</span>
+          </span>
           {summary !== undefined ? (
             <button
               type="button"
               aria-expanded={expanded}
               onClick={() => ctx.setExpanded(row.id, !expanded)}
-              className="rounded px-1 text-[11px] text-neutral-500 underline-offset-2 transition-colors hover:text-neutral-200 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              className="shrink-0 whitespace-nowrap rounded px-1 text-[11px] text-neutral-500 underline-offset-2 transition-colors hover:text-neutral-200 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-2 coarse:py-2"
             >
               {expanded ? "Hide summary" : "Show summary"}
             </button>
@@ -75,13 +79,13 @@ export const CompactionRow = React.memo(function CompactionRow({
         </p>
       ) : null}
       {summary !== undefined && expanded ? (
-        <div className="mb-1 rounded-lg border border-neutral-800 bg-neutral-900/60 px-3 py-2">
+        <div className="ac-unfold mb-1 min-w-0 rounded-lg border border-neutral-800 bg-neutral-900/60 px-3 py-2">
           <ChatMarkdown text={summary} onOpenFile={ctx.onOpenFile} />
           {row.summaryTruncated === true && ctx.onLoadFullOutput ? (
             <button
               type="button"
               onClick={() => ctx.onLoadFullOutput?.(row.id)}
-              className="mt-2 rounded text-[11px] text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              className="-mx-1 mt-1 rounded px-1 py-1 text-[11px] text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
             >
               Load the full summary
             </button>
@@ -160,9 +164,9 @@ export const CompactRequestRow = React.memo(function CompactRequestRow({
       aria-label={label}
       className="ac-hairline py-1 text-xs text-neutral-500"
     >
-      <span className="flex shrink-0 items-center gap-1.5">
-        <Minimize2 size={12} strokeWidth={1.8} aria-hidden />
-        {label}
+      <span className="flex min-w-0 items-center gap-1.5 text-center">
+        <Minimize2 size={12} strokeWidth={1.8} aria-hidden className="shrink-0" />
+        <span className="min-w-0">{label}</span>
       </span>
     </div>
   );
@@ -181,7 +185,7 @@ export const TurnFoldRow = React.memo(function TurnFoldRow({
         type="button"
         aria-expanded={row.expanded}
         onClick={() => ctx.setTurnExpanded(row.turnId, !row.expanded)}
-        className="ac-tabular flex cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+        className="ac-tabular flex min-h-6 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-8 coarse:pe-2"
       >
         <span>{row.label}</span>
         <DisclosureChevron open={row.expanded} size={14} />
@@ -330,13 +334,17 @@ export const ProposedPlanRow = React.memo(function ProposedPlanRow({
 
   return (
     <div className="rounded-lg border border-neutral-800 bg-neutral-900 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2">
+      {/* One line at every width: the title truncates (its whole text one hover
+          away, and the plan's own heading right below), the actions stay put. */}
+      <div className="flex items-center justify-between gap-2 sm:gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="inline-flex shrink-0 items-center gap-1 rounded border border-neutral-800 px-1 font-mono text-[10px] uppercase tracking-wider text-neutral-500">
             <ClipboardList size={11} strokeWidth={1.8} aria-hidden />
             Plan
           </span>
-          <h3 className="truncate text-sm font-medium text-neutral-100">{title}</h3>
+          <h3 className="min-w-0 truncate text-sm font-medium text-neutral-100" title={title}>
+            {title}
+          </h3>
           {row.implementedAt !== null ? (
             <span className="shrink-0 text-[11px] leading-4 text-neutral-500">implemented</span>
           ) : null}
@@ -363,7 +371,8 @@ export const ProposedPlanRow = React.memo(function ProposedPlanRow({
             <button
               type="button"
               onClick={() => setExpanded((value) => !value)}
-              className="rounded-md border border-neutral-700 px-2 py-1 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              aria-expanded={expanded}
+              className="ac-press rounded-md border border-neutral-700 px-2 py-1 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-3 coarse:py-2"
             >
               {expanded ? "Collapse plan" : "Expand plan"}
             </button>

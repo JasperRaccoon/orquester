@@ -384,7 +384,7 @@ export const ServerSettings: React.FC = () => {
                     type="button"
                     aria-label="Dismiss"
                     onClick={() => setResult(null)}
-                    className="rounded p-0.5 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+                    className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:p-2.5"
                   >
                     <X size={13} />
                   </button>
@@ -422,7 +422,7 @@ export const ServerSettings: React.FC = () => {
       )}
 
       <Modal open={confirmDisable} onClose={() => setConfirmDisable(false)} className="max-w-sm">
-        <div className="w-full space-y-3 p-5">
+        <div className="w-full space-y-3 overflow-y-auto overscroll-contain p-5 max-sm:p-4">
           <div className="flex items-start gap-3">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-warn-soft/40 text-warn">
               <ShieldOff size={15} />

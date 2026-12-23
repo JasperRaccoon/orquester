@@ -113,7 +113,7 @@ export const AgentHostRestart: React.FC<{ live: boolean }> = ({ live }) => {
                         {blocker.command}
                       </code>
                     )}
-                    <span className="ml-auto">{stopButton(blocker, group.label)}</span>
+                    <span className="ml-auto shrink-0">{stopButton(blocker, group.label)}</span>
                   </li>
                 );
               })}
@@ -151,17 +151,19 @@ export const AgentHostRestart: React.FC<{ live: boolean }> = ({ live }) => {
             </span>
           </div>
         ) : status.error ? (
-          <p className="text-danger">Could not read the agent host's status: {status.error}</p>
+          <p role="alert" className="text-danger [overflow-wrap:anywhere]">
+            Could not read the agent host's status: {status.error}
+          </p>
         ) : (
           <p className="flex items-center gap-2 text-neutral-500">
-            <Loader2 size={12} className="animate-spin" /> Reading the agent host…
+            <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> Reading the agent host…
           </p>
         )}
 
         {/* "starting" names the step under way (an update's switch takes seconds), not a problem. */}
         {data?.reason && data.state !== "starting" && (
           <Notice tone={data.state === "error" ? "danger" : "warn"} title="Agent host problem">
-            <p>{data.reason}</p>
+            <p className="[overflow-wrap:anywhere]">{data.reason}</p>
           </Notice>
         )}
 
@@ -170,7 +172,7 @@ export const AgentHostRestart: React.FC<{ live: boolean }> = ({ live }) => {
             <p>These chats are unavailable until the current host takes them. It keeps trying.</p>
             <ul className="mt-1 space-y-0.5">
               {stuck.map((item) => (
-                <li key={item.threadId} title={item.threadId}>
+                <li key={item.threadId} title={item.threadId} className="[overflow-wrap:anywhere]">
                   <span className="text-neutral-200">{item.threadTitle?.trim() ? item.threadTitle : item.threadId}</span>
                   <span className="text-neutral-500">
                     {" "}
@@ -243,7 +245,11 @@ export const AgentHostRestart: React.FC<{ live: boolean }> = ({ live }) => {
           );
         })}
 
-        {failure !== null && <p className="text-danger">{failure}</p>}
+        {failure !== null && (
+          <p role="alert" className="text-danger [overflow-wrap:anywhere]">
+            {failure}
+          </p>
+        )}
       </div>
 
       <ConfirmDialog

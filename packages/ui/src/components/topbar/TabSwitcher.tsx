@@ -81,7 +81,9 @@ const SheetRenameInput: React.FC<{
           onCancel();
         }
       }}
-      className="h-9 min-w-0 flex-1 rounded bg-neutral-800 px-2 text-[15px] text-neutral-100 outline-none ring-1 ring-neutral-600"
+      aria-label="Tab name"
+      // 16px: iOS zooms the page into any smaller field.
+      className="h-10 min-w-0 flex-1 rounded-md bg-neutral-800 px-2 text-base text-neutral-100 outline-none ring-1 ring-neutral-600 focus:ring-neutral-400"
     />
   );
 };
@@ -123,20 +125,33 @@ export const TabSwitcher: React.FC = () => {
     }
   };
 
+  // Fills the row up to "+": the whole bar is the target, and the count says
+  // how many tabs the sheet holds.
   const trigger = (
-    <span className="flex h-8 min-w-0 items-center gap-1.5 rounded-md bg-neutral-800/60 px-2 text-sm text-neutral-200">
-      <span className="text-neutral-500">{active ? tabIcon(active, 14) : <FolderTree size={14} />}</span>
-      <span className="max-w-[42vw] truncate">{active ? tabLabel(active) : "No tabs"}</span>
-      <ChevronDown size={14} className="text-neutral-500" />
+    <span className="flex h-9 w-full min-w-0 items-center gap-1.5 rounded-md bg-neutral-800/60 px-2.5 text-sm text-neutral-200 transition-colors active:bg-neutral-800">
+      <span className="shrink-0 text-neutral-500">{active ? tabIcon(active, 14) : <FolderTree size={14} />}</span>
+      <span className="min-w-0 flex-1 truncate text-left">{active ? tabLabel(active) : "No tabs"}</span>
+      {tabs.length > 1 && (
+        <span className="shrink-0 rounded-full bg-neutral-800 px-1.5 text-[11px] font-medium tabular-nums leading-5 text-neutral-400">
+          {tabs.length}
+        </span>
+      )}
+      <ChevronDown size={14} className="shrink-0 text-neutral-500" />
     </span>
   );
 
   return (
     <>
-      <button type="button" className="app-no-drag inline-flex min-w-0" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-label={`${active ? tabLabel(active) : "No tabs"} — switch tab (${tabs.length} open)`}
+        className="app-no-drag inline-flex min-w-0 flex-1 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        onClick={() => setOpen(true)}
+      >
         {trigger}
       </button>
-      <BottomSheet open={open} onClose={close} title="Tabs">
+      <BottomSheet open={open} onClose={close} title={tabs.length > 0 ? `Tabs · ${tabs.length}` : "Tabs"}>
         {tabs.length === 0 && <DropdownEmpty>No tabs open</DropdownEmpty>}
         {tabs.map((tab) => {
           const isActive = tab.id === activeId;
@@ -144,7 +159,7 @@ export const TabSwitcher: React.FC = () => {
           if (editingId === tab.id) {
             return (
               <div key={tab.id} className="flex items-center gap-2 px-2 py-1.5">
-                <span className="text-neutral-500">{tabIcon(tab)}</span>
+                <span className="shrink-0 text-neutral-500">{tabIcon(tab)}</span>
                 <SheetRenameInput
                   initial={tabLabel(tab)}
                   onSubmit={(value) => submitRename(tab, value)}
@@ -156,7 +171,7 @@ export const TabSwitcher: React.FC = () => {
           return (
             <div
               key={tab.id}
-              className={cn("flex items-center gap-1 rounded", isActive && "bg-neutral-800/60")}
+              className={cn("flex min-w-0 items-center gap-1 rounded-md", isActive && "bg-neutral-800/60")}
             >
               <button
                 type="button"
@@ -164,9 +179,10 @@ export const TabSwitcher: React.FC = () => {
                   activateTab(tab.id);
                   close();
                 }}
-                className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-2.5 text-left text-[15px] text-neutral-200 hover:bg-neutral-800"
+                aria-current={isActive ? "page" : undefined}
+                className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2.5 text-left text-[15px] text-neutral-200 hover:bg-neutral-800 active:bg-neutral-800"
               >
-                <span className="text-neutral-500">{tabIcon(tab)}</span>
+                <span className="shrink-0 text-neutral-500">{tabIcon(tab)}</span>
                 {tab.type === "agent-chat" ? <TabUnreadMark sessionId={tab.id} /> : null}
                 {tabSession(tab) ? (
                   <SessionStatusDot
@@ -187,7 +203,7 @@ export const TabSwitcher: React.FC = () => {
                   type="button"
                   aria-label="Rename tab"
                   onClick={() => setEditingId(tab.id)}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
                 >
                   <Pencil size={16} />
                 </button>
@@ -202,7 +218,7 @@ export const TabSwitcher: React.FC = () => {
                     close();
                     setConfirmDelete({ todoId: tab.todoId, name: tab.title });
                   }}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded text-danger hover:bg-neutral-800 hover:text-danger-300"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-danger hover:bg-neutral-800 hover:text-danger-300"
                 >
                   <Trash2 size={16} />
                 </button>
@@ -215,7 +231,7 @@ export const TabSwitcher: React.FC = () => {
                   // drop the sheet when a confirm opens to surface it.
                   if (requestCloseTab(tab.id)) close();
                 }}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded text-neutral-400 hover:bg-neutral-800 hover:text-danger-300"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-800 hover:text-danger-300"
               >
                 <X size={16} />
               </button>

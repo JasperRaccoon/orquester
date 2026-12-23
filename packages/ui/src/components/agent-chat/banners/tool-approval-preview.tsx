@@ -92,10 +92,10 @@ export interface ToolApprovalPreviewProps {
 
 const BLOCK = "ac-scroll-thin w-full min-w-0 rounded-md bg-neutral-900/60 px-2 py-1.5 text-xs";
 const CLAMPED = "max-h-40 overflow-hidden";
-const OPEN = "max-h-[60vh] overflow-auto";
+const OPEN = "max-h-[40dvh] overflow-auto overscroll-contain";
 
 const VIEW_ALL_BUTTON =
-  "ac-press mt-1 inline-flex h-6 items-center rounded-md px-1.5 text-[11px] text-info-300 hover:bg-neutral-800 " +
+  "ac-press mt-1 inline-flex h-6 items-center rounded-md px-1.5 text-[11px] text-info-300 hover:bg-neutral-800 coarse:h-9 coarse:px-2.5 " +
   "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50";
 
 export function ToolApprovalPreview({

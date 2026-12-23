@@ -27,41 +27,52 @@ export const UploadConflictModal: React.FC<{ prompt: ConflictPrompt | null }> = 
   // batch — by ignoring the "apply to all" checkbox, so an incidental dismiss
   // gesture can't silently skip every remaining conflict.
   return (
-    <Modal open onClose={() => prompt.resolve("skip", false)} className="max-w-md">
-      <div className="w-full p-5">
-        <div className="mb-3 flex items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-md bg-warn-500/10 text-warn">
-            <FileWarning size={16} />
+    <Modal
+      open
+      onClose={() => prompt.resolve("skip", false)}
+      className="max-w-md"
+      ariaLabel={isDir ? "A folder already exists here" : "This file already exists"}
+    >
+      <div className="w-full overflow-y-auto p-5">
+        <div className="mb-3 flex items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-warn-500/10 text-warn">
+            <FileWarning size={16} aria-hidden />
           </span>
-          <p className="text-sm font-medium text-neutral-100">
+          <p className="min-w-0 text-sm font-medium text-neutral-100">
             {isDir ? "A folder already exists here" : "This file already exists"}
           </p>
         </div>
 
-        <p className="break-all text-sm text-neutral-400">
+        <p className="text-sm leading-relaxed text-neutral-400 [overflow-wrap:anywhere]">
           <code className="text-neutral-300">{prompt.relativePath}</code>
           {isDir && " is a folder in the project — it can't be replaced by a file."}
         </p>
 
         {prompt.remaining > 0 && (
-          <label className="mt-3 flex items-center gap-2 text-xs text-neutral-400">
-            <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
+          <label className="mt-3 flex cursor-pointer items-center gap-2 py-1 text-xs text-neutral-400 coarse:py-2 coarse:text-sm">
+            <input
+              type="checkbox"
+              checked={all}
+              onChange={(e) => setAll(e.target.checked)}
+              className="h-3.5 w-3.5 shrink-0 accent-neutral-300 coarse:h-5 coarse:w-5"
+            />
             Apply to all {prompt.remaining} remaining conflict(s)
           </label>
         )}
 
-        <div className="mt-4 flex justify-end gap-2">
-          <Button variant="outline" size="sm" onClick={() => choose("skip")}>
+        {/* Stacked full-width on a phone (Replace on top, in thumb reach); a row from `sm` up. */}
+        <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => choose("skip")}>
             Skip
           </Button>
-          <Button variant="outline" size="sm" onClick={() => choose("keepBoth")}>
+          <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => choose("keepBoth")}>
             Keep both
           </Button>
           {!isDir && (
             <Button
               size="sm"
               onClick={() => choose("replace")}
-              className="bg-danger-600 text-white hover:bg-danger-500"
+              className="w-full bg-danger-600 text-white hover:bg-danger-500 sm:w-auto"
             >
               Replace
             </Button>

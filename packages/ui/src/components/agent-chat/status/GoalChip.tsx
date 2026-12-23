@@ -108,7 +108,7 @@ export function GoalChip({
         <span
           title={chip.title}
           className={cn(
-            "ac-press inline-flex h-6 min-w-0 items-center gap-1 rounded-md px-1 font-mono",
+            "ac-press inline-flex h-6 min-w-0 items-center gap-1 rounded-md px-1 font-mono coarse:h-9 coarse:px-2",
             "hover:bg-neutral-800",
             CHIP_TONE[chip.tone]
           )}
@@ -207,7 +207,7 @@ function GoalPanel({
       </div>
 
       {/* ~12 lines of 16px before it scrolls: a long objective is read, not a wall. */}
-      <p className="ac-scroll-thin max-h-48 select-text overflow-y-auto whitespace-pre-wrap break-words text-xs leading-4 text-neutral-200">
+      <p className="ac-scroll-thin max-h-[min(12rem,30dvh)] select-text overflow-y-auto overscroll-contain whitespace-pre-wrap text-xs leading-4 text-neutral-200 [overflow-wrap:anywhere]">
         {panel.objective}
       </p>
 

@@ -334,7 +334,7 @@ export const SavedPromptsPanel: React.FC<RightRailPanelProps> = ({
         title="Delete prompt"
         message={
           <>
-            Delete <span className="font-medium text-neutral-200">{pendingDelete?.title}</span>? It is
+            Delete <span className="font-medium text-neutral-200 [overflow-wrap:anywhere]">{pendingDelete?.title}</span>? It is
             removed for every device connected to this server.
           </>
         }

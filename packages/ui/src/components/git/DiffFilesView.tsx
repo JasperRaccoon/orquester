@@ -98,7 +98,7 @@ export const DiffFilesView: React.FC<{
               onClick={() => setAll(!anyOpen)}
               aria-label={anyOpen ? "Collapse all files" : "Expand all files"}
               title={anyOpen ? "Collapse all files" : "Expand all files"}
-              className="flex h-6 w-6 items-center justify-center rounded text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              className="flex h-6 w-6 items-center justify-center rounded text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10"
             >
               {anyOpen ? <ChevronsDownUp size={13} aria-hidden /> : <ChevronsUpDown size={13} aria-hidden />}
             </button>
@@ -146,12 +146,12 @@ const DiffFileSection: React.FC<{ file: DiffFile; open: boolean; onToggle: () =>
         aria-expanded={open}
         onClick={onToggle}
         title={title}
-        className="sticky top-0 z-10 flex w-full min-w-0 items-center gap-2 border-b border-neutral-800 bg-neutral-900 px-2 py-1 text-left font-sans hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+        className="sticky top-0 z-10 flex w-full min-w-0 items-center gap-2 border-b border-neutral-800 bg-neutral-900 px-2 py-1 text-left font-sans transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:py-2.5"
       >
         <ChevronRight
           size={13}
           aria-hidden
-          className={cn("shrink-0 text-neutral-500 transition-transform", open && "rotate-90")}
+          className={cn("shrink-0 text-neutral-500 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")}
         />
         <span className="min-w-0 flex-1 truncate font-mono text-xs">
           {moved ? (

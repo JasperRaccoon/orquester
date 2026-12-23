@@ -235,14 +235,16 @@ const CollectionRow: React.FC<{
   onClick: () => void;
   onEdit?: () => void;
 }> = ({ name, count, color, profiles, active, onClick, onEdit }) => (
-  <li className="group relative">
+  <li className="group relative flex items-start">
     <button
       type="button"
       aria-current={active ? "true" : undefined}
       onClick={onClick}
+      title={name}
       className={cn(
-        "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left",
-        active ? "bg-neutral-800/80 text-neutral-100" : "text-neutral-300 hover:bg-neutral-900"
+        "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors coarse:py-2.5",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+        active ? "bg-neutral-800/80 text-neutral-100" : "text-neutral-300 hover:bg-neutral-900 active:bg-neutral-800/60"
       )}
     >
       {color !== undefined && <CollectionDot color={color} className="mt-1.5" />}
@@ -250,15 +252,45 @@ const CollectionRow: React.FC<{
         <span className="block truncate text-[13px]">{name}</span>
         {profiles && <span className="block truncate text-[10.5px] text-neutral-500" title={profiles}>{profiles}</span>}
       </span>
-      <span className={cn("mt-px shrink-0 text-[11px] tabular-nums text-neutral-500", onEdit ? "group-focus-within:invisible group-hover:invisible" : null)}>{count}</span>
+      {/* With a mouse the edit button takes the count's place on hover; without one both stay. */}
+      <span
+        className={cn(
+          "mt-px shrink-0 text-[11px] tabular-nums text-neutral-500",
+          onEdit ? "can-hover:group-focus-within:invisible can-hover:group-hover:invisible" : null
+        )}
+      >
+        {count}
+      </span>
     </button>
-    {/* Faded, not `invisible`: a hidden button could never take keyboard focus. */}
+    {/* Faded, not `invisible`: a hidden button could never take keyboard focus. Without hover
+        (a touch screen) it is always shown, beside the row. */}
     {onEdit && (
-      <IconButton label={`Edit ${name}`} onClick={onEdit} className="absolute right-0.5 top-0.5 h-6 w-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100">
+      <IconButton
+        label={`Edit ${name}`}
+        onClick={onEdit}
+        className="h-6 w-6 can-hover:absolute can-hover:right-0.5 can-hover:top-0.5 can-hover:opacity-0 can-hover:focus-visible:opacity-100 can-hover:group-focus-within:opacity-100 can-hover:group-hover:opacity-100 no-hover:ml-0.5"
+      >
         <Pencil size={12} />
       </IconButton>
     )}
   </li>
+);
+
+/** Placeholder cards while the first page loads, shaped like the entry cards they stand for. */
+const CardSkeletons: React.FC<{ label: string }> = ({ label }) => (
+  <div role="status" aria-label={label} className="mx-auto max-w-3xl space-y-2">
+    <p className="flex items-center gap-2 pb-1 text-sm text-neutral-500">
+      <Loader2 size={14} className="motion-safe:animate-spin" /> {label}
+    </p>
+    {[0, 1, 2].map((i) => (
+      <div key={i} aria-hidden className="space-y-2 rounded-lg border border-neutral-800/70 px-3.5 py-3 motion-safe:animate-pulse">
+        <div className="h-3.5 w-2/3 rounded bg-neutral-800" />
+        <div className="h-2.5 w-1/3 rounded bg-neutral-800/70" />
+        <div className="h-2.5 w-full rounded bg-neutral-800/50" />
+        <div className="h-2.5 w-5/6 rounded bg-neutral-800/50" />
+      </div>
+    ))}
+  </div>
 );
 
 const EmptyResults: React.FC<{ icon: React.ReactNode; title: string; hint: string }> = ({ icon, title, hint }) => (
@@ -399,14 +431,10 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
 
   let body: React.ReactNode;
   if (page.status === "loading") {
-    body = (
-      <div className="flex items-center gap-2 py-8 text-sm text-neutral-500">
-        <Loader2 size={14} className="motion-safe:animate-spin" /> {searching ? "Searching…" : "Loading entries…"}
-      </div>
-    );
+    body = <CardSkeletons label={searching ? "Searching…" : "Loading entries…"} />;
   } else if (page.status === "error") {
     body = (
-      <div className="space-y-3 py-6">
+      <div className="mx-auto max-w-3xl space-y-3 py-6">
         <ErrorLine>{page.message}</ErrorLine>
         <Button size="sm" variant="outline" onClick={retry}>
           <RefreshCw size={13} /> Retry
@@ -501,10 +529,10 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
 
   return (
     <div className="flex h-full min-h-0 w-full">
-      {/* On a phone the sidebar gives way to a row of collection chips under the top bar. */}
-      <nav aria-label="Collections" className="flex w-56 shrink-0 flex-col border-r border-neutral-800 max-md:hidden">
+      {/* Where the view is narrow the sidebar gives way to a row of collection chips under the top bar. */}
+      <nav aria-label="Collections" className="flex w-56 shrink-0 flex-col border-r border-neutral-800 [@container(width<40rem)]:hidden">
         <div className="flex h-11 shrink-0 items-center px-3 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Collections</div>
-        <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 pb-2">
+        <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-1.5 pb-2">
           <CollectionRow name="All" count={collections?.totalEntries ?? 0} active={collection === "all"} onClick={() => onCollection("all")} />
           {list.map((c) => (
             <CollectionRow
@@ -528,20 +556,34 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
       </nav>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-800 px-4">
+        <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-neutral-800 px-4 py-1.5 short:min-h-10 short:py-1 [@container(width<40rem)]:px-3">
           {toolbarStart}
-          <h2 className="min-w-0 truncate text-sm font-medium text-neutral-100">{heading}</h2>
-          {current?.description && <span className="hidden min-w-0 truncate text-xs text-neutral-500 md:inline">{current.description}</span>}
+          <h2 className="min-w-0 truncate text-sm font-medium text-neutral-100" title={heading}>
+            {heading}
+          </h2>
+          {current?.description && (
+            <span className="hidden min-w-0 truncate text-xs text-neutral-500 [@container(width>=40rem)]:inline" title={current.description}>
+              {current.description}
+            </span>
+          )}
           {/* The sidebar's edit button, where the sidebar is hidden. */}
           {current && (
-            <IconButton label={`Edit ${current.name}`} onClick={() => onEditCollection(current)} className="h-8 w-8 shrink-0 md:hidden">
+            <IconButton
+              label={`Edit ${current.name}`}
+              onClick={() => onEditCollection(current)}
+              className="hidden h-8 w-8 shrink-0 [@container(width<40rem)]:inline-flex"
+            >
               <Pencil size={13} />
             </IconButton>
           )}
           <span className="flex-1" />
           <div className="flex shrink-0 items-center">{toolbarEnd}</div>
         </div>
-        <div role="group" aria-label="Choose a collection" className={cn("flex shrink-0 items-center gap-1 border-b border-neutral-800 px-4 py-2 md:hidden", PHONE_CHIP_ROW)}>
+        <div
+          role="group"
+          aria-label="Choose a collection"
+          className={cn("flex shrink-0 items-center gap-1 border-b border-neutral-800 px-3 py-2 short:py-1.5 [@container(width>=40rem)]:hidden", PHONE_CHIP_ROW)}
+        >
           <CollectionChip name="All" color={null} dot={false} active={collection === "all"} onClick={() => onCollection("all")} className={PHONE_CHIP} />
           {list.map((c) => (
             <CollectionChip key={c.id} name={c.name} color={c.color} active={collection === c.id} onClick={() => onCollection(c.id)} className={PHONE_CHIP} />
@@ -550,7 +592,7 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
           <button
             type="button"
             onClick={onNewCollection}
-            className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-dashed border-neutral-700 px-3 text-[11px] text-neutral-400 hover:border-neutral-600 hover:text-neutral-200"
+            className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-dashed border-neutral-700 px-3 text-[11px] text-neutral-400 transition-colors hover:border-neutral-600 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
           >
             <Plus size={12} /> New collection
           </button>
@@ -565,7 +607,7 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
           inputRef={inputRef}
           resultsId={resultsId}
         />
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{body}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 [@container(width<40rem)]:px-3">{body}</div>
       </div>
     </div>
   );

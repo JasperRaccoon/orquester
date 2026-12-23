@@ -146,7 +146,7 @@ export const DeviceCodeLink: React.FC<{ agent: DeviceLinkAgent }> = ({ agent }) 
       </div>
 
       {link && (
-        <ol className="grid gap-3 sm:grid-cols-2">
+        <ol className="grid gap-3 lg:grid-cols-2">
           <LinkStep title="1 · Open">
             <LinkOpenUrl url={link.url} />
           </LinkStep>

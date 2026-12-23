@@ -100,7 +100,7 @@ const UpdateDialog: React.FC<KnowledgeGraphUpdateDialogProps & { offer: Knowledg
   return (
     <Modal open onClose={close} className="max-w-[560px]" ariaLabel={title}>
       <div className="flex w-full min-w-0 flex-col">
-        <div className="shrink-0 space-y-1 px-5 pb-3 pt-5">
+        <div className="shrink-0 space-y-1 px-5 pb-3 pt-5 short:pb-2 short:pt-3">
           <h2 className="text-sm font-medium text-neutral-100 [overflow-wrap:anywhere]">{title}</h2>
           <p className="text-xs leading-relaxed text-neutral-500 [overflow-wrap:anywhere]">{subtitle(preview, fileName)}</p>
         </div>
@@ -132,7 +132,7 @@ const UpdateDialog: React.FC<KnowledgeGraphUpdateDialogProps & { offer: Knowledg
         </div>
         <div className="shrink-0 space-y-3 border-t border-neutral-800 px-5 py-3">
           {error && <ErrorLine>{error}</ErrorLine>}
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={close}>
               Cancel
             </Button>
@@ -273,7 +273,7 @@ const Row: React.FC<{ label: string; fate: string; danger?: boolean; children?: 
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-start gap-1.5 px-2.5 py-1.5 text-left text-xs hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+        className="flex w-full items-start gap-1.5 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:py-2.5"
       >
         <ChevronRight size={13} aria-hidden className={cn("mt-px shrink-0 text-neutral-500 transition-transform", open && "rotate-90")} />
         <span className="min-w-0 flex-1 text-neutral-200 [overflow-wrap:anywhere]">{label}</span>
@@ -302,7 +302,11 @@ function Titles<T extends KnowledgeGraphUpdateDoc>({ list, render }: { list: Kno
       </ul>
       {more > 0 &&
         (shown.length < list.items.length ? (
-          <button type="button" className="text-neutral-500 underline-offset-2 hover:text-neutral-300 hover:underline" onClick={() => setAll(true)}>
+          <button
+            type="button"
+            className="rounded text-neutral-500 underline-offset-2 hover:text-neutral-300 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-1.5"
+            onClick={() => setAll(true)}
+          >
             …and {fmt(more)} more
           </button>
         ) : (

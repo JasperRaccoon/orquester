@@ -588,9 +588,9 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
         <button
           type="button"
           onClick={() => void editor.load()}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-neutral-800 px-3 text-xs text-neutral-200 hover:bg-neutral-900"
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-neutral-800 px-3 text-xs text-neutral-200 transition-colors hover:bg-neutral-900 active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:px-4 coarse:text-sm"
         >
-          <RefreshCw size={12} /> Try again
+          <RefreshCw size={12} aria-hidden /> Try again
         </button>
       </div>
     );
@@ -604,21 +604,25 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
           <span className="min-w-0 flex-1">
             Changed elsewhere (e.g. by an agent through MCP). Your edits are not saved.
           </span>
-          <button type="button" onClick={() => void editor.reload()} className="h-7 rounded-md px-2.5 font-medium text-neutral-100 hover:bg-neutral-800">
+          <button
+            type="button"
+            onClick={() => void editor.reload()}
+            className="h-7 shrink-0 rounded-md px-2.5 font-medium text-neutral-100 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:px-3.5"
+          >
             Reload
           </button>
           <button
             type="button"
             onClick={() => void editor.keepMine()}
-            className="h-7 rounded-md border border-warn/40 px-2.5 font-medium text-warn hover:bg-warn-soft/30"
+            className="h-7 shrink-0 rounded-md border border-warn/40 px-2.5 font-medium text-warn transition-colors hover:bg-warn-soft/30 focus:outline-none focus-visible:ring-1 focus-visible:ring-warn coarse:h-10 coarse:px-3.5"
           >
             Keep mine (overwrite)
           </button>
         </div>
       ) : null}
       {state.notice || message || (state.loadError && draft) ? (
-        <div className="flex shrink-0 items-center gap-3 border-b border-neutral-800 bg-neutral-900 px-4 py-2 text-[12.5px] text-neutral-300">
-          <span className="min-w-0 flex-1">{message ?? state.notice ?? state.loadError}</span>
+        <div role="status" className="flex shrink-0 items-center gap-3 border-b border-neutral-800 bg-neutral-900 px-4 py-2 text-[12.5px] text-neutral-300">
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{message ?? state.notice ?? state.loadError}</span>
           <button
             type="button"
             aria-label="Dismiss"
@@ -626,9 +630,9 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
               setMessage(null);
               editor.dismissNotice();
             }}
-            className="flex h-6 w-6 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-100"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10"
           >
-            <X size={13} />
+            <X size={13} aria-hidden />
           </button>
         </div>
       ) : null}
@@ -688,6 +692,7 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
           onClose={() => setRunNowOpen(false)}
           example={manualExample}
           blockingErrors={errorCount}
+          phone={phone}
           onRun={runNow}
         />
       )}
@@ -848,8 +853,8 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
               onSelectEdge={(edgeId) => editor.select({ nodeIds: [], edgeIds: [edgeId] })}
             />
             {emptyHint && !readOnly ? (
-              <div className="pointer-events-none absolute inset-x-0 top-5 flex justify-center">
-                <div className="rounded-full border border-neutral-800 bg-neutral-900/90 px-3.5 py-1.5 text-[12px] text-neutral-400 shadow-lg shadow-black/20 backdrop-blur">
+              <div className="pointer-events-none absolute inset-x-3 top-14 flex justify-center">
+                <div className="max-w-full rounded-2xl border border-neutral-800 bg-neutral-900/90 px-3.5 py-1.5 text-center text-[12px] leading-5 text-neutral-400 shadow-lg shadow-black/20 backdrop-blur">
                   Click <span className="font-medium text-neutral-200">+</span> after the trigger to add the first step — or drag one in from the left.
                 </div>
               </div>
@@ -858,7 +863,8 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
           {selection.nodeIds.length > 0 || inspectedEdge ? (
             <div
               className="relative flex shrink-0 flex-col border-l border-neutral-800 bg-neutral-950"
-              style={{ width: layout.inspectorWidth || INSPECTOR_DEFAULT_WIDTH }}
+              // A narrow editor (a tablet, a grid cell) keeps the canvas usable beside it.
+              style={{ width: layout.inspectorWidth || INSPECTOR_DEFAULT_WIDTH, maxWidth: "min(60%, calc(100% - 300px))", minWidth: 0 }}
             >
               <ResizeHandle
                 orientation="vertical"

@@ -19,7 +19,10 @@ export const AppWrapper: React.FC<AppWrapperProps> = ({ children, className }) =
     <div
       style={{ height: height || undefined }}
       className={cn(
-        "flex h-screen w-screen flex-col overflow-hidden bg-neutral-950 text-neutral-200",
+        // `w-full`, not `w-screen`: 100vw counts a classic scrollbar's width and
+        // would push the shell past the right edge. `100dvh` until the visual
+        // viewport is measured (the inline height).
+        "flex h-[100dvh] w-full flex-col overflow-hidden bg-neutral-950 text-neutral-200",
         "select-none antialiased",
         className
       )}

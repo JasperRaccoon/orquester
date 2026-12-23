@@ -116,7 +116,11 @@ export const ConceptPositions: React.FC<{
       <ul className="space-y-1.5">
         {positions.map((position) => (
           <li key={position.entryId} data-knowledge-position={position.entryId} className="rounded-md px-2 py-1">
-            <button type="button" className="block w-full truncate text-left text-[11px] text-neutral-500 hover:underline" onClick={() => onOpenEntry(position.entryId)}>
+            <button
+              type="button"
+              className="block w-full truncate rounded text-left text-[11px] text-neutral-500 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+              onClick={() => onOpenEntry(position.entryId)}
+            >
               {position.author ?? "Unknown author"} · {position.title || "Untitled"}
             </button>
             <p className="text-xs leading-relaxed text-neutral-200">{position.claim}</p>
@@ -156,7 +160,7 @@ export const ConceptFamilySection: React.FC<{
                 type="button"
                 data-knowledge-family-member={member.id}
                 onClick={() => onOpen(member.id)}
-                className="block w-full truncate rounded-md px-2 py-1 text-left text-xs text-neutral-200 hover:bg-neutral-900"
+                className="block w-full truncate rounded-md px-2 py-1 text-left text-xs text-neutral-200 transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
               >
                 {member.name}
               </button>
@@ -168,7 +172,11 @@ export const ConceptFamilySection: React.FC<{
         <ul className="mt-1.5 space-y-1.5">
           {positions.map((position) => (
             <li key={position.entryId} data-knowledge-family-position={position.entryId} className="rounded-md px-2 py-1">
-              <button type="button" className="block w-full truncate text-left text-[11px] text-neutral-500 hover:underline" onClick={() => onOpenEntry(position.entryId)}>
+              <button
+                type="button"
+                className="block w-full truncate rounded text-left text-[11px] text-neutral-500 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
+                onClick={() => onOpenEntry(position.entryId)}
+              >
                 {position.author ?? "Unknown author"} · {position.title || "Untitled"}
               </button>
               <p className="text-xs leading-relaxed text-neutral-200">{position.claim}</p>
@@ -197,7 +205,7 @@ export const SimilarConcepts: React.FC<{
               type="button"
               data-knowledge-similar-concept={concept.id}
               onClick={() => onOpen(concept.id)}
-              className="flex w-full items-baseline gap-2 rounded-md px-2 py-1 text-left hover:bg-neutral-900"
+              className="flex w-full items-baseline gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
             >
               <span className="min-w-0 flex-1 truncate text-xs text-neutral-200">{concept.name}</span>
               <span className="shrink-0 text-[10.5px] tabular-nums text-neutral-500">{similarityPercent(similarity)}%</span>

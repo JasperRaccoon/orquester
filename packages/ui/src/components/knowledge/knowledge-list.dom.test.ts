@@ -220,10 +220,10 @@ describe("the List view", () => {
     const classes = (element: Element | null) => new Set((element?.getAttribute("class") ?? "").split(/\s+/));
 
     // The sidebar steps aside on a phone; a chip row (hidden on a wide view) does its work.
-    assert.ok(classes(doc().querySelector('nav[aria-label="Collections"]')).has("max-md:hidden"));
+    assert.ok(classes(doc().querySelector('nav[aria-label="Collections"]')).has("[@container(width<40rem)]:hidden"));
     const row = doc().querySelector('[role="group"][aria-label="Choose a collection"]')!;
     const rowClasses = classes(row);
-    for (const name of ["md:hidden", "max-md:flex-nowrap", "max-md:overflow-x-auto"]) assert.ok(rowClasses.has(name), name);
+    for (const name of ["[@container(width>=40rem)]:hidden", "[@container(width<40rem)]:flex-nowrap", "[@container(width<40rem)]:overflow-x-auto"]) assert.ok(rowClasses.has(name), name);
     const chips = [...row.querySelectorAll("button")];
     assert.deepEqual(
       chips.map((b) => b.textContent?.trim()),
@@ -235,7 +235,7 @@ describe("the List view", () => {
     assert.deepEqual(chosen, ["kc_ads"]);
     assert.equal(created, 1);
     // The sidebar's edit button, reachable without hover on a phone.
-    const edit = [...doc().querySelectorAll('button[aria-label="Edit SEO"]')].find((b) => classes(b).has("md:hidden"))!;
+    const edit = [...doc().querySelectorAll('button[aria-label="Edit SEO"]')].find((b) => classes(b).has("[@container(width<40rem)]:inline-flex"))!;
     await click(edit);
     assert.deepEqual(edited, ["kc_seo"]);
 
@@ -248,7 +248,7 @@ describe("the List view", () => {
     assert.ok(classes(sort).has("flex-nowrap"));
     const line = sort.parentElement!;
     assert.ok(line.contains(doc().querySelector('[role="group"][aria-label="Filters"]')));
-    for (const name of ["md:contents", "basis-full", "max-md:flex-nowrap", "max-md:overflow-x-auto"]) assert.ok(classes(line).has(name), name);
+    for (const name of ["[@container(width>=40rem)]:contents", "basis-full", "[@container(width<40rem)]:flex-nowrap", "[@container(width<40rem)]:overflow-x-auto"]) assert.ok(classes(line).has(name), name);
   });
 
   it("searches 250 ms after typing, explains each hit, and pages with the cursor", async () => {

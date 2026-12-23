@@ -101,14 +101,14 @@ const CompareBody: React.FC<{
   };
 
   return (
-    <div className="flex max-h-[90vh] w-full flex-col">
+    <div className="flex max-h-[90dvh] w-full flex-col">
       <div className="flex items-center gap-3 border-b border-neutral-800 px-4 py-3 sm:px-5">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-warn-soft/40 text-warn">
           <KeyRound size={15} aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-medium text-neutral-100">Compare with the vault</h2>
-          <p className="truncate text-xs text-neutral-500">{clone?.projectName ?? projectPath}</p>
+          <p className="truncate text-xs text-neutral-500" title={clone?.projectName ?? projectPath}>{clone?.projectName ?? projectPath}</p>
         </div>
         <ModalCloseButton onClose={onClose} />
       </div>
@@ -132,7 +132,7 @@ const CompareBody: React.FC<{
                   </span>
                   {file && <span className="shrink-0 text-[11px] text-neutral-500">{secretFileStateText(file)}</span>}
                   {canOpen && targets.length > 1 && (
-                    <Button size="sm" variant="ghost" className="h-6 px-2" onClick={() => openFile(target)}>
+                    <Button size="sm" variant="ghost" className="h-6 px-2 coarse:h-9 coarse:px-3" onClick={() => openFile(target)}>
                       Open
                     </Button>
                   )}
@@ -164,11 +164,11 @@ const CompareResult: React.FC<{ result: FileCompare }> = ({ result }) => {
   if (result.status === "loading") {
     return (
       <p role="status" className="flex items-center gap-2 text-xs text-neutral-500">
-        <Loader2 size={12} className="animate-spin" aria-hidden /> Comparing…
+        <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden /> Comparing…
       </p>
     );
   }
-  if (result.status === "error") return <p className="text-xs text-danger">{result.message}</p>;
+  if (result.status === "error") return <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">{result.message}</p>;
   const { compare } = result;
   if (compare.format === "missing") {
     return (

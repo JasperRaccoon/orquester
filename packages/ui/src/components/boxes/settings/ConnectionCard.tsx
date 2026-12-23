@@ -391,7 +391,7 @@ const CopyBlock: React.FC<{ label: string; ariaLabel: string; text: string }> = 
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-neutral-300">{label}</span>
+        <span className="min-w-0 text-xs font-medium text-neutral-300">{label}</span>
         <Button
           size="sm"
           variant="ghost"
@@ -401,7 +401,7 @@ const CopyBlock: React.FC<{ label: string; ariaLabel: string; text: string }> = 
           {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "Copied" : "Copy"}
         </Button>
       </div>
-      <pre className="max-h-48 overflow-auto rounded-md border border-neutral-800 bg-neutral-950 px-3 py-2 text-[11px] leading-relaxed text-neutral-300">
+      <pre className="max-h-48 overflow-auto overscroll-contain rounded-md border border-neutral-800 bg-neutral-950 px-3 py-2 text-[11px] leading-relaxed text-neutral-300">
         <code>{text}</code>
       </pre>
     </div>

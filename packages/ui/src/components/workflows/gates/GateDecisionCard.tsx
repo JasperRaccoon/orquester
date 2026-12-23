@@ -230,7 +230,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
                 className={cn(
                   "inline-flex items-center gap-1 rounded-md px-1 text-[12px] font-medium text-neutral-300 hover:text-neutral-100",
                   FOCUS,
-                  sheet ? "min-h-10" : "min-h-6"
+                  sheet ? "min-h-10" : "min-h-6 coarse:min-h-10"
                 )}
               >
                 <ChevronDown size={13} aria-hidden className={cn("transition-transform motion-reduce:transition-none", !detailsOpen && "-rotate-90")} />
@@ -284,7 +284,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
                     FOCUS,
                     COLOR[choice.color ?? "default"],
                     on && "ring-2 ring-neutral-300",
-                    node ? "min-h-8 px-2.5 text-[11px]" : sheet ? "min-h-11 w-full justify-between px-3.5 text-[13.5px]" : "min-h-8 px-3 text-xs"
+                    node ? "min-h-8 px-2.5 text-[11px]" : sheet ? "min-h-11 w-full justify-between px-3.5 text-[13.5px]" : "min-h-8 px-3 text-xs coarse:min-h-10"
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-1.5">
@@ -328,7 +328,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
                 className={cn(
                   "w-full resize-y rounded-md border border-neutral-800 bg-neutral-950/60 px-2.5 py-1.5 text-neutral-100",
                   "placeholder:text-neutral-600 hover:border-neutral-700 focus:border-neutral-600 focus:outline-none",
-                  node ? "text-[11.5px]" : sheet ? "text-[16px]" : "text-[13px]"
+                  node ? "text-[11.5px]" : sheet ? "text-[16px]" : "text-[13px] coarse:text-[16px]"
                 )}
               />
               <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -339,7 +339,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
                   className={cn(
                     "inline-flex items-center rounded-md px-2.5 text-xs font-medium text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 disabled:opacity-50",
                     FOCUS,
-                    sheet ? "min-h-11" : "min-h-8"
+                    sheet ? "min-h-11" : "min-h-8 coarse:min-h-10"
                   )}
                 >
                   Cancel
@@ -361,7 +361,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
                     "disabled:pointer-events-none disabled:opacity-50",
                     FOCUS,
                     COLOR[selectedChoice.color ?? "default"],
-                    sheet ? "min-h-11" : "min-h-8"
+                    sheet ? "min-h-11" : "min-h-8 coarse:min-h-10"
                   )}
                 >
                   {sending === selectedChoice.id ? <Loader2 size={12} aria-hidden className="motion-safe:animate-spin" /> : null}
@@ -372,7 +372,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
           ) : null}
 
           {error ? (
-            <p role="alert" className="text-[12px] leading-4 text-danger">
+            <p role="alert" className="text-[12px] leading-4 text-danger [overflow-wrap:anywhere]">
               {error}
             </p>
           ) : null}

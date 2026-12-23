@@ -228,7 +228,9 @@ export const SavedPromptItem: React.FC<SavedPromptItemProps> = (props) => {
         >
           <span className={cn("min-w-0 flex-1 pl-3 pr-1", sheet ? "py-3" : "py-2.5")}>
             <span className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate text-[13px] font-medium text-neutral-100">{prompt.title}</span>
+              <span title={prompt.title} className="min-w-0 truncate text-[13px] font-medium text-neutral-100">
+                {prompt.title}
+              </span>
               {prompt.pinned ? (
                 <span className="shrink-0" title="Pinned">
                   <Star size={11} aria-hidden className="fill-neutral-500 text-neutral-500" />
@@ -241,13 +243,15 @@ export const SavedPromptItem: React.FC<SavedPromptItemProps> = (props) => {
               ) : null}
             </span>
             {prompt.description ? (
-              <span className="mt-0.5 block truncate text-xs text-neutral-400">{prompt.description}</span>
+              <span title={prompt.description} className="mt-0.5 block truncate text-xs text-neutral-400">
+                {prompt.description}
+              </span>
             ) : null}
           </span>
           <span
             aria-hidden
             className={cn(
-              "flex shrink-0 items-center justify-center self-stretch text-neutral-500 transition-colors group-hover:text-neutral-200",
+              "flex shrink-0 items-center justify-center self-stretch text-neutral-500 transition-colors can-hover:group-hover:text-neutral-200",
               sheet ? "w-11" : "w-9"
             )}
           >
@@ -267,7 +271,8 @@ export const SavedPromptItem: React.FC<SavedPromptItemProps> = (props) => {
   const iconButton = cn(
     "inline-flex shrink-0 items-center justify-center rounded-md transition-colors hover:bg-neutral-800",
     FOCUS_RING,
-    sheet ? "-my-1.5 h-10 w-10" : "-my-0.5 h-6 w-6"
+    // Docked on a touch screen (a tablet), finger-sized too.
+    sheet ? "-my-1.5 h-10 w-10" : "-my-0.5 h-6 w-6 coarse:-my-2 coarse:h-10 coarse:w-10"
   );
 
   return (
@@ -417,7 +422,7 @@ export const SavedPromptItem: React.FC<SavedPromptItemProps> = (props) => {
             onClick={() => {
               if (!busy) props.onDeliver("insert");
             }}
-            className={cn("w-full", BUSY_DISABLED, sheet && "h-10")}
+            className={cn("w-full", BUSY_DISABLED, sheet ? "h-10" : "coarse:h-10")}
           >
             {props.busy === "insert" ? <Loader2 size={14} aria-hidden className="animate-spin" /> : null}
             Insert
@@ -431,7 +436,7 @@ export const SavedPromptItem: React.FC<SavedPromptItemProps> = (props) => {
             onClick={() => {
               if (!busy) props.onDeliver("send");
             }}
-            className={cn("w-full", BUSY_DISABLED, sheet && "h-10")}
+            className={cn("w-full", BUSY_DISABLED, sheet ? "h-10" : "coarse:h-10")}
           >
             {props.busy === "send" ? <Loader2 size={14} aria-hidden className="animate-spin" /> : null}
             Send

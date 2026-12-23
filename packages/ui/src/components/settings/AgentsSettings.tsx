@@ -227,7 +227,7 @@ const HarnessRow: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
 
   const label = (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="font-medium text-neutral-100">{agent.name}</span>
+      <span className="min-w-0 font-medium text-neutral-100 [overflow-wrap:anywhere]">{agent.name}</span>
       {agent.enabled && agent.version && (
         <Badge className="font-mono" title={agent.resolvedBin}>
           {agent.version}
@@ -253,20 +253,20 @@ const HarnessRow: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
   );
 
   const description = failed ? (
-    <span className="block truncate text-danger" title={agent.installError}>
+    <span className="block text-danger [overflow-wrap:anywhere] sm:truncate" title={agent.installError}>
       {agent.installError ? firstLine(agent.installError) : "The last install or update did not finish."}
     </span>
   ) : agent.enabled ? (
     agent.resolvedBin && (
       <>
-        <span className="block truncate font-mono text-[11px]" title={agent.resolvedBin}>
+        <span className="block break-all font-mono text-[11px] sm:truncate" title={agent.resolvedBin}>
           {agent.resolvedBin}
         </span>
         {agent.id === "agy" && <AntigravityLogin />}
       </>
     )
   ) : agent.installCmd ? (
-    <span className="block truncate font-mono text-[11px]" title={agent.installCmd}>
+    <span className="block break-all font-mono text-[11px] sm:truncate" title={agent.installCmd}>
       {agent.installCmd}
     </span>
   ) : (

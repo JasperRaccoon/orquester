@@ -27,10 +27,18 @@ export function VisualViewer(props: {
 }): React.ReactElement {
   const [zoom, setZoom] = React.useState(1);
   return (
-    <Modal open onClose={props.onClose} className="h-[min(90vh,calc(100vh-48px))] max-w-[min(96vw,1400px)]">
+    <Modal
+      open
+      onClose={props.onClose}
+      // All the room the modal leaves on a phone; `dvh`, so a browser's toolbars never hide the
+      // page's foot. The modal's own `max-h-full` keeps it inside the safe-area padding.
+      className="h-[calc(100dvh-24px)] max-w-[min(96vw,1400px)] sm:h-[min(90dvh,calc(100dvh-48px))]"
+    >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-800 px-3">
-          <span className="min-w-0 flex-1 truncate text-sm text-neutral-200">{props.title}</span>
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-800 px-3 coarse:h-12 coarse:gap-1">
+          <span className="min-w-0 flex-1 truncate text-sm text-neutral-200" title={props.title}>
+            {props.title}
+          </span>
           <ChatIconButton
             label="Zoom out"
             size="sm"
@@ -44,7 +52,7 @@ export function VisualViewer(props: {
             aria-label="Reset zoom"
             title="Reset zoom"
             onClick={() => setZoom(1)}
-            className="ac-tabular h-7 min-w-12 rounded-md px-1.5 text-xs text-neutral-300 hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            className="ac-press ac-tabular h-7 min-w-12 shrink-0 rounded-md px-1.5 text-xs text-neutral-300 hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-9"
           >
             {Math.round(zoom * 100)}%
           </button>

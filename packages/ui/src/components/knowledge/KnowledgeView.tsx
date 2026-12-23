@@ -18,15 +18,18 @@ import {
 } from "@orquester/api";
 
 import { Button } from "../ui";
+import { cn } from "../../lib/cn";
 import { SegmentedControl } from "../settings/primitives";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { useIsDesktop } from "../../hooks/use-media-query";
+import { useElementWidth } from "../../hooks/use-element-width";
+import { useBackClose } from "../../hooks/use-back-close";
 import { knowledgeGraphApi, type KnowledgeGraphApi } from "../../lib/knowledge/graph-api";
 import { downloadBlob } from "../../lib/files";
 import { importKnowledgeGraph, knowledgeStore, loadKnowledge, loadKnowledgeGraphs, selectKnowledgeGraph, useKnowledgeState } from "../../lib/knowledge/store";
 import type { ApiClient } from "../../lib/api-client";
 import { useAppStore, type KnowledgeFocus } from "../../store/app";
-import { Centered, ErrorLine, TOOLBAR_SEGMENTED } from "./parts";
+import { Centered, ErrorLine, KNOWLEDGE_CONTAINER, TOOLBAR_SEGMENTED } from "./parts";
 import { graphFileError, knowledgeErrorCode, knowledgeErrorText, pruneSelectionHistory } from "./knowledge.logic";
 import { KnowledgeGraphView, type ConceptMarksRequest } from "./KnowledgeGraphView";
 import type { ConceptMarks } from "./graph.logic";
@@ -46,9 +49,9 @@ const LazyCanvas = React.lazy(() => import("./KnowledgeGraphCanvas"));
 
 type ViewMode = "graph" | "list" | "insights";
 
-// On a phone the options show their icons only (their names stay for screen readers and tests),
-// so the toggle shares a toolbar line with the layer switch at ~360 px.
-const viewLabel = (label: string) => <span className="max-md:sr-only">{label}</span>;
+// Where the view is narrow the options show their icons only (their names stay for screen readers
+// and tests, and as the tooltip), so the toggle shares a toolbar line with the layer switch at ~360 px.
+const viewLabel = (label: string) => <span className="[@container(width<40rem)]:sr-only">{label}</span>;
 const GRAPH_LIST_OPTIONS = [
   { value: "graph" as const, label: viewLabel("Graph"), icon: <Share2 size={12} />, title: "Graph" },
   { value: "list" as const, label: viewLabel("List"), icon: <List size={12} />, title: "List" }
@@ -60,6 +63,11 @@ const VIEW_OPTIONS: { value: ViewMode; label: React.ReactNode; icon: React.React
 
 const HISTORY_MAX = 20;
 const NO_IDS: readonly string[] = [];
+
+/** Below this width (the `[@container(width<50rem)]:` variant) the side panel covers the content instead of sitting beside it. */
+const PANEL_BESIDE_MIN = 800;
+/** Null for an element not laid out (no width yet, or a test DOM): the caller falls back to the screen. */
+const panelBeside = (width: number) => (width === 0 ? null : width >= PANEL_BESIDE_MIN);
 
 export interface KnowledgeViewProps {
   /** What the view was asked to show (a citation, `openKnowledgeEntry`); applied each time its nonce moves. */
@@ -367,8 +375,12 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
   );
 
   // The concept panel's "Show its entries in Similarity": the graph's Similarity layer with them
-  // marked. On a phone the panel covers the graph, so it closes to show it.
+  // marked. Where the panel covers the graph (a phone, or the view too narrow beside the app's
+  // sidebar), it closes to show it. The view's own width decides, as its layout does; until it is
+  // measured, the viewport.
   const isDesktop = useIsDesktop();
+  const [rootRef, beside] = useElementWidth<HTMLDivElement, boolean | null>(panelBeside);
+  const panelCovers = beside === null ? !isDesktop : !beside;
   const [similaritySupported, setSimilaritySupported] = useState<boolean | null>(null);
   const [conceptMarks, setConceptMarks] = useState<ConceptMarksRequest | null>(null);
   const marksNonce = useRef(0);
@@ -377,10 +389,13 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
       marksNonce.current += 1;
       setConceptMarks({ marks, nonce: marksNonce.current });
       setView("graph");
-      if (!isDesktop) select(null);
+      if (panelCovers) select(null);
     },
-    [isDesktop, select]
+    [panelCovers, select]
   );
+  // Where the panel covers the content, a phone's Back closes it (before it closes the view).
+  const closePanel = useCallback(() => select(null), [select]);
+  useBackClose(selection !== null && panelCovers, closePanel);
   const conceptMarksShown = useCallback(() => setConceptMarks(null), []);
   // Known once a graph view asked (it stays known while the List or Insights view is shown).
   const onSimilaritySupport = useCallback((supported: boolean | null) => {
@@ -458,12 +473,13 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
       <>
         {collectionsError !== null && collections === null && (
           <div className="flex shrink-0 items-center gap-3 border-b border-neutral-800 px-4 py-1.5">
-            <ErrorLine className="flex-1">Could not read the collections: {knowledgeErrorText(collectionsError)}</ErrorLine>
+            <ErrorLine className="min-w-0 flex-1">Could not read the collections: {knowledgeErrorText(collectionsError)}</ErrorLine>
             <Button size="sm" variant="ghost" onClick={() => client && void loadKnowledge(client).catch(() => undefined)}>
               <RefreshCw size={12} /> Retry
             </Button>
           </div>
         )}
+        {/* Not clipped: the graph search's results may reach past it, over the status bar. */}
         <div className="relative flex min-h-0 flex-1">
           <div className="min-w-0 flex-1">
             {view === "graph" ? (
@@ -522,7 +538,17 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
             )}
           </div>
           {selection && (
-            <div className="w-[380px] max-w-[45%] shrink-0 max-md:absolute max-md:inset-0 max-md:z-20 max-md:w-full max-md:max-w-none">
+            // Beside the content where there is room; else over it, as a drawer from the right
+            // (the content still peeking past it) or, where narrow, covering it.
+            <div
+              className={cn(
+                "w-[380px] max-w-[45%] shrink-0 animate-fade-in motion-reduce:animate-none",
+                "[@container(width<50rem)]:absolute [@container(width<50rem)]:inset-y-0 [@container(width<50rem)]:right-0 [@container(width<50rem)]:z-20",
+                // Exclusive ranges: two container rules on one property would otherwise win by stylesheet order.
+                "[@container(40rem<=width<50rem)]:max-w-[85%] [@container(40rem<=width<50rem)]:shadow-2xl [@container(40rem<=width<50rem)]:shadow-black/50",
+                "[@container(width<40rem)]:w-full [@container(width<40rem)]:max-w-none"
+              )}
+            >
               <KnowledgePanel
                 api={api}
                 selection={selection}
@@ -551,7 +577,7 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
   }
 
   return (
-    <div {...KEYBOARD_SURFACE_PROPS} className="flex h-full w-full min-w-0 flex-col bg-neutral-950">
+    <div ref={rootRef} {...KEYBOARD_SURFACE_PROPS} className={cn("flex h-full w-full min-w-0 flex-col bg-neutral-950", KNOWLEDGE_CONTAINER)}>
       {body}
     </div>
   );

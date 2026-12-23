@@ -54,7 +54,7 @@ export function SaveImageDialog(props: {
   return (
     <Modal open onClose={props.onClose} className="max-w-md" ariaLabel="Save image to project">
       <form
-        className="w-full p-5"
+        className="ac-scroll-thin w-full overflow-y-auto p-4 sm:p-5"
         onSubmit={(event) => {
           event.preventDefault();
           void save();
@@ -69,16 +69,18 @@ export function SaveImageDialog(props: {
           aria-label="Path in the project"
           value={value}
           spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
           onChange={(event) => {
             setValue(event.target.value);
             setError(null);
           }}
         />
         {relativePath === null && value.trim() !== "" ? (
-          <p className="mt-2 text-xs text-danger">Use a file path inside the project, like assets/image.png.</p>
+          <p role="alert" className="mt-2 text-xs text-danger">Use a file path inside the project, like assets/image.png.</p>
         ) : null}
-        {error !== null ? <p className="mt-2 text-xs text-danger [overflow-wrap:anywhere]">{error}</p> : null}
-        <div className="mt-4 flex justify-end gap-2">
+        {error !== null ? <p role="alert" className="mt-2 text-xs text-danger [overflow-wrap:anywhere]">{error}</p> : null}
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
           <Button type="button" variant="ghost" onClick={props.onClose}>
             Cancel
           </Button>

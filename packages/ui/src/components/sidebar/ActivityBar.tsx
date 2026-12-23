@@ -9,7 +9,13 @@ import { useAgentSessions } from "../attention";
 import { RIGHT_RAIL_PANEL_REGISTRY } from "../right-rail/panels";
 import { useGateAttention } from "../../lib/workflows/gate-hooks";
 import { useWorkflowAttention } from "../workflows/runs/WorkflowAttention";
-import { setSidebarView, useSidebarView, type SidebarView } from "./sidebar-view";
+import {
+  clickSidebarView,
+  useSidebarCollapsed,
+  useSidebarOverlayOpen,
+  useSidebarView,
+  type SidebarView
+} from "./sidebar-view";
 
 const ITEMS: ReadonlyArray<{ id: SidebarView; title: string; Icon: LucideIcon }> = [
   { id: "projects", title: "Projects & agents", Icon: Boxes },
@@ -19,20 +25,26 @@ const ITEMS: ReadonlyArray<{ id: SidebarView; title: string; Icon: LucideIcon }>
 
 const ActivityButton: React.FC<{
   title: string;
+  /** The tooltip, when it says more than the name (how to hide the showing view). */
+  tooltip?: string;
+  /** The sidebar view this button picks: where focus lands when its overlay panel closes. */
+  view?: SidebarView;
   Icon: LucideIcon;
   active?: boolean;
   /** A dot on the icon: something in a view that is not showing wants the user. */
   badge?: "warn" | "danger" | null;
   onClick: () => void;
-}> = ({ title, Icon, active = false, badge = null, onClick }) => (
+}> = ({ title, tooltip, view, Icon, active = false, badge = null, onClick }) => (
   <button
     type="button"
     aria-label={title}
-    title={title}
+    title={tooltip ?? title}
+    data-sidebar-view={view}
     aria-pressed={active}
     onClick={onClick}
     className={cn(
-      "relative inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors",
+      "relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors",
+      "active:scale-95 motion-reduce:active:scale-100",
       "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
       active
         ? "bg-neutral-800 text-neutral-50 ring-1 ring-inset ring-neutral-600"
@@ -60,10 +72,14 @@ const ActivityButton: React.FC<{
  * while it shows; a second click goes back to the project).
  * A view that is not showing carries a dot when it holds something that wants
  * the user: an agent blocked on them, a failed workflow run, a workflow gate
- * waiting for their decision.
+ * waiting for their decision. The showing view's button hides the panel and
+ * brings it back (`clickSidebarView`); `overlay` is the panel's overlay mode.
  */
-export const ActivityBar: React.FC = () => {
+export const ActivityBar: React.FC<{ overlay: boolean }> = ({ overlay }) => {
   const view = useSidebarView();
+  const collapsed = useSidebarCollapsed();
+  const overlayOpen = useSidebarOverlayOpen();
+  const panelShowing = overlay ? overlayOpen : !collapsed;
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const knowledgeOn = useAppStore((s) => isGlobalPluginEnabled(s.plugins, KNOWLEDGE_GRAPH_PLUGIN_ID));
   const knowledgeOpen = useAppStore((s) => s.knowledgeView.open);
@@ -76,7 +92,7 @@ export const ActivityBar: React.FC = () => {
   const gateWaiting = useGateAttention().length > 0;
 
   const badgeOf = (id: SidebarView): "warn" | "danger" | null => {
-    if (id === view) return null;
+    if (id === view && panelShowing) return null;
     if (id === "projects" && agentWaiting) return "warn";
     if (id === "workflows" && workflowFailed) return "danger";
     if (id === "workflows" && gateWaiting) return "warn";
@@ -86,18 +102,30 @@ export const ActivityBar: React.FC = () => {
   return (
     <nav
       aria-label="Sidebar views"
-      className="flex w-14 shrink-0 flex-col items-center gap-1.5 border-r border-neutral-800 bg-neutral-950/50 py-3"
+      className={cn(
+        // The shell already pads the safe-area insets (a landscape notch on
+        // this edge included), so the bar itself stays 3.5rem.
+        "flex w-14 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-r border-neutral-800 bg-neutral-950/50 py-3",
+        "[scrollbar-width:none] short:gap-1 short:py-2 [&::-webkit-scrollbar]:hidden",
+        // Over the overlay panel's backdrop, so it stays the way to close it.
+        overlay && "relative z-50"
+      )}
     >
-      {ITEMS.map(({ id, title, Icon }) => (
-        <ActivityButton
-          key={id}
-          title={title}
-          Icon={Icon}
-          active={view === id}
-          badge={badgeOf(id)}
-          onClick={() => setSidebarView(id)}
-        />
-      ))}
+      {ITEMS.map(({ id, title, Icon }) => {
+        const active = view === id && panelShowing;
+        return (
+          <ActivityButton
+            key={id}
+            title={title}
+            tooltip={active ? `${title} — click to hide` : undefined}
+            view={id}
+            Icon={Icon}
+            active={active}
+            badge={badgeOf(id)}
+            onClick={() => clickSidebarView(id, overlay)}
+          />
+        );
+      })}
       {knowledgeOn && (
         <ActivityButton
           title="Knowledge"
@@ -132,7 +160,7 @@ export const ActivityBar: React.FC = () => {
           else state.openUsageView();
         }}
       />
-      <div className="flex-1" />
+      <div className="min-h-2 flex-1" />
       <ActivityButton title="Settings" Icon={Settings} onClick={() => setSettingsOpen(true)} />
     </nav>
   );

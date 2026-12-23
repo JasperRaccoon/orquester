@@ -444,12 +444,14 @@ const ProjectMain: React.FC<{ hidden: boolean }> = ({ hidden }) => {
                   tree stays structurally stable and terminals never remount. */}
               <div
                 className={cn(
-                  "h-7 shrink-0 items-center gap-1.5 border-b border-neutral-800 bg-neutral-900/40 px-2",
+                  "h-7 min-w-0 shrink-0 items-center gap-1.5 border-b border-neutral-800 bg-neutral-900/40 px-2 coarse:h-9",
                   grid ? "flex" : "hidden"
                 )}
               >
-                <span className="text-neutral-500">{cellIcon(tab)}</span>
-                <span className="flex-1 truncate text-xs text-neutral-300">{cellTitle(tab)}</span>
+                <span className="shrink-0 text-neutral-500">{cellIcon(tab)}</span>
+                <span className="min-w-0 flex-1 truncate text-xs text-neutral-300" title={cellTitle(tab)}>
+                  {cellTitle(tab)}
+                </span>
                 <LimitedMarker session={tabSession(tab)} />
                 {tabSession(tab) ? (
                   <SessionStatusDot
@@ -462,11 +464,16 @@ const ProjectMain: React.FC<{ hidden: boolean }> = ({ hidden }) => {
                 <button
                   type="button"
                   aria-label="Close tab"
+                  title="Close tab"
                   onClick={(event) => {
                     event.stopPropagation();
                     void requestCloseTab(tab.id);
                   }}
-                  className="flex h-4 w-4 items-center justify-center rounded text-neutral-500 hover:bg-neutral-700 hover:text-neutral-100"
+                  className={cn(
+                    "-mr-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors",
+                    "hover:bg-neutral-700 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                    "coarse:h-8 coarse:w-8"
+                  )}
                 >
                   <X size={12} />
                 </button>

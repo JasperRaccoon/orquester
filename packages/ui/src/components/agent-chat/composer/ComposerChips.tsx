@@ -44,7 +44,10 @@ import { shortcutLabelFor, type ComposerShortcutCommand } from "./composer-short
 
 const CHIP =
   "ac-press inline-flex h-7 max-w-full items-center gap-1 rounded-md px-2 text-xs " +
-  "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 " +
+  // A fingertip's height on touch; the dense row is unchanged with a mouse.
+  "coarse:h-10 coarse:gap-1.5 coarse:px-2.5 " +
+  "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800 " +
+  "aria-expanded:bg-neutral-800 aria-expanded:text-neutral-100 " +
   "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
   "disabled:pointer-events-none disabled:opacity-40";
 
@@ -472,7 +475,7 @@ export function AccountChip({
       <>
         <span
           title={`Running as ${label}${noteSuffix}`}
-          className="inline-flex h-7 max-w-40 items-center gap-1 px-2 text-xs text-neutral-500"
+          className="inline-flex h-7 max-w-40 items-center gap-1 px-2 text-xs text-neutral-500 coarse:h-10"
         >
           <UserRound size={12} aria-hidden className="shrink-0" />
           <span className="truncate">{label}</span>

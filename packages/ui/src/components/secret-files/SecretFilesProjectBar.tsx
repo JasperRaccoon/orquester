@@ -221,7 +221,7 @@ const ProjectBar: React.FC<{
     }
   };
 
-  const spinner = (kind: Busy) => (busy === kind ? <Loader2 size={13} className="animate-spin" aria-hidden /> : null);
+  const spinner = (kind: Busy) => (busy === kind ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden /> : null);
 
   return (
     <>
@@ -229,7 +229,8 @@ const ProjectBar: React.FC<{
         role="region"
         aria-label="Secret files"
         className={cn(
-          "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-1.5 text-xs",
+          // A finger gets taller buttons; the bar stays one dense row for a mouse.
+          "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-1.5 text-xs coarse:[&_button]:min-h-9",
           drift ? "border-warn/30 bg-warn-soft/20 text-neutral-200" : "border-neutral-800 bg-neutral-900/60 text-neutral-300"
         )}
       >
@@ -244,7 +245,7 @@ const ProjectBar: React.FC<{
             {message.text}
           </span>
         </span>
-        {error && <span role="alert" className="text-danger">{error}</span>}
+        {error && <span role="alert" className="min-w-0 text-danger [overflow-wrap:anywhere]">{error}</span>}
         <span className="flex shrink-0 flex-wrap items-center gap-1.5">
           {drift ? (
             <>
@@ -274,7 +275,7 @@ const ProjectBar: React.FC<{
             aria-label="Dismiss"
             title="Hide until this changes again"
             onClick={() => dismiss(dismissal)}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-9 coarse:w-9"
           >
             <X size={14} />
           </button>

@@ -4,6 +4,7 @@ import type { FsParquetResponse } from "@orquester/api";
 import { useApi } from "../../../context/orquester-context";
 import { DOWNLOAD_MAX_BYTES } from "../../../lib/file-kind";
 import { BinaryCard } from "./BinaryCard";
+import { ViewerMessage } from "../FileHeader";
 
 const CHUNK = 200; // rows per fetch — matches the server's default window
 const ROW_H = 28; // px, fixed row height for virtualization
@@ -149,8 +150,8 @@ export const ParquetViewer: React.FC<{
     }
   }, [meta, rowCount, first, last, chunks, loadChunk]);
 
-  if (failed) return <p className="p-3 text-xs text-danger">Could not read parquet file.</p>;
-  if (!meta) return <p className="p-3 text-xs text-neutral-600">Reading parquet…</p>;
+  if (failed) return <ViewerMessage tone="error">Could not read this parquet file.</ViewerMessage>;
+  if (!meta) return <ViewerMessage>Reading parquet…</ViewerMessage>;
   if (!meta.supported) {
     return (
       <div className="flex h-full min-h-0 flex-col">
@@ -210,12 +211,12 @@ export const ParquetViewer: React.FC<{
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-7 shrink-0 items-center gap-2 border-b border-neutral-800 px-3 text-[11px] text-neutral-500">
-        <span>
+      <div className="flex h-7 shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap border-b border-neutral-800 px-3 text-[11px] tabular-nums text-neutral-500">
+        <span className="truncate">
           {meta.rowCount.toLocaleString()} rows × {cols.length} cols
         </span>
-        <span>·</span>
-        <span>{fmtSize(size)}</span>
+        <span aria-hidden>·</span>
+        <span className="shrink-0">{fmtSize(size)}</span>
       </div>
       <div ref={scrollRef} onScroll={measure} className="min-h-0 flex-1 overflow-auto font-mono text-xs">
         <div style={{ width: totalW, minWidth: "100%" }}>
@@ -266,7 +267,7 @@ const HeaderCell: React.FC<{
       onClick={() =>
         onSort((prev) => (prev?.column !== name ? { column: name, desc: false } : prev.desc ? null : { column: name, desc: true }))
       }
-      className="flex shrink-0 items-center gap-1 overflow-hidden border-r border-neutral-800/60 px-2 text-left hover:bg-neutral-800"
+      className="flex shrink-0 items-center gap-1 overflow-hidden border-r border-neutral-800/60 px-2 text-left transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
       style={{ width }}
     >
       <span className="truncate font-semibold text-neutral-300">{name}</span>

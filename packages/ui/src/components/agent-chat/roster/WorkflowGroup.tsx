@@ -79,7 +79,7 @@ function PhaseRail({ group }: { group: AgentPanelWorkflowGroup }): React.ReactEl
                     : "text-neutral-500"
               )}
             >
-              {phase.state === "done" ? "✓ " : ""}
+              {phase.state === "done" ? <Check size={10} aria-hidden className="mr-0.5 inline align-[-1px]" /> : null}
               {phase.title}
             </span>
             <span className="flex items-center gap-0.5">
@@ -128,7 +128,7 @@ function PhaseSection({
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         className={cn(
-          "ac-press mt-2 flex w-full items-center gap-1.5 rounded-sm px-1.5 text-left",
+          "ac-press mt-2 flex w-full min-w-0 items-center gap-1.5 rounded-sm px-1.5 text-left coarse:py-2",
           "text-[10px] font-medium uppercase tracking-wider hover:bg-neutral-800/40",
           "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
           phase.state === "done"
@@ -144,8 +144,8 @@ function PhaseSection({
           <ChevronRight size={12} aria-hidden className="shrink-0" />
         )}
         {phase.state === "done" ? <Check size={12} aria-hidden className="shrink-0" /> : null}
-        <span className="truncate">{phase.title}</span>
-        <span className="font-normal normal-case text-neutral-500">
+        <span className="min-w-0 truncate" title={phase.title}>{phase.title}</span>
+        <span className="shrink-0 whitespace-nowrap font-normal normal-case text-neutral-500">
           {phase.state === "pending" && phase.members.length === 0
             ? "pending"
             : phase.state === "done"
@@ -199,7 +199,7 @@ function ExpandedWorkflow({
           onClick={() => onOpenAgent(group.workflow.id)}
           title="Open the workflow and its script"
           className={cn(
-            "ac-press min-w-0 truncate rounded-sm text-left uppercase tracking-wider",
+            "ac-press min-w-0 truncate rounded-sm text-left uppercase tracking-wider coarse:py-2",
             "hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
             workflowActive && "text-neutral-200"
           )}
@@ -209,7 +209,7 @@ function ExpandedWorkflow({
         {/* Nothing to settle until the first member is reported: "0/0
             settled" said the run had none. */}
         {summary.agents > 0 ? (
-          <span className="ml-auto font-mono normal-case text-neutral-500">
+          <span className="ml-auto shrink-0 whitespace-nowrap font-mono normal-case text-neutral-500">
             {summary.settled}/{summary.agents} settled
           </span>
         ) : null}
