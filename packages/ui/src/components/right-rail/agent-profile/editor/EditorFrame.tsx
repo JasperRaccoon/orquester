@@ -149,7 +149,7 @@ const FrameBody: React.FC<EditorFrameProps> = ({
 
   return (
     <div
-      className="app-no-drag fixed inset-0 z-[100] flex animate-fade-in items-center justify-center bg-black/60 p-3 backdrop-blur-[3px] motion-reduce:animate-none sm:p-6"
+      className="app-no-drag fixed inset-0 z-[100] flex animate-fade-in items-center justify-center bg-black/65 p-3 motion-reduce:animate-none sm:p-6 [[data-mode=light]_&]:bg-black/35"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onRequestClose();
       }}
@@ -194,7 +194,7 @@ const DiscardConfirm: React.FC<{ onKeepEditing: () => void; onDiscard: () => voi
   onDiscard,
   touch
 }) => (
-  <div className="absolute inset-0 z-10 flex animate-fade-in items-center justify-center bg-black/55 p-4 motion-reduce:animate-none">
+  <div className="absolute inset-0 z-10 flex animate-fade-in items-center justify-center bg-black/65 p-4 motion-reduce:animate-none [[data-mode=light]_&]:bg-black/35">
     <div
       role="alertdialog"
       aria-modal="true"
@@ -202,7 +202,7 @@ const DiscardConfirm: React.FC<{ onKeepEditing: () => void; onDiscard: () => voi
       aria-describedby="agent-profile-discard-message"
       className="max-h-full w-full max-w-sm animate-pop-in overflow-y-auto rounded-xl border border-neutral-800 bg-neutral-900 p-5 shadow-2xl motion-reduce:animate-none short:p-4"
     >
-      <p id="agent-profile-discard-title" className="text-read font-semibold text-neutral-100">
+      <p id="agent-profile-discard-title" className="text-read font-semibold text-neutral-50">
         Discard your changes?
       </p>
       <p id="agent-profile-discard-message" className="mt-1 text-sm text-neutral-400">

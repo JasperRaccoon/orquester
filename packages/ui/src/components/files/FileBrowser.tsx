@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ClipboardCopy,
@@ -121,6 +121,8 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [selectedSize, setSelectedSize] = useState(0);
+  // Kept by the open file's header (see `FilePaneContext`).
+  const unsavedRef = useRef(false);
   // Line to jump to in the editor, set when a search result is opened and cleared
   // when the file is picked from the tree instead. Column/length carry a text-match
   // hit's exact offset so the editor selects it (absent for fuzzy file opens).
@@ -403,7 +405,8 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
       await api.createFsEntry(joinPath(dir, name), kind);
       await loadDir(dir);
       setExpanded((prev) => new Set(prev).add(dir));
-      if (kind === "file") selectFromTree(joinPath(dir, name), 0);
+      // Opening it takes the place of the open file, whose unsaved edits would be gone.
+      if (kind === "file" && !unsavedRef.current) selectFromTree(joinPath(dir, name), 0);
     } catch (e) {
       const why = e instanceof ApiError ? e.serverMessage : null;
       setError(why ?? `Could not create the ${kind === "dir" ? "folder" : "file"} “${name}”.`);
@@ -569,7 +572,7 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
                   ]
                 : []),
               {
-                label: menu.target.kind === "dir" ? "Download as Zip" : "Download",
+                label: menu.target.kind === "dir" ? "Download as zip" : "Download",
                 icon: menu.target.kind === "dir" ? <FolderDown size={14} /> : <Download size={14} />,
                 disabled: menu.target.kind === "dir" && !folderZip,
                 onClick: () => void downloadPath(api, menu.target!)
@@ -598,6 +601,8 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
   const uploadNote = upload.status && !upload.status.progress ? upload.status : null;
   const dropName = dropTarget && (relativeTo(rootPath, dropTarget) || baseName(rootPath));
 
+  const paneContext = useMemo(() => ({ stacked: !split, root: rootPath, unsaved: unsavedRef }), [split, rootPath]);
+
   const treeActions = (
     <>
       <AdaptiveMenu
@@ -619,10 +624,11 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
           </span>
         }
       >
-        <DropdownItem icon={<FilePlus size={14} />} onClick={() => startCreate(rootPath, "file")}>
+        {/* Named in the tree, which the results cover while searching. */}
+        <DropdownItem icon={<FilePlus size={14} />} disabled={searchActive} onClick={() => startCreate(rootPath, "file")}>
           New file
         </DropdownItem>
-        <DropdownItem icon={<FolderPlus size={14} />} onClick={() => startCreate(rootPath, "dir")}>
+        <DropdownItem icon={<FolderPlus size={14} />} disabled={searchActive} onClick={() => startCreate(rootPath, "dir")}>
           New folder
         </DropdownItem>
         <DropdownSeparator />
@@ -640,7 +646,7 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
   );
 
   return (
-    <FilePaneContext.Provider value={{ stacked: !split, root: rootPath }}>
+    <FilePaneContext.Provider value={paneContext}>
       <div ref={setRowRef} data-file-browser="" className="flex h-full min-h-0 bg-neutral-950">
         <input ref={filesInputRef} type="file" multiple hidden onChange={onInputChange} />
         <input

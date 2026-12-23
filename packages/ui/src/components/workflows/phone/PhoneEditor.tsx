@@ -179,7 +179,8 @@ export const PhoneEditor: React.FC<PhoneEditorProps> = (props) => {
       const source = nodeOf(addTarget.from.nodeId);
       if (!source) return null;
       const handle = addTarget.from.handle;
-      return `After ${source.name}${handle === "success" ? "" : ` · ${handle === "error" ? "on failure" : workflowHandleLabel(source, handle)}`}`;
+      if (handle === "error") return `When ${source.name} fails`;
+      return `After ${source.name}${handle === "success" ? "" : ` · ${workflowHandleLabel(source, handle)}`}`;
     }
     if (addTarget.kind === "first") return addTarget.triggers ? null : "After the trigger";
     return "Here on the canvas";

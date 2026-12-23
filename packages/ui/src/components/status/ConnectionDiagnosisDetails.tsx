@@ -100,7 +100,7 @@ export const ConnectionDiagnosisDetails: React.FC<{
   };
 
   return (
-    <div className="space-y-3 border-t border-neutral-800 px-3 pb-3 pt-2.5 text-xs animate-fade-in motion-reduce:animate-none">
+    <div className="space-y-3 border-t border-neutral-800 px-3 pb-3 pt-2.5 text-xs short:max-h-[30vh] short:overflow-y-auto short:overscroll-contain animate-fade-in motion-reduce:animate-none">
       {diagnosis && diagnosis.steps.length > 0 ? (
         <ul className="list-disc space-y-1 pl-4 text-neutral-200 marker:text-neutral-500">
           {diagnosis.steps.map((step) => (

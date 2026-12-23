@@ -8,9 +8,9 @@ import type { KnowledgeCollectionView, KnowledgeEntry } from "@orquester/api";
 
 import { Button, Input } from "../ui";
 import { Textarea } from "../ui/input";
-import { cn } from "../../lib/cn";
+import { Field, FieldError, FIELD_LABEL, Hint, TOUCH_FIELD } from "../right-rail/form";
 import { updateKnowledgeEntry, type KnowledgeApi } from "../../lib/knowledge/store";
-import { CollectionChip, PHONE_CHIP, ErrorLine } from "./parts";
+import { CollectionChip, PHONE_CHIP } from "./parts";
 import {
   KNOWLEDGE_KIND_SUGGESTIONS,
   entryFormOf,
@@ -19,20 +19,6 @@ import {
   patchNeedsLinking,
   type EntryForm
 } from "./knowledge.logic";
-
-const Field: React.FC<{ label: string; htmlFor: string; children: React.ReactNode; className?: string }> = ({
-  label,
-  htmlFor,
-  children,
-  className
-}) => (
-  <div className={cn("space-y-1.5", className)}>
-    <label htmlFor={htmlFor} className="block text-xs font-medium text-neutral-400">
-      {label}
-    </label>
-    {children}
-  </div>
-);
 
 export const KnowledgeEntryEditor: React.FC<{
   api: KnowledgeApi | null;
@@ -74,42 +60,42 @@ export const KnowledgeEntryEditor: React.FC<{
         void save();
       }}
     >
-      <Field label="Title" htmlFor={`${id}-title`}>
-        <Input id={`${id}-title`} value={form.title} onChange={(e) => set("title", e.target.value)} />
+      <Field label="Title" id={`${id}-title`}>
+        <Input className={TOUCH_FIELD} id={`${id}-title`} value={form.title} onChange={(e) => set("title", e.target.value)} />
       </Field>
-      <Field label="Text (kept verbatim)" htmlFor={`${id}-body`}>
+      <Field label="Text" note="kept as written" id={`${id}-body`}>
         <Textarea
           id={`${id}-body`}
           value={form.body}
           onChange={(e) => set("body", e.target.value)}
           rows={14}
-          className="px-3 py-2.5 leading-relaxed sm:text-sm"
+          className="px-3 py-2.5 text-sm leading-relaxed coarse:text-base"
         />
       </Field>
       <div className="grid grid-cols-2 gap-x-3 gap-y-4 [@container(width>=36rem)]:grid-cols-4">
-        <Field label="Kind" htmlFor={`${id}-kind`}>
-          <Input id={`${id}-kind`} list={`${id}-kinds`} value={form.kind} onChange={(e) => set("kind", e.target.value)} />
+        <Field label="Kind" id={`${id}-kind`}>
+          <Input className={TOUCH_FIELD} id={`${id}-kind`} list={`${id}-kinds`} value={form.kind} onChange={(e) => set("kind", e.target.value)} />
           <datalist id={`${id}-kinds`}>
             {KNOWLEDGE_KIND_SUGGESTIONS.map((k) => (
               <option key={k} value={k} />
             ))}
           </datalist>
         </Field>
-        <Field label="Posted" htmlFor={`${id}-posted`}>
-          <Input id={`${id}-posted`} placeholder="YYYY-MM-DD" value={form.postedAt} onChange={(e) => set("postedAt", e.target.value)} />
+        <Field label="Posted" id={`${id}-posted`}>
+          <Input className={TOUCH_FIELD} id={`${id}-posted`} placeholder="YYYY-MM-DD" value={form.postedAt} onChange={(e) => set("postedAt", e.target.value)} />
         </Field>
-        <Field label="Author" htmlFor={`${id}-author`}>
-          <Input id={`${id}-author`} value={form.author} onChange={(e) => set("author", e.target.value)} />
+        <Field label="Author" id={`${id}-author`}>
+          <Input className={TOUCH_FIELD} id={`${id}-author`} value={form.author} onChange={(e) => set("author", e.target.value)} />
         </Field>
-        <Field label="Handle" htmlFor={`${id}-handle`}>
-          <Input id={`${id}-handle`} placeholder="@handle" value={form.handle} onChange={(e) => set("handle", e.target.value)} />
+        <Field label="Handle" id={`${id}-handle`}>
+          <Input className={TOUCH_FIELD} id={`${id}-handle`} placeholder="@handle" value={form.handle} onChange={(e) => set("handle", e.target.value)} />
         </Field>
       </div>
-      <Field label="URL" htmlFor={`${id}-url`}>
-        <Input id={`${id}-url`} placeholder="https://" value={form.url} onChange={(e) => set("url", e.target.value)} />
+      <Field label="URL" id={`${id}-url`}>
+        <Input className={TOUCH_FIELD} id={`${id}-url`} placeholder="https://" value={form.url} onChange={(e) => set("url", e.target.value)} />
       </Field>
       <fieldset className="space-y-1.5">
-        <legend className="text-xs font-medium text-neutral-400">Collections</legend>
+        <legend className={FIELD_LABEL}>Collections</legend>
         {collections.length === 0 ? (
           <p className="text-ui text-neutral-500">No collections yet.</p>
         ) : (
@@ -119,13 +105,13 @@ export const KnowledgeEntryEditor: React.FC<{
             ))}
           </div>
         )}
-        {form.collections.length === 0 && <p className="text-xs text-neutral-500">With none it is Unfiled: only Global chats see it.</p>}
+        {form.collections.length === 0 && <Hint>With none it is Unfiled: only Global chats see it.</Hint>}
       </fieldset>
 
-      {"error" in result && <ErrorLine>{result.error}</ErrorLine>}
-      {error && <ErrorLine>{error}</ErrorLine>}
+      {"error" in result && <FieldError announce>{result.error}</FieldError>}
+      {error && <FieldError announce>{error}</FieldError>}
       {patch && changed && patchNeedsLinking(patch) && (
-        <p className="text-xs text-neutral-500">Saving re-links this entry in the background.</p>
+        <Hint>Saving re-links this entry in the background.</Hint>
       )}
       <div className="flex flex-wrap justify-end gap-2 pt-1">
         <Button type="button" variant="ghost" onClick={onDone} disabled={saving}>

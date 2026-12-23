@@ -32,6 +32,12 @@ export interface GateCanvasValue {
 
 export const GateCanvasContext = createContext<GateCanvasValue | null>(null);
 
+/** The gate this block waits on in the run on screen, if any. */
+export function useWaitingGate(nodeId: string): WorkflowGateState | null {
+  const run = useContext(GateCanvasContext);
+  return gatesOfNode(useRunGates(run?.runId ?? null), nodeId).find(isGateWaiting) ?? null;
+}
+
 /** Events inside the slot stay the slot's: the block under it neither selects nor opens. */
 const stop = (event: React.SyntheticEvent): void => event.stopPropagation();
 

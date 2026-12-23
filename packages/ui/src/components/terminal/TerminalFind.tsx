@@ -1,9 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, X } from "lucide-react";
 import type { Terminal } from "@xterm/xterm";
-import { shortcutKeys } from "../agent-chat/primitives/shortcut";
+import { isAppleLike, shortcutKeys } from "../agent-chat/primitives/shortcut";
 import { IconButton, Input } from "../ui";
 import { findInTerminal, MAX_MATCHES, stepMatch } from "./terminal-search";
+
+/** ⌘F on Apple platforms, Ctrl+Shift+F elsewhere (plain Ctrl+F is the shell's "forward one character"). */
+export const isFindShortcut = (event: Pick<KeyboardEvent, "code" | "altKey" | "metaKey" | "ctrlKey" | "shiftKey">): boolean =>
+  event.code === "KeyF" && !event.altKey && (isAppleLike() ? event.metaKey && !event.ctrlKey : event.ctrlKey && event.shiftKey);
 
 const listeners = new Map<string, () => void>();
 
@@ -30,7 +34,11 @@ export function useTerminalFindRequests(sessionId: string, onOpen: () => void): 
  * ones, Shift+Enter down. The hit is xterm's own selection, so it can be
  * copied as it stands.
  */
-export const TerminalFind: React.FC<{ getTerminal: () => Terminal | null; onClose: () => void }> = ({ getTerminal, onClose }) => {
+export const TerminalFind: React.FC<{
+  getTerminal: () => Terminal | null;
+  onClose: () => void;
+  inputRef: React.RefObject<HTMLInputElement>;
+}> = ({ getTerminal, onClose, inputRef }) => {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<{ index: number; total: number } | null>(null);
 
@@ -62,6 +70,13 @@ export const TerminalFind: React.FC<{ getTerminal: () => Terminal | null; onClos
       role="search"
       aria-label="Find in the terminal"
       onKeyDown={(event) => {
+        if (isFindShortcut(event)) {
+          // Asked again from inside the bar: start over with the word, not the browser's own find.
+          event.preventDefault();
+          event.stopPropagation();
+          inputRef.current?.select();
+          return;
+        }
         if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
@@ -70,6 +85,7 @@ export const TerminalFind: React.FC<{ getTerminal: () => Terminal | null; onClos
       className="absolute right-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] animate-pop-in items-center gap-0.5 rounded-lg border border-neutral-700/80 bg-neutral-900 p-1 shadow-lg motion-reduce:animate-none"
     >
       <Input
+        ref={inputRef}
         autoFocus
         type="text"
         value={query}

@@ -87,7 +87,7 @@ export function ChatStatusLine({
     // announcements that actually need one.
     <div data-session-id={sessionId} aria-label="Thread status" className="w-full shrink-0">
       {/* Inset to the composer's own text, so the two read as one column. */}
-      <div className="mx-auto flex h-8 w-full max-w-3xl min-w-0 items-center gap-0.5 pl-4 pr-1.5 text-xs coarse:h-9 short:h-6 coarse:short:h-8">
+      <div className="mx-auto flex h-8 w-full max-w-3xl min-w-0 items-center gap-0.5 pl-4 pr-2.5 text-xs coarse:h-9 short:h-6 coarse:short:h-8">
         <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
           {status.live ? <ActivityPulse size={10} /> : status.tone === "danger" ? <StatusDot tone="danger" size="xs" /> : null}
           <span

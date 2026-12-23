@@ -2281,7 +2281,7 @@ function ChatComposerView({
           className={cn(
             // Opaque on purpose: the timeline scrolls BEHIND this overlay, and
             // a translucent surface would show rows sliding through the draft.
-            "relative rounded-2xl border bg-neutral-900 p-2 shadow-md",
+            "relative rounded-2xl border bg-neutral-900 p-[7px] shadow-md",
             "transition-[border-color,box-shadow] duration-200 ease-out motion-reduce:transition-none",
             focused ? "border-neutral-600 shadow-lg" : "border-neutral-700/70 can-hover:hover:border-neutral-700"
           )}

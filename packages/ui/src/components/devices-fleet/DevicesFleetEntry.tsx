@@ -8,8 +8,7 @@ import { TabletSmartphone, X } from "lucide-react";
 
 import { isActiveDeviceLease } from "@orquester/api";
 
-import { cn } from "../../lib/cn";
-import { useDevicesEnabled, useDevicesState } from "../../lib/devices/hooks";
+import { useDevicesState } from "../../lib/devices/hooks";
 import { useAppStore } from "../../store/app";
 import { Badge, IconButton } from "../ui";
 

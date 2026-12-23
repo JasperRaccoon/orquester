@@ -418,6 +418,17 @@
  * travels 4px so collapsed cards do not appear to slide out of the composer.
  * *T3: apps/web/src/components/chat/ComposerBannerStack.tsx:203-215*
  */
+/*
+ * A screen with little height (a phone lying down, or with its keyboard open)
+ * has no room for both the agents and a card that waits for the user: the card
+ * stays whole and the agents come back once it is answered.
+ */
+@media (max-height: 500px) {
+  :has([data-dock-card]) ~ .ac-roster-band {
+    display: none;
+  }
+}
+
 .ac-stack {
   display: grid;
   grid-template-rows: 0fr;
@@ -754,6 +765,20 @@
   background: rgb(var(--n-600) / 0.9);
 }
 
+/* The transcript's scroller: the dock's own gutters, less what its scrollbar
+   takes (`--ac-scrollbar`, set by `ChatTimeline`), so both share a column. */
+.ac-timeline-scroller {
+  --ac-pad: 0.75rem;
+  scrollbar-gutter: stable;
+  padding-inline: var(--ac-pad) max(0px, calc(var(--ac-pad) - var(--ac-scrollbar, 0px)));
+}
+
+@media (min-width: 640px) {
+  .ac-timeline-scroller {
+    --ac-pad: 1.25rem;
+  }
+}
+
 /*
  * Display math (`MarkdownMath`): the wrapper owns the spacing and the
  * scroller (a formula wider than the column scrolls on its own instead of
@@ -813,23 +838,21 @@
 }
 
 /*
- * `.ac-column` — the conversation's column, and the three edges everything in
- * it lines up on. They are the composer's own: the reply's text starts where
- * the draft's text starts, a card (a code block, a bubble, the changed files)
- * is as wide as the composer's box, and only a page, an app or an image takes
- * the whole column.
+ * `.ac-column` — the conversation's column, and the two edges everything in
+ * the chat lines up on, the docked half included. They are the composer's own:
+ * a card (a code block, a bubble, a request, an image) is as wide as its box,
+ * and words (a reply, the trail, the status line, the roster) start where the
+ * draft's words start.
  *
  *   --ac-gutter  column edge → text
- *   --ac-bleed   text → card edge (a card pulls itself out by this much, so
+ *   --ac-bleed   text → column edge (a card pulls itself out by this much, so
  *                its own padding puts its content back on the text's edge)
- *   --ac-edge    column edge → card edge
  *
- * A phone has no room for three edges: its cards and its text share one.
+ * A phone has no room for two edges: prose runs almost to the cards'.
  */
 .ac-column {
   --ac-gutter: 0.25rem;
   --ac-bleed: 0.25rem;
-  --ac-edge: 0rem;
   width: 100%;
   min-width: 0;
   max-width: 45.5rem;
@@ -838,9 +861,8 @@
 
 @media (min-width: 640px) {
   .ac-column {
-    --ac-gutter: 2rem;
+    --ac-gutter: 1rem;
     --ac-bleed: 1rem;
-    --ac-edge: 1rem;
   }
 }
 
@@ -853,10 +875,6 @@
 
 .ac-text {
   padding-inline: var(--ac-gutter, 0rem);
-}
-
-.ac-card-edge {
-  padding-inline: var(--ac-edge, 0rem);
 }
 
 /* A row of the activity trail: its hover fill reaches 6px past its glyph, and

@@ -64,7 +64,7 @@ const LIMIT = WORKFLOW_LIMITS;
 
 const COLOR_OPTIONS: readonly { id: WorkflowGateChoiceColor; name: string; dot: string }[] = [
   { id: "default", name: "Plain", dot: "bg-neutral-400" },
-  { id: "primary", name: "Primary", dot: "bg-info" },
+  { id: "primary", name: "Primary", dot: "bg-accent" },
   { id: "success", name: "Green", dot: "bg-ok" },
   { id: "warning", name: "Amber", dot: "bg-warn" },
   { id: "danger", name: "Red", dot: "bg-danger" }

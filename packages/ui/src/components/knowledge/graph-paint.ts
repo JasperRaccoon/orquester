@@ -34,10 +34,15 @@ const GROUP = 12;
 const LINE = 1.25;
 /** Room round a region's dots, in graph units. */
 const REGION_REACH = 26;
+/** How many of its own dots a region's name would rather cover than one of another region's. */
+const OTHERS_GROUND = 6;
 /** How far the view moves, in pixels, before the names are placed again. */
 const REPLACE_AFTER = 24;
 /** How much of the way a name fades per frame. */
 const FADE = 0.22;
+/** How many names at rest may lie over lesser dots, and over how many: the hubs of a crowded graph. */
+const LANDMARKS = 18;
+const OVER_DOTS = 14;
 
 interface Shown {
   lines: string[];
@@ -47,6 +52,8 @@ interface Shown {
   side: number;
   width: number;
   strong: boolean;
+  /** It lies over dots: drawn on a plate of the surface's colour. */
+  over: boolean;
   alpha: number;
   target: number;
 }
@@ -57,6 +64,9 @@ interface GroupName {
   /** Centre of the text, in zoomed pixels before panning. */
   x: number;
   y: number;
+  width: number;
+  /** It lies over its region's dots: drawn on a plate. */
+  over: boolean;
 }
 
 export class GraphPainter {
@@ -160,7 +170,7 @@ export class GraphPainter {
           box.right = Math.max(box.right, x * zoom);
         }
       }
-      return { node, id: node.id(), x: x * zoom, y: y * zoom, r };
+      return { node, id: node.id(), group, x: x * zoom, y: y * zoom, r };
     });
 
     // The regions' names come first: they are what the map is read by from afar.
@@ -181,21 +191,38 @@ export class GraphPainter {
       const text = wrapLabel(group.label, Math.max(190, box.right - box.left + 60), 1, (t) => this.measure(ctx, groupFont, t))[0] ?? "";
       const width = this.measure(ctx, groupFont, text);
       const middle = (box.left + box.right) / 2;
-      // Over its region, or under it, clear of the other names and dots (a little to a side when need be); the first place when none is.
-      const above = box.top - REGION_REACH * zoom - 10;
-      const below = box.bottom + REGION_REACH * zoom + 10;
-      const rectAt = (x: number, y: number) => ({ left: x - width / 2 - 6, top: y - 9, right: x + width / 2 + 6, bottom: y + 9 });
-      const [x, y] = [0, -width / 3, width / 3]
-        .flatMap((shift) => [above, below, above - 18, below + 18, above + 18].map((at) => [middle + shift, at] as const))
-        .find((candidate) => {
-          const mine = rectAt(...candidate);
-          // Not cut by the edge of the view, while its region is in it.
-          if (middle > view.left && middle < view.right && above < view.bottom && below > view.top && (mine.top < view.top || mine.bottom > view.bottom || mine.left < view.left || mine.right > view.right)) return false;
-          const names = taken.some((other) => mine.left < other.right && mine.right > other.left && mine.top < other.bottom && mine.bottom > other.top);
-          return !names && !dots.some((dot) => dot.x + dot.r > mine.left && dot.x - dot.r < mine.right && dot.y + dot.r > mine.top && dot.y - dot.r < mine.bottom);
-        }) ?? [middle, above];
+      const reach = REGION_REACH * zoom;
+      const above = box.top - reach - 10;
+      const below = box.bottom + reach + 10;
+      const rectAt = (x: number, y: number): Bounds => ({ left: x - width / 2 - 6, top: y - 9, right: x + width / 2 + 6, bottom: y + 9 });
+      const seen = middle > view.left && middle < view.right && above < view.bottom && below > view.top;
+      // Over its region or under it, a little to a side when need be; where the map is tight, across its own dots.
+      let [x, y] = [middle, above];
+      let over = false;
+      let least = Infinity;
+      for (const shift of [0, -width / 3, width / 3]) {
+        for (const at of [above, below, above - 18, below + 18, above + 18, box.top, box.bottom, (box.top + box.bottom) / 2]) {
+          const mine = rectAt(middle + shift, at);
+          // Never over another name, nor cut by the edge of the view while its region is in it.
+          if (seen && (mine.top < view.top || mine.bottom > view.bottom || mine.left < view.left || mine.right > view.right)) continue;
+          if (taken.some((other) => mine.left < other.right && mine.right > other.left && mine.top < other.bottom && mine.bottom > other.top)) continue;
+          let own = 0;
+          let others = 0;
+          for (const dot of dots) {
+            // Another region's ground counts too: a name standing there would be read as that region's.
+            const r = dot.group === group.id ? dot.r : dot.r + reach * 0.6;
+            if (dot.x + r <= mine.left || dot.x - r >= mine.right || dot.y + r <= mine.top || dot.y - r >= mine.bottom) continue;
+            if (dot.group === group.id) own += 1;
+            else others += 1;
+          }
+          const cost = own + others * OTHERS_GROUND;
+          if (cost >= least) continue;
+          least = cost;
+          [x, y, over] = [middle + shift, at, own > 0];
+        }
+      }
       taken.push(rectAt(x, y));
-      this.names.push({ text, color: group.color, x, y });
+      this.names.push({ text, color: group.color, x, y, width, over });
     }
 
     const small = this.rest === "title" && this.cy.width() < 480;
@@ -226,12 +253,15 @@ export class GraphPainter {
         ...(strong ? { force: true } : {})
       });
     }
+    if (this.rest === "name" && !choosing) {
+      for (const label of [...labels].sort((a, b) => b.priority - a.priority || (a.id < b.id ? -1 : 1)).slice(0, LANDMARKS)) label.over = OVER_DOTS;
+    }
     const places = placeLabels(labels, inPlay, taken, view);
     for (const [id, label] of this.shown) if (!places.has(id)) label.target = 0;
     for (const [id, place] of places) {
       const text = texts.get(id)!;
       const before = this.shown.get(id);
-      this.shown.set(id, { ...text, ...place, width: Math.max(...text.widths, 0), alpha: this.still ? 1 : (before?.alpha ?? 0), target: 1 });
+      this.shown.set(id, { ...text, ...place, over: place.over ?? false, width: Math.max(...text.widths, 0), alpha: this.still ? 1 : (before?.alpha ?? 0), target: 1 });
     }
   }
 
@@ -279,6 +309,13 @@ export class GraphPainter {
     for (const name of this.names) {
       const x = name.x + pan.x;
       const y = name.y + pan.y;
+      if (name.over) {
+        over.globalAlpha = muted ? 0.3 : 0.78;
+        over.fillStyle = this.theme.surface;
+        over.beginPath();
+        over.roundRect(x - name.width / 2 - 5, y - 9, name.width + 10, 18, 4);
+        over.fill();
+      }
       over.globalAlpha = muted ? 0.35 : 1;
       over.strokeText(name.text, x, y);
       over.fillStyle = name.color;
@@ -301,6 +338,13 @@ export class GraphPainter {
       const top = at.y * zoom + pan.y + label.dy;
       const line = (label.strong ? STRONG : REST) * LINE;
       if (left > width || left + label.width < 0 || top > height || top + label.lines.length * line < 0) continue;
+      if (label.over) {
+        over.globalAlpha = label.alpha * 0.78;
+        over.fillStyle = this.theme.surface;
+        over.beginPath();
+        over.roundRect(left - 4, top - 1, label.width + 8, label.lines.length * line + 2, 4);
+        over.fill();
+      }
       over.globalAlpha = label.alpha;
       over.font = label.strong ? this.fontOf(STRONG, 600) : this.fontOf(REST, 450);
       over.lineWidth = label.strong ? 5 : 3.5;

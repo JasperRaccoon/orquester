@@ -19,7 +19,7 @@
 
 import React, { memo, useMemo } from "react";
 import { Handle, Position, useConnection, useStore, useStoreApi, type NodeProps, type Node } from "@xyflow/react";
-import { AlertTriangle, Ban, Check, Clock, Hourglass, Pin, Plus, SkipForward, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Pin, Plus } from "lucide-react";
 
 import { acceptsInput, isTriggerType, outputHandles, workflowHandleLabel, type WorkflowGateChoiceColor, type WorkflowNode } from "@orquester/api";
 
@@ -27,17 +27,17 @@ import { cn } from "../../../lib/cn";
 import { accentClass, blockAgent } from "../../../lib/workflows/catalog-ui";
 import { formatDuration } from "../../../lib/workflows/format";
 import type { OverlayNodeState } from "../../../lib/workflows/overlay";
-import { ActivityPulse } from "../../ui/activity-pulse";
 import { Badge } from "../../ui/badge";
 import { blockGlyph } from "../AddBlockMenu";
-import { GateNodeSlot } from "../gates/GateNodeSlot";
+import { GateNodeSlot, useWaitingGate } from "../gates/GateNodeSlot";
+import { StatusGlyph } from "../runs/shared";
 import { blockAt, HANDLE_HIT, HANDLE_TOP, useCanvasActions, type BlockNodeData } from "./canvas-context";
 
 export type BlockFlowNode = Node<BlockNodeData, "block">;
 
 /** A gate choice's colour as a handle's paint (spec 2026-11-10 §6.1). */
 const CHOICE_TONE: Partial<Record<WorkflowGateChoiceColor, { dot: string; text: string }>> = {
-  primary: { dot: "var(--sem-info-400)", text: "text-info" },
+  primary: { dot: "var(--accent)", text: "text-accent" },
   success: { dot: "var(--sem-ok-400)", text: "text-ok" },
   warning: { dot: "var(--sem-warn-400)", text: "text-warn" },
   danger: { dot: "var(--sem-danger-400)", text: "text-danger" }
@@ -51,19 +51,19 @@ export function handleTone(handle: string, color?: WorkflowGateChoiceColor): { d
   return { dot: "var(--n-400)", text: "text-neutral-300" };
 }
 
-const STATUS_VIEW: Record<
-  OverlayNodeState["status"],
-  { label: string; /** Null: the activity pulse, the app's one sign for "running now". */ icon: LucideIcon | null; tone: string; mark: string; card: string }
-> = {
-  pending: { label: "Pending", icon: Clock, tone: "text-neutral-400", mark: "text-neutral-500", card: "border-neutral-800" },
-  queued: { label: "Queued", icon: Clock, tone: "text-neutral-300", mark: "bg-neutral-800 text-neutral-300", card: "border-neutral-600" },
-  running: { label: "Running", icon: null, tone: "text-accent", mark: "", card: "wf-ring-running border-accent/80" },
-  waiting: { label: "Waiting", icon: Hourglass, tone: "text-warn", mark: "bg-warn-soft/50 text-warn", card: "border-warn/70" },
-  succeeded: { label: "Succeeded", icon: Check, tone: "text-ok", mark: "bg-ok-soft/50 text-ok", card: "border-ok/35" },
-  failed: { label: "Failed", icon: X, tone: "text-danger", mark: "bg-danger-600 text-white", card: "border-danger/80" },
-  skipped: { label: "Skipped", icon: SkipForward, tone: "text-neutral-500", mark: "text-neutral-500", card: "border-neutral-800" },
-  cancelled: { label: "Cancelled", icon: Ban, tone: "text-neutral-400", mark: "bg-neutral-800 text-neutral-400", card: "border-neutral-700" }
+/** A status in the block's own words and frame; its mark is the run views' `StatusGlyph`. */
+const STATUS_VIEW: Record<OverlayNodeState["status"], { label: string; tone: string; card: string }> = {
+  pending: { label: "Pending", tone: "text-neutral-400", card: "border-neutral-800" },
+  queued: { label: "Queued", tone: "text-neutral-300", card: "border-neutral-600" },
+  running: { label: "Running", tone: "text-accent", card: "wf-ring-running border-accent/80" },
+  waiting: { label: "Waiting", tone: "text-neutral-300", card: "border-neutral-600" },
+  succeeded: { label: "Succeeded", tone: "text-ok", card: "border-ok/35" },
+  failed: { label: "Failed", tone: "text-danger", card: "border-danger/80" },
+  skipped: { label: "Skipped", tone: "text-neutral-500", card: "border-neutral-800" },
+  cancelled: { label: "Cancelled", tone: "text-neutral-400", card: "border-neutral-700" }
 };
+/** Waiting on a decision only the user can take: the one state that asks for them. */
+const ASKS_VIEW = { label: "Needs your decision", tone: "text-warn", card: "border-warn/70" };
 
 /** The header's height: the glyph and two lines of text. Every port hangs from it. */
 const HEADER = 60;
@@ -128,6 +128,8 @@ const OutputHandle: React.FC<{
   const reveal =
     "opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/block:opacity-100 group-[.is-selected]/block:opacity-100 motion-reduce:transition-none";
   const waits = quiet && !connected;
+  // Nothing can be wired here, and nothing is: a run does not draw a port for the failure it has no way for.
+  if (waits && actions.readOnly) return null;
   return (
     // A zero-size anchor on the right edge at the handle's height.
     <div className={cn("absolute right-0 h-0 w-0", waits && !actions.touch && reveal)} style={{ top }}>
@@ -157,7 +159,7 @@ const OutputHandle: React.FC<{
           title={outcome ?? undefined}
           aria-label={outcome ?? undefined}
         >
-          {label}
+          {handle === "error" ? "On failure" : label}
         </span>
       ) : null}
       {showPlus && !bare ? (
@@ -203,13 +205,13 @@ function choiceColor(node: WorkflowNode, handle: string): WorkflowGateChoiceColo
 }
 
 /** What a run adds under the summary: the state in a word, then its numbers. */
-function RunLine({ overlay }: { overlay: OverlayNodeState }): React.ReactElement {
-  const view = STATUS_VIEW[overlay.status];
+function RunLine({ overlay, asks }: { overlay: OverlayNodeState; asks: boolean }): React.ReactElement {
+  const view = asks ? ASKS_VIEW : STATUS_VIEW[overlay.status];
   const bits: string[] = [];
   if (overlay.durationMs !== undefined) bits.push(formatDuration(overlay.durationMs) || "0s");
   // A loop ran it again (spec 2026-11-10 §7.4): which pass this is.
   if (overlay.pass !== undefined && (overlay.passCount ?? 1) > 1) bits.push(`pass ${overlay.pass}`);
-  if (overlay.attempt > 1) bits.push(`try ${overlay.attempt}`);
+  if (overlay.attempt > 1) bits.push(`attempt ${overlay.attempt}`);
   if (overlay.accountLabel) bits.push(overlay.accountLabel);
   if (overlay.hopCount && overlay.hopCount > 1) bits.push(`${overlay.hopCount} hops`);
   return (
@@ -233,19 +235,15 @@ function ReportedOutcome({ label }: { label: string }): React.ReactElement {
 }
 
 /** The run's status as one mark, always in the same corner. */
-const StatusMark: React.FC<{ status: OverlayNodeState["status"]; large: boolean }> = ({ status, large }) => {
-  const view = STATUS_VIEW[status];
-  const Icon = view.icon;
-  return (
-    <span
-      key={status}
-      aria-hidden
-      className={cn("flex shrink-0 animate-pop-in items-center justify-center rounded-full motion-reduce:animate-none", large ? "h-8 w-8" : "h-5 w-5", view.mark)}
-    >
-      {Icon ? <Icon size={large ? 20 : 12} strokeWidth={2.5} /> : <ActivityPulse size={large ? 20 : 12} />}
-    </span>
-  );
-};
+const StatusMark: React.FC<{ status: OverlayNodeState["status"]; asks: boolean; large: boolean }> = ({ status, asks, large }) => (
+  <span
+    key={status}
+    aria-hidden
+    className={cn("flex shrink-0 animate-pop-in items-center justify-center motion-reduce:animate-none", large ? "h-8 w-8" : "h-5 w-5")}
+  >
+    <StatusGlyph icon={status} size={large ? 28 : 16} asks={asks} />
+  </span>
+);
 
 /** While a connection is dragged: the block it leaves, one it may enter (or is over), one it may not. */
 type ConnectState = "from" | "valid" | "over" | "refused";
@@ -279,7 +277,9 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockFlowNode>): React.
   const errors = problems.filter((problem) => problem.severity === "error");
   const first = errors[0] ?? problems.find((problem) => problem.severity === "warning");
   const count = errors.length > 0 ? errors.length : problems.filter((problem) => problem.severity === "warning").length;
-  const status = overlay ? STATUS_VIEW[overlay.status] : null;
+  const gate = useWaitingGate(id);
+  const asks = gate?.phase === "person";
+  const status = overlay ? (asks ? ASKS_VIEW : STATUS_VIEW[overlay.status]) : null;
   const unreached = runView && !overlay;
   const close = reading === "close" || reading === "back";
   const back = reading === "back";
@@ -290,7 +290,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockFlowNode>): React.
   const lineTitle = said ?? (triggerError && !overlay ? `Last check failed: ${triggerError}` : summary);
 
   const state = overlay ? (
-    <StatusMark status={overlay.status} large={!close} />
+    <StatusMark status={overlay.status} asks={asks} large={!close} />
   ) : first ? (
     <Badge
       tone={errors.length > 0 ? "danger" : "warn"}
@@ -358,7 +358,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockFlowNode>): React.
       </div>
       {!close ? (
         // Zoomed out: the glyph, the name and the state, at a size that survives the scale.
-        <div className={cn("pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3", branching || node.type === "gate" ? "h-[58px]" : "h-full")}>
+        <div className={cn("pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3", gate ? "h-[58px]" : "h-full")}>
           {reading === "far" ? (
             <span aria-hidden className="shrink-0 text-[rgb(var(--wf-accent))]">
               {blockGlyph(node.type, blockAgent(node), 26)}
@@ -375,8 +375,22 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockFlowNode>): React.
       ) : null}
 
       {branching ? <div aria-hidden style={{ height: handles.length * HANDLE_STEP + (overlay ? 2 : 8) }} /> : null}
-      {overlay ? <div className={cn(!close && "invisible", branching && "pt-0.5")}><RunLine overlay={overlay} /></div> : null}
-      {runView ? (
+      {overlay ? <div className={cn(!close && "invisible", branching && "pt-0.5")}><RunLine overlay={overlay} asks={asks} /></div> : null}
+      {runView && gate && !close ? (
+        // Too small to decide on: what it asks for, over the output rows; the decision itself is beside the canvas.
+        <div className={cn("pointer-events-none flex px-3", branching ? "absolute inset-x-0 bottom-3 top-[58px]" : "-mt-7 h-14 pb-3")}>
+          <span
+            className={cn(
+              "flex flex-1 items-center justify-center rounded-lg px-2 text-center font-medium leading-tight",
+              reading === "far" ? "text-title" : "text-display",
+              asks ? "bg-warn/15 text-warn" : "bg-neutral-800 text-neutral-200"
+            )}
+          >
+            {asks ? "Needs your decision" : "Being decided"}
+          </span>
+        </div>
+      ) : null}
+      {runView && close ? (
         <div className="px-3 empty:hidden [&>*]:mb-3">
           <GateNodeSlot nodeId={id} gateBlock={node.type === "gate"} />
         </div>

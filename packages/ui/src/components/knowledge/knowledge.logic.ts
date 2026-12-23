@@ -216,6 +216,22 @@ function clock(iso: string): string | null {
   return at.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
 }
 
+/** What a run is doing, in the reader's words rather than myKG's step names; a step this app does not know reads as its name. */
+const LINKING_STEP_TEXT: Record<string, string> = {
+  preprocess: "reading entries",
+  ingest: "reading entries",
+  pass1: "finding concepts",
+  schema_validate: "finding concepts",
+  schema_flatten: "finding concepts",
+  pass2: "linking concepts",
+  normalize_names: "aligning names",
+  assemble: "building the graph",
+  orphan_score: "connecting loose concepts",
+  orphan_connect: "connecting loose concepts",
+  validate_graph: "checking the graph"
+};
+const linkingStepText = (step: string): string => LINKING_STEP_TEXT[step] ?? step.replaceAll("_", " ");
+
 /**
  * How the status bar describes linking; `runs` gives the running run's entry count, and
  * `failedEntries` the entries a run could not link (an idle state then says so, never "Every entry
@@ -263,7 +279,7 @@ export function linkingView(
       const progress = linking.progress && linking.progress.total > 0 ? linking.progress.done / linking.progress.total : null;
       const parts: string[] = [];
       if (linking.progress && linking.progress.total > 0) parts.push(`${linking.progress.done} of ${linking.progress.total} steps`);
-      if (linking.step) parts.push(`step ${linking.step}`);
+      if (linking.step) parts.push(linkingStepText(linking.step));
       if (linking.mode === "rebuild" || linking.mode === "full") parts.push("full extraction");
       if (linking.pendingEntries > 0) parts.push(`${plural(linking.pendingEntries, "entry", "entries")} waiting for the next run`);
       return { tone: "running", label: what, detail: parts.length ? parts.join(" · ") : null, progress };
@@ -315,12 +331,12 @@ export function collectionProfilesText(collection: Pick<KnowledgeCollectionView,
 }
 
 /** The delete confirmation's explanation. */
-export function deleteCollectionMessage(collection: Pick<KnowledgeCollectionView, "name" | "entryCount">): string {
+export function deleteCollectionMessage(collection: Pick<KnowledgeCollectionView, "entryCount">): string {
   const entries =
     collection.entryCount === 0
       ? "It has no entries."
       : `Its ${plural(collection.entryCount, "entry", "entries")} lose the label; an entry with no other collection becomes Unfiled, which only Global chats see.`;
-  return `Delete the collection “${collection.name}”? ${entries} No entry is deleted.`;
+  return `${entries} No entry is deleted.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -350,12 +366,12 @@ export function graphFormError(form: Pick<GraphForm, "name" | "description" | "s
 }
 
 /** The delete confirmation's explanation: what goes, and that it cannot be undone. */
-export function deleteGraphMessage(graph: Pick<KnowledgeGraphView, "name" | "entries" | "collections">): string {
+export function deleteGraphMessage(graph: Pick<KnowledgeGraphView, "entries" | "collections">): string {
   const holds =
     graph.entries === 0 && graph.collections === 0
       ? "It is empty."
       : `Its ${plural(graph.entries, "entry", "entries")}, ${plural(graph.collections, "collection", "collections")} and everything linked from them are deleted with it.`;
-  return `Delete the graph “${graph.name}”? ${holds} This cannot be undone. No other graph is touched.`;
+  return `${holds} This can't be undone. No other graph is touched.`;
 }
 
 /** "144 entries · private · linking": a graph's line in the selector. */

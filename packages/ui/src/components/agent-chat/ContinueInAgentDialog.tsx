@@ -258,9 +258,9 @@ function ContinueInAgentPanel({
                 <span className="flex h-4 w-4 shrink-0 items-center justify-center">
                   {getRegistryIcon("agent", option.refId, 13)}
                 </span>
-                <span className="truncate">{option.name}</span>
+                <span className={option.same ? "shrink-0" : "truncate"}>{option.name}</span>
                 {option.same ? (
-                  <span className="shrink-0 text-xs font-normal text-neutral-400">
+                  <span className="min-w-0 truncate text-xs font-normal text-neutral-400">
                     same agent{option.adapter === "grok" || option.adapter === "antigravity" ? "" : " · native fork"}
                   </span>
                 ) : null}

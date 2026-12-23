@@ -281,7 +281,7 @@ export const TailnetSettings: React.FC = () => {
             }
             description={`Port ${entry.port} · ${chatTitle(entry.threadId)}`}
           >
-            <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void stop(entry)} aria-label={`Stop sharing port ${entry.port}`}>
+            <Button size="sm" variant="ghost" className="-mr-2.5 coarse:-mr-3.5" disabled={busy !== null} onClick={() => void stop(entry)} aria-label={`Stop sharing port ${entry.port}`}>
               {busy === `stop:${entry.port}` ? <Loader2 size={13} className="animate-spin" /> : <Square size={12} />}
               Stop
             </Button>

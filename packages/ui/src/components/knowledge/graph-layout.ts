@@ -309,7 +309,7 @@ export interface LayoutWorkerLike {
  * Arranges graphs off the main thread, one at a time. New data cancels the
  * layout in flight: a worker still arranging an older graph is terminated
  * (its answer could only be dropped, and the new graph would wait behind it)
- * and a fresh one takes the new request. Without a worker factory it runs inline.
+ * and a fresh one takes the new request. Without a worker it runs inline.
  */
 export class Layouts {
   private worker: LayoutWorkerLike | null = null;
@@ -328,7 +328,8 @@ export class Layouts {
       if ("positions" in answer) done(answer.positions);
       else failed(answer.error);
     };
-    if (!this.createWorker) {
+    if (!this.worker) this.startWorker();
+    if (!this.worker) {
       setTimeout(() => {
         if (id !== this.seq) return;
         try {
@@ -339,28 +340,37 @@ export class Layouts {
       }, 16);
       return;
     }
-    if (!this.worker) {
-      const worker = this.createWorker();
-      worker.onmessage = (event: MessageEvent<LayoutResponse>) => {
-        if (this.worker !== worker) return;
-        if (event.data.id === this.busy) this.busy = 0;
-        this.waiting?.(event.data);
-      };
-      worker.onerror = (event) => {
-        event.preventDefault();
-        if (this.worker !== worker) return;
-        const failedId = this.busy;
-        // A worker that threw is not trusted with the next graph.
-        this.busy = 0;
-        this.worker = null;
-        worker.terminate();
-        this.waiting?.({ id: failedId, error: event.message || "The layout worker failed." });
-      };
-      this.worker = worker;
-    }
     this.waiting = settle;
     this.busy = id;
     this.worker.postMessage({ id, ...request });
+  }
+
+  /** Leaves `worker` null where the browser refuses one (a content policy, say): the layout then runs inline. */
+  private startWorker(): void {
+    let worker: LayoutWorkerLike | undefined;
+    try {
+      worker = this.createWorker?.();
+    } catch {
+      return;
+    }
+    if (!worker) return;
+    const started = worker;
+    started.onmessage = (event: MessageEvent<LayoutResponse>) => {
+      if (this.worker !== started) return;
+      if (event.data.id === this.busy) this.busy = 0;
+      this.waiting?.(event.data);
+    };
+    started.onerror = (event) => {
+      event.preventDefault();
+      if (this.worker !== started) return;
+      const failedId = this.busy;
+      // A worker that threw is not trusted with the next graph.
+      this.busy = 0;
+      this.worker = null;
+      started.terminate();
+      this.waiting?.({ id: failedId, error: event.message || "The layout worker failed." });
+    };
+    this.worker = started;
   }
 
   /** Drop the layout in flight (its worker too, when one is busy with it). */

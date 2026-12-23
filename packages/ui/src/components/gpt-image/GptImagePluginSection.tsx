@@ -15,7 +15,7 @@ import { useNow } from "../../lib/boxes/hooks";
 import { accountUsageRows, formatResetIn, usageTone, type UsageBar } from "../../lib/workflows/inspector-usage";
 import { useAppStore } from "../../store/app";
 import { Button, Input, SkeletonRows } from "../ui";
-import { Badge, EmptyState, InfoRow, Notice, SegmentedControl, SettingRow, SettingsSection } from "../settings/primitives";
+import { Badge, EmptyState, InfoRow, Notice, SegmentedControl, SettingRow, SettingsCard, SettingsSection } from "../settings/primitives";
 import {
   GPT_IMAGE_AUTO_ACCOUNT,
   gptImageAccountOptions,
@@ -169,7 +169,9 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
   return (
     <>
       <SettingsSection title="Images">
-        <form aria-label="GPT Image settings" className="divide-y divide-neutral-800/80" onSubmit={(event) => void save(event)}>
+        <form aria-label="GPT Image settings" onSubmit={(event) => void save(event)}>
+         {/* The form's own hairline stands above its first row. */}
+         <SettingsCard className="mx-0 [&>*:first-child]:before:hidden">
           {!enabled && (
             <div className="px-4 py-3">
               <Notice tone="info" title="GPT Image is off">
@@ -197,7 +199,7 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
           <SettingRow
             stacked
             label="Save images to"
-            description="Every image stays with the chat that made it; a project folder gets a copy too. Agents can still save a single image anywhere in the project."
+            description="Every image stays with the chat that made it. A project folder gets a copy too."
           >
             <div className="space-y-2.5">
               <SegmentedControl
@@ -253,6 +255,7 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
               )}
             </div>
           )}
+         </SettingsCard>
         </form>
       </SettingsSection>
 

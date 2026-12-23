@@ -126,7 +126,7 @@ const BUSY_DISABLED = "aria-disabled:pointer-events-none aria-disabled:opacity-5
 const SHEET_ACTION = "h-auto min-h-10 w-full justify-start whitespace-normal px-2.5 py-1.5 text-left text-xs";
 
 const DANGER_ACTION =
-  "text-danger hover:bg-danger-500/10 hover:text-danger can-hover:hover:bg-danger-500/10 can-hover:hover:text-danger";
+  "text-danger can-hover:hover:bg-danger-500/10 can-hover:hover:text-danger";
 
 /**
  * Which menu item a key moves focus to — ArrowDown / ArrowUp wrap around,
@@ -369,7 +369,7 @@ export const SavedPromptItem: React.FC<SavedPromptItemProps> = (props) => {
                   className={SHEET_ACTION}
                 >
                   <FolderInput size={14} aria-hidden className="shrink-0" />
-                  Move to this project
+                  Move to project
                 </Button>
               ) : (
                 <Button type="button" variant="ghost" onClick={() => props.onMove("global")} className={SHEET_ACTION}>

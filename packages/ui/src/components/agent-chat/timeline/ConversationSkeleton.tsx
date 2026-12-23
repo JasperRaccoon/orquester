@@ -21,11 +21,11 @@ export function ConversationSkeleton(): React.ReactElement {
   return (
     <div role="status" aria-label="Loading the conversation" className="ac-skeleton-wait">
       <div className="ac-column ac-skeleton flex flex-col gap-8 pt-6">
-        <div className="ac-card-edge flex justify-end">
+        <div className="flex justify-end">
           <Skeleton className="h-[4.25rem] w-3/5 rounded-2xl bg-neutral-800/50" />
         </div>
         <Lines widths={["w-11/12", "w-4/5", "w-3/5"]} />
-        <div className="ac-card-edge">
+        <div>
           <Skeleton className="h-28 w-full rounded-lg bg-neutral-800/40" />
         </div>
         <Lines widths={["w-10/12", "w-2/5"]} />

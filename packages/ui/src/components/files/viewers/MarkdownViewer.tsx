@@ -5,7 +5,7 @@ import { FileHeader, SaveButton, TextFileStatus, ViewerMessage, ViewSwitch } fro
 import { useFileText } from "../../../hooks";
 import { useAppStore } from "../../../store/app";
 import { markdownPage } from "./markdown-page";
-import { baseName, useSourceOnJump, type TextViewerProps } from "./text-viewer";
+import { baseName, isBinaryText, useSourceOnJump, type TextViewerProps } from "./text-viewer";
 
 /**
  * Markdown viewer with a Preview | Source toggle — the HtmlViewer pattern.
@@ -20,7 +20,8 @@ export const MarkdownViewer: React.FC<TextViewerProps> = ({ path, onBack, ...jum
   const [view, setView] = useState<"preview" | "source">(jump.jumpToLine != null ? "source" : "preview");
   const file = useFileText(path);
   const { content, setContent, original, truncated, state, save } = file;
-  const dirty = !truncated && content !== original;
+  const locked = truncated || isBinaryText(content);
+  const dirty = !locked && content !== original;
   useSourceOnJump(jump, () => setView("source"));
 
   const resolvedMode = useAppStore((s) => s.resolvedMode);
@@ -80,7 +81,7 @@ export const MarkdownViewer: React.FC<TextViewerProps> = ({ path, onBack, ...jum
           />
         )}
         {state === "idle" && view === "source" && (
-          <Editor filename={name} value={content} readOnly={truncated} {...jump} onChange={setContent} onSave={() => void save()} />
+          <Editor filename={name} value={content} readOnly={locked} {...jump} onChange={setContent} onSave={() => void save()} />
         )}
       </div>
     </>

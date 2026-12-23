@@ -139,12 +139,12 @@ const MachineRow: React.FC<{ box: BoxSummary; now: number; onPairing: (pairing: 
               aria-label={`New pairing command for ${name}`}
               onClick={() => void run("pairing", async () => onPairing(await newByoPairing(api!, box.id)), "Could not make a new pairing command.")}
             >
-              {busy === "pairing" ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} Pairing command
+              {busy === "pairing" ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RefreshCw size={12} />} Pairing command
             </Button>
           )}
           {canRemoveMachine(box) && (
             <Button size="sm" variant="ghost" disabled={busy !== null} aria-label={`Remove ${name}`} onClick={() => setConfirm(true)}>
-              {busy === "remove" && <Loader2 size={12} className="animate-spin" />}
+              {busy === "remove" && <Loader2 size={12} className="animate-spin motion-reduce:animate-none" />}
               {box.state === "pairing" ? "Cancel" : "Remove"}
             </Button>
           )}
@@ -251,7 +251,7 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
                   Cancel
                 </Button>
                 <Button size="sm" disabled={busy !== null} onClick={create}>
-                  {busy === "create" && <Loader2 size={12} className="animate-spin" />} Create pairing command
+                  {busy === "create" && <Loader2 size={12} className="animate-spin motion-reduce:animate-none" />} Create pairing command
                 </Button>
               </div>
             </>
@@ -297,7 +297,7 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
                       )
                     }
                   >
-                    {busy === "cancel" && <Loader2 size={12} className="animate-spin" />} Cancel pairing
+                    {busy === "cancel" && <Loader2 size={12} className="animate-spin motion-reduce:animate-none" />} Cancel pairing
                   </Button>
                 )}
                 {phase?.kind === "expired" && (
@@ -306,7 +306,7 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
                     disabled={busy !== null}
                     onClick={() => void act("renew", async () => setPairing(await newByoPairing(api!, pairing.box.id)), "Could not make a new command.")}
                   >
-                    {busy === "renew" ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} New command
+                    {busy === "renew" ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RefreshCw size={12} />} New command
                   </Button>
                 )}
                 <Button size="sm" variant={phase?.kind === "connected" ? "default" : "secondary"} onClick={onClose}>

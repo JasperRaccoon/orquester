@@ -157,6 +157,7 @@ export const AuthSessionsSettings: React.FC<{
       <Button
         size="sm"
         variant="ghost"
+        className="-mr-2.5 coarse:-mr-3.5"
         disabled={busyId !== null}
         onClick={() => revoke(session)}
         aria-label={session.current ? "Sign out" : `Revoke ${session.label}`}

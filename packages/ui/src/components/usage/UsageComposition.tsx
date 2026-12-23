@@ -84,7 +84,7 @@ export const UsageComposition: React.FC<{ view: UsageView; metric: UsageMetric; 
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.key} className="border-b border-neutral-800/50 last:border-b-0">
+              <tr key={r.key} className="border-b border-neutral-800/60 last:border-b-0">
                 <td className="py-2 pr-2 text-ui text-neutral-200">
                   <span className="flex items-center gap-2">
                     <span aria-hidden className="h-2 w-2 shrink-0 rounded-[2px]" style={{ backgroundColor: TYPE_COLORS[r.key] }} />

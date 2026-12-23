@@ -17,12 +17,13 @@ import { Check } from "lucide-react";
 import { cn } from "../../../lib/cn";
 import { ActivityPulse } from "../../ui/activity-pulse";
 import { ElapsedTicker, StatusDot } from "../primitives";
+import { elapsedBetween } from "../primitives/elapsed";
 import type { ChatTone } from "../primitives/tone";
 import { TaskStopButton, type TaskStop } from "./TaskStopButton";
 
 export const ROSTER_ROW = cn(
-  "group grid h-[2.875rem] w-full shrink-0 grid-cols-[1rem_minmax(0,1fr)_auto] grid-rows-[1.25rem_1.125rem] content-center items-center gap-x-2 rounded-md px-2 text-left",
-  "[@container(min-width:36rem)]:h-8 [@container(min-width:36rem)]:grid-cols-[1rem_minmax(0,14rem)_minmax(0,1fr)_minmax(0,11rem)_3.5rem] [@container(min-width:36rem)]:grid-rows-1 [@container(min-width:36rem)]:gap-x-3",
+  "group grid h-[2.875rem] w-full shrink-0 grid-cols-[1rem_minmax(0,1fr)_auto] grid-rows-[1.25rem_1.125rem] content-center items-center gap-x-2.5 rounded-lg px-4 text-left",
+  "[@container(min-width:36rem)]:h-8 [@container(min-width:36rem)]:grid-cols-[1rem_minmax(0,14rem)_minmax(0,1fr)_minmax(0,11rem)_3.5rem] [@container(min-width:36rem)]:grid-rows-1 [@container(min-width:36rem)]:gap-x-2.5",
   "coarse:[@container(min-width:36rem)]:h-10",
   "transition-[color,background-color,opacity] duration-150 motion-reduce:transition-none"
 );
@@ -63,6 +64,18 @@ export function RosterStateMark({
   return <StatusDot tone={tone} size="xs" ping={ping} {...(label ? { label } : {})} />;
 }
 
+/** What it runs on. Under a name there is room for the words or for these, and the words say more. */
+function MetricParts({ parts }: { parts: readonly string[] }): React.ReactElement {
+  return (
+    <>
+      {parts[0]}
+      {parts.length > 1 ? (
+        <span className="hidden [@container(min-width:36rem)]:inline"> · {parts.slice(1).join(" · ")}</span>
+      ) : null}
+    </>
+  );
+}
+
 export function RosterRowCells({
   mark,
   name,
@@ -83,7 +96,8 @@ export function RosterRowCells({
   tag?: React.ReactNode;
   activity: React.ReactNode;
   activityClassName?: string;
-  metrics?: React.ReactNode;
+  /** Parts are joined by dots, and a narrow roster keeps the first alone. */
+  metrics?: React.ReactNode | readonly string[];
   startedAt: string | null;
   endedAt: string | null;
   live: boolean;
@@ -113,7 +127,7 @@ export function RosterRowCells({
           stoppable && "invisible max-w-14 [@container(min-width:36rem)]:visible [@container(min-width:36rem)]:pr-14"
         )}
       >
-        {metrics}
+        {Array.isArray(metrics) ? <MetricParts parts={metrics} /> : metrics}
       </span>
       <span
         className={cn(
@@ -121,7 +135,8 @@ export function RosterRowCells({
           "[@container(min-width:36rem)]:col-start-5"
         )}
       >
-        <ElapsedTicker startedAt={startedAt} endedAt={endedAt} live={live} />
+        {/* A run whose host kept no times reads as over before it began: no time beats "0s". */}
+        {!live && elapsedBetween(startedAt, endedAt) === "0s" ? null : <ElapsedTicker startedAt={startedAt} endedAt={endedAt} live={live} />}
       </span>
     </>
   );
@@ -149,7 +164,7 @@ export function RosterRowFrame({
     <div className="relative">
       {children}
       {stop ? (
-        <span className="absolute bottom-0.5 right-0.5 flex items-center [@container(min-width:36rem)]:inset-y-0 [@container(min-width:36rem)]:right-[4.25rem]">
+        <span className="absolute bottom-0.5 right-2.5 flex items-center [@container(min-width:36rem)]:inset-y-0 [@container(min-width:36rem)]:right-[4.625rem]">
           <TaskStopButton label={label} stop={stop} {...(title ? { title } : {})} />
         </span>
       ) : null}
@@ -169,7 +184,7 @@ export function RosterSection({
   live?: React.ReactNode;
 } & Omit<React.HTMLAttributes<HTMLDivElement>, "title">): React.ReactElement {
   return (
-    <div {...rest} className="flex shrink-0 items-center gap-2 px-2 pb-0.5 pt-3 text-xs font-medium text-neutral-400">
+    <div {...rest} className="flex shrink-0 items-center gap-2.5 px-4 pb-0.5 pt-3 text-xs font-medium text-neutral-400">
       <span aria-hidden className="flex w-4 shrink-0 justify-center">{icon}</span>
       <span>{title}</span>
       {live ? <span className="font-normal tabular-nums text-neutral-500">{live}</span> : null}

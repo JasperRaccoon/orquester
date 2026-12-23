@@ -121,7 +121,7 @@ export const HostCard: React.FC<HostCardProps> = ({ host, leaseCount, now, api }
                   title={draining ? "Take new devices on this host again" : "Stop placing new devices here; it is destroyed once empty"}
                   {...(resumeBlocked !== null ? { "aria-label": `Resume (${resumeBlocked})` } : {})}
                 >
-                  {busy === "drain" ? <Loader2 size={13} aria-hidden className="animate-spin" /> : draining ? <Play size={13} aria-hidden /> : <Ban size={13} aria-hidden />}
+                  {busy === "drain" ? <Loader2 size={13} aria-hidden className="animate-spin motion-reduce:animate-none" /> : draining ? <Play size={13} aria-hidden /> : <Ban size={13} aria-hidden />}
                   {draining ? "Resume" : "Drain"}
                 </Button>
               </span>
@@ -134,7 +134,7 @@ export const HostCard: React.FC<HostCardProps> = ({ host, leaseCount, now, api }
                 onClick={() => void run("warm", () => warmHostCaches(api, host))}
                 title="Build and save the caches new hosts of this kind start from"
               >
-                {busy === "warm" ? <Loader2 size={13} aria-hidden className="animate-spin" /> : <Flame size={13} aria-hidden />}
+                {busy === "warm" ? <Loader2 size={13} aria-hidden className="animate-spin motion-reduce:animate-none" /> : <Flame size={13} aria-hidden />}
                 Warm caches
               </Button>
             ) : null}
@@ -146,7 +146,7 @@ export const HostCard: React.FC<HostCardProps> = ({ host, leaseCount, now, api }
                 onClick={() => setConfirming(true)}
                 className="text-danger hover:bg-danger-soft/40 hover:text-danger"
               >
-                {busy === "destroy" ? <Loader2 size={13} aria-hidden className="animate-spin" /> : <Trash2 size={13} aria-hidden />}
+                {busy === "destroy" ? <Loader2 size={13} aria-hidden className="animate-spin motion-reduce:animate-none" /> : <Trash2 size={13} aria-hidden />}
                 Destroy
               </Button>
             ) : null}

@@ -239,15 +239,28 @@ export const TabStrip: React.FC = () => {
 
   // The active tab is always on screen: a tab opened at the end of a long
   // strip, or picked from the overflow menu, scrolls into view.
-  // So does the one a narrower strip (a resized window, an opened panel) would hide.
+  // So does the one a narrower strip (a resized window, an opened panel) would
+  // hide, unless the user had scrolled away from it.
   useEffect(() => {
     if (!activeTabId || !scroller) return undefined;
     const show = () => tabRefs.current.get(activeTabId)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     show();
     if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(show);
+    let inView = true;
+    const look = () => {
+      const tab = tabRefs.current.get(activeTabId)?.getBoundingClientRect();
+      const strip = scroller.getBoundingClientRect();
+      inView = tab !== undefined && tab.left >= strip.left - 1 && tab.right <= strip.right + 1;
+    };
+    const observer = new ResizeObserver(() => {
+      if (inView) show();
+    });
+    scroller.addEventListener("scroll", look, { passive: true });
     observer.observe(scroller);
-    return () => observer.disconnect();
+    return () => {
+      scroller.removeEventListener("scroll", look);
+      observer.disconnect();
+    };
   }, [activeTabId, tabs.length, scroller]);
 
   if (tabs.length === 0) {
@@ -344,11 +357,11 @@ export const TabStrip: React.FC = () => {
                 onClick={() => activateTab(tab.id)}
                 onDoubleClick={() => canRename && setEditingId(tab.id)}
                 onMouseDown={(event) => {
-                  // No autoscroll cursor: a middle click closes the tab.
-                  if (event.button === 1) event.preventDefault();
+                  // No autoscroll cursor: a middle click closes the tab. In its name field it pastes (Linux).
+                  if (event.button === 1 && !editing) event.preventDefault();
                 }}
                 onAuxClick={(event) => {
-                  if (event.button !== 1) return;
+                  if (event.button !== 1 || editing) return;
                   event.preventDefault();
                   void requestCloseTab(tab.id);
                 }}

@@ -1,6 +1,6 @@
 /**
  * The head of a run's view (spec §7.3): how it stands in one line — "Failed at
- * Audit", "Running Backfill", "Waiting for your decision" — the cause under it
+ * Audit", "Running Backfill", "Needs your decision" — the cause under it
  * when it failed, what started it, when and for how long (live while it runs),
  * the project it ran in — a temporary one's fate, with "Delete temp project
  * now" — and the run's actions: Decide, Retry from failed block, Retry run,
@@ -54,7 +54,7 @@ function basename(path: string): string {
 /** How the run stands, in one line, and why when it failed. */
 function headline(run: WorkflowRunSummary, blocks: Readonly<Record<string, WorkflowBlockRun>>): { title: string; cause: string | null } {
   const { label } = runStatusView(run);
-  if ((run.pendingPersonGates ?? 0) > 0) return { title: "Waiting for your decision", cause: null };
+  if ((run.pendingPersonGates ?? 0) > 0) return { title: "Needs your decision", cause: null };
   if (run.status === "running") return { title: run.current?.name ? `Running ${run.current.name}` : label, cause: null };
   if (run.status === "queued" || run.status === "skipped") return { title: label, cause: run.skipDetail ?? null };
   const error = run.error?.trim() || null;

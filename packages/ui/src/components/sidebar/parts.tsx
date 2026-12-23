@@ -26,6 +26,8 @@ export const Count: React.FC<{ children: React.ReactNode; title?: string; classN
 
 /** Room at the end of a row's name for its one action, while a mouse has it out. */
 export const ROW_ROOM = "can-hover:group-hover:pr-8";
+/** The same on a row that ends in a `Count`: the faded number already leaves most of it. */
+export const ROW_ROOM_COUNTED = "can-hover:group-hover:pr-3";
 
 /** What a row's actions cover on hover (`RowActions`): fades out as they fade in. */
 export const ROW_TRAILING = cn(

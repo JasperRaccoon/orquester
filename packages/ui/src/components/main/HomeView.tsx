@@ -183,7 +183,6 @@ export const HomeView: React.FC = () => {
   const ctx = useCurrentContext();
   const workspace = ctx?.kind === "workspace" ? ctx.key : null;
   const recents = useAppStore((s) => s.recentProjects);
-  const workspaces = useAppStore((s) => s.workspaces);
   const workspacesLoading = useAppStore((s) => s.workspacesLoading);
   const status = useAppStore((s) => s.connectionStatus);
   const setSidebarDrawer = useAppStore((s) => s.setSidebarDrawer);
@@ -262,7 +261,7 @@ export const HomeView: React.FC = () => {
     <div className="h-full overflow-y-auto overscroll-contain">
       <div className={VIEW_COLUMN}>
         <header className="space-y-4">
-          <h1 className="px-2.5 text-title font-semibold tabular-nums text-neutral-50 sm:text-display">
+          <h1 className="text-title font-semibold tabular-nums text-neutral-50 sm:text-display">
             {headline(waiting.length, agents.working.length)}
           </h1>
           <div className="flex items-center gap-2">
@@ -276,7 +275,7 @@ export const HomeView: React.FC = () => {
               )}
             >
               <Search size={15} className="shrink-0" aria-hidden />
-              <span className="min-w-0 flex-1 truncate">Go to a project or chat</span>
+              <span className="min-w-0 flex-1 truncate">Go to session or project</span>
               <span className="flex shrink-0 gap-1">
                 {shortcutKeys("mod+k").map((key) => (
                   <Kbd key={key}>{key}</Kbd>
@@ -288,7 +287,7 @@ export const HomeView: React.FC = () => {
         </header>
 
         {waiting.length > 0 ? (
-          <Section title="Waiting for you">
+          <Section title="Waiting for you" rows>
             {waiting.slice(0, allWaiting ? undefined : NOW_LIMIT).map((item) => (
               <MainRow
                 key={item.key}
@@ -313,7 +312,7 @@ export const HomeView: React.FC = () => {
         ) : null}
 
         {agents.working.length > 0 ? (
-          <Section title="Working now">
+          <Section title="Working now" rows>
             {agents.working.slice(0, allWorking ? undefined : NOW_LIMIT).map((entry) => {
               const started = formatAgo(entry.session.latestTurn?.startedAt, now);
               return (
@@ -344,12 +343,13 @@ export const HomeView: React.FC = () => {
             title="Recent projects"
             action={
               projectsShown ? null : (
-                <Button variant="ghost" size="sm" onClick={browse} className="text-neutral-400">
+                <Button variant="ghost" size="sm" onClick={browse} className="-mr-2.5 coarse:-mr-3.5 text-neutral-400">
                   <PanelLeftOpen size={13} aria-hidden />
                   All projects
                 </Button>
               )
             }
+            rows
             className="sm:grid sm:grid-cols-2 sm:gap-x-3"
           >
             {projects.slice(0, allRecent ? undefined : RECENT_LIMIT).map((project) => (
@@ -379,11 +379,12 @@ const WorkspaceTodos: React.FC<{ workspace: string }> = ({ workspace }) => {
     <Section
       title={`To-do lists in ${workspace}`}
       action={
-        <Button variant="ghost" size="sm" className="text-neutral-400" onClick={() => void createTodo("workspace", workspace)}>
+        <Button variant="ghost" size="sm" className="-mr-2.5 coarse:-mr-3.5 text-neutral-400" onClick={() => void createTodo("workspace", workspace)}>
           <Plus size={13} aria-hidden />
           New list
         </Button>
       }
+      rows
       className="sm:grid sm:grid-cols-2 sm:gap-x-3"
     >
       {lists.length === 0 ? <p className="px-2.5 py-1.5 text-ui text-neutral-500">No lists yet.</p> : null}

@@ -6,7 +6,7 @@ import type { ApprovalDecision, PendingApproval, ProviderRequestKind, ThreadItem
 
 import { cn } from "../../../lib/cn";
 import { Button } from "../../ui/button";
-import { BannerCard, Kbd } from "../primitives";
+import { BannerCard } from "../primitives";
 import { ComposerMenuRow, ComposerPopover } from "../primitives/ComposerPopover";
 import {
   approvalDetailAriaLabel,
@@ -52,11 +52,13 @@ export interface ApprovalCardProps {
  *    anyone not using a mouse. A command wraps (every part of it is part of
  *    what is approved); a diff keeps its lines and scrolls sideways; an
  *    `mcp-elicitation` renders prose.
- *  - **Approve is the one accent button, last in the row**, so Shift+Tab from
- *    the composer lands on it. Decline sits beside it; every other advertised
- *    option is in the overflow. With no advertised options the offered set is
- *    §4.3's default four, which puts "Always allow this session" and "Cancel"
- *    in that menu — it falls out of the split rather than being spelled twice.
+ *  - **Approve is the one accent button, and never the last control.** The
+ *    dock sits right before the composer, and Shift+Tab there is a habit
+ *    (Claude Code changes modes with it): it must not land one Enter away from
+ *    an approval. Decline sits beside it; every other advertised option is in
+ *    the overflow, last. With no advertised options the offered set is §4.3's
+ *    default four, which puts "Always allow this session" and "Cancel" in that
+ *    menu — it falls out of the split rather than being spelled twice.
  *  - **An option's `warning` is said on the card**, and is its button's
  *    `aria-description`. The string is the provider's own (a prompt-injection
  *    notice, typically) and is never paraphrased.
@@ -96,8 +98,8 @@ export function ApprovalCard({
   // An elicitation is prose; a diff must stay monospaced whatever the kind.
   const prose = approvalDetailIsProse(approval.requestKind) && !detail.isDiff;
   const { primary, overflow } = splitApprovalOptions(approval.options);
-  // The answer that lets it happen reads last, whatever order the provider listed them in.
-  const decisions = [...primary].sort((left, right) => Number(left.decision === "accept") - Number(right.decision === "accept"));
+  // Approve reads first, whatever order the provider listed them in: never what Shift+Tab lands on.
+  const decisions = [...primary].sort((left, right) => Number(right.decision === "accept") - Number(left.decision === "accept"));
   const warnings = [...new Set(primary.flatMap((option) => (option.warning ? [option.warning] : [])))];
   const Icon = KIND_ICON[approval.requestKind] ?? KeyRound;
 
@@ -109,14 +111,22 @@ export function ApprovalCard({
       title={label}
       description={approvalCardDescription(approval)}
       counter={pendingCount > 1 ? `1/${pendingCount}` : undefined}
-      footnote={
-        <span className="hidden items-center gap-1.5 fine:[@container(min-width:30rem)]:flex">
-          <Kbd combo="Shift+Tab" />
-          to answer from the keyboard
-        </span>
-      }
       actions={
         <>
+          {decisions.map((option) => (
+            <Button
+              key={option.decision}
+              type="button"
+              variant={option.decision === "accept" ? "default" : "secondary"}
+              disabled={isResponding}
+              aria-description={option.warning}
+              title={option.warning}
+              onClick={() => onRespond(option.decision)}
+              className={CARD_DECISION}
+            >
+              <span className="max-w-48 truncate">{option.label}</span>
+            </Button>
+          ))}
           {overflow.length > 0 ? (
             <ComposerPopover
               align="end"
@@ -159,20 +169,6 @@ export function ApprovalCard({
               }
             </ComposerPopover>
           ) : null}
-          {decisions.map((option) => (
-            <Button
-              key={option.decision}
-              type="button"
-              variant={option.decision === "accept" ? "default" : "secondary"}
-              disabled={isResponding}
-              aria-description={option.warning}
-              title={option.warning}
-              onClick={() => onRespond(option.decision)}
-              className={CARD_DECISION}
-            >
-              <span className="max-w-48 truncate">{option.label}</span>
-            </Button>
-          ))}
         </>
       }
     >

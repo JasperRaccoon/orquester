@@ -1,6 +1,6 @@
 import React from "react";
 import { ArrowLeft, CalendarClock, ChevronRight, Layers, ListTodo, Paperclip, Plus, Undo2, UserRound } from "lucide-react";
-import type { InteractionMode } from "@orquester/api/agent-chat";
+import { RUNTIME_MODE_LABELS, type InteractionMode } from "@orquester/api/agent-chat";
 
 import { cn } from "../../../lib/cn";
 import type { RewindTarget } from "../../../lib/agent-chat/rewind.logic";
@@ -11,9 +11,12 @@ import {
   accountBlockedReason,
   AccountMenu,
   accountPickable,
+  RUNTIME_MODE_ICONS,
+  RuntimeModeRows,
   ToggleRow,
   type AccountChipProps,
-  type RequestedControl
+  type RequestedControl,
+  type RuntimeModeChipProps
 } from "./ComposerChips";
 import { SchedulePanel, type ComposerSchedule } from "./ComposerSchedule";
 import { profileBlockedReason, profileChoice, ProfileMenu, type ProfileChipProps } from "./ProfileChip";
@@ -28,6 +31,8 @@ export interface ComposerAddMenuProps {
   schedule: ComposerSchedule | null;
   /** The rewind picker (§5.5); absent while there is nothing to go back to. */
   rewind: { targets: readonly RewindTarget[]; enabled: boolean; onRewind: (target: RewindTarget) => void } | null;
+  /** The access level's page; absent while its own chip is in the row. */
+  permissions: Pick<RuntimeModeChipProps, "mode" | "onChange"> | null;
   /** Plan mode's switch. Absent where the provider has none. */
   plan: { on: boolean; onChange: (mode: InteractionMode) => void } | null;
   /** The profile's page; absent when none applies. */
@@ -38,11 +43,12 @@ export interface ComposerAddMenuProps {
   requested: RequestedControl;
 }
 
-type Page = "root" | "schedule" | "rewind" | "profile" | "account";
+type Page = "root" | "schedule" | "rewind" | "mode" | "profile" | "account";
 
 const PAGE_TITLES: Record<Exclude<Page, "root">, string> = {
   schedule: "Send later",
   rewind: "Rewind to an earlier message",
+  mode: "Permissions",
   profile: "Agent Profile",
   account: "Account"
 };
@@ -63,6 +69,7 @@ export function ComposerAddMenu({
   attachmentsFull,
   schedule,
   rewind,
+  permissions,
   plan,
   profile,
   account,
@@ -71,10 +78,12 @@ export function ComposerAddMenu({
 }: ComposerAddMenuProps): React.ReactElement {
   const [page, setPage] = React.useState<Page>("root");
   const accountBlocked = account ? accountBlockedReason(account) : null;
+  const PermissionsIcon = RUNTIME_MODE_ICONS[permissions?.mode ?? "approval-required"];
   const profileBlocked = profile ? profileBlockedReason(profile) : null;
   const tokens = [
     "attach",
     ...(rewind?.enabled ? ["rewind"] : []),
+    ...(permissions ? ["mode"] : []),
     ...(plan ? ["plan"] : []),
     ...(account && accountPickable(account) && accountBlocked === null ? ["account"] : [])
   ];
@@ -95,7 +104,7 @@ export function ComposerAddMenu({
             const wanted = requested.current;
             if (wanted === "attach") return onAttach();
             if (wanted === "plan" && plan) return plan.onChange(plan.on ? "default" : "plan");
-            setPage(wanted === "rewind" || wanted === "account" ? wanted : "root");
+            setPage(wanted === "rewind" || wanted === "mode" || wanted === "account" ? wanted : "root");
             triggerProps.onClick();
           }}
           className={COMPOSER_ICON_BUTTON}
@@ -166,7 +175,16 @@ export function ComposerAddMenu({
                 }}
               />
             ) : null}
-            {profile || account ? <ComposerMenuSeparator /> : null}
+            {profile || account || permissions ? <ComposerMenuSeparator /> : null}
+            {permissions ? (
+              <ComposerMenuRow
+                icon={<PermissionsIcon size={14} aria-hidden />}
+                trailing={<Current>{RUNTIME_MODE_LABELS[permissions.mode]}</Current>}
+                onClick={() => setPage("mode")}
+              >
+                Permissions
+              </ComposerMenuRow>
+            ) : null}
             {profile ? (
               <ComposerMenuRow
                 icon={<Layers size={14} aria-hidden />}
@@ -217,6 +235,7 @@ export function ComposerAddMenu({
                 }}
               />
             ) : null}
+            {page === "mode" && permissions ? <RuntimeModeRows {...permissions} close={close} /> : null}
             {page === "profile" && profile ? <ProfileMenu {...profile} close={close} /> : null}
             {page === "account" && account ? <AccountMenu {...account} close={close} /> : null}
           </>

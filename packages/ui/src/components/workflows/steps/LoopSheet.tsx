@@ -6,7 +6,7 @@
  */
 
 import React from "react";
-import { IterationCcw } from "lucide-react";
+import { ArrowRight, IterationCcw } from "lucide-react";
 
 import type { Workflow, WorkflowProblem } from "@orquester/api";
 
@@ -33,10 +33,9 @@ export const LoopEdgeSheet: React.FC<{
       onClose={onClose}
       label={edge.loop ? `Loop from ${source} back to ${target}` : `Connection from ${source} to ${target}`}
       title={edge.loop ? "Loop" : "Connection"}
-      subtitle={edge.loop ? `${source} goes back to ${target}` : `${source} leads to ${target}`}
       leading={
         <span aria-hidden className="flex h-8 w-8 items-center justify-center rounded-md bg-neutral-800/80 text-neutral-200">
-          <IterationCcw size={16} />
+          {edge.loop ? <IterationCcw size={16} /> : <ArrowRight size={16} />}
         </span>
       }
       level={1}

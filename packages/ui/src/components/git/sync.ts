@@ -17,6 +17,53 @@ export function nextSync(status: GitStatusResponse | null): { op: SyncOp; label:
   return { op: "fetch", label: "Fetch" };
 }
 
+export interface GitProblem {
+  title: string;
+  /** What to do about it. */
+  hint?: string;
+  /** The step that fixes it, offered as a button. */
+  next?: SyncOp;
+}
+
+const PROBLEMS: ReadonlyArray<{ when: RegExp; problem: GitProblem }> = [
+  {
+    when: /non-fast-forward|\(fetch first\)/i,
+    problem: { title: "The remote has commits you don't have yet", hint: "Pull them, then push again.", next: "pull" }
+  },
+  {
+    when: /divergent branches|not possible to fast-forward/i,
+    problem: {
+      title: "Your branch and the remote have both moved on",
+      hint: "Join them in a terminal: git pull --rebase puts your commits on top, git pull --no-rebase merges."
+    }
+  },
+  {
+    when: /would be overwritten by|commit your changes or stash them/i,
+    problem: { title: "Some of your changes are in the way", hint: "Commit or stash them, then try again." }
+  },
+  {
+    when: /automatic merge failed|fix conflicts/i,
+    problem: { title: "Both sides changed the same lines", hint: "Resolve the files with conflicts below, then commit." }
+  },
+  {
+    when: /authentication failed|permission denied|could not read username|invalid username or/i,
+    problem: { title: "The remote refused this account", hint: "Check the account this workspace uses in Settings, Git hosting." }
+  },
+  {
+    when: /could not resolve host|connection (refused|timed out|reset)|failed to connect|does not appear to be a git repository|could not read from remote/i,
+    problem: { title: "Can't reach the remote", hint: "Check its address and your connection, then try again." }
+  }
+];
+
+/** Git's failure in words that say what to do. What it does not know keeps git's own first line. */
+export function gitProblem(message: string): GitProblem {
+  const known = PROBLEMS.find(({ when }) => when.test(message));
+  if (known) return known.problem;
+  const lines = message.split("\n").map((line) => line.trim()).filter(Boolean);
+  const line = lines.find((text) => /^(fatal|error):/i.test(text)) ?? lines[0] ?? "Git could not finish";
+  return { title: line.replace(/^(fatal|error):\s*/i, "") };
+}
+
 export interface CommitRef {
   name: string;
   kind: "current" | "branch" | "remote" | "tag";

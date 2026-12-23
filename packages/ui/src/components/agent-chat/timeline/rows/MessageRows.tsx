@@ -232,7 +232,11 @@ function QuotedBodyText({ text }: { text: string }): React.ReactElement {
           // eslint-disable-next-line react/no-array-index-key
           key={index}
           data-user-quote="true"
-          className="mb-2 whitespace-normal border-l-2 border-[color:var(--ac-ub-line,rgb(var(--n-600)))] pl-3 last:mb-0"
+          className={cn(
+            "whitespace-normal border-l-2 border-[color:var(--ac-ub-line,rgb(var(--n-600)))] pl-3",
+            // Not `last:`: the text after the last quote is no element.
+            (index < split.quotes.length - 1 || split.body.length > 0) && "mb-2"
+          )}
         >
           <ChatMarkdown
             text={quote}

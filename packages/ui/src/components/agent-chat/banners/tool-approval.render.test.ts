@@ -174,3 +174,17 @@ test("the dock shows the oldest card with its counter, after a provider approval
   const behind = renderToStaticMarkup(createElement(ChatBannerDock, { ...dockProps, approvals: [providerApproval], toolApprovals: [first] }));
   assert.doesNotMatch(behind, /data-tool-approval=/);
 });
+
+test("Shift+Tab from the composer never lands on a control that grants access", () => {
+  // The dock sits just before the composer, so that is the card's last enabled button.
+  const lastButton = (html: string): string =>
+    (html.match(/<button\b[^>]*>.*?<\/button>/gs) ?? []).filter((button) => !/^<button\b[^>]*\bdisabled=""/.test(button)).at(-1) ?? "";
+  const grants = /approve|allow|remember|always|data-approve/i;
+  const provider = { requestId: "p1", requestKind: "command" as const, createdAt: "2026-10-15T09:00:00.000Z", detail: "make" };
+  const command = lastButton(renderToStaticMarkup(createElement(ChatBannerDock, { ...dockProps, approvals: [provider] })));
+  assert.ok(command);
+  assert.doesNotMatch(command, grants);
+  const tool = lastButton(render({ card: card({ grantOptions: ["session"] }) }));
+  assert.ok(tool);
+  assert.doesNotMatch(tool, grants);
+});

@@ -456,7 +456,7 @@ export const StorageView: React.FC = () => {
   const menuItems = (node: StorageNode): ContextMenuItem[] => {
     // Synthetic blocks ("smaller", "other", "unaccounted") stand for their folder: only its path.
     if (node.kind !== "dir" && node.kind !== "file") {
-      return [{ label: "Copy Folder Path", icon: <ClipboardCopy size={14} />, onClick: () => void copyText(node.path) }];
+      return [{ label: "Copy folder path", icon: <ClipboardCopy size={14} />, onClick: () => void copyText(node.path) }];
     }
     const actions = node.actions;
     const refused = (reason: string | null | undefined) =>
@@ -475,17 +475,17 @@ export const StorageView: React.FC = () => {
     }
     items.push(
       {
-        label: node.kind === "dir" ? "Download as Zip" : "Download",
+        label: node.kind === "dir" ? "Download as zip" : "Download",
         icon: node.kind === "dir" ? <FolderDown size={14} /> : <Download size={14} />,
         onClick: () => void downloadNode(api, node).catch((error: unknown) => setActionError(errorText(error))),
         ...refused(actions?.download)
       },
       {
-        label: "Copy Relative Path",
+        label: "Copy relative path",
         icon: <Copy size={14} />,
         onClick: () => void copyText(relativeToVolume(volume.id, node.path))
       },
-      { label: "Copy Full Path", icon: <ClipboardCopy size={14} />, onClick: () => void copyText(node.path) },
+      { label: "Copy full path", icon: <ClipboardCopy size={14} />, onClick: () => void copyText(node.path) },
       { label: "Rename", icon: <Pencil size={14} />, onClick: () => setRenaming(node), ...refused(actions?.rename) },
       {
         label: "Delete",

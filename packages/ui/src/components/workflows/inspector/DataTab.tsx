@@ -31,15 +31,14 @@ import {
   pinnableValue,
   testStartedNote
 } from "../../../lib/workflows/inspector-data";
-import { blockStatusView, runStatusView } from "../../../lib/workflows/run-view";
-import { ActivityPulse } from "../../ui/activity-pulse";
+import { blockElapsedMs, blockStatusView, formatStepDuration, runStatusView, type StatusView } from "../../../lib/workflows/run-view";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { SkeletonRows } from "../../ui/skeleton";
 import { usePhoneLayout } from "../phone/phone-context";
 import { JsonTree } from "../runs/JsonTree";
-import { StatusGlyph, useNow } from "../runs/shared";
+import { StatusGlyph, statusText, useNow } from "../runs/shared";
 import { Callout, CopyChip, Disclosure, SmallButton, TextArea } from "../ui/controls";
 import { GuideItems, GuideSections, GuideText } from "../ui/GuideText";
 import { GateRunSection } from "../gates/GateDecision";
@@ -121,12 +120,11 @@ const UseItsData: React.FC = () => {
 };
 
 /** A run's or a block's state: running work moves the way it does everywhere, the rest is its glyph. */
-const State: React.FC<{ view: { icon: React.ComponentProps<typeof StatusGlyph>["icon"]; tone: React.ComponentProps<typeof StatusGlyph>["tone"]; label: string } }> = ({
-  view
-}) => (
+/** How the block (or the run) went, as the run views say it. */
+const State: React.FC<{ view: StatusView; asks: boolean }> = ({ view, asks }) => (
   <span className="inline-flex items-center gap-1.5">
-    {view.icon === "running" ? <ActivityPulse /> : <StatusGlyph icon={view.icon} tone={view.tone} size={14} />}
-    <span className="font-medium text-neutral-100">{view.label}</span>
+    <StatusGlyph icon={view.icon} size={14} asks={asks} />
+    <span className={cn("font-medium", asks ? "text-warn" : statusText(view))}>{view.label}</span>
   </span>
 );
 
@@ -136,8 +134,9 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
   const runs = useWorkflowRuns(workflow.id);
   const latest: WorkflowRunSummary | undefined = runs.runs[0];
   const run = useWorkflowRun(latest?.id ?? null);
-  const now = useNow(false);
   const block = run?.blocks[node.id];
+  const live = block?.status === "running" || block?.status === "waiting";
+  const now = useNow(live);
   const pinned = workflow.pinned?.[node.id];
   const hasPin = workflow.pinned !== undefined && node.id in workflow.pinned;
   const pinnable = canPin(node);
@@ -325,9 +324,11 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-neutral-400">
-              <State view={blockView ?? runView} />
+              <State view={blockView ?? runView} asks={block?.status === "waiting" && (node.type === "gate" || block.gateId !== undefined)} />
               {block && block.attempt > 1 ? <span>after {block.attempt} tries</span> : null}
-              <span>{formatAgo(latest.startedAt ?? latest.queuedAt, now)}</span>
+              <span className="tabular-nums">
+                {live ? `for ${formatStepDuration(blockElapsedMs(block, now))}` : formatAgo(latest.startedAt ?? latest.queuedAt, now)}
+              </span>
               {latest.test ? <Badge>Test run</Badge> : null}
               {block?.pinned ? <Badge>Pinned output</Badge> : null}
               {onOpenRun ? (

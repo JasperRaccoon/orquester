@@ -327,14 +327,8 @@ export const AgentProfilePanel: React.FC<RightRailPanelProps> = ({ sessionId, va
       />
       <ConfirmDialog
         open={!sheet && pendingDelete !== null}
-        title={`Delete ${pendingDelete ? PROFILE_ITEM_KIND_LABELS[pendingDelete.kind].one.toLowerCase().replace(/^mcp/, "MCP") : "item"}`}
-        message={
-          <>
-            Delete <span className="font-medium text-neutral-200">{pendingDelete?.name}</span> from{" "}
-            {AGENT_PROFILE_AGENT_LABELS[agent]}? It is removed from the agent's own files for every account; a backup
-            is kept.
-          </>
-        }
+        title={`Delete the ${pendingDelete ? PROFILE_ITEM_KIND_LABELS[pendingDelete.kind].one.toLowerCase().replace(/^mcp/, "MCP") : "item"} “${pendingDelete?.name ?? ""}”?`}
+        message={`It is removed from ${AGENT_PROFILE_AGENT_LABELS[agent]}'s own files, for every account. A backup is kept.`}
         confirmLabel="Delete"
         onCancel={() => setPendingDelete(null)}
         onConfirm={confirmDelete}
@@ -374,9 +368,7 @@ const CopyConflictDialog: React.FC<{
         <Button variant="secondary" onClick={() => onResolve("keep-both")}>
           Keep both
         </Button>
-        <Button onClick={() => onResolve("replace")}>
-          Replace
-        </Button>
+        <Button onClick={() => onResolve("replace")}>Replace</Button>
       </div>
     </div>
   </Modal>

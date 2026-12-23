@@ -256,14 +256,14 @@ export const ProfileEditorView: React.FC<ProfileEditorViewProps> = (props) => {
         aria-busy={profile === null && props.loadError === null ? true : undefined}
         className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3 short:flex-none short:overflow-visible"
       >
-        {props.notice !== null ? <NoticeLine notice={props.notice} sheet={sheet} onDismiss={actions.dismissNotice} /> : null}
+        {props.notice !== null ? <NoticeLine notice={props.notice} onDismiss={actions.dismissNotice} /> : null}
         {profile === null ? (
           props.loadError !== null ? (
             <RailEmptyState
               title="Couldn't load the profile"
               hint={props.loadError}
               action={
-                <Button type="button" size="sm" variant="outline" onClick={actions.retry} className={cn(sheet ? "h-10" : "coarse:h-10")}>
+                <Button type="button" size="sm" variant="secondary" onClick={actions.retry} className={cn(sheet ? "h-10" : "coarse:h-10")}>
                   Retry
                 </Button>
               }

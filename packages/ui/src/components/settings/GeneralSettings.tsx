@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import type { SelfUpdateStatusResponse } from "@orquester/api";
 import { Bell, Download, Loader2, RefreshCw } from "lucide-react";
+import { cn } from "../../lib/cn";
 import { disablePush, enablePush, getSubscription, pushSupported } from "../../lib/push";
 import { ActivityPulse, Button, Switch } from "../ui";
 import { useApi, useOrquester } from "../../context/orquester-context";
@@ -104,8 +105,8 @@ export const GeneralSettings: React.FC = () => {
             )
           }
         />
-        {active && <ServerVersionRow key={active.id} />}
-        {active && <UpdatesRow key={active.id} connectionId={active.id} />}
+        {active && <ServerVersionRow key={`version:${active.id}`} />}
+        {active && <UpdatesRow key={`updates:${active.id}`} connectionId={active.id} />}
         {runtime === "web" && (
           <SettingRow
             label="Reload app"
@@ -428,7 +429,13 @@ const UpdatesRow: React.FC<{ connectionId: string }> = ({ connectionId }) => {
           </Badge>
         ) : (
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="ghost" disabled={checking || starting} onClick={() => void checkNow()}>
+            <Button
+              size="sm"
+              variant="ghost"
+              className={cn(!(canStart && from) && "-mr-2.5 coarse:-mr-3.5")}
+              disabled={checking || starting}
+              onClick={() => void checkNow()}
+            >
               {checking ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Check now
             </Button>
             {canStart && from && (

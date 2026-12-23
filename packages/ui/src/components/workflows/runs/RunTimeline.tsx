@@ -13,10 +13,11 @@
 
 import React, { useMemo } from "react";
 import { CornerDownRight, Pin, Repeat2 } from "lucide-react";
-import { isRunActive, type WorkflowBlockRun } from "@orquester/api";
+import { isRunActive, type WorkflowBlockRun, type WorkflowNode } from "@orquester/api";
 
 import type { WorkflowRunEntry } from "../../../lib/workflows/store";
 import { cn } from "../../../lib/cn";
+import { accentClass, blockAgent } from "../../../lib/workflows/catalog-ui";
 import { passChips, type PassChip } from "../../../lib/workflows/passes";
 import {
   blockErrorKindLabel,
@@ -29,6 +30,7 @@ import {
 import { RailNotice } from "../../right-rail/primitives";
 import { Badge } from "../../ui/badge";
 import { SkeletonRows } from "../../ui/skeleton";
+import { blockGlyph } from "../AddBlockMenu";
 import { FOCUS_RING, StatusGlyph, type RunsVariant } from "./shared";
 
 export interface RunTimelineProps {
@@ -143,6 +145,7 @@ export const RunTimeline: React.FC<RunTimelineProps> = ({
           key={item.key}
           item={item}
           block={item.kind === "step" ? entry.blocks[item.nodeId] : undefined}
+          node={definition.nodes.find((candidate) => candidate.id === item.nodeId)}
           span={span}
           now={now}
           last={index === items.length - 1}
@@ -161,6 +164,7 @@ const INDENT = 18;
 const TimelineRow: React.FC<{
   item: TimelineItem;
   block: WorkflowBlockRun | undefined;
+  node: WorkflowNode | undefined;
   span: Span | null;
   now: number;
   last: boolean;
@@ -168,7 +172,7 @@ const TimelineRow: React.FC<{
   selected: boolean;
   onSelect: (nodeId: string, pass?: number) => void;
   passes: PassChip[] | null;
-}> = ({ item, block, span, now, last, sheet, selected, onSelect, passes }) => {
+}> = ({ item, block, node, span, now, last, sheet, selected, onSelect, passes }) => {
   const indent = item.depth * INDENT;
   if (item.kind === "join-ref") {
     return (
@@ -195,7 +199,6 @@ const TimelineRow: React.FC<{
   const duration = formatStepDuration(item.durationMs);
   const latestPass = passes?.find((chip) => chip.latest);
   const facts = [
-    blockTypeLabel(item.type),
     ...(item.account ? [item.account] : []),
     ...(latestPass ? [`pass ${latestPass.pass}`] : []),
     ...(item.attempt > 1 ? [`attempt ${item.attempt}`] : []),
@@ -234,10 +237,15 @@ const TimelineRow: React.FC<{
           )}
         >
           <span className="flex h-5 w-4 shrink-0 items-center justify-center">
-            <StatusGlyph icon={item.view.icon} size={15} asks={asks} />
+            <StatusGlyph icon={item.view.icon} size={15} asks={asks} className={cn(muted && "opacity-60")} />
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-2">
+              {/* The block as it looks on the canvas: its glyph in its colour. */}
+              <span title={blockTypeLabel(item.type)} className={cn("shrink-0 text-[rgb(var(--wf-accent))]", accentClass(item.type), muted && "opacity-50")}>
+                {blockGlyph(item.type, node ? blockAgent(node) : undefined, 14)}
+                <span className="sr-only">{blockTypeLabel(item.type)}</span>
+              </span>
               <span className="flex min-w-0 flex-1 items-baseline gap-2">
                 <span
                   className={cn(

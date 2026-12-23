@@ -476,7 +476,10 @@ const ProjectMain: React.FC<{ hidden: boolean }> = ({ hidden }) => {
                     active ? "text-neutral-50" : "text-neutral-400 can-hover:group-hover/cell:text-neutral-200",
                     grid ? "flex" : "hidden"
                   )}
-                  onDoubleClick={() => setViewMode("tabs")}
+                  onDoubleClick={(event) => {
+                    // Two quick clicks on one of its buttons are that button's.
+                    if (!(event.target instanceof Element && event.target.closest("button"))) setViewMode("tabs");
+                  }}
                 >
                   <span className="shrink-0">{cellIcon(tab)}</span>
                   <span className="min-w-0 flex-1 truncate text-xs font-medium" title={cellTitle(tab)}>

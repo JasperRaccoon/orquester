@@ -31,7 +31,7 @@ import type { DeviceThumbnailRequest } from "./use-device-thumbnail";
 /** How often uptimes, costs and "ago" times move. */
 const CLOCK_MS = 15_000;
 
-const LEASE_GRID = "grid grid-cols-1 gap-1 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]";
+const LEASE_GRID = "grid grid-cols-1 gap-1 sm:grid-cols-[repeat(auto-fill,minmax(340px,1fr))]";
 
 export interface DevicesFleetViewProps {
   /** Tests and the dev harness: the thumbnails' clock and fetch. */
@@ -103,8 +103,8 @@ const FleetError: React.FC<{ message: string; onRetry: () => void; retrying: boo
       title="Couldn't load the devices"
       description={message}
       action={
-        <Button variant="secondary" size="sm" onClick={onRetry} disabled={retrying}>
-          {retrying ? <Loader2 size={13} aria-hidden className="animate-spin" /> : <RotateCw size={13} aria-hidden />}
+        <Button size="sm" onClick={onRetry} disabled={retrying}>
+          {retrying ? <Loader2 size={13} aria-hidden className="animate-spin motion-reduce:animate-none" /> : <RotateCw size={13} aria-hidden />}
           Try again
         </Button>
       }

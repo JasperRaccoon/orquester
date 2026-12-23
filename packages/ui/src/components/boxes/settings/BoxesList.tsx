@@ -6,7 +6,7 @@ import { cn } from "../../../lib/cn";
 import { useAppStore } from "../../../store/app";
 import { boxesErrorText } from "../../../lib/boxes/errors";
 import { useNow } from "../../../lib/boxes/hooks";
-import { destroyBox, useBoxes, useBoxesLoaded } from "../../../lib/boxes/store";
+import { destroyBox, useBoxes, useBoxesLoaded, useBoxesTotals } from "../../../lib/boxes/store";
 import { ActivityPulse, Button, ConfirmDialog, Modal, ModalCloseButton, Skeleton } from "../../ui";
 import { EmptyState, RowsSkeleton, SettingsSection } from "../../settings/primitives";
 import { LentAccountsSection } from "../surfaces/LentAccountsSection";
@@ -22,6 +22,7 @@ import {
   listedBoxes,
   setupProgress
 } from "./boxes-list.logic";
+import { totalsLine } from "./providers.logic";
 
 const STEP_ICON: Record<BoxSetupStepState, React.ReactNode> = {
   pending: <Circle size={12} className="text-neutral-600" />,
@@ -38,6 +39,7 @@ const TICK_MS = 60_000;
 export const BoxesList: React.FC<{ runningOnly?: boolean }> = ({ runningOnly = false }) => {
   const boxes = useBoxes();
   const loaded = useBoxesLoaded();
+  const line = totalsLine(useBoxesTotals());
   const now = useNow(TICK_MS);
   const listed = listedBoxes(boxes, now, runningOnly);
   const [logFor, setLogFor] = useState<BoxSummary | null>(null);
@@ -60,7 +62,11 @@ export const BoxesList: React.FC<{ runningOnly?: boolean }> = ({ runningOnly = f
   };
 
   return (
-    <SettingsSection title="Boxes" description="Each bills until it is destroyed. Costs are estimates: uptime × the hourly price at creation.">
+    <SettingsSection
+      title="Boxes"
+      description="Costs are estimates: uptime × the hourly price at creation."
+      actions={line ? <span className="text-xs tabular-nums text-neutral-400">{line}</span> : undefined}
+    >
       {!loaded ? (
         <RowsSkeleton rows={2} label="Loading boxes" />
       ) : listed.length === 0 ? (
@@ -158,7 +164,7 @@ const BoxRow: React.FC<{
               aria-label={`${destroyBoxLabel(box)} ${boxTitle(box)}`}
               onClick={onDestroy}
             >
-              {destroying && <Loader2 size={12} className="animate-spin" />}
+              {destroying && <Loader2 size={12} className="animate-spin motion-reduce:animate-none" />}
               {destroyBoxLabel(box)}
             </Button>
           )}

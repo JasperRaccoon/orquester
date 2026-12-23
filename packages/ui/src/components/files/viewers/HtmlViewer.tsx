@@ -4,7 +4,7 @@ import { Editor } from "../Editor";
 import { FileHeader, SaveButton, TextFileStatus, ViewerMessage, ViewSwitch } from "../FileHeader";
 import { useFileText } from "../../../hooks";
 import { rewriteSelfAnchors } from "../../../lib/html-preview";
-import { baseName, useSourceOnJump, type TextViewerProps } from "./text-viewer";
+import { baseName, isBinaryText, useSourceOnJump, type TextViewerProps } from "./text-viewer";
 
 /**
  * HTML viewer with a Preview | Source toggle. Preview renders the file in a
@@ -19,7 +19,8 @@ export const HtmlViewer: React.FC<TextViewerProps> = ({ path, onBack, ...jump })
   const [view, setView] = useState<"preview" | "source">(jump.jumpToLine != null ? "source" : "preview");
   const file = useFileText(path);
   const { content, setContent, original, truncated, state, save } = file;
-  const dirty = !truncated && content !== original;
+  const locked = truncated || isBinaryText(content);
+  const dirty = !locked && content !== original;
   useSourceOnJump(jump, () => setView("source"));
   // Render the preview from a blob: URL so the document has a real URL: in-page
   // #anchors scroll, and relative links resolve within the blob: scheme rather
@@ -71,7 +72,7 @@ export const HtmlViewer: React.FC<TextViewerProps> = ({ path, onBack, ...jump })
           />
         )}
         {state === "idle" && view === "source" && (
-          <Editor filename={name} value={content} readOnly={truncated} {...jump} onChange={setContent} onSave={() => void save()} />
+          <Editor filename={name} value={content} readOnly={locked} {...jump} onChange={setContent} onSave={() => void save()} />
         )}
       </div>
     </>

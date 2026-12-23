@@ -122,8 +122,8 @@ export const PALETTE_GROUPS: readonly PaletteGroup[] = [
   { id: "triggers", label: "Triggers", types: ["trigger.manual", "trigger.schedule", "trigger.git"] },
   { id: "agents", label: "Agents", types: ["agent"] },
   { id: "code", label: "Code", types: ["code", "shell"] },
-  { id: "flow", label: "Flow", types: ["if", "switch", "gate", "merge", "wait", "stop", "workflow", "note"] },
-  { id: "integrations", label: "Integrations", types: ["http"] }
+  { id: "integrations", label: "Integrations", types: ["http"] },
+  { id: "flow", label: "Flow", types: ["if", "switch", "gate", "merge", "wait", "stop", "workflow", "note"] }
 ];
 
 /** Words a search also matches, beyond the title and description. */

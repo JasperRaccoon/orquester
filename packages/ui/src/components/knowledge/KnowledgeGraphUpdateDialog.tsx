@@ -110,7 +110,7 @@ const UpdateDialog: React.FC<KnowledgeGraphUpdateDialogProps & { offer: Knowledg
             <ModeCard
               selected={!mirror}
               disabled={busy}
-              title="Keep their own"
+              title="Keep mine"
               description="The file’s documents are brought up to date; documents saved here stay and are linked on top."
               onSelect={() => setMode("keep-own")}
             />

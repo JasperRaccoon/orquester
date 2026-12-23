@@ -95,7 +95,11 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
   const sheet = variant === "sheet";
   const disabledReason = switchDisabledReason(item);
   const owner = manageInAgent(item);
-  const secondLine = profileItemSecondLine(item);
+  const name = profileItemDisplayName(item);
+  const detail = profileItemSecondLine(item);
+  // A hook is told apart by when it runs; the commands of one list often read alike.
+  const eventFirst = item.kind === "hook" && detail.length > 0;
+  const secondLine = eventFirst ? name : detail;
   const menuButton = cn(
     "inline-flex shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100",
     sheet ? "h-10 w-10" : "h-7 w-7 coarse:h-10 coarse:w-10"
@@ -109,7 +113,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
       aria-busy={props.busy ? true : undefined}
       className={cn(
         railCardClass(false),
-        props.highlighted && "border-transparent bg-accent-solid/15"
+        props.highlighted && "bg-accent-solid/15"
       )}
     >
       <div className={cn("flex items-center gap-1 pr-1", sheet ? "min-h-14" : "min-h-12")}>
@@ -132,8 +136,8 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
                 <span className="sr-only">(locked)</span>
               </span>
             ) : null}
-            <span title={item.name} className="min-w-0 truncate text-ui font-medium text-neutral-100">
-              {profileItemDisplayName(item)}
+            <span title={eventFirst ? detail : item.name} className="min-w-0 truncate text-ui font-medium text-neutral-100">
+              {eventFirst ? detail : name}
             </span>
             {!item.enabled ? <span className="sr-only">(off)</span> : null}
             {item.source.type !== "user" ? (
@@ -145,7 +149,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
             {props.busy ? <Loader2 size={12} aria-hidden className="shrink-0 animate-spin text-neutral-500 motion-reduce:animate-none" /> : null}
           </span>
           {secondLine.length > 0 ? (
-            <span title={secondLine} className="mt-0.5 block truncate text-xs leading-4 text-neutral-400">
+            <span title={eventFirst ? item.name : secondLine} className="mt-0.5 block truncate text-xs leading-4 text-neutral-400">
               {secondLine}
             </span>
           ) : null}
@@ -167,7 +171,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
           <AdaptiveMenu
             align="right"
             width="w-56"
-            title={profileItemDisplayName(item)}
+            title={name}
             focusOnOpen
             triggerClassName={cn("shrink-0 rounded-md", FOCUS_RING)}
             trigger={
@@ -256,7 +260,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
+                  variant="secondary"
                   disabled={props.busy}
                   title={`Trust ${item.name} as it is now`}
                   onClick={props.onTrust}
@@ -270,7 +274,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
+                  variant="secondary"
                   title={`Copy ${item.path}`}
                   onClick={props.onCopyPath}
                   className={cn("shrink-0 gap-1 px-2", sheet ? "h-10" : "h-6 coarse:h-10")}
@@ -312,14 +316,14 @@ const RowConfirm: React.FC<ProfileItemRowProps & { confirm: ProfileRowConfirm; s
         role="group"
         aria-label={`Delete ${item.name}`}
         onKeyDown={onKeyDown}
-        className="mx-2 mb-2 animate-fade-in space-y-2.5 rounded-lg bg-neutral-800/60 p-3 motion-reduce:animate-none"
+        className="mx-2 mb-2 animate-fade-in space-y-2.5 pt-1 motion-reduce:animate-none"
       >
-        <p className="break-words text-xs leading-5 text-neutral-300">
+        <p className="text-ui leading-5 text-neutral-200 [overflow-wrap:anywhere]">
           Delete <span className="font-medium text-neutral-100">{item.name}</span> from{" "}
           {AGENT_PROFILE_AGENT_LABELS[agent]}? A backup of the file is kept.
         </p>
         <div className="grid grid-cols-2 gap-2">
-          <Button type="button" variant="outline" autoFocus onClick={onCancelConfirm} className={button}>
+          <Button type="button" variant="secondary" autoFocus onClick={onCancelConfirm} className={button}>
             Cancel
           </Button>
           <Button
@@ -340,9 +344,9 @@ const RowConfirm: React.FC<ProfileItemRowProps & { confirm: ProfileRowConfirm; s
       role="group"
       aria-label={`${target} already has ${item.name}`}
       onKeyDown={onKeyDown}
-      className="mx-2 mb-2 animate-fade-in space-y-2.5 rounded-lg bg-neutral-800/60 p-3 motion-reduce:animate-none"
+      className="mx-2 mb-2 animate-fade-in space-y-2.5 pt-1 motion-reduce:animate-none"
     >
-      <p className="break-words text-xs leading-5 text-neutral-300">
+      <p className="text-ui leading-5 text-neutral-200 [overflow-wrap:anywhere]">
         {target} already has <span className="font-medium text-neutral-100">{item.name}</span>. Replace it, or keep
         both (the copy gets a new name)?
       </p>
@@ -350,7 +354,7 @@ const RowConfirm: React.FC<ProfileItemRowProps & { confirm: ProfileRowConfirm; s
         <Button type="button" onClick={() => onResolveConflict("replace")} className={button}>
           Replace
         </Button>
-        <Button type="button" variant="outline" onClick={() => onResolveConflict("keep-both")} className={button}>
+        <Button type="button" variant="secondary" onClick={() => onResolveConflict("keep-both")} className={button}>
           Keep both
         </Button>
         <Button type="button" variant="ghost" autoFocus onClick={onCancelConfirm} className={button}>

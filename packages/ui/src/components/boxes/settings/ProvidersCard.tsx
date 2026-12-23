@@ -9,7 +9,6 @@ import {
   prepareBoxWindowsImage,
   removeBoxProviderCredentials,
   saveBoxProviderCredentials,
-  useBoxesTotals,
   useBoxProviders
 } from "../../../lib/boxes/store";
 import { Button, ConfirmDialog, Input, Textarea } from "../../ui";
@@ -27,20 +26,17 @@ import {
   providerConfigured,
   providerStatusView,
   providerSubline,
-  totalsLine,
   windowsImageView,
   type CredentialValues
 } from "./providers.logic";
 
 /**
- * The Providers card: the totals line, one row per provider (clicking opens
+ * The Providers card: one row per provider (clicking opens
  * its credentials form), and the Blacksmith macOS checklist.
  */
 export const ProvidersCard: React.FC = () => {
   const providers = useBoxProviders();
-  const totals = useBoxesTotals();
   const [openId, setOpenId] = useState<BoxProviderId | null>(null);
-  const line = totalsLine(totals);
   const rows = keyProviders(providers);
   const blacksmith = providers?.find((provider) => provider.id === BLACKSMITH_PROVIDER_ID) ?? null;
 
@@ -48,7 +44,6 @@ export const ProvidersCard: React.FC = () => {
     <SettingsSection
       title="Providers"
       description="Where boxes are rented. Connect one with its API key."
-      actions={line ? <span className="text-xs tabular-nums text-neutral-400">{line}</span> : undefined}
     >
       {providers === null ? (
         <RowsSkeleton rows={4} icon label="Loading providers" />
@@ -111,18 +106,21 @@ const ProviderRow: React.FC<{
           <ProviderTile provider={provider} />
           <span className="min-w-0 flex-1">
             <span className="block text-ui font-medium text-neutral-100 max-sm:text-sm">{provider.label}</span>
-            {subline && <span className="block truncate text-xs text-neutral-500" title={subline}>{subline}</span>}
+            {subline && <span className="block text-pretty text-xs text-neutral-500 [overflow-wrap:anywhere]">{subline}</span>}
             {provider.status === "error" && provider.error && (
               <span className="block text-xs text-danger [overflow-wrap:anywhere]">{provider.error}</span>
             )}
           </span>
-          {status.kind === "pill" && <RowChevron open={open} />}
+          {status.kind === "pill" && (
+            <>
+              <StateBadge tone={status.tone} title={status.title}>
+                {status.label}
+              </StateBadge>
+              <RowChevron open={open} />
+            </>
+          )}
         </button>
-        {status.kind === "pill" ? (
-          <StateBadge tone={status.tone} title={status.title}>
-            {status.label}
-          </StateBadge>
-        ) : (
+        {status.kind !== "pill" && (
           <Button size="sm" variant="secondary" aria-expanded={open} onClick={onToggle}>
             <KeyRound size={12} /> Add API key
           </Button>
@@ -137,13 +135,13 @@ const ProviderRow: React.FC<{
             {windows.label}
           </StateBadge>
           {windows.message && (
-            <span className="min-w-0 truncate text-neutral-500" title={windows.message}>
+            <span className="min-w-0 text-pretty text-neutral-500 [overflow-wrap:anywhere]">
               {windows.message}
             </span>
           )}
           {windows.canPrepare && (
             <Button size="sm" variant="secondary" className="ml-auto" disabled={preparing} onClick={() => void prepare()}>
-              {preparing && <Loader2 size={12} className="animate-spin" />} Prepare Windows image
+              {preparing && <Loader2 size={12} className="animate-spin motion-reduce:animate-none" />} Prepare Windows image
             </Button>
           )}
           {prepareError && <p className="basis-full text-danger">{prepareError}</p>}
@@ -271,13 +269,13 @@ const ProviderForm: React.FC<{ provider: BoxProviderInfo; onDone: () => void }> 
         <div className="flex flex-wrap items-center gap-2">
           {provider.credentialFields.length > 0 && (
             <Button size="sm" type="submit" disabled={busy !== null}>
-              {busy === "save" && <Loader2 size={12} className="animate-spin" />}
+              {busy === "save" && <Loader2 size={12} className="animate-spin motion-reduce:animate-none" />}
               {busy === "save" ? "Checking…" : "Save"}
             </Button>
           )}
           {configured && (
             <Button size="sm" variant="ghost" type="button" disabled={busy !== null} onClick={() => setConfirmRemove(true)}>
-              {busy === "remove" ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />} Remove
+              {busy === "remove" ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <Trash2 size={12} />} Remove
             </Button>
           )}
           {provider.credentialsUrl && (

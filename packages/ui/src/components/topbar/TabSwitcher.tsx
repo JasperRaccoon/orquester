@@ -49,7 +49,8 @@ const TabStatus: React.FC<{ tab: ProjectTab }> = ({ tab }) => {
 /**
  * Mobile: shows the active tab and opens a bottom sheet to switch between tabs.
  * Each row closes its tab, and "⋯" unfolds what the desktop's right click
- * offers (rename, mark unread, continue elsewhere, delete a to-do list).
+ * offers (rename, mark unread, continue elsewhere, delete a to-do list). The
+ * header leaves it out while no tab is open.
  */
 export const TabSwitcher: React.FC = () => {
   const tabs = useProjectTabs();
@@ -97,7 +98,7 @@ export const TabSwitcher: React.FC = () => {
       <button
         type="button"
         aria-haspopup="dialog"
-        aria-label={`${active ? tabTitle(active) : "No tabs"} — switch tab (${tabs.length} open)`}
+        aria-label={`${active ? tabTitle(active) : "Choose a tab"} — switch tab (${tabs.length} open)`}
         className={cn(
           "app-no-drag flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg bg-neutral-800/70 px-3 text-sm font-medium text-neutral-50",
           "transition-colors duration-150 active:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -105,13 +106,12 @@ export const TabSwitcher: React.FC = () => {
         onClick={() => setOpen(true)}
       >
         <span className="shrink-0">{active ? tabIcon(active, 16) : <FolderTree size={16} className="text-neutral-500" />}</span>
-        <span className="min-w-0 flex-1 truncate text-left">{active ? tabTitle(active) : "No tabs"}</span>
+        <span className="min-w-0 flex-1 truncate text-left">{active ? tabTitle(active) : "Choose a tab"}</span>
         {active && <TabStatus tab={active} />}
         {tabs.length > 1 && <Badge>{tabs.length}</Badge>}
         <ChevronsUpDown size={14} aria-hidden className="shrink-0 text-neutral-500" />
       </button>
       <BottomSheet open={open} onClose={close} title={tabs.length > 1 ? `${tabs.length} tabs` : "Tabs"}>
-        {tabs.length === 0 && <p className="px-2 py-3 text-ui text-neutral-400">No tabs open. “+” starts an agent or opens a tool.</p>}
         {tabs.map((tab) => {
           const isActive = tab.id === activeId;
           const session = tabSession(tab);

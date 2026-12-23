@@ -88,7 +88,7 @@ const LentAccountRowView: React.FC<{
           title={END_TITLE}
           className="-mr-2.5 shrink-0"
         >
-          {busy ? <Loader2 size={11} aria-hidden className="animate-spin" /> : null}
+          {busy ? <Loader2 size={11} aria-hidden className="animate-spin motion-reduce:animate-none" /> : null}
           End
         </Button>
       ) : null}
@@ -139,7 +139,7 @@ export const LentAccountsSection: React.FC<{
             onClick={() => void end(ALL)}
             title={END_ALL_TITLE}
           >
-            {ending === ALL ? <Loader2 size={11} aria-hidden className="animate-spin" /> : null}
+            {ending === ALL ? <Loader2 size={11} aria-hidden className="animate-spin motion-reduce:animate-none" /> : null}
             End all
           </Button>
         ) : null}

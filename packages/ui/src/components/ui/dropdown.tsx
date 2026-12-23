@@ -11,8 +11,10 @@ import {
 } from "./dropdown-logic";
 import { Kbd } from "./kbd";
 import { leave } from "./leave";
+import { MenuTrigger } from "./menu-trigger";
 
 export interface DropdownProps {
+  /** What opens it: an `IconButton`, `Button` or `<button>` as it is, or content for a button of its own (`MenuTrigger`). */
   trigger: React.ReactNode;
   children: React.ReactNode;
   align?: "left" | "right";
@@ -55,7 +57,7 @@ export interface DropdownProps {
    */
   focusOnOpen?: boolean;
   /**
-   * Extra classes for the trigger `<button>`: a focus ring, or `min-w-0
+   * Extra classes for the trigger's button: a focus ring, or `min-w-0
    * shrink` so a trigger in a crowded flex row may shrink below its content
    * (its own content then truncates) — the goal chip in a 360 px status line.
    */
@@ -325,15 +327,10 @@ export const Dropdown: React.FC<DropdownProps> = ({
 
   return (
     <>
-      <button
+      <MenuTrigger
         ref={triggerRef}
-        type="button"
-        className={cn(
-          "inline-flex app-no-drag rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-          // A finger gets at least a 40px target; the trigger itself keeps its look.
-          "coarse:min-h-10 coarse:min-w-10 coarse:items-center",
-          triggerClassName
-        )}
+        trigger={trigger}
+        className={triggerClassName}
         onClick={() => {
           // A click is decisive: it must not be undone by a hover timer that
           // was already in flight when the pointer arrived.
@@ -351,9 +348,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
         // The same, for a panel that takes focus when it opens.
         data-focus-on-open={focusOnOpen ? "true" : undefined}
         {...hoverProps}
-      >
-        {trigger}
-      </button>
+      />
       {open &&
         position &&
         createPortal(

@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn";
+import { useAppStore } from "../../store/app";
 import { AgentAuthErrorToast } from "./AgentAuthErrorToast";
 import { ConnectionStatusToast } from "./ConnectionStatusToast";
 import { NoticeToast } from "./NoticeToast";
@@ -61,6 +62,7 @@ function usePaneBox(): PaneBox | null {
  */
 export const ToastStack: React.FC = () => {
   const box = usePaneBox();
+  const drawerOpen = useAppStore((s) => s.sidebarDrawerOpen);
   return createPortal(
     <div
       role="region"
@@ -71,10 +73,14 @@ export const ToastStack: React.FC = () => {
           : undefined
       }
       className={cn(
-        "pointer-events-none fixed z-[95] flex flex-col items-center px-2 pb-8 pt-2 [overflow-wrap:anywhere] sm:items-end sm:px-3 sm:pt-3",
+        "pointer-events-none fixed flex flex-col items-center px-2 pb-8 pt-2 [overflow-wrap:anywhere] sm:items-end sm:px-3 sm:pt-3",
+        // Under a phone's open menu, not over it.
+        drawerOpen ? "z-30" : "z-[95]",
         // Before the pane is measured: under the phone's two header rows, the desktop's one.
         !box && "inset-x-0 top-[calc(env(safe-area-inset-top)+6.25rem)] md:top-[calc(env(safe-area-inset-top)+3.25rem)]",
         "overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        // On a landscape phone the opened connection details have the column to themselves: a second card would reach the composer.
+        "short:[&:has([aria-expanded=true])>*:not(:first-child)]:hidden",
         "[&>*]:max-w-full [&>*]:shrink-0 sm:[&>*]:max-w-[23rem]"
       )}
     >

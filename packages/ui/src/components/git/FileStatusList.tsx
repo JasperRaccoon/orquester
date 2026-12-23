@@ -1,17 +1,17 @@
 import React from "react";
+import { Folder } from "lucide-react";
 import type { GitFileChange } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { FileTypeIcon } from "../../icons/files";
-import { PANE_BAR } from "../files/FileHeader";
+import { PANE_BAR } from "../files/pane-bar";
 import { ChangeKindSplit } from "./ChangeKindSplit";
 import { LineCounts, StatusMark } from "./StatusMark";
 import type { LineCount } from "./use-line-counts";
 
-const dirOf = (p: string) => {
-  const i = p.lastIndexOf("/");
-  return i < 0 ? "" : p.slice(0, i + 1);
-};
-const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+// Git names an untracked folder whole, "/"-ended: its name is the last part, slash included.
+const nameStart = (p: string) => p.lastIndexOf("/", p.length - 2) + 1;
+const dirOf = (p: string) => p.slice(0, nameStart(p));
+const baseName = (p: string) => p.slice(nameStart(p));
 
 /**
  * A repo path as "folder/" muted, then the file name. When it doesn't fit the
@@ -37,7 +37,11 @@ export const FileLabel: React.FC<{ path: string; oldPath?: string; struck?: bool
   const dir = dirOf(path).replace(/\/$/, "");
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2" title={oldPath ? `${oldPath} → ${path}` : path}>
-      <FileTypeIcon name={baseName(path)} size={15} className="shrink-0" />
+      {path.endsWith("/") ? (
+        <Folder size={15} aria-hidden className="shrink-0 text-neutral-400" />
+      ) : (
+        <FileTypeIcon name={baseName(path)} size={15} className="shrink-0" />
+      )}
       <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
         <span className={cn("max-w-full shrink-0 truncate", struck && "text-neutral-400 line-through decoration-neutral-600")}>
           {baseName(path)}

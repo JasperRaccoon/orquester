@@ -199,7 +199,7 @@ export const WorkspaceProjects: React.FC<{
 
   const menuItems = (project: ProjectSummary): ContextMenuItem[] => [
     {
-      label: "Copy Full Path",
+      label: "Copy full path",
       icon: <ClipboardCopy size={13} />,
       onClick: () => void copyText(project.path)
     },

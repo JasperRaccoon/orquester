@@ -10,6 +10,7 @@ import { isLoopOrGoalRow } from "../../../lib/agent-chat/roster.logic";
 import type { ChatTimelineProps, TimelineScrollPosition } from "../contracts";
 import { useChatHost, type ChatHost } from "../chat-host";
 import { ChatIconButton } from "../primitives";
+import { thinScrollbarWidth } from "../primitives/scrollbar";
 import {
   readPlanWithoutStore,
   TimelineRosterContext,
@@ -298,23 +299,40 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
     [disclosures]
   );
 
+  /** The row the user last pressed in: what a disclosure change is measured against. */
+  const pressedRowRef = React.useRef<Element | null>(null);
+  const notePressedRow = React.useCallback((event: React.SyntheticEvent) => {
+    pressedRowRef.current = (event.target as Element).closest("[data-timeline-row-id]");
+  }, []);
   /**
    * Opening a row at the end of the list must not scroll the row out from under
-   * the pointer: while it unfolds the end is not re-pinned, and then the follow
-   * flag says where that left the user (still at the end, or reading).
+   * the pointer: while it unfolds the end is not re-pinned. Then a row that
+   * closed leaves a followed end followed, and one that opened says where it
+   * left the user (still at the end, or reading) — by its own growth: `below`
+   * is what stood under it, and what that grew by was streamed.
    */
-  const holdPinRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const measureScrollRef = React.useRef<() => void>(() => undefined);
-  const holdPin = React.useCallback(() => {
-    if (holdPinRef.current !== null) clearTimeout(holdPinRef.current);
-    holdPinRef.current = setTimeout(() => {
-      holdPinRef.current = null;
-      measureScrollRef.current();
-    }, DISCLOSURE_HOLD_MS);
+  const holdPinRef = React.useRef<DisclosureHold | null>(null);
+  const settleHoldRef = React.useRef<(hold: DisclosureHold) => void>(() => undefined);
+  const holdPin = React.useCallback((opening: boolean) => {
+    const node = scrollerRef.current;
+    const previous = holdPinRef.current;
+    if (previous !== null) clearTimeout(previous.timer);
+    const hold: DisclosureHold = {
+      opening,
+      streamed: previous === null ? 0 : streamedDuring(previous, node),
+      below: node ? underRow(node, pressedRowRef.current) : null,
+      timer: setTimeout(() => {
+        holdPinRef.current = null;
+        settleHoldRef.current(hold);
+      }, DISCLOSURE_HOLD_MS)
+    };
+    holdPinRef.current = hold;
+    // The unfolding moves the scroll position by itself: only a gesture is the user's.
+    ignoreScrollUntilRef.current = Math.max(ignoreScrollUntilRef.current, Date.now() + DISCLOSURE_HOLD_MS);
   }, []);
   React.useEffect(
     () => () => {
-      if (holdPinRef.current !== null) clearTimeout(holdPinRef.current);
+      if (holdPinRef.current !== null) clearTimeout(holdPinRef.current.timer);
       holdPinRef.current = null;
     },
     [listIdentity]
@@ -329,7 +347,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
           : [...current, id]
         : current.filter((value) => value !== id);
       if (next === current) return;
-      holdPin();
+      holdPin(expanded);
       onDisclosureChange({ [key]: next } as Partial<DisclosureState>);
     },
     [disclosures, holdPin, onDisclosureChange]
@@ -569,7 +587,6 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
     if (next !== follow) onFollowChange(next);
     publishPosition(metrics.scroll, next);
   }, [follow, onFollowChange, publishPosition, readMetrics]);
-  measureScrollRef.current = measureScroll;
 
   const handleScroll = React.useCallback(() => {
     if (Date.now() < ignoreScrollUntilRef.current) return;
@@ -644,6 +661,17 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
       }),
     [working, reducedMotion, listIdentity]
   );
+
+  settleHoldRef.current = (hold) => {
+    const metrics = readMetrics();
+    if (metrics === null) return;
+    const atEnd =
+      followRef.current &&
+      (!hold.opening ||
+        nextFollowState({ ...metrics, contentLength: metrics.contentLength - streamedDuring(hold, scrollerRef.current) }));
+    if (atEnd) scrollToEnd(animateNow(false));
+    else measureScroll();
+  };
 
   /** Whether this list has ever had rows, per identity. */
   const hadRowsRef = React.useRef(rows.length > 0);
@@ -915,7 +943,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
           {/* Opaque: the conversation runs on under it. */}
           <div
             role="alert"
-            className="pointer-events-auto mx-auto flex w-full max-w-[43.5rem] animate-pop-in items-start gap-2.5 rounded-lg bg-neutral-900 py-2 pe-2 ps-3.5 text-ui text-neutral-100 shadow-lg ring-1 ring-inset ring-danger/40 motion-reduce:animate-none"
+            className="pointer-events-auto mx-auto flex w-full max-w-[45.5rem] animate-pop-in items-start gap-2.5 rounded-lg bg-neutral-900 py-2 pe-2 ps-4 text-ui text-neutral-100 shadow-lg ring-1 ring-inset ring-danger/40 motion-reduce:animate-none"
           >
             <TriangleAlert size={14} strokeWidth={1.8} aria-hidden className="mt-[3px] shrink-0 text-danger" />
             <span className="line-clamp-3 min-w-0 flex-1 [overflow-wrap:anywhere]" title={errorBanner}>
@@ -930,13 +958,19 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
 
       <div
         ref={scrollerRef}
+        style={{ "--ac-scrollbar": `${thinScrollbarWidth()}px` } as React.CSSProperties}
         onScroll={handleScroll}
         // A deliberate gesture ends the follow-scroll's own suppression window
         // immediately, so scrolling up mid-stream disarms follow on the very
         // first event rather than after the animation finishes.
         onWheel={releaseScrollSuppression}
         onTouchStart={releaseScrollSuppression}
-        onKeyDown={releaseScrollSuppression}
+        // A key that pressed a row's toggle was that, not a scroll.
+        onKeyDown={(event) => {
+          if (!event.defaultPrevented) releaseScrollSuppression();
+        }}
+        onKeyDownCapture={notePressedRow}
+        onClickCapture={notePressedRow}
         data-agent-chat-timeline={sessionId}
         {...(agentId === undefined ? {} : { "data-agent-id": agentId })}
         // `select-text`: the app shell is `select-none` (a terminal UI has
@@ -944,7 +978,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
         // dragged or long-pressed and copied. Toggle rows opt back out with
         // their own `select-none`, as before.
         className={cn(
-          "ac-scroll-thin ac-fade-top min-h-0 flex-1 select-text overflow-x-hidden px-3 sm:px-5",
+          "ac-scroll-thin ac-timeline-scroller ac-fade-top min-h-0 flex-1 select-text overflow-x-hidden",
           showEmptyPanel ? "overflow-y-hidden" : "overflow-y-auto"
         )}
       >
@@ -1027,6 +1061,40 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
 /** A message the user wrote, as they look for it: not a `/compact`, which shows as a marker. */
 function isPromptRow(row: AgentChatTimelineRow): boolean {
   return row.kind === "message" && row.message.role === "user" && !isCompactCommandMessage(row.message);
+}
+
+/** While a row unfolds, or folds: see `holdPin`. */
+interface DisclosureHold {
+  opening: boolean;
+  timer: ReturnType<typeof setTimeout>;
+  /** Streamed under an earlier row whose hold this one replaced. */
+  streamed: number;
+  below: UnderRow | null;
+}
+
+/** The row under the pressed one (or the pressed one's own end, for the last), and the list's height from there down. */
+interface UnderRow {
+  element: HTMLElement;
+  from: "start" | "end";
+  height: number;
+}
+
+function heightFrom(scroller: HTMLElement, element: HTMLElement, from: UnderRow["from"]): number {
+  return scroller.scrollHeight - element.offsetTop - (from === "end" ? element.offsetHeight : 0);
+}
+
+function underRow(scroller: HTMLElement, pressed: Element | null): UnderRow | null {
+  if (!(pressed instanceof HTMLElement) || !scroller.contains(pressed)) return null;
+  const next = pressed.nextElementSibling;
+  const [element, from] = next instanceof HTMLElement ? ([next, "start"] as const) : ([pressed, "end"] as const);
+  return { element, from, height: heightFrom(scroller, element, from) };
+}
+
+/** How much the list grew under the pressed row since the hold began. */
+function streamedDuring(hold: DisclosureHold, scroller: HTMLElement | null): number {
+  if (!scroller || hold.below === null || !scroller.contains(hold.below.element)) return hold.streamed;
+  const { element, from, height } = hold.below;
+  return hold.streamed + Math.max(0, heightFrom(scroller, element, from) - height);
 }
 
 /** A read-only surface's rewind: the drill-in dispatches no commands (§7.6). */

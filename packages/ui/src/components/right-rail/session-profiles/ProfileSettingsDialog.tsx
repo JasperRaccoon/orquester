@@ -52,7 +52,7 @@ import { useAppStore } from "../../../store/app";
 import { CollectionDot } from "../../knowledge/parts";
 import { Switch } from "../../ui/switch";
 import { agentIcon } from "../agent-profile/AgentPicker";
-import { Disclosure, Field, FieldError, FOCUS_RING, Hint, SwitchRow, TextArea, TextInput } from "../agent-profile/editor/fields";
+import { describedBy, Disclosure, Field, FieldError, FOCUS_RING, Hint, SwitchRow, TextArea, TextInput } from "../agent-profile/editor/fields";
 import { PROFILE_ICON_PRESETS, ProfileIcon } from "./ProfileIcon";
 
 export interface ProfileSettingsForm {
@@ -60,6 +60,12 @@ export interface ProfileSettingsForm {
   icon: string;
   description: string;
   settings: SessionProfileSettings;
+}
+
+/** Why a save was refused; `field`: the one to fix (a name another profile has), else it is about the whole form. */
+export interface ProfileSettingsRefusal {
+  text: string;
+  field?: "name";
 }
 
 export function profileSettingsForm(profile: SessionProfileDetail | null): ProfileSettingsForm {
@@ -176,10 +182,10 @@ export const ProfileSettingsDialog: React.FC<{
   sheet: boolean;
   onCancel: () => void;
   /**
-   * Resolves to the refusal's words, or `null` once saved (the dialog then closes). `base` is the
+   * Resolves to the refusal, or `null` once saved (the dialog then closes). `base` is the
    * profile the form was filled from (null when creating): diff against it, not the profile now.
    */
-  onSubmit: (form: ProfileSettingsForm, base: SessionProfileDetail | null) => Promise<string | null>;
+  onSubmit: (form: ProfileSettingsForm, base: SessionProfileDetail | null) => Promise<ProfileSettingsRefusal | null>;
 }> = ({ open, ...props }) => (
   <Modal open={open} onClose={props.onCancel} className="max-h-[calc(100dvh-1.5rem)] max-w-lg sm:max-h-[90dvh]">
     {open ? <SettingsBody {...props} /> : null}
@@ -192,13 +198,13 @@ const SettingsBody: React.FC<{
   focusName?: boolean;
   sheet: boolean;
   onCancel: () => void;
-  onSubmit: (form: ProfileSettingsForm, base: SessionProfileDetail | null) => Promise<string | null>;
+  onSubmit: (form: ProfileSettingsForm, base: SessionProfileDetail | null) => Promise<ProfileSettingsRefusal | null>;
 }> = ({ mode, profile, focusName = false, sheet, onCancel, onSubmit }) => {
   const ids = useId();
   // What the form was filled from: the profile may move on while the dialog is open.
   const [base] = useState(profile);
   const [form, setForm] = useState<ProfileSettingsForm>(() => profileSettingsForm(profile));
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ProfileSettingsRefusal | null>(null);
   const [busy, setBusy] = useState(false);
   // What is missing is said once Save was pressed, not while the form is still being filled in.
   const [showErrors, setShowErrors] = useState(false);
@@ -206,6 +212,7 @@ const SettingsBody: React.FC<{
   const nameRef = useRef<HTMLInputElement>(null);
   const problem = profileSettingsProblem(form);
   const nameless = form.name.trim() === "";
+  const nameError = showErrors && nameless ? "Name the profile" : error?.field === "name" ? error.text : undefined;
   const change = (patch: Partial<ProfileSettingsForm>) => {
     setForm((current) => ({ ...current, ...patch }));
     setError(null);
@@ -219,13 +226,15 @@ const SettingsBody: React.FC<{
     if (problem !== null) {
       setShowErrors(true);
       if (nameless) nameRef.current?.focus();
-      else setError(problem);
+      else setError({ text: problem });
       return;
     }
     setBusy(true);
     const refusal = await onSubmit(form, base);
     setBusy(false);
-    if (refusal !== null) setError(refusal);
+    if (refusal === null) return;
+    setError(refusal);
+    if (refusal.field === "name") nameRef.current?.select();
   };
 
   const options = (
@@ -282,7 +291,7 @@ const SettingsBody: React.FC<{
         <ModalCloseButton onClose={onCancel} />
       </header>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 pb-5 pt-2 short:pb-3">
-        <Field id={`${ids}-name`} label="Name" error={showErrors && nameless ? "Name the profile" : undefined}>
+        <Field id={`${ids}-name`} label="Name" error={nameError}>
           <div className="flex items-center gap-2">
             <ProfileIcon icon={form.icon.trim() || undefined} className="coarse:h-10 coarse:w-10" />
             <TextInput
@@ -293,8 +302,8 @@ const SettingsBody: React.FC<{
               placeholder="Developer, Editor, Research…"
               autoCapitalize="sentences"
               autoFocus={mode === "create" || focusName}
-              invalid={showErrors && nameless}
-              aria-describedby={showErrors && nameless ? `${ids}-name-error` : undefined}
+              invalid={nameError !== undefined}
+              aria-describedby={describedBy(`${ids}-name`, nameError)}
               onFocus={(event) => {
                 if (focusName) event.currentTarget.select();
               }}
@@ -355,11 +364,7 @@ const SettingsBody: React.FC<{
         )}
       </div>
       <footer className="shrink-0 space-y-2.5 border-t border-neutral-800 px-5 py-3 short:py-2">
-        {error ? (
-          <div role="alert">
-            <FieldError>{error}</FieldError>
-          </div>
-        ) : null}
+        {error !== null && error.field === undefined ? <FieldError announce>{error.text}</FieldError> : null}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onCancel} className={cn(sheet && "h-10 flex-1")}>
             Cancel
@@ -492,7 +497,7 @@ const KnowledgeSection: React.FC<{
               ) : !Array.isArray(list) ? (
                 <div className="flex items-center gap-2 text-xs text-danger">
                   <span className="min-w-0 flex-1 break-words">Could not read the collections: {knowledgeErrorText(list.error)}</span>
-                  <Button type="button" size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+                  <Button type="button" size="sm" variant="secondary" onClick={() => setAttempt((n) => n + 1)}>
                     Retry
                   </Button>
                 </div>
@@ -533,7 +538,7 @@ const KnowledgeSection: React.FC<{
       {list === null && collectionsError ? (
         <div className="flex items-center gap-2 text-xs text-danger">
           <span className="min-w-0 flex-1 break-words">Could not read the collections: {knowledgeErrorText(collectionsError)}</span>
-          <Button type="button" size="sm" variant="outline" onClick={read}>
+          <Button type="button" size="sm" variant="secondary" onClick={read}>
             Retry
           </Button>
         </div>

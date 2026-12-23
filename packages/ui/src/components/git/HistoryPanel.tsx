@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowUp, Check, Cloud, Copy, GitBranch, GitCommitHorizontal, Tag } from "lucide-react";
+import { ArrowLeft, ArrowUp, Check, Cloud, Copy, GitBranch, GitCommitHorizontal, RotateCw, Tag } from "lucide-react";
 import type { GitBranchesResponse, GitCommitDetail, GitCommitFile, GitLogEntry, GitStatusResponse } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { copyText } from "../../lib/clipboard";
 import { relativeTime } from "../../lib/relative-time";
-import { PANE_BAR } from "../files/FileHeader";
+import { PANE_BAR, PANE_BAR_LINE } from "../files/pane-bar";
 import { EmptyState } from "../main/EmptyState";
 import { Badge, Button, IconButton, ResizeHandle, SkeletonRows } from "../ui";
 import { ChangeKindSplit } from "./ChangeKindSplit";
@@ -100,6 +100,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
   const [selectedSha, setSelectedSha] = useState<string | null>(null);
   const [detail, setDetail] = useState<GitCommitDetail | null>(null);
   const [detailFailed, setDetailFailed] = useState(false);
+  const [detailRetry, setDetailRetry] = useState(0);
 
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   // Kept with what it belongs to, so an answer that arrives late never shows under another file.
@@ -195,7 +196,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
     return () => {
       active = false;
     };
-  }, [api, projectPath, selectedSha]);
+  }, [api, projectPath, selectedSha, detailRetry]);
 
   // Desktop's 3-pane auto-opens the first readable file so the diff pane isn't empty. On
   // mobile that would skip the commit's file list (a master stage), so there the
@@ -394,9 +395,12 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
             </div>
             <div data-rows="" className="min-h-0 flex-1 overflow-auto px-1.5 pb-2">
               {detailFailed ? (
-                <p role="alert" className="px-2.5 py-1 text-ui text-danger">
-                  Could not read this commit. Pick another one, then this one again.
-                </p>
+                <div role="alert" className="space-y-2 px-2.5 py-1">
+                  <p className="text-ui text-neutral-300">Could not read this commit.</p>
+                  <Button size="sm" variant="secondary" onClick={() => setDetailRetry((n) => n + 1)}>
+                    <RotateCw size={13} aria-hidden /> Try again
+                  </Button>
+                </div>
               ) : !detail ? (
                 <SkeletonRows rows={3} icon={false} label="Loading commit" />
               ) : detail.files.length === 0 ? (
@@ -438,7 +442,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({ projectPath, status,
           <div className={cn("min-w-0 flex-1 flex-col", split || selectedFile ? "flex" : "hidden")}>
             {selectedFile ? (
               <>
-                <div className={cn(PANE_BAR, "gap-2 border-b border-neutral-800/80 pr-3", split ? "pl-3" : "pl-1")}>
+                <div className={cn(PANE_BAR, PANE_BAR_LINE, "gap-2 pr-3", split ? "pl-3" : "pl-1")}>
                   {!split && (
                     <IconButton label="Back to files" onClick={() => setSelectedFile(null)}>
                       <ArrowLeft size={16} />

@@ -375,7 +375,7 @@ describe("Host status → Storage", () => {
     assert.equal(remove.disabled, true);
     assert.ok(remove.textContent?.includes("/srv is a top-level system folder"));
     assert.equal(menuItem("Rename")!.disabled, true);
-    assert.equal(menuItem("Download as Zip")!.disabled, false);
+    assert.equal(menuItem("Download as zip")!.disabled, false);
   });
 
   it("a typed-confirm delete stays disabled until the exact name is typed, then sends it", async () => {

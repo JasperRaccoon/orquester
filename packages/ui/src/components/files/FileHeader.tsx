@@ -8,6 +8,7 @@ import { useElementWidth } from "../../hooks/use-element-width";
 import type { FileTextState } from "../../hooks";
 import { FileTypeIcon } from "../../icons/files";
 import { Button, IconButton, Segmented, Skeleton } from "../ui";
+import { PANE_BAR, PANE_BAR_LINE } from "./pane-bar";
 
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
@@ -15,8 +16,14 @@ const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
  * What the file browser tells the pane beside its tree: whether it shows one
  * pane at a time (tree, then file), and the root its paths are read from.
  * Without a provider the Back button falls back to the viewport (below md).
+ * `unsaved` goes the other way: the open file holds edits that are not on
+ * disk, so nothing but the user may put another file in its place.
  */
-export const FilePaneContext = React.createContext<{ stacked: boolean | null; root: string }>({ stacked: null, root: "" });
+export const FilePaneContext = React.createContext<{
+  stacked: boolean | null;
+  root: string;
+  unsaved?: React.MutableRefObject<boolean>;
+}>({ stacked: null, root: "" });
 
 /** Below this the header drops the folder and the button labels, so the file name keeps its room. */
 const COMPACT_BELOW_PX = 440;
@@ -29,9 +36,6 @@ function folderOf(path: string, root: string): string {
   const inside = path.slice(base.length + 1);
   return inside.slice(0, inside.lastIndexOf("/") + 1);
 }
-
-/** The bar a pane opens with, at one height in the tree and the file so the two line up. */
-export const PANE_BAR = "flex h-10 shrink-0 items-center coarse:h-12";
 
 /**
  * The bar above every file viewer: Back (one pane at a time), the file's
@@ -52,7 +56,7 @@ export const FileHeader: React.FC<{
   const name = baseName(path);
   const folder = compact ? "" : folderOf(path, root);
   return (
-    <div ref={ref} className={cn(PANE_BAR, "gap-1.5 border-b border-neutral-800/80 pl-3 pr-1.5 coarse:pl-1 coarse:pr-1")}>
+    <div ref={ref} className={cn(PANE_BAR, PANE_BAR_LINE, "gap-1.5 pl-3 pr-1.5 coarse:pr-1", stacked !== false && "coarse:pl-1")}>
       <IconButton
         label="Back to files"
         onClick={onBack}
@@ -134,6 +138,14 @@ export const SaveButton: React.FC<{ file: FileTextState; dirty: boolean; compact
   compact
 }) => {
   const { saving, saveError } = file;
+  const { unsaved } = React.useContext(FilePaneContext);
+  useEffect(() => {
+    if (!unsaved) return undefined;
+    unsaved.current = dirty;
+    return () => {
+      unsaved.current = false;
+    };
+  }, [unsaved, dirty]);
   const [saved, setSaved] = useState(false);
   const wasSaving = useRef(false);
   useEffect(() => {

@@ -9,6 +9,7 @@ import { AlertTriangle, Check, Loader2, Plus, Settings2, Smartphone, Tablet, Tab
 import type { DeviceFormFactor, DeviceLeaseSummary, DevicePlatform, DeviceProfile } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
+import { PANE_BAR, PANE_BAR_LINE } from "../files/pane-bar";
 import { ScreenState } from "../desktop/ScreenState";
 import { ActivityPulse, Badge, Button, Glide, IconButton } from "../ui";
 import { lostDeviceText, pickerRowKey, type BootStep, type PickerGroup } from "./device-panel.logic";
@@ -61,7 +62,7 @@ export function DeviceTabs(props: {
   onAdd: () => void;
 }): React.ReactElement {
   return (
-    <div className="relative flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-neutral-800/70 px-1.5 [scrollbar-width:none] coarse:h-12" role="tablist" aria-label="This chat's devices">
+    <div className={cn(PANE_BAR, PANE_BAR_LINE, "relative gap-0.5 overflow-x-auto px-1.5 [scrollbar-width:none]")} role="tablist" aria-label="This chat's devices">
       <Glide active={props.picking ? null : props.selectedId} className="bg-neutral-800" />
       {props.tabs.map(({ lease, name }) => {
         const selected = !props.picking && lease.id === props.selectedId;

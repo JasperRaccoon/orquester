@@ -89,7 +89,6 @@ export const UsageSettings: React.FC = () => {
     <SettingsPage
       title="Usage"
       description="How much of each agent's plan is used, and when it resets."
-      wide
       actions={
         <>
           <Button

@@ -209,7 +209,7 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
         className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-3 focus:outline-none"
       >
         {props.notice !== null ? (
-          <NoticeLine notice={props.notice} sheet={sheet} onDismiss={props.onDismissNotice} announce={false} />
+          <NoticeLine notice={props.notice} onDismiss={props.onDismissNotice} announce={false} />
         ) : null}
         {props.loadError !== null && hasSnapshot ? (
           <RailNotice onRetry={props.onRetry}>{props.loadError}</RailNotice>
@@ -230,6 +230,7 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
             creatable={props.creatableKinds}
             onAdd={props.onAdd}
             onRetry={props.onRetry}
+            onClearSearch={() => props.onQueryChange("")}
           />
         ) : (
           props.groups.map((group) => (
@@ -336,7 +337,8 @@ const EmptyState: React.FC<{
   creatable: readonly ProfileItemKind[];
   onAdd: (kind: ProfileItemKind) => void;
   onRetry: () => void;
-}> = ({ empty, agentLabel, sheet, creatable, onAdd, onRetry }) => {
+  onClearSearch: () => void;
+}> = ({ empty, agentLabel, sheet, creatable, onAdd, onRetry, onClearSearch }) => {
   switch (empty.kind) {
     case "loading":
       return <RailLoading label="Loading the config" className="pt-1" />;
@@ -348,7 +350,7 @@ const EmptyState: React.FC<{
           title={`Couldn't load ${agentLabel}'s config`}
           hint={empty.message}
           action={
-            <Button type="button" size="sm" variant="outline" onClick={onRetry} className={cn(sheet && "h-10")}>
+            <Button type="button" size="sm" variant="secondary" onClick={onRetry} className={cn(sheet && "h-10")}>
               Retry
             </Button>
           }
@@ -370,6 +372,16 @@ const EmptyState: React.FC<{
       );
     }
     case "no-matches":
-      return <RailEmptyState title={`Nothing matches “${empty.query}”`} hint="The search looks at names, descriptions and sources of every kind." />;
+      return (
+        <RailEmptyState
+          title={`Nothing matches “${empty.query}”`}
+          hint="The search looks at names, descriptions and sources of every kind."
+          action={
+            <Button type="button" size="sm" variant="secondary" onClick={onClearSearch} className={cn(sheet && "h-10")}>
+              Clear search
+            </Button>
+          }
+        />
+      );
   }
 };

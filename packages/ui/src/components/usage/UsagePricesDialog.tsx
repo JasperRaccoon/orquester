@@ -40,6 +40,14 @@ const CELL_INPUT =
   "transition-colors placeholder:text-neutral-600 can-hover:hover:border-neutral-700 " +
   "focus:border-accent focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50";
 
+/** On a phone each model is a block of labelled fields, not a table row that scrolls sideways. */
+const PHONE_ROW = "max-sm:grid max-sm:grid-cols-6 max-sm:items-center max-sm:py-2";
+const PhoneLabel: React.FC<{ children: string }> = ({ children }) => (
+  <span aria-hidden className="mb-1 block truncate text-xs text-neutral-500 sm:hidden">
+    {children}
+  </span>
+);
+
 function errorText(error: unknown, fallback: string): string {
   if (error instanceof ApiError) return error.serverMessage ?? fallback;
   return error instanceof Error && error.message ? error.message : fallback;
@@ -273,9 +281,9 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                     None yet: models use their built-in price. Add one to set its price, or to count it as another model.
                   </p>
                 ) : (
-                  <div className="-mx-4 overflow-x-auto overscroll-x-contain px-2">
-                    <table className="w-full min-w-[54rem] table-fixed border-collapse text-xs">
-                      <colgroup>
+                  <div className="-mx-4 shrink-0 overflow-x-auto overscroll-x-contain px-2">
+                    <table className="w-full table-fixed border-collapse text-xs max-sm:block sm:min-w-[54rem]">
+                      <colgroup className="max-sm:hidden">
                         <col className="w-[20%]" />
                         <col className="w-[15%]" />
                         {RATE_FIELDS.map((field) => (
@@ -283,7 +291,7 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                         ))}
                         <col className="w-10 coarse:w-12" />
                       </colgroup>
-                      <thead>
+                      <thead className="max-sm:hidden">
                         <tr className="border-b border-neutral-800 text-left text-xs text-neutral-500">
                           <th scope="col" className="px-2 py-1.5 font-normal">
                             Model ID
@@ -301,7 +309,7 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                           </th>
                         </tr>
                       </thead>
-                      <tbody>
+                      <tbody className="max-sm:block">
                         {rows.map((row) => {
                           const error = result?.errors[row.key];
                           const shownError = error && (!error.missing || attempted) ? error.message : null;
@@ -309,8 +317,8 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                           const mapTo = row.mapTo.trim();
                           return (
                             <React.Fragment key={row.key}>
-                              <tr className={cn("align-middle", !shownError && "border-b border-neutral-800/60")}>
-                                <td className="px-2 py-1.5">
+                              <tr className={cn("align-middle", PHONE_ROW, !shownError && "border-b border-neutral-800/60")}>
+                                <td className="px-2 py-1.5 max-sm:order-1 max-sm:col-span-5">
                                   {row.isNew ? (
                                     <input
                                       ref={register(row.key, "model")}
@@ -337,12 +345,13 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                                   )}
                                 </td>
                                 {row.reset ? (
-                                  <td colSpan={6} className="px-2 py-1.5 text-neutral-500">
+                                  <td colSpan={6} className="px-2 py-1.5 text-neutral-500 max-sm:order-3 max-sm:col-span-6">
                                     Automatic pricing after saving
                                   </td>
                                 ) : (
                                   <>
-                                    <td className="px-2 py-1.5">
+                                    <td className="px-2 py-1.5 max-sm:order-3 max-sm:col-span-6">
+                                      <PhoneLabel>Map to</PhoneLabel>
                                       <input
                                         ref={register(row.key, "mapTo")}
                                         className={cn(CELL_INPUT, "font-mono")}
@@ -357,12 +366,19 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                                       />
                                     </td>
                                     {mapTo ? (
-                                      <td colSpan={5} className="truncate px-2 py-1.5 text-neutral-400" title={mapTo}>
+                                      <td colSpan={5} className="truncate px-2 py-1.5 text-neutral-400 max-sm:order-3 max-sm:col-span-6" title={mapTo}>
                                         Counted as <span className="font-mono text-neutral-200">{mapTo}</span>
                                       </td>
                                     ) : (
                                       RATE_FIELDS.map((field) => (
-                                        <td key={field} className="px-1.5 py-1.5">
+                                        <td
+                                          key={field}
+                                          className={cn(
+                                            "px-1.5 py-1.5 max-sm:order-3 max-sm:px-2",
+                                            field === "input" || field === "output" ? "max-sm:col-span-3" : "max-sm:col-span-2"
+                                          )}
+                                        >
+                                          <PhoneLabel>{RATE_LABELS[field]}</PhoneLabel>
                                           <input
                                             ref={register(row.key, field)}
                                             className={cn(CELL_INPUT, "text-right tabular-nums")}
@@ -383,7 +399,7 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                                     )}
                                   </>
                                 )}
-                                <td className="px-1 py-1.5 text-right">
+                                <td className="px-1 py-1.5 text-right max-sm:order-2">
                                   {row.isNew ? (
                                     <IconButton
                                       label="Remove row"
@@ -412,8 +428,8 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
                                 </td>
                               </tr>
                               {shownError && (
-                                <tr className="border-b border-neutral-800/60">
-                                  <td colSpan={8} className="px-2 pb-1.5">
+                                <tr className="border-b border-neutral-800/60 max-sm:block">
+                                  <td colSpan={8} className="px-2 pb-1.5 max-sm:block">
                                     <p role="alert" className="text-xs text-danger">
                                       {shownError}
                                     </p>
@@ -461,7 +477,7 @@ export const UsagePricesDialog: React.FC<UsagePricesDialogProps> = ({ open, onCl
               Discard changes
             </Button>
             <Button size="sm" disabled={!prices || !dirty || saving} onClick={() => void save()}>
-              {saving && <Loader2 size={13} className="animate-spin" aria-hidden />}
+              {saving && <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden />}
               {saving ? "Saving…" : "Save changes"}
             </Button>
           </footer>

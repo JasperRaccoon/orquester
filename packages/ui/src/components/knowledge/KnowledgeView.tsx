@@ -227,7 +227,14 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
           if (file) importGraph(file);
         }}
       />
-      <KnowledgeGraphTransferDialog transfer={transfer} onClose={() => setTransfer(null)} />
+      <KnowledgeGraphTransferDialog
+        transfer={transfer}
+        onClose={() => setTransfer(null)}
+        onChooseWhoSees={(graph) => {
+          setTransfer(null);
+          setDialog({ open: true, graph });
+        }}
+      />
       <KnowledgeGraphUpdateDialog
         api={client}
         offer={update}

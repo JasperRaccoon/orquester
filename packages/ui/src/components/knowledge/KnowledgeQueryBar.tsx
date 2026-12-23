@@ -13,6 +13,7 @@ import { SegmentedControl } from "../settings/primitives";
 import { cn } from "../../lib/cn";
 import { useKnowledgeState } from "../../lib/knowledge/store";
 import { ErrorLine, TOOLBAR_SEGMENTED } from "./parts";
+import { SearchClearButton } from "../right-rail/primitives";
 import {
   KNOWLEDGE_FACET_FIELDS,
   SORT_LABEL,
@@ -107,7 +108,7 @@ const FacetOptions: React.FC<{
                   className={cn(
                     "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui transition-colors coarse:py-2.5",
                     "focus:outline-none focus-visible:bg-neutral-800",
-                    on ? "text-neutral-100" : "text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100"
+                    on ? "text-neutral-100" : "text-neutral-300 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100"
                   )}
                 >
                   <span
@@ -132,7 +133,7 @@ const FacetOptions: React.FC<{
           <button
             type="button"
             onClick={() => onQueryChange(clearFilterField(query, field))}
-            className="w-full rounded-md px-2 py-1.5 text-left text-ui text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:bg-neutral-800 coarse:py-2.5"
+            className="w-full rounded-md px-2 py-1.5 text-left text-ui text-neutral-400 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:bg-neutral-800 coarse:py-2.5"
           >
             Any {facetFieldLabel(field).toLowerCase()}
           </button>
@@ -200,7 +201,7 @@ const ExampleChip: React.FC<{ label: string; title: string | null | undefined; o
         type="button"
         aria-label={`Remove “${label} ${name}”`}
         onClick={onRemove}
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:text-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent coarse:h-9 coarse:w-9"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors can-hover:hover:text-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent coarse:h-9 coarse:w-9"
       >
         <X size={12} />
       </button>
@@ -327,17 +328,12 @@ export const KnowledgeSearchField: React.FC<{
       className="text-ellipsis pl-8 pr-8 coarse:pr-10"
     />
     {text && (
-      <button
-        type="button"
-        aria-label="Clear the search"
-        onClick={() => {
+      <SearchClearButton
+          onClick={() => {
           commit("");
           inputRef.current?.focus();
         }}
-        className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:right-0.5 coarse:h-9 coarse:w-9"
-      >
-        <X size={12} />
-      </button>
+        />
     )}
   </div>
 );

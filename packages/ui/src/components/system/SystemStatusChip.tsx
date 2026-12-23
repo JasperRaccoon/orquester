@@ -1,11 +1,13 @@
 import React from "react";
-import { ChevronRight, Cpu, ExternalLink, Folder, MemoryStick } from "lucide-react";
+import { ChevronRight, ExternalLink, Folder } from "lucide-react";
+import { cn } from "../../lib/cn";
 import { useIsDesktop } from "../../hooks";
 import { useAppStore } from "../../store/app";
+import { usageLevel } from "../topbar/usage-format";
 import { AdaptiveMenu, DropdownContext, IconButton } from "../ui";
 import { useResourceHistory } from "./sparkline";
 import { levelTone, SystemResourcePanel } from "./SystemResources";
-import { formatPercent } from "./system-format";
+import { barWidth, formatPercent } from "./system-format";
 import { SYSTEM_POLL_MS, useSystemPollEnabled, useSystemResources } from "./use-system-status";
 
 /** Settings → Host status, closing the popover first so it does not float over the modal. */
@@ -20,9 +22,11 @@ function useOpenHostStatus(): () => void {
 
 const PopoverHeader: React.FC = () => {
   const openHostStatus = useOpenHostStatus();
+  // On a phone the sheet has its own title.
+  const isDesktop = useIsDesktop();
   return (
     <div className="flex items-center gap-2">
-      <p className="text-xs font-medium text-neutral-300">Host resources</p>
+      {isDesktop && <p className="text-xs font-medium text-neutral-300">Host resources</p>}
       <span
         className="inline-flex items-center gap-1.5 text-xs text-neutral-500"
         title={`Refreshed every ${Math.round(SYSTEM_POLL_MS / 1000)}s`}
@@ -57,9 +61,27 @@ const PopoverFooter: React.FC<{ path: string }> = ({ path }) => {
   );
 };
 
+/** One upright meter; it says its number only once that is worth a look. */
+const Meter: React.FC<{ percent: number | null }> = ({ percent }) => {
+  const level = percent === null ? "ok" : usageLevel(percent);
+  return (
+    <span className={cn("flex items-center gap-1", levelTone(percent))}>
+      <span className="flex h-3.5 w-1 items-end overflow-hidden rounded-full bg-neutral-700/70">
+        <span
+          className="w-full rounded-full bg-current transition-[height] duration-500 ease-out-expo motion-reduce:transition-none"
+          style={{ height: barWidth(percent) }}
+        />
+      </span>
+      {(level === "high" || level === "critical") && <span className="tabular-nums">{formatPercent(percent)}</span>}
+    </span>
+  );
+};
+
 /**
- * Sidebar-footer host chip: CPU% and memory% of the machine the daemon runs
- * on, with the full resource breakdown in a popover.
+ * Sidebar-footer host chip: two small meters, CPU and memory of the machine the
+ * daemon runs on (the numbers are its tooltip, and its text when one is high),
+ * with the full resource breakdown in a popover. The server's name beside it
+ * keeps the room.
  *
  * It sits in the desktop sidebar and in the phone drawer's footer. The drawer
  * stays mounted off-canvas, so on a phone it polls only while the drawer is
@@ -87,16 +109,10 @@ export const SystemStatusChip: React.FC = () => {
     <span
       title={label}
       aria-label={label}
-      className="flex h-6 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-1.5 text-xs font-medium text-neutral-300 transition-colors can-hover:hover:bg-neutral-800 coarse:h-10 coarse:px-2"
+      className="flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors duration-150 can-hover:hover:bg-neutral-800/60 coarse:h-10 coarse:min-w-10"
     >
-      <span className="flex items-center gap-1 tabular-nums">
-        <Cpu size={13} className={levelTone(cpu)} />
-        {formatPercent(cpu)}
-      </span>
-      <span className="flex items-center gap-1 tabular-nums">
-        <MemoryStick size={13} className={levelTone(mem)} />
-        {formatPercent(mem)}
-      </span>
+      <Meter percent={cpu} />
+      <Meter percent={mem} />
     </span>
   );
 
@@ -104,7 +120,7 @@ export const SystemStatusChip: React.FC = () => {
     // Left-aligned: the panel is wider than the sidebar can be, so it must open
     // rightward into the content area; Dropdown flips it upward from the footer
     // on its own.
-    <AdaptiveMenu title="Host" trigger={trigger} align="left" width="w-[26rem] max-w-[calc(100vw-1rem)]">
+    <AdaptiveMenu title="Host resources" trigger={trigger} align="left" width="w-[26rem] max-w-[calc(100vw-1rem)]">
       <div className="space-y-3.5 p-3">
         <PopoverHeader />
         <SystemResourcePanel resources={data} history={history} />

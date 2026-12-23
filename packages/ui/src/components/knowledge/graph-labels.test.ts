@@ -25,6 +25,17 @@ describe("the graph's names", () => {
     }
   });
 
+  it("a landmark with no room round it lies over a few smaller dots, never over its equals or another name", () => {
+    const ring = (r: number) => Array.from({ length: 24 }, (_, i) => ({ ...label(`s${i}`, Math.cos((i * Math.PI) / 12) * 26, Math.sin((i * Math.PI) / 12) * 26), r }));
+    const hub = label("hub", 0, 0, { r: 12, priority: 9 });
+    const small = [hub, ...ring(4)];
+    assert.ok(!placeLabels([hub], small).has("hub"), "no free place");
+    assert.equal(placeLabels([{ ...hub, over: 24 }], small).get("hub")?.over, true);
+    assert.ok(!placeLabels([{ ...hub, over: 1 }], small).has("hub"), "more dots under it than it may cover");
+    assert.ok(!placeLabels([{ ...hub, over: 24 }], [hub, ...ring(12)]).has("hub"), "dots as large as its own");
+    assert.ok(!placeLabels([{ ...hub, over: 24 }], small, [{ left: -200, top: -200, right: 200, bottom: 200 }]).has("hub"), "a name is there already");
+  });
+
   it("the selected one always has its name, and the others make way for it", () => {
     const crowd = [label("a", 0, 0, { priority: 5 }), label("b", 24, 0, { priority: 5 }), label("chosen", 12, 20, { priority: 0, force: true })];
     assert.ok(placeLabels(crowd, crowd).has("chosen"));

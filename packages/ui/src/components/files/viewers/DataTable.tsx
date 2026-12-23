@@ -72,7 +72,7 @@ export const DataTable: React.FC<{
     visible.push(
       <div
         key={r}
-        className="group/row absolute left-0 flex min-w-full border-b border-neutral-800/50 can-hover:hover:bg-neutral-900"
+        className="group/row absolute left-0 flex min-w-full border-b border-neutral-800/60 can-hover:hover:bg-neutral-900"
         style={{ top: r * ROW_H, height: ROW_H, width: totalW }}
       >
         <div

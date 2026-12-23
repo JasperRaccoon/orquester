@@ -21,6 +21,7 @@ import type { AgentHop, WorkflowBlockRun, WorkflowNode } from "@orquester/api";
 
 import { getRegistryIcon } from "../../../icons";
 import { cn } from "../../../lib/cn";
+import { blockAgent } from "../../../lib/workflows/catalog-ui";
 import {
   accountText,
   agentLiveLine,
@@ -51,6 +52,7 @@ import { Button } from "../../ui/button";
 import { Glide } from "../../ui/glide";
 import { IconButton } from "../../ui/icon-button";
 import { SkeletonRows } from "../../ui/skeleton";
+import { BlockTile } from "../AddBlockMenu";
 import { PassChips, PassNotes } from "./BlockPasses";
 import { GateRunSection } from "../gates/GateDecision";
 import { JsonTree } from "./JsonTree";
@@ -227,15 +229,22 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
   return (
     <section aria-label={`${name} — run details`} className={cn("flex min-h-0 flex-col gap-4 p-4", className)}>
       <div className="flex min-w-0 items-start gap-2.5">
-        <span className="flex h-6 shrink-0 items-center">
-          <StatusGlyph icon={view.icon} size={16} asks={asks} />
+        <span className="mt-0.5 shrink-0">
+          {type ? <BlockTile type={type} agent={node ? blockAgent(node) : undefined} /> : null}
         </span>
         <div className="min-w-0 flex-1">
           <h3 className="text-read font-medium text-neutral-50 [overflow-wrap:anywhere]">{name}</h3>
-          <p className="text-xs leading-5 tabular-nums text-neutral-400 [overflow-wrap:anywhere]">
-            {type ? blockTypeLabel(type) : "Block"} ·{" "}
-            <span className={asks ? "text-warn" : statusText(view)}>{view.label}</span>
-            {meta.length > 0 ? ` · ${meta.join(" · ")}` : ""}
+          <p className="flex flex-wrap items-center gap-x-3 text-xs leading-5 tabular-nums text-neutral-400">
+            <span className={cn("inline-flex items-center gap-1.5", asks ? "text-warn" : statusText(view))}>
+              <StatusGlyph icon={view.icon} size={13} asks={asks} />
+              {view.label}
+            </span>
+            <span>{type ? blockTypeLabel(type) : "Block"}</span>
+            {meta.map((fact) => (
+              <span key={fact} className="[overflow-wrap:anywhere]">
+                {fact}
+              </span>
+            ))}
           </p>
         </div>
         {onEdit ? (

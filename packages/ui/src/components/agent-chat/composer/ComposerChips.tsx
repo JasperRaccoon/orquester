@@ -377,16 +377,45 @@ export interface RuntimeModeChipProps {
   disabled?: boolean;
   onChange: (mode: RuntimeMode) => void;
   returnFocusTo?: () => HTMLElement | null;
-  className?: string;
 }
 
 /** One shape per level, from "asks you" to "open": told apart before the word is read. */
-const RUNTIME_MODE_ICONS: Record<RuntimeMode, LucideIcon> = {
+export const RUNTIME_MODE_ICONS: Record<RuntimeMode, LucideIcon> = {
   "approval-required": Hand,
   "auto-accept-edits": FilePen,
   auto: WandSparkles,
   "full-access": LockOpen
 };
+
+/** The access level's choices: its chip's menu, and a page of the "+" while the row has no room for the chip. */
+export function RuntimeModeRows({
+  mode,
+  onChange,
+  close
+}: Pick<RuntimeModeChipProps, "mode" | "onChange"> & { close: () => void }): React.ReactElement {
+  return (
+    <>
+      {RUNTIME_MODES.map((candidate) => {
+        const CandidateIcon = RUNTIME_MODE_ICONS[candidate];
+        return (
+          <ComposerMenuRow
+            key={candidate}
+            icon={<CandidateIcon size={14} aria-hidden />}
+            selected={candidate === mode}
+            hint={RUNTIME_MODE_HINTS[candidate]}
+            onClick={() => {
+              close();
+              if (candidate !== mode) onChange(candidate);
+            }}
+          >
+            {RUNTIME_MODE_LABELS[candidate]}
+          </ComposerMenuRow>
+        );
+      })}
+      <ComposerMenuNote>Changing this restarts the agent session. The conversation is kept.</ComposerMenuNote>
+    </>
+  );
+}
 
 /**
  * The access level.
@@ -399,8 +428,7 @@ export function RuntimeModeChip({
   mode,
   disabled,
   onChange,
-  returnFocusTo,
-  className
+  returnFocusTo
 }: RuntimeModeChipProps): React.ReactElement {
   const combo = shortcutLabelFor("mode");
   const Icon = RUNTIME_MODE_ICONS[mode];
@@ -416,7 +444,7 @@ export function RuntimeModeChip({
           disabled={disabled}
           data-composer-shortcut="mode"
           title={`${RUNTIME_MODE_LABELS[mode]}: ${RUNTIME_MODE_HINTS[mode]}. Changing it restarts the session.`}
-          className={cn(COMPOSER_CHIP, "shrink-0", className)}
+          className={cn(COMPOSER_CHIP, "shrink-0")}
         >
           <Icon size={14} aria-hidden className="shrink-0" />
           <span className={COMPOSER_CHIP_WORD}>{RUNTIME_MODE_LABELS[mode]}</span>
@@ -426,24 +454,7 @@ export function RuntimeModeChip({
       {(close) => (
         <>
           <ComposerMenuLabel end={combo ? <Kbd>{combo}</Kbd> : null}>Permissions</ComposerMenuLabel>
-          {RUNTIME_MODES.map((candidate) => {
-            const CandidateIcon = RUNTIME_MODE_ICONS[candidate];
-            return (
-              <ComposerMenuRow
-                key={candidate}
-                icon={<CandidateIcon size={14} aria-hidden />}
-                selected={candidate === mode}
-                hint={RUNTIME_MODE_HINTS[candidate]}
-                onClick={() => {
-                  close();
-                  if (candidate !== mode) onChange(candidate);
-                }}
-              >
-                {RUNTIME_MODE_LABELS[candidate]}
-              </ComposerMenuRow>
-            );
-          })}
-          <ComposerMenuNote>Changing this restarts the agent session. The conversation is kept.</ComposerMenuNote>
+          <RuntimeModeRows mode={mode} onChange={onChange} close={close} />
         </>
       )}
     </ComposerPopover>

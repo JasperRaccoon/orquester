@@ -382,9 +382,12 @@ export const useAgentChatStatus: UseAgentChatStatus = (sessionId) => {
   ]);
 };
 
-/** The label of the timeline's (first) live tool row, or `null`. */
+/**
+ * The label of the timeline's (first) live tool row, or `null`. A row that is
+ * not `active` — a closed request, "Request cancelled" — is not running work.
+ */
 function liveToolLabelOf(rows: readonly AgentChatTimelineRow[]): string | null {
-  const liveRow = rows.find((row) => row.kind === "work-live");
+  const liveRow = rows.find((row) => row.kind === "work-live" && row.active);
   return liveRow && liveRow.kind === "work-live" ? liveRow.entry.label : null;
 }
 

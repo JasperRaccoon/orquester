@@ -426,6 +426,12 @@ function patchedFileLabel({ detail: _patch, ...entry }: WorkLogEntry, workspaceR
   return workEntryDisplayLabel(entry, workspaceRoot);
 }
 
+/** The same rule for the line that says what the agent does right now. */
+function liveLabel(entry: WorkLogEntry, active: boolean, workspaceRoot: string | undefined): string {
+  const { detail, ...named } = entry;
+  return liveWorkEntryLabel(detail !== undefined && looksLikeUnifiedDiff(detail) ? named : entry, active, workspaceRoot);
+}
+
 const ToolEntryRow = React.memo(function ToolEntryRow({
   entry,
   insideExpandedGroup = false,
@@ -709,7 +715,7 @@ export const WorkLiveRow = React.memo(function WorkLiveRow({
 }): React.ReactElement {
   const ctx = useTimelineRowContext();
   if (row.entry.agentSpawn) return <AgentSpawnRow entry={row.entry} active={row.active} />;
-  const label = liveWorkEntryLabel(row.entry, row.active, ctx.workspaceRoot);
+  const label = liveLabel(row.entry, row.active, ctx.workspaceRoot);
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   // The user's Ctrl+B: a running command, on a provider that can move it. The
   // button is a SIBLING of the toggle, never nested in it (a button inside a
@@ -851,7 +857,7 @@ export const ActivityGroupRow = React.memo(function ActivityGroupRow({
     ? row.compacting === true
       ? COMPACTING_LABEL
       : liveWork
-        ? liveWorkEntryLabel(liveWork, true, ctx.workspaceRoot)
+        ? liveLabel(liveWork, true, ctx.workspaceRoot)
         : "Thinking"
     : tools.length > 0
       ? summarizeToolGroup(tools)

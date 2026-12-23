@@ -58,7 +58,7 @@ export const EmptyThreadPanel: React.FC<{
       <p className="ac-text mb-1 mt-9 shrink-0 text-ui font-medium text-neutral-300 group-has-[[data-no-conversations]]/empty:hidden short:mt-2">
         Pick up where you left off
       </p>
-      <div className="ac-card-edge ac-scroll-thin min-h-0 flex-[4_1_0] overflow-y-auto overscroll-contain">
+      <div className="ac-scroll-thin min-h-0 flex-[4_1_0] overflow-y-auto overscroll-contain">
         <RecentConversationsList
           projectPath={projectPath}
           adapter={adapter}

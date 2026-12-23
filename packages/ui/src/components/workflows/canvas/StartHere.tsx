@@ -8,12 +8,13 @@
 import React from "react";
 import { CalendarClock, Tag, Ticket, type LucideIcon } from "lucide-react";
 
-import { createWorkflowFromRequest, WORKFLOW_BLOCK_CATALOG, type Workflow, type WorkflowNodeType } from "@orquester/api";
+import { createWorkflowFromRequest, defaultNodeName, WORKFLOW_BLOCK_CATALOG, type Workflow, type WorkflowNodeType } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
 import { accentClass } from "../../../lib/workflows/catalog-ui";
 import { createFromTemplate, WORKFLOW_TEMPLATES, type WorkflowTemplateId } from "../../../lib/workflows/templates";
 import { blockGlyph } from "../AddBlockMenu";
+import { noteSize } from "./note-size";
 
 /** Short names: four sit side by side on a phone. */
 const FIRST_STEPS: readonly { type: WorkflowNodeType; label: string }[] = [
@@ -29,10 +30,33 @@ const TEMPLATE_ICONS: Record<WorkflowTemplateId, LucideIcon> = {
   "release-tag-reviewer": Tag
 };
 
-/** A starter's whole graph in place of the draft's; its name, project and settings stay as they are. */
+/**
+ * Whether a starter may take the draft's place: there is nothing in it to lose.
+ * No block at all, or the manual trigger a new workflow starts with, as it came.
+ */
+export function offersStarters(draft: Pick<Workflow, "nodes" | "edges" | "pinned">): boolean {
+  const blocks = draft.nodes.filter((node) => node.type !== "note");
+  if (draft.edges.length > 0 || blocks.length > 1) return false;
+  const [only] = blocks;
+  if (!only) return true;
+  const { id, type, name, position: _position, config, ...settings } = only;
+  const set = [...Object.values(settings), ...Object.values(config), draft.pinned?.[id]];
+  return (
+    type === "trigger.manual" &&
+    name === defaultNodeName(type, []) &&
+    set.every((value) => value === undefined || value === false || (Array.isArray(value) && value.length === 0))
+  );
+}
+
+/** A starter's blocks in the empty draft, under its notes; its name, project and settings stay as they are. */
 export function applyStarter(draft: Workflow, id: WorkflowTemplateId, mintId: () => string): Workflow {
+  if (!offersStarters(draft)) return draft;
   const starter = createWorkflowFromRequest(createFromTemplate(id, draft.project, draft.settings.timezone), { mintId, now: () => new Date() });
-  return { ...draft, nodes: starter.nodes, edges: starter.edges };
+  const notes = draft.nodes.filter((node) => node.type === "note");
+  const top = Math.min(...starter.nodes.map((node) => node.position.y));
+  const below = notes.length > 0 ? Math.max(...notes.map((note) => note.position.y + noteSize(note).height)) + 48 - top : 0;
+  const nodes = starter.nodes.map((node) => ({ ...node, position: { x: node.position.x, y: node.position.y + below } }));
+  return { ...draft, nodes: [...notes, ...nodes], edges: starter.edges };
 }
 
 const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
@@ -91,7 +115,8 @@ export const Starters: React.FC<{ onPick: (id: WorkflowTemplateId) => void; clas
 /** Under the lone trigger of an empty canvas. */
 export const StartHere: React.FC<{
   onPickStep: (type: WorkflowNodeType) => void;
-  onPickStarter: (id: WorkflowTemplateId) => void;
+  /** Null: the draft holds something a starter would replace (`offersStarters`). */
+  onPickStarter: ((id: WorkflowTemplateId) => void) | null;
 }> = ({ onPickStep, onPickStarter }) => (
   <div className="pointer-events-none absolute inset-x-3 bottom-3 top-[calc(50%+4rem)] z-[5] flex items-start justify-center short:hidden">
     <section
@@ -100,8 +125,12 @@ export const StartHere: React.FC<{
     >
       <h2 className="px-1 pb-2 text-ui font-medium text-neutral-100">What happens next?</h2>
       <FirstSteps onPick={onPickStep} />
-      <p className="px-1 pb-1 pt-3 text-xs font-medium text-neutral-400">Or begin with a whole workflow</p>
-      <Starters onPick={onPickStarter} />
+      {onPickStarter ? (
+        <>
+          <p className="px-1 pb-1 pt-3 text-xs font-medium text-neutral-400">Or begin with a whole workflow</p>
+          <Starters onPick={onPickStarter} />
+        </>
+      ) : null}
     </section>
   </div>
 );

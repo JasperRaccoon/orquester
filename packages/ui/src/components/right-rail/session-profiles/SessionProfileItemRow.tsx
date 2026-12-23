@@ -52,7 +52,7 @@ export const SessionProfileItemRow: React.FC<{
     <div
       data-session-profile-item={item.id}
       aria-busy={busy ? true : undefined}
-      className={cn(railCardClass(false), highlighted && "border-transparent bg-accent-solid/15")}
+      className={cn(railCardClass(false), highlighted && "bg-accent-solid/15")}
     >
       <div className={cn("flex items-center gap-1 pr-1", sheet ? "min-h-14" : "min-h-12")}>
         <button

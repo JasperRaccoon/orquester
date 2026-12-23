@@ -1333,7 +1333,7 @@ export const KeyValueTable: React.FC<{
   emptyText?: string;
 }> = ({ rows, onChange, namePlaceholder = "Name", valuePlaceholder = "Value", addLabel, nameInvalid, renderValue, rowMessage, emptyText }) => (
   <NoFieldId>
-    <div className="space-y-1.5">
+    <div className="space-y-3 [container-type:inline-size]">
       {rows.length === 0 && emptyText ? <p className="text-xs text-neutral-400">{emptyText}</p> : null}
       {rows.map((row, index) => {
         const problem = nameInvalid?.(row.name) ?? null;
@@ -1342,8 +1342,9 @@ export const KeyValueTable: React.FC<{
           onChange(rows.map((current, i) => (i === index ? { ...current, ...patch } : current)));
         return (
           <div key={index} className="space-y-1">
-            <div className="group flex items-start gap-1.5 [.wf-touch_&]:flex-wrap">
-              <div className="w-[38%] shrink-0 [.wf-touch_&]:w-0 [.wf-touch_&]:flex-1">
+            {/* In a narrow column, or under a finger, the value takes a line of its own below the name: both read whole. */}
+            <div className="flex items-start gap-x-1 gap-y-1 [.wf-touch_&]:flex-wrap [@container(max-width:30rem)]:flex-wrap">
+              <div className="w-[38%] shrink-0 [.wf-touch_&]:w-0 [.wf-touch_&]:flex-1 [@container(max-width:30rem)]:w-0 [@container(max-width:30rem)]:flex-1">
                 <TextInput
                   aria-label={`${namePlaceholder} ${index + 1}`}
                   value={row.name}
@@ -1354,8 +1355,7 @@ export const KeyValueTable: React.FC<{
                   className="font-mono text-xs"
                 />
               </div>
-              {/* Under a finger the value takes a line of its own, below the name. */}
-              <div className="min-w-0 flex-1 [.wf-touch_&]:order-last [.wf-touch_&]:basis-full">
+              <div className="min-w-0 flex-1 [.wf-touch_&]:order-last [.wf-touch_&]:basis-full [@container(max-width:30rem)]:order-last [@container(max-width:30rem)]:basis-full">
                 {renderValue ? (
                   renderValue(row, index, (value) => update({ value }))
                 ) : (
@@ -1371,6 +1371,8 @@ export const KeyValueTable: React.FC<{
               <IconButton
                 label={`Remove ${row.name || "row"}`}
                 tone="danger"
+                // As wide as the value's own button below or beside it: the fields' edges line up.
+                className="w-7 [.wf-touch_&]:w-10"
                 onClick={() => onChange(rows.filter((_, i) => i !== index))}
               >
                 <Trash2 size={13} />

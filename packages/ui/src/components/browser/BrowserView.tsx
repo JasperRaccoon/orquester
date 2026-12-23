@@ -6,6 +6,7 @@ import type { BrowserPickPayload, BrowserStateMessage, BrowserSummary } from "@o
 import { useAppStore } from "../../store/app";
 import { useIsDesktop, useMediaQuery } from "../../hooks";
 import { cn } from "../../lib/cn";
+import { PANE_BAR_LINE } from "../files/pane-bar";
 import { ScreenState } from "../desktop/ScreenState";
 import { ActivityPulse, Button, IconButton, Input } from "../ui";
 import { ResizeHandle } from "../ui/resize-handle";
@@ -376,7 +377,7 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
           keyed on the view's own width, not the viewport's): the URL takes its
           own full-width row on top and the controls wrap under it, so neither
           the field nor a touch-sized button gets squeezed. */}
-      <div className="flex shrink-0 flex-wrap items-center gap-x-0.5 gap-y-1 border-b border-neutral-800/70 px-1.5 py-1 [@container(min-width:32rem)]:flex-nowrap">
+      <div className={cn(PANE_BAR_LINE, "flex min-h-10 shrink-0 flex-wrap items-center gap-x-0.5 gap-y-1 px-1.5 py-1 [@container(min-width:32rem)]:flex-nowrap")}>
         <IconButton label="Back" disabled={!state?.canGoBack} onClick={() => navigate("back")}>
           <ArrowLeft size={16} />
         </IconButton>
@@ -497,7 +498,7 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
             description={state.status === "crashed" ? "Relaunching opens the same page again." : undefined}
             detail={state.status === "crashed" ? null : browser.errorMessage}
             action={
-              <Button size="sm" variant="secondary" onClick={() => navigate("reload")}>
+              <Button size="sm" onClick={() => navigate("reload")}>
                 <RotateCw size={14} aria-hidden /> Relaunch
               </Button>
             }

@@ -19,7 +19,7 @@ import { WorkflowSheet } from "./WorkflowSheet";
 export interface AddBlockSheetProps {
   open: boolean;
   onClose: () => void;
-  /** Where the block goes ("After Review · on failure"). */
+  /** Where the block goes ("When Review fails"). */
   context?: string | null;
   /** Triggers (and notes) only when the block is not wired from an output. */
   allowTriggers: boolean;

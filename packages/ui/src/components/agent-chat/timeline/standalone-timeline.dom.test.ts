@@ -7,7 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { after, afterEach, before, it } from "node:test";
+import { after, afterEach, before, it, mock } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -246,4 +246,105 @@ it("with the app's callbacks, opens files and the turn diff and reads full outpu
   await press((button) => button.textContent?.includes("server.ts") === true, "the changed file");
   await press((button) => button.textContent === "Load full output", "the full output");
   assert.deepEqual(calls, ["diff:1", "file:src/server.ts", "file:src/server.ts", "output:cmd-1"]);
+});
+
+/**
+ * A live turn followed at its end, whose folded work the user opens or closes
+ * while text streams in under it. jsdom has no layout, so the geometry is
+ * scripted: `grow` is what the pressed row gained, `streamed` what arrived below.
+ */
+async function toggleWhileStreaming(change: { open: boolean; grow: number; streamed: number }): Promise<{ follows: boolean[]; scrolledToEnd: number }> {
+  resetBuilders();
+  const items = [
+    message("user", "List it", { id: "u1", turnId: "t1", createdAt: "2026-11-13T10:00:00.000Z" }),
+    activity(
+      "tool.completed",
+      { itemType: "command_execution", toolUseId: "call-ls", command: "ls -la /etc", status: "completed", data: { output: "a" } },
+      { id: "cmd-1", turnId: "t1", createdAt: "2026-11-13T10:00:01.000Z", status: "completed" }
+    ),
+    message("assistant", "So far", { id: "a1", turnId: "t1", createdAt: "2026-11-13T10:00:02.000Z", streaming: true })
+  ];
+  const rowsWith = (expandedTurnIds: string[]) =>
+    deriveTimelineRowsWithState({
+      timelineEntries: deriveTimelineEntriesFromItems(items).entries,
+      turns: [
+        { turnId: "t1", state: "running", turnCount: 1, requestedAt: "2026-11-13T10:00:00.000Z", startedAt: "2026-11-13T10:00:00.000Z", completedAt: null, assistantMessageId: "a1", userMessageId: "u1" }
+      ],
+      expandedTurnIds: new Set(expandedTurnIds),
+      isWorking: true,
+      activeTurnStartedAt: "2026-11-13T10:00:00.000Z",
+      supportsConversationRollback: false
+    }).rows;
+  const follows: boolean[] = [];
+  const noop = (): void => {};
+  const mount = document.createElement("div");
+  document.body.appendChild(mount);
+  root = createRoot(mount);
+  const render = (expandedTurnIds: string[]): void =>
+    root!.render(
+      createElement(ChatTimeline, {
+        sessionId: "s1",
+        rows: rowsWith(expandedTurnIds),
+        follow: true,
+        onFollowChange: (follow) => void follows.push(follow),
+        disclosures: { expandedTurnIds, expandedGroupIds: [], expandedAgentIds: [], expandedReasoningIds: [], toolOutputOffsets: {} },
+        onDisclosureChange: (patch) => render(patch.expandedTurnIds ?? []),
+        bottomInset: 0,
+        canRevert: false,
+        onRevert: noop,
+        onOpenTurnDiff: noop,
+        onOpenFile: noop,
+        onLoadFullOutput: noop,
+        onOpenAgent: noop,
+        onSendQueuedNow: noop,
+        onReturnQueuedToComposer: noop,
+        errorBanner: null,
+        onDismissErrorBanner: noop,
+        threadReady: true
+      })
+    );
+  await act(async () => render([]));
+
+  const list = mount.querySelector<HTMLElement>("[data-agent-chat-timeline]")!;
+  const toggle = Array.from(mount.querySelectorAll("button")).find((button) => button.getAttribute("aria-expanded") === "false");
+  const under = toggle?.closest("[data-timeline-row-id]")?.nextElementSibling as HTMLElement | null | undefined;
+  assert.ok(toggle && under, "the fold's toggle, and the streaming reply under it");
+  const geometry = { height: 1000, underTop: 700 };
+  Object.defineProperty(list, "clientHeight", { value: 400 });
+  Object.defineProperty(list, "scrollHeight", { get: () => geometry.height });
+  Object.defineProperty(under, "offsetTop", { get: () => geometry.underTop });
+  list.scrollTop = 600;
+
+  mock.timers.enable({ apis: ["setTimeout"] });
+  let scrolledToEnd = 0;
+  try {
+    if (!change.open) {
+      await act(async () => toggle.click());
+      await act(async () => mock.timers.runAll());
+      assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    }
+    list.scrollTo = (() => void (scrolledToEnd += 1)) as typeof list.scrollTo;
+    await act(async () => toggle.click());
+    geometry.underTop += change.grow;
+    geometry.height += change.grow + change.streamed;
+    await act(async () => mock.timers.runAll());
+  } finally {
+    mock.timers.reset();
+  }
+  return { follows, scrolledToEnd };
+}
+
+it("closing a row while a reply streams keeps the end followed", async () => {
+  const { follows, scrolledToEnd } = await toggleWhileStreaming({ open: false, grow: -20, streamed: 200 });
+  assert.equal(follows.includes(false), false);
+  assert.ok(scrolledToEnd > 0, "and goes back to it");
+});
+
+it("opening a row stops following only for the row's own height, not for text streamed meanwhile", async () => {
+  const small = await toggleWhileStreaming({ open: true, grow: 20, streamed: 200 });
+  assert.equal(small.follows.includes(false), false);
+  assert.ok(small.scrolledToEnd > 0);
+  await act(async () => root?.unmount());
+  const tall = await toggleWhileStreaming({ open: true, grow: 300, streamed: 0 });
+  assert.equal(tall.follows.at(-1), false, "a tall row leaves the user reading it");
 });

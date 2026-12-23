@@ -1,23 +1,27 @@
 import React from "react";
 import { cn } from "../../lib/cn";
 
-/** The column Home and the project overview share. */
+/** The column Home and the project overview share: everything in it starts on its left edge. */
 export const VIEW_COLUMN =
-  "mx-auto flex w-full max-w-3xl flex-col gap-7 px-3 pb-10 pt-6 sm:px-8 sm:pt-12 short:!gap-5 short:!pt-4";
+  "mx-auto flex w-full max-w-3xl flex-col gap-7 px-4 pb-10 pt-6 sm:px-8 sm:pt-12 short:!gap-5 short:!pt-4";
 
-/** A labelled group of rows; `className` lays the rows out. */
+/**
+ * A labelled group; `className` lays its content out. `rows` is for a list of
+ * `MainRow`s: their icons stand on the column's edge, their hover reaches past it.
+ */
 export const Section: React.FC<{
   title: string;
   action?: React.ReactNode;
   className?: string;
+  rows?: boolean;
   children: React.ReactNode;
-}> = ({ title, action, className, children }) => (
+}> = ({ title, action, className, rows = false, children }) => (
   <section aria-label={title} className="min-w-0">
-    <div className="mb-1 flex min-h-7 items-center justify-between gap-2 pl-2.5">
+    <div className="mb-1 flex min-h-7 items-center justify-between gap-2">
       <h2 className="min-w-0 truncate text-xs font-medium text-neutral-400">{title}</h2>
       {action}
     </div>
-    <div className={className}>{children}</div>
+    <div className={cn(rows && "-mx-2.5", className)}>{children}</div>
   </section>
 );
 

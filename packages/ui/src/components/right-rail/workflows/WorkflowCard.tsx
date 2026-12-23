@@ -258,9 +258,9 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
               title={editDisabledReason ?? failure.error ?? "Open the failed run"}
               onClick={() => props.onOpenRun(failure.id)}
               className={cn(
-                "relative z-10 mt-0.5 block w-full rounded text-left text-xs text-danger underline-offset-2 can-hover:enabled:hover:underline",
+                "relative z-10 block w-full rounded text-left text-xs text-danger underline-offset-2 can-hover:enabled:hover:underline",
                 FOCUS_RING,
-                sheet ? "min-h-10" : "coarse:min-h-10"
+                sheet ? "-my-1.5 min-h-10" : "coarse:-my-1.5 coarse:min-h-10"
               )}
             >
               <span className="line-clamp-2 [overflow-wrap:anywhere]">{failure.error?.trim() || runStatusLabel(failure)}</span>
@@ -452,7 +452,7 @@ const ProblemsChip: React.FC<{
           "relative z-10 -ml-1 inline-flex max-w-full items-center gap-1.5 truncate rounded-md px-1 text-xs leading-5 text-danger",
           "transition-colors duration-150 can-hover:hover:bg-danger-soft/40",
           FOCUS_RING,
-          sheet ? "min-h-10" : "coarse:min-h-10",
+          sheet ? "-my-1.5 min-h-10" : "coarse:-my-1.5 coarse:min-h-10",
           className
         )}
       >
@@ -470,7 +470,7 @@ const ProblemsChip: React.FC<{
       >
         <div className="px-3 pb-1 pt-2.5">
           <div className="text-ui font-medium text-neutral-100">{count}</div>
-          <p className="text-xs text-neutral-400">Fix them in the editor to enable this workflow.</p>
+          <p className="text-xs text-neutral-400">Fix {workflow.errorCount === 1 ? "it" : "them"} in the editor to enable this workflow.</p>
         </div>
         <div ref={listRef} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto px-3 py-1.5 focus:outline-none">
           {errors.length === 0 ? (

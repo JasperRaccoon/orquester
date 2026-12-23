@@ -10,9 +10,8 @@
  * from under the user mid-read. Manual toggles stick until a later activation.
  * *T3: `AgentsPanel.tsx:311-317, 499-503`.*
  *
- * The phase rail shows the whole arc — done → live → pending — without
- * scrolling the member list: one segment per phase, chevron-separated, each
- * carrying one dot per member.
+ * The phase headings are the arc — done, live, pending: each carries one
+ * segment per member. A big run that has finished opens on them alone.
  *
  * Not ported as such: T3's read-only workflow-script viewer
  * (`AgentsPanel.tsx:263-306`), which fetches the script through an
@@ -29,7 +28,7 @@
  */
 
 import React from "react";
-import { Check, ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import type { AgentPanelWorkflowGroup, RuntimeSubagent } from "@orquester/api/agent-chat";
 import { cn } from "../../../lib/cn";
 import { isTerminalSubagentStatus, type TaskStopControl } from "../../../lib/agent-chat/roster.logic";
@@ -55,12 +54,12 @@ function workflowLabel(workflow: RuntimeSubagent): string {
 /** One segment per member, as the plan's progress draws its steps: settled, at work, broken, to come. */
 function MemberSegments({ members }: { members: readonly RuntimeSubagent[] }): React.ReactElement {
   return (
-    <span aria-hidden className="flex shrink-0 items-center gap-0.5">
+    <span aria-hidden className="ml-auto flex min-w-0 max-w-[45%] flex-1 items-center justify-end gap-0.5">
       {members.map((member) => (
         <span
           key={member.id}
           className={cn(
-            "h-1 w-2 rounded-full transition-colors duration-200",
+            "h-1 w-2 min-w-0 shrink rounded-full transition-colors duration-200",
             member.status === "failed"
               ? "bg-danger"
               : isTerminalSubagentStatus(member.status)
@@ -72,33 +71,6 @@ function MemberSegments({ members }: { members: readonly RuntimeSubagent[] }): R
         />
       ))}
     </span>
-  );
-}
-
-function PhaseRail({ group }: { group: AgentPanelWorkflowGroup }): React.ReactElement | null {
-  if (group.phases.length === 0) return null;
-  return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1 pl-8 pr-2 text-xs">
-      {group.phases.map((phase, index) => (
-        <React.Fragment key={phase.index}>
-          {index > 0 ? <ChevronRight size={12} aria-hidden className="text-neutral-600" /> : null}
-          <span
-            className={cn(
-              "inline-flex items-center gap-1.5",
-              phase.state === "running"
-                ? "font-medium text-neutral-100"
-                : phase.state === "done"
-                  ? "text-neutral-400"
-                  : "text-neutral-500"
-            )}
-          >
-            {phase.state === "done" ? <Check size={12} aria-hidden /> : null}
-            {phase.title}
-            <MemberSegments members={phase.members} />
-          </span>
-        </React.Fragment>
-      ))}
-    </div>
   );
 }
 
@@ -134,7 +106,7 @@ function PhaseSection({
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         className={cn(
-          "ac-press flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs coarse:h-10",
+          "ac-press flex h-7 w-full min-w-0 items-center gap-2.5 rounded-lg px-4 text-left text-xs coarse:h-10",
           "can-hover:hover:bg-neutral-800/50",
           "focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
           phase.state === "running" ? "text-neutral-100" : phase.state === "done" ? "text-neutral-300" : "text-neutral-500"
@@ -155,11 +127,7 @@ function PhaseSection({
               ? `${phase.settledCount} done`
               : `${phase.activeCount} active · ${phase.settledCount} done`}
         </span>
-        {!open && phase.members.length > 0 ? (
-          <span className="ml-auto">
-            <MemberSegments members={phase.members} />
-          </span>
-        ) : null}
+        {phase.members.length > 0 ? <MemberSegments members={phase.members} /> : null}
       </button>
       {open ? (
         <div className="flex flex-col gap-px pl-4">
@@ -167,6 +135,7 @@ function PhaseSection({
             <AgentRosterRow
               key={member.id}
               agent={member}
+              inPhase
               active={member.id === activeAgentId}
               onOpen={onOpenAgent}
             />
@@ -176,6 +145,9 @@ function PhaseSection({
     </div>
   );
 }
+
+/** A finished run of up to this many agents opens with every row in view. */
+const SMALL_RUN = 6;
 
 function ExpandedWorkflow({
   group,
@@ -194,7 +166,7 @@ function ExpandedWorkflow({
   const workflowActive = group.workflow.id === activeAgentId;
   return (
     <section className="flex flex-col gap-px">
-      <div className="flex h-8 items-center gap-2 px-2 text-ui coarse:h-10">
+      <div className="flex h-8 items-center gap-2.5 px-4 text-ui coarse:h-10">
         <span className="flex w-4 shrink-0 justify-center">
           <RosterStateMark {...markOf(group.workflow.status)} />
         </span>
@@ -230,17 +202,16 @@ function ExpandedWorkflow({
           size="xs"
           label="Collapse workflow"
           onClick={onCollapse}
-          className={cn("-mr-1", summary.agents === 0 && !stop && "ml-auto")}
+          className={cn("-mr-1.5", summary.agents === 0 && !stop && "ml-auto")}
         >
           <ChevronDown size={14} aria-hidden />
         </ChatIconButton>
       </div>
-      <PhaseRail group={group} />
       {group.phases.map((phase) => (
         <PhaseSection
           key={phase.index}
           phase={phase}
-          defaultOpen={!workflowIsLive(group)}
+          defaultOpen={!workflowIsLive(group) && summary.agents <= SMALL_RUN}
           activeAgentId={activeAgentId}
           onOpenAgent={onOpenAgent}
         />

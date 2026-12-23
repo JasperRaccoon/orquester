@@ -6,12 +6,19 @@ import { boxesErrorText } from "../../../lib/boxes/errors";
 import { loadBlacksmithSetup, loadBoxConnection, loadBoxes, loadBoxesList, useActiveBoxes, useBoxes } from "../../../lib/boxes/store";
 import { useNow } from "../../../lib/boxes/hooks";
 import { Button } from "../../ui";
-import { Notice, SettingRow, SettingsSection } from "../../settings/primitives";
+import { Notice, SettingsSection } from "../../settings/primitives";
 import { BoxesList } from "./BoxesList";
 import { listedBoxes } from "./boxes-list.logic";
 import { ByoMachinesCard } from "./ByoMachinesCard";
 import { ConnectionCard } from "./ConnectionCard";
 import { ProvidersCard } from "./ProvidersCard";
+
+const HOW_IT_WORKS = [
+  { icon: FolderCog, text: "A new project can run on a box: choose it under Runs on. Deleting the project destroys the box." },
+  { icon: Bot, text: "An agent can rent a box for one task, once you approve it." },
+  { icon: Receipt, text: "A box bills until it is destroyed. Prices are the providers' estimates." },
+  { icon: KeyRound, text: "Provider keys and agent logins stay on this server." }
+];
 
 /**
  * The Ephemeral AI VMs plugin's part of its detail panel (spec §2 goal 1, §6,
@@ -83,15 +90,15 @@ export const BoxesPluginSection: React.FC<{ enabled: boolean }> = ({ enabled }) 
         )
       )}
 
-      <SettingsSection title="How it works">
-        <SettingRow
-          icon={<FolderCog size={16} />}
-          label="Projects on a box"
-          description="Choose Linux, Linux with a GPU, Windows or macOS under Runs on when you create a project. Its files, terminals and agents live there; deleting the project destroys the box."
-        />
-        <SettingRow icon={<Bot size={16} />} label="Boxes for agents" description="An agent can rent one for a task. You approve each." />
-        <SettingRow icon={<Receipt size={16} />} label="Cost" description="Prices are the providers' estimates. A box bills until it is destroyed." />
-        <SettingRow icon={<KeyRound size={16} />} label="Your keys" description="Provider keys and agent logins stay on this server." />
+      <SettingsSection title="How it works" bare>
+        <ul className="grid gap-x-6 gap-y-2 text-xs text-neutral-400 sm:grid-cols-2">
+          {HOW_IT_WORKS.map(({ icon: Icon, text }) => (
+            <li key={text} className="flex gap-2 text-pretty">
+              <Icon size={14} aria-hidden className="mt-px shrink-0 text-neutral-500" />
+              {text}
+            </li>
+          ))}
+        </ul>
       </SettingsSection>
     </>
   );

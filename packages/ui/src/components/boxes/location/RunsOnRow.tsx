@@ -26,6 +26,7 @@ import {
   sizeOptions,
   selectedSize,
   sizeSpecs,
+  unrentedKinds,
   type RunsOnAction,
   type RunsOnState
 } from "./runs-on.logic";
@@ -190,6 +191,7 @@ export const RunsOnRow: React.FC<{
   if (!runsOn.enabled) return null;
   const { state, dispatch } = runsOn;
   const cards = kindCards(kinds, providers);
+  const unrented = unrentedKinds(kinds);
   const availability = kinds?.find((entry) => entry.kind === state.choice);
   const providerLabel = (id: string) => providers?.find((provider) => provider.id === id)?.label ?? id;
   const sizes = sizeOptions(state);
@@ -260,6 +262,7 @@ export const RunsOnRow: React.FC<{
             />
           ))}
         </div>
+        {unrented && <p className="text-pretty text-xs text-neutral-500">{unrented}</p>}
       </div>
 
       {state.choice !== "host" && (

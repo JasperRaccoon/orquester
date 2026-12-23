@@ -264,7 +264,7 @@ export function useComposerVoice(input: {
       </button>
     ) : null,
     notice: available && phase !== "idle" ? (
-      <div className="mb-1 flex min-w-0 animate-rise items-center gap-2 rounded-lg bg-neutral-800/60 py-1.5 pl-3 pr-1.5 text-xs text-neutral-200 motion-reduce:animate-none">
+      <div className="mb-1 flex min-w-0 animate-rise items-center gap-2 pl-2 text-xs text-neutral-200 motion-reduce:animate-none">
         {phase === "setup" ? <div className="min-w-0 flex-1 py-1">
           <div className="text-ui font-medium">Dictate with {model.name}</div>
           <div className="mt-0.5 text-neutral-400 [overflow-wrap:anywhere]">Audio will be transcribed on {host} and discarded. First use downloads {model.mb} MB there. Change the model in Settings → Agent chat.</div>

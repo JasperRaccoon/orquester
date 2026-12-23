@@ -1,4 +1,5 @@
 import React from "react";
+import { cn } from "../../../lib/cn";
 import { ArrowLeftRight, Gauge } from "lucide-react";
 import type { AgentAccount, SessionSummary } from "@orquester/api";
 
@@ -113,7 +114,7 @@ export function useUsageLimitNotices(input: {
                   size="sm"
                   variant="ghost"
                   disabled={disabled}
-                  className="mr-auto shrink-0"
+                  className="-ml-2.5 mr-auto shrink-0 coarse:-ml-3.5"
                   onClick={() => void run("toggle", () => api.setUsageLimitAutoResume(session.id, toggle.armed))}
                 >
                   {pending === "toggle" ? "Saving…" : toggle.label}
@@ -125,7 +126,7 @@ export function useUsageLimitNotices(input: {
                   size="sm"
                   variant="secondary"
                   disabled={disabled}
-                  className={CARD_DECISION}
+                  className={cn(CARD_DECISION, "flex-auto whitespace-nowrap")}
                   onClick={() => {
                     const commandId = (commandIds.current.switch ??= newCommandId());
                     void run("switch", () => api.switchLimitedChat(session.id, { commandId }));
@@ -139,7 +140,7 @@ export function useUsageLimitNotices(input: {
                 type="button"
                 size="sm"
                 disabled={disabled}
-                className={CARD_DECISION}
+                className={cn(CARD_DECISION, "flex-auto whitespace-nowrap")}
                 onClick={() => {
                   const commandId = (commandIds.current.resume ??= newCommandId());
                   void run("resume", () => api.resumeLimitedChat(session.id, commandId));

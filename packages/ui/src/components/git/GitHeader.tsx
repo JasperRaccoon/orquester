@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { GitBranch as GitBranchInfo, GitBranchesResponse, GitStatusResponse } from "@orquester/api";
 import { cn } from "../../lib/cn";
+import { PANE_BAR } from "../files/pane-bar";
 import { relativeTime } from "../../lib/relative-time";
 import { AdaptiveMenu, Button, DropdownEmpty, DropdownItem, DropdownLabel, DropdownSeparator, Input } from "../ui";
 import { countOf, nextSync, type SyncOp } from "./sync";
@@ -67,8 +68,6 @@ export const GitHeader: React.FC<GitHeaderProps> = ({
   onSync,
   onCheckout
 }) => {
-  const ahead = status?.ahead ?? 0;
-  const behind = status?.behind ?? 0;
   const sync = nextSync(status);
   const isBusy = busy !== null;
   const syncing = busy === "fetch" || busy === "pull" || busy === "push" ? busy : null;
@@ -77,7 +76,7 @@ export const GitHeader: React.FC<GitHeaderProps> = ({
   const variant = primary && sync.op !== "fetch" ? "default" : "secondary";
 
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 px-2 coarse:h-14">
+    <div className={cn(PANE_BAR, "gap-2 px-1.5")}>
       <BranchMenu status={status} branches={branches} busy={busy} onCheckout={onCheckout} />
       {wide && views}
       <div className="flex-1" />
@@ -160,7 +159,7 @@ function SYNC_HELP(op: SyncOp, status: GitStatusResponse | null, fetched: string
       : `Fetch, then merge what is new in ${upstream}.`;
   }
   return status && status.ahead > 0
-    ? `Send ${countOf(status.ahead, "commit")} to ${upstream}.`
+    ? `Send ${countOf(status.ahead, "commit")} to ${upstream}.${status.behind > 0 ? " Pull first: it has commits you don't." : ""}`
     : `Send your commits to ${upstream}. Nothing is waiting.`;
 }
 

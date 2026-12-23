@@ -1,16 +1,17 @@
 /**
- * The agent-profile editors' form pieces: a labelled field, inputs that grow
- * to finger size (40 px, 16 px text — no zoom on focus) on a phone, a native
- * select (the phone's own picker), a segmented switch, a switch row, a fold
- * for the fields few people need, banners, pick lists, and the one input each
- * `ProfileFieldSpec` type renders as.
+ * The agent-profile editors' form pieces, over the library's own (`form.tsx`:
+ * the field, its hint and mistake, the switch row): inputs that grow to finger
+ * size (40 px, 16 px text — no zoom on focus) on a phone, a native select (the
+ * phone's own picker), a segmented switch, a fold for the fields few people
+ * need, banners, pick lists, and the one input each `ProfileFieldSpec` type
+ * renders as.
  *
  * Built on the app's own controls (`components/ui`), so a form here reads like
  * any other. Every control has a visible focus ring and a bound label.
  */
 
 import React, { useId } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, Info, Search, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, Info, X } from "lucide-react";
 
 import type { ProfileFieldSpec } from "@orquester/api";
 
@@ -19,88 +20,21 @@ import { Badge } from "../../../ui/badge";
 import { Button } from "../../../ui/button";
 import { Glide } from "../../../ui/glide";
 import { IconButton } from "../../../ui/icon-button";
-import { Input } from "../../../ui/input";
-import { Switch } from "../../../ui/switch";
+import { Input, Select, Textarea } from "../../../ui/input";
+import { describedBy, Field, FIELD_LABEL, SwitchRow } from "../../form";
 import { RailUnfold } from "../../primitives";
 import { useEditorWide, useTouch } from "./env";
 
+export { describedBy, Field, FieldError, Hint, SwitchRow } from "../../form";
+
 export const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
-
-/** Every field's name reads the same, a bound label or a group's heading. */
-const LABEL = "text-xs font-medium text-neutral-300";
-
-// ---------------------------------------------------------------------------
-// Field
-// ---------------------------------------------------------------------------
-
-/** Under a control: what is wrong with it, beside it rather than at the end of the form. */
-export const FieldError: React.FC<{ id?: string; children: React.ReactNode }> = ({ id, children }) => (
-  <p
-    id={id}
-    className="flex animate-fade-in items-start gap-1.5 text-xs leading-4 text-danger motion-reduce:animate-none"
-  >
-    <AlertTriangle size={12} aria-hidden className="mt-0.5 shrink-0" />
-    <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
-  </p>
-);
-
-export const Field: React.FC<{
-  id: string;
-  label: string;
-  required?: boolean;
-  optional?: boolean;
-  hint?: React.ReactNode;
-  error?: string;
-  /** Right of the label (a counter, a small action). */
-  aside?: React.ReactNode;
-  className?: string;
-  children: React.ReactNode;
-}> = ({ id, label, required, optional, hint, error, aside, className, children }) => (
-  <div className={cn("min-w-0 space-y-1.5", className)}>
-    <div className="flex items-baseline justify-between gap-2">
-      <label htmlFor={id} className={LABEL}>
-        {label}
-        {required ? (
-          <span className="text-neutral-500" aria-hidden>
-            {" "}
-            *
-          </span>
-        ) : null}
-        {optional ? <span className="font-normal text-neutral-500"> (optional)</span> : null}
-      </label>
-      {aside}
-    </div>
-    {children}
-    {error ? <FieldError id={`${id}-error`}>{error}</FieldError> : hint ? <Hint id={`${id}-hint`}>{hint}</Hint> : null}
-  </div>
-);
-
-/** One quiet sentence under a control. */
-export const Hint: React.FC<{ id?: string; children: React.ReactNode; className?: string }> = ({ id, children, className }) => (
-  <p id={id} className={cn("text-pretty text-xs leading-4 text-neutral-500 [overflow-wrap:anywhere]", className)}>
-    {children}
-  </p>
-);
-
-/** `aria-describedby` for a field's input: its error, else its hint. */
-export function describedBy(id: string, error?: string, hint?: React.ReactNode): string | undefined {
-  if (error) return `${id}-error`;
-  if (hint) return `${id}-hint`;
-  return undefined;
-}
 
 // ---------------------------------------------------------------------------
 // Inputs
 // ---------------------------------------------------------------------------
 
-/** What `ui/input` does not know: a mistake in the field, and a touch tablet's 16 px text (no iOS zoom on focus). */
-const fieldClass = (touch: boolean, invalid: boolean, mono: boolean): string =>
-  cn(
-    touch ? "h-10 text-base" : "coarse:text-base",
-    mono && "font-mono",
-    invalid &&
-      "border-danger-500/70 can-hover:enabled:hover:border-danger-500 focus-visible:border-danger-500 focus-visible:ring-danger-500/25"
-  );
+/** What `ui/input` does not know: the phone sheet is finger-sized whatever the pointer, and a touch tablet's 16 px text (no iOS zoom on focus). */
+const touchClass = (touch: boolean): string => (touch ? "h-10 text-base" : "coarse:text-base");
 
 export const TextInput = React.forwardRef<
   HTMLInputElement,
@@ -114,62 +48,24 @@ export const TextInput = React.forwardRef<
       autoCapitalize="off"
       autoCorrect="off"
       aria-invalid={invalid || undefined}
-      className={cn(fieldClass(touch, invalid, mono), "read-only:text-neutral-400", className)}
+      className={cn(touchClass(touch), mono && "font-mono", "read-only:text-neutral-400", className)}
       {...props}
     />
   );
 });
 TextInput.displayName = "TextInput";
 
-/** The search over a long pick list. Escape clears it before it closes the editor. */
-export const FilterInput: React.FC<{
-  id?: string;
-  label: string;
-  placeholder: string;
-  value: string;
-  onChange: (value: string) => void;
-}> = ({ id, label, placeholder, value, onChange }) => (
-  <div className="relative">
-    <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
-    <TextInput
-      id={id}
-      type="search"
-      aria-label={label}
-      placeholder={placeholder}
-      value={value}
-      className="pl-8"
-      onChange={(event) => onChange(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && value !== "") {
-          event.preventDefault();
-          onChange("");
-        }
-      }}
-    />
-  </div>
-);
-
-/** A multi-line or native field with `ui/input`'s look (it only draws an `<input>`). */
-const boxClass =
-  "block w-full min-w-0 rounded-md border border-neutral-700/80 bg-neutral-900/60 px-2.5 text-neutral-100 placeholder:text-neutral-500 " +
-  "transition-[color,background-color,border-color,box-shadow] duration-150 can-hover:enabled:hover:border-neutral-600 " +
-  "focus:outline-none focus-visible:border-accent focus-visible:ring-[3px] focus-visible:ring-accent-solid/25 " +
-  "disabled:cursor-not-allowed disabled:opacity-50";
-
 export const TextArea = React.forwardRef<
   HTMLTextAreaElement,
   React.TextareaHTMLAttributes<HTMLTextAreaElement> & { invalid?: boolean; mono?: boolean }
->(({ invalid = false, mono = false, className, ...props }, ref) => {
-  const touch = useTouch();
-  return (
-    <textarea
-      ref={ref}
-      aria-invalid={invalid || undefined}
-      className={cn(boxClass, "resize-y py-2 text-ui max-sm:text-base", fieldClass(touch, invalid, mono), "h-auto", className)}
-      {...props}
-    />
-  );
-});
+>(({ invalid = false, mono = false, className, ...props }, ref) => (
+  <Textarea
+    ref={ref}
+    aria-invalid={invalid || undefined}
+    className={cn("py-2 coarse:text-base", mono && "font-mono", className)}
+    {...props}
+  />
+));
 TextArea.displayName = "TextArea";
 
 interface SelectOption {
@@ -189,37 +85,26 @@ export const SelectInput: React.FC<{
 }> = ({ id, value, options, onChange, invalid = false, disabled, describedBy: described }) => {
   const touch = useTouch();
   return (
-    <span className="relative block min-w-0">
-      <select
-        id={id}
-        value={value}
-        disabled={disabled}
-        aria-invalid={invalid || undefined}
-        aria-describedby={described}
-        onChange={(event) => onChange(event.target.value)}
-        className={cn(
-          boxClass,
-          "h-8 appearance-none truncate pr-8 text-ui max-sm:text-base coarse:h-10",
-          fieldClass(touch, invalid, false)
-        )}
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value} disabled={option.disabled} className="bg-neutral-900">
-            {option.label}
-          </option>
-        ))}
-      </select>
-      <ChevronDown
-        size={14}
-        aria-hidden
-        className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-500"
-      />
-    </span>
+    <Select
+      id={id}
+      value={value}
+      disabled={disabled}
+      aria-invalid={invalid || undefined}
+      aria-describedby={described}
+      onChange={(event) => onChange(event.target.value)}
+      className={touchClass(touch)}
+    >
+      {options.map((option) => (
+        <option key={option.value} value={option.value} disabled={option.disabled} className="bg-neutral-900">
+          {option.label}
+        </option>
+      ))}
+    </Select>
   );
 };
 
 // ---------------------------------------------------------------------------
-// Segmented, switch
+// Segmented
 // ---------------------------------------------------------------------------
 
 export interface SegmentOption<T extends string> {
@@ -280,34 +165,6 @@ export function Segmented<T extends string>({
     </div>
   );
 }
-
-/** A switch with its label and help; the whole row turns it, finger-sized on a phone. */
-export const SwitchRow: React.FC<{
-  id: string;
-  label: string;
-  help?: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  disabled?: boolean;
-}> = ({ id, label, help, checked, onChange, disabled }) => {
-  const touch = useTouch();
-  return (
-    <label
-      id={id}
-      className={cn(
-        "flex items-center justify-between gap-4",
-        disabled ? "cursor-not-allowed" : "cursor-pointer",
-        touch ? "min-h-10" : "coarse:min-h-10"
-      )}
-    >
-      <span className="min-w-0">
-        <span className="block text-ui font-medium text-neutral-200">{label}</span>
-        {help ? <span className="mt-0.5 block text-pretty text-xs leading-4 text-neutral-500">{help}</span> : null}
-      </span>
-      <Switch checked={checked} disabled={disabled} label={label} onChange={onChange} />
-    </label>
-  );
-};
 
 // ---------------------------------------------------------------------------
 // Fold
@@ -447,7 +304,7 @@ export const Banner: React.FC<{
 /** The heading of a group inside a form ("Environment"), weighted like a field's label. */
 export const SectionHeading: React.FC<{ children: React.ReactNode; aside?: React.ReactNode }> = ({ children, aside }) => (
   <div className="flex min-h-7 items-center justify-between gap-2">
-    <h3 className={LABEL}>{children}</h3>
+    <h3 className={FIELD_LABEL}>{children}</h3>
     {aside}
   </div>
 );

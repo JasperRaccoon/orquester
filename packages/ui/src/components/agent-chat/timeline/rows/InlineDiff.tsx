@@ -1,6 +1,7 @@
 import React from "react";
 import { FileTypeIcon } from "../../../../icons/files";
 import { cn } from "../../../../lib/cn";
+import { DIFF_TEXT, DiffHunks } from "../../../git/DiffView";
 import { parseUnifiedDiff } from "../../../git/git-diff";
 import { looksLikeUnifiedDiff } from "../row-format";
 import { countDiffLines, splitUnifiedDiff } from "../unified-diff";
@@ -10,9 +11,7 @@ import { shortenPath } from "../../../../lib/agent-chat/presentation.logic";
  * A file change rendered as a real unified diff, with click-through.
  *
  * The daemon hands a file-change activity's patch through the slimmed `detail`
- * field; when it parses as a diff we render it the way the git tab does — same
- * `--diff-add-*` / `--diff-del-*` tokens, same line-number gutter — rather than
- * as an undifferentiated block of `pre` text with plus signs in it. Clicking the
+ * field; when it parses as a diff the git tab's own rows draw it. Clicking the
  * file heading opens it in an editor tab (§7.3); with no `onOpenFile` the
  * heading is plain.
  */
@@ -66,48 +65,8 @@ export const InlineDiff = React.memo(function InlineDiff({
             {file.binary ? (
               <div className="px-3 pb-2 text-xs text-neutral-500">Binary file</div>
             ) : (
-              <div className="ac-scroll-thin max-h-80 select-text overflow-auto overscroll-contain pb-1.5 font-mono text-xs leading-5 short:max-h-48">
-                {parsed.hunks.map((hunk, hunkIndex) => (
-                  // A hunk's position within one patch is stable.
-                  // eslint-disable-next-line react/no-array-index-key
-                  <div key={hunkIndex}>
-                    <div className="truncate border-y border-neutral-800/60 px-3 text-neutral-500" title={hunk.header}>
-                      {hunk.header}
-                    </div>
-                    {hunk.rows.map((diffRow, rowIndex) =>
-                      // The hunk's own first row is the header above.
-                      diffRow.type === "hunk" ? null : (
-                      <div
-                        // eslint-disable-next-line react/no-array-index-key
-                        key={rowIndex}
-                        className={cn(
-                          "flex",
-                          diffRow.type === "add" &&
-                            "bg-[color:var(--diff-add-bg)] text-neutral-100",
-                          diffRow.type === "del" &&
-                            "bg-[color:var(--diff-del-bg)] text-neutral-100",
-                          diffRow.type === "context" && "text-neutral-400"
-                        )}
-                      >
-                        <span className="flex shrink-0 select-none text-neutral-500">
-                          <span className="ac-tabular w-7 px-0.5 text-right sm:w-8">{diffRow.oldNo ?? ""}</span>
-                          <span className="ac-tabular w-7 px-0.5 text-right sm:w-8">{diffRow.newNo ?? ""}</span>
-                        </span>
-                        <span
-                          className={cn(
-                            "w-6 shrink-0 select-none text-center",
-                            diffRow.type === "add" && "text-[color:var(--diff-add-fg)]",
-                            diffRow.type === "del" && "text-[color:var(--diff-del-fg)]"
-                          )}
-                        >
-                          {diffRow.type === "add" ? "+" : diffRow.type === "del" ? "-" : " "}
-                        </span>
-                        <span className="min-w-0 whitespace-pre-wrap break-words pr-2">{diffRow.text}</span>
-                      </div>
-                      )
-                    )}
-                  </div>
-                ))}
+              <div className={cn(DIFF_TEXT, "ac-scroll-thin max-h-80 select-text overflow-auto overscroll-contain border-t border-neutral-800/60 pb-1.5 short:max-h-48")}>
+                <DiffHunks hunks={parsed.hunks} path={file.path} />
               </div>
             )}
           </div>

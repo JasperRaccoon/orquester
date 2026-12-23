@@ -18,6 +18,7 @@ import {
   ContextMenu,
   DropdownItem,
   DropdownSeparator,
+  IconButton,
   Skeleton,
   type ContextMenuItem
 } from "../ui";
@@ -25,7 +26,7 @@ import { useAppStore } from "../../store/app";
 import { copyText } from "../../lib/clipboard";
 import type { WorkspaceSummary } from "../../types";
 import { ArchivedFooter } from "./ArchivedFooter";
-import { Count, ROW, ROW_BUTTON, ROW_ICON, ROW_IDLE, ROW_ROOM, ROW_TRAILING, RowActions, RowActionsButton, SectionHeader } from "./parts";
+import { Count, ROW, ROW_BUTTON, ROW_ICON, ROW_IDLE, ROW_ROOM_COUNTED, ROW_TRAILING, RowActions, RowActionsButton, SectionHeader } from "./parts";
 import { Unfold } from "./unfold";
 import { WorkspaceProjects, type InlineCreate } from "./WorkspaceProjects";
 import type { NewProjectPreset } from "./NewProjectModal";
@@ -61,7 +62,9 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
   onNewWorkspace
 }) => {
   const workspaces = useAppStore((s) => s.workspaces);
-  const loading = useAppStore((s) => s.workspacesLoading);
+  const loading = useAppStore((s) => s.workspacesLoading || s.connectionStatus === "connecting");
+  const connected = useAppStore((s) => s.connectionStatus === "connected");
+  const signedOut = useAppStore((s) => s.authRequired || s.authPrompt !== null);
   const accounts = useAppStore((s) => s.accounts);
   const currentWorkspace = useAppStore((s) => s.currentWorkspace);
   const openWorkspace = useAppStore((s) => s.openWorkspace);
@@ -91,12 +94,12 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
 
   const menuItems = (workspace: WorkspaceSummary): ContextMenuItem[] => [
     {
-      label: "New Project",
+      label: "New project",
       icon: <Box size={13} />,
       onClick: () => onCreate("project", workspace.name)
     },
     {
-      label: "New Folder",
+      label: "New folder",
       icon: <FolderPlus size={13} />,
       onClick: () => onCreate("folder", workspace.name)
     },
@@ -106,7 +109,7 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
       onClick: () => onCreate("todo", workspace.name)
     },
     {
-      label: "Copy Full Path",
+      label: "Copy full path",
       icon: <ClipboardCopy size={13} />,
       onClick: () => void copyText(workspace.path)
     },
@@ -129,39 +132,36 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
         title="Workspaces"
         count={visibleWorkspaces.length > 0 ? <Count>{visibleWorkspaces.length}</Count> : null}
       >
-        <AdaptiveMenu
-          trigger={
-            // A span: AdaptiveMenu wraps the trigger in its own <button>.
-            <span
-              aria-label="New"
-              title="New"
-              className="inline-flex h-6 w-6 items-center justify-center rounded text-neutral-400 transition-colors duration-150 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 active:bg-neutral-800 coarse:h-10 coarse:w-9"
-            >
-              <Plus size={15} />
-            </span>
-          }
-          align="right"
-          width="w-48"
-          title="New"
-        >
-          {currentWorkspace && (
-            <>
-              <DropdownItem icon={<Box size={14} />} onClick={() => onCreate("project", currentWorkspace)}>
-                New Project
-              </DropdownItem>
-              <DropdownItem icon={<FolderPlus size={14} />} onClick={() => onCreate("folder", currentWorkspace)}>
-                New Folder
-              </DropdownItem>
-              <DropdownItem icon={<ListTodo size={14} />} onClick={() => onCreate("todo", currentWorkspace)}>
-                New to-do list
-              </DropdownItem>
-              <DropdownSeparator />
-            </>
-          )}
-          <DropdownItem icon={<FolderPlus size={14} />} onClick={onNewWorkspace}>
-            New Workspace
-          </DropdownItem>
-        </AdaptiveMenu>
+        {connected || visibleWorkspaces.length > 0 ? (
+          <AdaptiveMenu
+            trigger={
+              <IconButton label="New" className="h-6 w-6 rounded coarse:w-9">
+                <Plus size={15} />
+              </IconButton>
+            }
+            align="right"
+            width="w-48"
+            title="New"
+          >
+            {currentWorkspace && (
+              <>
+                <DropdownItem icon={<Box size={14} />} onClick={() => onCreate("project", currentWorkspace)}>
+                  New project
+                </DropdownItem>
+                <DropdownItem icon={<FolderPlus size={14} />} onClick={() => onCreate("folder", currentWorkspace)}>
+                  New folder
+                </DropdownItem>
+                <DropdownItem icon={<ListTodo size={14} />} onClick={() => onCreate("todo", currentWorkspace)}>
+                  New to-do list
+                </DropdownItem>
+                <DropdownSeparator />
+              </>
+            )}
+            <DropdownItem icon={<FolderPlus size={14} />} onClick={onNewWorkspace}>
+              New workspace
+            </DropdownItem>
+          </AdaptiveMenu>
+        ) : null}
       </SectionHeader>
 
       {loading && visibleWorkspaces.length === 0 && (
@@ -174,7 +174,13 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
           ))}
         </div>
       )}
-      {!loading && visibleWorkspaces.length === 0 && (
+      {/* Without the server nobody knows whether there are any. */}
+      {!loading && !connected && visibleWorkspaces.length === 0 && (
+        <p className="px-2 pt-0.5 text-xs text-neutral-500">
+          {signedOut ? "Sign in to see your workspaces." : "They come back when the server answers."}
+        </p>
+      )}
+      {!loading && connected && visibleWorkspaces.length === 0 && (
         <div className="space-y-2.5 px-2 pt-0.5">
           <p className="text-xs text-neutral-500">A workspace is a folder of projects that share a git account.</p>
           <Button size="sm" variant="secondary" onClick={onNewWorkspace}>
@@ -198,7 +204,7 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
                 aria-expanded={isOpen}
                 onClick={() => (isOpen ? closeWorkspace() : void openWorkspace(workspace.name))}
                 title={workspace.name}
-                className={cn(ROW_BUTTON, ROW_ROOM, "h-8 font-medium coarse:h-11")}
+                className={cn(ROW_BUTTON, ROW_ROOM_COUNTED, "h-8 font-medium coarse:h-11")}
               >
                 <span className={cn(ROW_ICON, "text-neutral-500 can-hover:group-hover:text-neutral-300")}>
                   <ChevronRight

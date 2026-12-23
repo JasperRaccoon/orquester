@@ -66,7 +66,7 @@ const Frame: React.FC<FullScreenEditorProps> = ({ open, onClose, title, subtitle
       aria-modal="true"
       aria-label={title}
       {...KEYBOARD_SURFACE_PROPS}
-      className="wf-touch fixed inset-x-0 z-[130] flex flex-col bg-neutral-950 text-neutral-100"
+      className="wf-touch fixed inset-x-0 z-[130] flex animate-fade-in flex-col bg-neutral-950 text-neutral-100 motion-reduce:animate-none"
       // A phone on its side keeps its notch's side clear too.
       style={{
         top: box.top,

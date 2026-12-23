@@ -15,7 +15,8 @@ import { Badge } from "../../../ui/badge";
 import { useEditorEnv, useReportDirty, useTouch } from "./env";
 import { EditorShell } from "./EditorShell";
 import { isAbort, profileError } from "./errors";
-import { Banner, ChoiceList, ChoiceRow, Field, FilterInput, SelectInput, SmallButton, TextInput, describedBy } from "./fields";
+import { Banner, ChoiceList, ChoiceRow, Field, SelectInput, SmallButton, TextInput, describedBy } from "./fields";
+import { RailSearchInput } from "../../primitives";
 import { ListLoading } from "./ImportSources";
 import { agentLabel, kindTitle } from "./layout.logic";
 import {
@@ -251,7 +252,7 @@ const PluginPicker: React.FC<{
   const shown = filterMarketplacePlugins(plugins.value, query);
   return (
     <div className="min-w-0 space-y-2">
-      <FilterInput
+      <RailSearchInput
         id={`${idPrefix}-search`}
         label="Search plugins"
         placeholder={`Search ${plugins.value.length} plugins`}

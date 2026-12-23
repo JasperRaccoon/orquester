@@ -94,17 +94,17 @@ describe("the Knowledge view in the shell", () => {
   it("fills the main area with no project open, under its own header, and closes back to the landing view", async () => {
     await render();
     assert.equal(close(), null);
-    assert.match(text(), /Select a project/);
+    assert.match(text(), /Home/);
 
     await act(async () => useAppStore.getState().openKnowledge());
     await loaded();
     assert.ok(close(), "the header's close button");
-    assert.doesNotMatch(text(), /Select a project/, "the header takes the project's place");
+    assert.doesNotMatch(text(), /Home/, "the header takes the project's place");
     assert.match(text(), /Loading…/, "the view itself");
 
     await act(async () => close()!.click());
     assert.equal(useAppStore.getState().knowledgeView.open, false);
     assert.equal(close(), null);
-    assert.match(text(), /Select a project/);
+    assert.match(text(), /Home/);
   });
 });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { GitLogEntry, GitStatusResponse } from "@orquester/api";
 
-import { commitRefs, nextSync, unpushedCommits } from "./sync";
+import { commitRefs, gitProblem, nextSync, unpushedCommits } from "./sync";
 
 const status = (over: Partial<GitStatusResponse>): GitStatusResponse => ({
   isRepo: true,
@@ -59,4 +59,13 @@ test("without the upstream on the page only a straight line is counted", () => {
   const line = [commit("c", ["b"]), commit("b", ["a"]), commit("a", [])];
   assert.deepEqual([...unpushedCommits(line, status({ ahead: 1, behind: 1 }))], ["c"]);
   assert.equal(unpushedCommits([commit("m", ["b", "s"]), ...line], status({ ahead: 2, behind: 1 })).size, 0);
+});
+
+test("a refused push says what is missing and offers the pull", () => {
+  const rejected = "To /srv/app.git\n ! [rejected]        main -> main (non-fast-forward)\nerror: failed to push some refs to '/srv/app.git'";
+  assert.equal(gitProblem(rejected).next, "pull");
+});
+
+test("a failure it does not know keeps git's own line", () => {
+  assert.deepEqual(gitProblem("warning: something\nfatal: bad object abc123\n"), { title: "bad object abc123" });
 });

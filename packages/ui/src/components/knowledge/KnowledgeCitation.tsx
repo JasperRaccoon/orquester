@@ -118,10 +118,7 @@ function CardBody({
   if (answer?.state === "deleted") {
     return (
       <>
-        <p className="flex items-baseline gap-1.5 text-sm text-neutral-500">
-          <span className="min-w-0 truncate line-through">{label}</span>
-          <span className="shrink-0 text-micro">deleted</span>
-        </p>
+        <p className="text-sm text-neutral-500 line-through [overflow-wrap:anywhere] line-clamp-3">{label}</p>
         <p className="mt-1 text-xs text-neutral-500">This knowledge entry was deleted.</p>
       </>
     );

@@ -218,12 +218,12 @@ test("a location is only built once the choice is complete", () => {
   assert.equal(runsOnReady(noSizes), false);
 });
 
-test("cards: one per kind with a provider or a reason, priced, with the reason as tooltip", () => {
+test("cards: one per kind with a provider, priced, with the reason as tooltip", () => {
   const cards = kindCards(
     [
       kind(),
       kind({ kind: "linux-gpu", providers: [], fromHourlyUsd: null }),
-      kind({ kind: "windows", providers: [], fromHourlyUsd: null, unavailableReason: "Tailscale is not set up on this desktop" }),
+      kind({ kind: "windows", providers: ["hetzner"], fromHourlyUsd: null, unavailableReason: "Tailscale is not set up on this desktop" }),
       MACOS
     ],
     [provider(), provider({ id: "vultr", label: "Vultr" }), provider({ id: "blacksmith", label: "Blacksmith" })]
@@ -233,7 +233,7 @@ test("cards: one per kind with a provider or a reason, priced, with the reason a
     {
       kind: "windows",
       label: "Windows",
-      providers: "",
+      providers: "Hetzner",
       price: null,
       disabled: true,
       reason: "Tailscale is not set up on this desktop"

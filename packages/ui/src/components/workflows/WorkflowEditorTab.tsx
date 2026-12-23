@@ -24,6 +24,7 @@ import {
   outputHandles,
   placeNewNodes,
   withoutLoopEdges,
+  workflowHandleLabel,
   workflowRunInputs,
   type WorkflowNodeType
 } from "@orquester/api";
@@ -70,8 +71,8 @@ import { CanvasHud } from "./CanvasHud";
 import { FIT_ALL } from "./canvas/CanvasControls";
 import type { AddMenuRequest } from "./canvas/canvas-context";
 import { addBlock, moveNodes, nudgeNodes, removeElements } from "./canvas/ops";
-import { openingViewport } from "./canvas/opening";
-import { applyStarter, StartHere } from "./canvas/StartHere";
+import { openingViewport, panIntoView } from "./canvas/opening";
+import { applyStarter, offersStarters, StartHere } from "./canvas/StartHere";
 import { WorkflowCanvas, type WorkflowCanvasHandle } from "./canvas/WorkflowCanvas";
 import { EditorToolbar, type EditorMode } from "./EditorToolbar";
 import { EdgeInspector } from "./inspector/EdgeSettings";
@@ -550,25 +551,24 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
   useEffect(() => {
     if (phone || !show || mode !== "editor" || !selectedId) return;
     let frame = 0;
+    const ends = ["pointerup", "pointercancel"];
     const reveal = (): void => {
-      window.removeEventListener("pointerup", reveal);
+      for (const end of ends) window.removeEventListener(end, reveal);
       frame = requestAnimationFrame(() => {
         const zone = zoneRef.current?.getBoundingClientRect();
         const card = zoneRef.current?.querySelector(`.react-flow__node[data-id="${CSS.escape(selectedId)}"]`)?.getBoundingClientRect();
         if (!zone || !card) return;
-        const over = (from: number, to: number, min: number, max: number): number =>
-          to - from > max - min || from < min ? min - from : to > max ? max - to : 0;
-        const dx = over(card.left, card.right, zone.left + 24, zone.right - 48);
-        const dy = over(card.top, card.bottom, zone.top + 24, zone.bottom - 24);
+        // Its open outputs (their "+", "On failure") hang from its right side.
+        const { dx, dy } = panIntoView(card, zone, 132);
         if (dx === 0 && dy === 0) return;
         const at = flow.getViewport();
         void flow.setViewport({ x: at.x + dx, y: at.y + dy, zoom: at.zoom }, { duration: 220 });
       });
     };
-    if (held.current) window.addEventListener("pointerup", reveal);
+    if (held.current) for (const end of ends) window.addEventListener(end, reveal);
     else reveal();
     return () => {
-      window.removeEventListener("pointerup", reveal);
+      for (const end of ends) window.removeEventListener(end, reveal);
       cancelAnimationFrame(frame);
     };
   }, [selectedId, phone, show, mode, flow]);
@@ -648,11 +648,15 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
       : null;
   const emptyHint = draft !== null && draft.nodes.filter((node) => node.type !== "note").length <= 1 && draft.edges.length === 0;
   const fromNode = addMenu?.from ? draft?.nodes.find((node) => node.id === addMenu.from!.nodeId) : undefined;
-  const addContext = fromNode
-    ? `After ${fromNode.name}${outputHandles(fromNode).length > 1 ? ` · ${addMenu?.from?.handle === "error" ? "failure" : addMenu?.from?.handle}` : ""}`
-    : addMenu?.intoEdgeId
-      ? "Insert on the connection"
-      : null;
+  const fromHandle = addMenu?.from?.handle;
+  const addContext =
+    fromNode && fromHandle
+      ? fromHandle === "error"
+        ? `When ${fromNode.name} fails`
+        : `After ${fromNode.name}${fromHandle === "success" ? "" : ` · ${workflowHandleLabel(fromNode, fromHandle)}`}`
+      : addMenu?.intoEdgeId
+        ? "Insert on the connection"
+        : null;
 
   if (state.status === "loading" && !draft) return <OpeningEditor name={summary?.name ?? title} phone={phone} />;
   if (!draft) {
@@ -889,7 +893,13 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
             className="relative min-w-0 flex-1 outline-none"
             onPointerDownCapture={() => {
               held.current = true;
-              window.addEventListener("pointerup", () => (held.current = false), { once: true, capture: true });
+              const released = new AbortController();
+              const release = (): void => {
+                held.current = false;
+                released.abort();
+              };
+              // A touch the browser takes over (a pan, a system gesture) ends in pointercancel, never in pointerup.
+              for (const end of ["pointerup", "pointercancel"]) window.addEventListener(end, release, { capture: true, signal: released.signal });
             }}
             onPointerDown={(event) => {
               if (!isEditable(event.target)) zoneRef.current?.focus({ preventScroll: true });
@@ -923,7 +933,7 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
               onSelectEdge={(edgeId) => editor.select({ nodeIds: [], edgeIds: [edgeId] })}
             />
             {emptyHint && !readOnly && addMenu === null ? (
-              <StartHere onPickStep={insertFirst} onPickStarter={pickStarter} />
+              <StartHere onPickStep={insertFirst} onPickStarter={offersStarters(draft) ? pickStarter : null} />
             ) : null}
           </div>
           {selection.nodeIds.length > 0 || inspectedEdge ? (

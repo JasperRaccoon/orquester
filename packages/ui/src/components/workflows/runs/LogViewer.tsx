@@ -158,7 +158,7 @@ const LogViewerView: React.FC<LogViewerViewProps> = ({
           role="log"
           aria-live={following ? "polite" : "off"}
           aria-label={`${stream} log`}
-          className={cn("h-full overflow-auto overscroll-contain px-3 pb-3 pt-1", sheet ? "min-h-[40vh]" : "min-h-40")}
+          className={cn("h-full overflow-auto overscroll-contain px-3 pb-3 pt-1", sheet ? "max-h-[62dvh] min-h-[40vh]" : "min-h-40")}
         >
           {droppedText ? (
             <p className="mb-1.5 text-xs text-neutral-500">

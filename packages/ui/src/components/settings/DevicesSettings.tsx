@@ -601,7 +601,7 @@ const MacHostRow: React.FC<{ host: DeviceHostSummary; now: number; onDestroy: (h
     <SettingRow label={host.label} icon={<Apple size={16} />} description={[view.line, `${host.capacity.used} of ${host.capacity.total} simulators`].filter(Boolean).join(" · ")}>
       {view.countdown && <Badge>{view.countdown}</Badge>}
       <Badge tone={HOST_STATUS_TONE[host.status]}>{HOST_STATUS_TEXT[host.status]}</Badge>
-      <Button size="sm" variant="ghost" disabled={destroying || host.status === "stopping"} onClick={() => onDestroy(host)} aria-label={`Destroy ${host.label}`}>
+      <Button size="sm" variant="ghost" className="-mr-2.5 coarse:-mr-3.5" disabled={destroying || host.status === "stopping"} onClick={() => onDestroy(host)} aria-label={`Destroy ${host.label}`}>
         {destroying ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
         Destroy
       </Button>

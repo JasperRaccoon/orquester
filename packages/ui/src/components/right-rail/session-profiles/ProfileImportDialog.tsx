@@ -56,7 +56,6 @@ import {
   ChoiceRow,
   ExistsBadge,
   Field,
-  FilterInput,
   Hint,
   Segmented,
   SelectInput,
@@ -64,6 +63,7 @@ import {
   TextInput,
   describedBy
 } from "../agent-profile/editor/fields";
+import { RailSearchInput } from "../primitives";
 import { CandidateChecklist, ChoiceLegend, FileDrop, ListLoading, Progress } from "../agent-profile/editor/ImportSources";
 import { defaultPicks, gitUrlError, importSummary, pickedCollisions, uploadFileError, uploadPercent } from "../agent-profile/editor/import.logic";
 import { EDITOR_PHONE_QUERY, type EditorVariant } from "../agent-profile/editor/layout.logic";
@@ -343,7 +343,7 @@ const PickList: React.FC<{
   return (
     <div className="min-w-0 animate-rise space-y-4 motion-reduce:animate-none">
       {rows.length >= PICK_SEARCH_MIN ? (
-        <FilterInput label="Search the items" placeholder={`Search ${rows.length} items`} value={query} onChange={setQuery} />
+        <RailSearchInput label="Search the items" placeholder={`Search ${rows.length} items`} value={query} onChange={setQuery} />
       ) : null}
       {shown.length === 0 ? (
         <p className="py-6 text-center text-ui text-neutral-400 [overflow-wrap:anywhere]">Nothing matches “{query.trim()}”.</p>
@@ -1028,7 +1028,7 @@ const PluginRadioList: React.FC<{
   return (
     <div className="min-w-0 animate-rise space-y-2 motion-reduce:animate-none">
       {choices.length >= PICK_SEARCH_MIN ? (
-        <FilterInput label="Search plugins" placeholder={`Search ${choices.length} plugins`} value={query} onChange={setQuery} />
+        <RailSearchInput label="Search plugins" placeholder={`Search ${choices.length} plugins`} value={query} onChange={setQuery} />
       ) : null}
       {shown.length === 0 ? (
         <p className="py-6 text-center text-ui text-neutral-400 [overflow-wrap:anywhere]">No plugin matches “{query.trim()}”.</p>

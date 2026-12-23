@@ -38,8 +38,7 @@ import {
   chatTemporaryBoxes,
   clampBoxPanelHeight,
   parseBoxPanelHeight,
-  temporaryBoxCard,
-  type BoxTone
+  temporaryBoxCard
 } from "./box-surfaces.logic";
 import { ConfigChangeCard, useShownConfigChanges } from "./ConfigChangeCard";
 import { LentAccountsSection } from "./LentAccountsSection";
@@ -130,7 +129,7 @@ const TemporaryBoxCard: React.FC<{ box: BoxSummary; now: number }> = ({ box, now
                 className="-mr-2.5 text-danger can-hover:hover:bg-danger-soft/40 can-hover:hover:text-danger"
                 title="Destroy this VM now"
               >
-                {destroying ? <Loader2 size={12} aria-hidden className="animate-spin" /> : null}
+                {destroying ? <Loader2 size={12} aria-hidden className="animate-spin motion-reduce:animate-none" /> : null}
                 Destroy
               </Button>
             </>

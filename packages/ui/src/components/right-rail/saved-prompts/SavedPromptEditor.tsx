@@ -17,6 +17,7 @@ import {
   setSavedPromptsNotice,
   updateSavedPrompt
 } from "../../../lib/saved-prompts/store";
+import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Modal } from "../../ui/modal";
 import { notifySavedPromptSaved, type SavedPromptEditorRequest } from "./editor-bridge";
 import { createSavedPromptSaver, type SavedPromptSaver } from "./editor-save";
@@ -58,12 +59,20 @@ export const SavedPromptEditor: React.FC<{
     setDraft((current) => ({ ...current, ...patch }));
   }, []);
 
-  // Escape, the backdrop and Cancel all land here — a save in flight included.
   const close = useCallback(() => {
     closed.current = true;
     saver.close();
     onClose();
   }, [onClose, saver]);
+
+  // Escape, the backdrop and Cancel ask first when they would lose what was
+  // typed; a save in flight still lands, so closing over it asks nothing.
+  const [start] = useState(draft);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const requestClose = () => {
+    if (saver.saving || JSON.stringify(draft) === JSON.stringify(start)) close();
+    else setConfirmingDiscard(true);
+  };
 
   const save = async () => {
     if (saver.saving) return;
@@ -81,21 +90,31 @@ export const SavedPromptEditor: React.FC<{
   };
 
   return (
-    <Modal
-      open
-      onClose={close}
-      className="max-h-[calc(100dvh-1.5rem)] max-w-2xl sm:max-h-[90vh]"
-    >
-      <SavedPromptEditorForm
-        mode={request.mode}
-        draft={draft}
-        onChange={change}
-        projectScopeAvailable={projectScopeAvailable(request)}
-        saving={saving}
-        error={error}
-        onSave={() => void save()}
-        onCancel={close}
+    <>
+      <Modal
+        open
+        onClose={requestClose}
+        className="max-h-[90dvh] max-w-2xl"
+      >
+        <SavedPromptEditorForm
+          mode={request.mode}
+          draft={draft}
+          onChange={change}
+          projectScopeAvailable={projectScopeAvailable(request)}
+          saving={saving}
+          error={error}
+          onSave={() => void save()}
+          onCancel={requestClose}
+        />
+      </Modal>
+      <ConfirmDialog
+        open={confirmingDiscard}
+        title="Discard your changes?"
+        message="What you changed here has not been saved."
+        confirmLabel="Discard"
+        onCancel={() => setConfirmingDiscard(false)}
+        onConfirm={close}
       />
-    </Modal>
+    </>
   );
 };

@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, GitBranch, Info, X } from "lucide-react";
+import { GitBranch, Info } from "lucide-react";
 import type { GitBranchesResponse, GitStatusResponse } from "@orquester/api";
 import { ApiError } from "../../lib/api-client";
 import { EmptyState } from "../main/EmptyState";
-import { IconButton, Segmented } from "../ui";
+import { Segmented } from "../ui";
 import { ChangesPanel } from "./ChangesPanel";
 import { GitHeader } from "./GitHeader";
+import { GitProblemBanner } from "./GitProblemBanner";
 import { HistoryPanel } from "./HistoryPanel";
 import type { SyncOp } from "./sync";
 import { subscribeProjectGit, subscribeProjectGitNudge, type GitWatchState } from "./git-watch";
@@ -308,23 +309,7 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
       {!wide && <div className="shrink-0 px-2 pb-2">{views}</div>}
 
       {error && (
-        <div
-          role="alert"
-          className="mx-2 mb-2 flex max-h-40 shrink-0 animate-rise items-start gap-2 overflow-y-auto rounded-lg bg-danger-soft/40 py-1.5 pl-3 pr-1.5 text-xs text-danger-300 motion-reduce:animate-none"
-        >
-          <AlertCircle size={14} className="mt-[5px] shrink-0 coarse:mt-3" aria-hidden />
-          <span className="min-w-0 flex-1 self-center whitespace-pre-wrap font-mono leading-relaxed [overflow-wrap:anywhere]">
-            {error}
-          </span>
-          <IconButton
-            label="Dismiss error"
-            title="Dismiss"
-            onClick={() => setError(null)}
-            className="text-danger-300 can-hover:enabled:hover:bg-danger-500/15 can-hover:enabled:hover:text-danger-200"
-          >
-            <X size={14} />
-          </IconButton>
-        </div>
+        <GitProblemBanner key={error} message={error} busy={busy !== null} onSync={sync} onDismiss={() => setError(null)} />
       )}
 
       {/* Live-update notice: the push subscription gave up (a 4xx, or repeated

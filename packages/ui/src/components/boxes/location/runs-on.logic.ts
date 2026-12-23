@@ -359,8 +359,8 @@ export interface RunsOnKindCard {
 }
 
 /**
- * One card per kind the daemon lists with a connected provider or a reason it
- * is unavailable (a kind with neither is simply not set up: "Set up more…").
+ * One card per kind a connected provider rents, disabled with the reason when
+ * it can't be used now. The kinds nobody rents share one line: {@link unrentedKinds}.
  */
 export function kindCards(
   kinds: readonly BoxKindAvailability[] | null,
@@ -368,7 +368,7 @@ export function kindCards(
 ): RunsOnKindCard[] {
   const labels = new Map((providers ?? []).map((provider) => [provider.id, provider.label]));
   return (kinds ?? [])
-    .filter((entry) => entry.providers.length > 0 || entry.unavailableReason !== null)
+    .filter((entry) => entry.providers.length > 0)
     .map((entry) => {
       const price =
         entry.fromHourlyUsd === null
@@ -383,7 +383,17 @@ export function kindCards(
         providers: entry.providers.map((id) => labels.get(id) ?? id).join(", "),
         price,
         disabled,
-        reason: disabled ? (entry.unavailableReason ?? "No provider for this kind is connected.") : null
+        reason: entry.unavailableReason
       };
     });
+}
+
+/** What no connected provider rents, said once for all those kinds; null when there is none. */
+export function unrentedKinds(kinds: readonly BoxKindAvailability[] | null): string | null {
+  const missing = (kinds ?? []).filter((entry) => entry.providers.length === 0 && entry.unavailableReason !== null);
+  if (missing.length === 0) return null;
+  if (missing.length === kinds?.length) return "Connect a provider to run a project in its own VM.";
+  const names = missing.map((entry) => BOX_KIND_LABELS[entry.kind]);
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+  return `No connected provider rents ${list} boxes.`;
 }

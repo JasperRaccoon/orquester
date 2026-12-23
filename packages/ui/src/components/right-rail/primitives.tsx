@@ -6,12 +6,25 @@
  */
 
 import React from "react";
-import { Search, X } from "lucide-react";
+import { AlertTriangle, Check, Search, X } from "lucide-react";
 
 import { cn } from "../../lib/cn";
 import { Glide } from "../ui/glide";
 import { Input } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
+
+/** The one way to empty a search field: at its end, finger-sized under a finger. */
+export const SearchClearButton: React.FC<{ onClick: () => void }> = ({ onClick }) => (
+  <button
+    type="button"
+    aria-label="Clear search"
+    title="Clear search"
+    onClick={onClick}
+    className="absolute right-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:right-0.5 coarse:h-9 coarse:w-9"
+  >
+    <X size={13} aria-hidden />
+  </button>
+);
 
 /** The search field at the top of a panel. Escape clears it first (and says so by preventing default). */
 export const RailSearchInput: React.FC<{
@@ -21,7 +34,8 @@ export const RailSearchInput: React.FC<{
   /** Accessible name; defaults to the placeholder. */
   label?: string;
   autoFocus?: boolean;
-}> = ({ value, onChange, placeholder, label, autoFocus }) => (
+  id?: string;
+}> = ({ value, onChange, placeholder, label, autoFocus, id }) => (
   <div className="relative min-w-0 flex-1">
     <Search
       size={14}
@@ -29,6 +43,7 @@ export const RailSearchInput: React.FC<{
       className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500"
     />
     <Input
+      id={id}
       type="search"
       value={value}
       autoFocus={autoFocus}
@@ -51,15 +66,7 @@ export const RailSearchInput: React.FC<{
       )}
     />
     {value.length > 0 ? (
-      <button
-        type="button"
-        aria-label="Clear search"
-        title="Clear search"
-        onClick={() => onChange("")}
-        className="absolute right-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:right-0.5 coarse:h-9 coarse:w-9"
-      >
-        <X size={13} aria-hidden />
-      </button>
+      <SearchClearButton onClick={() => onChange("")} />
     ) : null}
   </div>
 );
@@ -210,22 +217,26 @@ export const RailPanelLoading: React.FC = () => (
 );
 
 /**
- * One line over a list that something about it went wrong (a change refused,
- * a refresh that failed), with its way out: Retry, or Dismiss.
+ * One line over a list about what just happened to it: a change refused, a
+ * refresh that failed (Retry), or what a change did. Dismiss clears it.
  */
 export const RailNotice: React.FC<{
   children: React.ReactNode;
-  tone?: "danger" | "neutral";
+  tone?: "danger" | "neutral" | "ok";
   onRetry?: () => void;
   onDismiss?: () => void;
-}> = ({ children, tone = "danger", onRetry, onDismiss }) => (
+  /** Read it out (the default). A panel with live regions of its own passes `false`. */
+  announce?: boolean;
+}> = ({ children, tone = "danger", onRetry, onDismiss, announce = true }) => (
   <div
-    role={tone === "danger" ? "alert" : "status"}
+    role={announce ? (tone === "danger" ? "alert" : "status") : undefined}
     className={cn(
       "flex animate-fade-in items-start gap-2 rounded-lg px-2.5 py-2 text-xs leading-5 motion-reduce:animate-none",
       tone === "danger" ? "bg-danger-soft/40 text-danger-300" : "bg-neutral-800/50 text-neutral-300"
     )}
   >
+    {tone === "danger" ? <AlertTriangle size={13} aria-hidden className="mt-[3px] shrink-0 text-danger" /> : null}
+    {tone === "ok" ? <Check size={13} aria-hidden className="mt-[3px] shrink-0 text-ok" /> : null}
     <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{children}</span>
     {onRetry ? (
       <button
@@ -310,12 +321,13 @@ export const RailSwitch: React.FC<{
 /**
  * The chrome of a list row that opens in place: at rest the row alone (space
  * separates it from the next), a wash under the pointer, and a raised card
- * while it is open.
+ * while it is open. Its line is drawn inside the box, so a row's text sits
+ * exactly under the label of its section.
  */
 export function railCardClass(expanded: boolean): string {
   return cn(
-    "rounded-lg border transition-colors duration-150",
-    expanded ? "border-neutral-800 bg-neutral-800/30" : "border-transparent can-hover:hover:bg-neutral-800/40"
+    "rounded-lg transition-colors duration-150",
+    expanded ? "bg-neutral-800/30 ring-1 ring-inset ring-neutral-800" : "can-hover:hover:bg-neutral-800/40"
   );
 }
 

@@ -67,7 +67,8 @@ const PREVIEW_GAP_PX = 6;
  * that ticks changes width and makes the whole row twitch; the fill says the
  * same thing and stays still. A failed upload keeps its chip and offers a
  * retry, because the alternative — dropping the file silently — leaves the
- * user sending a message that no longer references what they attached.
+ * user sending a message that no longer references what they attached. Its name
+ * and reason stand under the tray, where a phone (no tooltip) can read them.
  *
  * A file carries the type icon of `icons/files`; an image is its own thumbnail,
  * numbered as the text names it (`[Image #N]`), with a hover preview beside it,
@@ -181,122 +182,132 @@ export function ComposerAttachments({
   if (attachments.length === 0) return null;
   const hovered = hover ? attachments.find((attachment) => attachment.key === hover.key) : undefined;
   const hoveredUrl = hovered ? previewFor(hovered) : null;
+  const failures = attachments.filter((attachment) => attachment.status === "failed");
 
   return (
-    <div
-      data-chat-composer-attachments="true"
-      className="ac-scroll-thin flex max-h-40 min-w-0 flex-wrap items-end gap-1.5 overflow-y-auto overscroll-contain pb-1 short:max-h-20"
-    >
-      {attachments.map((attachment) => {
-        const isImage = attachment.mimeType.startsWith("image/");
-        const ordinal = isImage ? imageOrdinal(attachments, attachment.key) : null;
-        const failed = attachment.status === "failed";
-        const thumbnail = isImage ? previewFor(attachment) : null;
-        return (
-          <span
-            key={attachment.key}
-            title={attachment.error ?? attachment.name}
-            data-attachment-chip={isImage ? "image" : "file"}
-            className={cn(
-              "ac-unfold group/chip relative inline-flex min-w-0 items-center overflow-hidden rounded-lg text-xs",
-              isImage ? "h-14 w-14 shrink-0 justify-center coarse:h-16 coarse:w-16" : "h-8 max-w-60 gap-2 pl-2 pr-1 coarse:h-10",
-              failed ? "bg-danger-soft/50 text-danger-300 ring-1 ring-inset ring-danger-500/50" : "bg-neutral-800/70 text-neutral-200"
-            )}
-            onMouseEnter={
-              isImage
-                ? (event) => {
-                    // Hover-capable pointers only: a tap on mobile synthesises
-                    // `mouseenter`, and a preview nothing can dismiss would stick.
-                    if (
-                      typeof window.matchMedia === "function" &&
-                      !window.matchMedia("(hover: hover)").matches
-                    ) {
-                      return;
-                    }
-                    requestPreview(attachment);
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    // Above the chip, unless that would run the card off the viewport top.
-                    const placement =
-                      rect.top < PREVIEW_HEIGHT_PX + PREVIEW_GAP_PX ? "below" : "above";
-                    setHover({
-                      key: attachment.key,
-                      left: rect.left + rect.width / 2,
-                      placement,
-                      offset:
-                        placement === "above"
-                          ? window.innerHeight - rect.top + PREVIEW_GAP_PX
-                          : rect.bottom + PREVIEW_GAP_PX
-                    });
-                  }
-                : undefined
-            }
-            onMouseLeave={
-              isImage
-                ? () => setHover((state) => (state?.key === attachment.key ? null : state))
-                : undefined
-            }
-          >
-            {isImage ? (
-              thumbnail ? (
-                <img
-                  src={thumbnail}
-                  alt={attachment.name}
-                  className={cn("h-full w-full object-cover", attachment.status === "uploading" && "opacity-50")}
-                />
-              ) : (
-                <FileTypeIcon name={attachment.name} mimeType={attachment.mimeType} size={20} />
-              )
-            ) : (
-              <span className="relative flex shrink-0 items-center">
-                <FileTypeIcon name={attachment.name} mimeType={attachment.mimeType} size={16} />
-              </span>
-            )}
-            {attachment.status === "uploading" ? (
-              <span
-                aria-hidden
-                className={cn(
-                  "absolute left-0 bg-accent-solid transition-[width] duration-200",
-                  "bottom-0 h-0.5"
-                )}
-                style={{ width: `${Math.round(Math.min(1, Math.max(0, attachment.progress)) * 100)}%` }}
-              />
-            ) : null}
-            {isImage ? (
-              ordinal !== null ? (
-                <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-micro font-medium tabular-nums text-white">
-                  {ordinal}
-                </span>
-              ) : null
-            ) : (
-              <span className="min-w-0 truncate">{attachment.name}</span>
-            )}
-            {failed ? (
-              <ChatIconButton
-                label={`Retry ${attachment.name}`}
-                size="micro"
-                disabled={disabled}
-                className={isImage ? "bg-black/60 text-white hover:bg-black/80 hover:text-white" : undefined}
-                onClick={() => onRetry(attachment.key)}
-              >
-                <RotateCcw size={12} aria-hidden />
-              </ChatIconButton>
-            ) : null}
-            <ChatIconButton
-              label={`Remove ${attachment.name}`}
-              size="micro"
-              disabled={disabled}
-              className={
+    <div data-chat-composer-attachments="true" className="min-w-0">
+      <div className="ac-scroll-thin flex max-h-40 min-w-0 flex-wrap items-end gap-1.5 overflow-y-auto overscroll-contain pb-1 short:max-h-20"
+      >
+        {attachments.map((attachment) => {
+          const isImage = attachment.mimeType.startsWith("image/");
+          const ordinal = isImage ? imageOrdinal(attachments, attachment.key) : null;
+          const failed = attachment.status === "failed";
+          const thumbnail = isImage ? previewFor(attachment) : null;
+          return (
+            <span
+              key={attachment.key}
+              title={attachment.error ?? attachment.name}
+              data-attachment-chip={isImage ? "image" : "file"}
+              className={cn(
+                "ac-unfold group/chip relative inline-flex min-w-0 items-center overflow-hidden rounded-lg text-xs",
+                isImage ? "h-14 w-14 shrink-0 justify-center coarse:h-16 coarse:w-16" : "h-8 max-w-60 gap-2 pl-2 pr-1 coarse:h-10",
+                failed ? "bg-danger-soft/50 text-danger-300 ring-1 ring-inset ring-danger-500/50" : "bg-neutral-800/70 text-neutral-200"
+              )}
+              onMouseEnter={
                 isImage
-                  ? "absolute right-0.5 top-0.5 bg-black/60 text-white opacity-0 hover:bg-black/80 hover:text-white focus-visible:opacity-100 group-hover/chip:opacity-100 coarse:opacity-100"
+                  ? (event) => {
+                      // Hover-capable pointers only: a tap on mobile synthesises
+                      // `mouseenter`, and a preview nothing can dismiss would stick.
+                      if (
+                        typeof window.matchMedia === "function" &&
+                        !window.matchMedia("(hover: hover)").matches
+                      ) {
+                        return;
+                      }
+                      requestPreview(attachment);
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      // Above the chip, unless that would run the card off the viewport top.
+                      const placement =
+                        rect.top < PREVIEW_HEIGHT_PX + PREVIEW_GAP_PX ? "below" : "above";
+                      setHover({
+                        key: attachment.key,
+                        left: rect.left + rect.width / 2,
+                        placement,
+                        offset:
+                          placement === "above"
+                            ? window.innerHeight - rect.top + PREVIEW_GAP_PX
+                            : rect.bottom + PREVIEW_GAP_PX
+                      });
+                    }
                   : undefined
               }
-              onClick={() => onRemove(attachment.key)}
+              onMouseLeave={
+                isImage
+                  ? () => setHover((state) => (state?.key === attachment.key ? null : state))
+                  : undefined
+              }
             >
-              <X size={12} aria-hidden />
-            </ChatIconButton>
-          </span>
-        );
-      })}
+              {isImage ? (
+                thumbnail ? (
+                  <img
+                    src={thumbnail}
+                    alt={attachment.name}
+                    className={cn("h-full w-full object-cover", attachment.status === "uploading" && "opacity-50")}
+                  />
+                ) : (
+                  <FileTypeIcon name={attachment.name} mimeType={attachment.mimeType} size={20} />
+                )
+              ) : (
+                <span className="relative flex shrink-0 items-center">
+                  <FileTypeIcon name={attachment.name} mimeType={attachment.mimeType} size={16} />
+                </span>
+              )}
+              {attachment.status === "uploading" ? (
+                <span
+                  aria-hidden
+                  className={cn(
+                    "absolute left-0 bg-accent-solid transition-[width] duration-200",
+                    "bottom-0 h-0.5"
+                  )}
+                  style={{ width: `${Math.round(Math.min(1, Math.max(0, attachment.progress)) * 100)}%` }}
+                />
+              ) : null}
+              {isImage ? (
+                ordinal !== null ? (
+                  <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-micro font-medium tabular-nums text-white">
+                    {ordinal}
+                  </span>
+                ) : null
+              ) : (
+                <span className="min-w-0 truncate">{attachment.name}</span>
+              )}
+              {failed ? (
+                <ChatIconButton
+                  label={`Retry ${attachment.name}`}
+                  size="micro"
+                  disabled={disabled}
+                  className={isImage ? "bg-black/60 text-white hover:bg-black/80 hover:text-white" : undefined}
+                  onClick={() => onRetry(attachment.key)}
+                >
+                  <RotateCcw size={12} aria-hidden />
+                </ChatIconButton>
+              ) : null}
+              <ChatIconButton
+                label={`Remove ${attachment.name}`}
+                size="micro"
+                disabled={disabled}
+                className={
+                  isImage
+                    ? "absolute right-0.5 top-0.5 bg-black/60 text-white opacity-0 hover:bg-black/80 hover:text-white focus-visible:opacity-100 group-hover/chip:opacity-100 coarse:opacity-100"
+                    : undefined
+                }
+                onClick={() => onRemove(attachment.key)}
+              >
+                <X size={12} aria-hidden />
+              </ChatIconButton>
+            </span>
+          );
+        })}
+      </div>
+      {failures.length > 0 ? (
+        <ul role="alert" className="ac-scroll-thin flex max-h-16 flex-col gap-0.5 overflow-y-auto px-2 pb-1 text-xs text-danger-300">
+          {failures.map((attachment) => (
+            <li key={attachment.key} className="[overflow-wrap:anywhere]">
+              <span className="font-medium">{attachment.name}</span>: {attachment.error ?? "The upload failed."}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {hover && hoveredUrl
         ? createPortal(
             <div

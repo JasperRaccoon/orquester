@@ -182,6 +182,8 @@ describe("the Knowledge Graph plugin section", () => {
     assert.ok(found, `a button "${name}"`);
     return found as HTMLButtonElement;
   };
+  /** Save is offered only while there is something to save. */
+  const canSave = () => [...doc().querySelectorAll("button")].some((b) => b.textContent?.trim() === "Save" && !b.disabled);
   const click = async (element: Element) => {
     await act(async () => {
       element.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
@@ -428,7 +430,7 @@ describe("the Knowledge Graph plugin section", () => {
     assert.ok(accountBox("me@example.com").checked && accountBox("Work").checked);
     assert.ok(!text().includes("Codex"), "only Claude accounts are listed");
     assert.equal(field<HTMLInputElement>("Indexing model").placeholder, "Default (Sonnet)");
-    assert.ok(buttonNamed("Save").disabled, "nothing to save yet");
+    assert.equal(canSave(), false, "nothing to save yet");
 
     // Only "Work", 6 at once.
     await click(accountBox("me@example.com"));
@@ -450,10 +452,10 @@ describe("the Knowledge Graph plugin section", () => {
     await show();
     assert.equal(radioNamed("Resets soonest").getAttribute("aria-checked"), "true");
     await click(radioNamed("Most quota left"));
-    assert.ok(!buttonNamed("Save").disabled);
+    assert.equal(canSave(), true);
     await click(buttonNamed("Reset"));
     assert.equal(radioNamed("Resets soonest").getAttribute("aria-checked"), "true");
-    assert.ok(buttonNamed("Save").disabled);
+    assert.equal(canSave(), false);
     assert.deepEqual(puts, []);
   });
 
@@ -461,7 +463,7 @@ describe("the Knowledge Graph plugin section", () => {
     settings = { accountId: "c1", model: null, concurrency: 4, relink: true };
     await show();
     assert.match(text(), /Indexing account(?!s)/);
-    assert.match(text(), /This server only supports choosing the one account it tries first; update the server to choose accounts by policy\./);
+    assert.match(text(), /Update the server to choose several\./);
     assert.equal(doc().querySelectorAll('[role="radio"]').length, 0, "no policy editor");
     const select = field<HTMLSelectElement>("Indexing account");
     assert.equal(select.value, "c1");
@@ -497,7 +499,7 @@ describe("the Knowledge Graph plugin section", () => {
     await show();
     await type(field<HTMLInputElement>("Concurrency"), "0");
     assert.match(text(), /Concurrency is a whole number of at least 1\./);
-    assert.ok(buttonNamed("Save").disabled);
+    assert.equal(canSave(), false);
     assert.deepEqual(puts, []);
   });
 

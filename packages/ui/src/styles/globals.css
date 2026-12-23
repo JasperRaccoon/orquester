@@ -616,6 +616,10 @@ body {
   :where(p, li, blockquote) {
     text-wrap: pretty;
   }
+  /* Text still arriving: the lines already read must not break anew with each word. */
+  [data-streaming] :where(h1, h2, h3, h4, p, li, blockquote) {
+    text-wrap: wrap;
+  }
 
   /* No double-tap-to-zoom wait on controls: a tap acts at once. Inline
      `touch-action` (resize handles, canvases) still wins. */

@@ -331,13 +331,8 @@ export const SavedPromptsPanel: React.FC<RightRailPanelProps> = ({
       />
       <ConfirmDialog
         open={!confirmOnCard && pendingDelete !== null}
-        title="Delete prompt"
-        message={
-          <>
-            Delete <span className="font-medium text-neutral-200 [overflow-wrap:anywhere]">{pendingDelete?.title}</span>? It is
-            removed for every device connected to this server.
-          </>
-        }
+        title={`Delete the prompt “${pendingDelete?.title ?? ""}”?`}
+        message="It is removed for every device connected to this server."
         confirmLabel="Delete"
         onCancel={() => setPendingDelete(null)}
         onConfirm={confirmDelete}

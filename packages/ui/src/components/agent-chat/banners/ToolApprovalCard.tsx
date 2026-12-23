@@ -82,7 +82,7 @@ export interface ToolApprovalCardProps {
 }
 
 const LINK =
-  "rounded text-xs text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline coarse:px-1 coarse:py-2 " +
+  "rounded text-xs text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline coarse:-mx-1 coarse:px-1 coarse:py-2 " +
   "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 function useTicker(now: () => number, intervalMs: number): number {
@@ -295,6 +295,21 @@ export function ToolApprovalCard({
     </>
   );
 
+  // Beside the decision; on a short screen, where the decision needs that room, at the end of the body.
+  const meta = (className: string): React.ReactElement => (
+    <div className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-400", className)}>
+      <span className="tabular-nums" data-expiry="">
+        {toolApprovalExpiryText(card.expiresAt, time)}
+      </span>
+      {onOpenSettings ? (
+        <button type="button" className={cn(LINK, "inline-flex items-center gap-1")} onClick={onOpenSettings}>
+          <Settings2 size={12} aria-hidden />
+          Grants in Settings › Agent tools
+        </button>
+      ) : null}
+    </div>
+  );
+
   const flags = previewFlagSections(shown.sections);
   const warningCount = flags.length;
 
@@ -328,13 +343,13 @@ export function ToolApprovalCard({
         aria-label={`Approval: ${card.title}`}
         data-tool-approval={card.approvalId}
         data-approval-kind={card.kind}
-        className="min-w-0"
+        className="flex min-h-0 min-w-0 !shrink flex-col [&>*]:shrink-0"
         onKeyDown={onCardKeyDown}
       >
-        {/* Capped, so a long preview never grows the card past the top of the
-            chat (the dock is bottom-anchored in a clipped overlay): it scrolls
-            here and the decision row below stays in view. */}
-        <div className="ac-scroll-thin max-h-[min(28rem,45dvh)] short:max-h-[18dvh] min-w-0 overflow-y-auto" data-tool-approval-body="">
+        {/* Capped, and the part that shrinks where the dock is short of room:
+            a long preview scrolls here, the title above and the decision row
+            below stay in view. */}
+        <div className="ac-scroll-thin !shrink min-h-12 max-h-[min(28rem,45dvh)] min-w-0 overflow-y-auto" data-tool-approval-body="">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
             <span className="rounded-md bg-neutral-800 px-2 py-0.5 font-medium text-neutral-200" data-scope-badge="">
               {card.scope.label}
@@ -445,6 +460,7 @@ export function ToolApprovalCard({
               />
             </div>
           ) : null}
+          {meta("mt-3 hidden short:flex")}
         </div>
 
         {error !== null ? (
@@ -460,53 +476,14 @@ export function ToolApprovalCard({
           </p>
         ) : null}
 
-        <div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-400">
-            <span className="tabular-nums" data-expiry="">
-              {toolApprovalExpiryText(card.expiresAt, time)}
-            </span>
-            {onOpenSettings ? (
-              <button type="button" className={cn(LINK, "inline-flex items-center gap-1")} onClick={onOpenSettings}>
-                <Settings2 size={12} aria-hidden />
-                Grants in Settings › Agent tools
-              </button>
-            ) : null}
-          </div>
+        <div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2 short:mt-2">
+          {meta("short:hidden")}
           {/* Never `shrink-0`: on a narrow card the row is wider than the card
               and must wrap inside it, not run off its edge — there the decision
-              takes the full width, with the side road above it. */}
+              takes the full width, with the side road under it. What approves
+              comes first, as on the approval card: Shift+Tab from the composer
+              lands on the last control. */}
           <div className="ml-auto flex min-w-0 max-w-full grow flex-wrap items-center justify-end gap-2">
-            {!denyOpen ? (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={submitting}
-                className="basis-full text-neutral-400 [@container(min-width:30rem)]:basis-auto"
-                onClick={() => {
-                  focusDenyReason.current = true;
-                  setDenyOpen(true);
-                }}
-              >
-                Deny with a reason…
-              </Button>
-            ) : null}
-            <Button type="button" variant="secondary" disabled={submitting} onClick={deny} className={CARD_DECISION} data-deny="">
-              Deny
-            </Button>
-            {remember !== null ? (
-              <Button
-                type="button"
-                variant="secondary"
-                className={CARD_DECISION}
-                disabled={!canApprove}
-                onClick={approveClick(() => approve(undefined, true))}
-                {...approveKeys(() => approve(undefined, true))}
-                data-remember=""
-                title={approveBlocked ?? remember.hint}
-              >
-                {remember.label}
-              </Button>
-            ) : null}
             <div className="flex min-w-0 flex-auto items-center [@container(min-width:30rem)]:flex-none">
               <Button
                 type="button"
@@ -563,6 +540,37 @@ export function ToolApprovalCard({
                 </ComposerPopover>
               ) : null}
             </div>
+            {remember !== null ? (
+              <Button
+                type="button"
+                variant="secondary"
+                className={cn(CARD_DECISION, "flex-auto whitespace-nowrap")}
+                disabled={!canApprove}
+                onClick={approveClick(() => approve(undefined, true))}
+                {...approveKeys(() => approve(undefined, true))}
+                data-remember=""
+                title={approveBlocked ?? remember.hint}
+              >
+                {remember.label}
+              </Button>
+            ) : null}
+            <Button type="button" variant="secondary" disabled={submitting} onClick={deny} className={CARD_DECISION} data-deny="">
+              Deny
+            </Button>
+            {!denyOpen ? (
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={submitting}
+                className="basis-full text-neutral-400 [@container(min-width:30rem)]:basis-auto"
+                onClick={() => {
+                  focusDenyReason.current = true;
+                  setDenyOpen(true);
+                }}
+              >
+                Deny with a reason…
+              </Button>
+            ) : null}
           </div>
         </div>
       </div>

@@ -161,77 +161,83 @@ function PromptCardView(props: PromptCardViewProps): React.ReactElement {
         <span className="sr-only">Collapse</span>
       </button>
       <RailUnfold className="space-y-2.5 px-2.5 pb-2.5">
-        <div>
-          <div
-            className={cn(
-              "max-h-[40dvh] select-text overflow-y-auto overscroll-contain whitespace-pre-wrap text-ui leading-5 [overflow-wrap:anywhere] short:max-h-[30vh]",
-              wholeText !== null ? "text-neutral-100" : "text-neutral-400"
-            )}
-          >
-            {wholeText ?? prompt.text}
-          </div>
-          {whole.status === "loading" ? (
-            <p className="mt-1.5 flex items-center gap-1.5 text-micro text-neutral-500">
-              <Spinner size={11} />
-              {WHOLE_TEXT_LOADING}
-            </p>
-          ) : whole.status === "failed" ? (
-            <p role="alert" className="mt-1.5 text-micro leading-4 text-danger">
-              {whole.error}{" "}
-              <button
-                type="button"
-                onClick={props.onRetryWhole}
-                className="rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:px-1 coarse:py-2"
+        {props.rewind?.phase === "confirm" ? (
+          // One decision at a time: the confirm quotes the prompt, and stands in for the rest of the card.
+          <RewindConfirm rewind={props.rewind} text={wholeText ?? prompt.text} />
+        ) : (
+          <>
+            <div>
+              <div
+                className={cn(
+                  "max-h-[40dvh] select-text overflow-y-auto overscroll-contain whitespace-pre-wrap text-ui leading-5 [overflow-wrap:anywhere] short:max-h-[30vh]",
+                  wholeText !== null ? "text-neutral-100" : "text-neutral-400"
+                )}
               >
-                Retry
-              </button>
-            </p>
-          ) : whole.hostCut ? (
-            <p className="mt-1.5 text-micro leading-4 text-neutral-500">{HOST_CUT_NOTE}</p>
-          ) : null}
-        </div>
-        <DeliveryButtons
-          disabledReason={unavailable}
-          onInsert={props.onInsert}
-          onSend={props.onSend}
-          sheet={sheet}
-        />
-        <div className={cn("flex flex-wrap items-center gap-0.5", sheet ? "-mx-2.5" : "-mx-2 coarse:-mx-2.5")}>
-          <CardAction
-            sheet={sheet}
-            icon={<BookmarkPlus size={14} strokeWidth={1.8} aria-hidden />}
-            label="Save as prompt"
-            onClick={props.onSaveAsPrompt}
-            disabled={unavailable !== null}
-            title={unavailable ?? "Save this text as a reusable prompt"}
-          />
-          {props.onJump !== null ? (
-            <CardAction
+                {wholeText ?? prompt.text}
+              </div>
+              {whole.status === "loading" ? (
+                <p className="mt-1.5 flex items-center gap-1.5 text-micro text-neutral-500">
+                  <Spinner size={11} />
+                  {WHOLE_TEXT_LOADING}
+                </p>
+              ) : whole.status === "failed" ? (
+                <p role="alert" className="mt-1.5 text-micro leading-4 text-danger">
+                  {whole.error}{" "}
+                  <button
+                    type="button"
+                    onClick={props.onRetryWhole}
+                    className="rounded text-neutral-300 underline underline-offset-2 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:px-1 coarse:py-2"
+                  >
+                    Retry
+                  </button>
+                </p>
+              ) : whole.hostCut ? (
+                <p className="mt-1.5 text-micro leading-4 text-neutral-500">{HOST_CUT_NOTE}</p>
+              ) : null}
+            </div>
+            <DeliveryButtons
+              disabledReason={unavailable}
+              onInsert={props.onInsert}
+              onSend={props.onSend}
               sheet={sheet}
-              icon={<LocateFixed size={14} strokeWidth={1.8} aria-hidden />}
-              label="Jump to"
-              onClick={props.onJump}
-              title="Show this turn in the chat"
-              busy={props.jumping}
-              busyLabel="Jumping…"
             />
-          ) : null}
-          {props.onViewDiff !== null ? (
-            <CardAction
-              sheet={sheet}
-              icon={<FileDiff size={14} strokeWidth={1.8} aria-hidden />}
-              label="View diff"
-              onClick={(event) => props.onViewDiff?.(event.currentTarget)}
-              title="The files this turn changed"
-            />
-          ) : null}
-        </div>
-        {props.rewind !== null ? (
-          <div className="-mx-1 border-t border-neutral-800 pt-1.5">
-            <RewindAction rewind={props.rewind} sheet={sheet} />
-            <RewindConfirm rewind={props.rewind} text={wholeText ?? prompt.text} />
-          </div>
-        ) : null}
+            <div className={cn("flex flex-wrap items-center gap-0.5", sheet ? "-mx-2.5" : "-mx-2 coarse:-mx-2.5")}>
+              <CardAction
+                sheet={sheet}
+                icon={<BookmarkPlus size={14} strokeWidth={1.8} aria-hidden />}
+                label="Save as prompt"
+                onClick={props.onSaveAsPrompt}
+                disabled={unavailable !== null}
+                title={unavailable ?? "Save this text as a reusable prompt"}
+              />
+              {props.onJump !== null ? (
+                <CardAction
+                  sheet={sheet}
+                  icon={<LocateFixed size={14} strokeWidth={1.8} aria-hidden />}
+                  label="Jump to"
+                  onClick={props.onJump}
+                  title="Show this turn in the chat"
+                  busy={props.jumping}
+                  busyLabel="Jumping…"
+                />
+              ) : null}
+              {props.onViewDiff !== null ? (
+                <CardAction
+                  sheet={sheet}
+                  icon={<FileDiff size={14} strokeWidth={1.8} aria-hidden />}
+                  label="View diff"
+                  onClick={(event) => props.onViewDiff?.(event.currentTarget)}
+                  title="The files this turn changed"
+                />
+              ) : null}
+            </div>
+            {props.rewind !== null ? (
+              <div className="-mx-1 border-t border-neutral-800 pt-1.5">
+                <RewindAction rewind={props.rewind} sheet={sheet} />
+              </div>
+            ) : null}
+          </>
+        )}
         <FeedbackLine feedback={props.feedback} />
       </RailUnfold>
     </TimelineItem>

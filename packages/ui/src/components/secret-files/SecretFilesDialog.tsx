@@ -25,7 +25,9 @@ import {
   vaultKey,
   type SecretFilesAdminApi
 } from "../../lib/secret-files/store";
-import { Badge, Button, ConfirmDialog, Input, Modal, ModalCloseButton, SkeletonRows } from "../ui";
+import { FieldError } from "../right-rail/form";
+import { RailNotice } from "../right-rail/primitives";
+import { Badge, Button, ConfirmDialog, Input, Modal, ModalCloseButton, Select, SkeletonRows } from "../ui";
 import { SecretFileCompareModal } from "./SecretFileCompareModal";
 import { expectedContent } from "./drift.logic";
 import {
@@ -135,10 +137,9 @@ const spinner = <Loader2 size={13} className="animate-spin motion-reduce:animate
 
 const ErrorLine: React.FC<{ error: string | null }> = ({ error }) =>
   error === null ? null : (
-    <p role="alert" className="flex items-start gap-2 rounded-lg bg-danger-soft/40 px-3 py-2 text-xs leading-5 text-danger-300">
-      <AlertTriangle size={14} className="mt-[3px] shrink-0" aria-hidden />
-      <span>{error}</span>
-    </p>
+    <RailNotice tone="danger" announce>
+      {error}
+    </RailNotice>
   );
 
 const Section: React.FC<{ title: string; hint?: string; children: React.ReactNode }> = ({ title, hint, children }) => (
@@ -151,9 +152,9 @@ const Section: React.FC<{ title: string; hint?: string; children: React.ReactNod
   </section>
 );
 
-/** A list whose rows are told apart by a hairline, never a box each. */
 /** A row's buttons: beside its text, or together on a line of their own where there is no room. */
 const ACTIONS = "flex flex-wrap items-center gap-1.5";
+/** A list whose rows are told apart by a hairline, never a box each. */
 const ROWS = "divide-y divide-neutral-800 border-y border-neutral-800";
 
 /** The shape of the dialog's rows, on their way. */
@@ -302,19 +303,19 @@ const SourcePicker: React.FC<{
             {effective?.kind === "merge" && (
               <label className="ml-5 mt-1 flex flex-wrap items-center gap-2 text-neutral-400">
                 Values from
-                <select
+                <Select
                   aria-label={`Merge primary for ${candidate.path}`}
                   disabled={disabled}
                   value={effective.primary}
                   onChange={(event) => onChange({ kind: "merge", primary: event.target.value })}
-                  className="h-7 rounded-md border border-neutral-700/80 bg-neutral-900 px-1.5 text-base text-neutral-100 focus:outline-none focus-visible:border-accent focus-visible:ring-[3px] focus-visible:ring-accent-solid/25 coarse:h-10 sm:text-xs"
+                  className="w-auto max-w-full"
                 >
                   {mergePrimaryOptions(candidate).map((path) => (
                     <option key={path} value={path}>
                       {cloneName(clones, path)}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
           </div>
@@ -386,6 +387,7 @@ const AddPathField: React.FC<{
 }> = ({ disabled, busy, onAdd }) => {
   const [value, setValue] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
+  const problemId = useId();
   const submit = () => {
     const path = value.trim();
     const issue = secretFilePathProblem(path);
@@ -402,6 +404,8 @@ const AddPathField: React.FC<{
       <div className="flex gap-2">
         <Input
           aria-label="Add file"
+          aria-invalid={problem !== null || undefined}
+          aria-describedby={problem !== null ? problemId : undefined}
           placeholder="Add file… e.g. deploy/targets.conf"
           value={value}
           disabled={disabled}
@@ -426,9 +430,9 @@ const AddPathField: React.FC<{
         </Button>
       </div>
       {problem !== null && (
-        <p role="alert" className="text-xs text-danger">
+        <FieldError id={problemId} announce>
           {problem}
-        </p>
+        </FieldError>
       )}
     </div>
   );
@@ -696,8 +700,7 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
     if (action.kind === "delete") {
       return (
         <>
-          Delete the secret-files vault for <strong>{repoLabel}</strong> in {workspace}? Syncing stops; the clone files are
-          left as they are.
+          Syncing stops for <strong>{repoLabel}</strong> in {workspace}. The files in its clones stay as they are.
         </>
       );
     }
@@ -705,7 +708,7 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
     if (action.kind === "reset") {
       return (
         <>
-          Discard {action.clone.projectName}'s changes to {files} and restore the vault's version? Those changes are lost.
+          {action.clone.projectName}'s changes to {files} are lost: the vault's version takes their place.
         </>
       );
     }
@@ -733,7 +736,7 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
 
   return (
     <div className="space-y-7">
-      <div className="space-y-3">
+      <div>
         <p className="flex items-center gap-2 text-ui text-neutral-200">
           {vault.clonesNeedingAttention > 0 ? (
             <AlertTriangle size={15} className="shrink-0 text-warn" aria-hidden />
@@ -752,8 +755,14 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
             </span>
           </span>
         </p>
-        <ErrorLine error={error} />
       </div>
+
+      {error !== null && (
+        // Kept in sight: what was refused may be far down the list.
+        <div className="sticky top-0 z-10 !mt-3 rounded-lg bg-neutral-900">
+          <ErrorLine error={error} />
+        </div>
+      )}
 
       <Section title="Clones">
         {vault.clones.length === 0 ? (
@@ -895,7 +904,7 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
           </ul>
         )}
         {pending !== null && (
-          <div className="animate-rise space-y-3 rounded-lg bg-neutral-800/40 p-3 motion-reduce:animate-none">
+          <div className="animate-rise space-y-3 pb-1 motion-reduce:animate-none">
             <p className="text-ui text-neutral-100">
               Add <span className="break-all font-mono">{pending.candidate.path}</span>
               {!needsSourceChoice(pending.candidate) &&
@@ -950,13 +959,13 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
         </Section>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-neutral-950/40 px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="min-w-0 flex-1 basis-56 text-xs text-neutral-400">Stop syncing this repo. The files in its clones stay as they are.</p>
         <Button
           variant="ghost"
           size="sm"
           disabled={disabled}
-          className="text-danger can-hover:hover:bg-danger-500/10 can-hover:hover:text-danger"
+          className="text-danger can-hover:hover:bg-danger-500/10 can-hover:hover:text-danger max-sm:-ml-3.5"
           onClick={() => setConfirm({ kind: "delete" })}
         >
           {busy === "delete" ? spinner : <Trash2 size={13} aria-hidden />}
@@ -971,10 +980,10 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
             ? `Push ${confirm.clone.projectName} to the vault?`
             : confirm?.kind === "reset"
               ? `Reset ${confirm.clone.projectName} to the vault?`
-              : "Delete vault?"
+              : "Delete the vault?"
         }
         message={confirm === null ? null : confirmMessage(confirm)}
-        confirmLabel={confirm?.kind === "push" ? "Push to vault" : confirm?.kind === "reset" ? "Reset" : "Delete vault"}
+        confirmLabel={confirm?.kind === "push" ? "Push to vault" : confirm?.kind === "reset" ? "Reset to vault" : "Delete vault"}
         danger={confirm?.kind !== "push"}
         onConfirm={runConfirmed}
         onCancel={() => setConfirm(null)}

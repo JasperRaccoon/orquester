@@ -172,7 +172,7 @@ export function conversationSearchNotice(
         return { kind: "unavailable", text: SEARCH_UNAVAILABLE_TEXT };
       }
       if (visibleCount === 0) {
-        return { kind: "empty", text: "No matches" };
+        return { kind: "empty", text: `No open conversation mentions “${state.query.trim()}”.` };
       }
       return state.response.truncated
         ? { kind: "truncated", text: "More matches than shown — keep typing to narrow them" }

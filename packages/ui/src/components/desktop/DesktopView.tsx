@@ -819,7 +819,7 @@ export function DesktopView({ desktop, active, onLaunchApp, onCloseTab }: Deskto
 
   let overlay: React.ReactNode = null;
   const restartButton = (
-    <Button size="sm" variant="secondary" onClick={restart} disabled={busy !== null || !api}>
+    <Button size="sm" onClick={restart} disabled={busy !== null || !api}>
       {busy === "restart" ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : <RotateCw size={14} />}
       {desktop.status === "stopped" ? "Start again" : "Restart"}
     </Button>

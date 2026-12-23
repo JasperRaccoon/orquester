@@ -55,7 +55,6 @@
 
 import React from "react";
 import { ArrowLeft, Terminal } from "lucide-react";
-import { cn } from "../../../lib/cn";
 import type { RuntimeSubagent } from "@orquester/api/agent-chat";
 import type { AgentChatTimelineRow, DisclosureState } from "../../../lib/agent-chat/contracts";
 import { collapsedTurnsAfter } from "../../../lib/agent-chat/drill-in.logic";

@@ -93,11 +93,10 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
       description="The agent asks for a secret"
       counter={pendingCount > 1 ? `1/${pendingCount}` : undefined}
     >
-      <div className="min-w-0" data-secret-request={request.requestId}>
-        {/* The agent's words can run long; capped, so the card never grows past
-            the top of the chat (the dock is bottom-anchored in a clipped
-            overlay) and the field and buttons stay in view. */}
-        <div className="ac-scroll-thin max-h-[min(12rem,28dvh)] min-w-0 overflow-y-auto">
+      <div className="flex min-h-0 min-w-0 !shrink flex-col [&>*]:shrink-0" data-secret-request={request.requestId}>
+        {/* The agent's words can run long: capped, and what shrinks where the
+            dock is short of room, so the field and buttons stay in view. */}
+        <div className="ac-scroll-thin !shrink min-h-10 max-h-[min(16rem,34dvh)] min-w-0 overflow-y-auto">
           <p className="whitespace-pre-wrap text-sm text-neutral-100 [overflow-wrap:anywhere]">{request.prompt}</p>
           {request.purpose ? (
             <p className="mt-1 whitespace-pre-wrap text-xs text-neutral-400 [overflow-wrap:anywhere]">
@@ -105,6 +104,10 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
             </p>
           ) : null}
           <p className="mt-1 break-words text-xs text-neutral-400">{SECRET_REQUEST_SHARING_NOTE}</p>
+          <p id={noteId} className="mt-1 flex min-w-0 items-start gap-1.5 text-xs text-neutral-400">
+            <ShieldCheck size={12} className="mt-0.5 shrink-0" aria-hidden />
+            <span className="min-w-0">{SECRET_REQUEST_PRIVACY_NOTE}</span>
+          </p>
         </div>
         <div className="mt-3 flex min-w-0 items-center gap-2">
           <input
@@ -130,32 +133,24 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
             {error}
           </p>
         ) : null}
-        {/* A narrow card stacks the note over the buttons: side by side, the
-            buttons squeezed the note into a column a word wide. */}
-        <div className="mt-3 flex min-w-0 flex-col gap-2.5 [@container(min-width:30rem)]:flex-row [@container(min-width:30rem)]:items-center [@container(min-width:30rem)]:justify-between">
-          <p id={noteId} className="flex min-w-0 items-start gap-1.5 text-micro text-neutral-500">
-            <ShieldCheck size={12} className="mt-px shrink-0" aria-hidden />
-            <span className="min-w-0">{SECRET_REQUEST_PRIVACY_NOTE}</span>
-          </p>
-          <div className="flex shrink-0 items-center justify-end gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={submitting}
-              onClick={() => void send({ answer: "decline" })}
-              className={CARD_DECISION}
-            >
-              Decline
-            </Button>
-            <Button
-              type="button"
-              disabled={!canSave}
-              onClick={() => void send({ answer: "provide", value })}
-              className={CARD_DECISION}
-            >
-              {submitting ? "Sending…" : "Send securely"}
-            </Button>
-          </div>
+        <div className="mt-3 flex min-w-0 items-center justify-end gap-2">
+          <Button
+            type="button"
+            disabled={!canSave}
+            onClick={() => void send({ answer: "provide", value })}
+            className={CARD_DECISION}
+          >
+            {submitting ? "Sending…" : "Send securely"}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={submitting}
+            onClick={() => void send({ answer: "decline" })}
+            className={CARD_DECISION}
+          >
+            Decline
+          </Button>
         </div>
       </div>
     </BannerCard>

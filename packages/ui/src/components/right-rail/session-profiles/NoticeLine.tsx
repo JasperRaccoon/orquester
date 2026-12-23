@@ -6,45 +6,21 @@
  */
 
 import React from "react";
-import { AlertTriangle, Check, X } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 
-import { cn } from "../../../lib/cn";
 import type { SessionProfilesNotice } from "../../../lib/session-profiles/store";
+import { RailNotice } from "../primitives";
 
 export const NoticeLine: React.FC<{
   notice: SessionProfilesNotice;
-  sheet: boolean;
   onDismiss: () => void;
   /** Read it out (the default). A panel with live regions of its own passes `false`. */
   announce?: boolean;
-}> = ({ notice, sheet, onDismiss, announce = true }) => (
-  <div
-    data-session-profiles-notice={notice.tone}
-    role={announce ? (notice.tone === "error" ? "alert" : "status") : undefined}
-    className={cn(
-      "flex animate-fade-in items-start gap-2 rounded-lg px-2.5 py-2 text-xs leading-5 motion-reduce:animate-none",
-      notice.tone === "ok" ? "bg-neutral-800/50 text-neutral-200" : "bg-danger-soft/40 text-danger-300"
-    )}
-  >
-    {notice.tone === "ok" ? (
-      <Check size={13} aria-hidden className="mt-[3px] shrink-0 text-ok" />
-    ) : (
-      <AlertTriangle size={13} aria-hidden className="mt-[3px] shrink-0" />
-    )}
-    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{notice.text}</span>
-    <button
-      type="button"
-      title="Dismiss"
-      onClick={onDismiss}
-      className={cn(
-        "-mr-1 inline-flex shrink-0 items-center justify-center rounded text-neutral-400 transition-colors can-hover:hover:bg-neutral-50/10 can-hover:hover:text-neutral-100",
-        "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-        sheet ? "-my-2.5 h-10 w-10" : "-my-0.5 h-6 w-6 coarse:-my-2.5 coarse:h-10 coarse:w-10"
-      )}
-    >
-      <X size={13} aria-hidden />
-      <span className="sr-only">Dismiss</span>
-    </button>
+}> = ({ notice, onDismiss, announce = true }) => (
+  <div data-session-profiles-notice={notice.tone}>
+    <RailNotice tone={notice.tone === "ok" ? "ok" : "danger"} onDismiss={onDismiss} announce={announce}>
+      {notice.text}
+    </RailNotice>
   </div>
 );
 
@@ -53,7 +29,7 @@ export const UnreadableNote: React.FC<{
   children: React.ReactNode;
   entries: readonly { name?: string | undefined; message: string }[];
 }> = ({ children, entries }) => (
-  <div role="note" className="flex items-start gap-2 rounded-lg bg-warn-soft/30 px-2.5 py-2 text-xs">
+  <div role="note" className="!mt-3 flex items-start gap-2 rounded-lg bg-neutral-800/50 px-2.5 py-2 text-xs">
     <AlertTriangle size={13} aria-hidden className="mt-[3px] shrink-0 text-warn" />
     <div className="min-w-0 flex-1 space-y-1.5">
       <p className="leading-5 text-neutral-200">{children}</p>

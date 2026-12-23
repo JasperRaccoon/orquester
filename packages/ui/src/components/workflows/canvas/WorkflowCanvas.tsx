@@ -61,11 +61,14 @@ import { classifyConnection, connectBlocks, connectionRefusal } from "./connecti
 import { loopLevels } from "./loop-path";
 import { NoteNode, type NoteFlowNode } from "./NoteNode";
 import { noteSize } from "./note-size";
-import { openingViewport } from "./opening";
+import { openingViewport, panIntoView, runOpeningViewport } from "./opening";
 import { GRID, moveNodes, removeElements, updateNode } from "./ops";
 import { useLongPress } from "../../../hooks/use-long-press";
 import type { TapConnectEvent, TapConnectState } from "./tap-connect";
 import { WorkflowConnectionLine, WorkflowEdgeComponent, type WorkflowFlowEdge } from "./WorkflowEdge";
+
+/** A smaller workflow is on screen whole: a map of it says nothing. */
+const MAPPED_BLOCKS = 7;
 
 /** The drag type the palette puts on a block it drags onto the canvas. */
 export const BLOCK_DRAG_TYPE = "application/x-orquester-block";
@@ -278,6 +281,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
   const selectedNodes = useMemo(() => new Set(selection.nodeIds), [selection.nodeIds]);
   const selectedEdges = useMemo(() => new Set(selection.edgeIds), [selection.edgeIds]);
   const runView = overlay !== null;
+  const mapped = workflow.nodes.length >= MAPPED_BLOCKS;
   const lonelyTrigger = hint && !readOnly && workflow.nodes.filter((node) => node.type !== "note").length === 1;
   const picking = tapConnect?.mode === "picking" ? tapConnect.from : null;
   const connectRoles = useMemo(() => {
@@ -679,20 +683,6 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
     return () => cancelAnimationFrame(frame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phone, pickingKey]);
-  const fitOptions = useMemo(
-    () => {
-      const options = canvasFitOptions(workflowRef.current, { phone, run: overlay !== null });
-      if (!overlay || phone) return options;
-      // A run opens on the part it reached, at a size its cards can be read at.
-      const reached = Object.entries(overlay.nodes)
-        .filter(([, state]) => state.status !== "skipped" && state.status !== "pending")
-        .map(([id]) => ({ id }));
-      return reached.length > 0 ? { ...options, minZoom: 0.45, nodes: reached } : options;
-    },
-    // The opening frame: fixed once per mount (and per layout).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [phone]
-  );
   const longPress = useLongPress((point, target) => {
     const element = target as Element | null;
     if (!element || typeof element.closest !== "function") return;
@@ -706,6 +696,26 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
       onLongPressPane?.({ clientPoint: point, flowPoint: flow.screenToFlowPosition(point) });
     }
   });
+
+  // A run's canvas follows the step shown beside it as the run goes on, unless the user has panned away from it.
+  const shown = runView && selection.nodeIds.length === 1 ? selection.nodeIds[0]! : null;
+  const followed = useRef(shown);
+  useEffect(() => {
+    const previous = followed.current;
+    followed.current = shown;
+    if (!shown || !previous || shown === previous) return;
+    const zone = wrapperRef.current?.getBoundingClientRect();
+    const cardOf = (id: string): DOMRect | undefined =>
+      wrapperRef.current?.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`)?.getBoundingClientRect();
+    const last = cardOf(previous);
+    const card = cardOf(shown);
+    if (!zone || !last || !card) return;
+    if (last.right < zone.left || last.left > zone.right || last.bottom < zone.top || last.top > zone.bottom) return;
+    const { dx, dy } = panIntoView(card, zone, 72);
+    if (dx === 0 && dy === 0) return;
+    const at = flow.getViewport();
+    void flow.setViewport({ x: at.x + dx, y: at.y + dy, zoom: at.zoom }, { duration: prefersReducedMotion() ? 0 : 260 });
+  }, [shown, flow]);
 
   // `dragRef` holds a drag by hand; a Tidy up moves blocks too, without it.
   const dragging = dragPositions !== null && dragRef.current !== null;
@@ -776,14 +786,14 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
           }}
           snapToGrid
           snapGrid={[GRID, GRID]}
-          fitView={!phone && overlay !== null}
-          fitViewOptions={fitOptions}
           onInit={(instance) => {
-            if (!phone && overlay !== null) return;
             const rect = wrapperRef.current?.getBoundingClientRect();
-            const opening = rect ? (phone ? phoneOpeningViewport : openingViewport)(workflowRef.current, { width: rect.width, height: rect.height }) : null;
+            const box = { width: rect?.width ?? 0, height: rect?.height ?? 0 };
+            const opening = overlay
+              ? runOpeningViewport(workflowRef.current, overlay, box, { phone, selected: selectionRef.current.nodeIds[0] })
+              : (phone ? phoneOpeningViewport : openingViewport)(workflowRef.current, box);
             if (opening) void instance.setViewport(opening);
-            else void instance.fitView(fitOptions);
+            else void instance.fitView(canvasFitOptions(workflowRef.current, { phone, run: overlay !== null }));
           }}
           minZoom={0.15}
           maxZoom={2}
@@ -823,8 +833,8 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
               ))}
             </ViewportPortal>
           ) : null}
-          {phone ? null : <CanvasControls editable={editable} minimap={minimap} onToggleMinimap={onToggleMinimap} />}
-          {minimap ? (
+          {phone ? null : <CanvasControls editable={editable} minimap={minimap} onToggleMinimap={mapped ? onToggleMinimap : undefined} />}
+          {minimap && mapped ? (
             <MiniMap
               position="bottom-right"
               pannable

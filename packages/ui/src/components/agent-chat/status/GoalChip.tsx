@@ -116,7 +116,8 @@ export function GoalChip({
           {/* The visible fragments are for the eye; the button's spoken name
               is the one sentence in the `sr-only` span below. */}
           <span aria-hidden className="inline-flex min-w-0 items-center gap-1">
-            <span>Goal</span>
+            {/* Beside its target, the narrowest phones need only where it stands. */}
+            <span className={cn(chip.detail !== null && "max-[379px]:hidden")}>Goal</span>
             {chip.detail !== null ? (
               <>
                 {/* Below `sm` the short form, capped hard: the popover has the rest. */}

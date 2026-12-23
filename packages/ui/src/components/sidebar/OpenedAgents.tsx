@@ -86,7 +86,7 @@ const ProjectName: React.FC<{ entry: AgentSessionEntry; repo: AgentRepo; showWor
           <RepoIcon repoKey={repo.repoKey} size={14} />
         </span>
       )}
-      <WholeOrNot aside={showWorkspace ? entry.project.workspace : undefined}>{entry.project.name}</WholeOrNot>
+      <WholeOrNot aside={showWorkspace ? entry.project.workspace : undefined} className="text-neutral-400">{entry.project.name}</WholeOrNot>
     </span>
   );
 };
@@ -139,58 +139,61 @@ const AgentRow: React.FC<{
   const canMarkUnread = session.kind === "agent-chat" && Boolean(session.latestTurn?.completedAt);
 
   return (
-    <div data-flip={session.id} className={cn(ROW, LONG_PRESS_SURFACE, onScreen ? ROW_SELECTED : ROW_IDLE)} {...(canMarkUnread ? press : {})}>
-      <button
-        type="button"
-        onClick={() => focusAgentSession(entry)}
-        aria-current={onScreen ? "page" : undefined}
-        className={cn(ROW_BUTTON, "py-1.5 coarse:min-h-11", named && "items-start")}
-      >
-        <span className={cn(ROW_ICON, "text-neutral-400", recede && !onScreen && "opacity-70")}>
-          {getRegistryIcon(session.kind, session.refId, 15)}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-1">
-            {/* A fork or a delegated task (spec 2026-10-14 §6), titled with its parent. */}
-            <LineageMark lineage={session.lineage} parentTitle={parentTitle} />
-            <span
-              className={cn(
-                "min-w-0 truncate transition-colors duration-150",
-                onScreen || unread ? "font-medium text-neutral-50" : recede ? "text-neutral-400 can-hover:group-hover:text-neutral-200" : "text-neutral-100"
-              )}
-              title={`${session.title}\n${projectPathLabel(entry)}`}
-            >
-              {session.title}
-            </span>
+    <>
+      <div data-flip={session.id} className={cn(ROW, LONG_PRESS_SURFACE, onScreen ? ROW_SELECTED : ROW_IDLE)} {...(canMarkUnread ? press : {})}>
+        <button
+          type="button"
+          onClick={() => focusAgentSession(entry)}
+          aria-current={onScreen ? "page" : undefined}
+          className={cn(ROW_BUTTON, "py-1.5 coarse:min-h-11", named && "items-start")}
+        >
+          <span className={cn(ROW_ICON, "text-neutral-400", recede && !onScreen && "opacity-70")}>
+            {getRegistryIcon(session.kind, session.refId, 15)}
           </span>
-          {named && (
-            <span className="flex min-w-0 items-center gap-1.5 text-xs text-neutral-500">
-              {waiting && <span className="shrink-0 text-warn">{waitingReason(entry)}</span>}
-              <ProjectName entry={entry} showWorkspace={named.showWorkspace && !waiting} repo={named.repo} />
-              {boxView ? <AgentCardBoxBadge view={boxView} /> : null}
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="flex min-w-0 items-center gap-1">
+              {/* A fork or a delegated task (spec 2026-10-14 §6), titled with its parent. */}
+              <LineageMark lineage={session.lineage} parentTitle={parentTitle} />
+              <span
+                className={cn(
+                  "min-w-0 truncate transition-colors duration-150",
+                  onScreen || unread ? "font-medium text-neutral-50" : recede ? "text-neutral-400 can-hover:group-hover:text-neutral-200" : "text-neutral-100"
+                )}
+                title={`${session.title}\n${projectPathLabel(entry)}`}
+              >
+                {session.title}
+              </span>
             </span>
-          )}
-          {named && boxView ? <AgentCardBoxBanner view={boxView} /> : null}
-        </span>
-        <span className="flex h-5 shrink-0 items-center gap-1.5">
-          <LimitedMarker session={session} />
-          {unread && entry.activity?.attention !== "finished" && (
-            <span
-              role="img"
-              aria-label="Unread"
-              title="Finished since you last looked"
-              className="h-1.5 w-1.5 shrink-0 rounded-full bg-neutral-200"
+            {named && (
+              <span className="flex min-w-0 items-center gap-1.5 text-xs text-neutral-500">
+                {waiting && <span className="shrink-0 text-warn">{waitingReason(entry)}</span>}
+                <ProjectName entry={entry} showWorkspace={named.showWorkspace && !waiting} repo={named.repo} />
+                {boxView ? <AgentCardBoxBadge view={boxView} /> : null}
+              </span>
+            )}
+            {named && boxView ? <AgentCardBoxBanner view={boxView} /> : null}
+          </span>
+          <span className="flex h-5 shrink-0 items-center gap-1.5">
+            <LimitedMarker session={session} />
+            {unread && entry.activity?.attention !== "finished" && (
+              <span
+                role="img"
+                aria-label="Unread"
+                title="Finished since you last looked"
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-neutral-200"
+              />
+            )}
+            <SessionStatusDot
+              sessionId={session.id}
+              status={session.status}
+              backgroundLiveness={session.backgroundLiveness}
+              goal={session.goal}
+              unread={unread}
             />
-          )}
-          <SessionStatusDot
-            sessionId={session.id}
-            status={session.status}
-            backgroundLiveness={session.backgroundLiveness}
-            goal={session.goal}
-            unread={unread}
-          />
-        </span>
-      </button>
+          </span>
+        </button>
+      </div>
+      {/* Beside the row: a press in the menu must not bubble into the row's own press. */}
       {menu && (
         <ContextMenu
           x={menu.x}
@@ -206,7 +209,7 @@ const AgentRow: React.FC<{
           title={session.title}
         />
       )}
-    </div>
+    </>
   );
 };
 
@@ -234,6 +237,14 @@ const ProjectHeading: React.FC<{
     </div>
   );
 };
+
+/** The one project every listed agent runs in, at the end of the section's title row. */
+const OnlyProject: React.FC<{ entry: AgentSessionEntry; repo: AgentRepo }> = ({ entry, repo }) => (
+  <span className="flex min-w-0 items-center gap-1.5 pr-1 text-xs text-neutral-500 coarse:pr-2" title={projectPathLabel(entry)}>
+    {repo ? <RepoIcon repoKey={repo.repoKey} size={14} /> : null}
+    <span className="min-w-0 truncate">{entry.project.name}</span>
+  </span>
+);
 
 /** A workflow that wants the user: a gate to decide (spec 2026-11-10 §6.4) or a failed run (workflows spec §5.11). */
 const WorkflowRow: React.FC<{
@@ -298,6 +309,8 @@ export const OpenedAgents: React.FC = () => {
   const api = useApi();
   const workspaces = useAppStore((s) => s.workspaces);
   const workspacesLoading = useAppStore((s) => s.workspacesLoading);
+  const connected = useAppStore((s) => s.connectionStatus === "connected");
+  const connecting = useAppStore((s) => s.connectionStatus === "connecting");
   const derived = useAgentSessions();
   const index = useProjectIndex();
   const identities = useRepoIdentities();
@@ -355,15 +368,25 @@ export const OpenedAgents: React.FC = () => {
   );
   const parentTitle = ({ session }: AgentSessionEntry) =>
     session.lineage ? titleById.get(session.lineage.parentThreadId) : undefined;
+  // Every agent in one project: the section's own title names it, and the list needs no heading.
+  const heading = items.find((item) => item.kind === "project");
+  const headingBox = useProjectBox(heading?.entry.project.path, heading?.entry.project.box);
+  const only =
+    heading && !headingBox && entries.every((entry) => entry.session.projectPath === heading.entry.session.projectPath)
+      ? heading.entry
+      : null;
   const showWorkspace = new Set(entries.map((entry) => entry.project.workspace)).size > 1;
 
   const needsYou = gates.length + waiting.length + failures.length;
   const listed = entries.length - waiting.length;
   // An index built before the workspace list loaded is empty-but-resolved —
   // that's "still loading", not "no sessions".
-  const loading = index === null || (entries.length === 0 && workspacesLoading);
+  const loading = (connected || connecting) && (index === null || (entries.length === 0 && (workspacesLoading || connecting)));
   const list = useFlipList<HTMLDivElement>();
   const repoOf = (entry: AgentSessionEntry): AgentRepo => (index === null ? null : agentRepo(entry, index, identities));
+
+  // Signed out or offline with nothing known: the workspaces below say why.
+  if (!connected && !connecting && entries.length === 0 && needsYou === 0) return null;
 
   return (
     <section aria-label="Opened agents">
@@ -424,20 +447,24 @@ export const OpenedAgents: React.FC = () => {
                 onDismiss={() => dismissWorkflowAttention(run.runId)}
               />
             )),
-            (listed > 0 || waiting.length === 0) && (
+            (listed > 0 || (waiting.length === 0 && (connected || connecting))) && (
               <div key="opened" data-flip="opened" className={cn(needsYou > 0 && "pt-4")}>
-                <SectionHeader title="Opened agents" count={listed > 0 ? <Count>{listed}</Count> : null} />
+                <SectionHeader title="Opened agents" count={listed > 0 ? <Count>{listed}</Count> : null}>
+                  {only && <OnlyProject entry={only} repo={repoOf(only)} />}
+                </SectionHeader>
               </div>
             ),
             ...items.map((item, at) =>
               item.kind === "project" ? (
-                <ProjectHeading
-                  key={item.key}
-                  entry={item.entry}
-                  repo={repoOf(item.entry)}
-                  showWorkspace={showWorkspace}
-                  first={at === 0}
-                />
+                only === null && (
+                  <ProjectHeading
+                    key={item.key}
+                    entry={item.entry}
+                    repo={repoOf(item.entry)}
+                    showWorkspace={showWorkspace}
+                    first={at === 0}
+                  />
+                )
               ) : (
                 <AgentRow
                   key={item.key}
@@ -459,9 +486,9 @@ export const OpenedAgents: React.FC = () => {
               </div>
             ))}
           </div>
-        ) : entries.length === 0 ? (
+        ) : entries.length === 0 && connected ? (
           <p className="px-2 pb-1 pt-0.5 text-xs text-neutral-500">
-            {index.incomplete
+            {index?.incomplete
               ? "No agents in the workspaces that loaded."
               : "None yet. Open a project below and start a chat."}
           </p>

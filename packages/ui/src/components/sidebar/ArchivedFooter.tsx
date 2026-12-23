@@ -137,7 +137,11 @@ const ArchivedList: React.FC<{ scope: ArchivedScope }> = ({ scope }) => {
           icon={<ArchiveRestore size={14} />}
           onClick={row.unarchive}
         >
-          {row.name}
+          {/* The row opens nothing: it says what its click does. */}
+          <span className="flex min-w-0 items-baseline gap-3">
+            <span className="min-w-0 flex-1 truncate">{row.name}</span>
+            <span className="shrink-0 text-xs text-neutral-500">Unarchive</span>
+          </span>
           {row.note}
         </DropdownItem>
       ))}

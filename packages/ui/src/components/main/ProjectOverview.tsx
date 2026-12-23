@@ -234,7 +234,7 @@ export const RecentConversationsList: React.FC<{
           onPicked={onPicked}
         />
       ))}
-      {limit !== undefined ? <ShowMore count={hidden} onClick={() => setShown((count) => count + limit)} /> : null}
+      {limit !== undefined ? <ShowMore count={Math.min(hidden, limit)} onClick={() => setShown((count) => count + limit)} /> : null}
     </div>
   );
 };
@@ -395,7 +395,7 @@ export const ProjectOverview: React.FC<{ projectPath: string }> = ({ projectPath
     <div className="h-full overflow-y-auto overscroll-contain">
       <div className={VIEW_COLUMN}>
         <section aria-label="Start a chat">
-          <h1 className="mb-4 px-2.5 text-title font-semibold text-neutral-50 [overflow-wrap:anywhere] sm:text-display short:mb-2">
+          <h1 className="mb-4 text-title font-semibold text-neutral-50 [overflow-wrap:anywhere] sm:text-display short:mb-2">
             What&apos;s next in {name}?
           </h1>
           {lead ? (
@@ -412,7 +412,7 @@ export const ProjectOverview: React.FC<{ projectPath: string }> = ({ projectPath
 
         <ProjectTools projectPath={projectPath} />
 
-        <Section title="Pick up a conversation">
+        <Section title="Pick up a conversation" rows>
           <RecentConversationsList
             projectPath={projectPath}
             limit={OVERVIEW_LIMIT}

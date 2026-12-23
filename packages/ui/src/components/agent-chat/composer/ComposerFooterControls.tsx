@@ -92,6 +92,28 @@ function failureText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
+/** The composer's row at or under this has no room for both the access level and plan mode. */
+const TINY_ROW_REM = 18;
+
+/** Whether the composer's whole row (this bar and the send button beside it) is that narrow. */
+function useRowIsTiny(ref: React.RefObject<HTMLElement>): boolean {
+  const [tiny, setTiny] = React.useState(false);
+  React.useLayoutEffect(() => {
+    const row = ref.current?.parentElement;
+    if (!row || typeof ResizeObserver === "undefined") return;
+    const measure = (): void => {
+      // A hidden tab has no width: it keeps its last answer.
+      if (row.clientWidth === 0) return;
+      setTiny(row.clientWidth <= TINY_ROW_REM * parseFloat(getComputedStyle(document.documentElement).fontSize || "16"));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [ref]);
+  return tiny;
+}
+
 export const ComposerFooterControls = React.memo(function ComposerFooterControls({
   reverting,
   attachmentsFull,
@@ -129,7 +151,16 @@ export const ComposerFooterControls = React.memo(function ComposerFooterControls
   const now = useUsageNow();
   const models = provider?.models ?? NO_MODELS;
   const selectedModel = resolveSelectedModel(models, modelSelection);
-  const planning = interactionMode === "plan";
+  const planning = showPlanModeToggle && interactionMode === "plan";
+  // The narrowest phones have room for one of the two chips: plan mode is the
+  // news, and the access level moves into the "+" menu.
+  const rowRef = React.useRef<HTMLDivElement>(null);
+  const modeInMenu = useRowIsTiny(rowRef) && planning;
+  const changeRuntimeMode = (mode: RuntimeMode): void => {
+    void actions.setMode({ runtimeMode: mode }).catch((error: unknown) => {
+      onNotice(failureText(error, "Could not change the permission mode."));
+    });
+  };
 
   const profile: ProfileChipProps | null = profileChip
     ? {
@@ -168,7 +199,7 @@ export const ComposerFooterControls = React.memo(function ComposerFooterControls
   const accountInRow = account !== null && accountShownInRow(account, now);
 
   return (
-    <div data-chat-composer-resting-controls="true" className="flex min-w-0 flex-1 items-center gap-0.5">
+    <div ref={rowRef} data-chat-composer-resting-controls="true" className="flex min-w-0 flex-1 items-center gap-0.5">
       <input
         ref={fileInputRef}
         type="file"
@@ -200,6 +231,7 @@ export const ComposerFooterControls = React.memo(function ComposerFooterControls
               }
             : null
         }
+        permissions={modeInMenu ? { mode: runtimeMode, onChange: changeRuntimeMode } : null}
         plan={showPlanModeToggle && !planning ? { on: false, onChange: onPlanModeChange } : null}
         // Always both: the row hides its own where it is narrow.
         profile={profile}
@@ -207,19 +239,10 @@ export const ComposerFooterControls = React.memo(function ComposerFooterControls
         returnFocusTo={returnFocusTo}
         requested={requested}
       />
-      <RuntimeModeChip
-        mode={runtimeMode}
-        disabled={reverting}
-        onChange={(mode) => {
-          void actions.setMode({ runtimeMode: mode }).catch((error: unknown) => {
-            onNotice(failureText(error, "Could not change the permission mode."));
-          });
-        }}
-        returnFocusTo={returnFocusTo}
-        // The narrowest phones have room for one of the two: plan mode is the news.
-        className={showPlanModeToggle && planning ? "[@container(max-width:18rem)]:hidden" : undefined}
-      />
-      {showPlanModeToggle && planning ? <PlanChip disabled={reverting} onChange={onPlanModeChange} /> : null}
+      {modeInMenu ? null : (
+        <RuntimeModeChip mode={runtimeMode} disabled={reverting} onChange={changeRuntimeMode} returnFocusTo={returnFocusTo} />
+      )}
+      {planning ? <PlanChip disabled={reverting} onChange={onPlanModeChange} /> : null}
       {profile && profileInRow ? <ProfileChip {...profile} /> : null}
       {account && accountInRow ? <AccountChip {...account} /> : null}
       {resumeCompactionTokens !== null ? (

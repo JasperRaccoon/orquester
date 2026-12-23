@@ -10,10 +10,10 @@
  * cleared once sent or cancelled: never in a store, never persisted.
  */
 
-import React, { useEffect, useState } from "react";
-import { AlertTriangle, ChevronRight, KeyRound, Pencil, Plus, Trash2, X } from "lucide-react";
+import React, { useEffect, useId, useRef, useState } from "react";
+import { AlertTriangle, ChevronUp, KeyRound, Pencil, Plus, Trash2, X } from "lucide-react";
 
-import type { SecretAllowedCommand, SecretSummary } from "@orquester/api";
+import { secretCommandProblem, secretEnvNamesProblem, secretNameProblem, type SecretAllowedCommand, type SecretSummary } from "@orquester/api";
 
 import { useApi } from "../../../context/orquester-context";
 import { cn } from "../../../lib/cn";
@@ -33,12 +33,14 @@ import {
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { IconButton } from "../../ui/icon-button";
-import { Input } from "../../ui/input";
+import { Input, Select, Textarea } from "../../ui/input";
+import { describedBy, Field, FieldError, FIELD_LABEL, Hint, TOUCH_FIELD } from "../form";
 import {
   railCardClass,
   RailEmptyState,
   RailLoading,
   RailNotice,
+  RailSearchInput,
   RailSectionLabel,
   RailSegmented,
   RailUnfold
@@ -54,21 +56,14 @@ import {
   normalizeSecretNameInput,
   parseEnvNames,
   secretSections,
+  secretValueProblem,
   type MachineChoice
 } from "./secrets-panel.logic";
 
 const HOW_IT_WORKS = "Kept on this server. Agents can use them, never read them.";
-const RUN_HINT = "These run without asking, with the secret as an environment variable and its value masked in the output. Any other command asks you first.";
+const RUN_HINT = "These get the secret as an environment variable without asking; its value is masked in their output. Any other command asks you first.";
 const STAR_HINT = "* matches any text, other commands after ; included. Use it only at the end of a command you trust.";
 const MATCH_HINT = "On another machine, in another directory or with other variables it still asks. In another clone of the repo, use “Always allow” on its card.";
-
-// Fields are 16px on a touch screen (iOS zooms the page into anything smaller)
-// and finger-tall.
-const FIELD =
-  "w-full rounded-md border border-neutral-700/80 bg-neutral-900/60 text-neutral-100 transition-[border-color,box-shadow] duration-150 placeholder:text-neutral-500 can-hover:hover:border-neutral-600 focus:outline-none focus-visible:border-accent focus-visible:ring-[3px] focus-visible:ring-accent-solid/25 coarse:text-base";
-const TEXTAREA = cn(FIELD, "resize-y px-2.5 py-1.5 font-mono text-xs leading-5 coarse:resize-none");
-const SELECT = cn(FIELD, "h-8 px-2 text-ui coarse:h-10");
-const TOUCH_INPUT = "coarse:h-10 coarse:text-base";
 
 type Scope = "project" | "global";
 
@@ -76,26 +71,13 @@ function projectLabel(projectPath: string): string {
   return projectPath.split(/[\\/]/).filter(Boolean).pop() ?? projectPath;
 }
 
-const ErrorLine: React.FC<{ text: string | null }> = ({ text }) =>
-  text ? (
-    <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">
-      {text}
-    </p>
-  ) : null;
-
-const FieldLabel: React.FC<{ children: React.ReactNode; note?: string }> = ({ children, note }) => (
-  <span className="block text-xs font-medium text-neutral-300">
-    {children}
-    {note ? <span className="font-normal text-neutral-500"> {note}</span> : null}
-  </span>
-);
-
 export const SecretsPanel: React.FC<RightRailPanelProps> = ({ projectPath, variant }) => {
   const api = useApi();
   const project = projectPath.length > 0 ? projectPath : null;
   const { list, error } = useSecretsList(api, project);
   const { machines } = useMachinesState();
   const [creating, setCreating] = useState(false);
+  const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<SecretSummary | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -107,9 +89,14 @@ export const SecretsPanel: React.FC<RightRailPanelProps> = ({ projectPath, varia
     return () => controller.abort();
   }, [api]);
 
-  const sections = secretSections(list?.secrets ?? []);
+  const secrets = list?.secrets ?? [];
+  // Names are capitals; a search is typed as it comes.
+  const wanted = normalizeSecretNameInput(query.trim());
+  const searching = wanted.length > 0;
+  const sections = secretSections(searching ? secrets.filter((secret) => secret.name.includes(wanted)) : secrets);
+  const matches = sections.project.length + sections.global.length;
   const sheet = variant === "sheet";
-  const empty = list !== undefined && sections.project.length + sections.global.length === 0 && !creating;
+  const empty = list !== undefined && secrets.length === 0 && !creating;
 
   const renderCard = (secret: SecretSummary): React.ReactElement => (
     <SecretCard
@@ -128,18 +115,16 @@ export const SecretsPanel: React.FC<RightRailPanelProps> = ({ projectPath, varia
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3 pt-0.5" aria-label="Secrets">
-        {empty ? null : (
-          <div className="flex items-start gap-3 pb-3">
-            <p className="min-w-0 flex-1 text-pretty text-xs leading-5 text-neutral-400">{HOW_IT_WORKS}</p>
-            {creating ? null : (
-              <Button type="button" variant="secondary" title="New secret" onClick={() => setCreating(true)} className="shrink-0 gap-1.5 px-2.5">
-                <Plus size={15} aria-hidden />
-                New<span className="sr-only"> secret</span>
-              </Button>
-            )}
-          </div>
-        )}
+      {empty || (list === undefined && error !== null) ? null : (
+        <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-0.5 short:pb-1.5">
+          <RailSearchInput value={query} onChange={setQuery} placeholder="Search secrets…" />
+          <Button type="button" variant="secondary" title="New secret" disabled={creating} onClick={() => setCreating(true)} className="shrink-0 gap-1.5 px-2.5">
+            <Plus size={15} aria-hidden />
+            New<span className="sr-only"> secret</span>
+          </Button>
+        </div>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3 pt-1" aria-label="Secrets">
         {error !== null ? (
           <div className="pb-2">
             <RailNotice tone="neutral" onRetry={invalidateSecrets}>
@@ -177,9 +162,18 @@ export const SecretsPanel: React.FC<RightRailPanelProps> = ({ projectPath, varia
               </Button>
             }
           />
+        ) : searching && matches === 0 ? (
+          <RailEmptyState
+            title={`No secrets match “${query.trim()}”`}
+            action={
+              <Button type="button" size="sm" variant="secondary" onClick={() => setQuery("")}>
+                Clear search
+              </Button>
+            }
+          />
         ) : (
           <>
-            {project !== null ? (
+            {project !== null && (!searching || sections.project.length > 0) ? (
               <SecretSection
                 title={projectLabel(project)}
                 scope="This project and every clone of its Git repository"
@@ -188,16 +182,19 @@ export const SecretsPanel: React.FC<RightRailPanelProps> = ({ projectPath, varia
                 {sections.project.map(renderCard)}
               </SecretSection>
             ) : null}
-            <SecretSection title="Global" scope="Every project" empty="No global secrets yet.">
-              {sections.global.map(renderCard)}
-            </SecretSection>
+            {!searching || sections.global.length > 0 ? (
+              <SecretSection title="Global" scope="Every project" empty="No global secrets yet.">
+                {sections.global.map(renderCard)}
+              </SecretSection>
+            ) : null}
+            {searching ? null : <p className="text-pretty px-1 text-xs leading-4 text-neutral-500">{HOW_IT_WORKS}</p>}
           </>
         )}
       </div>
 
       <ConfirmDialog
         open={pendingDelete !== null}
-        title={`Delete ${pendingDelete?.name ?? "secret"}?`}
+        title={`Delete the secret “${pendingDelete?.name ?? ""}”?`}
         message="Commands that use it stop receiving it, and its allowed commands are removed. This can't be undone."
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {
@@ -236,16 +233,26 @@ const NewSecretForm: React.FC<{ projectPath: string | null; onDone: (created: Se
   const [scope, setScope] = useState<Scope>(projectPath !== null ? "project" : "global");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const problem = newSecretProblem({ name, value });
+  // What is missing is said once Save was pressed, at its field.
+  const [tried, setTried] = useState(false);
+  const ids = useId();
+  const nameRef = useRef<HTMLInputElement>(null);
+  const valueRef = useRef<HTMLInputElement>(null);
+  const nameProblem = secretNameProblem(name);
+  const valueProblem = secretValueProblem(value, true);
+  const nameError = tried && nameProblem ? nameProblem : undefined;
+  const valueError = tried && !busy && valueProblem ? valueProblem : undefined;
 
   const submit = (event: React.FormEvent): void => {
     event.preventDefault();
     if (busy) return;
-    if (problem) {
-      setError(problem);
+    setTried(true);
+    if (newSecretProblem({ name, value })) {
+      (nameProblem ? nameRef : valueRef).current?.focus();
       return;
     }
     setBusy(true);
+    setTried(false);
     setError(null);
     const sent = value;
     // The value leaves state now: it lives in the request body alone from here on.
@@ -262,66 +269,76 @@ const NewSecretForm: React.FC<{ projectPath: string | null; onDone: (created: Se
   return (
     <form onSubmit={submit} className={cn(railCardClass(true), "space-y-3 p-3")} aria-label="New secret">
       <h3 className="text-ui font-medium text-neutral-50">New secret</h3>
-      <label className="block space-y-1.5">
-        <FieldLabel note="as commands receive it">Name</FieldLabel>
+      <Field id={`${ids}-name`} label="Name" note="as commands receive it" error={nameError}>
         <Input
+          ref={nameRef}
+          id={`${ids}-name`}
           value={name}
           autoFocus
           spellCheck={false}
           autoComplete="off"
           placeholder="ANDROID_KEYSTORE_PASSWORD"
-          className={cn("font-mono", TOUCH_INPUT)}
+          aria-invalid={nameError !== undefined || undefined}
+          aria-describedby={describedBy(`${ids}-name`, nameError)}
+          className={cn("font-mono", TOUCH_FIELD)}
           onChange={(event) => setName(normalizeSecretNameInput(event.target.value))}
         />
-      </label>
-      <label className="block space-y-1.5">
-        <FieldLabel note="hidden once saved">Value</FieldLabel>
+      </Field>
+      <Field id={`${ids}-value`} label="Value" note="hidden once saved" error={valueError}>
         <Input
+          ref={valueRef}
+          id={`${ids}-value`}
           type="password"
           value={value}
           autoComplete="new-password"
           spellCheck={false}
-          className={TOUCH_INPUT}
+          aria-invalid={valueError !== undefined || undefined}
+          aria-describedby={describedBy(`${ids}-value`, valueError)}
+          className={TOUCH_FIELD}
           onChange={(event) => setValue(event.target.value)}
         />
-      </label>
+      </Field>
       <div className="space-y-1.5">
-        <FieldLabel>Available in</FieldLabel>
+        <p className={FIELD_LABEL}>Available in</p>
         <RailSegmented<Scope>
-        label="Where the secret applies"
-        value={scope}
-        onChange={setScope}
-        options={[
-          {
-            id: "project",
-            label: "This project",
-            disabled: projectPath === null,
-            title: projectPath === null ? "Open a project to add a project secret" : "This project and every clone of its Git repository"
-          },
-          { id: "global", label: "Every project", title: "Every project" }
-        ]}
+          label="Where the secret applies"
+          value={scope}
+          onChange={setScope}
+          options={[
+            { id: "global", label: "Every project" },
+            {
+              id: "project",
+              label: "This project",
+              disabled: projectPath === null,
+              title: projectPath === null ? "Open a project to add a project secret" : "This project and every clone of its Git repository"
+            }
+          ]}
         />
       </div>
-      <ErrorLine text={error} />
-      <div className="flex justify-end gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            setValue("");
-            onDone(null);
-          }}
-        >
-          Cancel
-        </Button>
-        <Button type="submit" size="sm" disabled={busy || problem !== null}>
-          {busy ? "Saving…" : "Save secret"}
-        </Button>
-      </div>
+      {error !== null ? <FieldError announce>{error}</FieldError> : null}
+      <FormButtons
+        busy={busy}
+        submit="Save"
+        onCancel={() => {
+          setValue("");
+          onDone(null);
+        }}
+      />
     </form>
   );
 };
+
+/** A form's last line: the way out, then the one thing it does. */
+const FormButtons: React.FC<{ busy: boolean; submit: string; disabled?: boolean; onCancel: () => void }> = ({ busy, submit, disabled = false, onCancel }) => (
+  <div className="flex justify-end gap-2 pt-1">
+    <Button type="button" variant="ghost" onClick={onCancel}>
+      Cancel
+    </Button>
+    <Button type="submit" disabled={busy || disabled}>
+      {busy ? "Saving…" : submit}
+    </Button>
+  </div>
+);
 
 /* ── One secret ─────────────────────────────────────────────────────────── */
 
@@ -353,7 +370,6 @@ const SecretCard: React.FC<{
           sheet ? "py-2.5" : "py-2 coarse:py-2.5"
         )}
       >
-        <KeyRound size={14} aria-hidden className="mt-[3px] shrink-0 text-neutral-500" />
         <span className="min-w-0 flex-1">
           <span
             title={expanded ? undefined : secret.name}
@@ -370,17 +386,10 @@ const SecretCard: React.FC<{
             ) : null}
           </span>
         </span>
-        <ChevronRight
-          size={14}
-          aria-hidden
-          className={cn(
-            "mt-[3px] shrink-0 text-neutral-500 transition-transform duration-200 ease-out-expo motion-reduce:transition-none",
-            expanded && "rotate-90"
-          )}
-        />
+        {expanded ? <ChevronUp size={14} aria-hidden className="mt-[3px] shrink-0 text-neutral-500" /> : null}
       </button>
       {expanded ? (
-        <RailUnfold className="space-y-4 px-2.5 pb-2.5 pt-1.5">
+        <RailUnfold className="space-y-4 px-2.5 pb-3 pt-1.5">
           {secret.short ? (
             <p className="text-xs leading-5 text-warn">Under 4 characters, so command output can't mask it. Use a longer value if you can.</p>
           ) : null}
@@ -395,9 +404,9 @@ const SecretCard: React.FC<{
                 {updated ? `Hidden · updated ${updated}` : "Hidden"}
               </p>
               <div className="flex flex-wrap gap-1.5">
-                <Button type="button" size="sm" variant="secondary" onClick={() => setEditing(true)}>
+                <Button type="button" size="sm" variant="secondary" title="Rename it or replace its value" onClick={() => setEditing(true)}>
                   <Pencil size={13} aria-hidden />
-                  Rename or replace value
+                  Edit
                 </Button>
                 <Button type="button" size="sm" variant="ghost" onClick={onDelete} className="text-danger can-hover:hover:bg-danger-500/10 can-hover:hover:text-danger">
                   <Trash2 size={13} aria-hidden />
@@ -406,7 +415,8 @@ const SecretCard: React.FC<{
               </div>
             </div>
           )}
-          <div className="space-y-2">
+          {/* One thing at a time: while it is being edited, its commands wait. */}
+          <div className="space-y-2" hidden={editing}>
             <div>
               <RailSectionLabel count={secret.allowed.length > 0 ? secret.allowed.length : undefined} className="px-0">
                 Allowed commands
@@ -445,15 +455,15 @@ const EditSecretForm: React.FC<{ secret: SecretSummary; onDone: () => void }> = 
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Null: it can be sent; "": nothing changed yet.
   const problem = editSecretProblem(secret, { name, value });
+  const ids = useId();
+  const nameError = name !== secret.name ? (secretNameProblem(name) ?? undefined) : undefined;
+  const valueError = secretValueProblem(value, false) ?? undefined;
 
   const submit = (event: React.FormEvent): void => {
     event.preventDefault();
-    if (busy || problem === "") return;
-    if (problem) {
-      setError(problem);
-      return;
-    }
+    if (busy || problem !== null) return;
     setBusy(true);
     setError(null);
     const sent = value;
@@ -466,38 +476,42 @@ const EditSecretForm: React.FC<{ secret: SecretSummary; onDone: () => void }> = 
 
   return (
     <form onSubmit={submit} className="space-y-3" aria-label={`Edit ${secret.name}`}>
-      <label className="block space-y-1.5">
-        <FieldLabel>Name</FieldLabel>
-        <Input value={name} spellCheck={false} autoComplete="off" className={cn("font-mono", TOUCH_INPUT)} onChange={(event) => setName(normalizeSecretNameInput(event.target.value))} />
-      </label>
-      <label className="block space-y-1.5">
-        <FieldLabel note="empty keeps the current one">New value</FieldLabel>
+      <Field id={`${ids}-name`} label="Name" error={nameError}>
         <Input
+          id={`${ids}-name`}
+          value={name}
+          autoFocus
+          spellCheck={false}
+          autoComplete="off"
+          aria-invalid={nameError !== undefined || undefined}
+          aria-describedby={describedBy(`${ids}-name`, nameError)}
+          className={cn("font-mono", TOUCH_FIELD)}
+          onChange={(event) => setName(normalizeSecretNameInput(event.target.value))}
+        />
+      </Field>
+      <Field id={`${ids}-value`} label="New value" note="empty keeps the current one" error={valueError}>
+        <Input
+          id={`${ids}-value`}
           type="password"
           value={value}
           autoComplete="new-password"
           spellCheck={false}
-          className={TOUCH_INPUT}
+          aria-invalid={valueError !== undefined || undefined}
+          aria-describedby={describedBy(`${ids}-value`, valueError)}
+          className={TOUCH_FIELD}
           onChange={(event) => setValue(event.target.value)}
         />
-      </label>
-      <ErrorLine text={error} />
-      <div className="flex justify-end gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            setValue("");
-            onDone();
-          }}
-        >
-          Cancel
-        </Button>
-        <Button type="submit" size="sm" disabled={busy || problem === "" || problem !== null}>
-          {busy ? "Saving…" : "Save"}
-        </Button>
-      </div>
+      </Field>
+      {error !== null ? <FieldError announce>{error}</FieldError> : null}
+      <FormButtons
+        busy={busy}
+        submit="Save"
+        disabled={problem !== null}
+        onCancel={() => {
+          setValue("");
+          onDone();
+        }}
+      />
     </form>
   );
 };
@@ -547,7 +561,7 @@ const AllowedCommandRow: React.FC<{ secret: SecretSummary; entry: SecretAllowedC
       </div>
       {/* The meta wraps rather than cuts: a phone has no hover to read a tooltip with. */}
       <p className="mt-1 px-2 text-micro text-neutral-500 [overflow-wrap:anywhere]">{meta}</p>
-      <ErrorLine text={error} />
+      {error !== null ? <FieldError announce className="mt-1 px-2">{error}</FieldError> : null}
     </li>
   );
 };
@@ -566,7 +580,10 @@ const AllowedCommandForm: React.FC<{
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const choices: MachineChoice[] = machineChoices(machines, entry);
+  const ids = useId();
   const problem = allowedCommandProblem(command, envNames);
+  const commandError = command.trim().length > 0 ? (secretCommandProblem(command) ?? undefined) : undefined;
+  const envError = secretEnvNamesProblem(parseEnvNames(envNames)) ?? undefined;
 
   const submit = (event: React.FormEvent): void => {
     event.preventDefault();
@@ -587,50 +604,61 @@ const AllowedCommandForm: React.FC<{
 
   return (
     <form onSubmit={submit} className="space-y-3 rounded-md bg-neutral-950/70 p-2.5" aria-label={entry ? "Edit allowed command" : "Allow a command"}>
-      <label className="block space-y-1.5">
-        <FieldLabel>Command</FieldLabel>
-        <textarea
+      <Field id={`${ids}-command`} label="Command" hint={STAR_HINT} error={commandError}>
+        <Textarea
+          id={`${ids}-command`}
           value={command}
           rows={3}
+          autoFocus
           spellCheck={false}
           placeholder="./tools/sign-release.sh"
-          className={TEXTAREA}
+          aria-invalid={commandError !== undefined || undefined}
+          aria-describedby={describedBy(`${ids}-command`, commandError, STAR_HINT)}
+          className="font-mono text-xs leading-5 coarse:text-base"
           onChange={(event) => setCommand(event.target.value)}
         />
-      </label>
-      <p className="text-micro leading-4 text-neutral-500">{STAR_HINT}</p>
-      <label className="block space-y-1.5">
-        <FieldLabel>Runs on</FieldLabel>
-        <select
-          className={SELECT}
+      </Field>
+      <Field id={`${ids}-machine`} label="Runs on">
+        <Select
+          id={`${ids}-machine`}
+          className="coarse:text-base"
           value={machineId ?? ""}
           onChange={(event) => setMachineId(event.target.value === "" ? null : event.target.value)}
         >
           {choices.map((choice) => (
-            <option key={choice.id ?? ""} value={choice.id ?? ""}>
+            <option key={choice.id ?? ""} value={choice.id ?? ""} className="bg-neutral-900">
               {choice.label}
             </option>
           ))}
-        </select>
-      </label>
-      <label className="block space-y-1.5">
-        <FieldLabel note="(optional)">Directory</FieldLabel>
-        <Input value={cwd} spellCheck={false} autoComplete="off" className={cn("font-mono", TOUCH_INPUT)} placeholder="Project folder, or home" onChange={(event) => setCwd(event.target.value)} />
-      </label>
-      <label className="block space-y-1.5">
-        <FieldLabel note="(optional)">Variables it may set</FieldLabel>
-        <Input value={envNames} spellCheck={false} autoComplete="off" className={cn("font-mono", TOUCH_INPUT)} placeholder="W, PROTECTED" onChange={(event) => setEnvNames(event.target.value)} />
-      </label>
-      <p className="text-micro leading-4 text-neutral-500">{MATCH_HINT}</p>
-      <ErrorLine text={error} />
-      <div className="flex justify-end gap-2">
-        <Button type="button" size="sm" variant="ghost" onClick={onDone}>
-          Cancel
-        </Button>
-        <Button type="submit" size="sm" disabled={busy || problem !== null}>
-          {busy ? "Saving…" : entry ? "Save" : "Allow"}
-        </Button>
-      </div>
+        </Select>
+      </Field>
+      <Field id={`${ids}-cwd`} label="Directory" optional>
+        <Input
+          id={`${ids}-cwd`}
+          value={cwd}
+          spellCheck={false}
+          autoComplete="off"
+          className={cn("font-mono", TOUCH_FIELD)}
+          placeholder="Project folder, or home"
+          onChange={(event) => setCwd(event.target.value)}
+        />
+      </Field>
+      <Field id={`${ids}-env`} label="Variables it may set" optional error={envError}>
+        <Input
+          id={`${ids}-env`}
+          value={envNames}
+          spellCheck={false}
+          autoComplete="off"
+          aria-invalid={envError !== undefined || undefined}
+          aria-describedby={describedBy(`${ids}-env`, envError)}
+          className={cn("font-mono", TOUCH_FIELD)}
+          placeholder="W, PROTECTED"
+          onChange={(event) => setEnvNames(event.target.value)}
+        />
+      </Field>
+      <Hint>{MATCH_HINT}</Hint>
+      {error !== null ? <FieldError announce>{error}</FieldError> : null}
+      <FormButtons busy={busy} submit={entry ? "Save" : "Allow"} disabled={problem !== null} onCancel={onDone} />
     </form>
   );
 };

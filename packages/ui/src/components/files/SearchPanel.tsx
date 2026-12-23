@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronsDownUp, ChevronsUpDown, EyeOff, RefreshCw, Search, SlidersHorizontal, WholeWord, X } from "lucide-react";
+import { ChevronDown, ChevronsDownUp, ChevronsUpDown, EyeOff, RotateCw, Search, SlidersHorizontal, WholeWord, X } from "lucide-react";
 import fuzzysort from "fuzzysort";
 import { matchesGlobList, mergeGlobLists, parseGlobList, type CompiledGlobList } from "@orquester/config/glob";
 import { cn } from "../../lib/cn";
 import { FileTypeIcon } from "../../icons/files";
 import { IconButton, Input } from "../ui";
-import { PANE_BAR } from "./FileHeader";
+import { PANE_BAR } from "./pane-bar";
 import { useApi } from "../../context/orquester-context";
 import { ApiError } from "../../lib/api-client";
 import { loadSearchOptions, persistSearchOptions, type SearchOptions } from "../../lib/search-options";
@@ -574,7 +574,7 @@ export const SearchPanel: React.FC<{
           >
             <SlidersHorizontal size={14} />
           </IconButton>
-          {!active && actions}
+          {actions}
         </div>
 
         {/* How to match, beside what to do with the results. */}
@@ -601,7 +601,7 @@ export const SearchPanel: React.FC<{
             {contentStarted && (
               <>
                 <IconButton label="Refresh search" onClick={onRefresh}>
-                  <RefreshCw size={13} />
+                  <RotateCw size={13} />
                 </IconButton>
                 <IconButton
                   label={allCollapsed ? "Expand all" : "Collapse all"}

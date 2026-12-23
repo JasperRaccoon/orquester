@@ -36,6 +36,8 @@ export interface AgentRosterRowProps {
   agent: RuntimeSubagent;
   /** Rendered, but on its way out after the turn settled (§7.6). */
   fading?: boolean;
+  /** Under its phase's own heading, which is then not repeated beside the name. */
+  inPhase?: boolean;
   /** This agent's timeline is the one open in the main area. */
   active?: boolean;
   onOpen: (agentId: string) => void;
@@ -49,6 +51,7 @@ export interface AgentRosterRowProps {
 
 export function AgentRosterRow({
   agent,
+  inPhase = false,
   fading = false,
   active = false,
   onOpen,
@@ -63,7 +66,7 @@ export function AgentRosterRow({
   const statusLabel =
     agent.kind === "subagent_batch" && agent.status === "idle" ? "Idle" : visuals.label;
   const activity = agentActivityText(agent);
-  const role = rosterRoleChip(agent);
+  const role = rosterRoleChip(inPhase ? { ...agent, phaseTitle: null } : agent);
   const metrics = tokensFirst(rosterRowMetrics(agent));
   // A plain agent needs no glyph: the state column already leads the row. A
   // loop and a goal say what they are.
@@ -102,7 +105,7 @@ export function AgentRosterRow({
           tag={role ? <span className="min-w-12 max-w-28 shrink-[2] truncate text-xs text-neutral-500">{role}</span> : null}
           activity={activity ?? statusLabel}
           activityClassName={agent.status === "failed" ? "text-danger-300" : undefined}
-          metrics={metrics.join(" · ")}
+          metrics={metrics}
           startedAt={agent.startedAt}
           endedAt={agent.completedAt}
           live={rosterRowTicks(agent.status)}
@@ -232,7 +235,7 @@ export function RosterMainRow({
         mark={<RosterStateMark tone={tone} pulse={pulse} ping={ping} label={statusLabel} />}
         name={title}
         activity={activityLabel ?? statusLabel}
-        metrics={tokensFirst(metrics).join(" · ")}
+        metrics={tokensFirst(metrics)}
         startedAt={startedAt}
         endedAt={endedAt}
         live={live}

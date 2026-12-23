@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, RefreshCw, ServerOff, XCircle } from "lucide-react";
+import { AlertTriangle, ChevronRight, RefreshCw, ServerOff, XCircle } from "lucide-react";
 import type { SystemPortsResponse, SystemProcessesResponse, SystemResourcesResponse } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { EmptyState, Notice, SettingsSection } from "../settings/primitives";
@@ -125,19 +125,20 @@ const HostProblems: React.FC<{ problems: readonly HostProblem[]; onShow: (target
     <section aria-label="Needs attention" className="animate-rise motion-reduce:animate-none">
       <ul className="divide-y divide-neutral-800 rounded-lg border border-neutral-800">
         {problems.map(({ id, tone, title, detail, target }) => (
-          <li key={id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5">
+          <li key={id} className="flex items-center gap-3 px-3.5 py-2.5">
             {tone === "danger" ? (
               <XCircle size={16} aria-hidden className="shrink-0 text-danger" />
             ) : (
               <AlertTriangle size={16} aria-hidden className="shrink-0 text-warn" />
             )}
-            <div className="min-w-0 flex-1 basis-48">
+            <div className="min-w-0 flex-1">
               <p className="text-ui font-medium tabular-nums text-neutral-50 [overflow-wrap:anywhere]">{title}</p>
               <p className="text-xs tabular-nums text-neutral-400 [overflow-wrap:anywhere]">{detail}</p>
             </div>
             {target && (
-              <Button size="sm" variant="secondary" className="max-sm:ml-7" onClick={() => onShow(target)}>
-                {"pid" in target ? "Show process" : "Show what fills it"}
+              <Button size="sm" variant="secondary" className="shrink-0" onClick={() => onShow(target)}>
+                <span className="max-sm:sr-only">{"pid" in target ? "Show process" : "Show what fills it"}</span>
+                <ChevronRight size={14} aria-hidden className="sm:hidden" />
               </Button>
             )}
           </li>

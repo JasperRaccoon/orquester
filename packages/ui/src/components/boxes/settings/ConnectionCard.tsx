@@ -277,7 +277,7 @@ export const ConnectionCard: React.FC = () => {
               )}
               {local.canSetUp && (
                 <Button size="sm" variant="secondary" className="ml-auto" disabled={busy !== null} onClick={() => void setUp()}>
-                  {busy === "setup" ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
+                  {busy === "setup" ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <Wand2 size={12} />}
                   {busy === "setup" ? "Setting up…" : "Set up for me"}
                 </Button>
               )}
@@ -353,10 +353,10 @@ export const ConnectionCard: React.FC = () => {
 
       <div className="flex flex-wrap items-center gap-2 px-4 py-3">
         <Button size="sm" disabled={busy !== null || (!dirty && !request)} onClick={save}>
-          {busy === "save" && <Loader2 size={12} className="animate-spin" />} Save
+          {busy === "save" && <Loader2 size={12} className="animate-spin motion-reduce:animate-none" />} Save
         </Button>
         <Button size="sm" variant="secondary" disabled={busy !== null || dirty} title={dirty ? "Save first." : undefined} onClick={() => api && void run("check", () => testBoxConnection(api))}>
-          {busy === "check" ? <Loader2 size={12} className="animate-spin" /> : <PlugZap size={12} />} Check
+          {busy === "check" ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <PlugZap size={12} />} Check
         </Button>
         <Badge tone={reachability.tone} title={reachability.title ?? undefined}>
           {reachability.label}

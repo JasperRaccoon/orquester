@@ -17,7 +17,7 @@ import { lazyDialog, lazyNamed } from "../ui/lazy";
 import { repoSecretCount } from "../secret-files/drift.logic";
 import { ContextMenu, Input, type ContextMenuItem } from "../ui";
 import { Badge } from "../ui/badge";
-import { Count, ROW, ROW_BUTTON, ROW_ICON, ROW_IDLE, ROW_TRAILING, RowAction, RowActions, RowActionsButton } from "./parts";
+import { Count, ROW, ROW_BUTTON, ROW_ICON, ROW_IDLE, ROW_ROOM_COUNTED, ROW_TRAILING, RowAction, RowActions, RowActionsButton } from "./parts";
 import { Unfold } from "./unfold";
 
 // Loads with its first opening.
@@ -186,7 +186,7 @@ export const RepoGroupSection: React.FC<{
             onClick={() => {
               if (!group.pinnedOpen) setRepoGroupCollapsed(group.repoKey, expanded);
             }}
-            className={cn(ROW_BUTTON, onClone ? "can-hover:group-hover:pr-14" : "can-hover:group-hover:pr-8", "h-8 coarse:h-11")}
+            className={cn(ROW_BUTTON, onClone ? "can-hover:group-hover:pr-9" : ROW_ROOM_COUNTED, "h-8 coarse:h-11")}
           >
             <span className={ROW_ICON}>
               <RepoIcon repoKey={group.repoKey} size={16} />

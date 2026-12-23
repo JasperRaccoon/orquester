@@ -495,7 +495,7 @@ const KnowledgeIndexingSettings: React.FC = () => {
             label="Indexing account"
             htmlFor={`${ids}-account`}
             description="The Claude account whose sessions link new entries into the graph."
-            details="Automatic uses the first one that can run, and moves on when one reaches its usage limit. This server only supports choosing the one account it tries first; update the server to choose accounts by policy."
+            details="It is tried first; Automatic moves on to the next when one reaches its limit. Update the server to choose several."
           >
             <SelectField
               id={`${ids}-account`}
@@ -514,8 +514,7 @@ const KnowledgeIndexingSettings: React.FC = () => {
           <SettingRow
             stacked
             label="Indexing accounts"
-            description="Which Claude accounts link new entries into the graph."
-            details="When one can't run, the next one takes over; when none can, indexing pauses until the earliest reset."
+            description="Claude accounts that link new entries. When one reaches its limit, the next takes over."
           >
             <ReadOnlyFieldset readOnly={saving} className="min-w-0 max-w-2xl">
               <AccountPolicyEditor
@@ -574,33 +573,39 @@ const KnowledgeIndexingSettings: React.FC = () => {
         >
           <Switch checked={form.relink} disabled={saving} label="Re-link with context" onChange={(relink) => change({ relink })} />
         </SettingRow>
-        <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
-          {(saveError ?? problem) && (
-            <p role="alert" className="mr-auto text-xs text-danger">
-              {saveError ?? problem}
-            </p>
-          )}
-          {justSaved && !dirty && (
-            <span role="status" className="text-xs text-neutral-500">
-              Saved
-            </span>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            disabled={!dirty || saving}
-            onClick={() => {
-              setForm(knowledgeSettingsForm(saved));
-              setSaveError(null);
-            }}
-          >
-            Reset
-          </Button>
-          <Button type="submit" size="sm" disabled={!dirty || saving || problem !== null}>
-            {saving && <Loader2 size={13} className="motion-safe:animate-spin" />} Save
-          </Button>
-        </div>
+        {/* Only while there is something to save, or to say about it. */}
+        {(dirty || saving || justSaved || saveError !== null) && (
+          <div className="flex animate-fade-in flex-wrap items-center justify-end gap-2 px-4 py-3 motion-reduce:animate-none">
+            {(saveError ?? problem) && (
+              <p role="alert" className="mr-auto min-w-0 basis-full text-xs text-danger [overflow-wrap:anywhere] sm:basis-auto">
+                {saveError ?? problem}
+              </p>
+            )}
+            {justSaved && !dirty ? (
+              <span role="status" className="flex h-7 items-center gap-1.5 text-xs text-neutral-300">
+                <Check size={13} aria-hidden className="text-ok" /> Saved
+              </span>
+            ) : (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={!dirty || saving}
+                  onClick={() => {
+                    setForm(knowledgeSettingsForm(saved));
+                    setSaveError(null);
+                  }}
+                >
+                  Reset
+                </Button>
+                <Button type="submit" size="sm" disabled={!dirty || saving || problem !== null}>
+                  {saving && <Loader2 size={13} className="motion-safe:animate-spin" />} Save
+                </Button>
+              </>
+            )}
+          </div>
+        )}
        </SettingsCard>
       </form>
     </SettingsSection>

@@ -26,17 +26,16 @@ type Row<K extends AgentChatTimelineRow["kind"]> = Extract<AgentChatTimelineRow,
  * A stream of twenty tool calls should read as one block of work.
  *
  * **The edge** it lines up on (`.ac-column` in `styles/agent-chat.css`): words
- * on the text's, cards on the composer's, the trail's glyphs on the text's.
- * A page and an app take the whole column.
+ * and the trail's glyphs on the text's, cards on the column's own.
  */
 export function rowShellClass(row: AgentChatTimelineRow): string {
   switch (row.kind) {
     case "message":
       // An agent's launch prompt is a bubble whatever it says; a `/compact`
       // submission renders as a marker, not a bubble (§4.6.5(b)).
-      if (agentPromptOf(row.message) !== null) return "ac-card-edge pb-4";
+      if (agentPromptOf(row.message) !== null) return "pb-4";
       if (isCompactCommandMessage(row.message)) return "ac-text py-2";
-      if (row.message.role === "user") return "ac-card-edge pb-3 pt-7";
+      if (row.message.role === "user") return "pb-3 pt-7";
       if (row.message.role === "reasoning") return "ac-trail pb-0.5";
       return row.showAssistantMeta ? "ac-text pb-1.5 pt-2" : "ac-text pb-3 pt-2";
     case "assistant-meta":
@@ -55,15 +54,14 @@ export function rowShellClass(row: AgentChatTimelineRow): string {
       return "ac-text py-2";
     case "visual":
     case "mcp-app":
-      return "py-2";
     case "image":
     case "image-pending":
     case "delegate-group":
-      return "ac-card-edge py-2";
+      return "py-2";
     case "turn-diff":
     case "proposed-plan":
     case "queued-message":
-      return "ac-card-edge pb-3 pt-2";
+      return "pb-3 pt-2";
   }
 }
 

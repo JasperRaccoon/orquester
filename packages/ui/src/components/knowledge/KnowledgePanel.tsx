@@ -539,7 +539,7 @@ const ConceptDetailView: React.FC<{
             {concept.description && (
               <details data-knowledge-original className="text-ui leading-relaxed text-neutral-400">
                 <summary
-                  className="w-fit cursor-pointer select-none rounded text-xs text-neutral-500 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:py-2"
+                  className="w-fit cursor-pointer select-none rounded text-xs text-neutral-500 transition-colors can-hover:hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:py-2"
                   title="Extracted from the entries; it may be one entry's claim"
                 >
                   Original extraction

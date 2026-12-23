@@ -14,8 +14,8 @@ export const CARD_WELL =
   "ac-scroll-thin block w-full min-w-0 overflow-auto overscroll-contain rounded-lg bg-neutral-950 px-3 py-2 text-xs leading-5 text-neutral-200 " +
   "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent";
 
-/** How tall the block may grow before it scrolls. */
-export const CARD_WELL_HEIGHT = "max-h-[min(14rem,30dvh)] short:max-h-[20dvh]";
+/** How tall the block may grow before it scrolls; in a card short of room it gives up height first. */
+export const CARD_WELL_HEIGHT = "!shrink min-h-9 max-h-[min(14rem,30dvh)] short:max-h-[20dvh]";
 
 /** A decision button: shares the row on a narrow card, its own width on a wide one. */
 export const CARD_DECISION = "min-w-0 flex-1 [@container(min-width:30rem)]:flex-none";

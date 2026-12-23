@@ -41,7 +41,7 @@ import type { ProfileImportActionHandlers } from "./ProfileImportActions";
 import { exportFileName, SessionProfileImportDialog, type SessionProfileImportRequest } from "./ProfileImportDialog";
 import { SessionProfileItemEditor, type SessionProfileEditorRequest } from "./ProfileItemEditor";
 import { ProfileLibrary } from "./ProfileLibrary";
-import { createRequestFromForm, ProfileSettingsDialog, updatePatchFromForm, type ProfileSettingsForm } from "./ProfileSettingsDialog";
+import { createRequestFromForm, ProfileSettingsDialog, updatePatchFromForm, type ProfileSettingsForm, type ProfileSettingsRefusal } from "./ProfileSettingsDialog";
 
 /** How long a saved item stays outlined. */
 const HIGHLIGHT_MS = 2_500;
@@ -129,16 +129,19 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
   );
 
   const submitSettings = useCallback(
-    async (form: ProfileSettingsForm, base: SessionProfileDetail | null): Promise<string | null> => {
+    async (form: ProfileSettingsForm, base: SessionProfileDetail | null): Promise<ProfileSettingsRefusal | null> => {
+      // A name another profile has is the name field's to say.
+      const refusal = (text: string, code: string | null = null): ProfileSettingsRefusal =>
+        code === "PROFILE_NAME_TAKEN" ? { text, field: "name" } : { text };
       if (settings?.mode === "create") {
         const result = await createSessionProfile(api, createRequestFromForm(form));
-        if (!result.ok) return result.error;
+        if (!result.ok) return refusal(result.error, result.code);
         setSettings(null);
         if (result.profile !== null) openSessionProfile(result.profile.id);
         else void loadSessionProfiles(api, { force: true });
         return null;
       }
-      if (profile === null) return "The profile is not loaded.";
+      if (profile === null) return refusal("The profile is not loaded.");
       // Against what the form was filled from: a field changed elsewhere meanwhile is left alone.
       const patch = updatePatchFromForm(base ?? profile, form);
       if (Object.keys(patch).length === 0) {
@@ -150,8 +153,8 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
         // The store said it in the panel's notice too; the dialog keeps the form.
         dismissSessionProfilesNotice();
         return result.code === "PROFILE_CONFLICT"
-          ? "This profile was changed elsewhere and has been reloaded — reopen the settings to edit it again."
-          : result.error;
+          ? refusal("This profile was changed elsewhere and has been reloaded. Reopen the settings to edit it again.")
+          : refusal(result.error, result.code);
       }
       setSettings(null);
       return null;
@@ -275,10 +278,10 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
 
       <ConfirmDialog
         open={deletingProfile && profile !== null}
-        title="Delete profile"
+        title={`Delete the profile “${profile?.name ?? ""}”?`}
         message={
           <>
-            Delete <span className="font-medium text-neutral-200 [overflow-wrap:anywhere]">{profile?.name}</span> and everything in it?{" "}
+            Everything in it is deleted too.{" "}
             {profileDeleteChatsLine(profile !== null ? openChatsUsingProfile(sessions, profile.id) : 0)}
             <ProfileDeleteWorkflows uses={deleteUses} />
           </>
@@ -307,13 +310,8 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
 
       <ConfirmDialog
         open={deletingItem !== null}
-        title={`Delete ${deletingItem ? PROFILE_KIND_LABELS[deletingItem.kind].one : "item"}`}
-        message={
-          <>
-            Delete <span className="font-medium text-neutral-200 [overflow-wrap:anywhere]">{deletingItem?.name}</span> from {profile?.name ?? "this profile"}?
-            New chats with the profile no longer load it.
-          </>
-        }
+        title={`Delete the ${deletingItem ? PROFILE_KIND_LABELS[deletingItem.kind].one : "item"} “${deletingItem?.name ?? ""}”?`}
+        message={`New chats with ${profile?.name ?? "this profile"} no longer load it.`}
         confirmLabel="Delete"
         onCancel={() => setDeletingItem(null)}
         onConfirm={() => {

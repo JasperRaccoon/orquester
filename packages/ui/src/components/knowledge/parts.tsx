@@ -94,11 +94,14 @@ export const PHONE_CHIP = "coarse:min-h-8 coarse:h-9 coarse:px-3";
 
 /** A plain control inside text ("Show results", "Back to the overview"): a link by its look, finger-sized by its hit area. */
 export const TEXT_ACTION =
-  "rounded font-medium text-neutral-100 underline decoration-neutral-600 underline-offset-[3px] transition-colors hover:decoration-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:-my-2 coarse:px-1 coarse:py-2";
+  "rounded font-medium text-neutral-100 underline decoration-neutral-600 underline-offset-[3px] transition-colors can-hover:hover:decoration-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:-my-2 coarse:px-1 coarse:py-2";
 
 export const ErrorLine: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className }) => (
   <p role="alert" className={cn("flex items-start gap-1.5 text-xs text-danger", className)}>
-    <AlertTriangle size={13} className="mt-px shrink-0" />
+    {/* As tall as a line of its text, whatever size a caller gives it. */}
+    <span aria-hidden className="flex h-[1lh] shrink-0 items-center">
+      <AlertTriangle size={13} />
+    </span>
     <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
   </p>
 );

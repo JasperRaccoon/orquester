@@ -49,8 +49,6 @@ export const SettingsPage: React.FC<{
   title: string;
   description?: React.ReactNode;
   actions?: React.ReactNode;
-  /** Wider reading width for dashboard-like pages (usage, host status). */
-  wide?: boolean;
   /**
    * The page fills the content area's height instead of scrolling with it:
    * its last child stretches and scrolls itself (a list with pinned controls,
@@ -61,7 +59,7 @@ export const SettingsPage: React.FC<{
   onBack?: () => void;
   backLabel?: string;
   children: React.ReactNode;
-}> = ({ title, description, actions, wide, fill, onBack, backLabel, children }) => {
+}> = ({ title, description, actions, fill, onBack, backLabel, children }) => {
   const showTitle = useContext(SettingsPageTitleContext);
   const announce = useContext(SettingsSubviewContext);
   const backRef = useRef(onBack);
@@ -75,9 +73,9 @@ export const SettingsPage: React.FC<{
   return (
     <div
       className={cn(
-        "mx-auto w-full",
+        // One width for every page: the title keeps its place from one to the next.
+        "mx-auto w-full max-w-4xl",
         fill ? cn("flex h-full flex-col", showTitle ? "gap-5" : "gap-4") : cn("pb-8", showTitle ? "space-y-10" : "space-y-8"),
-        wide ? "max-w-5xl" : "max-w-3xl",
         nested && "animate-rise motion-reduce:animate-none"
       )}
     >

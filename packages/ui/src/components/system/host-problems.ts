@@ -1,4 +1,5 @@
 import type { SystemProcessInfo, SystemProcessesResponse, SystemResourcesResponse } from "@orquester/api";
+import { ROLE_LABEL } from "./OrquesterCore";
 import { coreProcesses } from "./process-table";
 import { formatBytes, formatDuration, formatPercent } from "./system-format";
 
@@ -33,6 +34,11 @@ export function trackBusy(previous: BusySince, processes: readonly SystemProcess
   return next;
 }
 
+/** Orquester's own processes go by what they do here; their kernel names ("MainThread") say nothing. */
+const nameOf = (proc: SystemProcessInfo): string => (proc.role ? `the ${ROLE_LABEL[proc.role].toLowerCase()}` : proc.name);
+
+const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 function biggest(processes: readonly SystemProcessInfo[], of: (proc: SystemProcessInfo) => number): SystemProcessInfo | undefined {
   return processes.reduce<SystemProcessInfo | undefined>((top, proc) => (!top || of(proc) > of(top) ? proc : top), undefined);
 }
@@ -66,7 +72,7 @@ export function hostProblems(input: {
       problems.push({
         id: `state-${role}`,
         tone: "danger",
-        title: `${proc.name} is ${proc.state === "zombie" ? "a zombie" : "stopped"}`,
+        title: `The ${ROLE_LABEL[role].toLowerCase()} is ${proc.state === "zombie" ? "a zombie" : "stopped"}`,
         detail: `PID ${proc.pid}. Orquester needs this process.`,
         target: { pid: proc.pid }
       });
@@ -91,7 +97,7 @@ export function hostProblems(input: {
       id: "memory",
       tone: "danger", // the same level at which its meter turns red
       title: `Memory is ${formatPercent(memory.usedPercent)} full`,
-      detail: `${formatBytes(memory.availableBytes)} available.${top ? ` Largest process: ${top.name}, ${formatBytes(top.rssBytes)}.` : ""}`,
+      detail: `${formatBytes(memory.availableBytes)} available.${top ? ` Largest process: ${nameOf(top)}, ${formatBytes(top.rssBytes)}.` : ""}`,
       target: top && { pid: top.pid }
     });
   }
@@ -103,7 +109,7 @@ export function hostProblems(input: {
       id: "cpu",
       tone: "warn",
       title: `The CPU is at ${formatPercent(recent[recent.length - 1])}`,
-      detail: top ? `Busiest process: ${top.name}, ${formatPercent(top.cpuPercent)} of the machine.` : "Every core is busy.",
+      detail: top ? `Busiest process: ${nameOf(top)}, ${formatPercent(top.cpuPercent)} of the machine.` : "Every core is busy.",
       target: top && { pid: top.pid }
     });
   }
@@ -114,7 +120,7 @@ export function hostProblems(input: {
     problems.push({
       id: `busy-${proc.pid}`,
       tone: "warn",
-      title: `${proc.name} has kept a CPU core busy for ${formatDuration((now - since) / 1000)}`,
+      title: `${proc.role ? capitalized(nameOf(proc)) : proc.name} has kept a CPU core busy for ${formatDuration((now - since) / 1000)}`,
       detail: `PID ${proc.pid}, ${formatPercent(proc.cpuPercent)} of the machine.`,
       target: { pid: proc.pid }
     });

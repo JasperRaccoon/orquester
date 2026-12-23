@@ -160,7 +160,6 @@ export function RewindConfirmPanel({
         if (event.key === "Enter" && event.repeat) event.preventDefault();
       }}
     >
-      <div className="px-1 text-xs font-medium text-neutral-400">Rewind to here</div>
       <blockquote
         className={cn(
           "mx-1 line-clamp-3 whitespace-pre-wrap rounded-lg bg-neutral-800/60 px-2.5 py-2",

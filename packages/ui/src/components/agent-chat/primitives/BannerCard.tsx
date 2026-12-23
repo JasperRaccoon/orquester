@@ -22,11 +22,13 @@ const VARIANT_TONE: Record<BannerVariant, ChatTone> = {
  * an approval or a question.
  * *T3: apps/web/src/components/chat/ComposerBanner.tsx:164-166, and
  * `ChatComposer.tsx:6150-6155` which picks `spacious` exactly for approvals*
+ *
+ * With the hairline, its words start 16px in: on the composer's own text.
  */
 const DENSITY: Record<BannerDensity, string> = {
-  compact: "px-3 py-2",
-  default: "px-3 py-2.5",
-  spacious: "p-3 [@container(min-width:30rem)]:p-4"
+  compact: "px-[15px] py-2",
+  default: "px-[15px] py-2.5",
+  spacious: "px-[15px] py-3 [@container(min-width:30rem)]:py-[15px] short:!py-2.5"
 };
 
 export interface BannerCardProps {
@@ -67,6 +69,9 @@ export interface BannerCardProps {
  *    accent button are what the eye lands on.
  *  - **It never steals focus.** The user can keep typing with an approval
  *    sitting there (spec §7.5). No autofocus, no modal, no focus trap.
+ *  - **Its title and its decision stay in view.** The dock is as tall as the
+ *    room above the composer allows (a phone with its keyboard open leaves
+ *    little), and the card's body is what shrinks and scrolls.
  *  - **It leaves downwards.** `ac-banner-exit` drops it behind the composer.
  *
  * A card with a body reads top to bottom — what is asked, what it is about,
@@ -108,12 +113,13 @@ export function BannerCard({
       data-density={density}
       className={cn(
         "rounded-2xl border border-neutral-700/70 bg-neutral-900 text-xs text-neutral-300 shadow-md [container-type:inline-size]",
+        "flex min-h-0 min-w-0 flex-col",
         !noEnterAnimation && "ac-banner-enter",
         className
       )}
     >
-      <div className={DENSITY[density]}>
-        <div className={cn("flex min-w-0 flex-wrap justify-end gap-x-2 gap-y-1.5", hasBody ? "items-start" : "items-center")}>
+      <div className={cn("flex min-h-0 flex-col", DENSITY[density])}>
+        <div className={cn("flex min-w-0 shrink-0 flex-wrap justify-end gap-x-2 gap-y-1.5", hasBody ? "items-start" : "items-center")}>
           <div className="flex min-w-0 flex-1 basis-52 items-start gap-2">
             {icon ? (
               <span className={cn("flex h-5 w-4 shrink-0 items-center justify-center", TONE_TEXT[tone])}>{icon}</span>
@@ -127,7 +133,7 @@ export function BannerCard({
             ) : null}
           </div>
           {actions && !hasBody ? (
-            <div className="-my-1 -mr-1 flex shrink-0 items-center gap-1.5">{actions}</div>
+            <div className="-my-1 -mr-1 flex shrink-0 items-center gap-1.5 [&>button]:whitespace-nowrap">{actions}</div>
           ) : null}
           {onDismiss ? (
             <ChatIconButton label={dismissLabel} size="xs" onClick={onDismiss} className="-my-0.5 -mr-1 coarse:-my-1.5">
@@ -136,10 +142,18 @@ export function BannerCard({
           ) : null}
         </div>
         {hasBody ? (
-          <div className={cn("min-w-0", density === "spacious" ? "mt-2.5" : "mt-2")}>{children}</div>
+          // The 4px around it leaves room for a focus ring inside the clip.
+          <div
+            className={cn(
+              "ac-scroll-thin -mx-1 -mb-1 flex min-h-0 min-w-0 flex-col overflow-y-auto overflow-x-hidden p-1 [&>*]:shrink-0",
+              density === "spacious" ? "mt-1.5" : "mt-1"
+            )}
+          >
+            {children}
+          </div>
         ) : null}
         {hasBody && (actions || footnote) ? (
-          <div className="mt-3 flex min-w-0 items-center justify-end gap-2">
+          <div className="mt-3 flex min-w-0 shrink-0 items-center justify-end gap-2">
             {footnote ? <div className="mr-auto min-w-0 text-xs text-neutral-400">{footnote}</div> : null}
             {actions}
           </div>

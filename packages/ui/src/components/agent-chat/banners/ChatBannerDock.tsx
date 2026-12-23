@@ -441,7 +441,7 @@ export function ChatBannerDock({
       data-agent-chat-banner-dock={sessionId}
       // The gap to the composer sits here, on the element that is absent when
       // there is nothing to show, so an empty dock displaces nothing.
-      className="pointer-events-auto mb-2 flex w-full min-w-0 flex-col gap-1.5 pt-1"
+      className="pointer-events-auto mb-2 flex min-h-0 w-full min-w-0 flex-col gap-1.5 pt-1"
     >
       {restItems.length > 0 ? (
         <>
@@ -450,14 +450,14 @@ export function ChatBannerDock({
             aria-expanded={stackExpanded}
             onClick={() => setStackExpanded((value) => !value)}
             className={cn(
-              "ac-press self-end rounded-md bg-neutral-950 px-2 py-1 text-xs font-medium text-neutral-400 coarse:px-3 coarse:py-2.5",
+              "ac-press shrink-0 self-end rounded-md bg-neutral-950 px-4 py-1 text-xs font-medium text-neutral-400 coarse:py-2.5",
               "can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-200",
               "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
             )}
           >
             {stackExpanded ? "Show less" : `${restItems.length} more`}
           </button>
-          <div className="ac-stack" data-open={stackExpanded ? "true" : "false"}>
+          <div className="ac-stack shrink-0" data-open={stackExpanded ? "true" : "false"}>
             <div className="ac-stack-panel">
               <div className="ac-stack-items flex flex-col gap-1.5">
                 {restItems.map((item) => (
@@ -470,11 +470,13 @@ export function ChatBannerDock({
           </div>
         </>
       ) : null}
-      {frontItem ? <div className="min-w-0">{frontItem.render}</div> : null}
+      {frontItem ? <div className="min-w-0 shrink-0">{frontItem.render}</div> : null}
 
       <div
+        // What the roster steps aside for on a short screen (`ac-roster-band`).
+        data-dock-card={card !== null && card !== "plan-ready" ? card : undefined}
         className={cn(
-          card === null ? "hidden" : "min-w-0",
+          card === null ? "hidden" : "flex min-h-0 min-w-0 flex-col",
           cardLeaving && "ac-banner-exit"
         )}
       >

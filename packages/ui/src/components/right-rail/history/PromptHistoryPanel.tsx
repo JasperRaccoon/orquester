@@ -473,7 +473,7 @@ function FallbackNote({
       data-history-fallback=""
       role="status"
       title={detail ?? undefined}
-      className="flex items-center gap-1.5 px-0.5 pb-0.5 text-micro leading-4 text-neutral-500"
+      className="flex items-center gap-1.5 px-1 pb-0.5 text-micro leading-4 text-neutral-500"
     >
       {busy ? <Spinner size={11} /> : null}
       <span className="min-w-0 flex-1">{note}</span>
@@ -481,7 +481,7 @@ function FallbackNote({
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex shrink-0 items-center gap-1 rounded px-1 text-neutral-400 hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:-my-2 coarse:min-h-10 coarse:px-2"
+          className="inline-flex shrink-0 items-center gap-1 rounded px-1 text-neutral-400 transition-colors can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:-my-2 coarse:min-h-10 coarse:px-2"
         >
           <RotateCw size={11} aria-hidden />
           Retry
@@ -492,7 +492,7 @@ function FallbackNote({
 }
 
 const QUIET_BUTTON =
-  "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-neutral-400 transition-colors hover:bg-neutral-800/60 hover:text-neutral-100 coarse:min-h-10 coarse:px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-neutral-400";
+  "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-neutral-400 transition-colors can-hover:enabled:hover:bg-neutral-800/60 can-hover:enabled:hover:text-neutral-100 coarse:min-h-10 coarse:px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default";
 
 /**
  * The list's end: the first page on its way, a search paging the rest of the

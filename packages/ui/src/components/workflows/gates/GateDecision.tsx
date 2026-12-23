@@ -74,7 +74,7 @@ export const GateRecordLine: React.FC<{ gate: WorkflowGateState; now: number; co
       )}
     >
       <Icon size={compact ? 11 : 13} aria-hidden className={cn("mt-px shrink-0", gate.decision ? "text-ok" : "text-neutral-500")} />
-      <span className={cn("min-w-0 break-words", compact && "line-clamp-2")}>{line}</span>
+      <span className={cn("min-w-0 break-words", compact && "line-clamp-2")}>{line.charAt(0).toUpperCase() + line.slice(1)}</span>
     </p>
   );
 };

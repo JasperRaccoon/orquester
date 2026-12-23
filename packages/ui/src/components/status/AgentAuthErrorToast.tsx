@@ -50,7 +50,7 @@ export const AgentAuthErrorToast: React.FC = () => {
   return (
     <Toast
       icon={<KeyRound size={15} className={signIn ? "text-danger" : "text-neutral-400"} aria-hidden />}
-      title={signIn ? `${name} needs signing in again` : `${name} status`}
+      title={signIn ? `${name} is signed out` : `${name} status`}
       message={detailOf(shown)}
       action={{
         label: signIn ? "Sign in" : "Open accounts",

@@ -556,6 +556,10 @@ export const Inspector: React.FC<InspectorProps> = ({
   const dataCounts = severityCounts(listed.filter(isPinnedProblem));
   const hasPin = workflow.pinned !== undefined && node.id in workflow.pinned;
   const summary = node.type === "note" ? "" : nodeSummary(node, summaryContext ?? {});
+  // The kind of block, unless its name or its summary already begins with it ("Wait": "Wait 5 min").
+  const kind = entry.title.toLowerCase();
+  const kindSaid =
+    summary !== "" && (node.name.toLowerCase().replace(/[ _]\d+$/, "") === kind || summary.toLowerCase().startsWith(`${kind} `));
   const referable = node.type !== "note" && node.type !== "stop";
   return (
     <InspectorContext.Provider value={context}>
@@ -576,8 +580,9 @@ export const Inspector: React.FC<InspectorProps> = ({
             <div className="min-w-0 flex-1">
               <NameField key={node.id} editor={editor} node={node} workflow={workflow} readOnly={readOnly} />
               <p className="line-clamp-2 px-1.5 text-xs text-neutral-400 [overflow-wrap:anywhere]" title={summary || undefined}>
-                <span className="text-neutral-300">{entry.title}</span>
-                {summary ? ` · ${summary}` : null}
+                {kindSaid ? null : <span className="text-neutral-300">{entry.title}</span>}
+                {summary && !kindSaid ? " · " : null}
+                {summary}
               </p>
             </div>
             <span className="-mr-2 flex shrink-0 items-center gap-1">

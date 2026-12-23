@@ -9,7 +9,7 @@ import type { UsageBreakdownMode, UsageMetric } from "./types";
 import type { UsageView } from "./usage-view.logic";
 
 const TH = "px-3 py-2 font-normal";
-const ROW = "border-b border-neutral-800/50 last:border-b-0 transition-colors duration-150 can-hover:hover:bg-neutral-900";
+const ROW = "border-b border-neutral-800/60 last:border-b-0 transition-colors duration-150 can-hover:hover:bg-neutral-900";
 const TD = "px-3 py-2.5 text-ui tabular-nums";
 /** The first and last columns line up with the page's edges. */
 const FIRST = "pl-0 text-left";

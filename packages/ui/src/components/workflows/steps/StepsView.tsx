@@ -28,7 +28,7 @@ import type { WorkflowTemplateId } from "../../../lib/workflows/templates";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { BlockTile } from "../AddBlockMenu";
-import { FirstSteps, Starters } from "../canvas/StartHere";
+import { FirstSteps, offersStarters, Starters } from "../canvas/StartHere";
 import { ProblemList } from "../inspector/Inspector";
 import { useLongPress } from "../../../hooks/use-long-press";
 import { deriveSteps, type OutputRef, type OutputTone, type StepRow } from "./steps-logic";
@@ -199,7 +199,7 @@ export const StepsView: React.FC<StepsViewProps> = ({
           <Button type="button" variant="secondary" onClick={() => onAddFirst("step")} className="mt-2 h-11 w-full text-sm coarse:h-11">
             See every block
           </Button>
-          <StarterList onPick={onPickStarter} />
+          {offersStarters(workflow) ? <StarterList onPick={onPickStarter} /> : null}
         </li>
       ) : null}
     </ol>
@@ -208,8 +208,10 @@ export const StepsView: React.FC<StepsViewProps> = ({
 
 const StarterList: React.FC<{ onPick: (id: WorkflowTemplateId) => void }> = ({ onPick }) => (
   <>
-    <p className="px-2 pb-1 pt-6 text-xs font-medium text-neutral-400">Or begin with a whole workflow</p>
-    <Starters onPick={onPick} />
+    <p className="pb-1 pt-6 text-xs font-medium text-neutral-400">Or begin with a whole workflow</p>
+    <div className="-mx-2">
+      <Starters onPick={onPick} />
+    </div>
   </>
 );
 

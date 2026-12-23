@@ -263,10 +263,9 @@ export const RightRailDock: React.FC<RightRailDockProps> = ({
           orientation="vertical"
           aria-label="Resize side panel"
           className={cn(
-            "absolute inset-y-0 -left-1.5 z-10 w-1.5",
-            "[&>[role=separator]]:left-0 [&>[role=separator]]:w-2.5 [&>[role=separator]]:translate-x-0 coarse:[&>[role=separator]]:w-4",
-            // The seam is a short grip in the middle of the gap, not a full-height line.
-            "[&>span]:inset-y-auto [&>span]:left-1/2 [&>span]:top-1/2 [&>span]:h-12 [&>span]:w-[3px] [&>span]:-translate-x-1/2 [&>span]:-translate-y-1/2 [&>span]:rounded-full"
+            // On the middle of the gap, where the handle draws its grip.
+            "absolute inset-y-0 -left-[3px] z-10",
+            "[&>[role=separator]]:-left-[3px] [&>[role=separator]]:w-2.5 [&>[role=separator]]:translate-x-0 coarse:[&>[role=separator]]:w-4"
           )}
           getCurrent={startDrag}
           clamp={(next) => -clampRightRailWidth(-next, dragRowWidth.current, panel)}

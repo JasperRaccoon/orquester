@@ -4,12 +4,13 @@
 // terms highlighted; "Show all N results" opens the List view on the same query.
 
 import React, { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
-import { ArrowRight, FileText, Search, Waypoints, X } from "lucide-react";
+import { ArrowRight, FileText, Search, Waypoints } from "lucide-react";
 import type { KnowledgeCollectionView, KnowledgeMatchBand, KnowledgeSearchHit, KnowledgeSearchResponse } from "@orquester/api";
 
 import { Input, SkeletonRows } from "../ui";
 import { cn } from "../../lib/cn";
 import { ErrorLine } from "./parts";
+import { SearchClearButton } from "../right-rail/primitives";
 import { entryByline, searchHitKey, viaBadges } from "./knowledge.logic";
 import {
   bandLabel,
@@ -154,17 +155,12 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
         className="text-ellipsis pl-8 pr-8 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
       />
       {text && (
-        <button
-          type="button"
-          aria-label="Clear the search"
+        <SearchClearButton
           onClick={() => {
             onText("");
             onOpen(false);
           }}
-          className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:right-0.5 coarse:h-9 coarse:w-9"
-        >
-          <X size={12} />
-        </button>
+        />
       )}
       {showing && (
         <div
@@ -211,7 +207,7 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
                 onOpen(false);
                 onShowAll();
               }}
-              className="flex shrink-0 items-center justify-between gap-2 rounded-b-lg border-t border-neutral-800 px-3 py-2.5 text-left text-ui font-medium text-neutral-200 transition-colors hover:bg-neutral-800 hover:text-neutral-50 focus:outline-none focus-visible:bg-neutral-800 coarse:py-3"
+              className="flex shrink-0 items-center justify-between gap-2 rounded-b-lg border-t border-neutral-800 px-3 py-2.5 text-left text-ui font-medium text-neutral-200 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-50 focus:outline-none focus-visible:bg-neutral-800 coarse:py-3"
             >
               <span className="min-w-0">{showAllLabel(state.answer, filter)}</span>
               <ArrowRight size={12} className="shrink-0" />
@@ -267,7 +263,7 @@ const SearchOption: React.FC<{
       onClick={() => onPick(hit)}
       className={cn(
         "flex cursor-pointer items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors coarse:py-2.5",
-        selected ? "bg-neutral-800" : "hover:bg-neutral-800/60 active:bg-neutral-800"
+        selected ? "bg-neutral-800" : "can-hover:hover:bg-neutral-800/60 active:bg-neutral-800"
       )}
     >
       {hit.kind === "entry" ? (

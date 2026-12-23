@@ -249,7 +249,7 @@ export function ThreadLineageBar({
         </ul>
       ) : null}
       {composing && parent ? (
-        <div className="ac-column ac-card-edge animate-rise pb-2 pt-1 motion-reduce:animate-none">
+        <div className="ac-column animate-rise pb-2 pt-1 motion-reduce:animate-none">
           <label className="mb-1.5 block text-xs text-neutral-400" htmlFor={`merge-back-${session.id}`}>
             Sent to “{parent.title}” as a message from this {noun},
             queued if it is busy.

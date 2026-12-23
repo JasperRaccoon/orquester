@@ -170,4 +170,12 @@ describe("the layouts", () => {
     workers[1]!.answer(workers[1]!.posted[0]!.id, 29);
     assert.deepEqual(recovered, [29]);
   });
+
+  it("arranges the graph anyway where the browser refuses a worker", async () => {
+    const layouts = new Layouts(() => {
+      throw new Error("blocked by the content policy");
+    });
+    const positions = await new Promise<object>((resolve, reject) => layouts.run(request, resolve, reject));
+    assert.deepEqual(Object.keys(positions), ["a"]);
+  });
 });

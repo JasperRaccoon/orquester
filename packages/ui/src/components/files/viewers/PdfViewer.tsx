@@ -7,6 +7,15 @@ import { ViewerMessage } from "../FileHeader";
 
 pdfjs.GlobalWorkerOptions.workerPort = new PdfWorker();
 
+/** At 1.3 a page reads well at one device pixel each; a dense screen draws up to twice that. */
+const BASE_SCALE = 1.3;
+/**
+ * Canvas pixels the whole document may hold at more than one per CSS pixel
+ * (4 bytes each, so about 128 MB): every page stays drawn, and a phone drops
+ * the tab that asks for more. A long document is drawn less sharp instead.
+ */
+const MAX_DENSE_PIXELS = 32_000_000;
+
 export const PdfViewer: React.FC<{
   path: string;
   fetchBytes: (path: string, signal?: AbortSignal) => Promise<ArrayBuffer>;
@@ -31,12 +40,13 @@ export const PdfViewer: React.FC<{
           return;
         }
         setPages(doc.numPages);
-        // Sharp on a dense screen, without a canvas too large for a phone to hold.
-        const density = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+        const first = (await doc.getPage(1)).getViewport({ scale: BASE_SCALE });
+        const affordable = Math.sqrt(MAX_DENSE_PIXELS / (first.width * first.height * doc.numPages));
+        const density = Math.max(1, Math.min(2, window.devicePixelRatio || 1, affordable));
         for (let n = 1; n <= doc.numPages; n++) {
           const page = await doc.getPage(n);
           if (cancelled) break;
-          const viewport = page.getViewport({ scale: 1.3 * density });
+          const viewport = page.getViewport({ scale: BASE_SCALE * density });
           const canvas = document.createElement("canvas");
           canvas.width = viewport.width;
           canvas.height = viewport.height;

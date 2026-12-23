@@ -7,6 +7,7 @@ import type { DesktopSummary, DesktopVideoBackend, DesktopWindow, DesktopWindowA
 import type { DesktopAudioState } from "../../lib/desktop-audio";
 import { DESKTOP_FIXED_SIZES, type DesktopPrefs, type DesktopTextSize } from "../../lib/desktop-prefs";
 import { cn } from "../../lib/cn";
+import { PANE_BAR, PANE_BAR_LINE } from "../files/pane-bar";
 import { AdaptiveMenu } from "../ui/adaptive-menu";
 import { BottomSheet } from "../ui/sheet";
 import { ContextMenu } from "../ui/context-menu";
@@ -571,7 +572,9 @@ export const DesktopToolbar: React.FC<DesktopToolbarProps> = (props) => {
     <div
       data-desktop-toolbar=""
       className={cn(
-        "flex h-9 shrink-0 items-center gap-0.5 border-b border-neutral-800/70 px-1.5 coarse:h-12",
+        PANE_BAR,
+        PANE_BAR_LINE,
+        "gap-0.5 px-1.5",
         // Safety net for the tightest phones: scroll the bar rather than clip a control.
         narrow && "overflow-x-auto overscroll-x-contain [scrollbar-width:none]"
       )}

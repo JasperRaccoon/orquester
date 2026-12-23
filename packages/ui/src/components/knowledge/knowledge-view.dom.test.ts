@@ -199,7 +199,7 @@ describe("the Knowledge view", () => {
     });
   };
   const inputLabelled = (label: string) => {
-    const element = [...doc().querySelectorAll("label")].find((l) => l.textContent?.trim() === label);
+    const element = [...doc().querySelectorAll("label")].find((l) => l.textContent?.trim().replace(/ \(optional\)$/, "") === label);
     assert.ok(element, `a field "${label}"`);
     return doc().getElementById(element.htmlFor) as HTMLInputElement;
   };
@@ -1027,8 +1027,9 @@ describe("the Knowledge view", () => {
       // It keeps the prompts it was built with: there is no subject to set on it, as on the root graph.
       await click(trigger());
       await click(menuItem("Edit “Main (2)”"));
-      const labels = [...doc().querySelectorAll('form[aria-label="Edit graph"] label')].map((label) => label.textContent?.trim());
-      assert.deepEqual(labels, ["Name", "Description"]);
+      const fields = [...doc().querySelectorAll('form[aria-label="Edit graph"] label[for]')].map((label) => label.textContent?.trim());
+      assert.equal(fields.some((label) => label?.startsWith("Name")), true);
+      assert.equal(fields.some((label) => label?.startsWith("Subject")), false);
     });
 
     describe("a graph file whose graph is a copy here", () => {
@@ -1076,12 +1077,12 @@ describe("the Knowledge view", () => {
       };
       const primary = () => [...updateDialog().querySelectorAll("button")].at(-1) as HTMLButtonElement;
 
-      it("opens the update preview instead of a new graph: Keep their own marked, its figures, the file's changes with titles and changed paragraphs", async () => {
+      it("opens the update preview instead of a new graph: Keep mine marked, its figures, the file's changes with titles and changed paragraphs", async () => {
         await showOffer();
         assert.ok(calls.includes("import:Main.orquester-graph.zip"));
         assert.match(updateDialog().textContent!, /From Main\.orquester-graph\.zip, exported Dec 12(, 2026)? at \d\d:\d\d\. Last updated from it Dec 3(, 2026)?\./);
         assert.equal(updateDialog().querySelectorAll("[data-notice]").length, 0);
-        assert.equal(choice("Keep their own").getAttribute("aria-checked"), "true");
+        assert.equal(choice("Keep mine").getAttribute("aria-checked"), "true");
         assert.equal(choice("Mirror").getAttribute("aria-checked"), "false");
         assert.deepEqual(figures(), { Documents: "144 → 166", Concepts: "3,314 → 3,402", "Linking here": "12 documents · ~14 tasks" });
         assert.equal(primary().textContent, "Update");
@@ -1103,7 +1104,7 @@ describe("the Knowledge view", () => {
         const collectionsRow = row("Collections");
         await collectionsRow.open();
         assert.match(collectionsRow.text(), /“SEO” → “SEO & AI Search”/);
-        assert.equal(collectionsRow.fate(), "Agent Profiles keep theirs", "the removed collection stays under Keep their own");
+        assert.equal(collectionsRow.fate(), "Agent Profiles keep theirs", "the removed collection stays under Keep mine");
 
         const own = row("12 documents saved here");
         assert.equal(own.fate(), "stay · linked again");
@@ -1126,12 +1127,12 @@ describe("the Knowledge view", () => {
         await mine.open();
         assert.match(mine.text(), /“Partner” selects it/);
 
-        await click(choice("Keep their own"));
+        await click(choice("Keep mine"));
         assert.equal(primary().textContent, "Update");
         assert.equal(row("1 collection created here").fate(), "stay");
       });
 
-      it("Update applies Keep their own, then shows the copy and says what was done", async () => {
+      it("Update applies Keep mine, then shows the copy and says what was done", async () => {
         await showOffer();
         calls = [];
         await click(primary());
@@ -1140,7 +1141,7 @@ describe("the Knowledge view", () => {
         assert.match(trigger().textContent!, /Main \(2\)/);
         assert.ok(calls.includes(`status@${COPY}`), calls.join(", "));
         const done = dialog()!;
-        assert.equal(done.getAttribute("aria-label"), "Update graph");
+        assert.equal(done.getAttribute("aria-label"), "Graph updated");
         assert.match(done.textContent!, /Updated “Main \(2\)”: 18 added, 6 updated, 2 removed; 12 documents of yours are being linked\./);
         await click(buttonNamed("Done"));
         assert.equal(dialog(), null);

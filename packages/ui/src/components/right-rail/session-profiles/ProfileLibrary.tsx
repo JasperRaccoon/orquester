@@ -58,10 +58,17 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
   const button = cn(sheet && "h-10");
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {sheet ? <h3 className="shrink-0 px-3 pb-1 pt-1 text-sm font-medium text-neutral-100">Agent Profiles</h3> : null}
+      {/* A phone's section bar already names the page, as it does the other sections'. */}
+      {sheet ? <h3 className="sr-only">Agent Profiles</h3> : null}
       {none ? null : (
-        <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-1">
-          <RailSearchInput value={props.query} onChange={props.onQueryChange} placeholder="Search…" label="Search profiles" />
+        <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-0.5">
+          <RailSearchInput
+            value={props.query}
+            onChange={props.onQueryChange}
+            // Short in the sidebar, which is narrow, with New beside it.
+            placeholder={sheet ? "Search profiles…" : "Search…"}
+            label="Search profiles"
+          />
           <NewButton sheet={sheet} onNew={props.onNew} onImportFile={props.onImportFile} />
         </div>
       )}
@@ -71,7 +78,7 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
         aria-busy={profiles === null && props.loadError === null ? true : undefined}
         className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3"
       >
-        {props.notice !== null ? <NoticeLine notice={props.notice} sheet={sheet} onDismiss={props.onDismissNotice} /> : null}
+        {props.notice !== null ? <NoticeLine notice={props.notice} onDismiss={props.onDismissNotice} /> : null}
 
         {searching || none ? null : <GlobalCard sheet={sheet} onOpenAgentConfig={props.onOpenAgentConfig} />}
 
@@ -81,7 +88,7 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
               title="Couldn't load the profiles"
               hint={props.loadError}
               action={
-                <Button type="button" size="sm" variant="outline" onClick={props.onRetry} className={button}>
+                <Button type="button" size="sm" variant="secondary" onClick={props.onRetry} className={button}>
                   Retry
                 </Button>
               }
@@ -92,10 +99,9 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
         ) : props.shown.length === 0 ? (
           searching ? (
             <RailEmptyState
-              title={`Nothing matches “${props.query.trim()}”`}
-              hint="Profiles match on their name and description."
+              title={`No profiles match “${props.query.trim()}”`}
               action={
-                <Button type="button" size="sm" variant="outline" onClick={() => props.onQueryChange("")} className={button}>
+                <Button type="button" size="sm" variant="secondary" onClick={() => props.onQueryChange("")} className={button}>
                   Clear search
                 </Button>
               }
@@ -146,8 +152,8 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
 
 const NewButton: React.FC<{ sheet: boolean; onNew: () => void; onImportFile?: () => void }> = ({ sheet, onNew, onImportFile }) =>
   onImportFile === undefined ? (
-    <Button type="button" onClick={onNew} title="New Agent Profile" className={cn("shrink-0 gap-1.5", sheet && "h-10")}>
-      <Plus size={13} aria-hidden />
+    <Button type="button" variant="secondary" onClick={onNew} title="New Agent Profile" className={cn("shrink-0 gap-1.5 px-2.5", sheet && "h-10")}>
+      <Plus size={15} aria-hidden />
       New
     </Button>
   ) : (
@@ -158,16 +164,16 @@ const NewButton: React.FC<{ sheet: boolean; onNew: () => void; onImportFile?: ()
       focusOnOpen
       triggerClassName={cn("shrink-0 rounded-md", FOCUS_RING)}
       trigger={
-        // A span dressed as the primary button: the menu wraps it in its own <button>.
+        // A span dressed as the other panels' New: the menu wraps it in its own <button>.
         <span
           title="New Agent Profile"
           data-profile-new=""
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-md bg-accent-solid px-3 text-ui font-medium text-accent-ink shadow-sm transition-colors duration-150 can-hover:hover:bg-accent-solid-hover",
+            "inline-flex items-center gap-1.5 rounded-md bg-neutral-800 px-2.5 text-ui font-medium text-neutral-100 transition-colors duration-150 can-hover:hover:bg-neutral-700",
             sheet ? "h-10" : "h-8 coarse:h-10"
           )}
         >
-          <Plus size={13} aria-hidden />
+          <Plus size={15} aria-hidden />
           New
         </span>
       }
@@ -250,12 +256,12 @@ const ProfileCard: React.FC<{ profile: SessionProfileSummary; sheet: boolean; on
             data-profile-status={pill.tone}
             title={pill.title}
             className={cn(
-              "mt-1 flex min-w-0 items-center gap-1.5 text-xs leading-4",
+              "mt-1 flex min-w-0 items-start gap-1.5 text-xs leading-4",
               pill.tone === "busy" ? "text-neutral-200" : "text-danger"
             )}
           >
-            {pill.tone === "busy" ? <ActivityPulse /> : <AlertTriangle size={12} aria-hidden className="shrink-0" />}
-            <span className="min-w-0 truncate">{pill.text}</span>
+            <span className="flex h-4 shrink-0 items-center">{pill.tone === "busy" ? <ActivityPulse /> : <AlertTriangle size={12} aria-hidden />}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{pill.text}</span>
           </span>
         ) : null}
       </span>

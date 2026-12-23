@@ -1,7 +1,7 @@
 // Create or edit a collection (name, one-line description, colour), and delete
 // one after a confirmation that says what happens to its entries.
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Loader2, Trash2 } from "lucide-react";
 import {
   KNOWLEDGE_COLLECTION_DESCRIPTION_MAX,
@@ -20,7 +20,7 @@ import {
   updateKnowledgeCollection,
   type KnowledgeApi
 } from "../../lib/knowledge/store";
-import { ErrorLine } from "./parts";
+import { describedBy, Field, FieldCount, FieldError, FIELD_LABEL } from "../right-rail/form";
 import {
   collectionFormError,
   deleteCollectionMessage,
@@ -43,6 +43,7 @@ export interface KnowledgeCollectionDialogProps {
 
 export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps> = ({ api, open, collection, collections, onClose, onDeleted }) => {
   const id = useId();
+  const nameRef = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState<CollectionForm>({ name: "", description: "", color: KNOWLEDGE_COLORS[0]! });
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -66,8 +67,12 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
 
   const invalid = collectionFormError(form, collections, collection?.id ?? null);
 
+  // Said once Save was pressed, at the field it is about (its other fields cannot go over their limits).
+  const nameError = touched && invalid ? invalid : undefined;
+
   const submit = async () => {
     setTouched(true);
+    if (invalid) nameRef.current?.focus();
     if (invalid || !api) return;
     setBusy(true);
     setError(null);
@@ -120,39 +125,39 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
             <h2 className="min-w-0 truncate text-read font-semibold text-neutral-50">{collection ? "Edit collection" : "New collection"}</h2>
             <ModalCloseButton onClose={onClose} />
           </div>
-          <div className="space-y-1.5">
-            <label htmlFor={`${id}-name`} className="block text-xs font-medium text-neutral-400">
-              Name
-            </label>
+          <Field id={`${id}-name`} label="Name" error={nameError}>
             <Input
               id={`${id}-name`}
+              ref={nameRef}
               autoFocus
+              aria-invalid={nameError !== undefined || undefined}
+              aria-describedby={describedBy(`${id}-name`, nameError)}
+              className="coarse:text-base"
               maxLength={KNOWLEDGE_COLLECTION_NAME_MAX}
               placeholder="SEO"
               value={form.name}
               onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
             />
-          </div>
-          <div className="space-y-1.5">
-            <label htmlFor={`${id}-description`} className="flex items-baseline justify-between text-xs font-medium text-neutral-400">
-              Description
-              {/* Only once the limit is in sight. */}
-              {form.description.trim().length > KNOWLEDGE_COLLECTION_DESCRIPTION_MAX * 0.8 && (
-                <span className="font-normal tabular-nums text-neutral-500">
-                  {form.description.trim().length}/{KNOWLEDGE_COLLECTION_DESCRIPTION_MAX}
-                </span>
-              )}
-            </label>
+          </Field>
+          <Field
+            id={`${id}-description`}
+            label="Description"
+            optional
+            hint="Agents read it to choose where an entry belongs."
+            aside={<FieldCount length={form.description.trim().length} max={KNOWLEDGE_COLLECTION_DESCRIPTION_MAX} />}
+          >
             <Input
               id={`${id}-description`}
+              className="coarse:text-base"
               maxLength={KNOWLEDGE_COLLECTION_DESCRIPTION_MAX}
-              placeholder="What belongs here, in one line (agents read it to choose)"
+              aria-describedby={`${id}-description-hint`}
+              placeholder="What belongs here, in one line"
               value={form.description}
               onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
             />
-          </div>
+          </Field>
           <div role="radiogroup" aria-label="Colour" className="flex flex-wrap items-center gap-2.5">
-            <span className="mb-0.5 basis-full text-xs font-medium text-neutral-400">Colour</span>
+            <span className={cn("mb-0.5 basis-full", FIELD_LABEL)}>Colour</span>
             {KNOWLEDGE_COLORS.map((color, i) => (
               <button
                 key={color}
@@ -170,11 +175,10 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
               />
             ))}
           </div>
-          {touched && invalid && <ErrorLine>{invalid}</ErrorLine>}
-          {error && <ErrorLine>{error}</ErrorLine>}
+          {error && <FieldError announce>{error}</FieldError>}
           <div className="flex flex-wrap items-center gap-2 pt-1">
             {collection && (
-              <Button type="button" variant="ghost" className="-ml-3 text-danger can-hover:hover:text-danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
+              <Button type="button" variant="ghost" className="-ml-3 text-danger can-hover:hover:bg-danger-500/10 can-hover:hover:text-danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
                 <Trash2 size={14} /> Delete
               </Button>
             )}
@@ -191,7 +195,7 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
       {collection && (
         <ConfirmDialog
           open={open && confirmDelete}
-          title="Delete collection?"
+          title={`Delete the collection “${collection.name}”?`}
           message={deleteCollectionMessage(collection)}
           onConfirm={() => void remove()}
           onCancel={() => setConfirmDelete(false)}

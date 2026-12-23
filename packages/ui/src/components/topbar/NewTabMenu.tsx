@@ -278,6 +278,8 @@ const ProjectLauncher: React.FC<{ ctx: Extract<TabContext, { kind: "project" }> 
     inputRef.current?.focus({ preventScroll: true });
   };
   const onKeyDown = (event: React.KeyboardEvent) => {
+    // An input method's own keys (picking a candidate) are not the menu's.
+    if (event.nativeEvent.isComposing) return;
     const typing = event.target instanceof HTMLInputElement;
     // The search field of an agent's models keeps its own keys.
     if (typing && event.target !== inputRef.current) return;
@@ -296,7 +298,8 @@ const ProjectLauncher: React.FC<{ ctx: Extract<TabContext, { kind: "project" }> 
       move(inAgents ? side[0] : shownAgents[0]);
     } else if (event.key === "Enter" && (typing || event.target === event.currentTarget) && at !== null) {
       event.preventDefault();
-      document.getElementById(launchDomId(at))?.click();
+      // Still held from opening the menu on "+": that press launches nothing.
+      if (!event.repeat) document.getElementById(launchDomId(at))?.click();
     } else if (!typing && event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey) {
       // Typing anywhere in the menu filters it: the key lands in the field it moves to.
       inputRef.current?.focus({ preventScroll: true });

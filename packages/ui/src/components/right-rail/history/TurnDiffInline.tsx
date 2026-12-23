@@ -1,7 +1,8 @@
 import React from "react";
-import { ChevronLeft } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 
 import { cn } from "../../../lib/cn";
+import { IconButton } from "../../ui/icon-button";
 import { TurnDiffBody, turnDiffTitle, type TurnDiffRequest } from "../../agent-chat/TurnDiffModal";
 
 /**
@@ -42,19 +43,13 @@ export function TurnDiffInline({
         }
       }}
     >
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-neutral-800 px-2 coarse:h-12">
-        <button
-          ref={backRef}
-          type="button"
-          onClick={onBack}
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:h-10 coarse:px-3"
-        >
-          <ChevronLeft size={14} aria-hidden />
-          Back
-        </button>
-        <span title={turnDiffTitle(request)} className="min-w-0 truncate text-sm font-medium text-neutral-100">
+      <div className="flex h-10 shrink-0 items-center gap-1.5 px-2 coarse:h-12">
+        <IconButton ref={backRef} label="Back to the history" onClick={onBack}>
+          <ArrowLeft size={15} aria-hidden />
+        </IconButton>
+        <h3 title={turnDiffTitle(request)} className="min-w-0 truncate text-ui font-semibold text-neutral-100">
           {turnDiffTitle(request)}
-        </span>
+        </h3>
       </div>
       <div className="flex min-h-0 flex-1 flex-col">
         <TurnDiffBody request={request} />

@@ -151,7 +151,7 @@ const SettingsLink: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
         close();
         onOpen();
       }}
-      className="-mx-1 flex w-[calc(100%+0.5rem)] items-center gap-2 rounded-md px-2 py-1.5 text-left text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:bg-neutral-800 coarse:py-2.5"
+      className="-mx-1 flex w-[calc(100%+0.5rem)] items-center gap-2 rounded-md px-2 py-1.5 text-left text-neutral-300 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:bg-neutral-800 coarse:py-2.5"
     >
       <Settings size={13} aria-hidden className="shrink-0" /> Knowledge Graph settings
     </button>

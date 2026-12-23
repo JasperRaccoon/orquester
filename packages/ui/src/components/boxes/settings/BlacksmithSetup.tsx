@@ -108,15 +108,18 @@ export const BlacksmithRow: React.FC<{ provider: BoxProviderInfo }> = ({ provide
           <ProviderTile provider={provider} />
           <span className="min-w-0 flex-1">
             <span className="block text-ui font-medium text-neutral-100 max-sm:text-sm">{provider.label} (macOS and Linux)</span>
-            <span className="block truncate text-xs text-neutral-500">
+            <span className="block text-pretty text-xs text-neutral-500">
               {subline || "macOS and Linux boxes as GitHub Actions jobs in your org"}
             </span>
           </span>
-          {status.kind === "pill" && <RowChevron open={open} />}
+          {status.kind === "pill" && (
+            <>
+              <StateBadge tone={status.tone}>{status.label}</StateBadge>
+              <RowChevron open={open} />
+            </>
+          )}
         </button>
-        {status.kind === "pill" ? (
-          <StateBadge tone={status.tone}>{status.label}</StateBadge>
-        ) : (
+        {status.kind !== "pill" && (
           <Button size="sm" variant="secondary" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
             Set up
           </Button>
@@ -202,7 +205,7 @@ const BlacksmithChecklist: React.FC<{ setup: BlacksmithSetupResponse | null }> =
       case "org":
         if (!blacksmithCanPickOrg(setup)) return null;
         if (ownersError) return <span className="text-danger">{ownersError}</span>;
-        if (owners === null) return <Loader2 size={12} className="animate-spin text-neutral-500" />;
+        if (owners === null) return <Loader2 size={12} className="animate-spin motion-reduce:animate-none text-neutral-500" />;
         return (
           <span className="flex flex-wrap items-center gap-2">
             {orgs.length > 0 && (
@@ -236,7 +239,7 @@ const BlacksmithChecklist: React.FC<{ setup: BlacksmithSetupResponse | null }> =
       case "repo":
         return blacksmithCanRetry(step) ? (
           <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => save({})}>
-            {busy === "save" ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} Retry
+            {busy === "save" ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> : <RefreshCw size={12} />} Retry
           </Button>
         ) : setup.repo ? (
           <span className="font-mono text-xs text-neutral-400 [overflow-wrap:anywhere]">{setup.repo}</span>
@@ -246,7 +249,7 @@ const BlacksmithChecklist: React.FC<{ setup: BlacksmithSetupResponse | null }> =
           <span className="text-neutral-500">Starting a box, waiting for it to connect, destroying it (about 2 minutes)…</span>
         ) : (
           <Button size="sm" variant="secondary" disabled={busy !== null || !blacksmithCanTest(setup)} onClick={test}>
-            {busy === "test" && <Loader2 size={12} className="animate-spin" />}
+            {busy === "test" && <Loader2 size={12} className="animate-spin motion-reduce:animate-none" />}
             {step.state === "ok" || step.state === "failed" ? "Run the test again" : "Run test"}
           </Button>
         );

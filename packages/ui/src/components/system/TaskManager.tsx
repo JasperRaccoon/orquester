@@ -1253,7 +1253,8 @@ export const TaskManager: React.FC<{
         )}
       </div>
 
-      <p className="flex h-4 justify-between gap-4 text-xs tabular-nums text-neutral-500">
+      {/* Sits in the gap below the section: empty most of the time, and it must not move the page. */}
+      <p className="-mb-4 flex h-4 justify-between gap-4 text-xs tabular-nums text-neutral-500">
         <span>{filtered ? `${visible.length} of ${snapshot.processes.length} processes` : null}</span>
         <span
           aria-hidden={held === undefined}

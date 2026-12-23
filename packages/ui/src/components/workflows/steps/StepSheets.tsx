@@ -253,7 +253,7 @@ export const ConnectSheet: React.FC<{
       onClose={onClose}
       label="Connect to"
       title="Connect to…"
-      subtitle={`${source.name}${from.handle === "success" ? "" : ` · ${label}`} leads to`}
+      subtitle={from.handle === "error" ? `When ${source.name} fails` : `After ${source.name}${from.handle === "success" ? "" : ` · ${label}`}`}
       size="full"
       level={1}
     >

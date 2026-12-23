@@ -19,6 +19,12 @@ export interface TextViewerProps extends FileJump {
 
 export const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
+/**
+ * Text read from a file that is not text (or not UTF-8: UTF-16 is half NULs).
+ * Never editable: saving would write back what the decoding lost.
+ */
+export const isBinaryText = (content: string): boolean => content.includes(String.fromCharCode(0));
+
 /** A rendered view has no lines: a new search result for a file already open shows its source. */
 export function useSourceOnJump({ jumpToLine, jumpNonce }: FileJump, showSource: () => void): void {
   const last = useRef(jumpNonce);

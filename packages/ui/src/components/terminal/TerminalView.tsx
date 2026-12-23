@@ -29,8 +29,9 @@ import {
   type TerminalLinkKind
 } from "../../lib/terminal-links";
 import type { SessionSummary } from "../../types";
-import { TerminalFind, useTerminalFindRequests } from "./TerminalFind";
+import { isFindShortcut, TerminalFind, useTerminalFindRequests } from "./TerminalFind";
 import { isColourReport, isTerminalReport } from "./terminal-report";
+import { answersForTerminals } from "./window-in-use";
 import type { ViewMode } from "../../lib/view-mode";
 
 const FONT_STACK =
@@ -171,6 +172,13 @@ export const TerminalView: React.FC<{
   // (a touch user has no right-click menu or End key to do it).
   const [scrolledBack, setScrolledBack] = useState(false);
   const [finding, setFinding] = useState(false);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  // Already open: back to its field, ready for another word.
+  const openFind = () => {
+    setFinding(true);
+    findInputRef.current?.focus();
+    findInputRef.current?.select();
+  };
   const online = useAppStore((s) => s.connectionStatus === "connected");
   const exited = session.status === "exited";
   // The effect below outlives a session's end: a PTY that is gone takes no resize.
@@ -358,12 +366,10 @@ export const TerminalView: React.FC<{
       if (event.type !== "keydown") {
         return true;
       }
-      // Find: ⌘F on Apple platforms, Ctrl+Shift+F elsewhere (plain Ctrl+F is the
-      // shell's "forward one character").
-      if (event.code === "KeyF" && !event.altKey && (isAppleLike() ? event.metaKey && !event.ctrlKey : event.ctrlKey && event.shiftKey)) {
+      if (isFindShortcut(event)) {
         event.preventDefault();
         event.stopPropagation();
-        setFinding(true);
+        openFind();
         return false;
       }
       const mod = event.ctrlKey || event.metaKey;
@@ -728,8 +734,8 @@ export const TerminalView: React.FC<{
       if (isTerminalReport(data)) {
         // Every window showing this session is asked for its colours, and a
         // program reads one answer: a second one, late, is typed at the prompt
-        // as "]10;rgb:…". Only the window in use answers.
-        if (!isColourReport(data) || document.hasFocus()) {
+        // as "]10;rgb:…". The window in use answers, or the last one used.
+        if (!isColourReport(data) || answersForTerminals()) {
           void api.sendSessionInput(session.id, data);
         }
         return;
@@ -948,7 +954,7 @@ export const TerminalView: React.FC<{
         onClick: then(() => void copyText(open.selection))
       },
       { label: "Paste", icon: <ClipboardPaste size={14} />, onClick: then(() => void pasteFromClipboard()) },
-      { label: "Find", icon: <Search size={14} />, onClick: () => setFinding(true) },
+      { label: "Find", icon: <Search size={14} />, onClick: openFind },
       { label: "Select all", icon: <TextSelect size={14} />, onClick: then(() => termRef.current?.selectAll()) },
       {
         label: "Jump to latest",
@@ -982,7 +988,7 @@ export const TerminalView: React.FC<{
     }
   }, [active, viewMode, session.id]);
 
-  useTerminalFindRequests(session.id, () => setFinding(true));
+  useTerminalFindRequests(session.id, openFind);
   const closeFind = () => {
     setFinding(false);
     termRef.current?.focus();
@@ -1005,7 +1011,7 @@ export const TerminalView: React.FC<{
             (!online || exited) && "opacity-60"
           )}
         />
-        {finding && <TerminalFind getTerminal={() => termRef.current} onClose={closeFind} />}
+        {finding && <TerminalFind getTerminal={() => termRef.current} onClose={closeFind} inputRef={findInputRef} />}
         {dragging && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/60 ring-2 ring-inset ring-accent md:rounded-lg">
             <span className="rounded-md bg-neutral-900 px-3 py-1.5 text-ui text-neutral-100 shadow-lg">Drop to attach to this session</span>

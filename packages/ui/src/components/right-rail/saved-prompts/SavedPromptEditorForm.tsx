@@ -25,7 +25,7 @@ import { Kbd } from "../../agent-chat/primitives/Kbd";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { ModalCloseButton } from "../../ui/modal";
-import { Switch } from "../../ui/switch";
+import { Field, FieldCount, FieldError, FIELD_LABEL, SwitchRow, TOUCH_FIELD } from "../form";
 import { RailSegmented, type RailSegmentOption } from "../primitives";
 import {
   insertAtSelection,
@@ -51,14 +51,6 @@ interface SavedPromptEditorFormProps {
 
 const BODY_PLACEHOLDER = "Review the uncommitted changes on {branch} for bugs and missing tests.\n\n{diff}";
 const VARIABLES_HINT = "Filled in when you insert or send. Write {{name}} to keep {name} as text.";
-
-/** A counter only matters near its limit. */
-const COUNT_FROM = 0.8;
-
-const count = (value: number): string => value.toLocaleString("en-US");
-
-/** A field on a touch screen: finger-tall, and 16px so iOS does not zoom into it. */
-const TOUCH_INPUT = "coarse:h-10 coarse:text-base";
 
 export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (props) => {
   const { draft, onChange } = props;
@@ -133,16 +125,16 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
         <Field
           id={`${ids}-title`}
           label="Title"
-          count={draft.title.trim().length}
-          max={SAVED_PROMPT_TITLE_MAX}
+          aside={<FieldCount length={draft.title.trim().length} max={SAVED_PROMPT_TITLE_MAX} />}
           error={validation.errors.title}
         >
           <Input
             id={`${ids}-title`}
             autoFocus
-            className={cn("h-9 text-sm", TOUCH_INPUT)}
+            className={cn("h-9 text-sm", TOUCH_FIELD)}
             value={draft.title}
             placeholder="Review current changes"
+            aria-invalid={validation.errors.title !== undefined || undefined}
             onChange={(event) => onChange({ title: event.target.value })}
           />
         </Field>
@@ -150,15 +142,15 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
         <Field
           id={`${ids}-body`}
           label="Prompt"
-          count={draft.body.length}
-          max={SAVED_PROMPT_BODY_MAX}
+          aside={<FieldCount length={draft.body.length} max={SAVED_PROMPT_BODY_MAX} />}
           error={validation.errors.body}
         >
           {/* One field: the text, and what it can fill in along its bottom edge. */}
           <div
             className={cn(
               "overflow-hidden rounded-lg border border-neutral-700/80 bg-neutral-950/40 transition-[border-color,box-shadow] duration-150",
-              "can-hover:hover:border-neutral-600 focus-within:!border-accent focus-within:ring-[3px] focus-within:ring-accent-solid/25"
+              "can-hover:hover:border-neutral-600 focus-within:!border-accent focus-within:ring-[3px] focus-within:ring-accent-solid/25",
+              validation.errors.body !== undefined && "border-danger-500/70"
             )}
           >
             <textarea
@@ -214,22 +206,22 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
           id={`${ids}-description`}
           label="Description"
           optional
-          count={normalizeDescription(draft.description).length}
-          max={SAVED_PROMPT_DESCRIPTION_MAX}
+          aside={<FieldCount length={normalizeDescription(draft.description).length} max={SAVED_PROMPT_DESCRIPTION_MAX} />}
           error={validation.errors.description}
         >
           <Input
             id={`${ids}-description`}
-            className={TOUCH_INPUT}
+            className={TOUCH_FIELD}
             value={draft.description}
             placeholder="One line under the title"
+            aria-invalid={validation.errors.description !== undefined || undefined}
             onChange={(event) => onChange({ description: event.target.value })}
           />
         </Field>
 
         <div className="grid items-start gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <div className="text-xs font-medium text-neutral-300">Available in</div>
+            <p className={FIELD_LABEL}>Available in</p>
             <RailSegmented
               label="Scope"
               options={scopeOptions}
@@ -240,27 +232,23 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
           <Field id={`${ids}-tags`} label="Tags" optional error={validation.errors.tags}>
             <Input
               id={`${ids}-tags`}
-              className={TOUCH_INPUT}
+              className={TOUCH_FIELD}
               value={draft.tagsText}
               placeholder="review, testing"
+              aria-invalid={validation.errors.tags !== undefined || undefined}
               onChange={(event) => onChange({ tagsText: event.target.value })}
             />
           </Field>
         </div>
 
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0 text-ui text-neutral-200">
-            Pinned <span className="text-neutral-500">Listed first</span>
-          </div>
-          <Switch checked={draft.pinned} label="Pinned" onChange={(pinned) => onChange({ pinned })} />
-        </div>
+        <SwitchRow label="Pinned" help="Listed first, in every list of prompts." checked={draft.pinned} onChange={(pinned) => onChange({ pinned })} />
       </div>
 
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-neutral-800 px-5 py-3 short:py-2">
         {props.error !== null ? (
-          <p role="alert" className="min-w-0 basis-full text-xs text-danger [overflow-wrap:anywhere]">
+          <FieldError announce className="min-w-0 basis-full">
             {props.error}
-          </p>
+          </FieldError>
         ) : null}
         <span className="mr-auto hidden items-center gap-1.5 text-micro text-neutral-500 sm:inline-flex coarse:!hidden">
           <Kbd combo="mod+enter" /> to save
@@ -278,7 +266,7 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
         >
           {props.saving ? (
             <>
-              <Loader2 size={13} aria-hidden className="animate-spin" /> Saving…
+              <Loader2 size={13} aria-hidden className="animate-spin motion-reduce:animate-none" /> Saving…
             </>
           ) : (
             "Save"
@@ -288,34 +276,3 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
     </div>
   );
 };
-
-const Field: React.FC<{
-  id: string;
-  label: string;
-  optional?: boolean;
-  count?: number;
-  max?: number;
-  error?: string;
-  children: React.ReactNode;
-}> = ({ id, label, optional, count: length, max, error, children }) => (
-  <div className="space-y-1.5">
-    <div className="flex items-baseline justify-between gap-2">
-      <label htmlFor={id} className="text-xs font-medium text-neutral-300">
-        {label}
-        {optional ? <span className="font-normal text-neutral-500"> (optional)</span> : null}
-      </label>
-      {max !== undefined && length !== undefined && length >= max * COUNT_FROM ? (
-        <span
-          className={cn(
-            "text-micro tabular-nums",
-            length > max ? "text-danger" : "text-neutral-500"
-          )}
-        >
-          {count(length)}/{count(max)}
-        </span>
-      ) : null}
-    </div>
-    {children}
-    {error ? <p className="text-xs text-danger">{error}</p> : null}
-  </div>
-);

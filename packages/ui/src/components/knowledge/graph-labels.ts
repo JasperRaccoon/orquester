@@ -3,7 +3,8 @@
  * screen whatever the zoom, so the ones that fit change with it: zooming in
  * makes room for more. Each takes the first free place round its dot, the most
  * important first, and one with no free place is left out — names never cover
- * each other or another dot. Pure; `graph-paint.ts` draws the answer.
+ * each other, and only a landmark's lies over dots, a few lesser ones. Pure;
+ * `graph-paint.ts` draws the answer.
  */
 
 export interface LabelBox {
@@ -19,6 +20,11 @@ export interface LabelBox {
   priority: number;
   /** Shown whatever it covers (the selected and the hovered one). */
   force?: boolean;
+  /**
+   * With no free place, it may lie over this many smaller dots: in a crowd it is
+   * the hubs that have no room round them, and theirs are the names to read it by.
+   */
+  over?: number;
   /** The side it stood on last (`LabelPlace.side`): kept while it is free, so names do not hop about. */
   side?: number;
 }
@@ -29,6 +35,8 @@ export interface LabelPlace {
   dy: number;
   /** Which of its four places it is. */
   side: number;
+  /** It lies over dots. */
+  over?: true;
 }
 
 interface Rect {
@@ -38,6 +46,8 @@ interface Rect {
   bottom: number;
   /** The dot it belongs to: a name may touch its own. */
   owner: string;
+  /** A dot's radius; none: a name, or a box drawn already. */
+  r?: number;
 }
 
 export interface Bounds {
@@ -50,6 +60,8 @@ export interface Bounds {
 /** Clear space round a name, and between a name and its dot. */
 const PAD = 4;
 const CELL = 96;
+/** A dot this much of a landmark's radius, or less, is one its name may lie over. */
+const LESSER = 0.8;
 
 const covers = (rect: Rect, other: Rect): boolean =>
   other.owner !== rect.owner && rect.left < other.right && rect.right > other.left && rect.top < other.bottom && rect.bottom > other.top;
@@ -71,14 +83,14 @@ class Occupied {
     return this.each(rect, (key) => (this.cells.get(key) ?? []).some((other) => covers(rect, other)));
   }
 
-  /** How many it would cover. */
-  count(rect: Rect): number {
+  /** What it would cover. */
+  under(rect: Rect): Set<Rect> {
     const covered = new Set<Rect>();
     this.each(rect, (key) => {
       for (const other of this.cells.get(key) ?? []) if (covers(rect, other)) covered.add(other);
       return false;
     });
-    return covered.size;
+    return covered;
   }
 
   private each(rect: Rect, visit: (key: string) => boolean): boolean {
@@ -103,7 +115,7 @@ export function placeLabels(
   view: Bounds | null = null
 ): Map<string, LabelPlace> {
   const occupied = new Occupied();
-  for (const dot of dots) occupied.add({ left: dot.x - dot.r, top: dot.y - dot.r, right: dot.x + dot.r, bottom: dot.y + dot.r, owner: dot.id });
+  for (const dot of dots) occupied.add({ left: dot.x - dot.r, top: dot.y - dot.r, right: dot.x + dot.r, bottom: dot.y + dot.r, owner: dot.id, r: dot.r });
   for (const box of taken) occupied.add({ ...box, owner: "" });
   const out = new Map<string, LabelPlace>();
   const ranked = [...labels].sort((a, b) => Number(b.force ?? false) - Number(a.force ?? false) || b.priority - a.priority || (a.id < b.id ? -1 : 1));
@@ -125,10 +137,25 @@ export function placeLabels(
     };
     const leastCovering = (): LabelPlace => {
       const some = places.some(inView) ? places.filter(inView) : places;
-      const counts = some.map((candidate) => occupied.count(boxAt(candidate)));
+      const counts = some.map((candidate) => occupied.under(boxAt(candidate)).size);
       return some[counts.indexOf(Math.min(...counts))]!;
     };
-    const place = places.find((candidate) => inView(candidate) && !occupied.hits(boxAt(candidate))) ?? (label.force ? leastCovering() : null);
+    /** Over a few dots smaller than its own, and over no name: the place that covers the fewest. */
+    const overDots = (most: number): LabelPlace | null => {
+      let best: LabelPlace | null = null;
+      let fewest = most + 1;
+      for (const candidate of places) {
+        if (!inView(candidate)) continue;
+        const under = [...occupied.under(boxAt(candidate))];
+        if (under.length >= fewest || under.some((rect) => rect.r === undefined || rect.r > r * LESSER)) continue;
+        best = { ...candidate, over: true };
+        fewest = under.length;
+      }
+      return best;
+    };
+    const place =
+      places.find((candidate) => inView(candidate) && !occupied.hits(boxAt(candidate))) ??
+      (label.force ? leastCovering() : label.over ? overDots(label.over) : null);
     if (!place) continue;
     out.set(label.id, place);
     // Owned by nobody from here on: another name may not touch it.

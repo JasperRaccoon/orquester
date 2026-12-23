@@ -13,7 +13,7 @@ import type { DiffSummary } from "../../../lib/prompt-history/checkpoints.logic"
 import { cn } from "../../../lib/cn";
 import { RewindConfirmPanel } from "../../agent-chat/composer/RewindControl";
 import { Button } from "../../ui";
-import { RailSectionLabel, RailUnfold, railCardClass } from "../primitives";
+import { RailSectionLabel, railCardClass } from "../primitives";
 import { dayLabel, diffSummaryTitle, filesLabel, previewText, rewindCost, type Feedback } from "./history-format";
 
 /**
@@ -85,7 +85,7 @@ export function timelineRows<T>(
     if (label !== "" && label !== day) {
       day = label;
       rows.push(
-        <RailSectionLabel key={`day:${label}:${keyOf(item)}`} className={rows.length > 0 ? "pb-1.5 pt-4" : "pb-1.5 pt-1"}>
+        <RailSectionLabel key={`day:${label}:${keyOf(item)}`} className={rows.length > 0 ? "px-1 pb-1.5 pt-4" : "px-1 pb-1.5 pt-1"}>
           {label}
         </RailSectionLabel>
       );
@@ -416,7 +416,6 @@ export function RewindConfirm({
   if (rewind.phase !== "confirm") return null;
   return (
     <div
-      className="rounded-md bg-neutral-950/70"
       onKeyDown={(event) => {
         // Escape takes the confirm back, and only that: stopped here, it
         // neither closes the card nor leaves the dock or closes the sheet.
@@ -427,7 +426,8 @@ export function RewindConfirm({
         }
       }}
     >
-      <RailUnfold className="p-1.5">
+      {/* The panel's own padding, taken back: it lines up with the card. */}
+      <div className="-mx-1 animate-fade-in motion-reduce:animate-none">
         <RewindConfirmPanel
           text={previewText(text)}
           droppedTurnCount={rewind.droppedTurnCount}
@@ -435,7 +435,7 @@ export function RewindConfirm({
           onBack={rewind.onCancel}
           onConfirm={rewind.onConfirm}
         />
-      </RailUnfold>
+      </div>
     </div>
   );
 }

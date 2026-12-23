@@ -3,7 +3,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, Check, Copy, GitCommitHorizontal, Loader
 import type { GitFileChange, GitStatusResponse } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { EmptyState } from "../main/EmptyState";
-import { PANE_BAR } from "../files/FileHeader";
+import { PANE_BAR, PANE_BAR_LINE } from "../files/pane-bar";
 import { Button, ConfirmDialog, ContextMenu, IconButton, ResizeHandle, SkeletonRows, type ContextMenuItem } from "../ui";
 import { DiffNote, DiffView } from "./DiffView";
 import { fileSection } from "./git-diff";
@@ -175,7 +175,11 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           // last commit it reads like any other, with the markers to edit out in it.
           api
             .gitWorkingDiff(projectPath, MAX_WORKING_DIFF_BYTES)
-            .then((res) => ({ diff: fileSection(res.diff, selectedPath), binary: false }))
+            .then((res) => {
+              const diff = fileSection(res.diff, selectedPath);
+              // Past the size cap the file is not in there: git's own diff of it, then.
+              return diff ? { diff, binary: false } : api.gitDiff(projectPath, selectedPath, { staged });
+            })
         : api.gitDiff(projectPath, selectedPath, { staged });
     read
       .then((res) => active && setShown({ path: selectedPath, diff: res.diff, binary: res.binary }))
@@ -363,8 +367,8 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       <div
         className={cn(
           // Scrolls as a whole when the list's floor, the stash strip and the
-          // commit box outgrow a short pane (a phone held sideways).
-          "min-h-0 flex-col overflow-y-auto",
+          // commit box outgrow a short pane (a phone held sideways, a grid cell).
+          "min-h-0 flex-col overflow-y-auto [container-type:size]",
           split ? "flex shrink-0 border-r border-neutral-800/80" : selectedPath ? "hidden" : "flex w-full"
         )}
         // Inline style beats the mobile w-full class, so gate it to desktop. The
@@ -422,7 +426,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           {/* One field: the summary on its first line, the rest of the message under it. */}
           <div
             className={cn(
-              "rounded-lg border border-neutral-700/80 bg-neutral-900/60 transition-[border-color,box-shadow] duration-150",
+              "group/message rounded-lg border border-neutral-700/80 bg-neutral-900/60 transition-[border-color,box-shadow] duration-150",
               "focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent-solid/25"
             )}
           >
@@ -466,7 +470,10 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                 // phone (the changed files keep the room) and when one held
                 // sideways leaves little height.
                 "block w-full resize-none bg-transparent px-2.5 pb-2 text-ui text-neutral-200 max-sm:h-[3.25rem] max-sm:text-base",
-                "placeholder:text-neutral-500 focus:outline-none short:h-10"
+                "placeholder:text-neutral-500 focus:outline-none short:h-10",
+                // A short pane keeps its room for the files until the message is being written.
+                !description &&
+                  "[@container(max-height:26rem)]:hidden [@container(max-height:26rem)]:group-focus-within/message:block"
               )}
             />
           </div>
@@ -515,7 +522,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       <div className={cn("min-w-0 flex-1 flex-col", split || selectedPath ? "flex" : "hidden")}>
         {selectedPath ? (
           <>
-            <div className={cn(PANE_BAR, "gap-2 border-b border-neutral-800/80 pr-1.5", split ? "pl-3" : "pl-1")}>
+            <div className={cn(PANE_BAR, PANE_BAR_LINE, "gap-2 pr-1.5", split ? "pl-3" : "pl-1")}>
               {!split && (
                 <IconButton label="Back to changes" onClick={() => setSelectedPath(null)}>
                   <ArrowLeft size={16} />
@@ -539,7 +546,11 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
               path={selectedPath}
               binary={shown?.binary}
               loading={shown?.path !== selectedPath}
-              emptyLabel={selectedFile?.status === "untracked" ? "This file is empty" : "No changes to its lines"}
+              emptyLabel={selectedPath.endsWith("/")
+                  ? "A new folder. Tick it to commit everything inside."
+                  : selectedFile?.status === "untracked"
+                    ? "This file is empty"
+                    : "No changes to its lines"}
             />
           </>
         ) : (

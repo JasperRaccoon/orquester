@@ -12,7 +12,7 @@ import { ParquetViewer } from "./viewers/ParquetViewer";
 import { HtmlViewer } from "./viewers/HtmlViewer";
 import { MarkdownViewer } from "./viewers/MarkdownViewer";
 import { CsvViewer } from "./viewers/CsvViewer";
-import { baseName, type FileJump, type TextViewerProps } from "./viewers/text-viewer";
+import { baseName, isBinaryText, type FileJump, type TextViewerProps } from "./viewers/text-viewer";
 import { useApi } from "../../context/orquester-context";
 import { useFileText } from "../../hooks";
 import { detectFileKind, extOf, PREVIEW_CAP_BY_KIND, DOWNLOAD_MAX_BYTES } from "../../lib/file-kind";
@@ -61,7 +61,7 @@ export const FilePreview: React.FC<
   // Each of these reads the file as text and owns its header: edits save, a
   // search jump lands on its line.
   const text = { path, onBack, ...jump };
-  if (kind === "text" && ["csv", "tsv"].includes(extOf(name))) return <CsvViewer key={path} {...text} size={size} />;
+  if (kind === "text" && ["csv", "tsv"].includes(extOf(name))) return <CsvViewer key={path} {...text} mime={mime} size={size} fetchBytes={fetchBytes} />;
   if (kind === "text") return <TextPreview {...text} mime={mime} size={size} />;
   // HTML and Markdown render in a sandboxed iframe, with their source a switch away.
   if (kind === "html") return <HtmlViewer {...text} />;
@@ -89,7 +89,7 @@ export const FilePreview: React.FC<
 
   let body: React.ReactNode;
   if (isMedia && streamUrl) {
-    body = <MediaViewer kind={kind} src={streamUrl} />;
+    body = <MediaViewer kind={kind} name={name} src={streamUrl} />;
   } else if (overCeiling) {
     body = (
       <BinaryCard path={path} name={name} size={size} mime={mime} downloadable={false} title="Too large to preview" fetchBytes={fetchBytes} />
@@ -101,7 +101,7 @@ export const FilePreview: React.FC<
   } else if (kind === "image") {
     body = <ImageViewer path={path} mime={mime} size={size} fetchBytes={fetchBytes} />;
   } else if (isMedia) {
-    body = <MediaViewer kind={kind} buffered={{ path, mime, fetchBytes }} />;
+    body = <MediaViewer kind={kind} name={name} buffered={{ path, mime, fetchBytes }} />;
   } else if (kind === "archive") {
     body = (
       <ArchiveViewer path={path} name={name} size={size} mime={mime} fetchBytes={fetchBytes} previewable={archivePreview} />
@@ -162,9 +162,7 @@ const TextPreview: React.FC<TextViewerProps & { mime: string; size: number }> = 
   const { content, setContent, original, truncated, state, save } = file;
 
   const name = baseName(path);
-  // Same NUL-byte guard the original viewer used to force read-only;
-  // written via fromCharCode to keep the source copy-paste-safe (no literal NUL).
-  const isBinary = content.includes(String.fromCharCode(0));
+  const isBinary = isBinaryText(content);
   const readOnly = truncated || isBinary;
   const dirty = !readOnly && content !== original;
 

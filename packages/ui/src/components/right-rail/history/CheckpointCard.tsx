@@ -175,23 +175,29 @@ function CheckpointCardView(props: CheckpointCardViewProps): React.ReactElement 
       </button>
       {expanded ? (
         <RailUnfold className="space-y-2.5 px-2.5 pb-2.5 pt-1">
-          <FileList files={entry.checkpoint.files} />
-          <Button
-            type="button"
-            variant="secondary"
-            title="The files this turn changed"
-            onClick={(event) => props.onViewDiff(event.currentTarget)}
-            className={cn("w-full", sheet && "h-10")}
-          >
-            <FileDiff size={14} strokeWidth={1.8} aria-hidden />
-            View diff
-          </Button>
-          {props.rewind !== null ? (
-            <div className="-mx-1 border-t border-neutral-800 pt-1.5">
-              <RewindAction rewind={props.rewind} sheet={sheet} />
-              <RewindConfirm rewind={props.rewind} text={rewindConfirmText(entry.origin)} />
-            </div>
-          ) : null}
+          {props.rewind?.phase === "confirm" ? (
+            // One decision at a time: the confirm stands in for the rest of the card.
+            <RewindConfirm rewind={props.rewind} text={rewindConfirmText(entry.origin)} />
+          ) : (
+            <>
+              <FileList files={entry.checkpoint.files} />
+              <Button
+                type="button"
+                variant="secondary"
+                title="The files this turn changed"
+                onClick={(event) => props.onViewDiff(event.currentTarget)}
+                className={cn("w-full", sheet && "h-10")}
+              >
+                <FileDiff size={14} strokeWidth={1.8} aria-hidden />
+                View diff
+              </Button>
+              {props.rewind !== null ? (
+                <div className="-mx-1 border-t border-neutral-800 pt-1.5">
+                  <RewindAction rewind={props.rewind} sheet={sheet} />
+                </div>
+              ) : null}
+            </>
+          )}
           <FeedbackLine feedback={props.feedback} />
         </RailUnfold>
       ) : null}

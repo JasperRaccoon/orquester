@@ -40,6 +40,7 @@ import { AgentRosterRow, BackgroundShellRow, RosterMainRow } from "./AgentRoster
 import { WorkflowGroup } from "./WorkflowGroup";
 import { DelegateRosterRow } from "./DelegateRosterRow";
 import { RosterSection } from "./RosterRow";
+import { thinScrollbarWidth } from "../primitives/scrollbar";
 import { taskStopControl } from "../../../lib/agent-chat/roster.logic";
 import { delegatePillLabel, isDelegateLive, type DelegateChildView } from "../../../lib/agent-chat/delegates.logic";
 import { lineageIcon } from "../LineageMark";
@@ -197,7 +198,11 @@ export function AgentRoster({
           *layout* viewport, so with the soft keyboard up 40vh would be most of
           what the user can actually see. */}
       {collapsed ? null : (
-      <div className="ac-scroll-thin flex max-h-[min(40dvh,18rem)] min-h-0 flex-col gap-px overflow-y-auto overscroll-contain py-1 short:max-h-[min(30dvh,8rem)]">
+      <div
+        // A bar that takes room hangs outside the column, so the rows stay on the composer's edges.
+        style={{ marginInlineEnd: -thinScrollbarWidth() }}
+        className="ac-scroll-thin flex max-h-[min(40dvh,18rem)] min-h-0 flex-col gap-px overflow-y-auto overscroll-contain py-1 [scrollbar-gutter:stable] short:max-h-[min(30dvh,8rem)]"
+      >
         {main && visuals ? (
           <RosterMainRow
             title={main.title ?? "main"}
@@ -274,7 +279,7 @@ export function AgentRoster({
       )}
 
       {showFooter ? (
-        <footer className="flex h-7 min-w-0 shrink-0 items-center gap-1 px-1 text-xs text-neutral-400 coarse:h-10">
+        <footer className="flex h-7 min-w-0 shrink-0 items-center gap-1 px-3 text-xs text-neutral-400 coarse:h-10">
           {onCollapsedChange ? (
             <button
               type="button"
@@ -282,7 +287,7 @@ export function AgentRoster({
               aria-expanded={!collapsed}
               title={collapsed ? "Show the agents" : "Hide the agents"}
               className={cn(
-                "ac-press inline-flex h-6 min-w-0 items-center gap-2 rounded-md px-1 coarse:h-10",
+                "ac-press inline-flex h-6 min-w-0 items-center gap-2.5 rounded-md px-1 coarse:h-10",
                 "can-hover:hover:bg-neutral-800/60 can-hover:hover:text-neutral-200 focus:outline-none",
                 "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
               )}
