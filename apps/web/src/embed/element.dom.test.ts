@@ -342,6 +342,12 @@ describe("orquester-agent-chat — what it cannot open", () => {
       )
     });
     assert.ok(text().includes("1 changed file"), "the changed-files card");
+    const card = all<HTMLButtonElement>("button[aria-expanded]").find((button) => button.textContent?.includes("1 changed file"));
+    assert.ok(card, "the card's toggle");
+    act(() => card.click());
+    const folder = all<HTMLButtonElement>("button[aria-expanded]").find((button) => button.getAttribute("title") === "src");
+    assert.ok(folder, "the src folder");
+    act(() => folder.click());
     assert.ok(text().includes("server.ts"));
     assert.ok(text().includes("the server"));
     const buttons = all<HTMLButtonElement>("button");
