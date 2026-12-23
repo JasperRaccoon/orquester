@@ -7,7 +7,7 @@
  */
 
 import React, { useId, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, ExternalLink, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, ExternalLink, Plus, Trash2 } from "lucide-react";
 
 import {
   isValidTimeZone,
@@ -344,9 +344,16 @@ const CaseCard: React.FC<{
             aria-controls={open ? bodyId : undefined}
             aria-label={`${open ? "Hide" : "Show"} the rules of case ${index + 1}`}
             onClick={() => setOpen(!open)}
-            className={cn("flex h-6 shrink-0 items-center gap-1 rounded-md px-1 text-neutral-500 hover:text-neutral-200", FOCUS_RING)}
+            className={cn(
+              "flex h-6 shrink-0 items-center gap-1 rounded-md px-1 text-neutral-500 transition-colors hover:text-neutral-200 [.wf-touch_&]:h-10",
+              FOCUS_RING
+            )}
           >
-            {open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+            <ChevronRight
+              size={13}
+              aria-hidden
+              className={cn("transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")}
+            />
             <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-info-soft/40 px-1 text-[10.5px] font-semibold tabular-nums text-info">
               {index + 1}
             </span>
@@ -808,7 +815,8 @@ export const SubWorkflowSettings: React.FC = () => {
               onClick={() => useAppStore.getState().openWorkflowTab(currentProjectPath, target.id, { title: target.name })}
               title={`Open “${target.name}” in a tab`}
               className={cn(
-                "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
+                "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700/70",
+                "[.wf-touch_&]:-my-1.5 [.wf-touch_&]:h-9 [.wf-touch_&]:px-2.5",
                 FOCUS_RING
               )}
             >

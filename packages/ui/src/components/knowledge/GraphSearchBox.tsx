@@ -3,7 +3,7 @@
 // clears the words. Entry hits show their match band, how they were found, and the query
 // terms highlighted; "Show all N results" opens the List view on the same query.
 
-import React, { useEffect, useId, useReducer, useRef } from "react";
+import React, { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { ArrowRight, FileText, Loader2, Search, Waypoints, X } from "lucide-react";
 import type { KnowledgeCollectionView, KnowledgeMatchBand, KnowledgeSearchHit, KnowledgeSearchResponse } from "@orquester/api";
 
@@ -39,9 +39,19 @@ export interface GraphSearchBoxProps {
   filter: readonly string[];
   /** The List view's filters or examples narrow the results too. */
   narrowed: boolean;
+  /** Its width and place in the toolbar. */
+  className?: string;
 }
 
-export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, state, open, onOpen, collections, onPick, onShowAll, filter, narrowed }) => {
+/** The results' widest (they may be wider than the box), and their margin from the window's right edge. */
+const RESULTS_WIDTH = 448;
+/** Narrower than this to the right, the results open leftwards when that gives them more room. */
+const MIN_RESULTS_WIDTH = 288;
+const EDGE = 8;
+/** The results' least height, whatever room the window leaves under the box. */
+const MIN_RESULTS_HEIGHT = 160;
+
+export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, state, open, onOpen, collections, onPick, onShowAll, filter, narrowed, className }) => {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
   const listId = useId();
@@ -58,15 +68,43 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
     option?.scrollIntoView?.({ block: "nearest" });
   }, [showing, nav.index]);
 
-  // Clicking outside the search closes its results (the words stay, their concept hits stay marked).
+  // Clicking or tapping outside the search closes its results (the words stay, their concept hits
+  // stay marked). Pointer events too: the graph canvas takes touches without a compatibility mousedown.
   useEffect(() => {
     if (!showing) return;
-    const onDown = (event: MouseEvent) => {
+    const onDown = (event: Event) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) onOpen(false);
     };
     document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    document.addEventListener("pointerdown", onDown);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("pointerdown", onDown);
+    };
   }, [showing, onOpen]);
+
+  // The results are as wide as they may be from the box's left edge to the window's right one (a
+  // box at the toolbar's middle on a tablet would push a fixed width off screen), never narrower
+  // than the box. Where that leaves too little (a box at a phone's right edge), they grow leftwards
+  // from the box's right edge instead.
+  const [room, setRoom] = useState<{ width: number; fromRight: boolean; height: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!showing) return;
+    const measure = () => {
+      const box = rootRef.current?.getBoundingClientRect();
+      if (!box) return;
+      const rightwards = Math.max(box.width, Math.min(RESULTS_WIDTH, window.innerWidth - box.left - EDGE));
+      const leftwards = Math.min(RESULTS_WIDTH, box.right - EDGE);
+      // Never past the window's bottom (a phone held sideways leaves ~250 px under the toolbar).
+      const height = Math.max(MIN_RESULTS_HEIGHT, window.innerHeight - box.bottom - 4 - EDGE);
+      setRoom(
+        rightwards < MIN_RESULTS_WIDTH && leftwards > rightwards ? { width: leftwards, fromRight: true, height } : { width: rightwards, fromRight: false, height }
+      );
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [showing]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
@@ -93,7 +131,7 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
   };
 
   return (
-    <div ref={rootRef} className="relative w-72 max-w-full max-md:w-full">
+    <div ref={rootRef} className={cn("relative max-w-full", className ?? "w-72")}>
       <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
       <input
         type="search"
@@ -111,7 +149,13 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
         }}
         onFocus={() => text.trim() && onOpen(true)}
         onKeyDown={onKeyDown}
-        className="h-8 w-full rounded-md border border-neutral-700 bg-neutral-900 pl-8 pr-7 text-[13px] text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        // 16 px text on a phone (iOS zooms into a smaller field); the browser's own clear button
+        // gives way to the one below (two would show side by side).
+        className={cn(
+          "h-8 w-full text-ellipsis rounded-md border border-neutral-700 bg-neutral-900 pl-8 pr-8 text-[13px] text-neutral-100 transition-colors placeholder:text-neutral-500 max-sm:text-base coarse:h-10",
+          "hover:border-neutral-600 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "[&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
+        )}
       />
       {text && (
         <button
@@ -121,13 +165,20 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
             onText("");
             onOpen(false);
           }}
-          className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 hover:text-neutral-200"
+          className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:right-0.5 coarse:h-9 coarse:w-9"
         >
           <X size={12} />
         </button>
       )}
       {showing && (
-        <div className="absolute left-0 top-full z-30 mt-1 flex max-h-[60vh] w-[28rem] max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-neutral-800 bg-neutral-900 shadow-xl shadow-black/30">
+        <div
+          style={room !== null ? { width: room.width, maxHeight: `min(32rem, 70dvh, ${room.height}px)` } : undefined}
+          className={cn(
+            "absolute top-full",
+            room?.fromRight ? "right-0" : "left-0",
+            "z-30 mt-1 flex max-h-[min(60dvh,32rem)] w-[28rem] max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-neutral-800 bg-neutral-900 shadow-xl shadow-black/30 animate-menu-in motion-reduce:animate-none short:max-h-[min(70dvh,32rem)]"
+          )}
+        >
           {narrowed && <p className="shrink-0 border-b border-neutral-800 px-3 py-1.5 text-[11px] text-neutral-500">Narrowed by the List view's filters.</p>}
           <ul ref={listRef} id={listId} role="listbox" aria-label="Search results" className="min-h-0 flex-1 overflow-y-auto p-1">
             {state.status === "searching" || state.status === "idle" ? (
@@ -164,10 +215,10 @@ export const GraphSearchBox: React.FC<GraphSearchBoxProps> = ({ text, onText, st
                 onOpen(false);
                 onShowAll();
               }}
-              className="flex shrink-0 items-center justify-between gap-2 border-t border-neutral-800 px-3 py-2 text-left text-xs font-medium text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100"
+              className="flex shrink-0 items-center justify-between gap-2 rounded-b-lg border-t border-neutral-800 px-3 py-2 text-left text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:bg-neutral-800 coarse:py-3"
             >
-              {showAllLabel(state.answer, filter)}
-              <ArrowRight size={12} />
+              <span className="min-w-0">{showAllLabel(state.answer, filter)}</span>
+              <ArrowRight size={12} className="shrink-0" />
             </button>
           )}
         </div>
@@ -218,7 +269,10 @@ const SearchOption: React.FC<{
       onMouseDown={(e) => e.preventDefault()}
       onMouseMove={onPoint}
       onClick={() => onPick(hit)}
-      className={cn("flex cursor-pointer items-start gap-2 rounded-md px-2.5 py-2 text-left", selected ? "bg-neutral-800" : "hover:bg-neutral-800/60")}
+      className={cn(
+        "flex cursor-pointer items-start gap-2 rounded-md px-2.5 py-2 text-left transition-colors coarse:py-2.5",
+        selected ? "bg-neutral-800" : "hover:bg-neutral-800/60 active:bg-neutral-800"
+      )}
     >
       {hit.kind === "entry" ? (
         <FileText size={13} className="mt-0.5 shrink-0 text-neutral-500" />
@@ -252,7 +306,9 @@ const SearchOption: React.FC<{
           </>
         ) : (
           <>
-            <span className="block truncate text-[13px] text-neutral-100">{hit.concept.name}</span>
+            <span className="block truncate text-[13px] text-neutral-100" title={hit.concept.name}>
+              {hit.concept.name}
+            </span>
             <span className="block truncate text-[11px] text-neutral-500">
               {hit.concept.type}
               {hit.concept.description ? ` · ${hit.concept.description}` : ""}

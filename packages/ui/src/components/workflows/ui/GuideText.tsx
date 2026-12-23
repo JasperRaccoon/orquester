@@ -12,7 +12,7 @@ import { WORKFLOW_BLOCK_CATALOG, type WorkflowGuideItem, type WorkflowGuideSecti
 import { cn } from "../../../lib/cn";
 import { blockOutputGuide, splitGuideText } from "../../../lib/workflows/guide-text";
 
-const CODE_CLASS = "rounded bg-neutral-800/70 px-1 font-mono text-[0.95em] text-neutral-200";
+const CODE_CLASS = "rounded bg-neutral-800/70 px-1 font-mono text-[0.95em] text-neutral-200 [overflow-wrap:anywhere] box-decoration-clone";
 
 /** One guide text, its `backtick` spans as code. */
 export const GuideText: React.FC<{ text: string }> = ({ text }) => (

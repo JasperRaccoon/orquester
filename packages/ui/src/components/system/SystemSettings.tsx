@@ -4,7 +4,7 @@ import type { SystemPortsResponse, SystemProcessesResponse, SystemResourcesRespo
 import { cn } from "../../lib/cn";
 import { Badge, EmptyState, Notice, SettingsSection } from "../settings/primitives";
 import { AgentHostRestart } from "./AgentHostRestart";
-import { HostResourceCards } from "./HostResourceCards";
+import { CARD_GRID, HostResourceCards } from "./HostResourceCards";
 import { OrquesterCore } from "./OrquesterCore";
 import { PortsTable } from "./PortsTable";
 import { SystemUnsupported } from "./SystemResources";
@@ -87,29 +87,37 @@ export const HostStatusControls: React.FC<{ status: HostStatus }> = ({ status })
       onClick={status.refreshAll}
       aria-label="Refresh host status"
       title="Refresh now"
-      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50"
+      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 active:bg-neutral-700 disabled:opacity-50 coarse:h-10 coarse:w-10"
     >
-      {status.refreshing ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+      {status.refreshing ? (
+        <Loader2 size={14} className="animate-spin motion-reduce:animate-none" />
+      ) : (
+        <RefreshCw size={14} />
+      )}
     </button>
   </>
 );
 
 const Failed: React.FC<{ what: string; message: string }> = ({ what, message }) => (
   <Notice tone="danger" title={`Could not read ${what}`}>
-    <p className="break-words">{message}</p>
+    <p className="[overflow-wrap:anywhere]">{message}</p>
+    <p className="text-neutral-500">It is read again every {Math.round(SYSTEM_POLL_MS / 1000)}s, or use Refresh above.</p>
   </Notice>
 );
 
 const Pending: React.FC<{ what: string }> = ({ what }) => (
-  <div className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-6 text-xs text-neutral-500">
-    <Loader2 size={13} className="animate-spin" />
+  <div
+    role="status"
+    className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-6 text-xs text-neutral-500"
+  >
+    <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />
     Reading {what}…
   </div>
 );
 
 /** Placeholder tiles shaped like the loaded card grid. */
 const CardsSkeleton: React.FC<{ label: string }> = ({ label }) => (
-  <div role="status" aria-label={label} className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+  <div role="status" aria-label={label} className={CARD_GRID}>
     {[0, 1, 2, 3].map((i) => (
       <div key={i} className="space-y-2.5 rounded-xl border border-neutral-800 bg-neutral-900/40 px-3.5 py-3">
         <div className="h-3 w-1/3 animate-pulse rounded bg-neutral-800" />
@@ -137,8 +145,10 @@ const TabButton: React.FC<{
     aria-controls={`host-panel-${id}`}
     onClick={() => onSelect(id)}
     className={cn(
-      "relative -mb-px inline-flex items-center gap-1.5 border-b-2 px-1 pb-2 text-sm transition-colors",
-      "focus:outline-none focus-visible:text-neutral-100",
+      // One line each, the strip scrolling sideways on a narrow screen rather than wrapping a label.
+      "relative -mb-px inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md border-b-2 px-1 pb-2 pt-1 text-sm",
+      "transition-colors duration-150 coarse:px-2 coarse:pb-3 coarse:pt-2",
+      "focus:outline-none focus-visible:bg-neutral-800/60 focus-visible:text-neutral-100",
       active ? "border-neutral-200 text-neutral-100" : "border-transparent text-neutral-500 hover:text-neutral-300"
     )}
   >
@@ -172,7 +182,8 @@ const HostFooter: React.FC<{
   return (
     <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-800 pt-3 text-[11px] tabular-nums text-neutral-500">
       {items.map((item, index) => (
-        <span key={index} className="whitespace-pre">
+        // `pre-wrap` keeps the load figures' double spaces yet lets a long hostname wrap.
+        <span key={index} className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
           {item}
         </span>
       ))}
@@ -240,12 +251,17 @@ export const HostStatusView: React.FC<{ status: HostStatus }> = ({ status }) => 
       </SettingsSection>
 
       <section className="space-y-3">
-        <div role="tablist" aria-label="Host details" className="flex items-end gap-5 border-b border-neutral-800">
+        <div
+          role="tablist"
+          aria-label="Host details"
+          className="-mx-1 flex items-end gap-2 overflow-x-auto overscroll-x-contain border-b border-neutral-800 px-1 [scrollbar-width:none] sm:gap-5"
+        >
           <TabButton id="processes" active={tab === "processes"} count={processes.data?.processes.length} onSelect={setTab}>
             Processes
           </TabButton>
           <TabButton id="ports" active={tab === "ports"} count={ports.data?.ports.length} onSelect={setTab}>
-            Listening ports
+            <span className="sm:hidden">Ports</span>
+            <span className="hidden sm:inline">Listening ports</span>
           </TabButton>
           <TabButton id="storage" active={tab === "storage"} onSelect={setTab}>
             Storage
@@ -258,7 +274,7 @@ export const HostStatusView: React.FC<{ status: HostStatus }> = ({ status }) => 
               <p className="text-xs text-neutral-500">
                 Every process on the host. Orquester's own are bright. Any process of the user Orquester runs as can be
                 stopped (SIGTERM) or force killed (SIGKILL), which signals the process and everything under it. Click a
-                row to expand its details, right-click for actions.
+                row to expand its details; right-click or long-press it for actions.
               </p>
               {processes.data ? (
                 <TaskManager
@@ -278,8 +294,8 @@ export const HostStatusView: React.FC<{ status: HostStatus }> = ({ status }) => 
           ) : tab === "storage" ? (
             <>
               <p className="text-xs text-neutral-500">
-                What fills each disk, from its latest scan (nightly, or on demand). Click a folder to zoom in, right-click
-                for actions. Deleting outside the workspaces asks you to type the name; system and Orquester folders
+                What fills each disk, from its latest scan (nightly, or on demand). Click a folder to zoom in; right-click or
+                long-press it for actions. Deleting outside the workspaces asks you to type the name; system and Orquester folders
                 can&apos;t be deleted or renamed here.
               </p>
               {/* Not part of the page's poll: it reads once on open, then follows `storage.changed` events. */}

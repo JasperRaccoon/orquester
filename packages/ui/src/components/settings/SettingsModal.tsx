@@ -295,8 +295,10 @@ const SearchBox: React.FC<{
         }
       }}
       className={cn(
-        "h-8 w-full rounded-md border border-neutral-800 bg-neutral-900 pl-8 pr-7 text-sm text-neutral-100",
+        // 16px text on touch so iOS does not zoom the page in on focus.
+        "h-8 w-full rounded-md border border-neutral-800 bg-neutral-900 pl-8 pr-8 text-sm text-neutral-100 coarse:h-10 coarse:text-base coarse:placeholder:text-sm",
         "placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none",
+        "focus-visible:ring-1 focus-visible:ring-neutral-600 transition-colors",
         "[&::-webkit-search-cancel-button]:hidden"
       )}
     />
@@ -305,7 +307,11 @@ const SearchBox: React.FC<{
         type="button"
         aria-label="Clear search"
         onClick={() => onChange("")}
-        className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 hover:text-neutral-200"
+        className={cn(
+          "absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500",
+          "hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          "coarse:h-8 coarse:w-8"
+        )}
       >
         <X size={12} />
       </button>
@@ -363,13 +369,20 @@ export const SettingsModal: React.FC = () => {
   if (isDesktop) {
     const current = findSection(section) ?? SECTIONS[0];
     return (
-      <Modal open={open} onClose={close} className="h-[88vh] max-w-6xl">
+      <Modal
+        open={open}
+        onClose={close}
+        ariaLabel="Settings"
+        // A landscape phone is "desktop" wide but under 500px tall: the dialog takes all the height there is.
+        // So does a laptop-height window (≤800px), with a tighter nav, so every section shows without scrolling.
+        className="h-[88dvh] max-w-6xl [@media(max-height:800px)]:h-full"
+      >
         <nav
           aria-label="Settings sections"
-          className="flex w-60 shrink-0 flex-col border-r border-neutral-800 bg-neutral-950/40"
+          className="flex w-52 shrink-0 flex-col border-r border-neutral-800 bg-neutral-950/40 lg:w-60"
         >
-          <div className="space-y-3 p-3 pb-2">
-            <p className="px-1 text-sm font-semibold text-neutral-100">Settings</p>
+          <div className="space-y-3 p-3 pb-2 short:space-y-0 short:pt-2">
+            <p className="px-1 text-sm font-semibold text-neutral-100 short:hidden">Settings</p>
             <SearchBox
               value={query}
               onChange={setQuery}
@@ -377,10 +390,8 @@ export const SettingsModal: React.FC = () => {
               inputRef={searchRef}
             />
           </div>
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 pb-3 pt-2">
-            {grouped.length === 0 && (
-              <p className="px-2 py-3 text-xs text-neutral-500">No settings match “{query.trim()}”.</p>
-            )}
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-2 pb-3 pt-2 [@media(min-height:501px)_and_(max-height:800px)]:space-y-3 short:space-y-2">
+            {grouped.length === 0 && <NoMatch query={query} />}
             {grouped.map((g) => (
               <div key={g.id} className="space-y-0.5">
                 <p className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
@@ -396,15 +407,15 @@ export const SettingsModal: React.FC = () => {
                       onClick={() => setSection(s.id)}
                       title={s.desc}
                       className={cn(
-                        "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors",
+                        "flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors duration-150 coarse:py-2.5 [@media(not_(pointer:coarse))_and_(max-height:800px)]:py-1",
                         "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
                         active
                           ? "bg-neutral-800 text-neutral-100"
-                          : "text-neutral-400 hover:bg-neutral-800/50 hover:text-neutral-200"
+                          : "text-neutral-400 hover:bg-neutral-800/50 hover:text-neutral-200 active:bg-neutral-800/70"
                       )}
                     >
-                      <span className={active ? "text-neutral-200" : "text-neutral-500"}>{s.icon}</span>
-                      {s.label}
+                      <span className={cn("shrink-0", active ? "text-neutral-200" : "text-neutral-500")}>{s.icon}</span>
+                      <span className="min-w-0 truncate">{s.label}</span>
                     </button>
                   );
                 })}
@@ -413,14 +424,21 @@ export const SettingsModal: React.FC = () => {
           </div>
         </nav>
         <div className="relative flex min-w-0 flex-1 flex-col">
-          <div className="absolute right-3 top-3 z-10">
+          {/* Backed, so a page scrolling under it doesn't show through the button. */}
+          <div className="absolute right-3 top-3 z-10 rounded-md bg-neutral-900 short:right-2 short:top-2">
             <ModalCloseButton onClose={close} />
           </div>
           <div
             ref={contentRef}
-            className={cn("min-h-0 flex-1 overflow-y-auto px-8 pb-6 pt-7", current.fill && "flex flex-col")}
+            className={cn(
+              "min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-6 lg:px-8 lg:pt-7 short:!px-4 short:!pb-4 short:!pt-4",
+              TOUCH_FIELDS,
+              current.fill && "flex flex-col"
+            )}
           >
-            {current.render()}
+            <PageEnter key={current.id} fill={current.fill}>
+              {current.render()}
+            </PageEnter>
           </div>
         </div>
       </Modal>
@@ -430,42 +448,53 @@ export const SettingsModal: React.FC = () => {
   // --- Mobile: category list → page with a back button ---
   const currentMobile = findSection(section);
   return (
-    <Modal open={open} onClose={close} className="h-[88vh]">
-      <div className="flex w-full flex-col">
-        <div className="flex h-12 shrink-0 items-center gap-1 border-b border-neutral-800 px-2">
+    <Modal
+      open={open}
+      // Back (and Escape) inside a page returns to the list, like the header's
+      // back arrow; from the list it closes. A backdrop tap always closes.
+      onClose={currentMobile ? () => setSection(null) : close}
+      onBackdropClick={close}
+      ariaLabel="Settings"
+      // All the height the backdrop leaves (it keeps clear of the notch and the home indicator).
+      className="h-full"
+    >
+      <div className="flex w-full min-w-0 flex-col">
+        <div className="flex h-12 shrink-0 items-center gap-1 border-b border-neutral-800 px-2 coarse:h-14 coarse:px-3">
           {currentMobile ? (
             <button
               type="button"
               aria-label="Back"
               onClick={() => setSection(null)}
-              className="flex h-8 w-8 items-center justify-center rounded-md text-neutral-300 hover:bg-neutral-800"
+              className={cn(HEADER_BUTTON, "text-neutral-300")}
             >
               <ChevronLeft size={18} />
             </button>
           ) : (
-            <span className="px-2" />
+            <span className="w-2 shrink-0" />
           )}
-          <span className="flex-1 text-sm font-medium text-neutral-100">
+          <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-100">
             {currentMobile ? currentMobile.label : "Settings"}
-          </span>
+          </h2>
           <ModalCloseButton onClose={close} />
         </div>
 
-        <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={contentRef} className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", TOUCH_FIELDS)}>
           {currentMobile ? (
-            <div className={cn("p-4", currentMobile.fill && "flex h-full flex-col")}>
+            <PageEnter
+              key={currentMobile.id}
+              fill={currentMobile.fill}
+              className={cn("p-4 max-[359px]:px-3", currentMobile.fill && "h-full")}
+            >
               <SettingsPageTitleContext.Provider value={false}>{currentMobile.render()}</SettingsPageTitleContext.Provider>
-            </div>
+            </PageEnter>
           ) : (
-            <div className="space-y-4 p-3">
+            <PageEnter className="space-y-4 p-3">
               <SearchBox
                 value={query}
                 onChange={setQuery}
                 onSubmit={() => firstMatch && setSection(firstMatch.id)}
               />
-              {grouped.length === 0 && (
-                <p className="px-2 text-xs text-neutral-500">No settings match “{query.trim()}”.</p>
-              )}
+              {grouped.length === 0 && <NoMatch query={query} />}
               {grouped.map((g) => (
                 <div key={g.id} className="space-y-1">
                   <p className="px-2 text-[10px] font-medium uppercase tracking-wider text-neutral-500">{g.label}</p>
@@ -475,7 +504,11 @@ export const SettingsModal: React.FC = () => {
                         key={s.id}
                         type="button"
                         onClick={() => setSection(s.id)}
-                        className="flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-neutral-800/60"
+                        className={cn(
+                          "flex w-full items-center gap-3 px-3 py-3 text-left transition-colors duration-150",
+                          "hover:bg-neutral-800/60 active:bg-neutral-800/80",
+                          "focus:outline-none focus-visible:bg-neutral-800/60 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+                        )}
                       >
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral-800 text-neutral-300">
                           {s.icon}
@@ -490,10 +523,55 @@ export const SettingsModal: React.FC = () => {
                   </div>
                 </div>
               ))}
-            </div>
+            </PageEnter>
           )}
         </div>
       </div>
     </Modal>
   );
 };
+
+/** The mobile header's back button: finger-sized on touch, like the close button beside it. */
+const HEADER_BUTTON = cn(
+  "flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors coarse:h-10 coarse:w-10",
+  "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800",
+  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+);
+
+/**
+ * Every field a settings page renders, finger-sized on touch screens: 16px text
+ * (iOS zooms the whole page into a smaller one on focus) and 40px tall.
+ */
+const TOUCH_FIELDS = [
+  "coarse:[&_input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file])]:min-h-10",
+  "coarse:[&_input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file])]:text-base",
+  "coarse:[&_select]:min-h-10 coarse:[&_select]:text-base coarse:[&_textarea]:text-base"
+].join(" ");
+
+const NoMatch: React.FC<{ query: string }> = ({ query }) => (
+  <p className="px-2 py-3 text-xs leading-relaxed text-neutral-500 [overflow-wrap:anywhere]">
+    No settings match “{query.trim()}”. Try a broader word, like “account” or “theme”.
+  </p>
+);
+
+/**
+ * A page arriving: a short fade-and-rise when the section changes (keyed by
+ * the caller), so switching pages reads as a change rather than a jump. No
+ * lasting transform — a fixed-position menu inside the page keeps the viewport
+ * as its frame once the 200ms entry ends; reduced motion skips it.
+ */
+const PageEnter: React.FC<{ fill?: boolean; className?: string; children: React.ReactNode }> = ({
+  fill,
+  className,
+  children
+}) => (
+  <div
+    className={cn(
+      "motion-safe:animate-[ac-row-enter_200ms_cubic-bezier(0.16,1,0.3,1)]",
+      fill && "flex min-h-0 flex-1 flex-col",
+      className
+    )}
+  >
+    {children}
+  </div>
+);

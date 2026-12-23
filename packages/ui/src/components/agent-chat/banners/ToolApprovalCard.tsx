@@ -80,13 +80,13 @@ export interface ToolApprovalCardProps {
 }
 
 const BUTTON =
-  "ac-press inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium " +
+  "ac-press inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium coarse:h-10 coarse:px-3.5 " +
   "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
   "disabled:pointer-events-none disabled:opacity-50";
 const PRIMARY = "bg-neutral-200 text-neutral-900 hover:bg-neutral-50";
 const SECONDARY = "border border-neutral-700 text-neutral-200 hover:bg-neutral-800";
 const LINK =
-  "rounded text-[11px] text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline " +
+  "rounded text-[11px] text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline coarse:px-1 coarse:py-2 " +
   "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
 
 function useTicker(now: () => number, intervalMs: number): number {
@@ -528,7 +528,7 @@ export function ToolApprovalCard({
                       disabled={!canApprove}
                       aria-label="More ways to approve"
                       title={approveBlocked ?? "More ways to approve"}
-                      className={cn(BUTTON, PRIMARY, "w-7 justify-center rounded-l-none border-l border-neutral-400 px-0")}
+                      className={cn(BUTTON, PRIMARY, "w-7 justify-center rounded-l-none border-l border-neutral-400 px-0 coarse:w-10 coarse:px-0")}
                       data-grant-menu=""
                     >
                       <ChevronDown size={13} aria-hidden />

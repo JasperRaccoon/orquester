@@ -77,7 +77,11 @@ export const RunsList: React.FC<RunsListProps> = ({
       <div
         role="group"
         aria-label="Filter runs by status"
-        className={cn("flex shrink-0 gap-1 overflow-x-auto pb-2", sheet ? "px-3" : "px-2")}
+        // Docked, the chips wrap (a cut-off chip reads as a bug); on a phone they scroll sideways in one row.
+        className={cn(
+          "flex shrink-0 gap-1 pb-2",
+          sheet ? "overflow-x-auto overscroll-x-contain px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : "flex-wrap px-2"
+        )}
       >
         {chips.map((option) => {
           const active = option.id === filter;
@@ -88,9 +92,9 @@ export const RunsList: React.FC<RunsListProps> = ({
               aria-pressed={active}
               onClick={() => onFilterChange(option.id)}
               className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs transition-colors",
+                "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-xs transition-colors",
                 FOCUS_RING,
-                sheet ? "h-10 px-3.5" : "h-7",
+                sheet ? "h-10 px-3.5" : "h-7 coarse:h-9 coarse:px-3",
                 active
                   ? "border-neutral-600 bg-neutral-800 text-neutral-50"
                   : "border-neutral-800 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200"
@@ -109,7 +113,7 @@ export const RunsList: React.FC<RunsListProps> = ({
         {shown.length === 0 ? (
           loading ? (
             <p className="flex items-center gap-2 px-2 py-3 text-xs text-neutral-500">
-              <Loader2 size={13} aria-hidden className="animate-spin" />
+              <Loader2 size={13} aria-hidden className="motion-safe:animate-spin" />
               Loading runs…
             </p>
           ) : error ? (
@@ -122,7 +126,7 @@ export const RunsList: React.FC<RunsListProps> = ({
                   className={cn(
                     "shrink-0 rounded px-2 text-neutral-300 hover:bg-neutral-800",
                     FOCUS_RING,
-                    sheet ? "h-10" : "h-7"
+                    sheet ? "h-10" : "h-7 coarse:h-10"
                   )}
                 >
                   Retry
@@ -159,11 +163,11 @@ export const RunsList: React.FC<RunsListProps> = ({
               className={cn(
                 "flex w-full items-center justify-center gap-1.5 rounded-lg border border-neutral-800 text-xs text-neutral-300 transition-colors hover:bg-neutral-800/70 disabled:opacity-60",
                 FOCUS_RING,
-                sheet ? "h-10" : "h-8"
+                sheet ? "h-10" : "h-8 coarse:h-10"
               )}
             >
               {loadingMore ? (
-                <Loader2 size={13} aria-hidden className="animate-spin" />
+                <Loader2 size={13} aria-hidden className="motion-safe:animate-spin" />
               ) : moreError ? (
                 <RotateCcw size={12} aria-hidden />
               ) : null}
@@ -200,7 +204,7 @@ const RunRow: React.FC<{
         className={cn(
           "group flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 text-left transition-colors",
           FOCUS_RING,
-          sheet ? "min-h-12 py-1.5" : "min-h-9 py-1",
+          sheet ? "min-h-12 py-1.5" : "min-h-9 py-1 coarse:min-h-11",
           selected ? "bg-neutral-800 ring-1 ring-inset ring-neutral-700" : "hover:bg-neutral-800/50",
           skipped && !selected && "opacity-60"
         )}
@@ -230,10 +234,11 @@ const RunRow: React.FC<{
                 {gateBadge.text}
               </span>
             ) : null}
-            {started ? <span className="shrink-0">· {started}</span> : null}
+            {/* Gives way first (truncates) so the row never runs under the duration. */}
+            {started ? <span className="min-w-0 truncate">· {started}</span> : null}
           </span>
         </span>
-        <span className="w-12 shrink-0 text-right text-xs tabular-nums text-neutral-500">
+        <span className="min-w-12 shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-neutral-500">
           {skipped || elapsed === null ? "—" : formatDuration(elapsed)}
         </span>
       </button>

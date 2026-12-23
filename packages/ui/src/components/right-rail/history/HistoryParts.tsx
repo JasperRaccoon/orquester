@@ -84,7 +84,7 @@ export function DeliveryButtons({
         onClick={onInsert}
         disabled={disabled}
         title={disabledReason ?? "Insert into the chat's message box"}
-        className={cn("w-full", sheet && "h-10", DISABLED_EXPLAINS_ITSELF, "disabled:hover:bg-neutral-200")}
+        className={cn("w-full", sheet ? "h-10" : "coarse:h-10", DISABLED_EXPLAINS_ITSELF, "disabled:hover:bg-neutral-200")}
       >
         Insert
       </Button>
@@ -94,7 +94,7 @@ export function DeliveryButtons({
         onClick={onSend}
         disabled={disabled}
         title={disabledReason ?? "Send to the chat as your message"}
-        className={cn("w-full", sheet && "h-10", DISABLED_EXPLAINS_ITSELF, "disabled:hover:bg-transparent")}
+        className={cn("w-full", sheet ? "h-10" : "coarse:h-10", DISABLED_EXPLAINS_ITSELF, "disabled:hover:bg-transparent")}
       >
         Send
         <ArrowUpRight size={14} aria-hidden />
@@ -134,7 +134,7 @@ export const CardAction = React.forwardRef<HTMLButtonElement, CardActionProps>(f
       title={title ?? label}
       className={cn(
         "gap-1.5 text-xs font-normal text-neutral-400 hover:text-neutral-100",
-        sheet ? "h-9 px-2.5" : "h-7 px-2",
+        sheet ? "h-9 px-2.5" : "h-7 px-2 coarse:h-9 coarse:px-2.5",
         DISABLED_EXPLAINS_ITSELF,
         "disabled:hover:bg-transparent disabled:hover:text-neutral-400"
       )}

@@ -670,6 +670,37 @@
   }
 }
 
+/*
+ * `.ac-unfold` — the body of a disclosure that is mounted only while open (a
+ * tool row's output, an activity group's rows, a reasoning trace): those are
+ * too heavy to keep mounted behind a `0fr` panel, so instead of snapping in
+ * they fade and settle 4px down over the disclosure's own 200ms. One shot,
+ * opacity and transform only, and it plays on mount alone, so output that
+ * streams into an open body never re-animates.
+ */
+@keyframes ac-unfold {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* `backwards`, not `both`: once settled the body keeps no transform, which
+   would otherwise make it the containing block of anything fixed inside. */
+.ac-unfold {
+  animation: ac-unfold var(--ac-dur-base) var(--ac-ease-out) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ac-unfold {
+    animation: none;
+  }
+}
+
 /* ===========================================================================
  * 6. Interaction
  * ======================================================================== */
@@ -703,7 +734,8 @@
 /*
  * `.ac-reveal` — a control that only appears on row hover or keyboard focus
  * (copy buttons, per-row actions). Always reachable by keyboard, and always
- * visible on a coarse pointer, where there is no hover to reveal it.
+ * visible on a coarse pointer or a device that cannot hover (a stylus tablet,
+ * a phone with a fine-pointer UA), where there is no hover to reveal it.
  */
 .ac-reveal {
   opacity: 0;
@@ -717,7 +749,7 @@
   opacity: 1;
 }
 
-@media (pointer: coarse) {
+@media (pointer: coarse), (hover: none) {
   .ac-reveal {
     opacity: 1;
   }

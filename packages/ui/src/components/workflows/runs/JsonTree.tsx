@@ -73,7 +73,7 @@ export const CopyAction: React.FC<{
       className={cn(
         "inline-flex shrink-0 items-center gap-1.5 rounded-md border border-neutral-700/80 px-2 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
         FOCUS_RING,
-        sheet ? "h-10 px-3" : "h-7",
+        sheet ? "h-10 px-3" : "h-7 coarse:h-10",
         className
       )}
     >
@@ -143,7 +143,7 @@ const Row: React.FC<RowProps> = (props) => {
         className={cn(
           "flex w-full min-w-0 items-center gap-1.5 rounded-md pr-2 text-left font-mono text-[12px] leading-5 transition-colors",
           FOCUS_RING,
-          sheet ? "min-h-10" : "min-h-[26px]",
+          sheet ? "min-h-10" : "min-h-[26px] coarse:min-h-10",
           selected ? "bg-neutral-800 ring-1 ring-inset ring-neutral-700" : "hover:bg-neutral-800/50"
         )}
       >
@@ -184,7 +184,7 @@ const Row: React.FC<RowProps> = (props) => {
                 className={cn(
                   "w-full rounded-md text-left text-xs text-neutral-400 hover:bg-neutral-800/50 hover:text-neutral-200",
                   FOCUS_RING,
-                  sheet ? "min-h-10" : "min-h-7"
+                  sheet ? "min-h-10" : "min-h-7 coarse:min-h-10"
                 )}
               >
                 Show {Math.min(PAGE, count - shown).toLocaleString("en-US")} more of {count.toLocaleString("en-US")}

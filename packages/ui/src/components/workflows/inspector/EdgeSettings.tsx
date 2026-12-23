@@ -17,6 +17,7 @@ import { ArrowRight, IterationCcw, Minus, Plus, Trash2, X } from "lucide-react";
 
 import { WORKFLOW_LIMITS, workflowHandleLabel, type Workflow, type WorkflowEdgeLoop, type WorkflowProblem } from "@orquester/api";
 
+import { useMediaQuery } from "../../../hooks/use-media-query";
 import { cn } from "../../../lib/cn";
 import {
   clampMaxLoops,
@@ -59,12 +60,12 @@ export const LoopLimitStepper: React.FC<{
   const { min, max } = WORKFLOW_LIMITS.loops;
   const button = cn(
     "inline-flex shrink-0 items-center justify-center rounded-md border border-neutral-800 text-neutral-300 transition-colors",
-    "hover:border-neutral-700 hover:bg-neutral-800/60 hover:text-neutral-50 disabled:pointer-events-none disabled:opacity-35",
+    "hover:border-neutral-700 hover:bg-neutral-800/60 hover:text-neutral-50 active:bg-neutral-800 disabled:pointer-events-none disabled:opacity-35",
     FOCUS_RING,
     sheet ? "h-11 w-11" : "h-8 w-8"
   );
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-1.5">
       <button type="button" aria-label="One loop fewer" disabled={disabled || value <= min} onClick={() => onValue(clampMaxLoops(value - 1))} className={button}>
         <Minus size={sheet ? 18 : 14} aria-hidden />
       </button>
@@ -93,7 +94,7 @@ export const LoopLimitStepper: React.FC<{
       <button type="button" aria-label="One loop more" disabled={disabled || value >= max} onClick={() => onValue(clampMaxLoops(value + 1))} className={button}>
         <Plus size={sheet ? 18 : 14} aria-hidden />
       </button>
-      <span className={cn("pl-1 text-neutral-500", sheet ? "text-[13px]" : "text-[12px]")}>
+      <span className={cn("min-w-0 pl-1 text-neutral-500", sheet ? "text-[13px]" : "text-[12px]")}>
         {value === 1 ? "time per run" : "times per run"} · {min}–{max}
       </span>
     </div>
@@ -156,15 +157,18 @@ export const EdgeDetails: React.FC<EdgeDetailsProps> = ({ workflow, edgeId, prob
       <button
         type="button"
         onClick={() => onSelectNode(id)}
+        title={fallback}
         className={cn("max-w-full truncate rounded font-medium text-neutral-100 underline-offset-2 hover:underline", FOCUS_RING, sheet && "min-h-10")}
       >
         {fallback}
       </button>
     ) : (
-      <span className="truncate font-medium text-neutral-100">{fallback}</span>
+      <span className="min-w-0 truncate font-medium text-neutral-100" title={fallback}>
+        {fallback}
+      </span>
     );
   const action = cn(
-    "inline-flex items-center justify-center gap-1.5 rounded-md px-3 font-medium transition-colors disabled:pointer-events-none disabled:opacity-40",
+    "inline-flex max-w-full items-center justify-center gap-1.5 rounded-md px-3 font-medium transition-colors disabled:pointer-events-none disabled:opacity-40",
     FOCUS_RING,
     sheet ? "h-11 text-[14px]" : "h-8 text-xs"
   );
@@ -205,7 +209,7 @@ export const EdgeDetails: React.FC<EdgeDetailsProps> = ({ workflow, edgeId, prob
                   <button
                     type="button"
                     onClick={() => onChange((current) => convertToOrdinary(current, edgeId))}
-                    className={cn(action, "border border-neutral-700 text-neutral-100 hover:bg-neutral-800")}
+                    className={cn(action, "border border-neutral-700 text-neutral-100 hover:bg-neutral-800 active:bg-neutral-700/70")}
                   >
                     Make it an ordinary connection
                   </button>
@@ -221,7 +225,7 @@ export const EdgeDetails: React.FC<EdgeDetailsProps> = ({ workflow, edgeId, prob
                 type="button"
                 disabled={conversion.toLoop !== null}
                 onClick={() => onChange((current) => convertToLoop(current, edgeId))}
-                className={cn(action, "bg-neutral-100 text-neutral-900 hover:bg-neutral-50")}
+                className={cn(action, "bg-neutral-100 text-neutral-900 hover:bg-neutral-50 active:bg-neutral-200")}
               >
                 <IterationCcw size={sheet ? 16 : 13} aria-hidden />
                 Make it a loop (max {WORKFLOW_LIMITS.defaultLoop.maxLoops})
@@ -232,7 +236,7 @@ export const EdgeDetails: React.FC<EdgeDetailsProps> = ({ workflow, edgeId, prob
         ) : null}
 
         <div className="border-t border-neutral-800 pt-3">
-          <button type="button" onClick={onDelete} className={cn(action, "text-danger hover:bg-danger-soft/30")}>
+          <button type="button" onClick={onDelete} className={cn(action, "text-danger hover:bg-danger-soft/30 active:bg-danger-soft/50")}>
             <Trash2 size={sheet ? 16 : 13} aria-hidden />
             {edge.loop ? "Delete loop" : "Delete connection"}
           </button>
@@ -249,8 +253,13 @@ export const EdgeInspector: React.FC<
   }
 > = ({ onClose, ...props }) => {
   const edge = props.workflow.edges.find((candidate) => candidate.id === props.edgeId);
+  // A touch screen wide enough for the desktop column (a tablet in landscape) gets the sheet's finger sizes.
+  const coarse = useMediaQuery("(pointer: coarse)");
   return (
-    <section aria-label={edge?.loop ? "Loop settings" : "Connection settings"} className="flex min-h-0 flex-1 flex-col">
+    <section
+      aria-label={edge?.loop ? "Loop settings" : "Connection settings"}
+      className={cn("flex min-h-0 flex-1 flex-col", coarse && "wf-touch")}
+    >
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-800 px-3">
         <span
           aria-hidden
@@ -266,8 +275,8 @@ export const EdgeInspector: React.FC<
           <X size={15} />
         </IconButton>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        <EdgeDetails {...props} />
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+        <EdgeDetails {...props} sheet={coarse} />
       </div>
     </section>
   );

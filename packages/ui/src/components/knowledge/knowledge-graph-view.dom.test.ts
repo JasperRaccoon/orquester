@@ -220,14 +220,13 @@ describe("the Graph view", () => {
     const chipClasses = classes(chips);
 
     // The chips never share a line squeezed narrower than a chip (they spilled under the toggle).
-    assert.ok(chipClasses.has("md:min-w-[12rem]"), "never narrower than its widest chip");
-    assert.ok(!chipClasses.has("flex-1") && !chipClasses.has("flex-wrap"), "grows and wraps only on a wide bar");
-    // On a phone: their own last line, one row that scrolls sideways.
-    for (const name of ["max-md:order-last", "max-md:basis-full", "max-md:flex-nowrap", "max-md:overflow-x-auto"]) assert.ok(chipClasses.has(name), name);
-    assert.ok([...chips.querySelectorAll("button")].every((chip) => classes(chip).has("shrink-0") && classes(chip).has("max-md:min-h-8")), "chips keep their width and a ~32 px touch height");
+    assert.ok(chipClasses.has("min-w-[12rem]"), "never narrower than its widest chip");
+    // In a narrow view: their own last line, one row that scrolls sideways.
+    for (const name of ["order-8", "[@container(width<40rem)]:basis-full", "[@container(width<40rem)]:flex-nowrap", "[@container(width<40rem)]:overflow-x-auto"]) assert.ok(chipClasses.has(name), name);
+    assert.ok([...chips.querySelectorAll("button")].every((chip) => classes(chip).has("shrink-0") && classes(chip).has("coarse:min-h-8")), "chips keep their width and a ~32 px touch height");
 
-    // The search takes the phone's whole first line.
-    assert.ok(classes(input().parentElement).has("max-md:w-full"));
+    // The search fills the narrow view's first line beside the graph menu.
+    assert.ok(classes(input().parentElement).has("[@container(width<40rem)]:flex-1"));
     // The layer switch never wraps its options.
     const layer = doc().querySelector('[role="radiogroup"][aria-label="Layer"]');
     assert.ok(classes(layer).has("flex-nowrap") && classes(layer).has("shrink-0"));

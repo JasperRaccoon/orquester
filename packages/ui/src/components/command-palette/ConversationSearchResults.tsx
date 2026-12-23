@@ -80,7 +80,7 @@ export function ConversationSearchResults({
               tabIndex={-1}
               onMouseDown={(event) => event.preventDefault()}
               onClick={onRetry}
-              className="rounded-md border border-neutral-800 px-2 py-0.5 text-[11px] text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 focus:outline-none"
+              className="rounded-md border border-neutral-800 px-2 py-0.5 text-[11px] text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 focus:outline-none coarse:px-3 coarse:py-2"
             >
               Try again
             </button>
@@ -108,7 +108,7 @@ export function ConversationSearchResults({
                 onMouseEnter={() => onHover(index)}
                 onClick={() => onSelect(row)}
                 className={cn(
-                  "flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors",
+                  "flex w-full min-w-0 items-start gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors coarse:py-3",
                   selected ? "bg-neutral-800 text-neutral-100" : "text-neutral-300 hover:bg-neutral-800/60"
                 )}
               >
@@ -173,7 +173,7 @@ export function ConversationSearchChip({
       onMouseDown={(event) => event.preventDefault()}
       onClick={onToggle}
       className={cn(
-        "flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] transition-colors focus:outline-none",
+        "flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] transition-colors focus:outline-none coarse:h-9 coarse:px-2.5",
         active
           ? "border-neutral-600 bg-neutral-800 text-neutral-100"
           : "border-neutral-800 text-neutral-500 hover:border-neutral-700 hover:text-neutral-300"

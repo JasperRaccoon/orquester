@@ -111,7 +111,7 @@ const LogViewerView: React.FC<LogViewerViewProps> = ({
                 className={cn(
                   "rounded px-2.5 font-mono text-[11px] transition-colors",
                   FOCUS_RING,
-                  sheet ? "h-10" : "h-6",
+                  sheet ? "h-10" : "h-6 coarse:h-10",
                   stream === option ? "bg-neutral-700/70 text-neutral-50" : "text-neutral-400 hover:text-neutral-200"
                 )}
               >
@@ -146,11 +146,11 @@ const LogViewerView: React.FC<LogViewerViewProps> = ({
             className={cn(
               "inline-flex items-center gap-1.5 rounded-md px-2 text-xs text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 disabled:opacity-60",
               FOCUS_RING,
-              sheet ? "h-10" : "h-6"
+              sheet ? "h-10" : "h-6 coarse:h-10"
             )}
           >
             {downloading ? (
-              <Loader2 size={13} aria-hidden className="animate-spin" />
+              <Loader2 size={13} aria-hidden className="motion-safe:animate-spin" />
             ) : (
               <Download size={13} aria-hidden />
             )}
@@ -179,7 +179,7 @@ const LogViewerView: React.FC<LogViewerViewProps> = ({
             </pre>
           ) : loading ? (
             <p className="flex items-center gap-1.5 text-xs text-neutral-500">
-              <Loader2 size={12} aria-hidden className="animate-spin" />
+              <Loader2 size={12} aria-hidden className="motion-safe:animate-spin" />
               Reading the log…
             </p>
           ) : error ? null : (
@@ -200,7 +200,7 @@ const LogViewerView: React.FC<LogViewerViewProps> = ({
             className={cn(
               "absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-neutral-700 bg-neutral-900/95 px-3 text-xs text-neutral-200 shadow-lg shadow-black/30 backdrop-blur hover:bg-neutral-800",
               FOCUS_RING,
-              sheet ? "h-10" : "h-7"
+              sheet ? "h-10" : "h-7 coarse:h-10"
             )}
           >
             <ArrowDown size={13} aria-hidden />

@@ -361,7 +361,7 @@ export const PhoneEditor: React.FC<PhoneEditorProps> = (props) => {
               >
                 <Cable size={17} aria-hidden className="shrink-0 text-info" />
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13.5px] font-medium leading-5 text-neutral-50">{prompt}</div>
+                  <div className="text-[13.5px] font-medium leading-5 text-neutral-50 [overflow-wrap:anywhere]">{prompt}</div>
                   <div className={tapConnect.refusal ? "text-xs leading-4 text-warn" : "text-xs leading-4 text-neutral-400"}>
                     {tapConnect.refusal ?? "Tap a highlighted block"}
                   </div>
@@ -369,7 +369,7 @@ export const PhoneEditor: React.FC<PhoneEditorProps> = (props) => {
                 <button
                   type="button"
                   onClick={() => onTapConnect({ type: "cancel" })}
-                  className="flex h-10 shrink-0 items-center gap-1 rounded-xl px-3 text-[13px] font-medium text-neutral-200 active:bg-neutral-800"
+                  className="flex h-10 shrink-0 items-center gap-1 rounded-xl px-3 text-[13px] font-medium text-neutral-200 transition-colors hover:bg-neutral-800/60 active:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
                 >
                   <X size={15} aria-hidden /> Cancel
                 </button>
@@ -380,8 +380,11 @@ export const PhoneEditor: React.FC<PhoneEditorProps> = (props) => {
       )}
 
       {toast ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-[84px] z-30 flex justify-center px-4">
-          <div role="status" className="rounded-full border border-neutral-800 bg-neutral-900/95 px-4 py-2 text-[13px] text-neutral-100 shadow-lg shadow-black/40">
+        <div className="pointer-events-none absolute inset-x-0 bottom-[84px] z-30 flex justify-center px-4 short:bottom-[64px]">
+          <div
+            role="status"
+            className="wf-toast max-w-full rounded-2xl border border-neutral-800 bg-neutral-900/95 px-4 py-2 text-center text-[13px] text-neutral-100 shadow-lg shadow-black/40 [overflow-wrap:anywhere]"
+          >
             {toast}
           </div>
         </div>

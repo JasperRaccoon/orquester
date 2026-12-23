@@ -128,18 +128,20 @@ export const PickComposeSheet: React.FC<{
   };
 
   return (
-    <div className="absolute inset-x-0 bottom-0 z-10 border-t border-neutral-800 bg-neutral-900 shadow-2xl shadow-black/40">
-      <div className="flex items-center gap-2 px-3 pb-1.5 pt-2">
-        <span className="text-[10px] font-medium uppercase tracking-wider text-neutral-500">
+    // Capped to the tab's height and scrollable as a whole: on a phone in
+    // landscape the browser area is ~250px tall, less than the sheet's content.
+    <div className="absolute inset-x-0 bottom-0 z-10 flex max-h-full flex-col overflow-y-auto overscroll-contain border-t border-neutral-800 bg-neutral-900 shadow-2xl shadow-black/40">
+      <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5 pt-2">
+        <span className="min-w-0 truncate text-[10px] font-medium uppercase tracking-wider text-neutral-500">
           Design feedback{payloads.length > 1 ? ` · ${payloads.length} elements` : ""}
         </span>
         <div className="flex-1" />
-        <IconButton label="Dismiss" onClick={onClose}>
+        <IconButton label="Dismiss" onClick={onClose} className="coarse:h-10 coarse:w-10">
           <X size={14} />
         </IconButton>
       </div>
 
-      <div className="max-h-40 space-y-1.5 overflow-y-auto px-3">
+      <div className="max-h-40 shrink-0 space-y-1.5 overflow-y-auto px-3 short:max-h-24">
         {payloads.map((payload, i) => (
           <div
             key={`${payload.target.selector}-${i}`}
@@ -149,22 +151,23 @@ export const PickComposeSheet: React.FC<{
               <img
                 src={`data:image/png;base64,${payload.screenshotBase64}`}
                 alt="Picked element"
-                className="max-h-16 max-w-[104px] rounded border border-neutral-800 object-contain"
+                className="max-h-16 max-w-[104px] shrink-0 rounded border border-neutral-800 object-contain max-sm:max-w-[72px]"
               />
             )}
             <div className="min-w-0 flex-1">
-              <div className="truncate font-mono text-xs text-neutral-200">{payload.target.selector}</div>
+              <div className="truncate font-mono text-xs text-neutral-200" title={payload.target.selector}>{payload.target.selector}</div>
               {payload.target.reactSource && (
-                <div className="truncate font-mono text-[11px] text-neutral-500">{payload.target.reactSource}</div>
+                <div className="truncate font-mono text-[11px] text-neutral-500" title={payload.target.reactSource}>{payload.target.reactSource}</div>
               )}
-              <div className="truncate text-[11px] text-neutral-600">{payload.target.elementPath}</div>
+              <div className="truncate text-[11px] text-neutral-500" title={payload.target.elementPath}>{payload.target.elementPath}</div>
             </div>
             {payloads.length > 1 && (
               <button
                 type="button"
                 aria-label="Remove element"
+                title="Remove element"
                 onClick={() => onRemove(i)}
-                className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+                className="-m-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:w-10"
               >
                 <X size={13} />
               </button>
@@ -173,8 +176,9 @@ export const PickComposeSheet: React.FC<{
         ))}
       </div>
 
-      <div className="px-3 pt-2">
+      <div className="shrink-0 px-3 pt-2">
         <textarea
+          aria-label="Comment for the agent"
           value={comment}
           onChange={(e) => setComment(e.target.value)}
           placeholder={payloads.length === 1
@@ -182,22 +186,24 @@ export const PickComposeSheet: React.FC<{
             : `What should the agent do with these ${payloads.length} elements?`}
           rows={2}
           className={cn(
-            "w-full resize-none rounded-md border border-neutral-700 bg-neutral-950 px-2.5 py-1.5 text-sm",
+            // 16px on phones: a smaller field makes iOS zoom the page on focus.
+            "w-full resize-none rounded-md border border-neutral-700 bg-neutral-950 px-2.5 py-1.5 text-base sm:text-sm",
             "text-neutral-100 placeholder:text-neutral-500",
             "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
           )}
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1.5">
-        <div className="flex rounded-md border border-neutral-700 p-0.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1.5">
+        <div className="flex rounded-md border border-neutral-700 p-0.5" role="group" aria-label="Intent">
           {(["fix", "change", "question"] as const).map((i) => (
             <button
               key={i}
               type="button"
+              aria-pressed={intent === i}
               onClick={() => setIntent(i)}
               className={cn(
-                "rounded px-2.5 py-1 text-xs capitalize transition-colors",
+                "rounded px-2.5 py-1 text-xs capitalize transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-3 coarse:py-2",
                 intent === i ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:text-neutral-200"
               )}
             >
@@ -205,22 +211,24 @@ export const PickComposeSheet: React.FC<{
             </button>
           ))}
         </div>
-        <Button variant="outline" size="sm" onClick={onPickAnother} disabled={sending}>
+        <Button variant="outline" size="sm" onClick={onPickAnother} disabled={sending} className="coarse:h-9">
           <Crosshair size={12} /> Pick another
         </Button>
-        <div className="flex-1" />
+        <div className="hidden flex-1 sm:block" />
+        {/* Phones: the target and Send share their own row, the select taking the room. */}
         <select
           value={targetId}
+          aria-label="Send to agent"
           onChange={(e) => setTargetId(e.target.value)}
           className={cn(
-            "h-7 max-w-[40%] rounded-md border border-neutral-700 bg-neutral-900 px-2 text-xs text-neutral-200",
+            "h-9 min-w-0 flex-1 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-base text-neutral-200 sm:h-7 sm:max-w-[40%] sm:flex-none sm:text-xs",
             "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
           )}
         >
           {agents.length === 0 && <option value="">No agent session</option>}
           {agents.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}
         </select>
-        <Button size="sm" disabled={!targetId || sending} onClick={() => void sendToAgent()}>
+        <Button size="sm" disabled={!targetId || sending} onClick={() => void sendToAgent()} className="shrink-0 coarse:h-9">
           <Send size={12} />{" "}
           {sending
             ? targetIsChat
@@ -242,7 +250,7 @@ export const PickComposeSheet: React.FC<{
           <UploadProgressBar progress={progress} label="Attaching screenshots" />
         </div>
       )}
-      {error && <div className="px-3 pb-2 text-xs text-danger">{error}</div>}
+      {error && <div role="alert" className="px-3 pb-2 text-xs text-danger">{error} — check the agent is still running, then try again.</div>}
     </div>
   );
 };

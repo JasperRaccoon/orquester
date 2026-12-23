@@ -92,14 +92,19 @@ export const WorkflowsPanelView: React.FC<WorkflowsPanelViewProps> = (props) => 
   const showEmpty = props.status === "loaded" && props.total === 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 space-y-2 px-3 pb-2 pt-1">
+    // A short (landscape phone) panel scrolls as one: with the search, the
+    // filters, a notice and the Secrets row each holding their own height,
+    // the list alone would be left a sliver.
+    <div className="flex min-h-0 flex-1 flex-col short:overflow-y-auto short:overscroll-contain">
+      <div className="shrink-0 space-y-2 px-3 pb-2 pt-1 short:space-y-1.5 short:pb-1.5">
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
             <RailSearchInput
               value={props.query}
               onChange={props.onQueryChange}
-              placeholder="Search workflows…"
+              // Short: the panel title already says what is searched, and at the
+              // sidebar's width a longer hint was cut to "Search wo…".
+              placeholder="Search…"
               label="Search workflows"
             />
           </div>
@@ -107,7 +112,7 @@ export const WorkflowsPanelView: React.FC<WorkflowsPanelViewProps> = (props) => 
             type="button"
             onClick={props.onNew}
             title="New workflow"
-            className={cn("shrink-0 rounded-lg px-2.5", sheet ? "h-10" : "h-9")}
+            className={cn("shrink-0 rounded-lg px-2.5", sheet ? "h-10" : "h-9 coarse:h-10")}
           >
             <Plus size={14} aria-hidden />
             New
@@ -125,7 +130,7 @@ export const WorkflowsPanelView: React.FC<WorkflowsPanelViewProps> = (props) => 
       <div
         aria-label="Automated workflows"
         aria-busy={props.status === "loading" ? true : undefined}
-        className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 pb-3"
+        className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 pb-3 short:flex-none short:overflow-visible"
       >
         {props.loadError !== null && props.status === "loaded" ? (
           <div className="flex items-center gap-2 px-0.5 text-xs text-neutral-500">
@@ -133,7 +138,7 @@ export const WorkflowsPanelView: React.FC<WorkflowsPanelViewProps> = (props) => 
             <button
               type="button"
               onClick={props.onRetry}
-              className="shrink-0 rounded px-1 text-neutral-300 underline-offset-2 hover:underline"
+              className="-my-1 shrink-0 rounded px-1.5 py-1 text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10"
             >
               Retry
             </button>
@@ -191,15 +196,15 @@ export const WorkflowsPanelView: React.FC<WorkflowsPanelViewProps> = (props) => 
         <NoticeCard notice={props.notice} sheet={sheet} onAction={props.onNoticeAction} onDismiss={props.onDismissNotice} />
       ) : null}
 
-      <div className="shrink-0 border-t border-neutral-800 px-3 py-2.5">
+      <div className="shrink-0 border-t border-neutral-800 px-3 py-2.5 short:py-1.5">
         <Button
           type="button"
           variant="ghost"
           onClick={props.onSecrets}
-          className={cn("w-full justify-start gap-2 text-neutral-400", sheet ? "h-10" : "h-8")}
+          className={cn("w-full min-w-0 justify-start gap-2 text-neutral-400", sheet ? "h-10" : "h-8 coarse:h-10")}
         >
-          <KeyRound size={14} aria-hidden />
-          Secrets
+          <KeyRound size={14} aria-hidden className="shrink-0" />
+          <span className="shrink-0">Secrets</span>
           <span className="ml-auto min-w-0 truncate text-[11px] font-normal text-neutral-500">write-only values</span>
         </Button>
       </div>
@@ -240,8 +245,8 @@ const StarterEmptyState: React.FC<{
   onBlank: () => void;
   onTemplate: (id: WorkflowTemplateId) => void;
 }> = ({ sheet, projectAvailable, creating, onBlank, onTemplate }) => (
-  <div className="flex flex-col items-center px-1 pb-2 pt-6 text-center">
-    <div className="relative mb-4">
+  <div className="flex flex-col items-center px-1 pb-2 pt-6 text-center short:pt-3">
+    <div className="relative mb-4 short:mb-3">
       <span className="absolute -inset-3 rounded-3xl bg-neutral-800/30 blur-md" aria-hidden />
       <span
         aria-hidden
@@ -254,12 +259,12 @@ const StarterEmptyState: React.FC<{
     <p className="mt-1.5 max-w-[17rem] text-xs leading-5 text-neutral-500">
       Chain agents, scripts and checks — on a schedule, on a git event, or whenever you press Run.
     </p>
-    <Button type="button" onClick={onBlank} className={cn("mt-4 w-full max-w-[17rem]", sheet ? "h-10" : "h-9")}>
+    <Button type="button" onClick={onBlank} className={cn("mt-4 w-full max-w-[17rem]", sheet ? "h-10" : "h-9 coarse:h-10")}>
       <Plus size={14} aria-hidden />
       Start from scratch
     </Button>
 
-    <div className="mt-6 w-full space-y-1.5 text-left">
+    <div className="mt-6 w-full space-y-1.5 text-left short:mt-4">
       <div className="px-0.5 text-[10px] font-medium uppercase tracking-wider text-neutral-500">Starters</div>
       {WORKFLOW_TEMPLATES.map((template) => {
         const Icon = TEMPLATE_ICONS[template.id];
@@ -273,7 +278,7 @@ const StarterEmptyState: React.FC<{
             onClick={() => onTemplate(template.id)}
             className={cn(
               "group flex w-full items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-900/40 px-3 text-left transition-colors",
-              "hover:border-neutral-700 hover:bg-neutral-900/80 disabled:cursor-not-allowed disabled:opacity-50",
+              "can-hover:hover:border-neutral-700 can-hover:hover:bg-neutral-900/80 active:bg-neutral-900/80 disabled:cursor-not-allowed disabled:opacity-50",
               "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
               sheet ? "min-h-14 py-2.5" : "min-h-12 py-2"
             )}
@@ -285,13 +290,15 @@ const StarterEmptyState: React.FC<{
               {busy ? <Loader2 size={15} className="animate-spin" /> : <Icon size={15} />}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] font-medium text-neutral-100">{template.title}</span>
+              <span title={template.title} className="block truncate text-[13px] font-medium text-neutral-100">
+                {template.title}
+              </span>
               <span className="line-clamp-2 block text-xs leading-4 text-neutral-500">{template.description}</span>
             </span>
             <ArrowRight
               size={14}
               aria-hidden
-              className="shrink-0 text-neutral-600 transition-colors group-hover:text-neutral-300"
+              className="shrink-0 text-neutral-600 transition-[color,transform] duration-150 can-hover:group-hover:translate-x-0.5 can-hover:group-hover:text-neutral-300 motion-reduce:transition-none"
             />
           </button>
         );
@@ -307,7 +314,9 @@ const NoticeCard: React.FC<{
   onAction: () => void;
   onDismiss: () => void;
 }> = ({ notice, sheet, onAction, onDismiss }) => (
-  <div className="shrink-0 px-3 pb-2.5">
+  // Capped and scrolling: a long notice on a short (landscape phone) panel
+  // would otherwise push the footer rows over the server switcher below.
+  <div className="max-h-[40%] shrink-0 overflow-y-auto overscroll-contain px-3 pb-2.5 short:max-h-none short:overflow-visible">
     <div
       role={notice.tone === "error" ? "alert" : "status"}
       className={cn(
@@ -325,7 +334,7 @@ const NoticeCard: React.FC<{
           {notice.text}
         </p>
         {notice.action === "run-anyway" ? (
-          <Button type="button" size="sm" onClick={onAction} className={cn(sheet && "h-10")}>
+          <Button type="button" size="sm" onClick={onAction} className={cn(sheet ? "h-10" : "coarse:h-10")}>
             <Play size={11} aria-hidden className="fill-current" />
             Run anyway
           </Button>
@@ -337,7 +346,8 @@ const NoticeCard: React.FC<{
         title="Dismiss"
         className={cn(
           "inline-flex shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200",
-          sheet ? "h-10 w-10" : "h-6 w-6"
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+          sheet ? "h-10 w-10" : "h-6 w-6 coarse:-my-2 coarse:h-10 coarse:w-10"
         )}
       >
         <X size={13} aria-hidden />

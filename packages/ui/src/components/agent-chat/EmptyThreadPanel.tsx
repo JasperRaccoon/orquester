@@ -30,26 +30,30 @@ export const EmptyThreadPanel: React.FC<{
   const adapter = entry?.chat?.adapter;
   const agentName = entry?.name ?? agentRefId;
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-1 pt-4" style={{ minHeight: 0 }}>
-      <div className="mb-5 flex shrink-0 items-center justify-center gap-3">
-        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-neutral-900 text-neutral-200">
+    <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-1 flex-col px-1 pt-4 short:pt-1" style={{ minHeight: 0 }}>
+      {/* On a phone on its side the composer takes most of the height: the
+          header shrinks to one compact line so the list keeps some room. */}
+      <div className="mb-5 flex min-w-0 shrink-0 items-center justify-center gap-3 short:mb-2 short:gap-2">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-neutral-900 text-neutral-200 short:h-7 short:w-7 short:rounded-lg">
           {getRegistryIcon("agent", agentRefId, 22)}
         </span>
-        <h2 className="text-xl font-semibold tracking-tight text-neutral-100">{agentName}</h2>
+        <h2 className="min-w-0 truncate text-xl font-semibold tracking-tight text-neutral-100 short:text-base" title={agentName}>
+          {agentName}
+        </h2>
       </div>
       <p className="shrink-0 text-sm font-medium text-neutral-200">Recent conversations</p>
-      <p className="mb-2 mt-0.5 shrink-0 text-xs text-neutral-600">
+      <p className="mb-2 mt-0.5 shrink-0 text-xs text-neutral-500 short:hidden">
         This project&apos;s {agentName} conversations, newest first. Pick one up, or just start typing below.
       </p>
-      <div className="ac-scroll-thin min-h-0 flex-1 overflow-y-auto pr-1">
+      <div className="ac-scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
         <RecentConversationsList
           projectPath={projectPath}
           adapter={adapter}
           limit={EMPTY_PANEL_LIMIT}
           onPicked={() => void closeTab(sessionId)}
           empty={
-            <p className="py-6 text-center text-sm italic text-neutral-600">
-              No {agentName} conversations in this project yet.
+            <p className="py-6 text-center text-sm text-neutral-500 short:py-3">
+              No {agentName} conversations in this project yet. Your first message below starts one.
             </p>
           }
         />

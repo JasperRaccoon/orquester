@@ -55,7 +55,7 @@ const Meter: React.FC<{ pct: number; muted: boolean; className?: string; pace?: 
   >
     <div className="h-1.5 overflow-hidden rounded-full bg-neutral-800">
       <div
-        className={cn("h-full rounded-full transition-[width] duration-500", muted ? "bg-neutral-600" : barClass(pct))}
+        className={cn("h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none", muted ? "bg-neutral-600" : barClass(pct))}
         style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
       />
     </div>

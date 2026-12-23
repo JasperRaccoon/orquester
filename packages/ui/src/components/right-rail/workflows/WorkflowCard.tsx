@@ -145,7 +145,8 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
   const shownTriggers = workflow.triggers.slice(0, 2);
   const hiddenTriggers = workflow.triggers.length - shownTriggers.length;
   const triggerError = workflow.triggers.find((trigger) => trigger.lastError)?.lastError ?? null;
-  const actionHeight = sheet ? "h-10" : "h-7";
+  // One line always: in a narrow panel "Run now" broke onto two.
+  const actionHeight = cn("whitespace-nowrap", sheet ? "h-10" : "h-7 coarse:h-10");
 
   return (
     <article
@@ -175,12 +176,16 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
             aria-expanded={expanded}
             title={expanded ? "Hide recent runs" : "Show recent runs"}
             onClick={props.onToggleExpanded}
-            className={cn("group min-w-0 flex-1 rounded text-left", FOCUS_RING, sheet && "min-h-10")}
+            className={cn("group min-w-0 flex-1 rounded text-left", FOCUS_RING, sheet ? "min-h-10" : "coarse:min-h-10")}
           >
-            <span className="flex min-w-0 items-center gap-1.5">
+            <span className={cn("flex min-w-0 gap-1.5", expanded ? "items-start" : "items-center")}>
+              {/* Cut to one line on the closed card (its tooltip the whole
+                  name); whole on the open one, where a touch screen can read it. */}
               <span
+                title={expanded ? undefined : workflow.name}
                 className={cn(
-                  "truncate text-[13px] font-medium leading-5",
+                  "min-w-0 text-[13px] font-medium leading-5",
+                  expanded ? "[overflow-wrap:anywhere]" : "truncate",
                   workflow.enabled ? "text-neutral-100" : "text-neutral-300"
                 )}
               >
@@ -190,13 +195,18 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
                 size={13}
                 aria-hidden
                 className={cn(
-                  "shrink-0 text-neutral-500 transition-transform group-hover:text-neutral-300 motion-reduce:transition-none",
-                  expanded && "rotate-180"
+                  "shrink-0 text-neutral-500 transition-[color,transform] duration-200 can-hover:group-hover:text-neutral-300 motion-reduce:transition-none",
+                  expanded && "mt-1 rotate-180"
                 )}
               />
             </span>
             {workflow.description ? (
-              <span className="mt-0.5 block truncate text-xs text-neutral-500">{workflow.description}</span>
+              <span
+                title={expanded ? undefined : workflow.description}
+                className={cn("mt-0.5 block text-xs text-neutral-500", expanded ? "[overflow-wrap:anywhere]" : "truncate")}
+              >
+                {workflow.description}
+              </span>
             ) : null}
           </button>
           <RailSwitch
@@ -319,7 +329,7 @@ export const WorkflowCard: React.FC<WorkflowCardProps> = (props) => {
                 title="More actions"
                 className={cn(
                   "inline-flex items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
-                  sheet ? "h-10 w-10" : "h-7 w-7"
+                  sheet ? "h-10 w-10" : "h-7 w-7 coarse:h-10 coarse:w-10"
                 )}
               >
                 <MoreHorizontal size={15} aria-hidden />
@@ -430,7 +440,7 @@ const ProblemsChip: React.FC<{
           "inline-flex max-w-full items-center gap-1 truncate rounded-md border border-danger-900/60 px-1.5 py-px text-[11px] leading-4 text-danger",
           "transition-colors hover:bg-danger-soft/30",
           FOCUS_RING,
-          sheet && "min-h-10 px-2.5",
+          sheet ? "min-h-10 px-2.5" : "coarse:min-h-10 coarse:px-2.5",
           className
         )}
       >
@@ -482,7 +492,7 @@ const ProblemsChip: React.FC<{
               close("edit");
               onEdit();
             }}
-            className={cn("w-full", sheet ? "h-10" : "h-7")}
+            className={cn("w-full", sheet ? "h-10" : "h-7 coarse:h-10")}
           >
             <Pencil size={12} aria-hidden />
             Open the editor
@@ -518,7 +528,11 @@ const RecentRuns: React.FC<{
         ) : list?.status === "error" ? (
           <p className="flex items-center gap-2 px-1.5 py-1.5 text-xs text-neutral-500">
             <span className="min-w-0 flex-1 break-words">{list.error}</span>
-            <button type="button" onClick={onRetry} className="shrink-0 rounded px-1 text-neutral-300 hover:underline">
+            <button
+              type="button"
+              onClick={onRetry}
+              className={cn("shrink-0 rounded px-1.5 text-neutral-300 hover:underline", FOCUS_RING, sheet ? "min-h-10" : "coarse:min-h-10")}
+            >
               Retry
             </button>
           </p>
@@ -540,7 +554,7 @@ const RecentRuns: React.FC<{
                     "flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-left text-xs transition-colors hover:bg-neutral-800/70",
                     "disabled:cursor-not-allowed disabled:hover:bg-transparent",
                     FOCUS_RING,
-                    sheet ? "min-h-10" : "min-h-7"
+                    sheet ? "min-h-10" : "min-h-7 coarse:min-h-10"
                   )}
                 >
                   <RunStatusDot run={run} />

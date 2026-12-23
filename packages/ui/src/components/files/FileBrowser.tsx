@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ChevronDown,
   ChevronRight,
   ClipboardCopy,
   Copy,
@@ -9,7 +8,10 @@ import {
   FilePlus,
   Folder,
   FolderDown,
+  FolderOpen,
   FolderPlus,
+  Loader2,
+  MoreVertical,
   Pencil,
   PenTool,
   RefreshCw,
@@ -42,6 +44,8 @@ import { copyText } from "../../lib/clipboard";
 import { isGlobalPluginEnabled } from "../../lib/plugins-state";
 import { isWhiteboardFile } from "../../lib/whiteboard";
 import { useFileUpload } from "./use-file-upload";
+import { FilePaneStackedContext } from "./FileHeader";
+import { useElementWidth } from "../../hooks/use-element-width";
 import { UploadConflictModal } from "./UploadConflictModal";
 
 // Directory browsing does not need the editor or any of the file viewers.
@@ -64,6 +68,14 @@ const relativeTo = (root: string, path: string) => {
 
 const LONG_PRESS_MS = 500;
 const MOVE_SLOP_PX = 10;
+
+/** The Upload trigger mirrors IconButton: 28px for a mouse, 40px under a finger. */
+const TOOL_BUTTON = "coarse:h-10 coarse:w-10";
+/** Room the row needs for the tree beside a usable file pane (default tree + ~340px). */
+const fitsSideBySide = (width: number) => width >= 600;
+/** Tree indentation per level; tighter when stacked so deep paths keep their names. */
+const INDENT_PX = 12;
+const INDENT_PX_NARROW = 10;
 
 type MenuTarget = { path: string; name: string; kind: "dir" | "file" };
 
@@ -89,11 +101,23 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
   const whiteboardsOn = useAppStore((s) => isGlobalPluginEnabled(s.plugins, EXCALIDRAW_PLUGIN_ID));
   const openWhiteboard = useAppStore((s) => s.openWhiteboard);
   // Persisted tree-pane width, keyed by project path (rootPath). Applied inline
-  // only at md+ so the mobile w-full/hidden master-detail classes still win.
+  // only in the side-by-side layout so the stacked w-full/hidden classes still win.
   const isDesktop = useIsDesktop();
   // The flex row containing the tree pane + seam + content, measured live at drag
   // time so the seam clamp bounds against the real available width.
-  const rowRef = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  // Tree and file side by side only when the row has room for both — not on
+  // the viewport alone: a tablet, a phone held sideways or a grid cell is md+
+  // yet too narrow, so it gets the phone's tree-then-file stack instead.
+  const [measureRow, roomy] = useElementWidth<HTMLDivElement, boolean>(fitsSideBySide);
+  const split = roomy ?? isDesktop;
+  const setRowRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      rowRef.current = node;
+      measureRow(node);
+    },
+    [measureRow]
+  );
   const treeWidth = useAppStore((s) => s.paneSizesByProject[rootPath]?.fileTree) ?? PANE_DEFAULTS.fileTree;
   const setPaneSize = useAppStore((s) => s.setPaneSize);
   const resetPaneSize = useAppStore((s) => s.resetPaneSize);
@@ -525,7 +549,7 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
         { label: "New Folder", icon: <FolderPlus size={14} />, onClick: () => startCreate(menu.dir, "dir") },
         { label: "Upload Files…", icon: <Upload size={14} />, onClick: () => pickUpload(menu.dir, "files") },
         { label: "Upload Folder…", icon: <Upload size={14} />, onClick: () => pickUpload(menu.dir, "folder") },
-        { label: "Refresh", icon: <RefreshCw size={13} />, onClick: () => void loadDir(menu.dir) },
+        { label: "Refresh", icon: <RefreshCw size={14} />, onClick: () => void loadDir(menu.dir) },
         ...(menu.target
           ? [
               ...(whiteboardsOn && menu.target.kind === "file" && isWhiteboardFile(menu.target.name)
@@ -558,290 +582,312 @@ export const FileBrowser: React.FC<{ rootPath: string; active?: boolean; reveal?
                 icon: <Pencil size={14} />,
                 onClick: () => startRename(menu.target!)
               },
-              { label: "Delete", icon: <Trash2 size={14} />, onClick: () => setDeleting(menu.target!) }
+              { label: "Delete", icon: <Trash2 size={14} />, danger: true, onClick: () => setDeleting(menu.target!) }
             ]
           : [])
       ]
     : [];
 
   return (
-    <div ref={rowRef} className="flex h-full min-h-0 bg-neutral-950">
-      <input ref={filesInputRef} type="file" multiple hidden onChange={onInputChange} />
-      <input
-        type="file"
-        hidden
-        onChange={onInputChange}
-        // webkitdirectory isn't in React's input typings — set via ref attrs.
-        ref={(el) => {
-          folderInputRef.current = el;
-          if (el) {
-            el.setAttribute("webkitdirectory", "");
-            el.setAttribute("directory", "");
-          }
-        }}
-      />
-      {/* Tree sub-sidebar (full width on mobile; hidden when a file is open).
-          At md+ the width is controlled inline (the ResizeHandle seam below
-          replaces the desktop border-r); mobile keeps its w-full border-r. */}
-      <div
-        className={cn(
-          "min-h-0 flex-col border-r border-neutral-800 md:flex md:shrink-0",
-          selectedFile ? "hidden md:flex" : "flex w-full"
-        )}
-        // Inline style beats the mobile w-full class, so gate it to desktop. The
-        // maxWidth guard keeps the content pane (and its divider) from collapsing
-        // out of view on a narrow desktop row.
-        style={
-          isDesktop
-            ? { width: treeWidth, maxWidth: `calc(100% - ${PANE_FLEX_RESERVE}px)` }
-            : undefined
-        }
-      >
-        <div className="flex h-9 items-center gap-0.5 border-b border-neutral-800 px-2">
-          <span className="flex-1 truncate text-xs text-neutral-500" title={rootPath}>
-            {baseName(rootPath) || rootPath}
-          </span>
-          {/* Disabled while a search query is active: the create input + inline
-              errors render inside the tree pane, which is hidden during search, so
-              triggering them there would be an invisible dead-end. */}
-          <IconButton
-            label="New file"
-            disabled={searchActive}
-            className="disabled:pointer-events-none disabled:opacity-40"
-            onClick={() => startCreate(rootPath, "file")}
-          >
-            <FilePlus size={14} />
-          </IconButton>
-          <IconButton
-            label="New folder"
-            disabled={searchActive}
-            className="disabled:pointer-events-none disabled:opacity-40"
-            onClick={() => startCreate(rootPath, "dir")}
-          >
-            <FolderPlus size={14} />
-          </IconButton>
-          <AdaptiveMenu
-            title="Upload"
-            align="right"
-            width="w-44"
-            trigger={
-              // A non-button element: AdaptiveMenu/Dropdown wraps the trigger in
-              // its OWN <button>, so an IconButton here would nest <button> in
-              // <button> (invalid HTML + a React warning). Mirror IconButton's
-              // styling on a span instead.
-              <span
-                aria-label="Upload"
-                title="Upload"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100"
-              >
-                <Upload size={14} />
-              </span>
+    <FilePaneStackedContext.Provider value={!split}>
+      <div ref={setRowRef} className="flex h-full min-h-0 bg-neutral-950">
+        <input ref={filesInputRef} type="file" multiple hidden onChange={onInputChange} />
+        <input
+          type="file"
+          hidden
+          onChange={onInputChange}
+          // webkitdirectory isn't in React's input typings — set via ref attrs.
+          ref={(el) => {
+            folderInputRef.current = el;
+            if (el) {
+              el.setAttribute("webkitdirectory", "");
+              el.setAttribute("directory", "");
             }
-          >
-            <DropdownItem icon={<FilePlus size={14} />} onClick={() => pickUpload(rootPath, "files")}>
-              Upload files…
-            </DropdownItem>
-            <DropdownItem icon={<FolderPlus size={14} />} onClick={() => pickUpload(rootPath, "folder")}>
-              Upload folder…
-            </DropdownItem>
-          </AdaptiveMenu>
-          <IconButton label="Refresh" onClick={() => void loadDir(activeDir)}>
-            <RefreshCw size={13} />
-          </IconButton>
-        </div>
-
-        {upload.status?.progress ? (
-          <div className="border-b border-neutral-800 px-3 py-2">
-            <UploadProgressBar progress={upload.status.progress} />
+          }}
+        />
+        {/* Tree sub-sidebar (full width when stacked; hidden there while a file
+            is open). Side by side its width is controlled inline (the
+            ResizeHandle seam below replaces the border-r); stacked keeps w-full. */}
+        <div
+          className={cn(
+            "min-h-0 flex-col border-r border-neutral-800",
+            split ? "flex shrink-0" : selectedFile ? "hidden" : "flex w-full"
+          )}
+          // Inline style beats the stacked w-full class, so gate it to the split.
+          // The maxWidth guard keeps the content pane (and its divider) from
+          // collapsing out of view on a narrow row.
+          style={
+            split
+              ? { width: treeWidth, maxWidth: `calc(100% - ${PANE_FLEX_RESERVE}px)` }
+              : undefined
+          }
+        >
+          <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-neutral-800 pl-2.5 pr-1.5 coarse:h-11 coarse:pr-1">
+            <span className="min-w-0 flex-1 truncate text-xs font-medium text-neutral-500" title={rootPath}>
+              {baseName(rootPath) || rootPath}
+            </span>
+            {/* Disabled while a search query is active: the create input + inline
+                errors render inside the tree pane, which is hidden during search, so
+                triggering them there would be an invisible dead-end. */}
+            <IconButton
+              label="New file"
+              disabled={searchActive}
+              className="disabled:pointer-events-none disabled:opacity-40"
+              onClick={() => startCreate(rootPath, "file")}
+            >
+              <FilePlus size={14} />
+            </IconButton>
+            <IconButton
+              label="New folder"
+              disabled={searchActive}
+              className="disabled:pointer-events-none disabled:opacity-40"
+              onClick={() => startCreate(rootPath, "dir")}
+            >
+              <FolderPlus size={14} />
+            </IconButton>
+            <AdaptiveMenu
+              title="Upload"
+              align="right"
+              width="w-44"
+              trigger={
+                // A non-button element: AdaptiveMenu/Dropdown wraps the trigger in
+                // its OWN <button>, so an IconButton here would nest <button> in
+                // <button> (invalid HTML + a React warning). Mirror IconButton's
+                // styling on a span instead.
+                <span
+                  aria-label="Upload"
+                  title="Upload"
+                  className={cn(
+                    "inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
+                    TOOL_BUTTON
+                  )}
+                >
+                  <Upload size={14} />
+                </span>
+              }
+            >
+              <DropdownItem icon={<FilePlus size={14} />} onClick={() => pickUpload(rootPath, "files")}>
+                Upload files…
+              </DropdownItem>
+              <DropdownItem icon={<FolderPlus size={14} />} onClick={() => pickUpload(rootPath, "folder")}>
+                Upload folder…
+              </DropdownItem>
+            </AdaptiveMenu>
+            <IconButton label="Refresh" onClick={() => void loadDir(activeDir)}>
+              <RefreshCw size={13} />
+            </IconButton>
           </div>
-        ) : upload.status ? (
-          <p
+
+          {upload.status?.progress ? (
+            <div className="border-b border-neutral-800 px-3 py-2">
+              <UploadProgressBar progress={upload.status.progress} />
+            </div>
+          ) : upload.status ? (
+            <p
+              role={upload.status.error ? "alert" : "status"}
+              className={cn(
+                "border-b border-neutral-800 px-3 py-1 text-[11px] [overflow-wrap:anywhere]",
+                upload.status.error ? "text-danger" : "text-neutral-400"
+              )}
+            >
+              {upload.status.text}
+            </p>
+          ) : null}
+
+          {/* Search / quick-open above the tree. When a query is active it grows to
+              fill the pane (its results scroll) and the tree below is hidden. */}
+          <div
             className={cn(
-              "border-b border-neutral-800 px-3 py-1 text-[11px]",
-              upload.status.error ? "text-danger" : "text-neutral-400"
+              "flex min-h-0 flex-col border-b border-neutral-800",
+              searchActive ? "flex-1" : "shrink-0"
             )}
           >
-            {upload.status.text}
-          </p>
-        ) : null}
+            <SearchPanel
+              root={rootPath}
+              regexSearch={regexSearch}
+              onOpenFile={openFromSearch}
+              onActiveChange={onSearchActiveChange}
+            />
+          </div>
 
-        {/* Search / quick-open above the tree. When a query is active it grows to
-            fill the pane (its results scroll) and the tree below is hidden. */}
-        <div
-          className={cn(
-            "flex min-h-0 flex-col border-b border-neutral-800",
-            searchActive ? "flex-1" : "shrink-0"
-          )}
-        >
-          <SearchPanel
-            root={rootPath}
-            regexSearch={regexSearch}
-            onOpenFile={openFromSearch}
-            onActiveChange={onSearchActiveChange}
-          />
+          <div
+            className={cn(
+              "min-h-0 flex-1 overflow-auto py-1",
+              searchActive && "hidden",
+              dropTarget === rootPath && "ring-1 ring-inset ring-neutral-600"
+            )}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              openMenu(e.clientX, e.clientY, rootPath);
+            }}
+            onDragOver={(e) => {
+              if (Array.from(e.dataTransfer.types).includes("Files")) {
+                e.preventDefault();
+                setDropTarget(rootPath);
+              }
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget === e.target) {
+                setDropTarget(null);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              void onDropTo(rootPath, e.dataTransfer);
+            }}
+          >
+            {creating && (
+              <div className="px-2 py-1">
+                <Input
+                  autoFocus
+                  // 16px on mobile (text-base) prevents iOS from zooming on focus.
+                  className="text-base md:text-sm"
+                  placeholder={creating === "dir" ? "folder name" : "file name"}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      const value = e.currentTarget.value.trim();
+                      if (value) void submitCreate(value);
+                    } else if (e.key === "Escape") {
+                      setCreating(null);
+                    }
+                  }}
+                  onBlur={() => setCreating(null)}
+                />
+                <p className="truncate px-1 pt-1 text-[10px] text-neutral-600" title={activeDir}>
+                  in {baseName(activeDir)}/ · Enter to create, Esc to cancel
+                </p>
+              </div>
+            )}
+            {error && (
+              <p role="alert" className="px-3 py-1 text-xs text-danger [overflow-wrap:anywhere]">
+                {error}
+              </p>
+            )}
+            <TreeLevel
+              dir={rootPath}
+              depth={0}
+              indent={split ? INDENT_PX : INDENT_PX_NARROW}
+              childrenByPath={childrenByPath}
+              expanded={expanded}
+              selectedFile={selectedFile}
+              activeDir={activeDir}
+              dropTarget={dropTarget}
+              onToggleDir={toggleDir}
+              onSelectFile={selectFromTree}
+              onOpenMenu={openMenu}
+              onDragTo={setDropTarget}
+              onDropTo={(dir, dt) => void onDropTo(dir, dt)}
+              renaming={renaming}
+              renameError={renameError}
+              renameOnDoubleClick={split}
+              onStartRename={startRename}
+              onSubmitRename={(target, name) => void submitRename(target, name)}
+              onCancelRename={cancelRename}
+              onRenameEdit={() => setRenameError(null)}
+            />
+          </div>
         </div>
 
-        <div
-          className={cn(
-            "min-h-0 flex-1 overflow-auto py-1",
-            searchActive && "hidden",
-            dropTarget === rootPath && "ring-1 ring-inset ring-neutral-600"
-          )}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            openMenu(e.clientX, e.clientY, rootPath);
-          }}
-          onDragOver={(e) => {
-            if (Array.from(e.dataTransfer.types).includes("Files")) {
-              e.preventDefault();
-              setDropTarget(rootPath);
-            }
-          }}
-          onDragLeave={(e) => {
-            if (e.currentTarget === e.target) {
-              setDropTarget(null);
-            }
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            void onDropTo(rootPath, e.dataTransfer);
-          }}
-        >
-          {creating && (
-            <div className="px-2 py-1">
-              <Input
-                autoFocus
-                // 16px on mobile (text-base) prevents iOS from zooming on focus.
-                className="text-base md:text-sm"
-                placeholder={creating === "dir" ? "folder name" : "file name"}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    const value = e.currentTarget.value.trim();
-                    if (value) void submitCreate(value);
-                  } else if (e.key === "Escape") {
-                    setCreating(null);
-                  }
-                }}
-                onBlur={() => setCreating(null)}
+        {/* Draggable seam between tree and content (side by side only). */}
+        <ResizeHandle
+          orientation="vertical"
+          className={split ? undefined : "hidden"}
+          aria-label="Resize file tree"
+          // Disabled when stacked (the handle is display:none there but stays
+          // mounted) and when there is no project to key the size by.
+          disabled={!split || !rootPath}
+          getCurrent={() => useAppStore.getState().paneSizesByProject[rootPath]?.fileTree ?? PANE_DEFAULTS.fileTree}
+          clamp={(px) => clampPaneWidth(px, rowRef.current)}
+          onResize={(px) => setPaneSize(rootPath, "fileTree", px, false)}
+          onCommit={(px) => setPaneSize(rootPath, "fileTree", px)}
+          onReset={() => resetPaneSize(rootPath, "fileTree")}
+        />
+
+        {/* Content pane (full width when stacked and a file is selected) */}
+        <div className={cn("min-w-0 flex-1 flex-col", split || selectedFile ? "flex" : "hidden")}>
+          {selectedFile ? (
+            <LazyBoundary>
+              <FilePreview
+                path={selectedFile}
+                size={selectedSize}
+                jumpToLine={pendingLine ?? undefined}
+                jumpToColumn={pendingColumn ?? undefined}
+                jumpLength={pendingLength ?? undefined}
+                jumpNonce={jumpNonce}
+                archivePreview={archivePreview}
+                onBack={() => setSelectedFile(null)}
               />
-              <p className="px-1 pt-1 text-[10px] text-neutral-600">in {baseName(activeDir)}/</p>
+            </LazyBoundary>
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
+              <FolderOpen size={28} strokeWidth={1.5} className="text-neutral-700" aria-hidden />
+              <p className="text-sm text-neutral-500">Select a file to view its contents</p>
+              <p className="max-w-xs text-xs text-neutral-600">
+                Pick one in the tree, search by name or text, or drop files on the tree to upload them.
+              </p>
             </div>
           )}
-          {error && <p className="px-3 py-1 text-xs text-danger">{error}</p>}
-          <TreeLevel
-            dir={rootPath}
-            depth={0}
-            childrenByPath={childrenByPath}
-            expanded={expanded}
-            selectedFile={selectedFile}
-            activeDir={activeDir}
-            dropTarget={dropTarget}
-            onToggleDir={toggleDir}
-            onSelectFile={selectFromTree}
-            onOpenMenu={openMenu}
-            onDragTo={setDropTarget}
-            onDropTo={(dir, dt) => void onDropTo(dir, dt)}
-            renaming={renaming}
-            renameError={renameError}
-            renameOnDoubleClick={isDesktop}
-            onStartRename={startRename}
-            onSubmitRename={(target, name) => void submitRename(target, name)}
-            onCancelRename={cancelRename}
-            onRenameEdit={() => setRenameError(null)}
-          />
         </div>
-      </div>
 
-      {/* Draggable seam between tree and content (desktop only). */}
-      <ResizeHandle
-        orientation="vertical"
-        className="hidden md:block"
-        aria-label="Resize file tree"
-        // Disabled below md (the handle is display:none there but stays mounted)
-        // and when there is no project to key the size by.
-        disabled={!isDesktop || !rootPath}
-        getCurrent={() => useAppStore.getState().paneSizesByProject[rootPath]?.fileTree ?? PANE_DEFAULTS.fileTree}
-        clamp={(px) => clampPaneWidth(px, rowRef.current)}
-        onResize={(px) => setPaneSize(rootPath, "fileTree", px, false)}
-        onCommit={(px) => setPaneSize(rootPath, "fileTree", px)}
-        onReset={() => resetPaneSize(rootPath, "fileTree")}
-      />
-
-      {/* Content pane (full width on mobile when a file is selected) */}
-      <div
-        className={cn(
-          "min-w-0 flex-1 flex-col",
-          selectedFile ? "flex" : "hidden md:flex"
+        {menu && (
+          <ContextMenu
+            x={menu.x}
+            y={menu.y}
+            items={menuItems}
+            title={menu.target?.name ?? (baseName(menu.dir) || menu.dir)}
+            onClose={() => setMenu(null)}
+          />
         )}
-      >
-        {selectedFile ? (
-          <LazyBoundary>
-            <FilePreview
-              path={selectedFile}
-              size={selectedSize}
-              jumpToLine={pendingLine ?? undefined}
-              jumpToColumn={pendingColumn ?? undefined}
-              jumpLength={pendingLength ?? undefined}
-              jumpNonce={jumpNonce}
-              archivePreview={archivePreview}
-              onBack={() => setSelectedFile(null)}
-            />
-          </LazyBoundary>
-        ) : (
-          <div className="flex flex-1 items-center justify-center text-sm text-neutral-600">
-            Select a file to view its contents
-          </div>
-        )}
-      </div>
-
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />}
-      <UploadConflictModal prompt={upload.conflict} />
-      <ConfirmDialog
-        open={upload.bigFolder !== null}
-        danger={false}
-        title="Upload a large folder?"
-        confirmLabel="Upload"
-        message={
-          upload.bigFolder
-            ? `This will upload ${upload.bigFolder.count.toLocaleString()} files (${Math.round(
-                upload.bigFolder.bytes / (1024 * 1024)
-              ).toLocaleString()} MB). Folders like node_modules can be very large.`
-            : ""
-        }
-        onConfirm={upload.confirmBigFolder}
-        onCancel={upload.cancelBigFolder}
-      />
-      <ConfirmDialog
-        open={deleting !== null}
-        title={deleting?.kind === "dir" ? "Delete folder?" : "Delete file?"}
-        confirmLabel="Delete"
-        message={
-          deleting ? (
-            deleting.kind === "dir" ? (
-              <>
-                Delete folder <code>{deleting.name}</code> and everything inside it? This can&apos;t be
-                undone.
-              </>
+        <UploadConflictModal prompt={upload.conflict} />
+        <ConfirmDialog
+          open={upload.bigFolder !== null}
+          danger={false}
+          title="Upload a large folder?"
+          confirmLabel="Upload"
+          message={
+            upload.bigFolder
+              ? `This will upload ${upload.bigFolder.count.toLocaleString()} files (${Math.round(
+                  upload.bigFolder.bytes / (1024 * 1024)
+                ).toLocaleString()} MB). Folders like node_modules can be very large.`
+              : ""
+          }
+          onConfirm={upload.confirmBigFolder}
+          onCancel={upload.cancelBigFolder}
+        />
+        <ConfirmDialog
+          open={deleting !== null}
+          title={deleting?.kind === "dir" ? "Delete folder?" : "Delete file?"}
+          confirmLabel="Delete"
+          message={
+            deleting ? (
+              deleting.kind === "dir" ? (
+                <>
+                  Delete folder <code>{deleting.name}</code> and everything inside it? This can&apos;t be
+                  undone.
+                </>
+              ) : (
+                <>
+                  Delete <code>{deleting.name}</code>? This can&apos;t be undone.
+                </>
+              )
             ) : (
-              <>
-                Delete <code>{deleting.name}</code>? This can&apos;t be undone.
-              </>
+              ""
             )
-          ) : (
-            ""
-          )
-        }
-        onConfirm={() => void confirmDelete()}
-        onCancel={() => setDeleting(null)}
-      />
-    </div>
+          }
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => setDeleting(null)}
+        />
+      </div>
+    </FilePaneStackedContext.Provider>
   );
 };
 
 interface TreeLevelProps {
   dir: string;
   depth: number;
+  /** Pixels of indentation per level. */
+  indent: number;
   childrenByPath: Record<string, FsEntry[]>;
   expanded: Set<string>;
   selectedFile: string | null;
@@ -860,7 +906,7 @@ interface TreeLevelProps {
   /** Clears a stale conflict message as soon as the user edits the name. */
   onRenameEdit: () => void;
   /**
-   * Whether double-clicking a name starts a rename. Off below md: there a
+   * Whether double-clicking a name starts a rename. Off when stacked: there a
    * double-tap has already opened the file and hidden the tree pane, which
    * would strand an invisible rename input (long-press → Rename covers touch).
    */
@@ -878,13 +924,30 @@ const TreeLevel: React.FC<TreeLevelProps> = (props) => {
       pressTimer.current = null;
     }
   };
+  // Lines up a placeholder with the names one level down.
+  const placeholderIndent = 8 + props.depth * props.indent + 13 + 6;
   if (!entries) {
-    return props.depth === 0 ? (
-      <p className="px-3 py-2 text-xs text-neutral-600">Loading…</p>
-    ) : null;
+    return (
+      <p
+        className="flex items-center gap-1.5 py-1.5 pr-3 text-xs text-neutral-600"
+        style={{ paddingLeft: props.depth === 0 ? 12 : placeholderIndent }}
+      >
+        <Loader2 size={12} className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
+        Loading…
+      </p>
+    );
   }
-  if (entries.length === 0 && props.depth === 0) {
-    return <p className="px-3 py-2 text-xs text-neutral-600">Empty directory</p>;
+  if (entries.length === 0) {
+    return props.depth === 0 ? (
+      <div className="px-3 py-3 text-xs text-neutral-600">
+        <p className="text-neutral-500">Empty directory</p>
+        <p className="mt-0.5">Create a file or folder from the toolbar, or drop files here to upload.</p>
+      </div>
+    ) : (
+      <p className="py-1 pr-3 text-xs italic text-neutral-600" style={{ paddingLeft: placeholderIndent }}>
+        Empty folder
+      </p>
+    );
   }
 
   return (
@@ -894,10 +957,12 @@ const TreeLevel: React.FC<TreeLevelProps> = (props) => {
         const isOpen = props.expanded.has(entry.path);
         const isActive =
           entry.path === props.selectedFile || (isDir && entry.path === props.activeDir);
+        const target: MenuTarget = { path: entry.path, name: entry.name, kind: entry.kind };
+        const menuDir = isDir ? entry.path : parentOf(entry.path);
         if (props.renaming?.path === entry.path) {
           return (
             <React.Fragment key={entry.path}>
-              <div style={{ paddingLeft: 8 + props.depth * 12 }} className="flex flex-col gap-1 py-1 pr-2">
+              <div style={{ paddingLeft: 8 + props.depth * props.indent }} className="flex flex-col gap-1 py-1 pr-2">
                 <div className="flex items-center gap-1.5">
                   <span className="w-[13px] shrink-0" />
                   {isDir ? (
@@ -913,7 +978,7 @@ const TreeLevel: React.FC<TreeLevelProps> = (props) => {
                   />
                 </div>
                 {props.renameError && (
-                  <p className="pl-[27px] text-[11px] text-danger">{props.renameError}</p>
+                  <p role="alert" className="pl-[27px] text-[11px] text-danger [overflow-wrap:anywhere]">{props.renameError}</p>
                 )}
               </div>
               {isDir && isOpen && <TreeLevel {...props} dir={entry.path} depth={props.depth + 1} />}
@@ -922,97 +987,122 @@ const TreeLevel: React.FC<TreeLevelProps> = (props) => {
         }
         return (
           <React.Fragment key={entry.path}>
-            <button
-              type="button"
-              onClick={() => {
-                if (didLongPress.current) {
-                  didLongPress.current = false;
-                  return;
-                }
-                if (isDir) props.onToggleDir(entry.path);
-                else props.onSelectFile(entry.path, entry.size);
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                props.onOpenMenu(e.clientX, e.clientY, isDir ? entry.path : parentOf(entry.path), {
-                  path: entry.path,
-                  name: entry.name,
-                  kind: entry.kind
-                });
-              }}
-              onTouchStart={(e) => {
-                const { clientX, clientY } = e.touches[0];
-                pressStart.current = { x: clientX, y: clientY };
-                didLongPress.current = false;
-                clearPress();
-                pressTimer.current = window.setTimeout(() => {
-                  didLongPress.current = true;
-                  props.onOpenMenu(clientX, clientY, isDir ? entry.path : parentOf(entry.path), {
-                    path: entry.path,
-                    name: entry.name,
-                    kind: entry.kind
-                  });
-                }, LONG_PRESS_MS);
-              }}
-              onTouchMove={(e) => {
-                const s = pressStart.current;
-                if (!s) return;
-                const t = e.touches[0];
-                if (Math.abs(t.clientX - s.x) > MOVE_SLOP_PX || Math.abs(t.clientY - s.y) > MOVE_SLOP_PX) {
-                  clearPress();
-                }
-              }}
-              onTouchEnd={(e) => {
-                clearPress();
-                if (didLongPress.current) e.preventDefault();
-              }}
-              onTouchCancel={clearPress}
-              onDragOver={(e) => {
-                if (Array.from(e.dataTransfer.types).includes("Files")) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  props.onDragTo(isDir ? entry.path : parentOf(entry.path));
-                }
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                props.onDropTo(isDir ? entry.path : parentOf(entry.path), e.dataTransfer);
-              }}
-              style={{ paddingLeft: 8 + props.depth * 12 }}
+            {/* The row and its actions button sit side by side (a button can't
+                hold another). The row tint lives on the wrapper so both share it. */}
+            <div
               className={cn(
-                "flex w-full select-none items-center gap-1.5 py-1 pr-2 text-left text-sm [-webkit-touch-callout:none]",
-                isActive ? "bg-neutral-800 text-neutral-100" : "text-neutral-300 hover:bg-neutral-900",
+                "group flex items-center",
+                isActive ? "bg-neutral-800 text-neutral-100" : "text-neutral-300 can-hover:hover:bg-neutral-900",
                 isDir && props.dropTarget === entry.path && "bg-neutral-800 ring-1 ring-inset ring-neutral-600"
               )}
             >
-              {isDir ? (
-                <span className="text-neutral-500">
-                  {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                </span>
-              ) : (
-                <span className="w-[13px]" />
-              )}
-              {isDir ? (
-                <Folder size={14} className="shrink-0 text-neutral-500" />
-              ) : (
-                <File size={14} className="shrink-0 text-neutral-600" />
-              )}
-              <span
-                className="flex-1 truncate"
-                onDoubleClick={(e) => {
-                  if (!props.renameOnDoubleClick) return;
-                  // Rename on name double-click; stop it from also toggling the
-                  // dir / reselecting the file via the row button.
+              <button
+                type="button"
+                title={entry.name}
+                onClick={() => {
+                  if (didLongPress.current) {
+                    didLongPress.current = false;
+                    return;
+                  }
+                  if (isDir) props.onToggleDir(entry.path);
+                  else props.onSelectFile(entry.path, entry.size);
+                }}
+                onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  props.onStartRename({ path: entry.path, name: entry.name, kind: entry.kind });
+                  props.onOpenMenu(e.clientX, e.clientY, menuDir, target);
                 }}
+                onTouchStart={(e) => {
+                  const { clientX, clientY } = e.touches[0];
+                  pressStart.current = { x: clientX, y: clientY };
+                  didLongPress.current = false;
+                  clearPress();
+                  pressTimer.current = window.setTimeout(() => {
+                    didLongPress.current = true;
+                    props.onOpenMenu(clientX, clientY, menuDir, target);
+                  }, LONG_PRESS_MS);
+                }}
+                onTouchMove={(e) => {
+                  const s = pressStart.current;
+                  if (!s) return;
+                  const t = e.touches[0];
+                  if (Math.abs(t.clientX - s.x) > MOVE_SLOP_PX || Math.abs(t.clientY - s.y) > MOVE_SLOP_PX) {
+                    clearPress();
+                  }
+                }}
+                onTouchEnd={(e) => {
+                  clearPress();
+                  if (didLongPress.current) e.preventDefault();
+                }}
+                onTouchCancel={clearPress}
+                onDragOver={(e) => {
+                  if (Array.from(e.dataTransfer.types).includes("Files")) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    props.onDragTo(menuDir);
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  props.onDropTo(menuDir, e.dataTransfer);
+                }}
+                style={{ paddingLeft: 8 + props.depth * props.indent }}
+                className={cn(
+                  "flex min-w-0 flex-1 select-none items-center gap-1.5 py-1 pr-1 text-left text-sm [-webkit-touch-callout:none] coarse:py-2",
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+                )}
               >
-                {entry.name}
-              </span>
-            </button>
+                {isDir ? (
+                  <span className="shrink-0 text-neutral-500">
+                    <ChevronRight
+                      size={13}
+                      className={cn("transition-transform duration-150 motion-reduce:transition-none", isOpen && "rotate-90")}
+                    />
+                  </span>
+                ) : (
+                  <span className="w-[13px] shrink-0" />
+                )}
+                {isDir ? (
+                  <Folder size={14} className="shrink-0 text-neutral-500" />
+                ) : (
+                  <File size={14} className="shrink-0 text-neutral-600" />
+                )}
+                <span
+                  className="min-w-0 flex-1 truncate"
+                  onDoubleClick={(e) => {
+                    if (!props.renameOnDoubleClick) return;
+                    // Rename on name double-click; stop it from also toggling the
+                    // dir / reselecting the file via the row button.
+                    e.preventDefault();
+                    e.stopPropagation();
+                    props.onStartRename(target);
+                  }}
+                >
+                  {entry.name}
+                </span>
+              </button>
+              {/* The same actions as a right click / long press, as a visible
+                  button: always shown where nothing can hover, revealed on hover
+                  or focus (or for the selected row) with a mouse. */}
+              <button
+                type="button"
+                aria-label={`Actions for ${entry.name}`}
+                title="More actions"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  props.onOpenMenu(r.right, r.bottom + 2, menuDir, target);
+                }}
+                className={cn(
+                  "mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 transition-opacity",
+                  "hover:bg-neutral-700/60 hover:text-neutral-100 focus:outline-none focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "coarse:h-10 coarse:w-10 no-hover:opacity-100",
+                  isActive ? "opacity-100" : "opacity-0 can-hover:group-hover:opacity-100"
+                )}
+              >
+                <MoreVertical size={14} />
+              </button>
+            </div>
             {isDir && isOpen && <TreeLevel {...props} dir={entry.path} depth={props.depth + 1} />}
           </React.Fragment>
         );
@@ -1034,7 +1124,7 @@ const RenameInput: React.FC<{
       autoFocus
       value={value}
       // 16px on mobile (text-base) prevents iOS from zooming on focus.
-      className="h-6 flex-1 px-1.5 text-base md:text-sm"
+      className="h-6 min-w-0 flex-1 px-1.5 text-base md:text-sm coarse:h-8"
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => {
         setValue(e.target.value);

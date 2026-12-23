@@ -17,7 +17,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, ChevronRight, CircleSlash, GripVertical, Loader2, Plus, Trash2, UserSearch } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCircle2, ChevronRight, CircleSlash, GripVertical, Loader2, Plus, Trash2, UserSearch } from "lucide-react";
 
 import {
   WORKFLOW_LIMITS,
@@ -270,10 +270,14 @@ const ChainCard: React.FC<{
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex min-h-5 items-center gap-1 text-xs font-medium text-neutral-200">
-              {open ? <ChevronDown size={13} className="shrink-0 text-neutral-500" /> : <ChevronRight size={13} className="shrink-0 text-neutral-500" />}
+              <ChevronRight
+                size={13}
+                aria-hidden
+                className={cn("shrink-0 text-neutral-500 transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")}
+              />
               {title}
             </span>
-            {!open ? <span className="block pb-0.5 pl-[17px] text-[11.5px] leading-4 text-neutral-500">{summary}</span> : null}
+            {!open ? <span className="block break-words pb-0.5 pl-[17px] text-[11.5px] leading-4 text-neutral-500">{summary}</span> : null}
           </span>
         </ViewButton>
         <ProblemBadge problems={counts} className="mt-[3px]" />
@@ -297,7 +301,7 @@ const ChainCard: React.FC<{
         </span>
       </div>
       {open ? (
-        <div className="space-y-3 p-3">
+        <div className="min-w-0 animate-fade-in space-y-3 p-3 motion-reduce:animate-none">
           <FieldAnchor field={`${base}.agent`}>
             <Field label="Agent" error={agentMessages.error} warning={agentMessages.warning}>
               <SelectInput
@@ -444,7 +448,11 @@ const ChainCard: React.FC<{
                 onClick={() => setAccountsOpen(!accountsOpen)}
                 className="flex w-full items-start gap-1.5 rounded-lg px-2.5 py-2 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 [.wf-touch_&]:min-h-10"
               >
-                {accountsOpen ? <ChevronDown size={13} className="mt-px shrink-0 text-neutral-500" /> : <ChevronRight size={13} className="mt-px shrink-0 text-neutral-500" />}
+                <ChevronRight
+                  size={13}
+                  aria-hidden
+                  className={cn("mt-px shrink-0 text-neutral-500 transition-transform duration-150 ease-out motion-reduce:transition-none", accountsOpen && "rotate-90")}
+                />
                 <span className="min-w-0">
                   <span className="block text-xs font-medium text-neutral-300">Accounts</span>
                   {!accountsOpen ? (

@@ -161,7 +161,7 @@ export function pruneSelectionHistory<T extends { kind: string; id: string }>(hi
 // Status bar
 // ---------------------------------------------------------------------------
 
-const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+export const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
 /** "12 entries · 340 concepts · 5 collections". */
 export function knowledgeCountsText(status: Pick<KnowledgeStatus, "entries" | "concepts" | "collections">): string {

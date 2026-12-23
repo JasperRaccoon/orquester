@@ -445,10 +445,10 @@ export function McpAppFrame(props: {
   if (closed) {
     return (
       <div className="flex items-center justify-between gap-2 rounded-lg border border-neutral-800 px-3 py-2 text-xs text-neutral-500">
-        <span className="min-w-0 truncate">The {app.server} app was closed</span>
+        <span className="min-w-0 truncate" title={`The ${app.server} app was closed`}>The {app.server} app was closed</span>
         <button
           type="button"
-          className="ac-press rounded-md px-2 py-0.5 text-neutral-300 hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          className="ac-press shrink-0 rounded-md px-2 py-0.5 text-neutral-300 hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-3 coarse:py-2"
           onClick={() => {
             loads.current = { generation: documentGeneration + 1, count: 0 };
             setSrc(null);
@@ -492,15 +492,15 @@ export function McpAppFrame(props: {
         )}
       >
         {fullscreen ? (
-          <div className="flex h-10 shrink-0 items-center justify-between border-b border-neutral-800 px-3 text-sm text-neutral-200">
-            <span className="truncate">{app.server}</span>
-            <ChatIconButton label="Exit full screen" onClick={() => setDisplayMode("inline")}>
+          <div className="box-content flex h-10 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 px-3 pt-[env(safe-area-inset-top)] text-sm text-neutral-200 coarse:h-12">
+            <span className="min-w-0 truncate" title={app.server}>{app.server}</span>
+            <ChatIconButton label="Exit full screen" size="sm" onClick={() => setDisplayMode("inline")}>
               <Minimize2 size={14} aria-hidden />
             </ChatIconButton>
           </div>
         ) : null}
         {navigatedAway ? (
-          <p className="flex size-full items-center justify-center text-xs text-neutral-500">
+          <p className="flex size-full items-center justify-center px-4 text-center text-xs text-neutral-500">
             The {app.server} app left its page and was stopped
           </p>
         ) : ready ? (
@@ -522,7 +522,7 @@ export function McpAppFrame(props: {
             style={{ colorScheme: theme.appearance }}
           />
         ) : mintFailed ? (
-          <p className="flex size-full items-center justify-center text-xs text-neutral-500">
+          <p className="flex size-full items-center justify-center px-4 text-center text-xs text-neutral-500">
             Unable to load the {app.server} app
           </p>
         ) : null}

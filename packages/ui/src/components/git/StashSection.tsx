@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Archive, ChevronDown, ChevronRight, Trash2 } from "lucide-react";
+import { Archive, ChevronRight, Trash2 } from "lucide-react";
 import type { GitStashEntry } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { ApiError } from "../../lib/api-client";
-import { Button, Input } from "../ui";
+import { Button, ConfirmDialog, Input } from "../ui";
 import { useApi } from "../../context/orquester-context";
 
 interface StashSectionProps {
@@ -38,6 +38,8 @@ export const StashSection: React.FC<StashSectionProps> = ({
   const [creating, setCreating] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  // The stash whose Drop is awaiting confirmation.
+  const [dropping, setDropping] = useState<GitStashEntry | null>(null);
   // Local reload ticket, bumped on top of the panel's `reloadToken` when the
   // daemon rejects an op as stale (409) — the list is re-read immediately rather
   // than waiting for the parent's next reconcile.
@@ -96,18 +98,21 @@ export const StashSection: React.FC<StashSectionProps> = ({
 
   return (
     <div className="shrink-0 border-t border-neutral-800">
-      <div className="flex h-8 items-center gap-1 pl-1.5 pr-2">
+      <div className="flex h-8 items-center gap-1 pl-1.5 pr-2 coarse:h-11">
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left text-xs text-neutral-400",
+            "flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded px-1 py-1 text-left text-xs text-neutral-400",
             "transition-colors hover:text-neutral-200",
             "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
           )}
         >
-          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          <ChevronRight
+            size={13}
+            className={cn("shrink-0 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")}
+          />
           <Archive size={12} className="shrink-0" />
           <span>Stashes</span>
           <span className="font-mono text-neutral-600">{stashes.length}</span>
@@ -117,6 +122,8 @@ export const StashSection: React.FC<StashSectionProps> = ({
           variant="ghost"
           disabled={!hasChanges || busy}
           title={hasChanges ? "Stash all changes" : "Nothing to stash"}
+          aria-expanded={creating}
+          className="shrink-0"
           onClick={() => setCreating((v) => !v)}
         >
           Stash all
@@ -127,6 +134,7 @@ export const StashSection: React.FC<StashSectionProps> = ({
         <div className="flex items-center gap-1.5 px-2 pb-2">
           <Input
             autoFocus
+            aria-label="Stash message"
             placeholder="Stash message (optional)"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
@@ -135,14 +143,14 @@ export const StashSection: React.FC<StashSectionProps> = ({
               if (e.key === "Escape") setCreating(false);
             }}
           />
-          <Button size="sm" disabled={busy} onClick={create}>
+          <Button size="sm" disabled={busy} onClick={create} className="shrink-0">
             Stash
           </Button>
         </div>
       )}
 
       {open && (
-        <div className="max-h-40 overflow-auto border-t border-neutral-900">
+        <div className="max-h-40 overflow-auto border-t border-neutral-900 short:max-h-28">
           {stashes.length === 0 ? (
             <p className="px-3 py-2 text-xs text-neutral-600">No stashes.</p>
           ) : (
@@ -161,17 +169,35 @@ export const StashSection: React.FC<StashSectionProps> = ({
                     api.gitStashPop({ path: projectPath, index: stash.index, sha: stash.sha })
                   )
                 }
-                onDrop={() => {
-                  if (!window.confirm(`Drop stash "${stash.message}"? This cannot be undone.`)) return;
-                  void run(() =>
-                    api.gitStashDrop({ path: projectPath, index: stash.index, sha: stash.sha })
-                  );
-                }}
+                onDrop={() => setDropping(stash)}
               />
             ))
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={dropping !== null}
+        title="Drop stash?"
+        confirmLabel="Drop"
+        message={
+          dropping ? (
+            <>
+              Drop stash <code className="text-neutral-300">{dropping.message || `stash@{${dropping.index}}`}</code>? This
+              cannot be undone.
+            </>
+          ) : (
+            ""
+          )
+        }
+        onConfirm={() => {
+          const stash = dropping;
+          setDropping(null);
+          if (stash) {
+            void run(() => api.gitStashDrop({ path: projectPath, index: stash.index, sha: stash.sha }));
+          }
+        }}
+        onCancel={() => setDropping(null)}
+      />
     </div>
   );
 };
@@ -183,7 +209,7 @@ const StashRow: React.FC<{
   onPop: () => void;
   onDrop: () => void;
 }> = ({ stash, busy, onApply, onPop, onDrop }) => (
-  <div className="group flex items-center gap-2 py-1.5 pl-3 pr-2 text-sm hover:bg-neutral-900">
+  <div className="group flex items-center gap-2 py-1.5 pl-3 pr-2 text-sm can-hover:hover:bg-neutral-900">
     <div className="min-w-0 flex-1">
       <div className="truncate text-neutral-200" title={stash.message}>
         {stash.message || `stash@{${stash.index}}`}
@@ -193,8 +219,9 @@ const StashRow: React.FC<{
         <span className="font-mono">{stash.sha.slice(0, 7)}</span>
       </div>
     </div>
-    {/* Always reachable on touch; revealed on hover/focus on desktop. */}
-    <div className="flex shrink-0 items-center gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
+    {/* Always shown where nothing can hover (phones, tablets); revealed on
+        hover or keyboard focus with a mouse. */}
+    <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:focus-within:opacity-100">
       <Button size="sm" variant="ghost" disabled={busy} onClick={onApply} title="Apply, keeping the stash">
         Apply
       </Button>

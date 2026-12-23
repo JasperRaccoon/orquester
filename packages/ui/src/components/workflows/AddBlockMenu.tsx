@@ -88,9 +88,13 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
 
   let index = -1;
   return (
-    <Popover open={open} anchor={{ point }} onClose={onClose} role="dialog" ariaLabel="Add a block" className="w-[320px]">
+    <Popover open={open} anchor={{ point }} onClose={onClose} role="dialog" ariaLabel="Add a block" className="w-[320px] max-w-[calc(100vw-16px)]">
       <div className="border-b border-neutral-800 p-2">
-        {context ? <div className="mb-1.5 truncate px-1 text-[11px] text-neutral-500">{context}</div> : null}
+        {context ? (
+          <div className="mb-1.5 truncate px-1 text-[11px] text-neutral-500" title={context}>
+            {context}
+          </div>
+        ) : null}
         <div className="relative">
           <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
           <input
@@ -118,13 +122,13 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
             role="combobox"
             aria-expanded="true"
             aria-controls="wf-add-block-list"
-            className="h-9 w-full rounded-lg border border-neutral-800 bg-neutral-950/60 pl-8 pr-2 text-[13px] text-neutral-100 placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none"
+            className="h-9 w-full rounded-lg border border-neutral-800 bg-neutral-950/60 pl-8 pr-2 text-[13px] text-neutral-100 placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none coarse:h-10 coarse:text-[16px]"
           />
         </div>
       </div>
       <div ref={listRef} id="wf-add-block-list" role="listbox" aria-label="Blocks" className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {flat.length === 0 ? (
-          <div className="px-3 py-6 text-center text-xs text-neutral-500">No block matches “{query}”.</div>
+          <div className="px-3 py-6 text-center text-xs text-neutral-500 [overflow-wrap:anywhere]">No block matches “{query}”.</div>
         ) : (
           groups.map((group) => (
             <div key={group.id} className="mb-1 last:mb-0">
@@ -143,7 +147,8 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
                     onMouseEnter={() => setActive(current)}
                     onClick={() => onPick(type)}
                     className={cn(
-                      "flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors",
+                      "flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors coarse:py-2.5",
+                      "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
                       current === active ? "bg-neutral-800/80" : "hover:bg-neutral-800/50"
                     )}
                   >
@@ -159,7 +164,8 @@ export const AddBlockMenu: React.FC<AddBlockMenuProps> = ({ open, point, allowTr
           ))
         )}
       </div>
-      <div className="flex items-center gap-3 border-t border-neutral-800 px-3 py-1.5 text-[10.5px] text-neutral-500">
+      {/* Keys only help where there is a keyboard; a touch screen keeps the room for blocks. */}
+      <div className="flex shrink-0 items-center gap-3 border-t border-neutral-800 px-3 py-1.5 text-[10.5px] text-neutral-500 coarse:hidden short:hidden">
         <span>
           <kbd className="font-sans text-neutral-400">↑↓</kbd> move
         </span>

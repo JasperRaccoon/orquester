@@ -126,7 +126,7 @@ export const ConnectionStatusToast: React.FC = () => {
 
   return (
     <div className="pointer-events-auto flex w-full max-w-md flex-col items-center gap-1.5">
-      <div className="flex max-w-full items-center gap-2.5 rounded-2xl border border-neutral-700 bg-neutral-900/95 py-1.5 pl-3 pr-2 text-sm shadow-xl shadow-black/40 backdrop-blur">
+      <div role="status" className="flex max-w-full items-center gap-2.5 rounded-2xl border border-neutral-700 bg-neutral-900/95 py-1.5 pl-3 pr-2 text-sm shadow-xl shadow-black/40 backdrop-blur">
         {reconnecting ? (
           <Loader2 size={15} className="shrink-0 animate-spin text-neutral-300" />
         ) : warning && diagnosis.kind === "app-updated" ? (
@@ -149,7 +149,7 @@ export const ConnectionStatusToast: React.FC = () => {
           type="button"
           onClick={() => setOpen((value) => !value)}
           aria-expanded={open}
-          className="flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+          className="flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 coarse:py-2"
         >
           Details
           {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
@@ -158,7 +158,7 @@ export const ConnectionStatusToast: React.FC = () => {
           <button
             type="button"
             onClick={runAction}
-            className="shrink-0 rounded-full bg-neutral-200 px-3 py-0.5 text-xs font-medium text-neutral-900 hover:bg-neutral-50"
+            className="shrink-0 rounded-full bg-neutral-200 px-3 py-0.5 text-xs font-medium text-neutral-900 hover:bg-neutral-50 coarse:py-2"
           >
             {actionLabel}
           </button>
@@ -168,7 +168,7 @@ export const ConnectionStatusToast: React.FC = () => {
             type="button"
             aria-label="Dismiss"
             onClick={() => setDismissed(diagnosis.kind)}
-            className="shrink-0 rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+            className="shrink-0 rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 coarse:p-2.5"
           >
             <X size={13} />
           </button>

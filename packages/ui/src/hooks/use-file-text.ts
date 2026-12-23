@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useApi } from "../context/orquester-context";
 
 // A successful tree rename records oldPath → newPath here so an open editor
@@ -20,6 +20,11 @@ export interface FileTextState {
   truncated: boolean;
   state: "idle" | "loading" | "error";
   saving: boolean;
+  /**
+   * Why the last save failed (the server's message), until the next edit or
+   * successful save; null otherwise. The file stays dirty meanwhile.
+   */
+  saveError: string | null;
   /** Persist the current content; no-op when unchanged. Updates `original` on success. */
   save: () => Promise<void>;
 }
@@ -36,6 +41,7 @@ export function useFileText(path: string): FileTextState {
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
   const [truncated, setTruncated] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Path whose content the buffer currently holds, for the rename carry-over.
   const loadedPathRef = useRef<string | null>(null);
@@ -50,6 +56,7 @@ export function useFileText(path: string): FileTextState {
     }
     let active = true;
     setState("loading");
+    setSaveError(null);
     api
       .readFile(path)
       .then((res) => {
@@ -72,12 +79,19 @@ export function useFileText(path: string): FileTextState {
     try {
       await api.saveFile(path, content);
       setOriginal(content);
-    } catch {
-      /* surfaced as still-dirty */
+      setSaveError(null);
+    } catch (error) {
+      // Still dirty, and now says why: a lingering dot alone read as "saved".
+      setSaveError(error instanceof Error && error.message ? error.message : "The file could not be saved.");
     } finally {
       setSaving(false);
     }
   };
 
-  return { content, setContent, original, truncated, state, saving, save };
+  const edit = useCallback((value: string) => {
+    setContent(value);
+    setSaveError(null);
+  }, []);
+
+  return { content, setContent: edit, original, truncated, state, saving, saveError, save };
 }

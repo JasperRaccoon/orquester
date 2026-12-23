@@ -266,6 +266,29 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
     );
   }
 
+  const subTabs = (
+    <div className="inline-flex items-center gap-0.5 rounded-md bg-neutral-900/60 p-0.5 ring-1 ring-neutral-800">
+      {SUB_TABS.map(({ tab: value, label }) => {
+        const selected = tab === value;
+        return (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={selected}
+            onClick={() => setTab(value)}
+            className={cn(
+              "inline-flex h-6 items-center justify-center rounded px-3 text-xs transition-colors coarse:h-9 coarse:px-4 coarse:text-sm",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+              selected ? "bg-neutral-800 text-neutral-100" : "text-neutral-500 hover:text-neutral-200"
+            )}
+          >
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-neutral-950">
       <GitHeader
@@ -278,19 +301,28 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
         onPull={() => void runOp("pull", () => api.gitPull(projectPath))}
         onPush={() => void runOp("push", () => api.gitPush(projectPath))}
         onCheckout={(branch) => void runOp("checkout", () => api.gitCheckout(projectPath, branch))}
+        shortSlot={subTabs}
       />
 
       {error && (
-        <div className="flex shrink-0 items-start gap-2 border-b border-danger-900/50 bg-danger-soft/40 px-3 py-2 text-xs text-danger-300">
-          <AlertCircle size={14} className="mt-px shrink-0" />
-          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words font-mono leading-relaxed">
+        <div
+          role="alert"
+          className="flex max-h-40 shrink-0 items-start gap-2 overflow-y-auto border-b border-danger-900/50 bg-danger-soft/40 px-3 py-2 text-xs text-danger-300"
+        >
+          <AlertCircle size={14} className="mt-px shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1 whitespace-pre-wrap font-mono leading-relaxed [overflow-wrap:anywhere]">
             {error}
           </span>
           <button
             type="button"
             aria-label="Dismiss error"
+            title="Dismiss"
             onClick={() => setError(null)}
-            className="shrink-0 rounded p-0.5 text-danger/80 transition-colors hover:bg-danger-900/40 hover:text-danger-200"
+            className={cn(
+              "flex shrink-0 items-center justify-center rounded p-0.5 text-danger/80 transition-colors hover:bg-danger-900/40 hover:text-danger-200",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-danger-500/60",
+              "coarse:-my-2 coarse:-mr-2 coarse:h-10 coarse:w-10 coarse:p-0"
+            )}
           >
             <X size={13} />
           </button>
@@ -306,28 +338,10 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
         </div>
       )}
 
-      {/* Changes | History segmented control */}
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-neutral-800 px-2">
-        <div className="inline-flex items-center gap-0.5 rounded-md bg-neutral-900/60 p-0.5 ring-1 ring-neutral-800">
-          {SUB_TABS.map(({ tab: value, label }) => {
-            const selected = tab === value;
-            return (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={selected}
-                onClick={() => setTab(value)}
-                className={cn(
-                  "inline-flex h-6 items-center justify-center rounded px-3 text-xs transition-colors",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                  selected ? "bg-neutral-800 text-neutral-100" : "text-neutral-500 hover:text-neutral-200"
-                )}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
+      {/* Changes | History segmented control — its own row, except on a short
+          (landscape phone) screen where the header carries it. */}
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-neutral-800 px-2 coarse:h-12 short:hidden">
+        {subTabs}
       </div>
 
       {tab === "changes" ? (

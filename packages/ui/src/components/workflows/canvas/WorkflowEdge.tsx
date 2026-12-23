@@ -48,8 +48,9 @@ function pathClass(data: EdgeData | undefined): string {
   return "";
 }
 
+// A touch screen reaches past the 24 px button: `after:` widens the hit area, not the drawing.
 const TOOL_BUTTON =
-  "flex h-6 w-6 items-center justify-center rounded-md border border-neutral-700 bg-neutral-900 text-neutral-300 shadow-md shadow-black/30 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400";
+  "relative flex h-6 w-6 items-center justify-center rounded-md border border-neutral-700 bg-neutral-900 text-neutral-300 shadow-md shadow-black/30 transition-colors active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 coarse:after:absolute coarse:after:-inset-2 coarse:after:content-['']";
 
 /** "+" (insert a block on the edge) and "×" (delete it), while it is hovered or selected. */
 const EdgeTools: React.FC<{ id: string; loop: boolean }> = ({ id, loop }) => {

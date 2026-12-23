@@ -6,6 +6,7 @@ import { JSDOM } from "jsdom";
 import type { FsEntry } from "@orquester/api";
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
+import { DOWNLOAD_MAX_BYTES } from "../../lib/file-kind";
 
 let act: typeof import("react").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -120,8 +121,8 @@ describe("file-tree refreshes", () => {
     assert.ok(back(), "the same file can be opened again after Back");
     await act(async () => back()!.click());
 
-    // The raw-file route's 50 MiB ceiling must use the refreshed entry size.
-    entries = [{ ...file("first.pdf"), size: 60 * 1024 * 1024 }];
+    // The raw-file route's download ceiling must use the refreshed entry size.
+    entries = [{ ...file("first.pdf"), size: DOWNLOAD_MAX_BYTES + 10 * 1024 * 1024 }];
     await refresh();
     await openPreview();
     assert.ok(back());

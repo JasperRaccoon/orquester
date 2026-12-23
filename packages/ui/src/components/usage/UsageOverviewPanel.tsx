@@ -115,7 +115,7 @@ const Hero: React.FC<{ view: UsageView; metric: UsageMetric; figures: string }> 
       <div className="flex flex-col gap-1">
         <span
           className={cn(
-            "text-4xl font-semibold tracking-tight tabular-nums",
+            "text-3xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-4xl",
             unknownTotal ? "text-neutral-500" : "text-neutral-50",
             figures
           )}

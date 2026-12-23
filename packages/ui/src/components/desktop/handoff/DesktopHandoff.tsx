@@ -201,7 +201,7 @@ function ControlPill({ handoff, narrow }: { handoff: DesktopHandoff; narrow: boo
   return (
     <div
       className={cn(
-        "inline-flex h-7 min-w-0 max-w-[18rem] shrink items-center gap-1.5 rounded-full py-0.5 pl-2 pr-0.5 text-[11.5px] ring-1",
+        "inline-flex h-7 min-w-0 max-w-[18rem] shrink items-center gap-1.5 rounded-full py-0.5 pl-2 pr-0.5 text-[11.5px] ring-1 coarse:h-9",
         agent ? "bg-warn-500/10 text-warn ring-warn-500/35" : "bg-neutral-800/70 text-neutral-200 ring-neutral-700/70"
       )}
       role="status"
@@ -219,7 +219,7 @@ function ControlPill({ handoff, narrow }: { handoff: DesktopHandoff; narrow: boo
         aria-label={pill.action.ariaLabel}
         onClick={() => handoff.changeControl(pill.action.controller)}
         className={cn(
-          "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 disabled:opacity-50",
+          "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 disabled:opacity-50 coarse:px-3 coarse:py-1.5",
           agent ? "bg-warn/90 text-neutral-950 hover:bg-warn" : "bg-neutral-700 text-neutral-100 hover:bg-neutral-600"
         )}
       >
@@ -230,7 +230,7 @@ function ControlPill({ handoff, narrow }: { handoff: DesktopHandoff; narrow: boo
 }
 
 const TRIGGER_CLASS =
-  "relative inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100";
+  "relative inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-10 coarse:w-10";
 
 function ActivityButton({ handoff }: { handoff: DesktopHandoff }) {
   const badge = unseenBadge(handoff.ring.unseen);
@@ -242,6 +242,7 @@ function ActivityButton({ handoff }: { handoff: DesktopHandoff }) {
       align="right"
       width="w-[22rem]"
       focusOnOpen
+      triggerClassName="shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
       trigger={
         <span className={TRIGGER_CLASS} title={label} aria-label={label}>
           <ListTree size={14} />
@@ -262,10 +263,25 @@ function SizeLock({ handoff, narrow }: { handoff: DesktopHandoff; narrow: boolea
   const notice = sizeLockNotice(handoff.control);
   if (!notice) return null;
   if (narrow) {
+    // Only the icon fits: a tap opens the notice (a touch has no hover title).
     return (
-      <span role="note" aria-label={notice} title={notice} className="inline-flex h-7 w-7 shrink-0 items-center justify-center text-neutral-500">
-        <Lock size={13} aria-hidden />
-      </span>
+      <Dropdown
+        role="dialog"
+        ariaLabel="Display size locked"
+        align="right"
+        width="w-64"
+        triggerClassName="shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        trigger={
+          <span role="note" aria-label={notice} title={notice} className="inline-flex h-7 w-7 shrink-0 items-center justify-center text-neutral-500 coarse:h-10 coarse:w-10">
+            <Lock size={13} aria-hidden />
+          </span>
+        }
+      >
+        <p className="flex items-start gap-2 p-2 text-xs text-neutral-300">
+          <Lock size={12} aria-hidden className="mt-0.5 shrink-0 text-neutral-500" />
+          <span className="min-w-0">{notice}</span>
+        </p>
+      </Dropdown>
     );
   }
   return (
@@ -333,7 +349,7 @@ function TakeoverToast({ handoff }: { handoff: DesktopHandoff }) {
           type="button"
           disabled={handoff.busy}
           onClick={() => handoff.changeControl("agent")}
-          className="shrink-0 rounded-full bg-neutral-800 px-2 py-0.5 text-[11px] font-medium text-neutral-200 hover:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 disabled:opacity-50"
+          className="shrink-0 rounded-full bg-neutral-800 px-2 py-0.5 text-[11px] font-medium text-neutral-200 hover:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 disabled:opacity-50 coarse:px-3 coarse:py-1.5"
         >
           Give back
         </button>

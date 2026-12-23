@@ -24,7 +24,7 @@ export const NoticeLine: React.FC<{ notice: SessionProfilesNotice; sheet: boolea
     ) : (
       <AlertTriangle size={13} aria-hidden className="mt-px shrink-0 text-danger" />
     )}
-    <span className={cn("min-w-0 flex-1 break-words leading-5", notice.tone === "ok" ? "text-neutral-300" : "text-danger")}>
+    <span className={cn("min-w-0 flex-1 leading-5 [overflow-wrap:anywhere]", notice.tone === "ok" ? "text-neutral-300" : "text-danger")}>
       {notice.text}
     </span>
     <button
@@ -34,7 +34,7 @@ export const NoticeLine: React.FC<{ notice: SessionProfilesNotice; sheet: boolea
       className={cn(
         "-my-1 inline-flex shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200",
         "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-        sheet ? "h-10 w-10" : "h-6 w-6"
+        sheet ? "h-10 w-10" : "h-6 w-6 coarse:h-10 coarse:w-10"
       )}
     >
       <X size={12} aria-hidden />

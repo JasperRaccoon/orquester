@@ -51,7 +51,7 @@ export function DeviceShowButton({ link, sessionId }: { link: DeviceToolReferenc
       onKeyDown={(event) => event.stopPropagation()}
       title={live ? `Show ${lease.name || "the device"} in the Device panel` : "That device was released"}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded px-1 text-[11px] text-neutral-400 transition-colors",
+        "inline-flex shrink-0 items-center gap-1 rounded px-1 text-[11px] text-neutral-400 transition-colors coarse:min-h-8 coarse:px-2",
         "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
         live ? "hover:bg-neutral-800/60 hover:text-neutral-100" : "cursor-default text-neutral-600"
       )}
@@ -106,12 +106,12 @@ export function DeviceScreenshotThumb({ link, name }: { link: DeviceToolReferenc
           className="max-h-40 max-w-[min(100%,20rem)] rounded-md border border-neutral-800 bg-neutral-900 object-contain"
         />
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} className="w-auto max-w-[min(92vw,56rem)] p-3">
+      <Modal open={open} onClose={() => setOpen(false)} className="w-auto max-w-[min(92vw,56rem)] flex-col p-3">
         <div className="mb-2 flex items-center justify-between gap-3">
-          <p className="truncate text-sm text-neutral-300">{label}</p>
+          <p className="min-w-0 truncate text-sm text-neutral-300" title={label}>{label}</p>
           <ModalCloseButton onClose={() => setOpen(false)} />
         </div>
-        <img src={url} alt={label} className="max-h-[80vh] max-w-full rounded-md object-contain" />
+        <img src={url} alt={label} className="max-h-[calc(100dvh-8rem)] min-h-0 max-w-full rounded-md object-contain" />
       </Modal>
     </>
   );

@@ -97,7 +97,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
   const secondLine = profileItemSecondLine(item);
   const menuButton = cn(
     "inline-flex shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
-    sheet ? "h-10 w-10" : "h-7 w-7"
+    sheet ? "h-10 w-10" : "h-7 w-7 coarse:h-10 coarse:w-10"
   );
   const daemonPointing = props.daemonPointing ?? null;
   const showFooter = item.warnings.length > 0 || owner !== null || daemonPointing !== null;
@@ -137,7 +137,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
             {props.busy ? <Loader2 size={12} aria-hidden className="shrink-0 animate-spin text-neutral-500" /> : null}
           </div>
           {secondLine.length > 0 ? (
-            <p title={secondLine} className="mt-0.5 line-clamp-1 break-words text-xs leading-4 text-neutral-400">
+            <p title={secondLine} className="mt-0.5 truncate text-xs leading-4 text-neutral-400">
               {secondLine}
             </p>
           ) : null}
@@ -227,7 +227,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
           </AdaptiveMenu>
         ) : (
           // Nothing to offer: hold the menu's place so every row lines up.
-          <span aria-hidden className={cn("shrink-0", sheet ? "w-10" : "w-7")} />
+          <span aria-hidden className={cn("shrink-0", sheet ? "w-10" : "w-7 coarse:w-10")} />
         )}
       </div>
 
@@ -241,7 +241,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
               className="inline-flex min-w-0 max-w-full items-start gap-1 rounded-md border border-danger-500/40 bg-danger-500/10 px-1.5 py-px text-[11px] leading-4 text-danger"
             >
               <ShieldAlert size={10} aria-hidden className="mt-[3px] shrink-0" />
-              <span className="min-w-0 break-words">{DAEMON_POINTING_LABEL}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{DAEMON_POINTING_LABEL}</span>
             </span>
           ) : null}
           {item.warnings.map((warning, index) => (
@@ -256,7 +256,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
                   disabled={props.busy}
                   title={`Trust ${item.name} as it is now`}
                   onClick={props.onTrust}
-                  className={cn("shrink-0 gap-1 px-2", sheet ? "h-10" : "h-6")}
+                  className={cn("shrink-0 gap-1 px-2", sheet ? "h-10" : "h-6 coarse:h-10")}
                 >
                   <ShieldCheck size={12} aria-hidden />
                   Trust
@@ -269,7 +269,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
                   variant="outline"
                   title={`Copy ${item.path}`}
                   onClick={props.onCopyPath}
-                  className={cn("shrink-0 gap-1 px-2", sheet ? "h-10" : "h-6")}
+                  className={cn("shrink-0 gap-1 px-2", sheet ? "h-10" : "h-6 coarse:h-10")}
                 >
                   <FileText size={12} aria-hidden />
                   Copy path
@@ -284,7 +284,7 @@ export const ProfileItemRow: React.FC<ProfileItemRowProps> = (props) => {
               className={cn(
                 "inline-flex shrink-0 items-center gap-1 rounded text-[11px] text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline",
                 FOCUS_RING,
-                sheet && "min-h-10 px-1"
+                sheet ? "min-h-10 px-1" : "coarse:min-h-10 coarse:px-1"
               )}
             >
               Manage in {AGENT_PROFILE_AGENT_LABELS[owner]}

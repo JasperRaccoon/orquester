@@ -270,7 +270,7 @@ export function KnowledgeCitation({ entryId, children }: { entryId: string; chil
                 maxWidth: position?.maxWidth,
                 visibility: position ? "visible" : "hidden"
               }}
-              className="z-[120] w-80 rounded-lg border border-neutral-800 bg-neutral-900 p-3 text-left shadow-xl shadow-black/40"
+              className="z-[120] max-h-[min(24rem,calc(100dvh-1rem))] w-80 overflow-y-auto overscroll-contain rounded-lg border border-neutral-800 bg-neutral-900 p-3 text-left shadow-xl shadow-black/40 animate-fade-in motion-reduce:animate-none"
             >
               <p className="mb-1 flex items-center gap-1 text-[11px] text-neutral-500">
                 <Waypoints size={11} aria-hidden className="text-info-300" /> Knowledge

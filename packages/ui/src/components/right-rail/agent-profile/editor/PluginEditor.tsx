@@ -315,17 +315,17 @@ const PluginPicker: React.FC<{
                     className={cn("mt-0.5 shrink-0 accent-neutral-300", touch ? "h-5 w-5" : "h-4 w-4", FOCUS_RING)}
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="truncate font-mono text-[13px] text-neutral-100" title={plugin.name}>
+                    <span className="flex min-w-0 items-start gap-2">
+                      <span className="min-w-0 font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={plugin.name}>
                         {plugin.name}
                       </span>
-                      {plugin.version ? <span className="shrink-0 text-[11px] text-neutral-500">{plugin.version}</span> : null}
+                      {plugin.version ? <span className="shrink-0 pt-px text-[11px] text-neutral-500">{plugin.version}</span> : null}
                       {plugin.installed ? (
-                        <span className="shrink-0 rounded border border-neutral-700 px-1 text-[10px] text-neutral-400">Installed</span>
+                        <span className="mt-0.5 shrink-0 rounded border border-neutral-700 px-1 text-[10px] text-neutral-400">Installed</span>
                       ) : null}
                     </span>
                     {plugin.description ? (
-                      <span title={plugin.description} className="mt-0.5 line-clamp-2 text-xs text-neutral-400">{plugin.description}</span>
+                      <span title={plugin.description} className="mt-0.5 line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{plugin.description}</span>
                     ) : null}
                   </span>
                 </label>

@@ -113,7 +113,7 @@ const KnowledgeActivity: React.FC = () => {
           </div>
         ) : (
           <div className="flex items-center gap-2 px-4 py-3 text-sm text-neutral-500">
-            <Loader2 size={13} className="animate-spin" /> Loading…
+            <Loader2 size={13} className="motion-safe:animate-spin" /> Loading…
           </div>
         )
       ) : (
@@ -155,11 +155,14 @@ const GraphRows: React.FC<{ graphs: readonly KnowledgeGraphView[]; graphId: stri
               title={graph.description || undefined}
               onClick={() => onShow(graph.id)}
               className={cn(
-                "flex w-full flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-neutral-800/60",
+                "flex w-full flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-neutral-800/60 coarse:py-2.5",
+                "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
                 graph.id === graphId && "bg-neutral-800/80"
               )}
             >
-              <span className="min-w-0 truncate text-neutral-200">{graph.name}</span>
+              <span className="min-w-0 truncate text-neutral-200" title={graph.name}>
+                {graph.name}
+              </span>
               {!graph.globalChats && <span className="shrink-0 text-[11px] text-neutral-500">private</span>}
               <span className="ml-auto min-w-0 text-right text-xs tabular-nums text-neutral-500">
                 {knowledgeCountsText(graph)} ·{" "}
@@ -224,7 +227,7 @@ const KnowledgeStatusRows: React.FC<{
       {status.lastError && (
         <div className="px-4 py-3">
           <Notice tone="warn" title={`The last error ${relativeTime(status.lastError.at)}`.trim()}>
-            <span className="break-words">{status.lastError.message}</span>
+            <span className="[overflow-wrap:anywhere]">{status.lastError.message}</span>
           </Notice>
         </div>
       )}
@@ -281,13 +284,13 @@ const WorkerRow: React.FC<{ worker: KnowledgeWorkerView; onOpenTranscript: (sess
           type="button"
           onClick={() => onOpenTranscript(worker.sessionId)}
           aria-label={`Open the transcript of worker ${worker.sessionId}`}
-          className="inline-flex items-center gap-1 text-info-300 underline-offset-2 hover:underline"
+          className="inline-flex items-center gap-1 rounded text-info-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-1 coarse:px-1 coarse:py-2"
         >
           <ScrollText size={11} /> Transcript
         </button>
       ) : (
-        <span className="inline-flex items-center gap-1.5">
-          <code title="This worker chat has closed" className="select-all font-mono text-[11px] text-neutral-500">
+        <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+          <code title="This worker chat has closed" className="min-w-0 select-all break-all font-mono text-[11px] text-neutral-500">
             {worker.sessionId}
           </code>
           <button
@@ -295,7 +298,7 @@ const WorkerRow: React.FC<{ worker: KnowledgeWorkerView; onOpenTranscript: (sess
             onClick={copy}
             aria-label={`Copy the session id of worker ${worker.sessionId}`}
             title={copied ? "Copied" : "Copy session id"}
-            className="inline-flex items-center text-neutral-500 hover:text-neutral-200"
+            className="inline-flex shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-8 coarse:w-8"
           >
             <Copy size={11} />
           </button>
@@ -353,12 +356,13 @@ const RebuildButton: React.FC<{ disabled: boolean; graph?: Pick<KnowledgeGraphVi
 
   return (
     <>
-      <Button size="sm" variant="outline" disabled={disabled || busy || !api} onClick={ask}>
-        {busy ? <Loader2 size={13} className="animate-spin" /> : <Hammer size={13} />} {graph ? `Rebuild “${graph.name}”` : "Rebuild graph"}
+      <Button size="sm" variant="outline" className="min-w-0 max-w-full" title={graph ? `Rebuild “${graph.name}”` : undefined} disabled={disabled || busy || !api} onClick={ask}>
+        {busy ? <Loader2 size={13} className="shrink-0 motion-safe:animate-spin" /> : <Hammer size={13} className="shrink-0" />}{" "}
+        <span className="min-w-0 truncate">{graph ? `Rebuild “${graph.name}”` : "Rebuild graph"}</span>
       </Button>
       {error && (
         <p role="alert" className="flex w-full items-start gap-1.5 text-xs text-danger">
-          <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {error}
+          <AlertTriangle size={12} className="mt-0.5 shrink-0" /> <span className="min-w-0 [overflow-wrap:anywhere]">{error}</span>
         </p>
       )}
       <ConfirmDialog
@@ -448,7 +452,7 @@ const KnowledgeIndexingSettings: React.FC = () => {
           </div>
         ) : (
           <div className="flex items-center gap-2 px-4 py-3 text-sm text-neutral-500">
-            <Loader2 size={13} className="animate-spin" /> Loading…
+            <Loader2 size={13} className="motion-safe:animate-spin" /> Loading…
           </div>
         )}
       </SettingsSection>
@@ -597,7 +601,7 @@ const KnowledgeIndexingSettings: React.FC = () => {
             Reset
           </Button>
           <Button type="submit" size="sm" disabled={!dirty || saving || problem !== null}>
-            {saving && <Loader2 size={13} className="animate-spin" />} Save
+            {saving && <Loader2 size={13} className="motion-safe:animate-spin" />} Save
           </Button>
         </div>
       </form>

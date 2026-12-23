@@ -34,8 +34,8 @@ export const KnowledgeGraphTransferDialog: React.FC<KnowledgeGraphTransferDialog
   const dismiss = working ? () => undefined : onClose;
   return (
     <Modal open onClose={dismiss} className="max-w-md" ariaLabel={title}>
-      <div className="w-full space-y-4 p-5">
-        <h2 className="text-sm font-medium text-neutral-100">{title}</h2>
+      <div className="w-full space-y-4 overflow-y-auto overscroll-contain p-5 short:space-y-3 short:p-4">
+        <h2 className="text-sm font-medium text-neutral-100 [overflow-wrap:anywhere]">{title}</h2>
         {transfer.step === "working" && transfer.kind === "export" && (
           <div className="space-y-2">
             {transfer.total !== null && transfer.total > 0 ? (

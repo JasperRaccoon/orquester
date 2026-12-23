@@ -101,7 +101,7 @@ export const ClaudeOAuthLink: React.FC = () => {
   return (
     <div className="space-y-3 px-4 py-4">
       {link && (
-        <ol className="grid gap-3 sm:grid-cols-2">
+        <ol className="grid gap-3 lg:grid-cols-2">
           <LinkStep title="1 · Open and sign in">
             <LinkOpenUrl url={link.url} />
           </LinkStep>

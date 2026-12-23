@@ -890,7 +890,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
               // the title away; a fixed height is what makes ONLY the list scroll.
               className={cn("ac-rows flex flex-col", showEmptyPanel && "h-full")}
             >
-              <div className="h-3 shrink-0 sm:h-4" aria-hidden />
+              <div className="h-3 shrink-0 sm:h-4 short:!h-2" aria-hidden />
               {showLoadOlder ? (
                 <LoadOlderRow loading={historyLoading} error={historyError} onLoad={loadOlder} />
               ) : null}
@@ -923,7 +923,7 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
                 : null}
               {/* The footer spacer reserves exactly what the composer overlay hides. */}
               {showEmptyPanel ? null : <div aria-hidden style={{ height: bottomInset }} />}
-              <div className="h-3 shrink-0 sm:h-4" aria-hidden />
+              <div className="h-3 shrink-0 sm:h-4 short:!h-2" aria-hidden />
             </div>
           </TimelineRosterContext.Provider>
         </TimelineRowContext.Provider>

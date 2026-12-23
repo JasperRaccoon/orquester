@@ -9,7 +9,7 @@ import type { KnowledgeCollectionView, KnowledgeEntry } from "@orquester/api";
 import { Button, Input } from "../ui";
 import { cn } from "../../lib/cn";
 import { updateKnowledgeEntry, type KnowledgeApi } from "../../lib/knowledge/store";
-import { CollectionChip, ErrorLine } from "./parts";
+import { CollectionChip, PHONE_CHIP, ErrorLine } from "./parts";
 import {
   KNOWLEDGE_KIND_SUGGESTIONS,
   entryFormOf,
@@ -82,7 +82,8 @@ export const KnowledgeEntryEditor: React.FC<{
           value={form.body}
           onChange={(e) => set("body", e.target.value)}
           rows={10}
-          className="w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-2 text-[13px] leading-relaxed text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          // 16 px text on a phone: iOS zooms into a smaller field.
+          className="w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-2 text-[13px] leading-relaxed text-neutral-100 transition-colors hover:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 max-sm:text-base"
         />
       </Field>
       <div className="grid grid-cols-2 gap-2">
@@ -114,7 +115,7 @@ export const KnowledgeEntryEditor: React.FC<{
         ) : (
           <div className="flex flex-wrap gap-1">
             {collections.map((c) => (
-              <CollectionChip key={c.id} name={c.name} color={c.color} active={form.collections.includes(c.id)} onClick={() => toggle(c.id)} />
+              <CollectionChip key={c.id} name={c.name} color={c.color} active={form.collections.includes(c.id)} onClick={() => toggle(c.id)} className={PHONE_CHIP} />
             ))}
           </div>
         )}
@@ -126,7 +127,7 @@ export const KnowledgeEntryEditor: React.FC<{
       {patch && changed && patchNeedsLinking(patch) && (
         <p className="text-[11px] text-neutral-500">Saving re-links this entry in the background.</p>
       )}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={onDone} disabled={saving}>
           Cancel
         </Button>

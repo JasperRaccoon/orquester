@@ -11,13 +11,14 @@ export const WindowControls: React.FC = () => {
   const { windowControls } = useOrquester();
 
   const buttonClass =
-    "app-no-drag inline-flex h-full w-11 items-center justify-center text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100";
+    "app-no-drag inline-flex h-full w-11 items-center justify-center text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:bg-neutral-800 focus-visible:text-neutral-100";
 
   return (
     <div className="ml-1 flex h-full items-stretch self-stretch">
       <button
         type="button"
         aria-label="Minimize"
+        title="Minimize"
         className={buttonClass}
         onClick={() => windowControls?.minimize()}
       >
@@ -26,6 +27,7 @@ export const WindowControls: React.FC = () => {
       <button
         type="button"
         aria-label="Maximize"
+        title="Maximize"
         className={buttonClass}
         onClick={() => windowControls?.toggleMaximize()}
       >
@@ -34,6 +36,7 @@ export const WindowControls: React.FC = () => {
       <button
         type="button"
         aria-label="Close"
+        title="Close"
         className={`${buttonClass} hover:bg-danger-600 hover:text-white`}
         onClick={() => windowControls?.close()}
       >

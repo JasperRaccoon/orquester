@@ -172,12 +172,12 @@ const BoxRow: React.FC<{
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded((value) => !value)}
-            className="flex items-center gap-1.5 text-xs text-neutral-400 hover:text-neutral-200"
+            className="-mx-1 flex max-w-full items-center gap-1.5 rounded px-1 text-left text-xs text-neutral-400 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
           >
-            {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            {expanded ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />}
             Setup {progress.done}/{progress.total}
             {progress.current && (
-              <span className={cn(progress.failed ? "text-danger" : "text-neutral-500")}>
+              <span className={cn("min-w-0 truncate", progress.failed ? "text-danger" : "text-neutral-500")}>
                 · {progress.failed ? `failed at ${progress.current.label}` : progress.current.label}
               </span>
             )}
@@ -185,7 +185,10 @@ const BoxRow: React.FC<{
           {!progress.complete && (
             <div aria-hidden className="h-1 overflow-hidden rounded-full bg-neutral-800">
               <div
-                className={cn("h-full rounded-full", progress.failed ? "bg-danger" : "bg-info")}
+                className={cn(
+                  "h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none",
+                  progress.failed ? "bg-danger" : "bg-info"
+                )}
                 style={{ width: `${Math.round((progress.done / progress.total) * 100)}%` }}
               />
             </div>
@@ -201,7 +204,9 @@ const BoxRow: React.FC<{
                     <span className="min-w-0">
                       <span className={cn(step.state === "pending" ? "text-neutral-500" : "text-neutral-300")}>{step.label}</span>
                       {step.message && (
-                        <span className={cn("block", step.state === "failed" ? "text-danger" : "text-neutral-500")}>
+                        <span
+                          className={cn("block [overflow-wrap:anywhere]", step.state === "failed" ? "text-danger" : "text-neutral-500")}
+                        >
                           {step.message}
                         </span>
                       )}
@@ -216,7 +221,11 @@ const BoxRow: React.FC<{
           )}
         </div>
       )}
-      {error && <p className="text-xs text-danger">{error}</p>}
+      {error && (
+        <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">
+          {error}
+        </p>
+      )}
     </li>
   );
 };
@@ -240,7 +249,7 @@ const SetupLogDialog: React.FC<{ box: BoxSummary; onClose: () => void }> = ({ bo
   }, [api, box.id]);
 
   return (
-    <Modal open onClose={onClose} className="h-[70vh] max-w-3xl">
+    <Modal open onClose={onClose} className="h-[70dvh] max-w-3xl">
       <div className="flex min-h-0 w-full flex-col">
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-neutral-800 px-4">
           <span className="min-w-0 truncate text-sm font-medium text-neutral-100">Setup log · {boxTitle(box)}</span>

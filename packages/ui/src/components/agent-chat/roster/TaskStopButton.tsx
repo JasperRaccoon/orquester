@@ -50,7 +50,10 @@ export function TaskStopButton({
       aria-label={stopping ? `Stopping ${label}` : `Stop ${label}`}
       title={stopping ? `Stopping ${label}` : (title ?? `Stop ${label}`)}
       className={cn(
-        "ac-press inline-flex h-5 shrink-0 items-center rounded px-1.5 font-mono text-[10px] font-medium normal-case tracking-normal",
+        "ac-press relative inline-flex h-5 shrink-0 items-center rounded px-1.5 font-mono text-[10px] font-medium normal-case tracking-normal",
+        // A fingertip's target on touch without growing the row it is pinned
+        // into: the hit area reaches past the visible pill.
+        "coarse:after:absolute coarse:after:-inset-x-2 coarse:after:-inset-y-3 coarse:after:content-['']",
         "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100",
         "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
         "disabled:pointer-events-none disabled:opacity-50",

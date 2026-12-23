@@ -27,7 +27,8 @@ export const AgentConfigSettings: React.FC = () => {
   const sessionId = useActiveChatTarget();
   return (
     <SettingsPage title="Agent config" description={AGENT_CONFIG_INTRO} fill>
-      <div className="flex min-h-[24rem] min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950/30 pt-3 text-sm">
+      {/* On a landscape phone the panel is as tall as the visible page: scrolled past the intro, its tabs and pinned Add both show. */}
+      <div className="flex min-h-[24rem] min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950/30 pt-3 text-sm short:min-h-[calc(100dvh-4.5rem)]">
         <AgentProfilePanel sessionId={sessionId} projectPath="" variant={isDesktop ? "docked" : "sheet"} />
       </div>
       <AgentProfileEditorHost />

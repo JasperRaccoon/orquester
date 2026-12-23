@@ -23,7 +23,7 @@ import { deriveToolsChip } from "./tools-chip";
 const TRIGGER_CLASS = "min-w-0 shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
 
 const LINK =
-  "rounded px-1 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 " +
+  "shrink-0 rounded px-1 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 coarse:px-2 coarse:py-2 " +
   "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40";
 
 export function ToolsChip({ sessionId }: { sessionId: string }): React.ReactElement | null {
@@ -58,7 +58,7 @@ function ToolsChipView({
         <span
           title={model.title}
           data-tools-chip={sessionId}
-          className="ac-press inline-flex h-6 items-center gap-1 rounded-md px-1 font-mono text-neutral-500 hover:bg-neutral-800"
+          className="ac-press inline-flex h-6 items-center gap-1 rounded-md px-1 font-mono text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300 coarse:h-9 coarse:min-w-9 coarse:justify-center coarse:px-2"
         >
           <Wrench size={12} aria-hidden className="shrink-0" />
           <span aria-hidden className="ac-tabular hidden sm:inline">
@@ -99,7 +99,7 @@ function ToolsPanel({ sessionId, data }: { sessionId: string; data: ThreadAgentT
   const chatGrants = data.grants.filter((grant) => grant.scope === "chat" && grant.threadId === sessionId).length;
 
   return (
-    <div className="flex max-h-[70vh] flex-col gap-2 overflow-y-auto p-3 text-xs" data-tools-panel={sessionId}>
+    <div className="flex max-h-[70dvh] flex-col gap-2 overflow-y-auto overscroll-contain p-3 text-xs" data-tools-panel={sessionId}>
       <p className="text-[11px] leading-relaxed text-neutral-400">
         Every Orquester tool is available in this chat. Admin tools ask for your approval with a card.
       </p>

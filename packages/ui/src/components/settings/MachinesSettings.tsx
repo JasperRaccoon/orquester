@@ -67,6 +67,8 @@ export const MachinesSettings: React.FC = () => {
       <SettingsSection
         title="Your tailnet"
         description="Hidden is not a security boundary: agents run as Orquester's user, so `tailscale` and `ssh` still reach your tailnet when you ask a chat to use them. Use Tailscale ACLs to isolate a machine."
+        // Each machine is its own card: no second border around the list.
+        bare={machines !== null && others.length > 0}
       >
         {machines === null ? (
           loadError ? null : (
@@ -92,8 +94,8 @@ export const MachinesSettings: React.FC = () => {
         <SettingsSection title="This server" description="The machine Orquester runs on. Agents always work here; it has no settings.">
           <SettingsCard>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
-              <p className="text-sm text-neutral-100">{self.name}</p>
-              <p className="text-xs text-neutral-500">
+              <p className="min-w-0 text-sm text-neutral-100 [overflow-wrap:anywhere]">{self.name}</p>
+              <p className="min-w-0 text-xs text-neutral-500 [overflow-wrap:anywhere]">
                 {MACHINE_OS_LABELS[self.os]}
                 {self.dnsName ? ` · ${self.dnsName}` : ""}
               </p>
@@ -147,10 +149,11 @@ const MachineCard: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = (
     <li aria-label={machine.name} className="rounded-lg border border-neutral-800 bg-neutral-900/40">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-3">
         <div className="min-w-0 flex-1 basis-56">
-          <p className="truncate text-sm text-neutral-100" title={machine.name}>
+          {/* Phones wrap the name (nothing can hover for its tooltip); wider screens keep one line. */}
+          <p className="text-sm text-neutral-100 [overflow-wrap:anywhere] sm:truncate" title={machine.name}>
             {machine.name}
           </p>
-          <p className="truncate text-xs text-neutral-500" title={tailnetName ?? undefined}>
+          <p className="text-xs text-neutral-500 [overflow-wrap:anywhere] sm:truncate" title={tailnetName ?? undefined}>
             {MACHINE_OS_LABELS[machine.os]}
             {tailnetName ? ` · ${tailnetName}` : " · not on the tailnet"}
           </p>
@@ -222,7 +225,7 @@ const MachineCard: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = (
         </div>
         <div className="grid gap-2 sm:grid-cols-3">
           {CAPABILITY_OPTIONS.map((option) => (
-            <label key={option.value} className="flex items-start gap-2 text-xs text-neutral-300">
+            <label key={option.value} className="flex min-w-0 cursor-pointer items-start gap-2 text-xs text-neutral-300">
               <Switch
                 checked={machine.capabilities[option.value]}
                 disabled={busy !== null}
@@ -238,8 +241,9 @@ const MachineCard: React.FC<{ machine: MachineSummary; pairingOn: boolean }> = (
         </div>
         {hidden && <p className="text-xs text-neutral-500">While Hidden, none of these is used.</p>}
         {machine.sshAlias && (
-          <p className="flex items-center gap-1.5 text-xs text-neutral-400">
-            <KeyRound size={12} /> Agents reach it with <code className="rounded bg-neutral-800 px-1 py-px text-neutral-200">ssh {machine.sshAlias}</code>
+          <p className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-400">
+            <KeyRound size={12} className="shrink-0" /> Agents reach it with{" "}
+            <code className="min-w-0 break-all rounded bg-neutral-800 px-1 py-px text-neutral-200">ssh {machine.sshAlias}</code>
           </p>
         )}
         {showsRootWarning(machine) && (
@@ -352,15 +356,20 @@ const PairOverSshDialog: React.FC<{ machine: MachineSummary; onClose: () => void
   );
 
   return (
-    <Modal open onClose={onClose} className="max-w-xl flex-col">
-      <div className="flex items-start justify-between gap-3 border-b border-neutral-800 px-5 py-4">
+    <Modal
+      open
+      onClose={onClose}
+      className="max-w-xl flex-col"
+    >
+      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-neutral-800 px-5 py-4 max-sm:px-4 short:py-3">
         <div className="min-w-0">
-          <h3 className="text-base font-semibold text-neutral-100">Pair {machine.name} over SSH</h3>
+          <h3 className="text-base font-semibold text-neutral-100 [overflow-wrap:anywhere]">Pair {machine.name} over SSH</h3>
           <p className="mt-0.5 text-xs text-neutral-500">Orquester connects with this server's SSH setup and installs orq-agent on it. Nothing is ever asked on the machine.</p>
         </div>
         <ModalCloseButton onClose={onClose} />
       </div>
-      <div className="space-y-4 px-5 py-4">
+      {/* The body scrolls between the pinned header and actions (a landscape phone has ~350px). */}
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4 max-sm:px-4">
         {step.kind === "form" && (
           <>
             {step.problem && <ProblemNotice problem={step.problem} tone="danger" />}
@@ -395,7 +404,7 @@ const PairOverSshDialog: React.FC<{ machine: MachineSummary; onClose: () => void
             </dl>
             <p className="text-xs text-neutral-500">
               On the machine,{" "}
-              <code>
+              <code className="break-all">
                 ssh-keygen -lf {machine.os === "windows" ? "C:\\ProgramData\\ssh\\" : "/etc/ssh/"}ssh_host_{step.hostKey.keyType.replace(/^ssh-|-.*$/g, "") || "ed25519"}_key.pub
               </code>{" "}
               prints it.
@@ -419,7 +428,7 @@ const PairOverSshDialog: React.FC<{ machine: MachineSummary; onClose: () => void
           </div>
         )}
       </div>
-      <div className="flex justify-end gap-2 border-t border-neutral-800 px-5 py-3">
+      <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-neutral-800 px-5 py-3 max-sm:px-4">
         {step.kind === "form" && (
           <>
             <Button size="sm" variant="ghost" onClick={onClose}>

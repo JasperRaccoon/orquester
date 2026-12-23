@@ -132,7 +132,7 @@ const FrameBody: React.FC<EditorFrameProps> = ({
         aria-label={label}
         tabIndex={-1}
         {...KEYBOARD_SURFACE_PROPS}
-        className="app-no-drag fixed inset-x-0 z-[120] flex flex-col overflow-hidden bg-neutral-950 text-neutral-100 focus:outline-none"
+        className="app-no-drag fixed inset-x-0 z-[120] flex animate-pop-in flex-col overflow-hidden bg-neutral-950 text-neutral-100 focus:outline-none motion-reduce:animate-none"
         style={{
           top: box.top,
           height: box.height || "100%",
@@ -150,7 +150,7 @@ const FrameBody: React.FC<EditorFrameProps> = ({
 
   return (
     <div
-      className="app-no-drag fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-3 sm:p-6"
+      className="app-no-drag fixed inset-0 z-[100] flex animate-fade-in items-center justify-center bg-black/60 p-3 motion-reduce:animate-none sm:p-6"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onRequestClose();
       }}
@@ -165,7 +165,7 @@ const FrameBody: React.FC<EditorFrameProps> = ({
         // A row, like `ui/modal.tsx`: the editor inside stretches to the height
         // this box settles on (its content's, or the fill height it asks for),
         // capped by max-height, and its body scrolls.
-        className="relative flex max-h-[min(90vh,880px)] w-full max-w-[720px] overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900 text-neutral-100 shadow-2xl focus:outline-none"
+        className="relative flex max-h-[min(90dvh,880px)] w-full max-w-[720px] overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900 text-neutral-100 shadow-2xl focus:outline-none animate-pop-in motion-reduce:animate-none"
       >
         {children}
         {confirm}
@@ -195,13 +195,13 @@ const DiscardConfirm: React.FC<{ onKeepEditing: () => void; onDiscard: () => voi
   onDiscard,
   touch
 }) => (
-  <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/55 p-4">
+  <div className="absolute inset-0 z-10 flex animate-fade-in items-center justify-center bg-black/55 p-4 motion-reduce:animate-none">
     <div
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="agent-profile-discard-title"
       aria-describedby="agent-profile-discard-message"
-      className="w-full max-w-sm rounded-lg border border-neutral-800 bg-neutral-900 p-5 shadow-2xl"
+      className="max-h-full w-full max-w-sm animate-pop-in overflow-y-auto rounded-lg border border-neutral-800 bg-neutral-900 p-5 shadow-2xl motion-reduce:animate-none short:p-4"
     >
       <div className="mb-2 flex items-center gap-2">
         <span className="flex h-8 w-8 items-center justify-center rounded-md bg-danger-500/10 text-danger">
@@ -222,7 +222,7 @@ const DiscardConfirm: React.FC<{ onKeepEditing: () => void; onDiscard: () => voi
           className={cn(
             "inline-flex items-center justify-center rounded-md border border-neutral-700 px-3 text-sm font-medium text-neutral-200 hover:bg-neutral-800",
             "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500",
-            touch ? "h-10" : "h-8"
+            touch ? "h-10" : "h-8 coarse:h-10"
           )}
         >
           Keep editing
@@ -233,7 +233,7 @@ const DiscardConfirm: React.FC<{ onKeepEditing: () => void; onDiscard: () => voi
           className={cn(
             "inline-flex items-center justify-center rounded-md bg-danger-600 px-3 text-sm font-medium text-white hover:bg-danger-500",
             "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500",
-            touch ? "h-10" : "h-8"
+            touch ? "h-10" : "h-8 coarse:h-10"
           )}
         >
           Discard

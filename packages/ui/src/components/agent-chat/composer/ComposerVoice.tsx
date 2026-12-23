@@ -4,6 +4,7 @@ import { speechModels } from "@orquester/api";
 import { useApi } from "../../../context/orquester-context";
 import { useAppStore } from "../../../store/app";
 import { openTrackedLayer } from "../../../lib/open-layers";
+import { cn } from "../../../lib/cn";
 import { isChatTabListenerActive } from "../../../lib/agent-chat-active-tab";
 import { captureVoice, microphoneProblem } from "../../../lib/voice/capture";
 import { correctTranscript, DEFAULT_VOICE } from "../../../lib/voice/preferences";
@@ -251,7 +252,7 @@ export function useComposerVoice(input: {
     },
     button: available ? (
       <button type="button" data-composer-shortcut="dictate" disabled={input.disabled || busy}
-        className="ac-press inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100 disabled:opacity-60 sm:h-8 sm:w-8"
+        className={cn("ac-press inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-60 fine:sm:h-8 fine:sm:w-8 coarse:h-10 coarse:w-10", recording && "bg-danger-soft/40 hover:bg-danger-soft/60")}
         title={`${label} (${shortcutLabelFor("dictate")})`} aria-label={label} aria-busy={busy}
         onPointerDown={event => event.preventDefault()} onClick={toggle} onPointerEnter={prewarm} onFocus={prewarm}>
         {recording ? <Square size={15} className="fill-danger-400 text-danger-400" /> :
@@ -264,7 +265,7 @@ export function useComposerVoice(input: {
         {phase === "setup" ? <div className="min-w-0 flex-1">
           <div className="font-medium">Dictate with {model.name}</div>
           <div className="mt-1 text-neutral-400 [overflow-wrap:anywhere]">Audio will be transcribed on {host} and discarded. First use downloads {model.mb} MB there. Change the model in Settings → Agent chat.</div>
-          <button type="button" onClick={() => prepare(true)} className="mt-2 rounded-lg bg-neutral-200 px-3 py-1.5 font-medium text-neutral-900">Enable dictation</button>
+          <button type="button" onClick={() => prepare(true)} className="ac-press mt-2 rounded-lg bg-neutral-200 px-3 py-1.5 font-medium text-neutral-900 hover:bg-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5">Enable dictation</button>
         </div> : recording || phase === "finishing" ?
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2" role="status">
@@ -274,8 +275,8 @@ export function useComposerVoice(input: {
             <span className="mt-1 block overflow-hidden whitespace-nowrap text-neutral-400 empty:hidden" dir="auto" ref={preview} />
           </div> :
           <span className="min-w-0 flex-1" role="status">{status.message ?? "Starting microphone…"}</span>}
-        {retry && <button type="button" onClick={toggle} className="font-medium underline">Retry</button>}
-        <button type="button" onClick={cancel} aria-label="Dismiss and discard dictation" title="Discard (Esc)" className="rounded-full p-1.5 hover:bg-neutral-700"><X size={15} /></button>
+        {retry && <button type="button" onClick={toggle} className="shrink-0 rounded px-1 font-medium underline underline-offset-2 hover:text-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2">Retry</button>}
+        <button type="button" onClick={cancel} aria-label="Dismiss and discard dictation" title="Discard (Esc)" className="ac-press shrink-0 rounded-full p-1.5 hover:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:p-2.5"><X size={15} /></button>
       </div>
     ) : null
   };

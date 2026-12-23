@@ -47,10 +47,10 @@ export const ProfileImportActions: React.FC<{
           type="button"
           onClick={run}
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-md border border-neutral-800 px-2 text-xs text-neutral-300 transition-colors",
-            "hover:border-neutral-700 hover:bg-neutral-800/60 hover:text-neutral-100",
+            "inline-flex min-w-0 items-center gap-1.5 rounded-md border border-neutral-800 px-2 text-xs text-neutral-300 transition-colors",
+            "hover:border-neutral-700 hover:bg-neutral-800/60 hover:text-neutral-100 active:bg-neutral-800",
             "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-            sheet ? "h-10" : "h-7"
+            sheet ? "h-10" : "h-7 coarse:h-10"
           )}
         >
           <Icon size={13} aria-hidden className="text-neutral-500" />

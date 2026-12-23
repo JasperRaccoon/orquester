@@ -15,7 +15,13 @@ import { IconButton } from "../ui/icon-button";
 
 /** Toolbar icon look for triggers that are wrapped in a menu's own <button>. */
 const TRIGGER_CLASS =
-  "inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100";
+  "inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-10 coarse:w-10";
+
+/** IconButton's touch size: a 40px target on a coarse pointer. */
+const TOUCH_ICON = "shrink-0 coarse:h-10 coarse:w-10";
+
+/** A menu's trigger button gets the toolbar's focus ring (the span inside carries the look). */
+const MENU_TRIGGER_BUTTON = "shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
 
 function windowInitial(win: DesktopWindow): string {
   const source = win.wmClass?.trim() || win.title.trim();
@@ -82,7 +88,7 @@ const WindowPill: React.FC<{
       onPointerUp={cancelPress}
       onPointerCancel={cancelPress}
       className={cn(
-        "flex h-7 min-w-0 max-w-[12rem] shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors",
+        "flex h-7 min-w-0 max-w-[12rem] shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-9",
         active
           ? "border-neutral-600 bg-neutral-800 text-neutral-100"
           : "border-transparent text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
@@ -112,12 +118,16 @@ const DesktopWindows: React.FC<{
           type="button"
           onClick={() => setSheetOpen(true)}
           disabled={windows.length === 0}
-          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-neutral-300 hover:bg-neutral-800 disabled:opacity-50"
+          aria-label={`Windows (${windows.length})`}
+          title="Windows"
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50 coarse:h-10 coarse:px-3"
         >
           <LayoutGrid size={14} />
-          Windows ({windows.length})
+          {/* The word goes first when the bar is at its tightest (a 320px phone). */}
+          <span className="hidden min-[360px]:inline">Windows</span>
+          <span className="tabular-nums">{windows.length}</span>
         </button>
-        <BottomSheet open={sheetOpen} onClose={() => setSheetOpen(false)} title="Windows">
+        <BottomSheet open={sheetOpen} onClose={() => setSheetOpen(false)} title={`Windows (${windows.length})`}>
           {windows.map((win) => (
             <div key={win.id} className="flex items-center gap-1 py-0.5">
               <button
@@ -127,14 +137,14 @@ const DesktopWindows: React.FC<{
                   setSheetOpen(false);
                 }}
                 className={cn(
-                  "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2.5 text-left",
+                  "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2.5 text-left transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
                   win.id === desktop.activeWindowId ? "bg-neutral-800 text-neutral-100" : "text-neutral-300 hover:bg-neutral-800"
                 )}
               >
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-neutral-700 text-xs font-semibold">
                   {windowInitial(win)}
                 </span>
-                <span className="truncate">{windowLabel(win)}</span>
+                <span className="truncate" title={windowLabel(win)}>{windowLabel(win)}</span>
               </button>
               <IconButton label="Maximize" className="h-10 w-10" onClick={() => onAction(win, "maximize")}>
                 <Maximize2 size={16} />
@@ -144,7 +154,9 @@ const DesktopWindows: React.FC<{
               </IconButton>
             </div>
           ))}
-          {windows.length === 0 && <p className="px-2 py-3 text-sm text-neutral-500">No windows open.</p>}
+          {windows.length === 0 && (
+            <p className="px-2 py-3 text-sm text-neutral-500">No windows open. Use + in the toolbar to launch an app.</p>
+          )}
         </BottomSheet>
       </>
     );
@@ -199,8 +211,8 @@ const DesktopSound: React.FC<{
   const reason = audioUnavailableReason(desktop, audio);
   if (reason) {
     return (
-      <span title={reason} className="inline-flex">
-        <IconButton label={reason} disabled className="pointer-events-none opacity-40">
+      <span title={reason} className="inline-flex shrink-0">
+        <IconButton label={reason} disabled className={cn(TOUCH_ICON, "pointer-events-none opacity-40")}>
           <VolumeX size={14} />
         </IconButton>
       </span>
@@ -214,7 +226,8 @@ const DesktopSound: React.FC<{
         // unlock() must run inside the click: browsers only let a user gesture
         // start an AudioContext.
         onClick={() => void audio.unlock()}
-        className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100"
+        aria-label="Enable sound"
+        className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:min-w-10 coarse:justify-center"
       >
         <Volume2 size={14} />
         {!compact && <span>Enable sound</span>}
@@ -227,7 +240,7 @@ const DesktopSound: React.FC<{
         label={prefs.muted ? "Unmute" : "Mute"}
         aria-pressed={prefs.muted}
         onClick={() => onPrefs({ muted: !prefs.muted })}
-        className={cn(audio.error && "text-warn-500")}
+        className={cn(TOUCH_ICON, audio.error && "text-warn-500")}
       >
         {prefs.muted || prefs.volume === 0 ? <VolumeX size={14} /> : <Volume2 size={14} />}
       </IconButton>
@@ -240,7 +253,7 @@ const DesktopSound: React.FC<{
           value={prefs.volume}
           aria-label="Volume"
           onChange={(e) => onPrefs({ volume: Number(e.target.value), muted: false })}
-          className="h-1 w-20 cursor-pointer accent-neutral-300"
+          className="h-1 w-20 cursor-pointer accent-neutral-300 max-lg:w-14"
         />
       )}
     </div>
@@ -291,6 +304,7 @@ const DesktopViewMenu: React.FC<{
       title="View"
       align="right"
       width="w-60"
+      triggerClassName={MENU_TRIGGER_BUTTON}
       trigger={
         <span className={TRIGGER_CLASS} title="View" aria-label="View">
           <Monitor size={14} />
@@ -372,7 +386,8 @@ const DesktopViewMenu: React.FC<{
 // Clipboard
 // ---------------------------------------------------------------------------
 
-const DesktopClipboard: React.FC<{
+/** The clipboard panel's contents: the desktop's last copy, and text to send it. */
+const ClipboardPanel: React.FC<{
   remoteText: string | null;
   connected: boolean;
   onSend: (text: string) => void;
@@ -380,65 +395,78 @@ const DesktopClipboard: React.FC<{
   const [draft, setDraft] = useState("");
   const [copied, setCopied] = useState(false);
   return (
-    <Dropdown
-      role="dialog"
-      ariaLabel="Clipboard"
-      align="right"
-      width="w-80"
-      trigger={
-        <span className={TRIGGER_CLASS} title="Clipboard" aria-label="Clipboard">
-          <Clipboard size={14} />
-        </span>
-      }
-    >
-      <div className="flex flex-col gap-2 p-1 text-xs">
-        <div className="flex items-center justify-between">
-          <span className="font-medium uppercase tracking-wider text-neutral-500">From desktop</span>
-          <button
-            type="button"
-            disabled={!remoteText}
-            onClick={() => {
-              if (!remoteText) return;
-              void navigator.clipboard?.writeText(remoteText).then(
-                () => setCopied(true),
-                () => setCopied(false)
-              );
-            }}
-            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-neutral-300 hover:bg-neutral-800 disabled:opacity-40"
-          >
-            {copied ? <Check size={12} /> : <Copy size={12} />}
-            {copied ? "Copied" : "Copy"}
-          </button>
-        </div>
-        <pre className="max-h-32 min-h-[2.5rem] overflow-auto whitespace-pre-wrap break-words rounded border border-neutral-800 bg-neutral-950 p-2 font-mono text-[11px] text-neutral-300">
-          {remoteText || <span className="italic text-neutral-600">Nothing copied on the desktop yet.</span>}
-        </pre>
-        <span className="font-medium uppercase tracking-wider text-neutral-500">Send to desktop</span>
-        <textarea
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          rows={3}
-          placeholder="Text for the desktop's clipboard"
-          className="w-full resize-y rounded border border-neutral-700 bg-neutral-900 p-2 font-mono text-[11px] text-neutral-200 outline-none focus:border-neutral-500"
-        />
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-neutral-500">Then paste in the app with Ctrl+V.</span>
-          <button
-            type="button"
-            disabled={!draft || !connected}
-            onClick={() => {
-              onSend(draft);
-              setCopied(false);
-            }}
-            className="shrink-0 rounded-md bg-neutral-200 px-2.5 py-1 font-medium text-neutral-900 hover:bg-neutral-50 disabled:opacity-40"
-          >
-            Send
-          </button>
-        </div>
+    <div className="flex flex-col gap-2 p-1 text-xs">
+      <div className="flex items-center justify-between">
+        <span className="font-medium uppercase tracking-wider text-neutral-500">From desktop</span>
+        <button
+          type="button"
+          disabled={!remoteText}
+          onClick={() => {
+            if (!remoteText) return;
+            void navigator.clipboard?.writeText(remoteText).then(
+              () => setCopied(true),
+              () => setCopied(false)
+            );
+          }}
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40 coarse:min-h-9 coarse:px-2.5"
+        >
+          {copied ? <Check size={12} /> : <Copy size={12} />}
+          {copied ? "Copied" : "Copy"}
+        </button>
       </div>
-    </Dropdown>
+      <pre className="max-h-32 min-h-[2.5rem] overflow-auto whitespace-pre-wrap break-words rounded border border-neutral-800 bg-neutral-950 p-2 font-mono text-[11px] text-neutral-300 [overflow-wrap:anywhere]">
+        {remoteText || <span className="italic text-neutral-600">Nothing copied on the desktop yet.</span>}
+      </pre>
+      <span className="font-medium uppercase tracking-wider text-neutral-500">Send to desktop</span>
+      <textarea
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        rows={3}
+        aria-label="Text to send to the desktop's clipboard"
+        placeholder="Text for the desktop's clipboard"
+        // 16px on phones: a smaller field makes iOS zoom the page on focus.
+        className="w-full resize-y rounded border border-neutral-700 bg-neutral-900 p-2 font-mono text-base text-neutral-200 outline-none transition-colors focus:border-neutral-500 sm:text-[11px]"
+      />
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 text-neutral-500">
+          {connected ? "Then paste in the app with Ctrl+V." : "Not connected to the desktop yet — Send turns on once it is."}
+        </span>
+        <button
+          type="button"
+          disabled={!draft || !connected}
+          onClick={() => {
+            onSend(draft);
+            setCopied(false);
+          }}
+          className="shrink-0 rounded-md bg-neutral-200 px-2.5 py-1 font-medium text-neutral-900 transition-colors hover:bg-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40 coarse:min-h-9 coarse:px-4"
+        >
+          Send
+        </button>
+      </div>
+    </div>
   );
 };
+
+const DesktopClipboard: React.FC<{
+  remoteText: string | null;
+  connected: boolean;
+  onSend: (text: string) => void;
+}> = (props) => (
+  <Dropdown
+    role="dialog"
+    ariaLabel="Clipboard"
+    align="right"
+    width="w-80"
+    triggerClassName={MENU_TRIGGER_BUTTON}
+    trigger={
+      <span className={TRIGGER_CLASS} title="Clipboard" aria-label="Clipboard">
+        <Clipboard size={14} />
+      </span>
+    }
+  >
+    <ClipboardPanel {...props} />
+  </Dropdown>
+);
 
 // ---------------------------------------------------------------------------
 // Toolbar
@@ -480,11 +508,24 @@ export interface DesktopToolbarProps {
 export const DesktopToolbar: React.FC<DesktopToolbarProps> = (props) => {
   const { desktop, narrow, prefs, onPrefs, audio } = props;
   const runningApps = desktop.apps.filter((a) => a.status !== "exited").length;
+  // A phone's bar has no room for every control at a touch size: Clipboard and
+  // Fullscreen move into the More menu (the clipboard then opens as a sheet).
+  const [clipboardSheet, setClipboardSheet] = useState(false);
+  const fullscreenLabel = props.fullscreenLocksKeys
+    ? props.fullscreen ? "Exit fullscreen (hold Esc)" : "Fullscreen: shortcuts like Ctrl+W go to the desktop"
+    : props.fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen";
   return (
-    <div data-desktop-toolbar="" className="flex h-9 shrink-0 items-center gap-1 border-b border-neutral-800 bg-neutral-900/40 px-2">
+    <div
+      data-desktop-toolbar=""
+      className={cn(
+        "flex h-9 shrink-0 items-center gap-1 border-b border-neutral-800 bg-neutral-900/40 px-2 coarse:h-12",
+        // Safety net for the tightest phones: scroll the bar rather than clip a control.
+        narrow && "overflow-x-auto overscroll-x-contain [scrollbar-width:none]"
+      )}
+    >
       <DesktopWindows desktop={desktop} narrow={narrow} onAction={props.onWindowAction} />
       {narrow && <div className="flex-1" />}
-      <IconButton label="Launch app in this desktop" onClick={props.onLaunchApp}>
+      <IconButton label="Launch app in this desktop" onClick={props.onLaunchApp} className={TOUCH_ICON}>
         <Plus size={14} />
       </IconButton>
       <DesktopSound desktop={desktop} audio={audio} prefs={prefs} onPrefs={onPrefs} compact={narrow} />
@@ -499,22 +540,20 @@ export const DesktopToolbar: React.FC<DesktopToolbarProps> = (props) => {
           // Don't take focus from the hidden input: the toggle reads it.
           onPointerDown={(e) => e.preventDefault()}
           onClick={props.onToggleKeyboard}
-          className={cn(props.keyboardOpen && "bg-neutral-800 text-neutral-100")}
+          className={cn(TOUCH_ICON, props.keyboardOpen && "bg-neutral-800 text-neutral-100")}
         >
           <Keyboard size={14} />
         </IconButton>
       )}
-      <DesktopClipboard remoteText={props.remoteClipboard} connected={props.connected} onSend={props.onSendClipboard} />
-      {props.onToggleFullscreen && (
+      {!narrow && (
+        <DesktopClipboard remoteText={props.remoteClipboard} connected={props.connected} onSend={props.onSendClipboard} />
+      )}
+      {!narrow && props.onToggleFullscreen && (
         <IconButton
-          label={
-            props.fullscreenLocksKeys
-              ? props.fullscreen ? "Exit fullscreen (hold Esc)" : "Fullscreen: shortcuts like Ctrl+W go to the desktop"
-              : props.fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen"
-          }
+          label={fullscreenLabel}
           aria-pressed={props.fullscreen}
           onClick={props.onToggleFullscreen}
-          className={cn(props.fullscreen && "bg-neutral-800 text-neutral-100")}
+          className={cn(TOUCH_ICON, props.fullscreen && "bg-neutral-800 text-neutral-100")}
         >
           {props.fullscreen ? <Shrink size={14} /> : <Expand size={14} />}
         </IconButton>
@@ -523,12 +562,29 @@ export const DesktopToolbar: React.FC<DesktopToolbarProps> = (props) => {
         title={desktop.title}
         align="right"
         width="w-56"
+        triggerClassName={MENU_TRIGGER_BUTTON}
         trigger={
           <span className={TRIGGER_CLASS} title="More" aria-label="More">
             <MoreHorizontal size={14} />
           </span>
         }
       >
+        {narrow && (
+          <>
+            <DropdownItem icon={<Clipboard size={14} />} onClick={() => setClipboardSheet(true)}>
+              Clipboard…
+            </DropdownItem>
+            {props.onToggleFullscreen && (
+              <DropdownItem
+                icon={props.fullscreen ? <Shrink size={14} /> : <Expand size={14} />}
+                onClick={props.onToggleFullscreen}
+              >
+                {props.fullscreen ? "Exit fullscreen" : "Fullscreen"}
+              </DropdownItem>
+            )}
+            <DropdownSeparator />
+          </>
+        )}
         <DropdownItem icon={<AppWindow size={14} />} onClick={props.onOpenApps}>
           Apps ({runningApps} running)…
         </DropdownItem>
@@ -547,6 +603,13 @@ export const DesktopToolbar: React.FC<DesktopToolbarProps> = (props) => {
           Close tab
         </DropdownItem>
       </AdaptiveMenu>
+      {narrow && (
+        <BottomSheet open={clipboardSheet} onClose={() => setClipboardSheet(false)} title="Clipboard">
+          <div className="px-2">
+            <ClipboardPanel remoteText={props.remoteClipboard} connected={props.connected} onSend={props.onSendClipboard} />
+          </div>
+        </BottomSheet>
+      )}
     </div>
   );
 };

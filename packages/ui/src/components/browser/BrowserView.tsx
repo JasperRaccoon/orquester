@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ArrowRight, Braces, Crosshair, Keyboard, LoaderCircle, Monitor, RotateCw, Server, ShieldAlert, Smartphone
+  ArrowLeft, ArrowRight, Braces, Crosshair, Globe, Keyboard, LoaderCircle, Monitor, RotateCw, Server, ShieldAlert, Smartphone, X
 } from "lucide-react";
 import type { BrowserPickPayload, BrowserStateMessage, BrowserSummary } from "@orquester/api";
 import { useAppStore } from "../../store/app";
-import { useIsDesktop } from "../../hooks";
+import { useIsDesktop, useMediaQuery } from "../../hooks";
 import { cn } from "../../lib/cn";
 import { ResizeHandle } from "../ui/resize-handle";
 import {
@@ -15,6 +15,10 @@ import { PickComposeSheet } from "./PickComposeSheet";
 import { unsandboxedTitle, vmDevtoolsNote, vmStartingText } from "./browser-tab.logic";
 
 const VIEWPORT = { desktop: { w: 1280, h: 800 }, mobile: { w: 390, h: 844 } } as const;
+
+/** Toolbar icon button: compact for a mouse, a 40px target for touch. */
+const TOOL_CLASS =
+  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-neutral-400 transition-colors enabled:hover:bg-neutral-800 enabled:hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40 coarse:h-10 coarse:w-10";
 
 /** CDP Input modifier bits: 1=Alt, 2=Ctrl, 4=Meta, 8=Shift. */
 function modifiersOf(e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): number {
@@ -64,15 +68,29 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
 
   const channel = useMemo(() => api?.browserChannel(), [api]);
   const isDesktop = useIsDesktop();
+  // A soft keyboard is how text gets in: the phone layout, and any touch-first
+  // device on the wide layout (a phone in landscape, a tablet).
+  const coarse = useMediaQuery("(pointer: coarse)");
+  const softKeyboard = !isDesktop || coarse;
   // Ref mirror so the subscribe effect's handlers see the current value
   // without resubscribing the stream on viewport-width changes.
-  const isDesktopRef = useRef(isDesktop);
-  isDesktopRef.current = isDesktop;
+  const softKeyboardRef = useRef(softKeyboard);
+  softKeyboardRef.current = softKeyboard;
   // Mobile: DevTools takes the whole tab (a side split is hopeless on a phone
   // and DevTools' UI is dense). The screencast pauses while swapped — no
   // frames for a hidden canvas; re-subscribing re-primes on switch-back.
   const devtoolsFullscreen = !isDesktop && devtoolsOpen;
-  const vp = VIEWPORT[state?.viewportMode ?? browser.viewportMode];
+  const viewportMode = state?.viewportMode ?? browser.viewportMode;
+  const vp = VIEWPORT[viewportMode];
+  const failed = state?.status === "crashed" || state?.status === "error";
+  /** A host tab still launching (a VM tab has its own, more detailed line). */
+  const hostStarting = browser.status === "starting" && vmStartingText(browser) === null && !failed;
+  /** Running on about:blank with nothing loading: the empty state's hint. */
+  const blankPage =
+    !hostStarting && !failed && browser.status !== "starting" && !state?.loading &&
+    ["", "about:blank"].includes(state?.url ?? browser.url);
+  // The toolbar's tapped-open explanation (the VM badge, the no-sandbox shield).
+  const [notice, setNotice] = useState<"vm" | "sandbox" | null>(null);
 
   // Subscribe while active; the canvas keeps its last frame when hidden (grid
   // view shows it frozen). No replay semantic: resubscribe re-primes.
@@ -105,10 +123,10 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
       // Auto keyboard on mobile, terminal-style: the remote page reports when
       // focus lands on a text-editable element (~1 RTT after the tap, inside
       // Android's transient-activation window) → raise the soft keyboard;
-      // dismiss it when remote focus leaves. Desktop keeps its own focus flow
+      // dismiss it when remote focus leaves. A mouse-driven desktop keeps its own focus flow
       // (blurring there would kill arrow-key scrolling on the canvas).
       onFocus: (editable) => {
-        if (isDesktopRef.current) return;
+        if (!softKeyboardRef.current) return;
         if (editable) hiddenInputRef.current?.focus({ preventScroll: true });
         else hiddenInputRef.current?.blur();
       },
@@ -338,76 +356,113 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
     // `data-browser-view` marks this subtree as owning its own keystrokes: the
     // app's global shortcuts (see `SHORTCUT_BAIL_SELECTOR`) stand down inside
     // it so keys reach the remote page instead.
-    <div data-browser-view className="flex h-full w-full flex-col bg-neutral-950">
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-neutral-800 bg-neutral-900/40 px-2">
-        <button type="button" aria-label="Back" disabled={!state?.canGoBack} onClick={() => navigate("back")}
-          className="rounded p-1 text-neutral-400 enabled:hover:bg-neutral-800 disabled:opacity-40">
+    <div data-browser-view className="flex h-full w-full flex-col bg-neutral-950 [container-type:inline-size]">
+      {/* A narrow view (a phone, or a small grid cell on a wide screen — so
+          keyed on the view's own width, not the viewport's): the URL takes its
+          own full-width row on top and the controls wrap under it, so neither
+          the field nor a touch-sized button gets squeezed. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-0.5 gap-y-1 border-b border-neutral-800 bg-neutral-900/40 px-2 py-1 [@container(min-width:32rem)]:flex-nowrap [@container(min-width:32rem)]:gap-x-1">
+        <button type="button" aria-label="Back" title="Back" disabled={!state?.canGoBack} onClick={() => navigate("back")}
+          className={TOOL_CLASS}>
           <ArrowLeft size={14} />
         </button>
-        <button type="button" aria-label="Forward" disabled={!state?.canGoForward} onClick={() => navigate("forward")}
-          className="rounded p-1 text-neutral-400 enabled:hover:bg-neutral-800 disabled:opacity-40">
+        <button type="button" aria-label="Forward" title="Forward" disabled={!state?.canGoForward} onClick={() => navigate("forward")}
+          className={TOOL_CLASS}>
           <ArrowRight size={14} />
         </button>
-        <button type="button" aria-label="Reload" onClick={() => navigate("reload")}
-          className={cn("rounded p-1 text-neutral-400 hover:bg-neutral-800", state?.loading && "animate-spin")}>
-          <RotateCw size={14} />
+        <button type="button" aria-label={state?.loading ? "Loading — reload" : "Reload"} title="Reload" onClick={() => navigate("reload")}
+          className={TOOL_CLASS}>
+          <RotateCw size={14} className={cn(state?.loading && "animate-spin motion-reduce:animate-none")} />
         </button>
         <form
-          className="min-w-0 flex-1"
-          onSubmit={(e) => { e.preventDefault(); if (urlDraft.trim()) navigate("goto", urlDraft.trim()); }}
+          className="order-first min-w-0 basis-full [@container(min-width:32rem)]:order-none [@container(min-width:32rem)]:basis-auto [@container(min-width:32rem)]:flex-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (urlDraft.trim()) navigate("goto", urlDraft.trim());
+            // Hand the page the keys again (and drop a phone's keyboard for the URL field).
+            (e.currentTarget.querySelector("input") as HTMLInputElement | null)?.blur();
+          }}
         >
           <input
             value={urlDraft}
             onChange={(e) => setUrlDraft(e.target.value)}
-            onFocus={() => { urlFocusedRef.current = true; loadSuggestions(); }}
+            onFocus={(e) => { urlFocusedRef.current = true; loadSuggestions(); e.currentTarget.select(); }}
             onBlur={() => { urlFocusedRef.current = false; }}
             list={`browser-suggestions-${browser.id}`}
+            aria-label="Address"
+            type="text"
+            inputMode="url"
+            enterKeyHint="go"
             placeholder="Enter URL (e.g. localhost:5173)"
+            title={urlDraft || undefined}
             spellCheck={false} autoCapitalize="off" autoCorrect="off"
-            className="w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-neutral-200 outline-none focus:border-neutral-500"
+            // 16px on phones: a smaller field makes iOS zoom the page on focus.
+            className="h-7 w-full min-w-0 rounded border border-neutral-700 bg-neutral-900 px-2 text-base text-neutral-200 outline-none transition-colors placeholder:text-neutral-500 focus:border-neutral-500 coarse:h-9 sm:text-xs"
           />
           <datalist id={`browser-suggestions-${browser.id}`}>
             {suggestions.map((url) => <option key={url} value={url} />)}
           </datalist>
         </form>
-        <button type="button" aria-label="Toggle viewport"
-          onClick={() => send?.({ t: "viewport", id: browser.id, mode: (state?.viewportMode ?? browser.viewportMode) === "desktop" ? "mobile" : "desktop" })}
-          className="rounded p-1 text-neutral-400 hover:bg-neutral-800">
-          {(state?.viewportMode ?? browser.viewportMode) === "desktop" ? <Monitor size={14} /> : <Smartphone size={14} />}
+        {/* Pushes the remaining controls to the right on the phones' second row. */}
+        <div className="flex-1 [@container(min-width:32rem)]:hidden" />
+        <button type="button"
+          aria-label={viewportMode === "desktop" ? "Desktop viewport — switch to mobile" : "Mobile viewport — switch to desktop"}
+          title={viewportMode === "desktop" ? "Desktop viewport (switch to mobile)" : "Mobile viewport (switch to desktop)"}
+          onClick={() => send?.({ t: "viewport", id: browser.id, mode: viewportMode === "desktop" ? "mobile" : "desktop" })}
+          className={TOOL_CLASS}>
+          {viewportMode === "desktop" ? <Monitor size={14} /> : <Smartphone size={14} />}
         </button>
-        <button type="button" aria-label="Pick element" onClick={togglePick}
-          className={cn("rounded p-1 hover:bg-neutral-800", picking ? "bg-neutral-700 text-neutral-100" : "text-neutral-400")}>
+        <button type="button" aria-label="Pick element" title="Pick an element to send to an agent" aria-pressed={picking} onClick={togglePick}
+          className={cn(TOOL_CLASS, picking && "bg-neutral-700 text-neutral-100 enabled:hover:bg-neutral-700")}>
           <Crosshair size={14} />
         </button>
         {devtoolsUrl && (
-          <button type="button" aria-label="Toggle DevTools" onClick={() => setDevtoolsOpen((v) => !v)}
-            className={cn("rounded p-1 hover:bg-neutral-800", devtoolsOpen ? "bg-neutral-700 text-neutral-100" : "text-neutral-400")}>
+          <button type="button" aria-label="Toggle DevTools" title="DevTools" aria-pressed={devtoolsOpen} onClick={() => setDevtoolsOpen((v) => !v)}
+            className={cn(TOOL_CLASS, devtoolsOpen && "bg-neutral-700 text-neutral-100 enabled:hover:bg-neutral-700")}>
             <Braces size={14} />
           </button>
         )}
-        {!isDesktop && (
+        {softKeyboard && (
           /* Focusing inside a button CLICK is the trusted-gesture path iOS
              reliably raises the soft keyboard for — touchend focus is flaky. */
-          <button type="button" aria-label="Show keyboard"
+          <button type="button" aria-label="Show keyboard" title="Show keyboard"
             onClick={() => hiddenInputRef.current?.focus({ preventScroll: true })}
-            className="rounded p-1 text-neutral-400 hover:bg-neutral-800">
+            className={TOOL_CLASS}>
             <Keyboard size={14} />
           </button>
         )}
         {browser.runsIn === "box" && (
-          // boxes: the page's localhost is the VM's, not this host's.
-          <span title="Chromium runs in the VM" data-browser-runs-in="box"
-            className="inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full bg-neutral-800 px-1.5 text-[10px] font-medium text-neutral-400">
+          // boxes: the page's localhost is the VM's, not this host's. A
+          // button, so a touch user can read what a hover would show.
+          <button type="button" title="Chromium runs in the VM" aria-label="Chromium runs in the VM" data-browser-runs-in="box"
+            aria-expanded={notice === "vm"}
+            onClick={() => setNotice((n) => (n === "vm" ? null : "vm"))}
+            className="inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full bg-neutral-800 px-1.5 text-[10px] font-medium text-neutral-400 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-7 coarse:px-2.5">
             <Server size={11} />
             VM
-          </span>
+          </button>
         )}
         {state && !state.sandboxed && (
-          <span title={unsandboxedTitle(browser.runsIn)}>
+          <button type="button" title={unsandboxedTitle(browser.runsIn)} aria-label={unsandboxedTitle(browser.runsIn)}
+            aria-expanded={notice === "sandbox"}
+            onClick={() => setNotice((n) => (n === "sandbox" ? null : "sandbox"))}
+            className={TOOL_CLASS}>
             <ShieldAlert size={14} className="text-warn-500" />
-          </span>
+          </button>
         )}
       </div>
+      {notice && (
+        <div role="status" className="flex shrink-0 items-start gap-2 border-b border-neutral-800 bg-neutral-900 px-3 py-1.5 text-xs text-neutral-300">
+          {notice === "sandbox" ? <ShieldAlert size={14} className="mt-px shrink-0 text-warn-500" /> : <Server size={14} className="mt-px shrink-0 text-neutral-500" />}
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            {notice === "sandbox" ? unsandboxedTitle(browser.runsIn) : "Chromium runs in the VM: localhost here is the VM's, not this host's."}
+          </span>
+          <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)}
+            className="-my-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-8 coarse:w-8">
+            <X size={13} />
+          </button>
+        </div>
+      )}
 
       <div ref={rowRef} className="flex min-h-0 flex-1">
         <div ref={wrapRef}
@@ -421,10 +476,12 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
             <span>Browser tabs require a remote (HTTP) connection.</span>
           </div>
         ) : (state?.status === "crashed" || state?.status === "error") && vmStartingText(browser) === null ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-neutral-400">
-            <span className="[overflow-wrap:anywhere]">{state.status === "crashed" ? "Browser crashed" : (browser.errorMessage ?? "Browser failed to start")}</span>
+          <div className="flex h-full flex-col items-center justify-center gap-3 overflow-y-auto px-6 py-4 text-center text-sm text-neutral-400">
+            <ShieldAlert size={20} className="shrink-0 text-danger" aria-hidden />
+            <span className="max-w-md [overflow-wrap:anywhere]">{state.status === "crashed" ? "Browser crashed" : (browser.errorMessage ?? "Browser failed to start")}</span>
             <button type="button" onClick={() => navigate("reload")}
-              className="rounded border border-neutral-700 px-3 py-1 text-xs hover:bg-neutral-800">
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-neutral-700 px-3 text-xs text-neutral-200 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:px-4">
+              <RotateCw size={13} aria-hidden />
               Relaunch
             </button>
           </div>
@@ -443,11 +500,31 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
             }}
           />
         )}
+        {channel && hostStarting && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center text-sm text-neutral-400">
+            <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" />
+            <span>Starting browser…</span>
+          </div>
+        )}
+        {channel && blankPage && (
+          // A fresh tab shows about:blank — a black canvas that says nothing.
+          // Point at the address field instead (it is above, on every layout).
+          // Backed by a panel: a page's first frame (about:blank) may be white.
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6">
+            <div className="flex max-w-sm flex-col items-center gap-2 rounded-lg bg-neutral-950/90 px-5 py-4 text-center">
+              <Globe size={22} className="text-neutral-600" aria-hidden />
+              <span className="text-sm text-neutral-300">Nothing open yet</span>
+              <span className="max-w-xs text-xs text-neutral-500">
+                Type an address above, such as <span className="font-mono text-neutral-400">localhost:5173</span>, to load a page you can click, type into and inspect.
+              </span>
+            </div>
+          </div>
+        )}
         {channel && vmStartingText(browser) !== null && (
           // boxes: a VM tab's first start may install Chromium in the VM first.
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center text-sm text-neutral-400">
-            <LoaderCircle size={16} className="animate-spin" />
-            <span className="max-w-full truncate">{vmStartingText(browser)}</span>
+            <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" />
+            <span className="max-w-full truncate" title={vmStartingText(browser) ?? undefined}>{vmStartingText(browser)}</span>
           </div>
         )}
         {/* Invisible ON-SCREEN input (iOS refuses/blurs keyboard for far-offscreen

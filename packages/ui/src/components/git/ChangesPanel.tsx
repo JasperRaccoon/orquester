@@ -1,15 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, GitCommitHorizontal, MoreVertical } from "lucide-react";
+import { ArrowLeft, Copy, GitCommitHorizontal, Loader2, MoreVertical, Undo2 } from "lucide-react";
 import type { GitFileChange, GitStatusResponse } from "@orquester/api";
 import { cn } from "../../lib/cn";
-import { Button, ContextMenu, Input, ResizeHandle, type ContextMenuItem } from "../ui";
+import { Button, ConfirmDialog, ContextMenu, Input, ResizeHandle, type ContextMenuItem } from "../ui";
 import { DiffView } from "./DiffView";
-import { FileStatusList } from "./FileStatusList";
+import { FileStatusList, PathLabel } from "./FileStatusList";
 import { StashSection } from "./StashSection";
 import { useApi } from "../../context/orquester-context";
 import { useIsDesktop } from "../../hooks";
+import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
+import { useElementWidth } from "../../hooks/use-element-width";
+import { copyText } from "../../lib/clipboard";
 import { useAppStore, usePaneSizes } from "../../store/app";
 import { PANE_DEFAULTS, PANE_FLEX_RESERVE, clampPaneWidth } from "../../lib/panel-sizes";
+
+/** Room the row needs for the list beside a readable diff (default list + ~310px). */
+const fitsSideBySide = (width: number) => width >= 600;
 
 interface MenuState {
   x: number;
@@ -62,7 +68,19 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   const setPaneSize = useAppStore((s) => s.setPaneSize);
   const resetPaneSize = useAppStore((s) => s.resetPaneSize);
   // The flex row (list pane + seam + diff), measured live for the seam clamp.
-  const rowRef = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  // List and diff side by side only when the row has room for both — a tablet,
+  // a phone held sideways or a grid cell is md+ yet too narrow, and gets the
+  // phone's list-then-diff stack instead.
+  const [measureRow, roomy] = useElementWidth<HTMLDivElement, boolean>(fitsSideBySide);
+  const split = roomy ?? isDesktop;
+  const setRowRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      rowRef.current = node;
+      measureRow(node);
+    },
+    [measureRow]
+  );
   const listWidth = usePaneSizes().gitChanges ?? PANE_DEFAULTS.gitChanges;
   const files = useMemo(() => status?.files ?? [], [status]);
   const branch = status?.branch;
@@ -75,6 +93,8 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   const [description, setDescription] = useState("");
   const [committing, setCommitting] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  // The file whose Discard is awaiting confirmation.
+  const [discarding, setDiscarding] = useState<GitFileChange | null>(null);
 
   // The staged selection mirrors the index: files git reports as staged. Kept in
   // sync with the latest status so a refresh reconciles optimistic toggles.
@@ -89,17 +109,19 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   }, [files]);
 
   // Keep a valid selection as the file list changes (commits, discards, …).
-  // Auto-opening the first file is a desktop-only convenience: the side-by-side
+  // Auto-opening the first file is a side-by-side convenience: that
   // layout wants the diff pane populated. On mobile this panel is a master/detail
   // stack, so it must land on the file list — auto-selecting would skip straight
   // to a diff, and a vanished selection returns to the list (not another diff).
   useEffect(() => {
     if (selectedPath && !files.some((f) => f.path === selectedPath)) {
-      setSelectedPath(isDesktop ? files[0]?.path ?? null : null);
-    } else if (!selectedPath && files.length > 0 && isDesktop) {
+      setSelectedPath(roomy === true ? files[0]?.path ?? null : null);
+    } else if (!selectedPath && files.length > 0 && roomy === true) {
       setSelectedPath(files[0].path);
     }
-  }, [files, selectedPath, isDesktop]);
+    // `roomy`, not `split`: wait for the row's measured width, so a tablet's
+    // first render (md+, not yet measured) can't skip its list.
+  }, [files, selectedPath, roomy]);
 
   // A stable signature for the selected file's change state. `status` is re-fetched
   // on GitView's 3s poll, so `files` gets a fresh reference each tick; keying the
@@ -110,6 +132,8 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     const file = files.find((f) => f.path === selectedPath);
     return file ? `${file.path}|${file.staged}|${file.unstaged}` : "";
   }, [files, selectedPath]);
+
+  const selectedFile = files.find((f) => f.path === selectedPath);
 
   // Fetch the selected file's diff: prefer unstaged changes, fall back to staged.
   useEffect(() => {
@@ -160,12 +184,15 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       try {
         if (stageIt) await api.gitStage(projectPath, paths);
         else await api.gitUnstage(projectPath, paths);
+      } catch (error) {
+        // The refresh below puts the checkbox back; say why it didn't stick.
+        onError(error);
       } finally {
         inFlight.current -= 1;
         onChanged();
       }
     },
-    [api, projectPath, onChanged]
+    [api, projectPath, onChanged, onError]
   );
 
   const toggle = (path: string) => void stage([path], !checked.has(path));
@@ -178,21 +205,21 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   };
 
   const discard = async (file: GitFileChange) => {
-    // Discard reverts the file to HEAD — index AND worktree — so say so: a
-    // staged change is thrown away too, and an untracked file is deleted.
-    const consequence =
-      file.status === "untracked"
-        ? "It will be deleted."
-        : "Staged and unstaged changes are both discarded.";
-    if (!window.confirm(`Discard changes to ${file.path}? ${consequence} This cannot be undone.`)) {
-      return;
-    }
     try {
       await api.gitDiscard(projectPath, [file.path]);
+    } catch (error) {
+      onError(error);
     } finally {
       onChanged();
     }
   };
+
+  // Right click, or a long press on touch, on a row opens its actions.
+  const longPress = useLongPress((point, target) => {
+    const row = target instanceof Element ? target.closest<HTMLElement>("[data-path]") : null;
+    const file = row && files.find((f) => f.path === row.dataset.path);
+    if (file) setMenu({ x: point.x, y: point.y, file });
+  });
 
   // Only one changed file → offer a GitHub-Desktop-style default summary shown as
   // the input's placeholder; committing with the box empty uses it.
@@ -213,8 +240,9 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       setSummary("");
       setDescription("");
       onChanged();
-    } catch {
-      /* surfaced as a still-populated box */
+    } catch (error) {
+      // The box keeps what was typed; the banner says why the commit failed.
+      onError(error);
     } finally {
       setCommitting(false);
     }
@@ -230,15 +258,27 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     />
   );
 
+  // The first status read hasn't answered yet: don't claim "no changes".
+  if (status === null) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-neutral-500" role="status">
+        <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden />
+        Reading changes…
+      </div>
+    );
+  }
+
   // No working changes: the stash strip stays mounted below the empty state —
   // an empty tree is exactly when you want to restore one.
   if (files.length === 0) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-neutral-950">
-        <div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
+        <div className="flex flex-1 flex-col items-center justify-center gap-1 overflow-y-auto px-6 py-4 text-center">
+          <GitCommitHorizontal size={28} strokeWidth={1.5} className="mb-1 text-neutral-700" aria-hidden />
           <p className="text-sm text-neutral-300">No local changes</p>
-          <p className="text-xs text-neutral-600">
-            There are no uncommitted changes in this repository.
+          <p className="max-w-xs text-xs text-neutral-600">
+            There are no uncommitted changes in this repository. Edits made here, in a terminal or by an
+            agent show up as they happen.
           </p>
         </div>
         {stashSection}
@@ -247,36 +287,33 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   }
 
   return (
-    <div ref={rowRef} className="flex min-h-0 flex-1 bg-neutral-950">
+    <div ref={setRowRef} className="flex min-h-0 flex-1 bg-neutral-950">
       {/* Left column: changed-files list + commit box (full width on mobile).
           Keeps its border-box border-r; the zero-footprint ResizeHandle seam
           below paints only on hover/drag. */}
       <div
         className={cn(
-          "min-h-0 flex-col border-r border-neutral-800 md:flex md:shrink-0",
-          selectedPath ? "hidden md:flex" : "flex w-full"
+          // Scrolls as a whole when the list's floor, the stash strip and the
+          // commit box outgrow a short pane (a phone held sideways).
+          "min-h-0 flex-col overflow-y-auto border-r border-neutral-800",
+          split ? "flex shrink-0" : selectedPath ? "hidden" : "flex w-full"
         )}
         // Inline style beats the mobile w-full class, so gate it to desktop. The
         // maxWidth guard keeps the diff pane (and divider) reachable on a narrow row.
         style={
-          isDesktop
+          split
             ? { width: listWidth, maxWidth: `calc(100% - ${PANE_FLEX_RESERVE}px)` }
             : undefined
         }
       >
-        <div className="min-h-0 flex-1" onContextMenu={(e) => e.preventDefault()}>
-          <FileStatusListWithMenu
+        <div className={cn("flex min-h-[7.5rem] flex-1 flex-col", LONG_PRESS_SURFACE)} {...longPress}>
+          <FileStatusList
             files={files}
             selectedPath={selectedPath}
             onSelect={setSelectedPath}
             checked={checked}
             onToggle={toggle}
             onToggleAll={toggleAll}
-            onContextMenu={(e, file) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setMenu({ x: e.clientX, y: e.clientY, file });
-            }}
             rowAction={(file) => (
               <button
                 type="button"
@@ -289,12 +326,15 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                   setMenu({ x: r.right, y: r.bottom + 4, file });
                 }}
                 className={cn(
-                  "flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500",
-                  "transition-colors hover:bg-neutral-800 hover:text-neutral-200",
+                  "flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 coarse:-my-1 coarse:h-10 coarse:w-10",
+                  "transition-[color,background-color,opacity] hover:bg-neutral-700/60 hover:text-neutral-200",
                   "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                  // Always reachable on touch; on desktop it stays hidden until the
-                  // row is hovered/focused, keeping the list uncluttered.
-                  "opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                  // Always reachable where nothing can hover (phones, tablets); with
+                  // a mouse it shows for the hovered, focused or selected row,
+                  // keeping the list uncluttered.
+                  file.path === selectedPath
+                    ? "opacity-100"
+                    : "opacity-100 can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-visible:opacity-100 can-hover:focus-visible:opacity-100"
                 )}
               >
                 <MoreVertical size={14} />
@@ -308,6 +348,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
         <div className="shrink-0 space-y-2 border-t border-neutral-800 p-2.5">
           <Input
             placeholder={suggestion || "Summary (required)"}
+            aria-label="Commit summary"
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
             onKeyDown={(e) => {
@@ -316,18 +357,36 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           />
           <textarea
             placeholder="Description"
+            aria-label="Commit description"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void commit();
+            }}
             rows={3}
             className={cn(
-              "w-full resize-none rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-sm",
-              "text-neutral-100 placeholder:text-neutral-500",
+              // 16px on a phone (iOS zooms into smaller fields); two rows on a
+              // phone (the changed files keep the room) and when one held
+              // sideways leaves little height.
+              "w-full resize-none rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-sm max-sm:h-[4.25rem] max-sm:text-base",
+              "text-neutral-100 placeholder:text-neutral-500 transition-colors short:h-14",
               "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
             )}
           />
-          <Button className="w-full" disabled={!canCommit} onClick={() => void commit()}>
-            <GitCommitHorizontal size={14} />
-            {committing ? "Committing…" : `Commit to ${branch ?? "HEAD"}`}
+          <Button
+            className="w-full min-w-0"
+            disabled={!canCommit}
+            title={checked.size === 0 ? "Tick at least one file to commit" : "Commit (Ctrl+Enter / ⌘↩)"}
+            onClick={() => void commit()}
+          >
+            {committing ? (
+              <Loader2 size={14} className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
+            ) : (
+              <GitCommitHorizontal size={14} className="shrink-0" aria-hidden />
+            )}
+            <span className="min-w-0 truncate">
+              {committing ? "Committing…" : `Commit to ${branch ?? "HEAD"}`}
+            </span>
           </Button>
         </div>
       </div>
@@ -335,10 +394,10 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       {/* Draggable seam between the list and the diff (desktop only). */}
       <ResizeHandle
         orientation="vertical"
-        className="hidden md:block"
+        className={split ? undefined : "hidden"}
         aria-label="Resize changed-files list"
-        // Disabled below md (display:none but still mounted).
-        disabled={!isDesktop}
+        // Disabled when stacked (display:none but still mounted).
+        disabled={!split}
         getCurrent={() =>
           useAppStore.getState().paneSizesByProject[projectPath]?.gitChanges ?? PANE_DEFAULTS.gitChanges
         }
@@ -349,26 +408,49 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       />
 
       {/* Diff of the selected file (full width on mobile when a file is open). */}
-      <div className={cn("min-w-0 flex-1 flex-col", selectedPath ? "flex" : "hidden md:flex")}>
+      <div className={cn("min-w-0 flex-1 flex-col", split || selectedPath ? "flex" : "hidden")}>
         {selectedPath ? (
           <>
-            <div className="flex h-9 shrink-0 items-center gap-2 border-b border-neutral-800 px-2">
+            <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-neutral-800 px-2 coarse:h-11 coarse:px-1">
               <button
                 type="button"
                 aria-label="Back to changes"
+                title="Back to changes"
                 onClick={() => setSelectedPath(null)}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 md:hidden"
+                className={cn(
+                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
+                  split && "hidden",
+                  "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700 coarse:h-10 coarse:w-10",
+                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                )}
               >
-                <ArrowLeft size={15} />
+                <ArrowLeft size={16} />
               </button>
-              <span className="truncate text-xs text-neutral-300" title={selectedPath}>
-                {selectedPath}
-              </span>
+              <PathLabel path={selectedPath} className="flex-1 text-xs coarse:text-sm" />
+              {selectedFile && (
+                <button
+                  type="button"
+                  aria-label={`Show actions for ${selectedFile.path}`}
+                  title="More actions"
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setMenu({ x: r.right, y: r.bottom + 4, file: selectedFile });
+                  }}
+                  className={cn(
+                    "ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors",
+                    split && "hidden",
+                    "hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700 coarse:h-10 coarse:w-10",
+                    "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                  )}
+                >
+                  <MoreVertical size={15} />
+                </button>
+              )}
             </div>
             <DiffView diff={diff} binary={diffBinary} loading={diffLoading} emptyLabel="No changes" />
           </>
         ) : (
-          <div className="flex flex-1 items-center justify-center text-sm text-neutral-600">
+          <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-neutral-600">
             Select a file to view its diff
           </div>
         )}
@@ -378,41 +460,51 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
         <ContextMenu
           x={menu.x}
           y={menu.y}
+          title={menu.file.path}
           items={
             [
               {
-                label: "Discard changes",
+                label: "Copy path",
+                icon: <Copy size={14} />,
+                onClick: () => void copyText(menu.file.path)
+              },
+              {
+                label: "Discard changes…",
+                icon: <Undo2 size={14} />,
                 danger: true,
-                onClick: () => void discard(menu.file)
+                onClick: () => setDiscarding(menu.file)
               }
             ] satisfies ContextMenuItem[]
           }
           onClose={() => setMenu(null)}
         />
       )}
+      {/* Discard reverts the file to HEAD — index AND worktree — so say so: a
+          staged change is thrown away too, and an untracked file is deleted. */}
+      <ConfirmDialog
+        open={discarding !== null}
+        title="Discard changes?"
+        confirmLabel="Discard"
+        message={
+          discarding ? (
+            <>
+              Discard changes to <code className="text-neutral-300">{discarding.path}</code>?{" "}
+              {discarding.status === "untracked"
+                ? "It will be deleted."
+                : "Staged and unstaged changes are both discarded."}{" "}
+              This cannot be undone.
+            </>
+          ) : (
+            ""
+          )
+        }
+        onConfirm={() => {
+          const file = discarding;
+          setDiscarding(null);
+          if (file) void discard(file);
+        }}
+        onCancel={() => setDiscarding(null)}
+      />
     </div>
   );
 };
-
-/**
- * Thin wrapper that adds a right-click handler around the FileStatusList rows.
- * FileStatusList itself stays presentational; the menu state lives in the panel.
- * Each row tags its path span with `title={file.path}`, so we resolve the
- * right-clicked file from the nearest titled ancestor.
- */
-const FileStatusListWithMenu: React.FC<
-  React.ComponentProps<typeof FileStatusList> & {
-    onContextMenu: (e: React.MouseEvent, file: GitFileChange) => void;
-  }
-> = ({ onContextMenu, files, ...rest }) => (
-  <div
-    onContextMenu={(e) => {
-      const el = (e.target as HTMLElement).closest<HTMLElement>("[title]");
-      const file = el && files.find((f) => f.path === el.title);
-      if (file) onContextMenu(e, file);
-    }}
-    className="flex h-full min-h-0 flex-col"
-  >
-    <FileStatusList files={files} {...rest} />
-  </div>
-);

@@ -62,6 +62,8 @@ after(() => {
 let root: Root | null = null;
 afterEach(async () => {
   await act(async () => root?.unmount());
+  // A closed Modal gives focus back a tick later: let that run while the DOM exists.
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   root = null;
 });
 

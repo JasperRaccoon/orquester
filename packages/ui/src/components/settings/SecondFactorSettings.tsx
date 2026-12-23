@@ -131,7 +131,7 @@ const DialogFrame: React.FC<{
 }> = ({ title, icon, onClose, dismissible = true, children }) => (
   // Only the explicit controls close it: a stray backdrop tap must not throw away typed proof.
   <Modal open onClose={dismissible ? onClose : ignore} onBackdropClick={ignore} className="max-w-md" ariaLabel={title}>
-    <div className="w-full space-y-4 overflow-y-auto p-5">
+    <div className="w-full space-y-4 overflow-y-auto overscroll-contain p-5 max-sm:p-4">
       <div className="flex items-start gap-3">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral-800 text-neutral-300">
           {icon}

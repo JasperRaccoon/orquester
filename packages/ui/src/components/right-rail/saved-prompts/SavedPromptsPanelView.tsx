@@ -144,7 +144,7 @@ export const SavedPromptsPanelView: React.FC<SavedPromptsPanelViewProps> = (prop
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 space-y-2 px-3 pb-2 pt-1">
+      <div className="shrink-0 space-y-2 px-3 pb-2 pt-1 short:space-y-1.5 short:pb-1.5">
         <RailSearchInput
           value={props.query}
           onChange={props.onQueryChange}
@@ -178,7 +178,7 @@ export const SavedPromptsPanelView: React.FC<SavedPromptsPanelViewProps> = (prop
               type="button"
               title="Dismiss"
               onClick={props.onDismissNotice}
-              className="-my-1 -mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+              className="-my-1 -mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-2.5 coarse:h-10 coarse:w-10"
             >
               <X size={12} aria-hidden />
               <span className="sr-only">Dismiss</span>
@@ -191,7 +191,7 @@ export const SavedPromptsPanelView: React.FC<SavedPromptsPanelViewProps> = (prop
             <button
               type="button"
               onClick={props.onRetry}
-              className="shrink-0 rounded px-1 text-neutral-300 underline-offset-2 hover:underline"
+              className="-my-1 shrink-0 rounded px-1.5 py-1 text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10"
             >
               Retry
             </button>
@@ -201,16 +201,17 @@ export const SavedPromptsPanelView: React.FC<SavedPromptsPanelViewProps> = (prop
         {props.empty !== null ? <EmptyState empty={props.empty} onRetry={props.onRetry} /> : rows}
       </div>
 
-      <div className="shrink-0 space-y-2 border-t border-neutral-800 px-3 py-3">
+      <div className="shrink-0 space-y-2 border-t border-neutral-800 px-3 py-3 short:py-2">
         <Button
           type="button"
           onClick={props.onNewPrompt}
-          className={cn("w-full", sheet && "h-10")}
+          className={cn("w-full", sheet ? "h-10" : "coarse:h-10")}
         >
           <Plus size={14} aria-hidden />
           New prompt
         </Button>
-        <p className="text-center text-[11px] text-neutral-500">Open a prompt to insert or send it</p>
+        {/* A landscape phone keeps every row it can for the list. */}
+        <p className="text-center text-[11px] text-neutral-500 short:hidden">Open a prompt to insert or send it</p>
       </div>
 
       {/* The Insert / Send outcome, read out: always mounted, so a new text is

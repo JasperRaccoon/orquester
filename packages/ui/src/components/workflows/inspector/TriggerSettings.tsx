@@ -33,6 +33,7 @@ import {
 import { GIT_PR_ACTIONS } from "@orquester/config";
 
 import { useApi } from "../../../context/orquester-context";
+import { useMediaQuery } from "../../../hooks/use-media-query";
 import { cn } from "../../../lib/cn";
 import { formatAgo } from "../../../lib/workflows/format";
 import { useWorkflowsState } from "../../../lib/workflows/hooks";
@@ -586,7 +587,9 @@ export const GitSettings: React.FC = () => {
   const { node, workflow, problems } = useInspector();
   const setConfig = useConfigSetter<GitConfig>();
   const config = node.config as GitConfig;
-  const phone = usePhoneLayout();
+  // Finger-sized on a phone, and on a touch tablet's desktop layout too.
+  const coarsePointer = useMediaQuery("(pointer: coarse)");
+  const touch = usePhoneLayout() || coarsePointer;
   const accounts = useAppStore((state) => state.accounts);
   const summary = useWorkflowsState().summaries.get(workflow.id);
   const status = summary?.triggers.find((trigger) => trigger.nodeId === node.id);
@@ -666,7 +669,7 @@ export const GitSettings: React.FC = () => {
                 account={account}
                 value={repo.url}
                 label="Repository"
-                touch={phone}
+                touch={touch}
                 noAccountHint={
                   account
                     ? "This account has no API token, so its repositories can't be listed — paste the URL."

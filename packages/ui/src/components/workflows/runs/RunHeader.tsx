@@ -71,10 +71,10 @@ export const RunHeader: React.FC<RunHeaderProps> = ({
   const [confirm, setConfirm] = useState<"cancel" | "delete-temp" | null>(null);
 
   const started = run.startedAt ?? run.queuedAt;
-  const buttonHeight = sheet ? "h-10" : "h-7";
+  const buttonHeight = sheet ? "h-10" : "h-7 coarse:h-10";
   const button = (primary = false, danger = false) =>
     cn(
-      "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
+      "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none",
       FOCUS_RING,
       buttonHeight,
       sheet && "flex-1 basis-[calc(50%-0.25rem)]",
@@ -84,7 +84,7 @@ export const RunHeader: React.FC<RunHeaderProps> = ({
           ? "bg-neutral-200 text-neutral-900 hover:bg-neutral-50"
           : "border border-neutral-700 text-neutral-200 hover:bg-neutral-800"
     );
-  const spinner = <Loader2 size={13} aria-hidden className="animate-spin" />;
+  const spinner = <Loader2 size={13} aria-hidden className="motion-safe:animate-spin" />;
 
   return (
     <header className={cn("space-y-2.5", sheet ? "px-3 py-3" : "px-3 py-2.5", className)}>
@@ -100,7 +100,9 @@ export const RunHeader: React.FC<RunHeaderProps> = ({
         </span>
         <div className="min-w-0 flex-1">
           <h3 className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium leading-5 text-neutral-100">
-            <span className="truncate">{showWorkflowName ? run.workflowName : runTriggerText(run)}</span>
+            <span className="truncate" title={showWorkflowName ? run.workflowName : runTriggerText(run)}>
+              {showWorkflowName ? run.workflowName : runTriggerText(run)}
+            </span>
             {run.test ? (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-neutral-700/80 px-1.5 text-[11px] font-normal text-neutral-400">
                 <FlaskConical size={11} aria-hidden />
@@ -137,7 +139,7 @@ export const RunHeader: React.FC<RunHeaderProps> = ({
       {run.current && view.live ? (
         <p className="flex min-w-0 items-center gap-1.5 text-xs text-neutral-300">
           <StepForward size={12} aria-hidden className="shrink-0 text-info" />
-          <span className="truncate">
+          <span className="truncate" title={run.current.name}>
             Step {Math.min(Math.max(run.current.index, 1), run.current.total)}/{run.current.total} · {run.current.name}
           </span>
         </p>
@@ -177,7 +179,7 @@ export const RunHeader: React.FC<RunHeaderProps> = ({
             className={cn(
               "-m-1 inline-flex shrink-0 items-center justify-center rounded text-danger/80 hover:bg-danger-500/10",
               FOCUS_RING,
-              sheet ? "h-10 w-10" : "h-6 w-6"
+              sheet ? "h-10 w-10" : "h-6 w-6 coarse:h-10 coarse:w-10"
             )}
           >
             <X size={13} aria-hidden />
@@ -304,10 +306,10 @@ const ProjectLine: React.FC<{
           className={cn(
             "inline-flex items-center gap-1 rounded-md px-1.5 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-danger disabled:opacity-60",
             FOCUS_RING,
-            sheet ? "h-10 px-2" : "h-6"
+            sheet ? "h-10 px-2" : "h-6 coarse:h-10"
           )}
         >
-          {busy ? <Loader2 size={12} aria-hidden className="animate-spin" /> : <Trash2 size={12} aria-hidden />}
+          {busy ? <Loader2 size={12} aria-hidden className="motion-safe:animate-spin" /> : <Trash2 size={12} aria-hidden />}
           Delete temp project now
         </button>
       ) : null}

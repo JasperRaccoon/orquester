@@ -61,7 +61,7 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
         ) : null}
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
-            <RailSearchInput value={props.query} onChange={props.onQueryChange} placeholder="Search profiles…" />
+            <RailSearchInput value={props.query} onChange={props.onQueryChange} placeholder="Search…" label="Search profiles" />
           </div>
           {sheet ? null : <NewButton sheet={false} onNew={props.onNew} onImportFile={props.onImportFile} />}
         </div>
@@ -82,25 +82,31 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
               title="Couldn't load the profiles"
               hint={props.loadError}
               action={
-                <Button type="button" size="sm" variant="outline" onClick={props.onRetry} className={cn(sheet && "h-10")}>
+                <Button type="button" size="sm" variant="outline" onClick={props.onRetry} className={cn(sheet ? "h-10" : "coarse:h-10")}>
                   Retry
                 </Button>
               }
             />
           ) : (
-            <div role="status" aria-label="Loading the profiles" className="flex justify-center py-6 text-neutral-500">
-              <Loader2 size={16} aria-hidden className="animate-spin" />
-            </div>
+            <LoadingCards />
           )
         ) : props.shown.length === 0 ? (
           searching ? (
-            <RailEmptyState title={`Nothing matches “${props.query.trim()}”`} />
+            <RailEmptyState
+              title={`Nothing matches “${props.query.trim()}”`}
+              hint="Profiles match on their name and description."
+              action={
+                <Button type="button" size="sm" variant="outline" onClick={() => props.onQueryChange("")} className={cn(sheet ? "h-10" : "coarse:h-10")}>
+                  Clear search
+                </Button>
+              }
+            />
           ) : (
             <RailEmptyState
               title="No profiles yet"
               hint="A profile is a kit for one kind of work: chats with it load only its skills, MCP servers, plugins and instructions."
               action={
-                <Button type="button" size="sm" variant="outline" onClick={props.onNew} className={cn(sheet && "h-10")}>
+                <Button type="button" size="sm" variant="outline" onClick={props.onNew} className={cn(sheet ? "h-10" : "coarse:h-10")}>
                   <Plus size={13} aria-hidden />
                   New profile
                 </Button>
@@ -124,7 +130,7 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
             </p>
             <ul className="space-y-0.5 pl-5 text-[11px] text-neutral-400">
               {props.errors.map((error) => (
-                <li key={error.profileId} className="break-words">
+                <li key={error.profileId} className="[overflow-wrap:anywhere]">
                   <span className="font-mono text-neutral-300">{error.profileId}</span>: {error.message}
                 </li>
               ))}
@@ -138,7 +144,7 @@ export const ProfileLibrary: React.FC<ProfileLibraryProps> = (props) => {
 
 const NewButton: React.FC<{ sheet: boolean; onNew: () => void; onImportFile?: () => void }> = ({ sheet, onNew, onImportFile }) =>
   onImportFile === undefined ? (
-    <Button type="button" size="sm" onClick={onNew} title="New Agent Profile" className={cn("shrink-0 gap-1", sheet ? "h-10" : "h-9")}>
+    <Button type="button" size="sm" onClick={onNew} title="New Agent Profile" className={cn("shrink-0 gap-1", sheet ? "h-10" : "h-9 coarse:h-10")}>
       <Plus size={13} aria-hidden />
       New
     </Button>
@@ -154,8 +160,8 @@ const NewButton: React.FC<{ sheet: boolean; onNew: () => void; onImportFile?: ()
           title="New Agent Profile"
           data-profile-new=""
           className={cn(
-            "inline-flex items-center gap-1 rounded-md bg-neutral-200 px-2.5 text-xs font-medium text-neutral-900 hover:bg-neutral-50",
-            sheet ? "h-10" : "h-9"
+            "inline-flex items-center gap-1 rounded-md bg-neutral-200 px-2.5 text-xs font-medium text-neutral-900 transition-colors hover:bg-neutral-50 active:bg-neutral-300",
+            sheet ? "h-10" : "h-9 coarse:h-10"
           )}
         >
           <Plus size={13} aria-hidden />
@@ -180,16 +186,17 @@ const GlobalCard: React.FC<{ sheet: boolean; onOpenAgentConfig: () => void }> = 
     <ProfileIcon global />
     <div className="min-w-0 flex-1">
       <div className="text-[13px] font-medium text-neutral-100">Global</div>
-      <p className="mt-0.5 text-xs leading-4 text-neutral-400">
+      {/* A landscape phone keeps the profiles in view: two lines of this are enough there. */}
+      <p className="mt-0.5 text-xs leading-4 text-neutral-400 short:line-clamp-2">
         Each agent's own setup: its global skills, MCP servers, plugins and instructions. Chats without a profile use it.
       </p>
       <button
         type="button"
         onClick={onOpenAgentConfig}
         className={cn(
-          "mt-1 inline-flex items-center gap-1 rounded text-[11px] text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline",
+          "mt-1 inline-flex items-center gap-1 rounded text-[11px] text-neutral-400 underline-offset-2 transition-colors hover:text-neutral-200 hover:underline",
           FOCUS_RING,
-          sheet && "min-h-10"
+          sheet ? "min-h-10" : "coarse:-my-2.5 coarse:min-h-10"
         )}
       >
         Settings → Agent config
@@ -215,13 +222,21 @@ const ProfileCard: React.FC<{ profile: SessionProfileSummary; sheet: boolean; on
       type="button"
       data-profile-card={profile.id}
       onClick={onOpen}
-      className={cn(railCardClass(false), "group flex w-full items-start gap-3 pl-3 pr-1 text-left", FOCUS_RING, sheet ? "py-3" : "py-2.5")}
+      title={profile.name}
+      className={cn(
+        railCardClass(false),
+        "group flex w-full items-start gap-3 pl-3 pr-1 text-left transition-colors active:bg-neutral-800/60",
+        FOCUS_RING,
+        sheet ? "py-3" : "py-2.5"
+      )}
     >
       <ProfileIcon icon={profile.icon} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-medium text-neutral-100">{profile.name}</span>
+        {/* Up to two lines, never pushing the chevron: a name without spaces breaks anywhere. */}
+        <span className="line-clamp-2 text-[13px] font-medium leading-5 text-neutral-100 [overflow-wrap:anywhere]">{profile.name}</span>
         {profile.description ? (
-          <span className="mt-0.5 line-clamp-2 block break-words text-xs leading-4 text-neutral-400">{profile.description}</span>
+          // No `block` here: it would override line-clamp's own display and show the whole description.
+          <span className="mt-0.5 line-clamp-2 text-xs leading-4 text-neutral-400 [overflow-wrap:anywhere]">{profile.description}</span>
         ) : null}
         <span className="mt-1.5 flex flex-wrap items-center gap-1">
           {chips.map((chip) => (
@@ -253,7 +268,7 @@ const ProfileCard: React.FC<{ profile: SessionProfileSummary; sheet: boolean; on
       <span
         aria-hidden
         className={cn(
-          "flex shrink-0 items-center justify-center self-center text-neutral-500 transition-colors group-hover:text-neutral-200",
+          "flex shrink-0 items-center justify-center self-center text-neutral-500 transition-[color,transform] duration-150 can-hover:group-hover:translate-x-0.5 can-hover:group-hover:text-neutral-200 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0",
           sheet ? "w-10" : "w-7"
         )}
       >
@@ -262,3 +277,22 @@ const ProfileCard: React.FC<{ profile: SessionProfileSummary; sheet: boolean; on
     </button>
   );
 };
+
+/** The first load: two card-shaped placeholders where the profiles will be. */
+const LoadingCards: React.FC = () => (
+  <div role="status" aria-label="Loading the profiles" className="space-y-1.5">
+    {[0, 1].map((index) => (
+      <div key={index} className="flex items-start gap-3 rounded-xl border border-neutral-800 bg-neutral-900/40 px-3 py-2.5">
+        <span className="h-8 w-8 shrink-0 rounded-lg bg-neutral-800/80 motion-safe:animate-pulse" />
+        <span className="flex-1 space-y-2 pt-1">
+          <span className="block h-3 w-2/5 rounded bg-neutral-800/80 motion-safe:animate-pulse" />
+          <span className="block h-2.5 w-3/5 rounded bg-neutral-800/60 motion-safe:animate-pulse" />
+          <span className="flex gap-1 pt-0.5">
+            <span className="h-4 w-12 rounded-md bg-neutral-800/60" />
+            <span className="h-4 w-12 rounded-md bg-neutral-800/60" />
+          </span>
+        </span>
+      </div>
+    ))}
+  </div>
+);

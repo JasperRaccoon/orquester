@@ -45,7 +45,7 @@ const OpenRunButton: React.FC<{ onClick: () => void; disabledReason: string | nu
     onClick={onClick}
     disabled={disabledReason !== null}
     title={disabledReason ?? "Open the run, this decision selected"}
-    className={cn(LINK, sheet ? "min-h-11 px-3 text-[13px]" : "min-h-7")}
+    className={cn(LINK, sheet ? "min-h-11 px-3 text-[13px]" : "min-h-7 coarse:min-h-10")}
   >
     <ArrowUpRight size={12} aria-hidden />
     Open run
@@ -162,7 +162,7 @@ export const WorkflowGateCards: React.FC<WorkflowGateCardsProps> = ({ workflow, 
             const next = gates[SHOWN];
             if (next) onOpenRun(next);
           }}
-          className={cn(LINK, variant === "sheet" ? "min-h-11 px-3 text-[13px]" : "min-h-7")}
+          className={cn(LINK, variant === "sheet" ? "min-h-11 px-3 text-[13px]" : "min-h-7 coarse:min-h-10")}
         >
           +{more} more {more === 1 ? "decision" : "decisions"}
         </button>

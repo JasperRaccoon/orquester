@@ -174,7 +174,7 @@ export function ComposerAttachments({
   return (
     <div
       data-chat-composer-attachments="true"
-      className="flex max-h-32 flex-wrap items-center gap-1.5 overflow-y-auto pb-2"
+      className="ac-scroll-thin flex max-h-32 min-w-0 flex-wrap items-center gap-1.5 overflow-y-auto overscroll-contain pb-2 short:max-h-20"
     >
       {attachments.map((attachment) => {
         const isImage = attachment.mimeType.startsWith("image/");
@@ -187,7 +187,7 @@ export function ComposerAttachments({
             title={attachment.error ?? attachment.name}
             data-attachment-chip={isImage ? "image" : "file"}
             className={cn(
-              "relative inline-flex h-7 max-w-56 items-center gap-1.5 overflow-hidden rounded-md",
+              "ac-unfold relative inline-flex h-7 min-w-0 max-w-56 items-center gap-1.5 overflow-hidden rounded-md coarse:h-9 coarse:pe-0.5",
               "border px-2 text-[11px]",
               failed
                 ? "border-danger-900/50 bg-danger-soft/40 text-danger-300"

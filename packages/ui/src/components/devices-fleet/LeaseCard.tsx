@@ -133,7 +133,7 @@ export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat
         disabled={!open}
         aria-label={open ? `Show ${name} in “${chat.title}”` : `${name} (its chat is not open)`}
         className={cn(
-          "flex h-40 w-28 shrink-0 items-center justify-center bg-neutral-950/60 p-2 md:h-56 md:w-full md:p-3",
+          "flex h-40 w-28 shrink-0 items-center justify-center bg-neutral-950/60 p-2 md:h-56 md:w-full md:p-3 short:md:h-40",
           "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
           open ? "cursor-pointer" : "cursor-default"
         )}
@@ -155,7 +155,7 @@ export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat
           onClick={open}
           disabled={!open}
           className={cn(
-            "flex min-w-0 items-center gap-1.5 rounded text-left text-xs",
+            "-mx-1 flex min-w-0 items-center gap-1.5 rounded px-1 text-left text-xs coarse:py-1.5",
             "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
             open ? "text-neutral-300 hover:text-neutral-50" : "text-neutral-500"
           )}

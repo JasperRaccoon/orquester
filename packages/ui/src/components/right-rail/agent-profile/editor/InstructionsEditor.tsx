@@ -221,7 +221,7 @@ const InstructionsBody: React.FC<{
                 </SmallButton>
               }
             >
-              <span className="font-mono">{info.legacyPath}</span> exists, but the agent only loads {fileName}. Moving
+              <span className="font-mono [overflow-wrap:anywhere]">{info.legacyPath}</span> exists, but the agent only loads {fileName}. Moving
               appends it to {fileName} and removes it.
               {migrateError ? <span className="mt-1 block text-danger">{migrateError}</span> : null}
             </Banner>

@@ -17,6 +17,7 @@ import {
 } from "@orquester/api";
 
 import { useApi } from "../../../context/orquester-context";
+import { cn } from "../../../lib/cn";
 import { formatAgo } from "../../../lib/workflows/format";
 import { blockOutputGuide } from "../../../lib/workflows/guide-text";
 import { useWorkflowRun, useWorkflowRuns } from "../../../lib/workflows/hooks";
@@ -318,12 +319,17 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
             </div>
 
             {!block || !blockView ? (
-              <p className={MUTED}>
-                {run?.detail
-                  ? "The latest run didn't reach this block."
-                  : run?.error
-                    ? `Couldn't load that run: ${run.error}`
-                    : "Loading the latest run…"}
+              <p className={cn(MUTED, !run?.detail && !run?.error && "flex items-center gap-1.5")}>
+                {run?.detail ? (
+                  "The latest run didn't reach this block."
+                ) : run?.error ? (
+                  `Couldn't load that run: ${run.error}`
+                ) : (
+                  <>
+                    <Loader2 size={12} aria-hidden className="shrink-0 motion-safe:animate-spin" />
+                    Loading the latest run…
+                  </>
+                )}
               </p>
             ) : (
               <>

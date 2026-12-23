@@ -55,7 +55,7 @@ function ChoiceChip({
       onClick={onSelect}
       title={title}
       className={cn(
-        "max-w-full truncate rounded px-1.5 py-0.5 text-[11px] transition-colors",
+        "ac-press max-w-full truncate rounded px-1.5 py-0.5 text-[11px] coarse:px-2.5 coarse:py-2 coarse:text-xs",
         "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
         selected
           ? tone === "warn"
@@ -266,7 +266,7 @@ function ContinueInAgentPanel({
                   setError(null);
                 }}
                 className={cn(
-                  "inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors",
+                  "ac-press inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs coarse:px-3 coarse:py-2.5",
                   "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
                   option.refId === refId
                     ? "bg-neutral-700 text-neutral-100 ring-1 ring-neutral-500"
@@ -302,7 +302,7 @@ function ContinueInAgentPanel({
                     onChange={(event) => setModelQuery(event.target.value)}
                     placeholder="Search models…"
                     aria-label={`Search ${targetName} models`}
-                    className="h-7 w-full rounded bg-neutral-900 px-2 text-xs text-neutral-200 outline-none ring-1 ring-neutral-700 placeholder:text-neutral-600 focus:ring-neutral-500"
+                    className="h-7 w-full rounded bg-neutral-900 px-2 text-base text-neutral-200 outline-none ring-1 ring-neutral-700 placeholder:text-neutral-600 focus:ring-neutral-500 fine:sm:text-xs coarse:h-10"
                   />
                 ) : null}
                 <div role="radiogroup" aria-label="Model" className="flex flex-wrap gap-1">
@@ -321,7 +321,7 @@ function ContinueInAgentPanel({
                     );
                   })}
                   {modelList.hidden > 0 ? (
-                    <span className="px-1 py-0.5 text-[11px] text-neutral-600">…and {modelList.hidden} more</span>
+                    <span className="px-1 py-0.5 text-[11px] text-neutral-500">…and {modelList.hidden} more</span>
                   ) : null}
                 </div>
               </>
@@ -398,7 +398,7 @@ function ContinueInAgentPanel({
           ) : null}
         </div>
 
-        <footer className="flex items-center justify-end gap-2 border-t border-neutral-800 px-4 py-3">
+        <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-neutral-800 px-4 py-3">
           <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
             Cancel
           </Button>

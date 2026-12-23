@@ -226,7 +226,7 @@ const ReadOnlyDetail: React.FC<{ detail: ProfileItemDetail }> = ({ detail }) => 
         {rows.map(([label, value]) => (
           <React.Fragment key={label}>
             <dt className="text-neutral-500">{label}</dt>
-            <dd className="min-w-0 break-words text-neutral-200">{value}</dd>
+            <dd className="min-w-0 text-neutral-200 [overflow-wrap:anywhere]">{value}</dd>
           </React.Fragment>
         ))}
       </dl>

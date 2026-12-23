@@ -29,7 +29,9 @@ export const CollectionChip: React.FC<{
   const classes = cn(
     "inline-flex max-w-[12rem] shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px]",
     active ? "border-neutral-500 bg-neutral-800 text-neutral-100" : "border-neutral-800 text-neutral-400",
-    onClick ? "hover:border-neutral-600 hover:text-neutral-200" : null,
+    onClick
+      ? "transition-colors duration-150 hover:border-neutral-600 hover:text-neutral-200 active:bg-neutral-800/70 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+      : null,
     className
   );
   const inner = (
@@ -39,31 +41,46 @@ export const CollectionChip: React.FC<{
     </>
   );
   return onClick ? (
-    <button type="button" aria-pressed={active} title={title} className={classes} onClick={onClick}>
+    // The full name as the tooltip when no description is given: a long name truncates.
+    <button type="button" aria-pressed={active} title={title ?? name} className={classes} onClick={onClick}>
       {inner}
     </button>
   ) : (
-    <span title={title} className={classes}>
+    <span title={title ?? name} className={classes}>
       {inner}
     </span>
   );
 };
 
 /**
- * A toolbar's segmented control (layer, view, sort): one line that never wraps its options or
- * shrinks below them, ~32 px tall on a phone.
+ * The Knowledge view lays out by its OWN width, not the viewport's: beside the app's sidebar a
+ * tablet, or a phone held sideways, leaves it a phone's width. Its root is a size container
+ * (`KNOWLEDGE_CONTAINER`), and these variants follow it — written out in full at each use, as
+ * Tailwind only sees literal class names:
+ *
+ * - `[@container(width<40rem)]:` — narrow (a phone's layout: chips scroll sideways, the List
+ *   view's collections become a chip row, toggles show icons only);
+ * - `[@container(width<40rem)]:short:` — narrow on a short screen (a landscape phone): the
+ *   toolbars fold into fewer lines so the canvas keeps its height;
+ * - `[@container(width<50rem)]:` — too narrow for the side panel beside the content: it covers it.
+ *
+ * Two of them on one property win by stylesheet order, not by width: keep such ranges exclusive
+ * (`[@container(40rem<=width<50rem)]:`), or stack the narrower case (`…:short:` comes after).
  */
-export const TOOLBAR_SEGMENTED = "shrink-0 flex-nowrap max-md:[&>button]:min-h-7";
+export const KNOWLEDGE_CONTAINER = "[container-type:inline-size]";
+
+/** A toolbar's segmented control (layer, view, sort): one line that never wraps its options or shrinks below them. */
+export const TOOLBAR_SEGMENTED = "shrink-0 flex-nowrap";
 
 /**
- * A row of chips that scrolls sideways on a phone instead of wrapping: no scrollbar, the right
- * edge faded (the end padding lets the last chip clear the fade).
+ * A row of chips that scrolls sideways where the view is narrow instead of wrapping: no
+ * scrollbar, the right edge faded (the end padding lets the last chip clear the fade).
  */
 export const PHONE_CHIP_ROW =
-  "max-md:flex-nowrap max-md:overflow-x-auto max-md:pr-6 max-md:[scrollbar-width:none] max-md:[mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)]";
+  "[@container(width<40rem)]:flex-nowrap [@container(width<40rem)]:overflow-x-auto [@container(width<40rem)]:overscroll-x-contain [@container(width<40rem)]:pr-6 [@container(width<40rem)]:[scrollbar-width:none] [@container(width<40rem)]:[mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)]";
 
-/** A clickable chip in such a row: ~32 px tall on a phone. */
-export const PHONE_CHIP = "max-md:min-h-8 max-md:px-3";
+/** A clickable chip in such a row: ~32 px tall for a finger. */
+export const PHONE_CHIP = "coarse:min-h-8 coarse:px-3";
 
 export const ErrorLine: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className }) => (
   <p role="alert" className={cn("flex items-start gap-1.5 text-xs text-danger", className)}>
@@ -72,9 +89,12 @@ export const ErrorLine: React.FC<{ children: React.ReactNode; className?: string
   </p>
 );
 
+/** Centred in what room there is; scrolls rather than clipping where that room is short (a landscape phone). */
 export const Centered: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className }) => (
-  <div className={cn("flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-neutral-400", className)}>
-    {children}
+  <div className="flex h-full w-full overflow-y-auto overscroll-contain">
+    <div className={cn("m-auto flex w-full flex-col items-center justify-center gap-3 px-6 py-6 text-center text-sm text-neutral-400 short:gap-2 short:py-3", className)}>
+      {children}
+    </div>
   </div>
 );
 

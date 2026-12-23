@@ -419,7 +419,7 @@ export function RewindControl({
           title={enabled ? "Rewind to an earlier message (Esc Esc)" : REWIND_BUSY_TITLE}
           data-composer-shortcut="rewind"
           disabled={!enabled}
-          className={cn("disabled:opacity-40", REWIND_DISABLED_EXPLAINS_ITSELF)}
+          className={cn("disabled:opacity-40 coarse:h-10 coarse:w-10", REWIND_DISABLED_EXPLAINS_ITSELF)}
         >
           <History size={14} aria-hidden />
         </ChatIconButton>

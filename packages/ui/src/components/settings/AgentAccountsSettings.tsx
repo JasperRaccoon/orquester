@@ -278,7 +278,9 @@ const AccountRow: React.FC<{
       icon={getRegistryIcon("agent", a.agent, 15)}
       label={
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="truncate font-medium text-neutral-100">{a.label}</span>
+          <span className="min-w-0 max-w-full truncate font-medium text-neutral-100" title={a.label}>
+            {a.label}
+          </span>
           {isDefault && (
             <Badge tone="ok" icon={<Check size={10} />}>
               Default
@@ -298,7 +300,12 @@ const AccountRow: React.FC<{
       }
       description={
         <>
-          {details && <span className="block truncate">{details}</span>}
+          {/* Wraps on phones (no hover to reveal a tooltip); one truncated line on wider screens. */}
+          {details && (
+            <span className="block [overflow-wrap:anywhere] sm:truncate" title={details}>
+              {details}
+            </span>
+          )}
           <LoginExpiryWarning login={a} now={now} className="mt-1" />
           {a.needsReauth && (
             <span className="block text-warn">

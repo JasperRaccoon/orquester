@@ -67,7 +67,7 @@ const WorkflowAttentionRows: React.FC<WorkflowAttentionRowsProps> = ({
               onClick={() => onOpen(entry)}
               title={`${entry.workflowName} — ${entry.detail}`}
               className={cn(
-                "flex min-w-0 flex-1 items-center gap-2 rounded px-2 text-left text-sm text-neutral-300 hover:text-neutral-100",
+                "flex min-w-0 flex-1 items-center gap-2 rounded px-2 text-left text-sm text-neutral-300 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
                 touch ? "min-h-10" : "py-1.5"
               )}
             >
@@ -90,8 +90,8 @@ const WorkflowAttentionRows: React.FC<WorkflowAttentionRowsProps> = ({
               aria-label={`Dismiss ${entry.workflowName}`}
               onClick={() => onDismiss(entry.runId)}
               className={cn(
-                "inline-flex shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-700 hover:text-neutral-200",
-                touch ? "h-10 w-10" : "h-6 w-6"
+                "inline-flex shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-700 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                touch ? "h-10 w-10" : "h-6 w-6 coarse:h-10 coarse:w-10"
               )}
             >
               <X size={13} aria-hidden />

@@ -110,7 +110,7 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
               tone="danger"
               title="Could not read the GPT Image settings"
               action={
-                <Button size="sm" variant="outline" onClick={load}>
+                <Button size="sm" variant="outline" onClick={load} className="coarse:h-10 coarse:px-4">
                   <RefreshCw size={13} /> Retry
                 </Button>
               }
@@ -120,7 +120,7 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
           </div>
         ) : (
           <div className="flex items-center gap-2 px-4 py-3 text-sm text-neutral-500">
-            <Loader2 size={13} className="animate-spin" /> Loading…
+            <Loader2 size={13} className="animate-spin motion-reduce:animate-none" /> Loading…
           </div>
         )}
       </SettingsSection>
@@ -233,7 +233,7 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
           </SettingRow>
           <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
             {(saveError ?? folderProblem) && (
-              <p role="alert" className="mr-auto text-xs text-danger">
+              <p role="alert" className="mr-auto min-w-0 basis-full text-xs text-danger [overflow-wrap:anywhere] sm:basis-auto">
                 {saveError ?? folderProblem}
               </p>
             )}
@@ -242,11 +242,11 @@ export const GptImagePluginSection: React.FC<{ enabled: boolean }> = ({ enabled 
                 Saved
               </span>
             )}
-            <Button type="button" size="sm" variant="ghost" disabled={!dirty || saving} onClick={reset}>
+            <Button type="button" size="sm" variant="ghost" disabled={!dirty || saving} onClick={reset} className="coarse:h-10 coarse:px-4">
               Reset
             </Button>
-            <Button type="submit" size="sm" disabled={!dirty || saving || folderProblem !== null}>
-              {saving && <Loader2 size={13} className="animate-spin" />} Save
+            <Button type="submit" size="sm" disabled={!dirty || saving || folderProblem !== null} className="coarse:h-10 coarse:px-4">
+              {saving && <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />} Save
             </Button>
           </div>
         </form>
@@ -266,8 +266,15 @@ const NoAccounts: React.FC = () => {
       title="No ChatGPT account connected"
       description="GPT Image makes images on the ChatGPT plan behind a Codex account. Any paid ChatGPT plan works (Plus or higher); Free can't make images."
       action={
-        <Button type="button" size="sm" variant="outline" onClick={() => openSettings("accounts")}>
-          <Users size={13} /> Connect a ChatGPT account
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => openSettings("accounts")}
+          // A narrow pane wraps the label: let the button grow rather than clip it.
+          className="h-auto min-h-7 max-w-full py-1 text-center coarse:min-h-10 coarse:px-4"
+        >
+          <Users size={13} className="shrink-0" /> Connect a ChatGPT account
         </Button>
       }
     />
@@ -295,7 +302,7 @@ const AccountPicker: React.FC<{
           disabled={disabled}
           onClick={() => onChange(option.value)}
           className={cn(
-            "flex min-w-0 items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors",
+            "flex min-w-0 items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors coarse:py-3",
             "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:cursor-not-allowed",
             selected ? "border-info/60 bg-info-soft/20" : "border-neutral-800 bg-neutral-900 enabled:hover:border-neutral-600"
           )}
@@ -311,13 +318,13 @@ const AccountPicker: React.FC<{
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center gap-1.5">
-              <span className="truncate text-sm text-neutral-100">{option.label}</span>
+              <span className="min-w-0 truncate text-sm text-neutral-100" title={option.label}>{option.label}</span>
               {option.plan && <Badge>{option.plan}</Badge>}
               {option.blocked && <Badge tone="warn">{BLOCK_TEXT[option.blocked]}</Badge>}
               {option.missing && <Badge tone="warn">Not connected</Badge>}
               {option.active && <Badge tone="ok">In use</Badge>}
             </span>
-            {option.email && <span className="block truncate text-xs text-neutral-500">{option.email}</span>}
+            {option.email && <span className="block truncate text-xs text-neutral-500" title={option.email}>{option.email}</span>}
             {auto && (
               <span className={cn("block text-xs", activeLabel ? "text-neutral-500" : "text-warn")}>
                 {activeLabel ? `Now: ${activeLabel}` : "No connected account can make images right now."}
@@ -383,7 +390,8 @@ const QuotaRow: React.FC<{ name: string; bar: UsageBar | null; now: number }> = 
   const percent = Math.max(0, Math.min(100, bar.percent));
   const reset = formatResetIn(bar.resetsAt, now);
   return (
-    <div className="flex items-center gap-4 px-4 py-2.5">
+    // A phone wraps the reading under the meter instead of squeezing the meter to nothing.
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5">
       <span className="w-16 shrink-0 text-sm text-neutral-400">{name}</span>
       <span
         role="meter"
@@ -391,11 +399,11 @@ const QuotaRow: React.FC<{ name: string; bar: UsageBar | null; now: number }> = 
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(percent)}
-        className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-neutral-800"
+        className="relative h-1.5 min-w-[6rem] flex-1 overflow-hidden rounded-full bg-neutral-800"
       >
         <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${percent}%`, background: TONE_VAR[usageTone(bar.percent)] }} />
       </span>
-      <span className="shrink-0 text-right text-sm tabular-nums text-neutral-200">
+      <span className="ml-auto min-w-0 text-right text-sm tabular-nums text-neutral-200">
         {Math.round(bar.percent)}% used
         {reset && <span className="text-neutral-500"> · resets in {reset}</span>}
       </span>

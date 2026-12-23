@@ -1,7 +1,9 @@
 import React, { useEffect, useState, useRef } from "react";
-import { ClipboardPaste, Loader2, Paperclip } from "lucide-react";
+import {
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, CornerDownLeft, Loader2, Paperclip
+} from "lucide-react";
 import { useApi } from "../../context/orquester-context";
-import { useIsDesktop } from "../../hooks";
+import { useIsDesktop, useMediaQuery } from "../../hooks";
 import { useActiveTabId, useAppStore, useProjectTabs, useTerminalFontSize } from "../../store/app";
 import { uploadFilesToSession, type UploadStatus } from "../../lib/session-upload";
 import { isLegacyAgentTerminal } from "../../lib/session-kind";
@@ -25,20 +27,24 @@ import {
 // Ctrl/Alt modifiers (`encodeKey`); `ctrl` keys always carry Ctrl. Unmodified,
 // each sends the bytes a PTY expects for that key.
 // Adapted from T3 Code (MIT): apps/mobile/src/features/terminal/ThreadTerminalRouteScreen.tsx
-const KEYS: { label: string; key: TerminalKey; ctrl?: true; wide?: true }[] = [
-  { label: "Tab", key: { kind: "special", key: "tab" } },
-  { label: "⌃C", key: { kind: "char", char: "c" }, ctrl: true },
-  { label: "⌃D", key: { kind: "char", char: "d" }, ctrl: true },
-  { label: "←", key: { kind: "special", key: "left" } },
-  { label: "↑", key: { kind: "special", key: "up" } },
-  { label: "↓", key: { kind: "special", key: "down" } },
-  { label: "→", key: { kind: "special", key: "right" } },
-  { label: "~", key: { kind: "char", char: "~" } },
-  { label: "|", key: { kind: "char", char: "|" } },
-  { label: "/", key: { kind: "char", char: "/" } },
-  { label: "-", key: { kind: "char", char: "-" } },
-  { label: "↵", key: { kind: "special", key: "enter" }, wide: true }
+const KEYS: { id: string; label: React.ReactNode; aria?: string; key: TerminalKey; ctrl?: true; wide?: true }[] = [
+  { id: "tab", label: "Tab", key: { kind: "special", key: "tab" } },
+  { id: "ctrl-c", label: "⌃C", aria: "Control C", key: { kind: "char", char: "c" }, ctrl: true },
+  { id: "ctrl-d", label: "⌃D", aria: "Control D", key: { kind: "char", char: "d" }, ctrl: true },
+  { id: "left", label: <ArrowLeft size={16} aria-hidden />, aria: "Left arrow", key: { kind: "special", key: "left" } },
+  { id: "up", label: <ArrowUp size={16} aria-hidden />, aria: "Up arrow", key: { kind: "special", key: "up" } },
+  { id: "down", label: <ArrowDown size={16} aria-hidden />, aria: "Down arrow", key: { kind: "special", key: "down" } },
+  { id: "right", label: <ArrowRight size={16} aria-hidden />, aria: "Right arrow", key: { kind: "special", key: "right" } },
+  { id: "tilde", label: "~", key: { kind: "char", char: "~" } },
+  { id: "pipe", label: "|", key: { kind: "char", char: "|" } },
+  { id: "slash", label: "/", key: { kind: "char", char: "/" } },
+  { id: "dash", label: "-", key: { kind: "char", char: "-" } },
+  { id: "enter", label: <CornerDownLeft size={16} aria-hidden />, aria: "Enter", key: { kind: "special", key: "enter" }, wide: true }
 ];
+
+/** The bar's own (non key) buttons, in the shared key look plus focus and disabled states. */
+const BAR_BUTTON_CLASS =
+  "flex h-9 shrink-0 items-center justify-center rounded-md bg-neutral-800 text-neutral-200 transition-colors active:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40";
 
 const ESC_KEY: TerminalKey = { kind: "special", key: "escape" };
 
@@ -97,7 +103,10 @@ async function readClipboard(): Promise<{ text: string; images: File[] }> {
 }
 
 /**
- * Mobile-only toolbar of terminal control keys for the active session. It lives
+ * Touch toolbar of terminal control keys for the active session: on the phone
+ * layout, and on any touch-first device (a coarse pointer) — a phone held in
+ * landscape or a tablet is wide enough for the desktop layout but its soft
+ * keyboard still lacks Esc, Ctrl and the arrows. It lives
  * in the layout flow (shrink-0) so it pushes/resizes the terminal rather than
  * overlaying it; since the app shell is sized to the visual viewport, it ends
  * up just above the on-screen keyboard. Sends bytes straight to the daemon
@@ -115,6 +124,8 @@ async function readClipboard(): Promise<{ text: string; images: File[] }> {
 export const MobileKeyBar: React.FC = () => {
   const api = useApi();
   const isDesktop = useIsDesktop();
+  const coarse = useMediaQuery("(pointer: coarse)");
+  const showBar = !isDesktop || coarse;
   const tabs = useProjectTabs();
   const activeId = useActiveTabId();
   const fontSize = useTerminalFontSize();
@@ -141,7 +152,7 @@ export const MobileKeyBar: React.FC = () => {
   const latches = useModifierLatches();
 
   const active = tabs.find((t) => t.id === activeId);
-  const activeSessionId = !isDesktop && active?.type === "session" ? active.session.id : null;
+  const activeSessionId = showBar && active?.type === "session" ? active.session.id : null;
   // The latches belong to the session the bar is driving: switching tabs, or
   // the bar going away, releases them so a stale Ctrl never lands elsewhere.
   useEffect(() => {
@@ -151,7 +162,7 @@ export const MobileKeyBar: React.FC = () => {
   // `type === "session"` and nothing else: the bar writes raw control bytes into
   // a PTY, so a chat tab (the sixth `ProjectTab` arm) must never mount it — its
   // composer supplies its own send/attach/paste affordances (chat spec §7.1).
-  if (isDesktop || !active || active.type !== "session") {
+  if (!showBar || !active || active.type !== "session") {
     return null;
   }
   const sessionId = active.session.id;
@@ -221,9 +232,14 @@ export const MobileKeyBar: React.FC = () => {
           <UploadProgressBar progress={status.progress} label="Attaching" />
         </div>
       ) : status ? (
-        <div className="px-3 py-1 text-xs text-danger">{status.text}</div>
+        <div
+          role="status"
+          className={`px-3 py-1 text-xs [overflow-wrap:anywhere] ${status.kind === "error" ? "text-danger" : "text-neutral-400"}`}
+        >
+          {status.text}
+        </div>
       ) : null}
-      <div className="flex items-stretch gap-1 overflow-x-auto px-2 py-1.5">
+      <div className="flex items-stretch gap-1 overflow-x-auto overscroll-x-contain px-2 py-1.5 short:py-1">
         <button
           type="button"
           aria-label="Paste from clipboard"
@@ -233,7 +249,7 @@ export const MobileKeyBar: React.FC = () => {
           // user activation. On iOS the native paste callout appears over the tap.
           onPointerDown={(e) => e.preventDefault()}
           onClick={() => void handlePaste()}
-          className="flex h-9 shrink-0 items-center justify-center rounded-md bg-neutral-800 px-3 text-neutral-200 active:bg-neutral-700 disabled:opacity-50"
+          className={`${BAR_BUTTON_CLASS} px-3`}
         >
           <ClipboardPaste size={16} />
         </button>
@@ -258,7 +274,7 @@ export const MobileKeyBar: React.FC = () => {
               // Normal onClick (not onPointerDown): opening the native picker
               // inherently takes focus / closes the keyboard, which is expected.
               onClick={() => fileInputRef.current?.click()}
-              className="flex h-9 shrink-0 items-center justify-center rounded-md bg-neutral-800 px-3 text-neutral-200 active:bg-neutral-700 disabled:opacity-50"
+              className={`${BAR_BUTTON_CLASS} px-3`}
             >
               {busy ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
             </button>
@@ -274,11 +290,15 @@ export const MobileKeyBar: React.FC = () => {
               e.preventDefault();
               nudgeTerminalFontSize(-TERMINAL_FONT_STEP);
             }}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-neutral-800 font-mono text-sm text-neutral-200 active:bg-neutral-700 disabled:opacity-40"
+            className={`${BAR_BUTTON_CLASS} w-9 font-mono text-sm`}
           >
             A−
           </button>
-          <span className="flex h-9 w-7 shrink-0 items-center justify-center font-mono text-xs text-neutral-400">
+          <span
+            aria-live="polite"
+            aria-label={`Terminal text size ${fontSize}`}
+            className="flex h-9 w-7 shrink-0 items-center justify-center font-mono text-xs tabular-nums text-neutral-400"
+          >
             {fontSize}
           </span>
           <button
@@ -289,7 +309,7 @@ export const MobileKeyBar: React.FC = () => {
               e.preventDefault();
               nudgeTerminalFontSize(TERMINAL_FONT_STEP);
             }}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-neutral-800 font-mono text-sm text-neutral-200 active:bg-neutral-700 disabled:opacity-40"
+            className={`${BAR_BUTTON_CLASS} w-9 font-mono text-sm`}
           >
             A+
           </button>
@@ -300,8 +320,9 @@ export const MobileKeyBar: React.FC = () => {
         ))}
         {KEYS.map((key) => (
           <KeyBarButton
-            key={key.label}
+            key={key.id}
             label={key.label}
+            ariaLabel={key.aria}
             wide={key.wide}
             onPress={() => sendKey(key.key, key.ctrl)}
           />

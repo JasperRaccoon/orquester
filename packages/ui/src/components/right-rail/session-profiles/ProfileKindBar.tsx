@@ -13,6 +13,7 @@ import { Puzzle, Server, Sparkles, SquareSlash, Webhook, type LucideIcon } from 
 
 import type { SessionProfileItemKind } from "@orquester/api";
 
+import { useElementWidth } from "../../../hooks/use-element-width";
 import { cn } from "../../../lib/cn";
 import { PROFILE_KIND_LABELS, PROFILE_KIND_ORDER } from "../../../lib/session-profiles/logic";
 
@@ -23,6 +24,11 @@ export const PROFILE_KIND_ICONS: Record<SessionProfileItemKind, LucideIcon> = {
   hook: Webhook,
   command: SquareSlash
 };
+
+/** Below this bar width (px) a cell cannot fit "Commands": the narrow dock shows "Cmds" (the full word in its tooltip). */
+const NARROW_BAR_PX = 320;
+const NARROW_LABELS: Partial<Record<SessionProfileItemKind, string>> = { command: "Cmds" };
+const barLayout = (width: number): "narrow" | "wide" => (width > 0 && width < NARROW_BAR_PX ? "narrow" : "wide");
 
 export function profileKindTabId(baseId: string, kind: SessionProfileItemKind): string {
   return `${baseId}-kind-${kind}`;
@@ -36,6 +42,7 @@ export const ProfileKindBar: React.FC<{
   panelId: string;
   sheet: boolean;
 }> = ({ value, counts, onChange, baseId, panelId, sheet }) => {
+  const [barRef, layout] = useElementWidth<HTMLDivElement, "narrow" | "wide">(barLayout);
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const index = PROFILE_KIND_ORDER.indexOf(value);
@@ -60,6 +67,7 @@ export const ProfileKindBar: React.FC<{
 
   return (
     <div
+      ref={barRef}
       role="tablist"
       aria-label="Item kinds"
       onKeyDown={onKeyDown}
@@ -68,7 +76,7 @@ export const ProfileKindBar: React.FC<{
       {PROFILE_KIND_ORDER.map((kind) => {
         const selected = kind === value;
         const Icon = PROFILE_KIND_ICONS[kind];
-        const label = PROFILE_KIND_LABELS[kind].short;
+        const label = (layout === "narrow" ? NARROW_LABELS[kind] : undefined) ?? PROFILE_KIND_LABELS[kind].short;
         return (
           <button
             key={kind}
@@ -80,14 +88,15 @@ export const ProfileKindBar: React.FC<{
             tabIndex={selected ? 0 : -1}
             data-kind-cell={kind}
             title={`${PROFILE_KIND_LABELS[kind].many}: ${counts[kind]}`}
+            aria-label={`${PROFILE_KIND_LABELS[kind].many}, ${counts[kind]}`}
             onClick={() => onChange(kind)}
             className={cn(
-              "flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg transition-colors",
+              "flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg transition-colors duration-150",
               "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-              sheet ? "h-14" : "h-12",
+              sheet ? "h-14" : "h-12 coarse:h-14",
               selected
                 ? "bg-neutral-700/70 text-neutral-50 shadow-sm ring-1 ring-neutral-600/60"
-                : "text-neutral-400 hover:bg-neutral-800/60 hover:text-neutral-200"
+                : "text-neutral-400 can-hover:hover:bg-neutral-800/60 can-hover:hover:text-neutral-200 active:bg-neutral-800/80"
             )}
           >
             <span className="flex items-center gap-1">

@@ -6,6 +6,13 @@ import { barClass, gaugeClass } from "../topbar/usage-format";
 import { Sparkline, useResourceHistory } from "./sparkline";
 import { barWidth, formatBitRate, formatByteRate, formatBytes, formatPercent } from "./system-format";
 
+/**
+ * The host-status card grids follow the space they get, not the viewport: the
+ * Settings page is much narrower than the window beside its nav, so a viewport
+ * breakpoint would squeeze four cards into a column meant for two.
+ */
+export const CARD_GRID = "grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,12.5rem),1fr))]";
+
 const Card: React.FC<{
   icon: React.ReactNode;
   label: string;
@@ -13,7 +20,7 @@ const Card: React.FC<{
   value: string;
   muted?: boolean;
   spark: React.ReactNode;
-  detail: React.ReactNode;
+  detail: string;
   bar?: { percent: number | null };
   footer?: React.ReactNode;
 }> = ({ icon, label, title, value, muted, spark, detail, bar, footer }) => (
@@ -22,10 +29,10 @@ const Card: React.FC<{
       <span className="shrink-0 text-neutral-500">{icon}</span>
       <span className="truncate">{label}</span>
     </div>
-    <div className="flex items-end gap-3">
+    <div className="flex min-w-0 items-end gap-3">
       <span
         className={cn(
-          "shrink-0 text-2xl font-semibold leading-none tracking-tight tabular-nums",
+          "shrink-0 whitespace-nowrap text-2xl font-semibold leading-none tracking-tight tabular-nums",
           muted ? "text-neutral-500" : "text-neutral-100"
         )}
       >
@@ -33,7 +40,8 @@ const Card: React.FC<{
       </span>
       <div className="min-w-0 flex-1">{spark}</div>
     </div>
-    <p className="truncate text-[11px] tabular-nums text-neutral-500">{detail}</p>
+    {/* Wraps rather than truncating: a narrow card still says how much is free. */}
+    <p className="text-[11px] leading-snug tabular-nums text-neutral-500 [overflow-wrap:anywhere]">{detail}</p>
     {bar && (
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-800">
         <div
@@ -45,7 +53,9 @@ const Card: React.FC<{
         />
       </div>
     )}
-    {footer && <div className="flex items-center gap-3 text-[11px] tabular-nums text-neutral-400">{footer}</div>}
+    {footer && (
+      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] tabular-nums text-neutral-400">{footer}</div>
+    )}
   </div>
 );
 
@@ -64,7 +74,7 @@ export const HostResourceCards: React.FC<{ resources: SystemResourcesResponse }>
     disk.totalBytes == null || disk.freeBytes == null ? null : Math.max(0, disk.totalBytes - disk.freeBytes);
 
   return (
-    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+    <div className={CARD_GRID}>
       <Card
         icon={<Cpu size={13} />}
         label="CPU"

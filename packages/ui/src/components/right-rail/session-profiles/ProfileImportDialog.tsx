@@ -335,7 +335,7 @@ const PickList: React.FC<{
           <SmallButton onClick={() => onChange(all ? [] : pickable.map((row) => row.id))}>{all ? "Select none" : "Select all"}</SmallButton>
         ) : null}
       </div>
-      <ul className="max-h-[45vh] divide-y divide-neutral-800 overflow-y-auto rounded-md border border-neutral-800">
+      <ul className="max-h-[45dvh] divide-y divide-neutral-800 overflow-y-auto overscroll-contain rounded-md border border-neutral-800 short:max-h-none short:overflow-visible">
         {rows.map((row, index) => {
           const id = `${ids}-r${index}`;
           const checked = picks.includes(row.id);
@@ -360,18 +360,22 @@ const PickList: React.FC<{
                   className={cn("mt-0.5 shrink-0 accent-neutral-300", touch ? "h-5 w-5" : "h-4 w-4", FOCUS_RING)}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-mono text-[13px] text-neutral-100" title={row.name}>
+                  <span className="flex min-w-0 items-start gap-2">
+                    <span className="min-w-0 font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={row.name}>
                       {row.name}
                     </span>
-                    <span className="shrink-0 rounded border border-neutral-700 px-1 text-[10px] uppercase tracking-wide text-neutral-400">
+                    <span className="mt-0.5 shrink-0 rounded border border-neutral-700 px-1 text-[10px] uppercase tracking-wide text-neutral-400">
                       {PROFILE_KIND_LABELS[row.kind].short}
                     </span>
-                    {row.exists ? <span className="shrink-0 rounded border border-warn-500/40 px-1 text-[10px] text-warn">exists</span> : null}
+                    {row.exists ? <span className="mt-0.5 shrink-0 rounded border border-warn-500/40 px-1 text-[10px] text-warn">exists</span> : null}
                   </span>
-                  {row.description ? <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400">{row.description}</span> : null}
-                  {row.detail ? <span className="block truncate text-[11px] text-neutral-500">{row.detail}</span> : null}
-                  {row.disabled ? <span className="block text-[11px] text-neutral-500">{row.disabled}</span> : null}
+                  {row.description ? <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{row.description}</span> : null}
+                  {row.detail ? (
+                    <span title={row.detail} className="block truncate text-[11px] text-neutral-500">
+                      {row.detail}
+                    </span>
+                  ) : null}
+                  {row.disabled ? <span className="block text-[11px] text-neutral-500 [overflow-wrap:anywhere]">{row.disabled}</span> : null}
                 </span>
               </label>
             </li>
@@ -555,6 +559,9 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
   const [showErrors, setShowErrors] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
+  // Desktop: the file may be dropped on the box too (Agent config's upload does the same).
+  const [dragging, setDragging] = useState(false);
+  const desktop = variant === "desktop";
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [scan, setScan] = useState<ProfileImportScanResponse | null>(null);
@@ -691,13 +698,50 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
               if (file) void upload(file);
             }}
           />
-          <div className="flex min-w-0 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-700 px-4 py-6 text-center">
+          <div
+            onDragOver={
+              desktop
+                ? (event) => {
+                    event.preventDefault();
+                    setDragging(true);
+                  }
+                : undefined
+            }
+            onDragLeave={
+              desktop
+                ? (event) => {
+                    // Moving onto the box's own icon or button is not leaving it.
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+                  }
+                : undefined
+            }
+            onDrop={
+              desktop
+                ? (event) => {
+                    event.preventDefault();
+                    setDragging(false);
+                    const file = event.dataTransfer.files?.[0];
+                    if (file && progress === null) void upload(file);
+                  }
+                : undefined
+            }
+            className={cn(
+              "flex min-w-0 flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center transition-colors short:py-3",
+              dragging ? "border-neutral-400 bg-neutral-800/50" : "border-neutral-700"
+            )}
+          >
             <FileUp size={20} aria-hidden className="text-neutral-500" />
-            <p className="text-sm text-neutral-300">{variant === "desktop" ? "A .zip of skill folders and commands, or one .md file" : "A .zip, or one .md file"}</p>
+            <p className="text-sm text-neutral-300">
+              {desktop ? "Drop a .zip of skill folders and commands, or one .md file, here — or" : "A .zip, or one .md file"}
+            </p>
             <SmallButton onClick={pick} disabled={progress !== null}>
               {fileName ? "Choose another file" : "Choose a file"}
             </SmallButton>
-            {fileName ? <p className="max-w-full truncate font-mono text-xs text-neutral-400">{fileName}</p> : null}
+            {fileName ? (
+              <p title={fileName} className="line-clamp-2 max-w-full font-mono text-xs text-neutral-400 [overflow-wrap:anywhere]">
+                {fileName}
+              </p>
+            ) : null}
           </div>
         </>
       )}
@@ -987,7 +1031,7 @@ const PluginRadioList: React.FC<{
   const touch = useTouch();
   return (
     <div role="radiogroup" aria-label="Plugins" className="min-w-0">
-      <ul className="max-h-[45vh] divide-y divide-neutral-800 overflow-y-auto rounded-md border border-neutral-800">
+      <ul className="max-h-[45dvh] divide-y divide-neutral-800 overflow-y-auto overscroll-contain rounded-md border border-neutral-800 short:max-h-none short:overflow-visible">
         {choices.map((choice, index) => {
           const id = `${name}-${index}`;
           return (
@@ -1010,11 +1054,13 @@ const PluginRadioList: React.FC<{
                   className={cn("mt-0.5 shrink-0 accent-neutral-300", touch ? "h-5 w-5" : "h-4 w-4", FOCUS_RING)}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-mono text-[13px] text-neutral-100">{choice.name}</span>
-                    {choice.detail ? <span className="shrink-0 text-[11px] text-neutral-500">{choice.detail}</span> : null}
+                  <span className="flex min-w-0 items-start gap-2">
+                    <span title={choice.name} className="min-w-0 font-mono text-[13px] leading-5 text-neutral-100 [overflow-wrap:anywhere]">
+                      {choice.name}
+                    </span>
+                    {choice.detail ? <span className="ml-auto shrink-0 pt-px text-[11px] text-neutral-500">{choice.detail}</span> : null}
                   </span>
-                  {choice.description ? <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400">{choice.description}</span> : null}
+                  {choice.description ? <span className="mt-0.5 line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{choice.description}</span> : null}
                 </span>
               </label>
             </li>
@@ -1092,7 +1138,11 @@ const ImportProfileBody: React.FC = () => {
         Choose a <span className="font-mono">.agent-profile.zip</span> made with Export. It becomes a new profile; MCP secret values are
         never in an export — enter them again afterwards.
       </p>
-      {fileName ? <p className="truncate font-mono text-xs text-neutral-400">{fileName}</p> : null}
+      {fileName ? (
+        <p title={fileName} className="line-clamp-2 font-mono text-xs text-neutral-400 [overflow-wrap:anywhere]">
+          {fileName}
+        </p>
+      ) : null}
       {progress !== null ? <Progress label={`Uploading ${fileName ?? "file"}…`} value={progress} /> : null}
     </EditorShell>
   );

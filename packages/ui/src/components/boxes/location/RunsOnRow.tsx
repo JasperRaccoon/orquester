@@ -105,7 +105,8 @@ export function useRunsOn(open: boolean): RunsOn {
 }
 
 const selectClass =
-  "h-8 w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-base text-neutral-100 disabled:opacity-50 sm:text-xs";
+  "h-10 w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-base text-neutral-100 transition-colors " +
+  "hover:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50 sm:h-8 sm:text-xs";
 
 const LocationCard: React.FC<{
   title: string;
@@ -129,7 +130,7 @@ const LocationCard: React.FC<{
       if (!disabled) onClick();
     }}
     className={cn(
-      "flex min-w-0 flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors",
+      "flex min-w-0 flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors coarse:py-2.5",
       "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
       dashed && "border-dashed",
       selected
@@ -143,7 +144,9 @@ const LocationCard: React.FC<{
       <span aria-hidden className="shrink-0 text-neutral-400">
         {icon}
       </span>
-      <span className="truncate">{title}</span>
+      <span className="truncate" title={title}>
+        {title}
+      </span>
     </span>
     <span className="line-clamp-2 w-full min-w-0 text-[11px] leading-snug text-neutral-500">{description}</span>
   </button>
@@ -180,7 +183,8 @@ export const RunsOnRow: React.FC<{
       <span id="runs-on-label" className="text-xs text-neutral-400">
         Runs on
       </span>
-      <div role="radiogroup" aria-labelledby="runs-on-label" className="grid grid-cols-3 gap-2">
+      {/* Two across on a phone, where a third of the width cannot hold a kind's name and price. */}
+      <div role="radiogroup" aria-labelledby="runs-on-label" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         <LocationCard
           role="radio"
           title="This host"
@@ -223,7 +227,7 @@ export const RunsOnRow: React.FC<{
 
       {state.choice !== "host" && (
         <div className="space-y-2">
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <label className="min-w-0 space-y-1">
               <span className="block text-[11px] text-neutral-500">Provider</span>
               <select
@@ -299,16 +303,16 @@ export const RunsOnRow: React.FC<{
 
           {offersLoading && (
             <p className="flex items-center gap-1.5 text-[11px] text-neutral-500">
-              <Loader2 size={12} className="animate-spin" /> Loading sizes and prices…
+              <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> Loading sizes and prices…
             </p>
           )}
           {state.offers.status === "error" && (
-            <div className="flex items-center gap-2 text-[11px] text-danger">
-              <span className="min-w-0 flex-1">{state.offers.message}</span>
+            <div role="alert" className="flex items-center gap-2 text-[11px] text-danger">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{state.offers.message}</span>
               <button
                 type="button"
                 onClick={() => dispatch({ type: "retry-offers" })}
-                className="flex shrink-0 items-center gap-1 text-neutral-400 hover:text-neutral-200"
+                className="-my-1 flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5"
               >
                 <RefreshCw size={11} /> Retry
               </button>
@@ -340,7 +344,7 @@ export const RunsOnRow: React.FC<{
                     Lifetime
                     <select
                       aria-label="Lifetime"
-                      className={cn(selectClass, "h-7 w-auto")}
+                      className={cn(selectClass, "w-auto sm:h-7")}
                       disabled={disabled}
                       value={state.lifetimeMinutes ?? ""}
                       onChange={(e) => dispatch({ type: "lifetime", minutes: Number(e.target.value) })}

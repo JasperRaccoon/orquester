@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
-  ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   Ellipsis,
@@ -511,17 +510,30 @@ export const SearchPanel: React.FC<{
     fileResults.length === 0 &&
     contentFiles.length === 0;
   const contentStarted = content !== null || contentBusy || contentError !== null;
+  // What could widen an empty search, said as one sentence ("A, B or C.").
+  const widenings = [
+    "fewer characters",
+    ...(caseSensitive || wholeWord || regex ? ["turning off the match options"] : []),
+    ...(include.trim() || exclude.trim() ? ["clearing the file filters"] : []),
+    ...(includeIgnored ? [] : ["including gitignored files"])
+  ];
+  const noResultsHint = `Try ${
+    widenings.length > 1 ? `${widenings.slice(0, -1).join(", ")} or ${widenings[widenings.length - 1]}` : widenings[0]
+  }.`;
 
   return (
     <div className={cn("flex flex-col", active && "min-h-0 flex-1")}>
       {/* Scoped indeterminate-progress keyframe (self-contained; no global CSS). */}
       <style>{"@keyframes orq-search-indeterminate{0%{transform:translateX(-120%)}100%{transform:translateX(420%)}}"}</style>
       <div className="relative">
-        <div className="flex items-center gap-1 p-2">
-          <div className="relative flex-1">
+        {/* The option toggles wrap under the field when the pane is too narrow
+            for both (a phone, a narrow tree pane) instead of squeezing it. */}
+        <div className="flex flex-wrap items-center gap-1 p-2">
+          <div className="relative min-w-[11rem] flex-1">
             <Search
               size={14}
-              className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-neutral-500"
+              aria-hidden
+              className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-neutral-500 coarse:left-3"
             />
             <Input
               ref={inputRef}
@@ -534,7 +546,7 @@ export const SearchPanel: React.FC<{
               autoCapitalize="off"
               spellCheck={false}
               // 16px on mobile (text-base) prevents iOS from zooming on focus.
-              className="pl-7 pr-7 text-base md:text-sm"
+              className="pl-7 pr-8 text-base md:text-sm coarse:pl-9 coarse:pr-10"
             />
             {query && (
               <button
@@ -542,41 +554,47 @@ export const SearchPanel: React.FC<{
                 aria-label="Clear search"
                 title="Clear"
                 onClick={() => setQuery("")}
-                className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-100"
+                className={cn(
+                  "absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors",
+                  "hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+                  "coarse:h-8 coarse:w-8"
+                )}
               >
                 <X size={13} />
               </button>
             )}
           </div>
-          <ToggleButton active={caseSensitive} onClick={() => toggleOption("caseSensitive")} label="Match case">
-            Aa
-          </ToggleButton>
-          <ToggleButton active={wholeWord} onClick={() => toggleOption("wholeWord")} label="Match whole word">
-            <WholeWord size={15} />
-          </ToggleButton>
-          <ToggleButton
-            active={regex}
-            onClick={() => toggleOption("regex")}
-            disabled={!regexSearch}
-            label={regexSearch ? "Use regular expression" : "Regex search needs ripgrep (rg) installed in this VM"}
-          >
-            .*
-          </ToggleButton>
-          <ToggleButton
-            active={includeIgnored}
-            onClick={() => toggleOption("includeIgnored")}
-            label="Include gitignored files"
-          >
-            <Eye size={15} />
-          </ToggleButton>
-          <ToggleButton
-            active={showFilters}
-            onClick={() => setOption({ filtersExpanded: !filtersExpanded })}
-            label="Toggle search details"
-            ariaExpanded={showFilters}
-          >
-            <Ellipsis size={15} />
-          </ToggleButton>
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">
+            <ToggleButton active={caseSensitive} onClick={() => toggleOption("caseSensitive")} label="Match case">
+              Aa
+            </ToggleButton>
+            <ToggleButton active={wholeWord} onClick={() => toggleOption("wholeWord")} label="Match whole word">
+              <WholeWord size={15} />
+            </ToggleButton>
+            <ToggleButton
+              active={regex}
+              onClick={() => toggleOption("regex")}
+              disabled={!regexSearch}
+              label={regexSearch ? "Use regular expression" : "Regex search needs ripgrep (rg) installed in this VM"}
+            >
+              .*
+            </ToggleButton>
+            <ToggleButton
+              active={includeIgnored}
+              onClick={() => toggleOption("includeIgnored")}
+              label="Include gitignored files"
+            >
+              <Eye size={15} />
+            </ToggleButton>
+            <ToggleButton
+              active={showFilters}
+              onClick={() => setOption({ filtersExpanded: !filtersExpanded })}
+              label="Toggle search details"
+              ariaExpanded={showFilters}
+            >
+              <Ellipsis size={15} />
+            </ToggleButton>
+          </div>
         </div>
 
         {showFilters && (
@@ -611,7 +629,7 @@ export const SearchPanel: React.FC<{
 
       {active && (
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-2" aria-busy={contentBusy}>
-          {filesError && <p className="px-3 py-1 text-xs text-danger">{filesError}</p>}
+          {filesError && <p role="alert" className="px-3 py-1 text-xs text-danger">{filesError}</p>}
           {filesTruncated && (
             <p className="px-3 py-1 text-[11px] text-neutral-600">
               Too many files: names are matched among {filesCache.prepared.length.toLocaleString()} of them,
@@ -638,17 +656,18 @@ export const SearchPanel: React.FC<{
                     onKeyDown={(e) => onRowKeyDown(e, key)}
                     onClick={() => onOpenFile(`${root}/${fr.path}`, fr.size)}
                     className={cn(
-                      "flex w-full items-center gap-1.5 px-2 py-2 text-left text-sm text-neutral-300 hover:bg-neutral-900 md:py-1",
+                      "flex w-full items-center gap-1.5 px-2 py-1 text-left text-sm text-neutral-300 hover:bg-neutral-900 coarse:py-2",
                       rowFocusRing
                     )}
                   >
                     <FileIcon size={13} className="shrink-0 text-neutral-600" />
                     <span className="flex min-w-0 flex-1 items-baseline gap-2">
-                      <span className="truncate text-neutral-100" title={fr.path}>
+                      {/* The name keeps its room; the folder gives way first. */}
+                      <span className="min-w-0 max-w-full shrink-0 truncate text-neutral-100" title={fr.path}>
                         {renderFuzzy(base, baseOffset, matched)}
                       </span>
                       {dir && (
-                        <span className="truncate text-xs text-neutral-500" title={fr.path}>
+                        <span className="min-w-0 truncate text-xs text-neutral-500" title={fr.path}>
                           {renderFuzzy(dir, 0, matched)}
                         </span>
                       )}
@@ -662,7 +681,7 @@ export const SearchPanel: React.FC<{
           {contentStarted && (
             <div className={cn(contentBusy && content && "opacity-70")}>
               {/* Fixed-height header so its appearance never shifts the list. */}
-              <div className="flex h-8 items-center gap-1 px-2">
+              <div className="flex h-8 items-center gap-1 px-2 coarse:h-11">
                 <p className="min-w-0 flex-1 truncate text-[11px] text-neutral-500">
                   {content ? (
                     <>
@@ -690,7 +709,11 @@ export const SearchPanel: React.FC<{
                 </IconButton>
               </div>
 
-              {contentError && <p className="px-3 py-1 text-xs text-danger">{contentError}</p>}
+              {contentError && (
+                <p role="alert" className="px-3 py-1 text-xs text-danger [overflow-wrap:anywhere]">
+                  {contentError}
+                </p>
+              )}
 
               {content &&
                 !contentError &&
@@ -710,12 +733,15 @@ export const SearchPanel: React.FC<{
                         onKeyDown={(e) => onRowKeyDown(e, headKey)}
                         onClick={() => toggleCollapse(file.path)}
                         className={cn(
-                          "flex w-full items-center gap-1 px-2 py-2 text-left text-sm text-neutral-300 hover:bg-neutral-900 md:py-1",
+                          "flex w-full items-center gap-1 px-2 py-1 text-left text-sm text-neutral-300 hover:bg-neutral-900 coarse:py-2",
                           rowFocusRing
                         )}
                       >
                         <span className="shrink-0 text-neutral-500">
-                          {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                          <ChevronDown
+                            size={13}
+                            className={cn("transition-transform duration-150 motion-reduce:transition-none", isCollapsed && "-rotate-90")}
+                          />
                         </span>
                         <span className="min-w-0 flex-1 truncate" title={file.path}>
                           <span className="text-neutral-200">{base}</span>
@@ -739,11 +765,11 @@ export const SearchPanel: React.FC<{
                               onKeyDown={(e) => onRowKeyDown(e, matchKey)}
                               onClick={() => onOpenFile(`${root}/${file.path}`, file.size, m.line, m.column, m.matchLength)}
                               className={cn(
-                                "flex w-full items-start gap-2 py-2 pl-7 pr-2 text-left text-xs hover:bg-neutral-900 md:py-1",
+                                "flex w-full items-start gap-2 py-1 pl-5 pr-2 text-left text-xs hover:bg-neutral-900 coarse:py-2 sm:pl-7",
                                 rowFocusRing
                               )}
                             >
-                              <span className="w-9 shrink-0 text-right tabular-nums text-neutral-600">{m.line}</span>
+                              <span className="min-w-[2.25rem] shrink-0 text-right tabular-nums text-neutral-600">{m.line}</span>
                               <span className="min-w-0 flex-1 truncate font-mono text-neutral-400">
                                 {m.text.slice(0, m.start)}
                                 <span className="rounded-sm bg-warn-500/30 text-warn-50">
@@ -760,7 +786,14 @@ export const SearchPanel: React.FC<{
             </div>
           )}
 
-          {noResults && <p className="px-3 py-3 text-xs text-neutral-600">No results</p>}
+          {noResults && (
+            <div className="px-3 py-3 text-xs text-neutral-600">
+              <p className="text-neutral-500">No results</p>
+              <p className="mt-0.5 [overflow-wrap:anywhere]">
+                No file name or text matches “{trimmed}”. {noResultsHint}
+              </p>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -784,7 +817,7 @@ const ToggleButton: React.FC<{
     onClick={onClick}
     disabled={disabled}
     className={cn(
-      "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-xs font-semibold transition-colors",
+      "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-xs font-semibold transition-colors coarse:h-10 coarse:w-10",
       "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
       disabled
         ? "cursor-not-allowed text-neutral-600"
@@ -816,7 +849,7 @@ const GlobField: React.FC<{
       spellCheck={false}
       className={cn("h-7 text-base md:text-xs", error && "border-danger-500/60 ring-1 ring-danger-500/60")}
     />
-    {error && <p className="px-1 pt-0.5 text-[10px] text-danger">{error}</p>}
+    {error && <p role="alert" className="px-1 pt-0.5 text-[10px] text-danger [overflow-wrap:anywhere]">{error}</p>}
   </div>
 );
 

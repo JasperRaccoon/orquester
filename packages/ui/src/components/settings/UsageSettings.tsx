@@ -124,7 +124,7 @@ export const UsageSettings: React.FC = () => {
         title="Quotas"
         bare
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] text-neutral-500">Resets as</span>
             <SegmentedControl
               size="xs"

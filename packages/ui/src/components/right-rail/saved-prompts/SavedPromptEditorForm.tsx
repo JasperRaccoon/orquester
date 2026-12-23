@@ -55,6 +55,9 @@ const VARIABLES_HINT =
 
 const count = (value: number): string => value.toLocaleString("en-US");
 
+/** A field on a touch screen: finger-tall, and 16px so iOS does not zoom into it. */
+const TOUCH_INPUT = "coarse:h-10 coarse:text-base";
+
 export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (props) => {
   const { draft, onChange } = props;
   const ids = useId();
@@ -137,6 +140,7 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
           <Input
             id={`${ids}-title`}
             autoFocus
+            className={TOUCH_INPUT}
             value={draft.title}
             placeholder="Review current changes"
             onChange={(event) => onChange({ title: event.target.value })}
@@ -153,6 +157,7 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
         >
           <Input
             id={`${ids}-description`}
+            className={TOUCH_INPUT}
             value={draft.description}
             placeholder="One line under the title"
             onChange={(event) => onChange({ description: event.target.value })}
@@ -172,6 +177,7 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
           <Field id={`${ids}-tags`} label="Tags" optional error={validation.errors.tags}>
             <Input
               id={`${ids}-tags`}
+              className={TOUCH_INPUT}
               value={draft.tagsText}
               placeholder="review, testing"
               onChange={(event) => onChange({ tagsText: event.target.value })}
@@ -207,7 +213,9 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
             onChange={(event) => onChange({ body: event.target.value })}
             className={cn(
               "block w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-2",
-              "font-mono text-[13px] leading-5 text-neutral-100 placeholder:text-neutral-500",
+              // 16px on touch screens (iOS zooms into smaller fields); shorter
+              // on a landscape phone, where twelve rows would hide the rest.
+              "font-mono text-[13px] leading-5 text-neutral-100 placeholder:text-neutral-500 coarse:text-base short:h-32",
               "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
             )}
           />
@@ -225,7 +233,7 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => insertVariable(spec.name)}
                 className={cn(
-                  "rounded-md border border-neutral-700/80 px-1.5 py-px font-mono text-[11px] leading-4 text-neutral-300",
+                  "rounded-md border border-neutral-700/80 px-1.5 py-px font-mono text-[11px] leading-4 text-neutral-300 coarse:px-2.5 coarse:py-2",
                   "transition-colors hover:border-neutral-500 hover:text-neutral-100",
                   "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
                 )}
@@ -249,15 +257,22 @@ export const SavedPromptEditorForm: React.FC<SavedPromptEditorFormProps> = (prop
         ) : null}
       </div>
 
-      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-neutral-800 px-4 py-3">
+      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-neutral-800 px-4 py-3 short:py-2">
         <span className="mr-auto hidden items-center gap-1.5 text-[11px] text-neutral-500 sm:inline-flex">
           <Kbd combo="mod+enter" /> to save
         </span>
         {/* Never disabled: closing mid-save is allowed — the save still lands. */}
-        <Button type="button" size="sm" variant="outline" onClick={props.onCancel}>
+        <Button type="button" size="sm" variant="outline" onClick={props.onCancel} className="coarse:h-10 coarse:px-4">
           Cancel
         </Button>
-        <Button type="button" size="sm" disabled={!canSave} title={missingHint} onClick={props.onSave}>
+        <Button
+          type="button"
+          size="sm"
+          disabled={!canSave}
+          title={missingHint}
+          onClick={props.onSave}
+          className="coarse:h-10 coarse:px-4"
+        >
           {props.saving ? (
             <>
               <Loader2 size={13} aria-hidden className="animate-spin" /> Saving…

@@ -12,6 +12,7 @@ import { canOpenChat, isResumableByInstalledAgent } from "../../lib/session-kind
 import { runtimeModeForAgent } from "../../lib/chat-prefs";
 import { resolveLaunchModel } from "../../lib/launch-models";
 import { useProviderSnapshot } from "../../lib/agent-chat/hooks";
+import { cn } from "../../lib/cn";
 
 const SkeletonRow: React.FC = () => (
   <div className="flex items-center gap-3 rounded-lg px-3 py-2.5">
@@ -77,11 +78,17 @@ const QuickStartButton: React.FC<{ agent: RegistryEntry }> = ({ agent }) => {
           agent.name
         );
       }}
-      className="flex items-center gap-1.5 rounded-md border border-neutral-800 px-2.5 py-1.5 text-[12px] text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-900 hover:text-neutral-200"
+      title={`New ${agent.name} chat`}
+      className={cn(
+        "flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-neutral-800 px-2.5 py-1.5 text-[12px] text-neutral-400",
+        "transition-colors hover:border-neutral-700 hover:bg-neutral-900 hover:text-neutral-200 active:bg-neutral-800",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
+        "coarse:min-h-10 coarse:px-3 coarse:text-[13px]"
+      )}
     >
-      <Plus size={12} />
-      {getRegistryIcon("agent", agent.id, 13)}
-      {agent.name}
+      <Plus size={12} className="shrink-0" aria-hidden />
+      <span className="shrink-0">{getRegistryIcon("agent", agent.id, 13)}</span>
+      <span className="truncate">{agent.name}</span>
     </button>
   );
 };
@@ -139,16 +146,20 @@ const ResumeRow: React.FC<{
       type="button"
       onClick={resume}
       title={conversation.preview || conversation.title}
-      className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-neutral-900"
+      className={cn(
+        "flex w-full min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors",
+        "hover:bg-neutral-900 active:bg-neutral-800/70",
+        "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+      )}
     >
       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-neutral-900 text-neutral-400">
         {getRegistryIcon("agent", conversation.agentRefId, 15)}
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13px] text-neutral-200">{conversation.title}</span>
-        <span className="block truncate text-[11px] text-neutral-600">{agentName}</span>
+        <span className="block truncate text-[11px] text-neutral-500">{agentName}</span>
       </span>
-      <span className="shrink-0 text-[11px] text-neutral-600">
+      <span className="shrink-0 text-[11px] tabular-nums text-neutral-500">
         {relativeTime(conversation.updatedAt)}
       </span>
     </button>
@@ -229,7 +240,11 @@ export const RecentConversationsList: React.FC<{
         <button
           type="button"
           onClick={() => setShown((count) => count + limit)}
-          className="mt-1 flex w-full items-center justify-center rounded-lg border border-neutral-800 px-3 py-2 text-[12px] text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-900 hover:text-neutral-200"
+          className={cn(
+            "mt-1 flex w-full items-center justify-center rounded-lg border border-neutral-800 px-3 py-2 text-[12px] text-neutral-400",
+            "transition-colors hover:border-neutral-700 hover:bg-neutral-900 hover:text-neutral-200 active:bg-neutral-800",
+            "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10"
+          )}
         >
           Load more conversations ({hidden} more)
         </button>
@@ -267,23 +282,23 @@ export const ProjectOverview: React.FC<{ projectPath: string }> = ({ projectPath
   const agentName = (refId: string) => agents.find((a) => a.id === refId)?.name ?? refId;
 
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col px-6 py-8">
-      <div className="mb-3 shrink-0">
-        <p className="text-sm font-medium text-neutral-200">Recent conversations</p>
-        <p className="mt-0.5 text-xs text-neutral-600">
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col px-3 py-5 sm:px-6 sm:py-8 short:!py-3">
+      <div className="mb-3 shrink-0 px-3 sm:px-0">
+        <h2 className="text-sm font-medium text-neutral-200">Recent conversations</h2>
+        <p className="mt-0.5 text-xs text-neutral-500">
           Pick one up where you left off, or start something new below.
         </p>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto">
+      <div className="-mx-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-1">
         {cached === undefined && Array.from({ length: 4 }, (_, i) => <SkeletonRow key={i} />)}
 
         {cached !== undefined && resumable.length === 0 && (
-          <div className="flex h-full flex-col items-center justify-center gap-3 py-10 text-center">
-            <MessagesSquare size={32} strokeWidth={1.25} className="text-neutral-700" />
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-3 py-10 text-center short:py-4">
+            <MessagesSquare size={32} strokeWidth={1.25} className="text-neutral-700 short:hidden" aria-hidden />
             <div className="space-y-1">
               <p className="text-sm font-medium text-neutral-300">No conversations yet</p>
-              <p className="max-w-sm text-xs text-neutral-600">
+              <p className="max-w-sm text-xs text-neutral-500">
                 Start one below, or with the &quot;+&quot; button in the top bar.
               </p>
             </div>
@@ -300,7 +315,7 @@ export const ProjectOverview: React.FC<{ projectPath: string }> = ({ projectPath
       </div>
 
       {quickStart.length > 0 && (
-        <div className="mt-4 flex shrink-0 flex-wrap gap-1.5 border-t border-neutral-800 pt-4">
+        <div className="mx-3 mt-4 flex shrink-0 flex-wrap gap-1.5 border-t border-neutral-800 pt-4 sm:mx-0 short:mt-2 short:pt-2">
           {quickStart.map((agent) => (
             <QuickStartButton key={agent.id} agent={agent} />
           ))}

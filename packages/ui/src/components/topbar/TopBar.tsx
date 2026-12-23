@@ -14,15 +14,19 @@ import { useOrquester } from "../../context/orquester-context";
 import { serverViewOpen, useAppStore, useCurrentContext } from "../../store/app";
 import { DevicesFleetHeader } from "../devices-fleet/DevicesFleetEntry";
 import { UsageHeader } from "../usage/UsageEntry";
+import { showProjectsPanel } from "../sidebar/sidebar-view";
+
+/** The phone header's icon buttons: a full touch target, a little tighter on a 320px screen. */
+const PHONE_ICON_BUTTON = "h-9 w-9 shrink-0 coarse:h-10 coarse:w-10 active:bg-neutral-800";
 
 /**
  * Mobile-only opener for the command palette: a phone has no Ctrl+K, and the
  * palette is the reliable way to reach a session in another project from there.
  */
 const CommandPaletteButton: React.FC = () => (
-  <div className="app-no-drag">
-    <IconButton label="Go to session or project" onClick={() => openCommandPalette()}>
-      <Search size={15} />
+  <div className="app-no-drag shrink-0">
+    <IconButton label="Go to session or project" className={PHONE_ICON_BUTTON} onClick={() => openCommandPalette()}>
+      <Search size={17} />
     </IconButton>
   </div>
 );
@@ -30,9 +34,9 @@ const CommandPaletteButton: React.FC = () => (
 const SettingsButton: React.FC = () => {
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   return (
-    <div className="app-no-drag">
-      <IconButton label="Settings" onClick={() => setSettingsOpen(true)}>
-        <Settings size={15} />
+    <div className="app-no-drag shrink-0">
+      <IconButton label="Settings" className={PHONE_ICON_BUTTON} onClick={() => setSettingsOpen(true)}>
+        <Settings size={17} />
       </IconButton>
     </div>
   );
@@ -47,10 +51,11 @@ const KnowledgeHeader: React.FC = () => {
   return (
     <div className="flex min-w-0 items-center gap-1">
       <span className="flex min-w-0 items-center gap-2 px-1 text-sm font-medium text-neutral-200">
-        <Waypoints size={15} aria-hidden className="shrink-0 text-neutral-400" />
-        Knowledge
+        {/* The narrowest phones keep the word whole rather than the icon. */}
+        <Waypoints size={15} aria-hidden className="shrink-0 text-neutral-400 max-[359px]:hidden" />
+        <span className="truncate" title="Knowledge">Knowledge</span>
       </span>
-      <div className="app-no-drag">
+      <div className="app-no-drag shrink-0">
         <IconButton label="Close Knowledge" onClick={closeKnowledge}>
           <X size={15} />
         </IconButton>
@@ -87,28 +92,34 @@ export const TopBar: React.FC = () => {
   if (!isDesktop) {
     return (
       <header className="flex shrink-0 flex-col border-b border-neutral-800 bg-neutral-900/60">
-        <div className="flex h-11 items-center gap-1 px-1">
-          <IconButton label="Open menu" onClick={() => setSidebarDrawer(true)}>
-            <Menu size={18} />
+        <div className="flex h-11 min-w-0 items-center gap-0.5 px-1">
+          <IconButton label="Open menu" className={PHONE_ICON_BUTTON} onClick={() => setSidebarDrawer(true)}>
+            <Menu size={19} />
           </IconButton>
-          {serverHeader ? (
-            serverHeader
-          ) : ctx?.kind === "project" ? (
-            <ProjectSwitcher shrink />
-          ) : (
-            <span className="px-1 text-sm text-neutral-500">Select a project</span>
-          )}
-          <div className="flex-1" />
+          <div className="flex min-w-0 flex-1 items-center">
+            {serverHeader ? (
+              serverHeader
+            ) : ctx?.kind === "project" ? (
+              <ProjectSwitcher shrink />
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSidebarDrawer(true)}
+                className="min-w-0 truncate rounded-md px-1.5 py-2 text-left text-sm text-neutral-500 transition-colors hover:text-neutral-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              >
+                Select a project
+              </button>
+            )}
+          </div>
           <CommandPaletteButton />
           <div className="app-no-drag shrink-0">
-            <UsageWidget />
+            <UsageWidget compact />
           </div>
           <SettingsButton />
         </div>
         {ctx && !serverView && (
-          <div className="flex h-11 items-center gap-1 border-t border-neutral-800 px-2">
+          <div className="flex h-11 min-w-0 items-center gap-2 border-t border-neutral-800 px-2">
             <TabSwitcher />
-            <div className="flex-1" />
             <NewTabMenu />
           </div>
         )}
@@ -118,7 +129,7 @@ export const TopBar: React.FC = () => {
 
   return (
     <header className="app-drag flex h-11 shrink-0 items-stretch border-b border-neutral-800 bg-neutral-900/60">
-      <div className="flex flex-1 items-center gap-2 overflow-hidden pl-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden pl-2">
         {serverHeader ? (
           serverHeader
         ) : ctx ? (
@@ -126,25 +137,40 @@ export const TopBar: React.FC = () => {
             {ctx.kind === "project" && (
               <>
                 <ProjectSwitcher />
-                <div className="h-4 w-px bg-neutral-800" />
+                <div className="h-4 w-px shrink-0 bg-neutral-800" />
               </>
             )}
-            <div className="flex items-center gap-1 overflow-x-auto">
+            {/* The strip scrolls inside the room left; "+" stays put after it. */}
+            <div className="flex min-w-0 items-center gap-1">
               <TabStrip />
               <NewTabMenu />
             </div>
           </>
         ) : (
-          <span className="px-2 text-sm text-neutral-500">Select a project to begin</span>
+          // A hidden panel (collapsed, or the overlay mode's) is one click away.
+          <button
+            type="button"
+            onClick={showProjectsPanel}
+            className="app-no-drag min-w-0 truncate rounded-md px-2 py-1 text-left text-sm text-neutral-500 transition-colors coarse:py-2.5 hover:text-neutral-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          >
+            Select a project to begin
+          </button>
         )}
       </div>
 
-      <div className="flex items-center gap-1 pr-1">
+      <div className="flex shrink-0 items-center gap-1 pl-2 pr-1">
         {ctx?.kind === "project" && !serverView && (
           <div className="app-no-drag">
             <ViewModeToggle />
           </div>
         )}
+        {/* A tablet or a phone held sideways gets this layout with no Ctrl+K:
+            the palette's opener, as on the phone header. */}
+        <div className="app-no-drag hidden coarse:block">
+          <IconButton label="Go to session or project" onClick={() => openCommandPalette()}>
+            <Search size={16} />
+          </IconButton>
+        </div>
         <div className="app-no-drag">
           <UsageWidget />
         </div>

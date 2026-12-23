@@ -27,7 +27,7 @@ export const WarningChip: React.FC<{ message: string; className?: string }> = ({
     )}
   >
     <AlertTriangle size={10} aria-hidden className="mt-[3px] shrink-0" />
-    <span className="min-w-0 break-words">{message}</span>
+    <span className="min-w-0 [overflow-wrap:anywhere]">{message}</span>
   </span>
 );
 
@@ -47,7 +47,7 @@ export const InstructionsCard: React.FC<{
       onClick={onOpen}
       className={cn(
         railCardClass(false),
-        "group flex w-full items-center gap-3 pl-3 pr-1 text-left",
+        "group flex w-full items-center gap-3 pl-3 pr-1 text-left active:bg-neutral-800/60",
         "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
         sheet ? "min-h-14 py-2.5" : "min-h-12 py-2"
       )}
@@ -61,11 +61,11 @@ export const InstructionsCard: React.FC<{
         </span>
       )}
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-medium text-neutral-100">
+        <span title={fileName} className="block truncate text-[13px] font-medium text-neutral-100">
           {fileName}
           <span className="sr-only">, the agent's instructions</span>
         </span>
-        <span className={cn("block truncate text-xs", info.exists ? "text-neutral-500" : "text-neutral-400")}>
+        <span title={detail} className={cn("block truncate text-xs", info.exists ? "text-neutral-500" : "text-neutral-400")}>
           {detail}
         </span>
         {info.warnings.length > 0 ? (
@@ -79,7 +79,7 @@ export const InstructionsCard: React.FC<{
       <span
         aria-hidden
         className={cn(
-          "flex shrink-0 items-center justify-center self-stretch text-neutral-500 transition-colors group-hover:text-neutral-200",
+          "flex shrink-0 items-center justify-center self-stretch text-neutral-500 transition-[color,transform] duration-150 can-hover:group-hover:translate-x-0.5 can-hover:group-hover:text-neutral-200 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0",
           sheet ? "w-10" : compact ? "w-6" : "w-8"
         )}
       >

@@ -29,7 +29,7 @@ export const InlineDiff = React.memo(function InlineDiff({
   const files = React.useMemo(() => splitUnifiedDiff(diff), [diff]);
   if (files.length === 0) {
     return (
-      <pre className="ac-scroll-thin max-h-64 select-text overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-neutral-400">
+      <pre className="ac-scroll-thin max-h-64 select-text overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-neutral-400">
         {diff}
       </pre>
     );
@@ -42,7 +42,7 @@ export const InlineDiff = React.memo(function InlineDiff({
         const heading = (
           <>
             <FileDiff size={13} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
-            <span className="min-w-0 flex-1 truncate font-mono text-xs text-neutral-300">
+            <span className="min-w-0 flex-1 truncate font-mono text-xs text-neutral-300" title={file.path}>
               {shortenPath(file.path, workspaceRoot)}
             </span>
             <span className="ac-tabular shrink-0 font-mono text-[10px]">
@@ -57,7 +57,7 @@ export const InlineDiff = React.memo(function InlineDiff({
               <button
                 type="button"
                 onClick={() => onOpenFile(file.path)}
-                className="flex w-full min-w-0 items-center gap-2 bg-neutral-900/60 px-2 py-1 text-left transition-colors hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+                className="flex w-full min-w-0 items-center gap-2 bg-neutral-900/60 px-2 py-1 text-left transition-colors hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-9"
               >
                 {heading}
               </button>
@@ -67,13 +67,13 @@ export const InlineDiff = React.memo(function InlineDiff({
             {file.binary ? (
               <div className="px-2 py-1 text-xs italic text-neutral-600">Binary file</div>
             ) : (
-              <div className="ac-scroll-thin max-h-64 select-text overflow-auto font-mono text-[11px] leading-5">
+              <div className="ac-scroll-thin max-h-64 select-text overflow-auto overscroll-contain font-mono text-[11px] leading-5 short:max-h-48">
                 {parsed.hunks.map((hunk, hunkIndex) => (
                   // A hunk's position within one patch is stable.
                   // eslint-disable-next-line react/no-array-index-key
                   <div key={hunkIndex}>
                     <div className="flex bg-neutral-900 text-neutral-500">
-                      <span className="w-14 shrink-0 select-none border-r border-neutral-800" />
+                      <span className="w-12 shrink-0 select-none border-r border-neutral-800 sm:w-14" />
                       <span className="min-w-0 whitespace-pre-wrap break-words px-2">{hunk.header}</span>
                     </div>
                     {hunk.rows.map((diffRow, rowIndex) => (
@@ -90,8 +90,8 @@ export const InlineDiff = React.memo(function InlineDiff({
                         )}
                       >
                         <span className="flex shrink-0 select-none border-r border-neutral-800 text-neutral-600">
-                          <span className="ac-tabular w-7 px-1 text-right">{diffRow.oldNo ?? ""}</span>
-                          <span className="ac-tabular w-7 px-1 text-right">{diffRow.newNo ?? ""}</span>
+                          <span className="ac-tabular w-6 px-0.5 text-right sm:w-7 sm:px-1">{diffRow.oldNo ?? ""}</span>
+                          <span className="ac-tabular w-6 px-0.5 text-right sm:w-7 sm:px-1">{diffRow.newNo ?? ""}</span>
                         </span>
                         <span className="w-4 shrink-0 select-none text-center">
                           {diffRow.type === "add" ? "+" : diffRow.type === "del" ? "-" : " "}

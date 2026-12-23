@@ -198,7 +198,7 @@ export const AuthSessionsSettings: React.FC<{
                 type="button"
                 aria-label="Dismiss"
                 onClick={() => setIssued(null)}
-                className="rounded p-0.5 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+                className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:p-2.5"
               >
                 <X size={13} />
               </button>
@@ -229,7 +229,11 @@ export const AuthSessionsSettings: React.FC<{
       )}
 
       {sessions === null ? (
-        !error && <p className="px-4 py-3.5 text-xs text-neutral-500">Loading…</p>
+        !error && (
+          <p role="status" className="flex items-center gap-2 px-4 py-3.5 text-xs text-neutral-500">
+            <Loader2 size={12} className="animate-spin" /> Loading…
+          </p>
+        )
       ) : sessions.length === 0 ? (
         <EmptyState
           icon={<Laptop size={16} />}
@@ -238,14 +242,19 @@ export const AuthSessionsSettings: React.FC<{
         />
       ) : (
         sessions.map((session) => (
-          <div key={session.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">
-            <div className="flex min-w-0 flex-1 basis-60 gap-3">
+          <div
+            key={session.id}
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 sm:gap-x-6"
+          >
+            <div className="flex min-w-0 flex-1 basis-40 gap-3 sm:basis-60">
               <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-neutral-800/80 text-neutral-400">
                 {session.kind === "api" ? <KeyRound size={14} /> : <Laptop size={14} />}
               </span>
               <div className="min-w-0">
                 <p className="flex flex-wrap items-center gap-2 text-sm text-neutral-200">
-                  <span className="truncate">{session.label}</span>
+                  <span className="min-w-0 max-w-full truncate" title={session.label}>
+                    {session.label}
+                  </span>
                   {session.current && <Badge tone="ok">This device</Badge>}
                   {session.kind === "api" && <Badge tone="info">API token</Badge>}
                 </p>

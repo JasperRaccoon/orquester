@@ -15,6 +15,7 @@ import { MAX_TURN_ATTACHMENTS } from "@orquester/api/agent-chat";
 
 import { cn } from "../../../lib/cn";
 import { useMediaQuery } from "../../../hooks/use-media-query";
+import { useSoftKeyboardOpen } from "../../../hooks/use-soft-keyboard-open";
 import { insideKeyboardSurface } from "../../../lib/keyboard-surfaces";
 import { useAppStore } from "../../../store/app";
 import { attachmentPathOf, type ComposerDraft } from "../../../lib/agent-chat/composer.logic";
@@ -167,6 +168,12 @@ function attachmentRefs(attachments: readonly StagedAttachment[]): AttachmentRef
 /** 70px → 200px, T3's prompt bounds. *T3: `ComposerPromptEditorTiptap.tsx:729-736`.* */
 const PROMPT_MIN_PX = 70;
 const PROMPT_MAX_PX = 200;
+/**
+ * The bounds on a short screen — a phone on its side, or any phone with its
+ * keyboard up — where 200px of draft would leave no transcript above it.
+ */
+const PROMPT_SHORT_MIN_PX = 44;
+const PROMPT_SHORT_MAX_PX = 120;
 
 /** `/effort <id>`: see the note on {@link effortArgumentFromDraft}. */
 const EFFORT_ARGUMENT = /^\/effort\s+(\S+)$/i;
@@ -300,6 +307,9 @@ function ChatComposerView({
   onScheduleTurn
 }: ChatComposerProps & ChatComposerExtraProps): React.ReactElement {
   const isMobile = !useMediaQuery("(min-width: 640px)");
+  // A landscape phone is wide (it gets the desktop layout) but only ~375px tall.
+  const shortViewport = useMediaQuery("(max-height: 500px)");
+  const keyboardOpen = useSoftKeyboardOpen();
   const sessionCwd = useAppStore(
     (state) => state.sessions.find((session) => session.id === sessionId)?.cwd ?? null
   );
@@ -596,9 +606,10 @@ function ChatComposerView({
     const element = textareaRef.current;
     if (!element) return;
     element.style.height = "auto";
-    const min = collapsed ? 32 : PROMPT_MIN_PX;
-    element.style.height = `${Math.min(PROMPT_MAX_PX, Math.max(min, element.scrollHeight))}px`;
-  }, [collapsed, draft.text]);
+    const min = collapsed ? 32 : shortViewport ? PROMPT_SHORT_MIN_PX : PROMPT_MIN_PX;
+    const max = shortViewport || keyboardOpen ? PROMPT_SHORT_MAX_PX : PROMPT_MAX_PX;
+    element.style.height = `${Math.min(max, Math.max(min, element.scrollHeight))}px`;
+  }, [collapsed, draft.text, shortViewport, keyboardOpen]);
 
   // ---------------------------------------------------------------------
   // Draft insertion, shared with every other surface (§7.4)
@@ -2182,7 +2193,10 @@ function ChatComposerView({
       {...(reverting ? { inert: "" } : {})}
       data-agent-chat-composer-shell={sessionId}
       data-slot="composer-shell"
-      className="pointer-events-auto w-full min-w-0 px-2 pb-2 sm:px-4 sm:pb-3"
+      // No side inset of its own below `sm`: the column's padding is the
+      // gutter, so a phone's few hundred pixels go to the draft and the chips.
+      // The banner dock's inset (ChatBannerDock) is measured from this one.
+      className="pointer-events-auto w-full min-w-0 pb-2 sm:px-4 sm:pb-3 short:sm:pb-1.5"
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("Files")) event.preventDefault();
       }}
@@ -2218,8 +2232,9 @@ function ChatComposerView({
             // Opaque on purpose: the timeline scrolls BEHIND this overlay, and
             // a translucent surface would show rows sliding through the draft.
             "rounded-[1.375rem] border border-neutral-800 bg-neutral-900",
-            "px-3 pb-2 pt-3 shadow-[0_12px_28px_-18px_rgb(0_0_0/40%)] sm:px-4 sm:pt-3.5",
-            focused && "border-neutral-700",
+            "px-3 pb-2 pt-3 shadow-[0_12px_28px_-18px_rgb(0_0_0/40%)] sm:px-4 sm:pt-3.5 short:pb-1.5 short:sm:pt-2",
+            "transition-[border-color,box-shadow] duration-200 ease-out motion-reduce:transition-none",
+            focused && "border-neutral-700 shadow-[0_12px_32px_-16px_rgb(0_0_0/55%)]",
             collapsed && "py-1.5"
           )}
         >
@@ -2284,7 +2299,9 @@ function ChatComposerView({
               // ≥16px on a coarse pointer is not a style choice: iOS Safari
               // zooms the viewport on focus of anything smaller, and the zoom
               // does not undo itself.
-              "text-base sm:text-sm"
+              // That is the pointer's rule, not the width's: a phone on its
+              // side and a tablet are past `sm` and zoom all the same.
+              "text-base fine:sm:text-sm"
             )}
           />
 
@@ -2304,7 +2321,8 @@ function ChatComposerView({
 
           <ComposerLinkChips text={draft.text} projectPath={sessionProjectPath} />
 
-          <div className="flex items-end justify-between gap-2 pt-2">
+          {/* A size container: the chip row turns into one swiping strip when this row is narrow, whatever the viewport. */}
+          <div className="flex min-w-0 items-end justify-between gap-2 pt-2 [container-type:inline-size] short:pt-1">
             <ComposerFooterControls
               reverting={reverting}
               attachmentsFull={draft.attachments.length >= MAX_TURN_ATTACHMENTS}
@@ -2336,7 +2354,7 @@ function ChatComposerView({
               onNotice={setNotice}
             />
 
-            <div className="flex items-end gap-1">
+            <div className="flex shrink-0 items-end gap-1">
             {onScheduleTurn && planFollowUp === null ? (
               <ComposerSchedule
                 disabledReason={voice.recording || voice.waiting ? "Finish dictation first" : reverting ? REVERT_RUNNING_REASON : !sendable ? "Write a message to send later" : (uploadBlock ?? countBlock)}

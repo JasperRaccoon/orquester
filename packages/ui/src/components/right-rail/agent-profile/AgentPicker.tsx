@@ -51,7 +51,7 @@ export const AgentPicker: React.FC<AgentPickerProps> = ({ agents, value, onChang
           <span
             className={cn(
               "flex w-full min-w-0 items-center gap-2 rounded-lg bg-neutral-900/60 px-2.5 text-left text-[13px] font-medium text-neutral-100 ring-1 ring-neutral-800 transition-colors hover:ring-neutral-700",
-              sheet ? "h-10" : "h-8"
+              sheet ? "h-10" : "h-8 coarse:h-10"
             )}
           >
             <span aria-hidden className="flex h-4 w-4 shrink-0 items-center justify-center">
@@ -109,7 +109,7 @@ export const AgentPicker: React.FC<AgentPickerProps> = ({ agents, value, onChang
               "inline-flex flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-xs font-medium transition-colors",
               FOCUS_RING,
               "disabled:cursor-not-allowed disabled:opacity-40",
-              sheet ? "h-10" : "h-7",
+              sheet ? "h-10" : "h-7 coarse:h-10",
               active
                 ? "bg-neutral-700/70 text-neutral-50"
                 : "text-neutral-400 hover:text-neutral-200 disabled:hover:text-neutral-400"

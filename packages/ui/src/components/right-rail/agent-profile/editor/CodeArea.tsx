@@ -43,7 +43,9 @@ export const CodeArea: React.FC<{
         "focus-within:ring-2 focus-within:ring-neutral-500",
         invalid ? "border-danger-500/70" : "border-neutral-700",
         // 16 px on a phone: iOS zooms into anything smaller when it takes focus.
-        touch && "[&_.cm-editor]:text-base [&_.cm-line]:leading-6"
+        touch && "[&_.cm-editor]:text-base [&_.cm-line]:leading-6",
+        // A landscape phone: a lower floor, so the editor and its Save bar both fit.
+        "short:!min-h-[10rem]"
       )}
       style={{ minHeight }}
     >

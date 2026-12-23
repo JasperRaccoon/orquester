@@ -12,7 +12,7 @@ function errorText(err: unknown): string {
 }
 
 const ACTION_CLASS =
-  "flex h-7 items-center gap-1 rounded-md border border-neutral-700 px-2 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-40";
+  "flex h-7 items-center gap-1 rounded-md border border-neutral-700 px-2 text-xs text-neutral-200 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-40 coarse:h-9 coarse:px-3";
 
 const AppLog: React.FC<{ api: ApiClient; desktopId: string; app: DesktopAppSummary; onBack: () => void }> = ({
   api,
@@ -94,7 +94,7 @@ export const DesktopAppsDialog: React.FC<{
   return (
     <Modal open={open} onClose={onClose} className="max-w-2xl flex-col">
       <div className="flex items-center justify-between border-b border-neutral-800 px-4 py-2">
-        <h2 className="truncate text-sm font-medium text-neutral-200">Apps in {desktop.title}</h2>
+        <h2 className="min-w-0 truncate text-sm font-medium text-neutral-200" title={`Apps in ${desktop.title}`}>Apps in {desktop.title}</h2>
         <ModalCloseButton onClose={onClose} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-4">
@@ -102,7 +102,7 @@ export const DesktopAppsDialog: React.FC<{
         {api && logApp ? (
           <AppLog api={api} desktopId={desktop.id} app={logApp} onBack={() => setLogAppId(null)} />
         ) : apps.length === 0 ? (
-          <p className="text-sm text-neutral-500">No apps have been launched into this desktop.</p>
+          <p className="text-sm text-neutral-500">No apps have been launched into this desktop. Use + in its toolbar to launch one.</p>
         ) : (
           apps.map((app) => {
             const live = app.status !== "exited";
@@ -122,7 +122,7 @@ export const DesktopAppsDialog: React.FC<{
                     {live ? app.status : `exited${app.exitCode === null ? "" : ` (${app.exitCode})`}`}
                   </span>
                 </div>
-                <div className="truncate text-[11px] text-neutral-600" title={app.cwd}>
+                <div className="truncate text-[11px] text-neutral-500" title={app.cwd}>
                   {app.cwd}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -228,14 +228,14 @@ export const DesktopInfoDialog: React.FC<{
   return (
     <Modal open={open} onClose={onClose} className="max-w-md flex-col">
       <div className="flex items-center justify-between border-b border-neutral-800 px-4 py-2">
-        <h2 className="truncate text-sm font-medium text-neutral-200">{desktop.title}</h2>
+        <h2 className="min-w-0 truncate text-sm font-medium text-neutral-200" title={desktop.title}>{desktop.title}</h2>
         <ModalCloseButton onClose={onClose} />
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 overflow-y-auto p-4 text-xs">
         {rows.map(([label, value]) => (
           <React.Fragment key={label}>
             <dt className="text-neutral-500">{label}</dt>
-            <dd className="min-w-0 break-words text-neutral-200">{value}</dd>
+            <dd className="min-w-0 text-neutral-200 [overflow-wrap:anywhere]">{value}</dd>
           </React.Fragment>
         ))}
       </dl>

@@ -64,7 +64,7 @@ export const EntryBody: React.FC<{ body: string }> = ({ body }) => {
           aria-pressed={plain}
           onClick={() => setPlainTextBody(!plain)}
           className={cn(
-            "rounded px-1.5 py-0.5 text-[11px]",
+            "rounded px-1.5 py-0.5 text-[11px] transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-8 coarse:px-2.5",
             plain ? "bg-neutral-800 text-neutral-200" : "text-neutral-500 hover:text-neutral-300"
           )}
         >
@@ -86,7 +86,7 @@ export const EntryBody: React.FC<{ body: string }> = ({ body }) => {
             <button
               type="button"
               onClick={() => setFull(true)}
-              className="mt-2 text-xs text-info-300 hover:underline hover:decoration-dotted"
+              className="mt-2 rounded text-left text-xs text-info-300 hover:underline hover:decoration-dotted focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-1.5"
             >
               Show the rest ({preview.rest.toLocaleString("en-US")} more characters)
             </button>
@@ -203,7 +203,7 @@ const ConceptChip: React.FC<{ concept: KnowledgeConceptRef; onOpen: (id: string)
     type="button"
     title={concept.type}
     onClick={() => onOpen(concept.id)}
-    className="max-w-full truncate rounded-full border border-neutral-800 px-1.5 py-px text-[10.5px] text-neutral-300 hover:border-neutral-600 hover:text-neutral-100"
+    className="max-w-full truncate rounded-full border border-neutral-800 px-1.5 py-px text-[10.5px] text-neutral-300 transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-2.5 coarse:py-1"
   >
     {concept.name}
   </button>
@@ -224,7 +224,12 @@ export const Disagreements: React.FC<{
       <ul className="space-y-1.5">
         {items.map((item) => (
           <li key={item.entry.id} data-knowledge-disagrees={item.entry.id} className="space-y-1 rounded-md border border-danger/30 bg-danger/5 px-2.5 py-2">
-            <button type="button" onClick={() => onOpen(item.entry.id)} className="flex w-full items-start gap-1.5 text-left">
+            <button
+              type="button"
+              onClick={() => onOpen(item.entry.id)}
+              title={item.entry.title || undefined}
+              className="flex w-full items-start gap-1.5 rounded text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            >
               <Swords size={12} aria-hidden className="mt-0.5 shrink-0 text-danger" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs text-neutral-200 hover:underline">{item.entry.title || "Untitled"}</span>
@@ -297,7 +302,7 @@ export const SimilarEntries: React.FC<{
           <SectionLabel>Similar</SectionLabel>
         </div>
         {onFindSimilar && (
-          <Button size="sm" variant="ghost" className="-mt-1.5 h-6 px-2" onClick={() => onFindSimilar(detail.entry.id)}>
+          <Button size="sm" variant="ghost" className="-mt-1.5 h-6 shrink-0 px-2 coarse:-my-2" onClick={() => onFindSimilar(detail.entry.id)}>
             <Sparkles size={12} /> More like this
           </Button>
         )}
@@ -312,7 +317,8 @@ export const SimilarEntries: React.FC<{
                 type="button"
                 data-knowledge-similar={item.entry.id}
                 onClick={() => onOpen(item.entry.id)}
-                className="w-full rounded-md px-2 py-1.5 text-left hover:bg-neutral-900"
+                title={item.entry.title || undefined}
+                className="w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
               >
                 <span className="block truncate text-xs text-neutral-200">{item.entry.title || "Untitled"}</span>
                 {entryByline(item.entry) && <span className="block truncate text-[11px] text-neutral-500">{entryByline(item.entry)}</span>}

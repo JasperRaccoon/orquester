@@ -134,7 +134,7 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
             <span
               aria-label="New"
               title="New"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-9 coarse:w-9"
             >
               <Plus size={15} />
             </span>
@@ -164,13 +164,16 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
       </SectionHeader>
 
       {loading && visibleWorkspaces.length === 0 && (
-        <p className="px-2 py-1.5 text-xs text-neutral-600">Loading…</p>
+        <div role="status" aria-label="Loading workspaces" className="space-y-1.5 px-1 py-1">
+          <div className="h-8 animate-pulse rounded-lg bg-neutral-800/50 motion-reduce:animate-none" />
+          <div className="h-8 w-4/5 animate-pulse rounded-lg bg-neutral-800/40 motion-reduce:animate-none" />
+        </div>
       )}
       {!loading && visibleWorkspaces.length === 0 && (
         <button
           type="button"
           onClick={onNewWorkspace}
-          className="flex w-full items-center gap-2 rounded-lg border border-dashed border-neutral-800 px-3 py-2.5 text-left text-[13px] text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200"
+          className="flex w-full items-center gap-2 rounded-lg border border-dashed border-neutral-800 px-3 py-2.5 text-left text-[13px] text-neutral-400 transition-colors hover:border-neutral-700 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-3"
         >
           <FolderPlus size={15} className="shrink-0" />
           Create your first workspace
@@ -205,7 +208,8 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
                 type="button"
                 aria-expanded={isOpen}
                 onClick={() => (isOpen ? closeWorkspace() : void openWorkspace(workspace.name))}
-                className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-2 text-left text-[13px] font-medium focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                title={workspace.name}
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-2 text-left text-[13px] font-medium focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2.5"
               >
                 <ChevronRight
                   size={14}
@@ -216,9 +220,9 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
                   )}
                 />
                 <FolderIcon size={16} aria-hidden className="shrink-0 text-neutral-400" />
-                <span className="flex-1 truncate">{workspace.name}</span>
+                <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
                 {label && (
-                  <span className="max-w-[40%] truncate text-[11px] font-normal text-neutral-500" title={`git account: ${label}`}>
+                  <span className="min-w-0 max-w-[40%] truncate text-[11px] font-normal text-neutral-500" title={`git account: ${label}`}>
                     {label}
                   </span>
                 )}
@@ -252,6 +256,7 @@ export const WorkspaceList: React.FC<WorkspaceListProps> = ({
           y={menu.y}
           items={menuItems(menu.workspace)}
           onClose={() => setMenu(null)}
+          title={menu.workspace.name}
         />
       )}
 

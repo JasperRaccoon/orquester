@@ -118,27 +118,36 @@ const VolumeChip: React.FC<{ volume: StorageVolume; active: boolean; onSelect: (
       onClick={onSelect}
       title={`${volume.device} · ${volume.fsType}`}
       className={cn(
-        "flex min-w-[9rem] flex-col gap-1.5 rounded-lg border px-3 py-2 text-left transition-colors",
+        "flex min-w-[9rem] max-w-full flex-1 flex-col gap-1.5 rounded-lg border px-3 py-2 text-left transition-colors sm:flex-none",
+        "active:bg-neutral-800/80",
         "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
         active ? "border-neutral-500 bg-neutral-800/70" : "border-neutral-800 bg-neutral-900/40 hover:border-neutral-700"
       )}
     >
-      <span className="flex items-center gap-1.5 text-sm text-neutral-200">
-        <HardDrive size={13} className="text-neutral-500" />
-        <span className="truncate font-mono text-xs">{volume.mountPoint}</span>
+      <span className="flex min-w-0 items-center gap-1.5 text-sm text-neutral-200">
+        <HardDrive size={13} className="shrink-0 text-neutral-500" />
+        <span className="truncate font-mono text-xs" title={volume.mountPoint}>
+          {volume.mountPoint}
+        </span>
       </span>
       <span className="text-[11px] tabular-nums text-neutral-500">
         {formatBytes(volume.usedBytes)} / {formatBytes(volume.totalBytes)}
       </span>
       <span className="h-1 w-full overflow-hidden rounded-full bg-neutral-800">
         <span
-          className={cn("block h-full rounded-full", share !== null && share >= 90 ? "bg-danger" : "bg-neutral-400")}
+          className={cn(
+            "block h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none",
+            share !== null && share >= 90 ? "bg-danger" : "bg-neutral-400"
+          )}
           style={{ width: barWidth(share) }}
         />
       </span>
     </button>
   );
 };
+
+const DISMISS =
+  "-m-1 shrink-0 rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-m-2 coarse:p-2.5";
 
 /** Elapsed vs the previous scan's duration (gdu reports no live progress); indeterminate without one. */
 const ScanProgress: React.FC<{ scan: Extract<StorageStatusResponse["scan"], { state: "scanning" }>; now: number }> = ({
@@ -151,9 +160,9 @@ const ScanProgress: React.FC<{ scan: Extract<StorageStatusResponse["scan"], { st
   return (
     <div className="space-y-1.5 rounded-lg border border-neutral-800 bg-neutral-900/40 px-3 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="flex items-center gap-1.5 text-neutral-300">
-          <Loader2 size={12} className="animate-spin motion-reduce:animate-none" />
-          Scanning <code className="text-neutral-200">{scan.volume}</code>
+        <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-neutral-300">
+          <Loader2 size={12} className="shrink-0 animate-spin motion-reduce:animate-none" />
+          Scanning <code className="text-neutral-200 [overflow-wrap:anywhere]">{scan.volume}</code>
           {scan.trigger === "schedule" && <Badge>Scheduled</Badge>}
         </span>
         <span className="tabular-nums text-neutral-500">
@@ -400,8 +409,11 @@ export const StorageView: React.FC = () => {
         <p className="break-words">{statusError}</p>
       </Notice>
     ) : (
-      <div className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-6 text-xs text-neutral-500">
-        <Loader2 size={13} className="animate-spin" />
+      <div
+        role="status"
+        className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-6 text-xs text-neutral-500"
+      >
+        <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />
         Reading host storage…
       </div>
     );
@@ -520,7 +532,7 @@ export const StorageView: React.FC = () => {
             <span title={absolute(status.nextScheduledAt)}>Next scan {relativeTime(status.nextScheduledAt, now)}</span>
           )}
         </p>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {scanning && (
             <Button size="sm" variant="outline" onClick={() => void cancelScan()}>
               <X size={13} />
@@ -572,7 +584,7 @@ export const StorageView: React.FC = () => {
         <Notice
           tone="danger"
           action={
-            <button type="button" aria-label="Dismiss" onClick={() => setActionError(null)} className="text-neutral-500 hover:text-neutral-200">
+            <button type="button" aria-label="Dismiss" onClick={() => setActionError(null)} className={DISMISS}>
               <X size={13} />
             </button>
           }
@@ -585,7 +597,7 @@ export const StorageView: React.FC = () => {
         <Notice
           tone="ok"
           action={
-            <button type="button" aria-label="Dismiss" onClick={() => setDone(null)} className="text-neutral-500 hover:text-neutral-200">
+            <button type="button" aria-label="Dismiss" onClick={() => setDone(null)} className={DISMISS}>
               <X size={13} />
             </button>
           }
@@ -640,7 +652,7 @@ export const StorageView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => navigate(crumb.path)}
-                    className="rounded px-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                    className="rounded px-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:px-1.5 coarse:py-1.5"
                   >
                     {crumb.name}
                   </button>
@@ -656,7 +668,10 @@ export const StorageView: React.FC = () => {
 
           <div className={cn("space-y-3", stale && "opacity-60")}>
             {isDesktop && (
-              <StorageTreemap {...mapProps} className="h-[420px] w-full overflow-hidden rounded-xl border border-neutral-800" />
+              <StorageTreemap
+                {...mapProps}
+                className="h-[420px] w-full overflow-hidden rounded-xl border border-neutral-800 short:h-[min(420px,70dvh)]"
+              />
             )}
             <StorageList {...mapProps} className="w-full" />
           </div>
@@ -679,8 +694,11 @@ export const StorageView: React.FC = () => {
           </footer>
         </>
       ) : (
-        <div className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-6 text-xs text-neutral-500">
-          <Loader2 size={13} className="animate-spin" />
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-6 text-xs text-neutral-500"
+        >
+          <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />
           Reading the map…
         </div>
       )}

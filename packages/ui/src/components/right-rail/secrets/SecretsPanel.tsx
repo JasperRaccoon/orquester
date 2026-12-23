@@ -54,10 +54,16 @@ const STAR_HINT = "* matches any text, including other commands after ; — use 
 const MATCH_HINT =
   "A run goes without asking only on this machine, in this directory (empty: the project folder or the machine's home) and setting no variables but these. In another clone of the repo, use Always allow on its card.";
 
+// Fields are 16px on a touch screen (iOS zooms the page into anything smaller)
+// and finger-tall; so are the forms' buttons.
 const TEXTAREA =
-  "w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+  "w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:text-base";
 const SELECT =
-  "h-8 w-full rounded-md border border-neutral-700 bg-neutral-900 px-2 text-sm text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500";
+  "h-8 w-full rounded-md border border-neutral-700 bg-neutral-900 px-2 text-sm text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-10 coarse:text-base";
+const TOUCH_INPUT = "coarse:h-10 coarse:text-base";
+const TOUCH_BUTTON = "coarse:h-10 coarse:px-3.5";
+const ICON_BUTTON =
+  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-1 coarse:h-9 coarse:w-9";
 
 type Scope = "project" | "global";
 
@@ -113,7 +119,11 @@ export const SecretsPanel: React.FC<RightRailPanelProps> = ({ projectPath, varia
         {error !== null ? (
           <div className="flex items-center gap-2 px-0.5 text-xs text-neutral-500">
             <span className="min-w-0 flex-1 break-words">{error}</span>
-            <button type="button" onClick={invalidateSecrets} className="shrink-0 rounded px-1 text-neutral-300 underline-offset-2 hover:underline">
+            <button
+              type="button"
+              onClick={invalidateSecrets}
+              className="-my-1 shrink-0 rounded px-1.5 py-1 text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-10"
+            >
               Retry
             </button>
           </div>
@@ -151,8 +161,8 @@ export const SecretsPanel: React.FC<RightRailPanelProps> = ({ projectPath, varia
         )}
       </div>
 
-      <div className="shrink-0 border-t border-neutral-800 px-3 py-3">
-        <Button type="button" onClick={() => setCreating(true)} disabled={creating} className={cn("w-full", sheet && "h-10")}>
+      <div className="shrink-0 border-t border-neutral-800 px-3 py-3 short:py-2">
+        <Button type="button" onClick={() => setCreating(true)} disabled={creating} className={cn("w-full", sheet ? "h-10" : "coarse:h-10")}>
           <Plus size={14} aria-hidden />
           New secret
         </Button>
@@ -216,13 +226,20 @@ const NewSecretForm: React.FC<{ projectPath: string | null; onDone: (created: Se
           spellCheck={false}
           autoComplete="off"
           placeholder="ANDROID_KEYSTORE_PASSWORD"
-          className="font-mono"
+          className={cn("font-mono", TOUCH_INPUT)}
           onChange={(event) => setName(normalizeSecretNameInput(event.target.value))}
         />
       </label>
       <label className="block space-y-1">
         <span className="text-xs text-neutral-400">Value</span>
-        <Input type="password" value={value} autoComplete="new-password" spellCheck={false} onChange={(event) => setValue(event.target.value)} />
+        <Input
+          type="password"
+          value={value}
+          autoComplete="new-password"
+          spellCheck={false}
+          className={TOUCH_INPUT}
+          onChange={(event) => setValue(event.target.value)}
+        />
       </label>
       <RailSegmented<Scope>
         label="Where the secret applies"
@@ -244,6 +261,7 @@ const NewSecretForm: React.FC<{ projectPath: string | null; onDone: (created: Se
           type="button"
           size="sm"
           variant="ghost"
+          className={TOUCH_BUTTON}
           onClick={() => {
             setValue("");
             onDone(null);
@@ -251,7 +269,7 @@ const NewSecretForm: React.FC<{ projectPath: string | null; onDone: (created: Se
         >
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={busy || problem !== null}>
+        <Button type="submit" size="sm" disabled={busy || problem !== null} className={TOUCH_BUTTON}>
           {busy ? "Saving…" : "Save secret"}
         </Button>
       </div>
@@ -277,16 +295,18 @@ const SecretCard: React.FC<{
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="flex w-full items-center gap-2 px-2.5 py-2 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 rounded-xl"
+        className="flex w-full min-w-0 items-center gap-2 rounded-xl px-2.5 py-2 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-11"
       >
         <Chevron size={13} aria-hidden className="shrink-0 text-neutral-500" />
         <KeyRound size={13} aria-hidden className="shrink-0 text-neutral-400" />
-        <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-neutral-100">{secret.name}</span>
+        <span title={secret.name} className="min-w-0 flex-1 truncate font-mono text-[13px] text-neutral-100">
+          {secret.name}
+        </span>
         <span aria-hidden className="shrink-0 text-xs tracking-widest text-neutral-500">
           ••••••
         </span>
         {secret.short ? (
-          <span title="Shorter than 4 characters: output can't mask it" className="shrink-0 text-warning">
+          <span title="Shorter than 4 characters: output can't mask it" className="shrink-0 text-warn">
             <AlertTriangle size={13} aria-label="Short value" />
           </span>
         ) : null}
@@ -295,17 +315,17 @@ const SecretCard: React.FC<{
       {expanded ? (
         <div className="space-y-2 border-t border-neutral-800 px-2.5 pb-2.5 pt-2">
           {secret.short ? (
-            <p className="text-xs text-warning">This value is shorter than 4 characters, so command output can't mask it. Use a longer value if you can.</p>
+            <p className="text-xs text-warn">This value is shorter than 4 characters, so command output can't mask it. Use a longer value if you can.</p>
           ) : null}
           {editing ? (
             <EditSecretForm secret={secret} onDone={() => setEditing(false)} />
           ) : (
             <div className="flex flex-wrap gap-1.5">
-              <Button type="button" size="sm" variant="outline" onClick={() => setEditing(true)}>
+              <Button type="button" size="sm" variant="outline" onClick={() => setEditing(true)} className={TOUCH_BUTTON}>
                 <Pencil size={12} aria-hidden />
                 Rename or replace value
               </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={onDelete}>
+              <Button type="button" size="sm" variant="ghost" onClick={onDelete} className={TOUCH_BUTTON}>
                 <Trash2 size={12} aria-hidden />
                 Delete
               </Button>
@@ -324,7 +344,7 @@ const SecretCard: React.FC<{
           {adding ? (
             <AllowedCommandForm secret={secret} machines={machines} onDone={() => setAdding(false)} />
           ) : (
-            <Button type="button" size="sm" variant="ghost" onClick={() => setAdding(true)}>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setAdding(true)} className={TOUCH_BUTTON}>
               <Plus size={12} aria-hidden />
               Allow a command
             </Button>
@@ -364,11 +384,18 @@ const EditSecretForm: React.FC<{ secret: SecretSummary; onDone: () => void }> = 
     <form onSubmit={submit} className="space-y-2" aria-label={`Edit ${secret.name}`}>
       <label className="block space-y-1">
         <span className="text-xs text-neutral-400">Name</span>
-        <Input value={name} spellCheck={false} autoComplete="off" className="font-mono" onChange={(event) => setName(normalizeSecretNameInput(event.target.value))} />
+        <Input value={name} spellCheck={false} autoComplete="off" className={cn("font-mono", TOUCH_INPUT)} onChange={(event) => setName(normalizeSecretNameInput(event.target.value))} />
       </label>
       <label className="block space-y-1">
         <span className="text-xs text-neutral-400">New value (leave empty to keep the current one)</span>
-        <Input type="password" value={value} autoComplete="new-password" spellCheck={false} onChange={(event) => setValue(event.target.value)} />
+        <Input
+          type="password"
+          value={value}
+          autoComplete="new-password"
+          spellCheck={false}
+          className={TOUCH_INPUT}
+          onChange={(event) => setValue(event.target.value)}
+        />
       </label>
       <ErrorLine text={error} />
       <div className="flex justify-end gap-2">
@@ -376,6 +403,7 @@ const EditSecretForm: React.FC<{ secret: SecretSummary; onDone: () => void }> = 
           type="button"
           size="sm"
           variant="ghost"
+          className={TOUCH_BUTTON}
           onClick={() => {
             setValue("");
             onDone();
@@ -383,7 +411,7 @@ const EditSecretForm: React.FC<{ secret: SecretSummary; onDone: () => void }> = 
         >
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={busy || problem === "" || problem !== null}>
+        <Button type="submit" size="sm" disabled={busy || problem === "" || problem !== null} className={TOUCH_BUTTON}>
           {busy ? "Saving…" : "Save"}
         </Button>
       </div>
@@ -417,8 +445,9 @@ const AllowedCommandRow: React.FC<{ secret: SecretSummary; entry: SecretAllowedC
   return (
     <li className="rounded-lg border border-neutral-800 bg-neutral-950/40 px-2 py-1.5">
       <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-4 text-neutral-200">{entry.command}</pre>
-      <div className="mt-1 flex items-center gap-1">
-        <span className="min-w-0 flex-1 truncate text-[11px] text-neutral-500" title={meta}>
+      {/* The meta wraps rather than cuts: a phone has no hover to read a tooltip with. */}
+      <div className="mt-1 flex items-start gap-1">
+        <span className="min-w-0 flex-1 break-words py-0.5 text-[11px] leading-4 text-neutral-500">
           {meta}
         </span>
         <button
@@ -426,7 +455,7 @@ const AllowedCommandRow: React.FC<{ secret: SecretSummary; entry: SecretAllowedC
           title="Edit"
           aria-label="Edit allowed command"
           onClick={() => setEditing(true)}
-          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+          className={ICON_BUTTON}
         >
           <Pencil size={11} aria-hidden />
         </button>
@@ -438,7 +467,7 @@ const AllowedCommandRow: React.FC<{ secret: SecretSummary; entry: SecretAllowedC
             setError(null);
             deleteSecretAllowedCommand(api, secret.id, entry.id).catch((failure: unknown) => setError(secretsErrorText(failure)));
           }}
-          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200"
+          className={ICON_BUTTON}
         >
           <X size={12} aria-hidden />
         </button>
@@ -511,19 +540,19 @@ const AllowedCommandForm: React.FC<{
       </label>
       <label className="block space-y-1">
         <span className="text-xs text-neutral-400">Directory (optional)</span>
-        <Input value={cwd} spellCheck={false} autoComplete="off" className="font-mono" placeholder="Default directory" onChange={(event) => setCwd(event.target.value)} />
+        <Input value={cwd} spellCheck={false} autoComplete="off" className={cn("font-mono", TOUCH_INPUT)} placeholder="Default directory" onChange={(event) => setCwd(event.target.value)} />
       </label>
       <label className="block space-y-1">
         <span className="text-xs text-neutral-400">Variables it may set (optional)</span>
-        <Input value={envNames} spellCheck={false} autoComplete="off" className="font-mono" placeholder="W, PROTECTED" onChange={(event) => setEnvNames(event.target.value)} />
+        <Input value={envNames} spellCheck={false} autoComplete="off" className={cn("font-mono", TOUCH_INPUT)} placeholder="W, PROTECTED" onChange={(event) => setEnvNames(event.target.value)} />
       </label>
       <p className="text-[11px] leading-4 text-neutral-500">{MATCH_HINT}</p>
       <ErrorLine text={error} />
       <div className="flex justify-end gap-2">
-        <Button type="button" size="sm" variant="ghost" onClick={onDone}>
+        <Button type="button" size="sm" variant="ghost" onClick={onDone} className={TOUCH_BUTTON}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={busy || problem !== null}>
+        <Button type="submit" size="sm" disabled={busy || problem !== null} className={TOUCH_BUTTON}>
           {busy ? "Saving…" : entry ? "Save" : "Allow"}
         </Button>
       </div>

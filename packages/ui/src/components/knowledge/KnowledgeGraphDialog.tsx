@@ -103,14 +103,15 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
       <Modal open={open && !confirmDelete} onClose={onClose} className="max-w-md">
         <form
           aria-label={title}
-          className="w-full space-y-4 p-5"
+          // Scrolls inside the dialog where the screen is short (the dialog clips what overflows it).
+          className="w-full space-y-4 overflow-y-auto overscroll-contain p-5 short:space-y-3 short:p-4"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
           }}
         >
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-medium text-neutral-100">{title}</h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="min-w-0 truncate text-sm font-medium text-neutral-100">{title}</h2>
             <ModalCloseButton onClose={onClose} />
           </div>
           {!graph && (
@@ -155,7 +156,7 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
                 placeholder="Legal documents of my company: contracts, bylaws, powers of attorney. Parties, obligations, dates, amounts, governing law."
                 value={form.subject}
                 onChange={(e) => setForm((f) => ({ ...f, subject: e.target.value }))}
-                className="w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-2 text-[13px] leading-relaxed text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+                className="w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-2 text-[13px] leading-relaxed text-neutral-100 transition-colors placeholder:text-neutral-500 hover:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 max-sm:text-base"
               />
               <p className="text-[11px] leading-relaxed text-neutral-500">
                 What the material is and what is worth modelling in it. Its entries are indexed for this subject.
@@ -177,7 +178,7 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
           </div>
           {touched && invalid && <ErrorLine>{invalid}</ErrorLine>}
           {error && <ErrorLine>{error}</ErrorLine>}
-          <div className="flex items-center gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2 pt-1">
             {graph && (
               <Button
                 type="button"
@@ -191,6 +192,8 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
                 <Trash2 size={12} /> Delete graph
               </Button>
             )}
+            {/* The disabled button's reason, where no tooltip can be hovered. */}
+            {graph && graphs.length <= 1 && <span className="text-[11px] text-neutral-500 can-hover:hidden">The last graph cannot be deleted.</span>}
             <span className="flex-1" />
             <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={busy}>
               Cancel

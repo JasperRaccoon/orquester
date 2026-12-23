@@ -22,6 +22,7 @@ import {
   type WorkflowProblem
 } from "@orquester/api";
 
+import { useMediaQuery } from "../../../hooks/use-media-query";
 import { cn } from "../../../lib/cn";
 import { blockAgent, blockTitle, nodeSummary, type NodeSummaryContext } from "../../../lib/workflows/catalog-ui";
 import type { WorkflowEditor } from "../../../lib/workflows/editor-store";
@@ -155,7 +156,7 @@ export const ProblemList: React.FC<{
       const Icon = SEVERITY_ICON[problem.severity];
       const canPick = pickable?.(problem) ?? true;
       const className = cn(
-        "flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] leading-[18px] transition-colors",
+        "flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] leading-[18px] transition-colors [.wf-touch_&]:min-h-10 [.wf-touch_&]:py-2.5",
         problem.severity === "error" && "bg-danger-soft/25 text-danger",
         problem.severity === "warning" && "bg-warn-soft/20 text-warn",
         problem.severity === "info" && "bg-neutral-900 text-neutral-400",
@@ -224,7 +225,7 @@ const ProblemBar: React.FC<{
         aria-controls={open ? listId : undefined}
         onClick={() => setOpen(!open)}
         className={cn(
-          "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] leading-[18px] transition-colors [.wf-touch_&]:min-h-9",
+          "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] leading-[18px] transition-colors [.wf-touch_&]:min-h-10",
           errors > 0 ? "bg-danger-soft/25 text-danger hover:bg-danger-soft/40" : "bg-warn-soft/20 text-warn hover:bg-warn-soft/35",
           FOCUS_RING
         )}
@@ -232,10 +233,14 @@ const ProblemBar: React.FC<{
         <Icon size={13} aria-hidden className="shrink-0" />
         <span className="min-w-0 flex-1 font-medium">{words.join(" · ")}</span>
         <span className="text-[11px] text-neutral-400">{open ? "Hide" : "Show"}</span>
-        <ChevronDown size={13} aria-hidden className={cn("shrink-0 text-neutral-400 transition-transform", open && "rotate-180")} />
+        <ChevronDown
+          size={13}
+          aria-hidden
+          className={cn("shrink-0 text-neutral-400 transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-180")}
+        />
       </button>
       {open ? (
-        <div id={listId} className="mt-1.5 max-h-[40vh] overflow-y-auto overscroll-contain">
+        <div id={listId} className="mt-1.5 max-h-[40dvh] animate-fade-in overflow-y-auto overscroll-contain motion-reduce:animate-none">
           <ProblemList problems={problems} onPick={onPick} pickable={pickable} />
         </div>
       ) : null}
@@ -308,6 +313,7 @@ const NameField: React.FC<{ editor: WorkflowEditor; node: WorkflowNode; workflow
       <input
         value={text}
         readOnly={readOnly}
+        title={text}
         aria-label="Block name"
         aria-invalid={error !== null}
         spellCheck={false}
@@ -330,16 +336,18 @@ const NameField: React.FC<{ editor: WorkflowEditor; node: WorkflowNode; workflow
           }
         }}
         className={cn(
-          "h-8 w-full rounded-md border bg-transparent px-1.5 text-[15px] font-semibold text-neutral-50",
+          "h-8 w-full min-w-0 text-ellipsis rounded-md border bg-transparent px-1.5 text-[15px] font-semibold text-neutral-50 transition-colors",
           "hover:border-neutral-800 focus:border-neutral-600 focus:bg-neutral-950/60 focus:outline-none",
           error ? "border-danger/60" : "border-transparent"
         )}
       />
       {error ? (
-        <p className="px-1.5 text-[11px] leading-4 text-danger">{error}</p>
+        <p role="alert" className="px-1.5 text-[11px] leading-4 text-danger">
+          {error}
+        </p>
       ) : node.type !== "note" && node.type !== "stop" ? (
         <p className="px-1.5 text-[11px] leading-4 text-neutral-500">
-          Used in templates as <code className="break-all font-mono text-neutral-400">nodes.{node.name}</code>
+          Used in templates as <code className="font-mono text-neutral-400 [overflow-wrap:anywhere]">nodes.{node.name}</code>
           {readOnly ? null : " · renaming updates them"}
         </p>
       ) : null}
@@ -365,6 +373,10 @@ export const Inspector: React.FC<InspectorProps> = ({
   summaryContext
 }) => {
   const phone = usePhoneLayout();
+  // A touch screen wide enough for the desktop column (a tablet in landscape) still gets the
+  // finger-sized form the phone sheet has (`wf-touch`: 40 px fields, 16 px text, bigger buttons).
+  const coarse = useMediaQuery("(pointer: coarse)");
+  const touch = coarse && !phone ? "wf-touch" : undefined;
   const [tab, setTab] = useState<"settings" | "data">("settings");
   // The whole inspector: the name (header) is a problem's target as well as the Settings body.
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -424,14 +436,14 @@ export const Inspector: React.FC<InspectorProps> = ({
     const someOn = chosen.some((candidate) => !candidate.disabled);
     const someOff = chosen.some((candidate) => candidate.disabled);
     return (
-      <div className="flex h-full min-h-0 flex-col">
+      <div className={cn("flex h-full min-h-0 flex-col", touch)}>
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 px-4">
-          <span className="text-[14px] font-semibold text-neutral-100">{selectedIds.length} blocks selected</span>
+          <span className="min-w-0 truncate text-[14px] font-semibold text-neutral-100">{selectedIds.length} blocks selected</span>
           <IconButton label="Clear the selection" onClick={onClose}>
             <X size={15} />
           </IconButton>
         </div>
-        <div className="space-y-4 overflow-y-auto p-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
           {!readOnly ? (
             <div className="space-y-2">
               <div className="flex flex-wrap gap-2">
@@ -460,14 +472,17 @@ export const Inspector: React.FC<InspectorProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectNode(candidate.id)}
-                  className={cn("flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-neutral-900", FOCUS_RING)}
+                  className={cn(
+                    "flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/70 [.wf-touch_&]:min-h-11",
+                    FOCUS_RING
+                  )}
                 >
                   <BlockTile type={candidate.type} agent={blockAgent(candidate)} size="sm" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] text-neutral-200" title={candidate.name}>
                       {candidate.name}
                     </span>
-                    <span className="block text-[11px] leading-4 text-neutral-500">{blockTitle(candidate.type)}</span>
+                    <span className="block truncate text-[11px] leading-4 text-neutral-500">{blockTitle(candidate.type)}</span>
                   </span>
                   {candidate.disabled ? <Pill>Disabled</Pill> : null}
                 </button>
@@ -482,11 +497,11 @@ export const Inspector: React.FC<InspectorProps> = ({
   if (!node || !context) {
     const general = problems.filter((problem) => !problem.nodeId || problem.severity === "info");
     return (
-      <div className="flex h-full min-h-0 flex-col">
+      <div className={cn("flex h-full min-h-0 flex-col", touch)}>
         <div className="flex h-12 shrink-0 items-center border-b border-neutral-800 px-4">
           <span className="text-[14px] font-semibold text-neutral-100">Inspector</span>
         </div>
-        <div className="space-y-5 overflow-y-auto p-4">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-4">
           <div className="flex flex-col items-center gap-2.5 rounded-xl border border-dashed border-neutral-800 px-4 py-7 text-center">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-900 text-neutral-400 ring-1 ring-neutral-800">
               <MousePointerClick size={18} />
@@ -507,7 +522,8 @@ export const Inspector: React.FC<InspectorProps> = ({
               />
             </div>
           ) : null}
-          <div className="space-y-2">
+          {/* Keyboard shortcuts mean nothing without a keyboard and a pointer that hovers. */}
+          <div className="space-y-2 [.wf-touch_&]:hidden">
             <div className="text-xs font-medium text-neutral-400">Shortcuts</div>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[11.5px] text-neutral-500">
               {[
@@ -539,8 +555,16 @@ export const Inspector: React.FC<InspectorProps> = ({
   const referable = node.type !== "note" && node.type !== "stop";
   return (
     <InspectorContext.Provider value={context}>
-      <div ref={rootRef} className="flex h-full min-h-0 flex-col">
-        <div className="shrink-0 border-b border-neutral-800 px-3 pb-2.5 pt-3">
+      {/* Under ~700 px of height (a small or landscape phone, a short window) the header scrolls away with the
+          form instead of keeping half the screen. */}
+      <div
+        ref={rootRef}
+        className={cn(
+          "flex h-full min-h-0 flex-col [@media(max-height:700px)]:overflow-y-auto [@media(max-height:700px)]:overscroll-contain",
+          touch
+        )}
+      >
+        <div className="shrink-0 border-b border-neutral-800 px-3 pb-2.5 pt-3 short:pb-2 short:pt-2">
           <div className="flex items-start gap-2.5">
             <div className="pt-0.5">
               <BlockTile type={node.type} agent={blockAgent(node)} />
@@ -627,7 +651,10 @@ export const Inspector: React.FC<InspectorProps> = ({
           <ProblemBar problems={listed} onPick={pickProblem} pickable={(problem) => problem.field !== undefined} className="mt-2.5" />
         </div>
         {/* Keyed by the block: pin editor text, field drafts and CodeMirror undo stacks never carry over to another block. */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-inspector-body="">
+        <div
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain [@media(max-height:700px)]:flex-none [@media(max-height:700px)]:overflow-visible"
+          data-inspector-body=""
+        >
           {tab === "settings" || node.type === "note" ? (
             <ReadOnlyFieldset key={node.id} readOnly={readOnly} className="min-w-0">
               <DisabledNotice />

@@ -36,7 +36,7 @@ const PopoverHeader: React.FC = () => {
         onClick={openHostStatus}
         aria-label="Open Host status in Settings"
         title="Open Host status"
-        className="ml-auto rounded-md p-1 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        className="ml-auto rounded-md p-1 text-neutral-500 transition-colors coarse:p-2.5 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
       >
         <ExternalLink size={14} />
       </button>
@@ -55,7 +55,7 @@ const PopoverFooter: React.FC<{ path: string }> = ({ path }) => {
       <button
         type="button"
         onClick={openHostStatus}
-        className="group flex w-full items-center gap-2 rounded-md py-1 text-left text-[11px] text-neutral-400 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+        className="group flex w-full items-center gap-2 rounded-md py-1 text-left text-[11px] coarse:py-2.5 text-neutral-400 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
       >
         <span className="flex-1">Processes and listening ports in Settings → Host status</span>
         <ChevronRight size={14} className="shrink-0 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
@@ -94,7 +94,7 @@ export const SystemStatusChip: React.FC = () => {
     <span
       title={label}
       aria-label={label}
-      className="flex h-6 shrink-0 items-center gap-2 rounded-md px-1.5 text-xs font-medium text-neutral-300 hover:bg-neutral-800"
+      className="flex h-6 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-1.5 text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-800 coarse:h-10 coarse:px-2"
     >
       <span className="flex items-center gap-1 tabular-nums">
         <Cpu size={13} className={gaugeClass(cpu)} />
@@ -111,7 +111,7 @@ export const SystemStatusChip: React.FC = () => {
     // Left-aligned: the panel is wider than the sidebar can be, so it must open
     // rightward into the content area; Dropdown flips it upward from the footer
     // on its own.
-    <AdaptiveMenu title="Host" trigger={trigger} align="left" width="w-[26rem]">
+    <AdaptiveMenu title="Host" trigger={trigger} align="left" width="w-[26rem] max-w-[calc(100vw-1rem)]">
       <div className="space-y-2.5 p-2.5">
         <PopoverHeader />
         <SystemResourcePanel resources={data} history={history} />

@@ -36,7 +36,7 @@ export function ThreadGoneNotice({ onClose, onRetry }: { onClose: () => void; on
         <p className="text-xs text-neutral-400">
           The agent host has no conversation for this tab, so there is nothing to show or send to.
         </p>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap justify-center gap-2">
           <Button ref={closeRef} size="sm" onClick={onClose}>
             Close tab
           </Button>

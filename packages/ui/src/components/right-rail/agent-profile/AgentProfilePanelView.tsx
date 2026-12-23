@@ -184,7 +184,7 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
               className={cn(
                 "shrink-0 rounded px-1 text-neutral-300 underline-offset-2 hover:underline",
                 "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                sheet && "min-h-10"
+                sheet ? "min-h-10" : "coarse:min-h-10"
               )}
             >
               Retry
@@ -246,7 +246,7 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
         )}
       </div>
 
-      <div className="shrink-0 space-y-2 border-t border-neutral-800 px-3 py-3">
+      <div className="shrink-0 space-y-2 border-t border-neutral-800 px-3 py-3 short:space-y-1 short:py-2">
         {canAdd ? (
           <AdaptiveMenu
             align="left"
@@ -259,7 +259,7 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
               <span
                 className={cn(
                   "inline-flex w-full items-center justify-center gap-2 rounded-md bg-neutral-200 px-3 text-sm font-medium text-neutral-900 transition-colors hover:bg-neutral-50",
-                  sheet ? "h-10" : "h-8"
+                  sheet ? "h-10" : "h-8 coarse:h-10"
                 )}
               >
                 <Plus size={14} aria-hidden />
@@ -313,7 +313,7 @@ const NoticeRow: React.FC<{ notice: AgentProfileNotice; sheet: boolean; onDismis
     ) : (
       <AlertTriangle size={13} aria-hidden className="mt-px shrink-0 text-danger" />
     )}
-    <span className={cn("min-w-0 flex-1 break-words leading-5", notice.tone === "ok" ? "text-neutral-300" : "text-danger")}>
+    <span className={cn("min-w-0 flex-1 leading-5 [overflow-wrap:anywhere]", notice.tone === "ok" ? "text-neutral-300" : "text-danger")}>
       {notice.text}
     </span>
     <button
@@ -323,7 +323,7 @@ const NoticeRow: React.FC<{ notice: AgentProfileNotice; sheet: boolean; onDismis
       className={cn(
         "-my-1 inline-flex shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200",
         "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-        sheet ? "h-10 w-10" : "h-6 w-6"
+        sheet ? "h-10 w-10" : "h-6 w-6 coarse:h-10 coarse:w-10"
       )}
     >
       <X size={12} aria-hidden />
@@ -349,7 +349,7 @@ const FileErrorsBanner: React.FC<{ snapshot: AgentProfileSnapshot }> = ({ snapsh
     <ul className="space-y-1 pl-5">
       {snapshot.fileErrors.map((error) => (
         <li key={error.path} className="min-w-0">
-          <span title={error.path} className="block truncate font-mono text-[11px] text-neutral-200">
+          <span title={error.path} className="block font-mono text-[11px] text-neutral-200 [overflow-wrap:anywhere]">
             {error.path}
           </span>
           <span className="block break-words text-[11px] leading-4 text-neutral-400">{error.message}</span>

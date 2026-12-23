@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ClipboardPaste, KeyboardOff } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, ChevronRight, ClipboardPaste, KeyboardOff } from "lucide-react";
 import type { LatchSet } from "../../lib/modifier-latch";
 import { KEY_BAR_KEY_CLASS, KeyBarButton, LatchKeyButton } from "../ui/key-bar";
 import { LATCH_MODIFIERS, XK, functionKeysym, keysymForNamedKey, type LatchModifier } from "./desktop-keys";
@@ -87,7 +87,7 @@ export function useDesktopHiddenInput(
   }, [inputRef]);
 }
 
-type BarKey = { label: string; aria: string; keysym: number };
+type BarKey = { label: React.ReactNode; aria: string; keysym: number };
 
 const EDIT_KEYS: BarKey[] = [
   { label: "Esc", aria: "Escape", keysym: XK.Escape },
@@ -95,10 +95,10 @@ const EDIT_KEYS: BarKey[] = [
 ];
 
 const ARROWS: BarKey[] = [
-  { label: "←", aria: "Left arrow", keysym: XK.Left },
-  { label: "↑", aria: "Up arrow", keysym: XK.Up },
-  { label: "↓", aria: "Down arrow", keysym: XK.Down },
-  { label: "→", aria: "Right arrow", keysym: XK.Right }
+  { label: <ArrowLeft size={16} aria-hidden />, aria: "Left arrow", keysym: XK.Left },
+  { label: <ArrowUp size={16} aria-hidden />, aria: "Up arrow", keysym: XK.Up },
+  { label: <ArrowDown size={16} aria-hidden />, aria: "Down arrow", keysym: XK.Down },
+  { label: <ArrowRight size={16} aria-hidden />, aria: "Right arrow", keysym: XK.Right }
 ];
 
 const NAVIGATION: BarKey[] = [
@@ -138,7 +138,7 @@ export const DesktopKeyBar: React.FC<{
   const [fnOpen, setFnOpen] = useState(false);
   const key = (k: BarKey) => <KeyBarButton key={k.aria} label={k.label} ariaLabel={k.aria} onPress={() => onKey(k.keysym)} />;
   return (
-    <div className="flex shrink-0 items-stretch gap-1 overflow-x-auto border-t border-neutral-800 bg-neutral-900 px-2 py-1.5" role="toolbar" aria-label="Desktop keys" data-desktop-handoff="">
+    <div className="flex shrink-0 items-stretch gap-1 overflow-x-auto overscroll-x-contain border-t border-neutral-800 bg-neutral-900 px-2 py-1.5 short:py-1" role="toolbar" aria-label="Desktop keys" data-desktop-handoff="">
       {EDIT_KEYS.map(key)}
       <Divider />
       {LATCH_MODIFIERS.map((m) => (
@@ -150,7 +150,12 @@ export const DesktopKeyBar: React.FC<{
       {NAVIGATION.map(key)}
       <Divider />
       <KeyBarButton
-        label={fnOpen ? "Fn ◂" : "Fn ▸"}
+        label={
+          <span className="inline-flex items-center gap-0.5">
+            Fn
+            {fnOpen ? <ChevronLeft size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+          </span>
+        }
         ariaLabel={fnOpen ? "Hide function keys" : "Show function keys"}
         pressed={fnOpen}
         onPress={() => setFnOpen((open) => !open)}

@@ -90,7 +90,7 @@ function LiveActivityLine({
   // (a failed row is settled, and a band under it reads as still-working).
   const sweeping = live && !failed;
   return (
-    <span className="relative flex min-h-6 w-fit max-w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-0.5 py-0.5 text-sm leading-relaxed">
+    <span className="relative flex min-h-6 w-fit max-w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-0.5 py-0.5 text-sm leading-relaxed coarse:min-h-8">
       {sweeping ? (
         <span
           ref={animate}
@@ -178,8 +178,9 @@ function ToolOutput({
       }}
       {...(shell ? { "data-shell-output": "true" } : {})}
       className={cn(
-        "ac-scroll-thin cursor-text select-text overflow-auto whitespace-pre-wrap break-words font-mono text-[length:var(--font-size-code,0.6875rem)] leading-relaxed text-neutral-400",
-        shell ? "max-h-[60vh]" : "max-h-64"
+        "ac-scroll-thin cursor-text select-text overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono text-[length:var(--font-size-code,0.6875rem)] leading-relaxed text-neutral-400",
+        // The shell drill-in's pane is the view: most of a short landscape phone, not a fixed 60%.
+        shell ? "max-h-[60dvh] short:max-h-[70dvh]" : "max-h-64 short:max-h-48"
       )}
     >
       {text}
@@ -208,7 +209,7 @@ function QuestionAnswerHistory({
     ...new Set([...Object.keys(answer.questionTextById ?? {}), ...Object.keys(answer.answers)])
   ];
   return (
-    <div className="ms-7 mt-2 space-y-2" onClick={stopRowToggle}>
+    <div className="ac-unfold ms-7 mt-2 space-y-2" onClick={stopRowToggle}>
       {questionIds.map((questionId) => {
         const value = answer.answers[questionId];
         return (
@@ -356,7 +357,7 @@ function StopCascadeNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactEl
           type="button"
           onClick={() => chatTabs.open(cause.parentSessionId)}
           title={`Open “${liveTitle}”`}
-          className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-[11px] underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          className="-my-1 inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-1 text-[11px] underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-2 coarse:px-2 coarse:py-2"
         >
           Open
           <ArrowUpRight size={11} strokeWidth={1.8} aria-hidden />
@@ -452,7 +453,7 @@ export function ThreadLink({
       }}
       onKeyDown={(event) => event.stopPropagation()}
       title={`Open “${title}”`}
-      className="inline-flex min-w-0 max-w-[45%] shrink items-center gap-0.5 rounded px-1 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-800/60 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+      className="inline-flex min-w-0 max-w-[45%] shrink items-center gap-0.5 rounded px-1 text-[11px] text-neutral-400 transition-colors hover:bg-neutral-800/60 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:min-h-8 coarse:px-2"
     >
       <span className="min-w-0 truncate">{title}</span>
       <ArrowUpRight size={11} strokeWidth={1.8} aria-hidden className="shrink-0" />
@@ -570,7 +571,8 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
           "cursor-pointer hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
       )}
     >
-      <div className="flex select-none items-center gap-1.5">
+      {/* Expanded, a long label wraps: the glyph and the chevron stay on its first line. */}
+      <div className={cn("flex select-none gap-1.5 coarse:min-h-8", expanded ? "items-start" : "items-center")}>
         <span
           className={cn("flex h-6 w-6 shrink-0 items-center justify-center", iconClass)}
           role={failed ? "img" : undefined}
@@ -578,7 +580,7 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
         >
           <WorkEntryIcon name={iconName} />
         </span>
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <div className={cn("flex min-w-0 flex-1 gap-1.5", expanded ? "items-start" : "items-center")}>
           <p className="flex w-full min-w-0 items-baseline gap-1.5 text-sm leading-relaxed">
             <span
               className={cn(
@@ -590,6 +592,7 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
               )}
               onClick={expanded ? stopRowToggleWhileSelectingText : undefined}
               onPointerDown={expanded ? stopRowToggle : undefined}
+              title={expanded ? undefined : label}
             >
               {label}
             </span>
@@ -598,11 +601,12 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
           {deviceLink && deviceRows ? <deviceRows.ShowButton link={deviceLink} sessionId={ctx.sessionId} /> : null}
           {desktopLink && desktopRows ? <desktopRows.ShowButton link={desktopLink} /> : null}
           {failed && !destructive ? (
-            <X size={12} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500/40" />
+            <X size={12} strokeWidth={1.8} aria-hidden className={cn("shrink-0 text-neutral-500/40", expanded && "mt-1.5")} />
           ) : null}
           <TimelineRowTimestamp createdAt={entry.createdAt} />
-          {/* `invisible`, not absent, so labels stay aligned down the column. */}
-          <span className={cn("flex h-4 w-4 shrink-0 items-center justify-center", !canExpand && "invisible")}>
+          {/* `invisible`, not absent, so labels stay aligned down the column.
+              As tall as a line of the label, so the chevron centres on its first. */}
+          <span className={cn("flex h-6 w-4 shrink-0 items-center justify-center", !canExpand && "invisible")}>
             <DisclosureChevron open={expanded} />
           </span>
         </div>
@@ -614,12 +618,12 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
       {expanded && entry.questionAnswer ? <QuestionAnswerHistory answer={entry.questionAnswer} /> : null}
       {expanded && canExpand && entry.questionAnswer === undefined ? (
         <div
-          className="ms-7 mt-1 cursor-default rounded-md bg-neutral-900/60 px-3 py-2"
+          className="ac-unfold ms-7 mt-1 min-w-0 cursor-default rounded-md bg-neutral-900/60 px-3 py-2 max-sm:ms-3 max-sm:px-2.5"
           onClick={stopRowToggle}
           onPointerDown={stopRowToggle}
         >
           {command.length > 0 ? (
-            <pre className="ac-scroll-thin mb-2 max-h-24 select-text overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-neutral-300 last:mb-0">
+            <pre className="ac-scroll-thin mb-2 max-h-24 select-text overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-neutral-300 last:mb-0">
               {command}
             </pre>
           ) : null}
@@ -636,13 +640,14 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
                   <button
                     key={path}
                     type="button"
+                    title={path}
                     onClick={() => onOpenFile(path)}
-                    className="flex w-full min-w-0 items-center rounded px-1 py-0.5 text-left font-mono text-[11px] text-neutral-400 transition-colors hover:bg-neutral-800/60 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+                    className="flex w-full min-w-0 items-center rounded px-1 py-0.5 text-left font-mono text-[11px] text-neutral-400 transition-colors hover:bg-neutral-800/60 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-8"
                   >
                     <span className="min-w-0 truncate">{path}</span>
                   </button>
                 ) : (
-                  <span key={path} className="flex w-full min-w-0 items-center px-1 py-0.5 font-mono text-[11px] text-neutral-400">
+                  <span key={path} title={path} className="flex w-full min-w-0 items-center px-1 py-0.5 font-mono text-[11px] text-neutral-400">
                     <span className="min-w-0 truncate">{path}</span>
                   </span>
                 );
@@ -657,7 +662,7 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
             <button
               type="button"
               onClick={() => ctx.onLoadFullOutput?.(entry.id, fullOutput)}
-              className="mt-2 rounded text-[11px] text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+              className="-mx-1 mt-1 rounded px-1 py-1 text-[11px] text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
             >
               Load full output
             </button>
@@ -731,7 +736,7 @@ export const WorkLiveRow = React.memo(function WorkLiveRow({
         aria-expanded={row.expanded}
         aria-label={failed ? `${label}, tool call failed` : undefined}
         onClick={() => ctx.setExpanded(row.groupId, !row.expanded)}
-        className="flex min-h-6 min-w-0 flex-1 cursor-pointer items-center rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+        className="flex min-h-6 min-w-0 flex-1 cursor-pointer items-center rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-8"
       >
         <LiveActivityLine
           label={label}
@@ -744,7 +749,8 @@ export const WorkLiveRow = React.memo(function WorkLiveRow({
         <ChatIconButton
           size="micro"
           label="Run in background — the agent continues while it runs"
-          className="opacity-0 transition-opacity focus-visible:opacity-100 group-hover/live-row:opacity-100"
+          // Hover-revealed only where something can hover: on touch it is always there.
+          className="transition-opacity can-hover:opacity-0 can-hover:focus-visible:opacity-100 can-hover:group-hover/live-row:opacity-100"
           onClick={(event) => {
             event.stopPropagation();
             ctx.onBackgroundTool(backgroundToolUseId);
@@ -776,12 +782,14 @@ export const WorkToggleRow = React.memo(function WorkToggleRow({
       aria-expanded={row.expanded}
       aria-label={row.hasFailure ? `${row.summary}, tool call failed` : row.summary}
       onClick={() => ctx.setExpanded(row.groupId, !row.expanded)}
-      className="group/timeline-row relative flex min-h-6 w-full cursor-pointer items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-sm leading-relaxed transition-colors duration-150 hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+      className="group/timeline-row relative flex min-h-6 w-full cursor-pointer items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-sm leading-relaxed transition-colors duration-150 hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-8"
     >
       <span className="flex h-6 w-6 shrink-0 items-center justify-center text-neutral-500">
         <WorkEntryIcon name={toolGroupSummaryIconName(row.summaryKind)} />
       </span>
-      <span className="min-w-0 flex-1 truncate text-neutral-400">{label}</span>
+      <span className="min-w-0 flex-1 truncate text-neutral-400" title={label}>
+        {label}
+      </span>
       <TimelineRowTimestamp createdAt={row.createdAt} />
       <DisclosureChevron open={row.expanded} />
     </button>
@@ -886,6 +894,7 @@ export const ActivityGroupRow = React.memo(function ActivityGroupRow({
         aria-expanded={row.expanded}
         aria-label={failed ? `${label}, tool call failed` : undefined}
         onClick={() => ctx.setExpanded(row.groupId, !row.expanded)}
+        title={typeof label === "string" ? label : undefined}
         className="flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
       >
         <LiveActivityLine
@@ -895,7 +904,7 @@ export const ActivityGroupRow = React.memo(function ActivityGroupRow({
           failed={failed}
         />
       </button>
-      {row.expanded ? <div className="mt-2 flex flex-col">{details}</div> : null}
+      {row.expanded ? <div className="ac-unfold mt-2 flex flex-col">{details}</div> : null}
     </div>
   );
 });
@@ -926,7 +935,7 @@ function ReasoningTraceBlock({
           type="button"
           aria-expanded={expanded}
           onClick={() => ctx.setReasoningExpanded(first.id, !expanded)}
-          className="flex min-h-6 w-full cursor-pointer select-none items-center gap-1.5 rounded-md px-0.5 text-left text-sm leading-relaxed transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+          className="flex min-h-6 w-full cursor-pointer select-none items-center gap-1.5 rounded-md px-0.5 text-left text-sm leading-relaxed transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-8"
         >
           <span className="flex h-6 w-6 shrink-0 items-center justify-center text-neutral-500">
             <WorkEntryIcon name="brain" />
@@ -936,7 +945,7 @@ function ReasoningTraceBlock({
         </button>
       ) : null}
       {expanded && withText.length > 0 ? (
-        <div className="ms-7 max-h-96 space-y-3 overflow-auto px-0.5 py-1 select-text">
+        <div className="ac-scroll-thin ms-7 max-h-96 space-y-3 overflow-auto overscroll-contain px-0.5 py-1 select-text max-sm:ms-3">
           {withText.map((entry) => (
             <ChatMarkdown
               key={entry.id}
@@ -1024,15 +1033,16 @@ const AgentSpawnRow = React.memo(function AgentSpawnRow({
         type="button"
         aria-expanded={expanded}
         onClick={() => ctx.setAgentRowExpanded(entry.id, !expanded)}
-        className="flex cursor-pointer select-none rounded-md text-left transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+        className="flex min-w-0 max-w-full cursor-pointer select-none rounded-md text-left transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
       >
         <LiveActivityLine
           label={
-            <span className="flex min-w-0 gap-1.5">
-              <span className="shrink-0">{lead}</span>
+            <span className="flex min-w-0 gap-1.5" title={`${lead} · ${ownText ?? summary.status}`}>
+              {/* The lead keeps its words unless the line is too short for both, then truncates too. */}
+              <span className="min-w-0 max-w-full shrink-[0.2] truncate">{lead}</span>
               <span
                 className={cn(
-                  "truncate",
+                  "min-w-0 truncate",
                   summary.tone === "failed" ? "text-danger-300" : "text-neutral-500"
                 )}
               >
@@ -1046,7 +1056,7 @@ const AgentSpawnRow = React.memo(function AgentSpawnRow({
         />
       </button>
       {expanded ? (
-        <div className="ms-7 mt-0.5 flex flex-col">
+        <div className="ac-unfold ms-7 mt-0.5 flex flex-col">
           {coordinator !== null ? (
             // The run itself: its drill-in heads with the workflow's script.
             <SpawnMemberLine agentId={coordinator.id} onOpen={ctx.onOpenAgent}>
@@ -1097,7 +1107,7 @@ function SpawnMemberLine({
     <button
       type="button"
       onClick={() => onOpen(agentId)}
-      className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+      className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500 coarse:min-h-8"
     >
       {children}
     </button>

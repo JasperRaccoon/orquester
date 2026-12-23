@@ -8,9 +8,15 @@ import { labelForAgent } from "../topbar/usage-format";
 import type { UsageBreakdownMode, UsageMetric } from "./types";
 import type { UsageView } from "./usage-view.logic";
 
-const TH = "px-3 py-2 font-medium";
+const TH = "px-2.5 py-2 font-medium sm:px-3";
 const ROW = "border-b border-neutral-800/60 last:border-b-0 transition-colors hover:bg-neutral-800/40";
-const TD = "px-3 py-2 text-xs tabular-nums";
+const TD = "px-2.5 py-2 text-xs tabular-nums sm:px-3 coarse:py-2.5";
+/**
+ * A first column that stays put while a wide table scrolls sideways: opaque (the page's ground
+ * plus the card's tint, painted as an inset shadow so the text stays above it) with a hairline edge.
+ */
+const PINNED =
+  "sticky left-0 z-[1] bg-neutral-950 shadow-[inset_-1px_0_0_rgb(var(--n-800)/0.8),inset_0_0_0_100vmax_rgb(var(--n-900)/0.4)]";
 
 const Empty: React.FC<{ colSpan: number }> = ({ colSpan }) => (
   <tr>
@@ -34,7 +40,7 @@ export const UsageBreakdown: React.FC<{
   figures: string;
 }> = ({ view, metric, resolution, timeZone, mode, onModeChange, onSelectModel, figures }) => (
   <section className="overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/40">
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-800 px-3 py-2.5 sm:px-4">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-neutral-800 px-3 py-2.5 sm:px-4">
       <h2 className="text-sm font-medium text-neutral-100">Breakdown</h2>
       <SegmentedControl<UsageBreakdownMode>
         size="xs"
@@ -103,7 +109,7 @@ const ModelTable: React.FC<{
                 )}
               >
                 <td className={cn(TD, "text-left text-neutral-500")}>{i + 1}</td>
-                <td className="whitespace-normal py-2 pr-3 text-left">
+                <td className="whitespace-normal py-2 pr-2.5 text-left coarse:py-2.5 sm:pr-3">
                   <button
                     type="button"
                     data-usage-model={m.model}
@@ -116,7 +122,8 @@ const ModelTable: React.FC<{
                     )}
                   >
                     <span className="shrink-0">{getRegistryIcon("agent", m.agent, 14)}</span>
-                    <span className="break-all font-medium">{m.model}</span>
+                    {/* Breaks at the model name's hyphens first, mid-word only when it must. */}
+                    <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{m.model}</span>
                   </button>
                   {hasBar ? (
                     <div aria-hidden className={cn("mt-1.5 h-0.5 max-w-48", figures)}>
@@ -149,12 +156,14 @@ const PeriodTable: React.FC<{
     role="region"
     aria-label={resolution === "hour" ? "Usage by hour" : "Usage by day"}
     tabIndex={0}
-    className="max-h-[28rem] overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
+    className="max-h-[min(28rem,70dvh)] overflow-auto overscroll-x-contain outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
   >
     <table className="w-full whitespace-nowrap text-left">
       <thead className="sticky top-0 z-[1]">
         <HeadRow className="bg-neutral-900">
-          <th className={cn(TH, "text-left")}>{resolution === "hour" ? "Hour" : "Day"}</th>
+          <th className={cn(TH, PINNED, "z-[2] bg-neutral-900 text-left shadow-[inset_-1px_0_0_rgb(var(--n-800)/0.8)]")}>
+            {resolution === "hour" ? "Hour" : "Day"}
+          </th>
           {view.agents.map((agent) => (
             <th key={agent} className={TH}>
               <span className="inline-flex items-center gap-1.5">
@@ -173,7 +182,7 @@ const PeriodTable: React.FC<{
         ) : (
           view.periodRows.map((row) => (
             <tr key={row.period} className={ROW}>
-              <td className={cn(TD, "text-left text-neutral-200")}>{formatPeriodLong(row.period, resolution, timeZone)}</td>
+              <td className={cn(TD, PINNED, "text-left text-neutral-200")}>{formatPeriodLong(row.period, resolution, timeZone)}</td>
               {view.agents.map((agent) => {
                 const cost = row.costByAgent[agent];
                 return (
@@ -242,7 +251,8 @@ const ProjectTable: React.FC<{ view: UsageView; figures: string }> = ({ view, fi
         <button
           type="button"
           onClick={() => setShowAll((v) => !v)}
-          className="w-full border-t border-neutral-800/60 px-3 py-2 text-left text-xs text-neutral-400 transition-colors hover:bg-neutral-800/40 hover:text-neutral-200"
+          aria-expanded={showAll}
+          className="w-full border-t border-neutral-800/60 px-3 py-2 text-left text-xs text-neutral-400 transition-colors hover:bg-neutral-800/40 hover:text-neutral-200 focus:outline-none focus-visible:bg-neutral-800/50 focus-visible:text-neutral-200 coarse:py-3"
         >
           {showAll ? "Show fewer" : `Show all ${formatCount(view.projects.length)} projects`}
         </button>

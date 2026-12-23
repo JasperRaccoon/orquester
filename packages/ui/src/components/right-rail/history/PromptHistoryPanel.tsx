@@ -286,7 +286,7 @@ function SessionHistory({
         className="flex min-h-0 flex-1 flex-col"
         {...(covered ? { inert: "", "aria-hidden": true } : {})}
       >
-        <div className="shrink-0 space-y-2 px-3 pb-2 pt-1">
+        <div className="shrink-0 space-y-2 px-3 pb-2 pt-1 short:space-y-1.5 short:pb-1.5">
           <RailSearchInput value={query} onChange={onQueryChange} placeholder={SEARCH_PLACEHOLDER} />
           <RailSegmented options={VIEW_OPTIONS} value={view} onChange={onViewChange} label="History view" />
         </div>
@@ -459,7 +459,7 @@ function FallbackNote({
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex shrink-0 items-center gap-1 rounded px-1 text-neutral-400 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+          className="inline-flex shrink-0 items-center gap-1 rounded px-1 text-neutral-400 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:-my-2 coarse:min-h-10 coarse:px-2"
         >
           <RotateCw size={11} aria-hidden />
           Retry
@@ -470,7 +470,7 @@ function FallbackNote({
 }
 
 const QUIET_BUTTON =
-  "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-neutral-500 transition-colors hover:bg-neutral-900 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-neutral-500";
+  "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-neutral-500 transition-colors hover:bg-neutral-900 hover:text-neutral-200 coarse:min-h-10 coarse:px-3 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-neutral-500";
 
 /**
  * The list's end: the first page on its way, a search paging the rest of the

@@ -8,7 +8,7 @@ import { limitFailoverText, usageLimitBannerModel } from "../../../lib/agent-cha
 import type { DockNotice } from "./ChatBannerDock";
 
 const BUTTON =
-  "ac-press inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium " +
+  "ac-press inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium coarse:h-10 coarse:px-3.5 " +
   "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 " +
   "disabled:pointer-events-none disabled:opacity-50";
 const PRIMARY = "bg-neutral-200 text-neutral-900 hover:bg-neutral-50";

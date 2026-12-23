@@ -10,7 +10,7 @@ import {
 } from "../../lib/agent-chat/status.logic";
 import { getRegistryIcon } from "../../icons";
 import { useApi } from "../../context/orquester-context";
-import { useIsDesktop } from "../../hooks";
+import { useIsDesktop, useMediaQuery } from "../../hooks";
 import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
 import {
   cachedProjectIndex,
@@ -35,6 +35,7 @@ import {
   type AgentSessionEntry
 } from "../attention";
 import { CountPill, SectionHeader } from "./parts";
+import { SIDEBAR_OVERLAY_QUERY, useSidebarOverlayOpen } from "./sidebar-view";
 import { LineageMark } from "../agent-chat/LineageMark";
 // boxes:
 import { useProjectBox } from "../boxes/surfaces/box-data";
@@ -95,7 +96,7 @@ const AgentCard: React.FC<{
         {...(canMarkUnread ? press : {})}
         aria-current={onScreen ? "page" : undefined}
         className={cn(
-          "flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left",
+          "flex w-full min-w-0 items-center gap-3 rounded-xl border px-3 py-2 text-left active:bg-neutral-800",
           LONG_PRESS_SURFACE,
           "transition-[background-color,border-color,opacity]",
           "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
@@ -112,7 +113,9 @@ const AgentCard: React.FC<{
           <span className="flex min-w-0 items-center gap-1">
             {/* A fork or a delegated task (spec 2026-10-14 §6), titled with its parent. */}
             <LineageMark lineage={entry.session.lineage} parentTitle={parentTitle} />
-            <span className="truncate text-[13px] text-neutral-100">{entry.session.title}</span>
+            <span className="min-w-0 truncate text-[13px] text-neutral-100" title={entry.session.title}>
+              {entry.session.title}
+            </span>
           </span>
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-neutral-500">
             {repo && (
@@ -120,7 +123,10 @@ const AgentCard: React.FC<{
                 <RepoIcon repoKey={repo.repoKey} size={14} />
               </span>
             )}
-            <span className="truncate">
+            <span
+              className="min-w-0 truncate"
+              title={`${entry.project.workspace ? `${entry.project.workspace} / ` : ""}${entry.project.name}`}
+            >
               {entry.project.workspace ? `${entry.project.workspace} / ` : ""}
               {entry.project.name}
             </span>
@@ -156,6 +162,7 @@ const AgentCard: React.FC<{
             }
           ]}
           onClose={() => setMenu(null)}
+          title={entry.session.title}
         />
       )}
     </>
@@ -172,8 +179,9 @@ const AgentCard: React.FC<{
  * list (see GlobalShortcutListener) — display order doesn't change it.
  *
  * "Seen" semantics: an attention episode counts as looked-at only while the
- * cards are actually on screen — on mobile, with the drawer open, since the
- * drawer stays mounted off-canvas. The count turns amber only for episodes the
+ * cards are actually on screen — on mobile, with the drawer open, and in the
+ * desktop overlay mode with the panel open, since both stay mounted while
+ * hidden. The count turns amber only for episodes the
  * user has genuinely not seen.
  */
 export const OpenedAgents: React.FC = () => {
@@ -240,8 +248,12 @@ export const OpenedAgents: React.FC = () => {
     }
   }, [api, index]);
 
-  // Mark the flagged episodes seen only while the cards are genuinely visible.
-  const contentVisible = isDesktop || drawerOpen;
+  // Mark the flagged episodes seen only while the cards are genuinely visible:
+  // the phone drawer and the overlay panel stay mounted while hidden (a
+  // collapsed docked panel unmounts this section).
+  const overlay = useMediaQuery(SIDEBAR_OVERLAY_QUERY);
+  const overlayOpen = useSidebarOverlayOpen();
+  const contentVisible = isDesktop ? !overlay || overlayOpen : drawerOpen;
   const flaggedKeyString = entries
     .filter((entry) => isFlaggedBucket(entry.bucket))
     .map(attentionKey)
@@ -305,7 +317,9 @@ export const OpenedAgents: React.FC = () => {
       {/* An index built before the workspace list loaded is empty-but-
           resolved — that's "still loading", not "no sessions". */}
       {index === null || (entries.length === 0 && workspacesLoading) ? (
-        <p className="px-2 py-1.5 text-xs text-neutral-600">Loading…</p>
+        <div role="status" aria-label="Loading agents" className="space-y-1.5">
+          <div className="h-[52px] animate-pulse rounded-xl border border-neutral-800 bg-neutral-900/60 motion-reduce:animate-none" />
+        </div>
       ) : entries.length === 0 ? (
         <p className="rounded-xl border border-dashed border-neutral-800 px-3 py-2.5 text-xs text-neutral-500">
           {index.incomplete

@@ -96,6 +96,16 @@ export function rightRailWidthOf(state: RightRailState, panel: DockPanelId): num
 const ROW_RESERVE = RIGHT_RAIL_BAR_WIDTH + RIGHT_RAIL_CONTENT_MIN;
 
 /**
+ * Whether `panel` must float over the tab content instead of docking beside
+ * it in a row `rowWidth` px wide: the row cannot hold the rail, the content's
+ * floor AND the panel's minimum width (a tablet in portrait, a phone in
+ * landscape). No (usable) measurement → it docks.
+ */
+export function rightRailDockFloats(rowWidth: number | null | undefined, panel: DockPanelId): boolean {
+  return typeof rowWidth === "number" && rowWidth > 0 && rowWidth < ROW_RESERVE + RIGHT_RAIL_WIDTH_RANGES[panel].min;
+}
+
+/**
  * The widest the dock may be DRAWN in a row `rowWidth` px wide: the maximum,
  * and never so wide that the tab content drops below `RIGHT_RAIL_CONTENT_MIN`
  * beside the dock and the rail. The content's floor wins over the dock's

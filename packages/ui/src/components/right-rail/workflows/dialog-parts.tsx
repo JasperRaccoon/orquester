@@ -17,8 +17,11 @@ export const DialogHeader: React.FC<{ title: string; subtitle?: string; onClose:
 }) => (
   <div className="flex min-h-12 shrink-0 items-center justify-between gap-3 border-b border-neutral-800 px-4 py-2">
     <div className="min-w-0">
-      <div className="truncate text-sm font-medium text-neutral-100">{title}</div>
-      {subtitle ? <div className="truncate text-xs text-neutral-500">{subtitle}</div> : null}
+      <div title={title} className="truncate text-sm font-medium text-neutral-100">
+        {title}
+      </div>
+      {/* Wraps rather than cuts: on a phone it is the only place the dialog says what it does. */}
+      {subtitle ? <div className="text-xs leading-4 text-neutral-500">{subtitle}</div> : null}
     </div>
     <ModalCloseButton onClose={onClose} />
   </div>
@@ -53,7 +56,7 @@ export const SelectField: React.FC<
       className={cn(
         "w-full appearance-none rounded-md border border-neutral-700 bg-neutral-900 pl-2.5 pr-8 text-sm text-neutral-100",
         "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 disabled:opacity-50",
-        touch ? "h-10" : "h-8",
+        touch ? "h-10 text-base" : "h-8",
         className
       )}
     >

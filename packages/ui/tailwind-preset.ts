@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+import plugin from "tailwindcss/plugin";
 
 const STEPS = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const;
 
@@ -93,13 +94,69 @@ const status = {
   }
 };
 
+/**
+ * Input- and height-aware variants. Screen width says nothing about the input:
+ * a phone in landscape is wider than `md` yet still touch-driven and short.
+ * - `coarse:` / `fine:` — primary pointer is touch / mouse (touch-target sizing).
+ * - `can-hover:` / `no-hover:` — hover-revealed controls must stay visible where
+ *   nothing can hover (`opacity-0 can-hover:group-hover:opacity-100` hides on
+ *   desktop only; `no-hover:opacity-100` reveals on touch).
+ * - `short:` — viewports under 500px tall (landscape phones): trim chrome.
+ */
+const inputVariants = plugin(({ addVariant }) => {
+  addVariant("coarse", "@media (pointer: coarse)");
+  addVariant("fine", "@media (pointer: fine)");
+  addVariant("can-hover", "@media (hover: hover)");
+  addVariant("no-hover", "@media (hover: none)");
+  addVariant("short", "@media (max-height: 500px)");
+});
+
+/**
+ * Overlay entrances, shared by the primitives (Modal, BottomSheet, Dropdown,
+ * ContextMenu): short, ease-out, and state-carrying — a layer arriving, never
+ * decoration. Always paired with `motion-reduce:animate-none` at the call site.
+ * `backwards` fill: once played, nothing is left holding a transform (which
+ * would make the layer the containing block of a `position: fixed` child, and
+ * would override a sheet's drag offset), and none scales: what is inside is
+ * measured while it animates in.
+ */
+const keyframes = {
+  "orq-fade-in": { from: { opacity: "0" }, to: { opacity: "1" } },
+  "orq-pop-in": {
+    from: { opacity: "0", transform: "translateY(6px)" },
+    to: { opacity: "1", transform: "none" }
+  },
+  "orq-menu-in": {
+    from: { opacity: "0", transform: "translateY(-4px)" },
+    to: { opacity: "1", transform: "none" }
+  },
+  "orq-menu-in-up": {
+    from: { opacity: "0", transform: "translateY(4px)" },
+    to: { opacity: "1", transform: "none" }
+  },
+  "orq-sheet-in": { from: { transform: "translateY(100%)" }, to: { transform: "none" } }
+};
+
+const animation = {
+  "fade-in": "orq-fade-in 150ms ease-out backwards",
+  "pop-in": "orq-pop-in 180ms cubic-bezier(0.16, 1, 0.3, 1) backwards",
+  "menu-in": "orq-menu-in 140ms ease-out backwards",
+  "menu-in-up": "orq-menu-in-up 140ms ease-out backwards",
+  "sheet-in": "orq-sheet-in 240ms cubic-bezier(0.16, 1, 0.3, 1) backwards",
+  /** A toast arriving in the column under the header: drops in from above. */
+  "toast-in": "orq-menu-in 200ms ease-out backwards"
+};
+
 export const orquesterPreset = {
   content: [],
   theme: {
     extend: {
-      colors: { neutral, ...status }
+      colors: { neutral, ...status },
+      keyframes,
+      animation
     }
-  }
+  },
+  plugins: [inputVariants]
 } satisfies Config;
 
 export default orquesterPreset;

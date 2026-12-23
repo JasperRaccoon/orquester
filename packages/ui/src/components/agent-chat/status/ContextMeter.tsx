@@ -83,7 +83,7 @@ export function ContextMeter({
       trigger={
         <span
           className={cn(
-            "ac-press inline-flex h-7 w-7 items-center justify-center rounded-full",
+            "ac-press inline-flex h-7 w-7 items-center justify-center rounded-full coarse:h-9 coarse:w-9",
             "text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300"
           )}
         >

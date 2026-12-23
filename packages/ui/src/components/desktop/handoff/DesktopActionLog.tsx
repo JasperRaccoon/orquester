@@ -94,7 +94,7 @@ export function DesktopActionLogPanel({
         <span className="text-neutral-600">·</span>
         <span className="tabular-nums text-neutral-500">{rows.length === 1 ? "1 action" : `${rows.length} actions`}</span>
       </div>
-      <div className="ac-scroll-thin max-h-[min(22rem,60vh)] overflow-y-auto border-t border-neutral-800/80 pb-1 pt-0.5">
+      <div className="ac-scroll-thin max-h-[min(22rem,60dvh)] overflow-y-auto border-t border-neutral-800/80 pb-1 pt-0.5">
         {rows.length === 0 ? (
           <p className="px-3 py-3 text-[12px] text-neutral-500">
             {error ?? (loaded ? "Nothing yet. An agent's clicks, typing and screenshots on this desktop show here." : "Loading…")}

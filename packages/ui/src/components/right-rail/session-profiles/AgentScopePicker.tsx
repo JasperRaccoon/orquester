@@ -63,7 +63,7 @@ export const AgentScopePicker: React.FC<{
     cn(
       "inline-flex items-center gap-1.5 rounded-full border text-xs font-medium transition-colors",
       FOCUS_RING,
-      touch ? "h-10 px-3" : "h-7 px-2.5",
+      touch ? "h-10 px-3" : "h-7 px-2.5 coarse:h-10 coarse:px-3",
       active
         ? "border-neutral-300 bg-neutral-100 text-neutral-900"
         : "border-neutral-800 bg-neutral-900/40 text-neutral-300 hover:border-neutral-700 hover:text-neutral-100"

@@ -96,7 +96,7 @@ const SecretPicker: React.FC<{ onPick: (reference: string) => void }> = ({ onPic
       ariaLabel="Insert a secret"
       triggerClassName="rounded-md"
       trigger={
-        <span className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100">
+        <span className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 [.wf-touch_&]:h-9 [.wf-touch_&]:px-2.5">
           <KeyRound size={11} />
           Secret
         </span>
@@ -136,9 +136,11 @@ const CodeModal: React.FC<{
     );
   }
   return (
-    <Modal open={open} onClose={onClose} className="h-[86vh] max-w-5xl flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-neutral-800 px-4">
-        <div className="text-sm font-medium text-neutral-100">{title}</div>
+    <Modal open={open} onClose={onClose} className="h-[86dvh] max-w-5xl flex-col">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 px-4">
+        <div className="min-w-0 truncate text-sm font-medium text-neutral-100" title={title}>
+          {title}
+        </div>
         <ModalCloseButton onClose={onClose} />
       </div>
       <div className="min-h-0 flex-1" data-keyboard-surface="" onKeyDown={(event) => event.stopPropagation()}>
@@ -178,10 +180,17 @@ const CodeBox: React.FC<{
             (invalid ? "border-danger/60" : "border-neutral-800 active:border-neutral-600")
           }
         >
-          <pre className="max-h-[168px] overflow-hidden px-3 py-2.5 font-mono text-[12px] leading-5 text-neutral-300">
-            {value.trim() ? lines.slice(0, 8).join("\n") : <span className="text-neutral-600">Empty</span>}
-          </pre>
-          <span className="absolute inset-x-0 bottom-0 flex items-end justify-between bg-gradient-to-t from-neutral-950 via-neutral-950/90 to-transparent px-3 pb-2 pt-6">
+          {/* The code, then its footer in a row of its own: a short script stays fully
+              readable instead of sitting under the Edit pill; a long one fades out. */}
+          <span className="relative block">
+            <pre className="max-h-[168px] overflow-hidden px-3 py-2.5 font-mono text-[12px] leading-5 text-neutral-300">
+              {value.trim() ? lines.slice(0, 8).join("\n") : <span className="text-neutral-600">Empty</span>}
+            </pre>
+            {lines.length > 8 && (
+              <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-neutral-950 to-transparent" />
+            )}
+          </span>
+          <span className="flex items-center justify-between gap-3 border-t border-neutral-800/70 px-3 py-2">
             <span className="text-[11.5px] text-neutral-500">{lines.length} {lines.length === 1 ? "line" : "lines"}</span>
             <span className="inline-flex h-9 items-center gap-1.5 rounded-full bg-neutral-100 px-3.5 text-[13px] font-semibold text-neutral-900">
               <Maximize2 size={13} aria-hidden /> {readOnly ? "View" : "Edit"}
@@ -210,7 +219,7 @@ const CodeBox: React.FC<{
         <ViewButton
           onClick={() => setExpanded(true)}
           className={cn(
-            "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
+            "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-10 coarse:px-2.5",
             FOCUS_RING
           )}
         >
@@ -470,7 +479,7 @@ export const ShellSettings: React.FC = () => {
                 { id: "bash", label: "bash", title: "Bash (the default)" },
                 { id: "sh", label: "sh", title: "POSIX sh — no bash-only features" }
               ]}
-              className="w-[88px]"
+              className="w-[88px] shrink-0 coarse:w-[120px]"
             />
           </FieldAnchor>
         }
@@ -728,8 +737,9 @@ export const HttpSettings: React.FC = () => {
           help={<GuideItems items={(blockGuideSection("http", "Request")?.items ?? []).filter((item) => item.term !== "body")} />}
           aside={<SecretPicker onPick={(reference) => setConfig({ url: `${config.url}${reference}` }, "url")} />}
         >
-          <div className="flex items-start gap-1.5">
-            <FieldAnchor field="config.method" className="w-[92px] shrink-0">
+          {/* The URL drops under the method when the panel is too narrow for both. */}
+          <div className="flex flex-wrap items-start gap-1.5">
+            <FieldAnchor field="config.method" className="w-[92px] shrink-0 [.wf-touch_&]:w-[112px]">
               <SelectInput
                 id={methodId}
                 value={config.method}
@@ -743,7 +753,7 @@ export const HttpSettings: React.FC = () => {
                 ))}
               </SelectInput>
             </FieldAnchor>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-[11rem] flex-1">
               <TemplateEditor
                 value={config.url}
                 onChange={(value) => setConfig({ url: value }, "url")}

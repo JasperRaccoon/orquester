@@ -81,7 +81,7 @@ export function DesktopFollowChip({ sessionId }: { sessionId: string }): React.R
           type="button"
           onClick={show}
           aria-label={`Show ${chip.title}`}
-          className="shrink-0 rounded-full bg-warn/90 px-2.5 py-0.5 text-[11.5px] font-medium text-neutral-950 transition-colors hover:bg-warn focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400"
+          className="shrink-0 rounded-full bg-warn/90 px-2.5 py-0.5 text-[11.5px] font-medium text-neutral-950 transition-colors hover:bg-warn focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 coarse:px-3 coarse:py-1.5"
         >
           Show
         </button>
@@ -90,7 +90,7 @@ export function DesktopFollowChip({ sessionId }: { sessionId: string }): React.R
           aria-label="Dismiss"
           title="Dismiss"
           onClick={() => dismiss([chip.key])}
-          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400"
+          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400 coarse:h-8 coarse:w-8"
         >
           <X size={12} aria-hidden />
         </button>

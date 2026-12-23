@@ -123,7 +123,9 @@ const OutputHandle: React.FC<{
         <div
           className={cn(
             "nodrag nopan absolute top-0 flex -translate-y-1/2 items-center",
-            quiet && "opacity-0 transition-opacity focus-within:opacity-100 group-hover/block:opacity-100 group-[.is-selected]/block:opacity-100"
+            // Revealed by hover where there is hover; always there for a finger (nothing to hover with).
+            quiet &&
+              "transition-opacity can-hover:opacity-0 focus-within:opacity-100 group-hover/block:opacity-100 group-[.is-selected]/block:opacity-100 motion-reduce:transition-none"
           )}
           style={{ left: HANDLE_HIT / 2 }}
         >
@@ -144,13 +146,15 @@ const OutputHandle: React.FC<{
               });
             }}
             className={cn(
-              "flex h-6 w-6 items-center justify-center rounded-md border border-neutral-700 bg-neutral-900 text-neutral-400",
-              "transition-colors hover:border-neutral-500 hover:bg-neutral-800 hover:text-neutral-100",
+              // A touch screen reaches past the 24 px button (`after:` widens the hit area, not the drawing).
+              "relative flex h-6 w-6 items-center justify-center rounded-md border border-neutral-700 bg-neutral-900 text-neutral-400",
+              "coarse:after:absolute coarse:after:-inset-2 coarse:after:content-['']",
+              "transition-colors hover:border-neutral-500 hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700",
               "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-400",
               hint && "wf-add-hint border-neutral-500 text-neutral-100"
             )}
           >
-            <Plus size={14} />
+            <Plus size={14} aria-hidden />
           </button>
         </div>
       ) : null}
@@ -256,8 +260,10 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockFlowNode>): React.
           {blockGlyph(node.type, blockAgent(node), 17)}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-[13px] font-semibold leading-5 text-neutral-50">{node.name}</span>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 truncate text-[13px] font-semibold leading-5 text-neutral-50" title={node.name}>
+              {node.name}
+            </span>
             {node.disabled ? (
               <span className="shrink-0 rounded bg-neutral-800 px-1 text-[10px] font-medium leading-4 text-neutral-400">Off</span>
             ) : null}

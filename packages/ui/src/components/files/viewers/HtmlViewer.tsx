@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Code2, Eye, File, Save } from "lucide-react";
+import { Code2, Eye, Save } from "lucide-react";
 import { Button } from "../../ui";
 import { Editor } from "../Editor";
+import { DirtyDot, FileHeader, HeaderNote, SaveErrorNote, ViewerMessage } from "../FileHeader";
+import { cn } from "../../../lib/cn";
 import { useFileText } from "../../../hooks";
 import { rewriteSelfAnchors } from "../../../lib/html-preview";
 
@@ -17,7 +19,7 @@ const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 export const HtmlViewer: React.FC<{ path: string; onBack: () => void }> = ({ path, onBack }) => {
   const name = baseName(path);
   const [view, setView] = useState<"preview" | "source">("preview");
-  const { content, setContent, original, truncated, state, saving, save } = useFileText(path);
+  const { content, setContent, original, truncated, state, saving, saveError, save } = useFileText(path);
   const readOnly = truncated;
   const dirty = !readOnly && content !== original;
   // Render the preview from a blob: URL so the document has a real URL: in-page
@@ -38,40 +40,50 @@ export const HtmlViewer: React.FC<{ path: string; onBack: () => void }> = ({ pat
 
   return (
     <>
-      <div className="flex h-9 items-center gap-2 border-b border-neutral-800 px-2">
-        <button
-          type="button"
-          aria-label="Back to files"
-          onClick={onBack}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 md:hidden"
-        >
-          <ArrowLeft size={15} />
-        </button>
-        <File size={13} className="text-neutral-500" />
-        <span className="truncate text-xs text-neutral-300">{name}</span>
-        {view === "source" && dirty && (
-          <span className="h-1.5 w-1.5 rounded-full bg-neutral-300" title="Unsaved changes" />
+      <FileHeader
+        path={path}
+        onBack={onBack}
+        status={(compact) => (
+          <>
+            {view === "source" && dirty && <DirtyDot />}
+            {dirty && saveError && <SaveErrorNote compact={compact} message={saveError} />}
+            {truncated && (
+              <HeaderNote compact={compact} short="partial">
+                truncated · read-only
+              </HeaderNote>
+            )}
+          </>
         )}
-        {truncated && <span className="text-[10px] text-neutral-600">(truncated)</span>}
-        <div className="flex-1" />
-        {view === "source" && state === "idle" && !readOnly && (
-          <Button size="sm" variant="outline" disabled={!dirty || saving} onClick={() => void save()}>
-            <Save size={13} />
-            {saving ? "Saving…" : "Save"}
-          </Button>
+        actions={(compact) => (
+          <>
+            {view === "source" && state === "idle" && !readOnly && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!dirty || saving}
+                onClick={() => void save()}
+                aria-label={saving ? "Saving…" : "Save"}
+                title="Save (Ctrl+S / ⌘S)"
+                className="shrink-0"
+              >
+                <Save size={13} aria-hidden />
+                {!compact && (saving ? "Saving…" : "Save")}
+              </Button>
+            )}
+            <div role="group" aria-label="View" className="flex shrink-0 items-center overflow-hidden rounded-md border border-neutral-700">
+              <ToggleButton active={view === "preview"} label="Preview" compact={compact} onClick={() => setView("preview")}>
+                <Eye size={13} aria-hidden />
+              </ToggleButton>
+              <ToggleButton active={view === "source"} label="Source" compact={compact} onClick={() => setView("source")}>
+                <Code2 size={13} aria-hidden />
+              </ToggleButton>
+            </div>
+          </>
         )}
-        <div className="flex items-center overflow-hidden rounded-md border border-neutral-700">
-          <ToggleButton active={view === "preview"} label="Preview" onClick={() => setView("preview")}>
-            <Eye size={13} />
-          </ToggleButton>
-          <ToggleButton active={view === "source"} label="Source" onClick={() => setView("source")}>
-            <Code2 size={13} />
-          </ToggleButton>
-        </div>
-      </div>
+      />
       <div className="min-h-0 flex-1 overflow-hidden">
-        {state === "loading" && <p className="p-3 text-xs text-neutral-600">Loading…</p>}
-        {state === "error" && <p className="p-3 text-xs text-danger">Could not read file.</p>}
+        {state === "loading" && <ViewerMessage>Loading…</ViewerMessage>}
+        {state === "error" && <ViewerMessage tone="error">Could not read this file. It may have been moved or deleted.</ViewerMessage>}
         {state === "idle" && view === "preview" && blobUrl && (
           <iframe
             // Empty sandbox: no scripts, forms, popups, plugins, or same-origin
@@ -95,20 +107,24 @@ export const HtmlViewer: React.FC<{ path: string; onBack: () => void }> = ({ pat
 const ToggleButton: React.FC<{
   active: boolean;
   label: string;
+  /** Icon only, for a narrow header (the label stays the tooltip and accessible name). */
+  compact: boolean;
   onClick: () => void;
   children: React.ReactNode;
-}> = ({ active, label, onClick, children }) => (
+}> = ({ active, label, compact, onClick, children }) => (
   <button
     type="button"
     aria-label={label}
+    aria-pressed={active}
     title={label}
     onClick={onClick}
-    className={
-      "flex h-7 items-center gap-1 px-2 text-[11px] transition-colors " +
-      (active ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:bg-neutral-900")
-    }
+    className={cn(
+      "flex h-7 items-center gap-1 px-2 text-[11px] transition-colors coarse:h-9 coarse:px-3",
+      "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500",
+      active ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200"
+    )}
   >
     {children}
-    {label}
+    {!compact && label}
   </button>
 );

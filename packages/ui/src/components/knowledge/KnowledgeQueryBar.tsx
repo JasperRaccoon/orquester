@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Loader2, Search, X } from "lucide-react";
 import type { KnowledgeFacetCount, KnowledgeFacetsRequest, KnowledgeFacetsResponse, KnowledgeSearchSort } from "@orquester/api";
 
-import { Button, Dropdown } from "../ui";
+import { AdaptiveMenu, Button } from "../ui";
 import { SegmentedControl } from "../settings/primitives";
 import { cn } from "../../lib/cn";
 import { useKnowledgeState } from "../../lib/knowledge/store";
@@ -89,7 +89,7 @@ const FacetOptions: React.FC<{
       ) : options.length === 0 ? (
         <p className="px-2 py-1.5 text-xs italic text-neutral-500">Nothing to filter by here.</p>
       ) : (
-        <ul className="max-h-72 overflow-y-auto">
+        <ul className="max-h-72 overflow-y-auto overscroll-contain short:max-h-[50dvh]">
           {options.map((option) => {
             const on = filterHas(query.filters, field, option.value);
             return (
@@ -99,7 +99,7 @@ const FacetOptions: React.FC<{
                   aria-pressed={on}
                   onClick={() => onQueryChange(toggleFilterValue(query, field, option.value))}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12.5px]",
+                    "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12.5px] transition-colors coarse:py-2.5",
                     "focus:outline-none focus-visible:bg-neutral-800",
                     on ? "text-neutral-100" : "text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100"
                   )}
@@ -110,7 +110,9 @@ const FacetOptions: React.FC<{
                   >
                     {on && <Check size={10} strokeWidth={3} />}
                   </span>
-                  <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                  <span className="min-w-0 flex-1 truncate" title={option.label}>
+                    {option.label}
+                  </span>
                   <span className="shrink-0 text-[11px] tabular-nums text-neutral-500">{option.count}</span>
                 </button>
               </li>
@@ -124,7 +126,7 @@ const FacetOptions: React.FC<{
           <button
             type="button"
             onClick={() => onQueryChange(clearFilterField(query, field))}
-            className="w-full rounded px-2 py-1.5 text-left text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:bg-neutral-800"
+            className="w-full rounded px-2 py-1.5 text-left text-xs text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:bg-neutral-800 coarse:py-2.5"
           >
             Any {facetFieldLabel(field).toLowerCase()}
           </button>
@@ -143,15 +145,17 @@ const FilterChip: React.FC<{
 }> = ({ api, collection, query, field, onQueryChange }) => {
   const active = (query.filters[field]?.length ?? 0) > 0;
   return (
-    <Dropdown
+    // A bottom sheet on a phone, where a 16rem popover's rows are small to hit.
+    <AdaptiveMenu
       role="dialog"
       ariaLabel={`Filter by ${facetFieldLabel(field).toLowerCase()}`}
+      title={`Filter by ${facetFieldLabel(field).toLowerCase()}`}
       focusOnOpen
       width="w-64"
       trigger={
         <span
           className={cn(
-            "inline-flex max-w-[12rem] items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11.5px] max-md:min-h-8 max-md:px-3",
+            "inline-flex max-w-[12rem] items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11.5px] transition-colors coarse:min-h-8 coarse:px-3",
             active ? "border-neutral-500 bg-neutral-800 text-neutral-100" : "border-neutral-700 text-neutral-400 hover:border-neutral-600 hover:text-neutral-200"
           )}
         >
@@ -161,22 +165,22 @@ const FilterChip: React.FC<{
       }
     >
       <FacetOptions api={api} collection={collection} query={query} field={field} onQueryChange={onQueryChange} />
-    </Dropdown>
+    </AdaptiveMenu>
   );
 };
 
 const ExampleChip: React.FC<{ label: string; title: string | null | undefined; onRemove: () => void }> = ({ label, title, onRemove }) => {
   const name = title === undefined ? "…" : title === null ? "an entry that cannot be read" : title || "Untitled";
   return (
-    <span className="inline-flex max-w-[18rem] items-center gap-1 rounded-full border border-neutral-700 bg-neutral-900 py-0.5 pl-2.5 pr-1 text-[11.5px] text-neutral-300">
-      <span className="truncate">
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-neutral-700 bg-neutral-900 py-0.5 pl-2.5 pr-1 text-[11.5px] text-neutral-300 sm:max-w-[18rem]">
+      <span className="min-w-0 truncate" title={`${label} ${name}`}>
         <span className="text-neutral-500">{label}</span> {name}
       </span>
       <button
         type="button"
         aria-label={`Remove “${label} ${name}”`}
         onClick={onRemove}
-        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-700 hover:text-neutral-100 max-md:h-7 max-md:w-7"
+        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-700 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:h-7 coarse:w-7"
       >
         <X size={10} />
       </button>
@@ -260,9 +264,9 @@ export const KnowledgeQueryBar: React.FC<KnowledgeQueryBarProps> = ({ api, colle
   const examples = query.similarTo.length + query.unlike.length > 0;
 
   return (
-    <div className="shrink-0 space-y-2 border-b border-neutral-800 px-4 py-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[12rem] flex-1 basis-64">
+    <div className="shrink-0 space-y-2 border-b border-neutral-800 px-4 py-2 short:space-y-1.5 short:py-1.5 [@container(width<40rem)]:px-3">
+      <div className="flex flex-wrap items-center gap-2 short:gap-1.5">
+        <div className="relative min-w-[12rem] flex-1 basis-64 short:min-w-[9rem] short:basis-40">
           <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
           <input
             ref={inputRef}
@@ -289,7 +293,8 @@ export const KnowledgeQueryBar: React.FC<KnowledgeQueryBarProps> = ({ api, colle
                 onFocusResults();
               }
             }}
-            className="h-8 w-full rounded-md border border-neutral-700 bg-neutral-900 pl-8 pr-7 text-[13px] text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
+            // 16 px text on a phone: iOS zooms into a smaller field.
+            className="h-8 w-full text-ellipsis rounded-md border border-neutral-700 bg-neutral-900 pl-8 pr-8 text-[13px] text-neutral-100 transition-colors placeholder:text-neutral-500 hover:border-neutral-600 focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-1 focus-visible:ring-neutral-500 max-sm:text-base coarse:h-10"
           />
           {text && (
             <button
@@ -299,16 +304,20 @@ export const KnowledgeQueryBar: React.FC<KnowledgeQueryBarProps> = ({ api, colle
                 commit("");
                 inputRef.current?.focus();
               }}
-              className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 hover:text-neutral-200"
+              className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:right-0.5 coarse:h-9 coarse:w-9"
             >
               <X size={12} />
             </button>
           )}
         </div>
-        {/* The filters, sort and Clear: on a wide bar they flow beside the search; on a phone they
-            are one line under it that scrolls sideways. */}
-        <div className={cn("flex min-w-0 basis-full items-center gap-2 md:contents", PHONE_CHIP_ROW)}>
-          <div role="group" aria-label="Filters" className="flex flex-wrap items-center gap-1.5 max-md:shrink-0 max-md:flex-nowrap">
+        {/* The filters, sort and Clear: on a wide bar they flow beside the search; where the view is
+            narrow they are one line under it that scrolls sideways. */}
+        <div className={cn("flex min-w-0 basis-full items-center gap-2 [@container(width>=40rem)]:contents", PHONE_CHIP_ROW)}>
+          <div
+            role="group"
+            aria-label="Filters"
+            className="flex flex-wrap items-center gap-1.5 [@container(width<40rem)]:shrink-0 [@container(width<40rem)]:flex-nowrap"
+          >
             {KNOWLEDGE_FACET_FIELDS.map((field) => (
               <FilterChip key={field} api={api} collection={collection} query={query} field={field} onQueryChange={onQueryChange} />
             ))}
@@ -325,7 +334,7 @@ export const KnowledgeQueryBar: React.FC<KnowledgeQueryBarProps> = ({ api, colle
             <Button
               size="sm"
               variant="ghost"
-              className="shrink-0 max-md:min-h-8"
+              className="shrink-0"
               onClick={() => {
                 setText("");
                 sent.current = "";
@@ -338,7 +347,7 @@ export const KnowledgeQueryBar: React.FC<KnowledgeQueryBarProps> = ({ api, colle
         </div>
       </div>
       {examples && (
-        <div role="group" aria-label="More like this" className="flex flex-wrap items-center gap-1.5">
+        <div role="group" aria-label="More like this" className="flex min-w-0 flex-wrap items-center gap-1.5">
           {query.similarTo.map((id) => (
             <ExampleChip key={`like:${id}`} label="Like:" title={titleOf(id)} onRemove={() => onQueryChange(withoutExample(query, id))} />
           ))}

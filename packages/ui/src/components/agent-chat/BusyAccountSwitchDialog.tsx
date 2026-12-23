@@ -73,7 +73,7 @@ export function BusyAccountSwitchDialog({
     <Modal open={open} onClose={onClose} className="max-w-md" ariaLabel={`Switch to ${accountLabel}`}>
       <div className="w-full overflow-y-auto p-5">
         <div className="mb-3 flex items-center gap-2">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-warning-500/10 text-warning">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-warn-soft/40 text-warn">
             <AlertTriangle size={16} aria-hidden />
           </span>
           <p className="min-w-0 text-sm font-medium text-neutral-100">

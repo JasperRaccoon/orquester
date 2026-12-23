@@ -140,7 +140,7 @@ const MachineRow: React.FC<{ box: BoxSummary; now: number; onPairing: (pairing: 
           Device simulators, and what agents may do on {name}, are set in Settings → Machines.
           <button
             type="button"
-            className="inline-flex items-center gap-1 text-neutral-300 underline-offset-2 hover:underline"
+            className="inline-flex items-center gap-1 rounded text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500 coarse:py-2"
             aria-label={`Open ${name} in Settings → Machines`}
             onClick={() => openSettings("machines")}
           >
@@ -149,7 +149,7 @@ const MachineRow: React.FC<{ box: BoxSummary; now: number; onPairing: (pairing: 
         </p>
       )}
       {notice && <p className="text-xs text-neutral-400">{notice}</p>}
-      {error && <p className="text-xs text-danger">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">{error}</p>}
       <ConfirmDialog
         open={confirm}
         title={box.state === "pairing" ? `Cancel pairing ${name}?` : `Remove ${name}?`}
@@ -212,14 +212,15 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
 
   return (
     <Modal open onClose={onClose} className="max-w-xl">
-      <div className="flex w-full flex-col">
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-neutral-800 px-4">
-          <span className="text-sm font-medium text-neutral-100">
+      <div className="flex min-h-0 w-full flex-col">
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 px-4">
+          <span className="min-w-0 truncate text-sm font-medium text-neutral-100">
             {pairing ? `Pair ${pairing.box.byo?.name ?? "your machine"}` : "Add your machine"}
           </span>
           <ModalCloseButton onClose={onClose} />
         </div>
-        <div className="space-y-4 p-4">
+        {/* Scrolls inside the dialog: a landscape phone is shorter than the pairing steps. */}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
           {!pairing ? (
             <>
               <FormField label="Kind">
@@ -309,7 +310,7 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
               </div>
             </>
           )}
-          {error && <p className="text-xs text-danger">{error}</p>}
+          {error && <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">{error}</p>}
         </div>
       </div>
     </Modal>
@@ -327,12 +328,14 @@ const PairingCommand: React.FC<{ command: string; windows: boolean }> = ({ comma
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-neutral-300">{windows ? "Run this in PowerShell as Administrator on the PC" : "Run this on the machine"}</span>
+        <span className="min-w-0 text-xs font-medium text-neutral-300">
+          {windows ? "Run this in PowerShell as Administrator on the PC" : "Run this on the machine"}
+        </span>
         <Button size="sm" variant="ghost" aria-label="Copy the pairing command" onClick={() => void copyText(command).then((ok) => setCopied(ok))}>
           {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "Copied" : "Copy"}
         </Button>
       </div>
-      <pre className="overflow-x-auto rounded-md border border-neutral-800 bg-neutral-950 px-3 py-2 text-[11px] leading-relaxed text-neutral-200">
+      <pre className="max-h-48 overflow-auto overscroll-contain rounded-md border border-neutral-800 bg-neutral-950 px-3 py-2 text-[11px] leading-relaxed text-neutral-200">
         <code>{command}</code>
       </pre>
     </div>

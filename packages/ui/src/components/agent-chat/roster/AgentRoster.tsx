@@ -195,7 +195,7 @@ export function AgentRoster({
           *layout* viewport, so with the soft keyboard up 40vh would be most of
           what the user can actually see. */}
       {collapsed ? null : (
-      <div className="ac-scroll-thin flex max-h-[min(40vh,18rem)] min-h-0 flex-col gap-1 overflow-y-auto px-1.5 py-1">
+      <div className="ac-scroll-thin flex max-h-[min(40dvh,18rem)] min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain px-1.5 py-1 short:max-h-[min(30dvh,8rem)]">
         {main && visuals ? (
           <RosterMainRow
             title={main.title ?? "main"}
@@ -288,7 +288,7 @@ export function AgentRoster({
       )}
 
       {showFooter ? (
-        <footer className="flex h-6 shrink-0 items-center gap-2 px-2 font-mono text-[11px] text-neutral-500">
+        <footer className="flex h-6 min-w-0 shrink-0 items-center gap-2 px-2 font-mono text-[11px] text-neutral-500 coarse:h-10">
           {onCollapsedChange ? (
             <button
               type="button"
@@ -296,7 +296,7 @@ export function AgentRoster({
               aria-expanded={!collapsed}
               title={collapsed ? "Show the agents" : "Hide the agents"}
               className={cn(
-                "ac-press -ml-1 inline-flex min-w-0 items-center gap-1 rounded px-1 py-0.5",
+                "ac-press -ml-1 inline-flex min-w-0 items-center gap-1 rounded px-1 py-0.5 coarse:px-2 coarse:py-2.5",
                 "hover:bg-neutral-800/40 hover:text-neutral-300 focus:outline-none",
                 "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
               )}
@@ -330,7 +330,7 @@ export function AgentRoster({
               onClick={() => onExpandedChange(!expanded)}
               aria-expanded={expanded}
               className={cn(
-                "ac-press -ml-1 inline-flex items-center gap-1 rounded px-1 py-0.5",
+                "ac-press -ml-1 inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 coarse:px-2 coarse:py-2.5",
                 "hover:bg-neutral-800/40 hover:text-neutral-300 focus:outline-none",
                 "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-500"
               )}
@@ -345,7 +345,7 @@ export function AgentRoster({
               </span>
             </button>
           ) : null}
-          <span className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
+          <span className="ml-auto flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap">
             {delegatePill ? (
               <span
                 data-delegate-pill="true"
@@ -366,7 +366,7 @@ export function AgentRoster({
               <span className="ac-tabular">{panel.idleCount} idle</span>
             ) : null}
             {panel.totalTokens > 0 ? (
-              <span className="ac-tabular">Σ {formatSubagentTokenCount(panel.totalTokens)} tok</span>
+              <span className="ac-tabular hidden min-[380px]:inline">Σ {formatSubagentTokenCount(panel.totalTokens)} tok</span>
             ) : null}
           </span>
         </footer>

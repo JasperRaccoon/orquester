@@ -109,14 +109,15 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
       <Modal open={open && !confirmDelete} onClose={onClose} className="max-w-md">
         <form
           aria-label={collection ? "Edit collection" : "New collection"}
-          className="w-full space-y-4 p-5"
+          // Scrolls inside the dialog where the screen is short (the dialog clips what overflows it).
+          className="w-full space-y-4 overflow-y-auto overscroll-contain p-5 short:space-y-3 short:p-4"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
           }}
         >
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-medium text-neutral-100">{collection ? "Edit collection" : "New collection"}</h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="min-w-0 truncate text-sm font-medium text-neutral-100">{collection ? "Edit collection" : "New collection"}</h2>
             <ModalCloseButton onClose={onClose} />
           </div>
           <div className="space-y-1.5">
@@ -147,7 +148,7 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
               {form.description.trim().length}/{KNOWLEDGE_COLLECTION_DESCRIPTION_MAX}
             </p>
           </div>
-          <div role="radiogroup" aria-label="Colour" className="flex items-center gap-2">
+          <div role="radiogroup" aria-label="Colour" className="flex flex-wrap items-center gap-2 coarse:gap-2.5">
             <span className="mr-1 text-xs font-medium text-neutral-300">Colour</span>
             {KNOWLEDGE_COLORS.map((color, i) => (
               <button
@@ -158,7 +159,8 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
                 aria-label={`Colour ${i + 1}`}
                 onClick={() => setForm((f) => ({ ...f, color }))}
                 className={cn(
-                  "h-5 w-5 rounded-full ring-offset-2 ring-offset-neutral-900 transition-shadow",
+                  "h-5 w-5 rounded-full ring-offset-2 ring-offset-neutral-900 transition-shadow coarse:h-8 coarse:w-8",
+                  "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400",
                   form.color === color ? "ring-2 ring-neutral-300" : "hover:ring-1 hover:ring-neutral-600"
                 )}
                 style={{ backgroundColor: knowledgeColorCss(color) }}
@@ -167,7 +169,7 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
           </div>
           {touched && invalid && <ErrorLine>{invalid}</ErrorLine>}
           {error && <ErrorLine>{error}</ErrorLine>}
-          <div className="flex items-center gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2 pt-1">
             {collection && (
               <Button type="button" size="sm" variant="ghost" className="text-danger hover:text-danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
                 <Trash2 size={12} /> Delete

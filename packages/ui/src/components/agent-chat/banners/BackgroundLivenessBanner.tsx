@@ -58,7 +58,7 @@ export function BackgroundLivenessBanner({
           onClick={onStop}
           data-background-stop="true"
           className={cn(
-            "ac-press inline-flex h-6 items-center rounded-md px-2 text-[11px] font-medium",
+            "ac-press inline-flex h-6 items-center rounded-md px-2 text-[11px] font-medium coarse:h-10 coarse:px-3 coarse:text-xs",
             "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100",
             "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
             "disabled:pointer-events-none disabled:opacity-50"

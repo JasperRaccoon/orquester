@@ -178,7 +178,7 @@ export const ProfileSettingsDialog: React.FC<{
    */
   onSubmit: (form: ProfileSettingsForm, base: SessionProfileDetail | null) => Promise<string | null>;
 }> = ({ open, ...props }) => (
-  <Modal open={open} onClose={props.onCancel} className="max-w-md">
+  <Modal open={open} onClose={props.onCancel} className="max-h-[calc(100dvh-1.5rem)] max-w-md sm:max-h-[90dvh]">
     {open ? <SettingsBody {...props} /> : null}
   </Modal>
 );
@@ -218,15 +218,19 @@ const SettingsBody: React.FC<{
   };
 
   return (
-    <form onSubmit={(event) => void submit(event)} className="flex max-h-[90vh] w-full flex-col" aria-label="Profile settings">
-      <header className="flex shrink-0 items-center gap-3 border-b border-neutral-800 px-4 py-3">
+    <form
+      onSubmit={(event) => void submit(event)}
+      className="flex max-h-[calc(100dvh-1.5rem)] w-full min-w-0 flex-col sm:max-h-[90dvh]"
+      aria-label="Profile settings"
+    >
+      <header className="flex shrink-0 items-center gap-3 border-b border-neutral-800 px-4 py-3 short:py-2">
         <ProfileIcon icon={form.icon.trim() || undefined} size="md" />
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-neutral-50">
           {mode === "create" ? "New Agent Profile" : "Profile settings"}
         </h2>
         <ModalCloseButton onClose={onCancel} />
       </header>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 short:py-3">
         <div className="space-y-1.5">
           <label htmlFor={`${ids}-name`} className="text-xs font-medium text-neutral-300">
             Name <span className="text-neutral-500">*</span>
@@ -241,7 +245,7 @@ const SettingsBody: React.FC<{
               if (focusName) event.currentTarget.select();
             }}
             onChange={(event) => change({ name: event.target.value })}
-            className={cn(sheet && "h-10 text-base")}
+            className={cn(sheet ? "h-10 text-base" : "coarse:h-10 coarse:text-base")}
           />
         </div>
         <div className="space-y-1.5">
@@ -259,8 +263,8 @@ const SettingsBody: React.FC<{
                 className={cn(
                   "flex items-center justify-center rounded-md text-[15px] transition-colors",
                   "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-                  sheet ? "h-10 w-10" : "h-8 w-8",
-                  form.icon.trim() === preset ? "bg-neutral-700 ring-1 ring-neutral-500" : "hover:bg-neutral-800"
+                  sheet ? "h-10 w-10" : "h-8 w-8 coarse:h-10 coarse:w-10",
+                  form.icon.trim() === preset ? "bg-neutral-700 ring-1 ring-neutral-500" : "hover:bg-neutral-800 active:bg-neutral-800"
                 )}
               >
                 {preset}
@@ -273,7 +277,7 @@ const SettingsBody: React.FC<{
               placeholder="Other"
               aria-label="Icon"
               onChange={(event) => change({ icon: event.target.value })}
-              className={cn("w-20", sheet && "h-10 text-base")}
+              className={cn("w-20", sheet ? "h-10 text-base" : "coarse:h-10 coarse:text-base")}
             />
           </div>
         </div>
@@ -291,7 +295,7 @@ const SettingsBody: React.FC<{
             className={cn(
               "w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-sm text-neutral-100 placeholder:text-neutral-500",
               "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500",
-              sheet && "text-base"
+              sheet ? "text-base" : "coarse:text-base"
             )}
           />
         </div>
@@ -302,7 +306,7 @@ const SettingsBody: React.FC<{
           </p>
           {SESSION_PROFILE_AGENTS.map((agent) => (
             <div key={agent} className="flex items-center justify-between gap-3">
-              <span className="text-[13px] text-neutral-200">{agentLabel(agent)}</span>
+              <span className="min-w-0 truncate text-[13px] text-neutral-200">{agentLabel(agent)}</span>
               <RailSwitch
                 checked={form.settings.hideBuiltinSkills[agent]}
                 sheet={sheet}
@@ -331,17 +335,17 @@ const SettingsBody: React.FC<{
           onGraphsChange={(next) => change({ settings: { ...form.settings, knowledgeGraphs: next } })}
         />
       </div>
-      <footer className="shrink-0 space-y-2 border-t border-neutral-800 px-4 py-3">
+      <footer className="shrink-0 space-y-2 border-t border-neutral-800 px-4 py-3 short:py-2">
         {error ? (
-          <p role="alert" className="text-xs text-danger">
+          <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">
             {error}
           </p>
         ) : null}
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={onCancel} className={cn(sheet && "h-10")}>
+          <Button type="button" variant="ghost" size="sm" onClick={onCancel} className={cn(sheet ? "h-10 flex-1" : "coarse:h-10")}>
             Cancel
           </Button>
-          <Button type="submit" size="sm" disabled={busy || problem !== null} className={cn(sheet && "h-10")}>
+          <Button type="submit" size="sm" disabled={busy || problem !== null} className={cn(sheet ? "h-10 flex-1" : "coarse:h-10")}>
             {busy ? "Saving…" : mode === "create" ? "Create profile" : "Save"}
           </Button>
         </div>
@@ -353,7 +357,7 @@ const SettingsBody: React.FC<{
 /** One collection's checkbox; `whole`: its graph is selected whole, so it is shown ticked and cannot be unticked alone. */
 const CollectionTick: React.FC<{ collection: KnowledgeCollectionView; checked: boolean; whole?: boolean; onChange: (on: boolean) => void }> = ({ collection, checked, whole = false, onChange }) => (
   <li>
-    <label className={cn("flex items-start gap-2 rounded-md px-1 py-1", whole ? "opacity-60" : "cursor-pointer hover:bg-neutral-800/50")}>
+    <label className={cn("flex items-start gap-2 rounded-md px-1 py-1 coarse:py-2", whole ? "opacity-60" : "cursor-pointer hover:bg-neutral-800/50")}>
       <input
         type="checkbox"
         data-knowledge-collection={collection.id}
@@ -364,8 +368,8 @@ const CollectionTick: React.FC<{ collection: KnowledgeCollectionView; checked: b
       />
       <CollectionDot color={collection.color} className="mt-[5px]" />
       <span className="min-w-0">
-        <span className="block truncate text-[13px] text-neutral-200">{collection.name}</span>
-        {collection.description ? <span className="block text-[11px] leading-4 text-neutral-500">{collection.description}</span> : null}
+        <span title={collection.name} className="block truncate text-[13px] text-neutral-200">{collection.name}</span>
+        {collection.description ? <span className="block text-[11px] leading-4 text-neutral-500 [overflow-wrap:anywhere]">{collection.description}</span> : null}
       </span>
     </label>
   </li>
@@ -373,7 +377,7 @@ const CollectionTick: React.FC<{ collection: KnowledgeCollectionView; checked: b
 
 /** "Whole graph": every collection of it, the ones created later too, and its Unfiled entries. */
 const WholeGraphTick: React.FC<{ graph: KnowledgeGraphView; checked: boolean; onChange: (on: boolean) => void }> = ({ graph, checked, onChange }) => (
-  <label className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 hover:bg-neutral-800/50">
+  <label className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 hover:bg-neutral-800/50 coarse:py-2">
     <input
       type="checkbox"
       data-knowledge-graph={graph.id}
@@ -459,7 +463,7 @@ const KnowledgeSection: React.FC<{
           return (
             <section key={graph.id} data-knowledge-graph-group={graph.id} aria-label={graph.name} className="space-y-0.5">
               <h3 className="flex items-baseline gap-1.5 px-1 text-[12px] font-medium text-neutral-300">
-                <span className="truncate">{graph.name}</span>
+                <span title={graph.name} className="min-w-0 truncate">{graph.name}</span>
                 {!graph.globalChats && <span className="shrink-0 text-[11px] font-normal text-neutral-500">· private</span>}
               </h3>
               <WholeGraphTick graph={graph} checked={whole} onChange={(value) => toggleGraph(graph.id, value)} />

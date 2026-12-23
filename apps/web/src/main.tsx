@@ -15,6 +15,21 @@ import "./styles.css";
 
 registerServiceWorker();
 
+// iOS Safari zooms the page into any focused field under 16px and leaves it
+// zoomed, which pushes the app shell off-screen. `maximum-scale=1` stops that
+// auto-zoom only: iOS still lets the user pinch-zoom (it ignores the cap for
+// gestures since iOS 10). Elsewhere the cap would also block pinch-zoom, so it
+// is added for iOS alone — iPadOS reports itself as a Mac with touch.
+const isIos =
+  /iP(hone|od|ad)/.test(navigator.userAgent) ||
+  (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
+if (isIos) {
+  const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  if (viewport && !viewport.content.includes("maximum-scale")) {
+    viewport.content = `${viewport.content}, maximum-scale=1`;
+  }
+}
+
 // A workflow run's notification opened a fresh window on `/?workflow=…&run=…`:
 // the app opens it once it is connected; the address bar drops the link so a
 // reload does not open it again.

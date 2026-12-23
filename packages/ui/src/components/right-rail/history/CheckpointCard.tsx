@@ -41,12 +41,23 @@ function rewindConfirmText(origin: CheckpointOrigin): string {
   return origin.kind === "plan" ? STARTED_BY_PLAN : STARTED_BY_UNLISTED;
 }
 
-/** What opened the checkpoint's turn, in one line. */
-function OriginLine({ origin }: { origin: CheckpointOrigin }): React.ReactElement {
+/**
+ * What opened the checkpoint's turn: one line on the closed card (its tooltip
+ * the whole preview), up to three on the open one — a touch screen has no
+ * hover to read the rest with.
+ */
+function OriginLine({ origin, expanded }: { origin: CheckpointOrigin; expanded: boolean }): React.ReactElement {
   if (origin.kind === "prompt") {
+    const preview = previewText(origin.prompt.text);
     return (
-      <span className="mt-0.5 block truncate text-xs leading-5 text-neutral-400">
-        {previewText(origin.prompt.text)}
+      <span
+        title={expanded ? undefined : preview}
+        className={cn(
+          "mt-0.5 block text-xs leading-5 text-neutral-400",
+          expanded ? "line-clamp-3 [overflow-wrap:anywhere]" : "truncate"
+        )}
+      >
+        {preview}
       </span>
     );
   }
@@ -157,7 +168,7 @@ function CheckpointCardView(props: CheckpointCardViewProps): React.ReactElement 
             <ChevronUp size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
           ) : null}
         </span>
-        <OriginLine origin={entry.origin} />
+        <OriginLine origin={entry.origin} expanded={expanded} />
       </button>
       {expanded ? (
         <div className="space-y-2 px-3 pb-3">

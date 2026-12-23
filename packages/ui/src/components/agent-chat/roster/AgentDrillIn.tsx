@@ -257,12 +257,12 @@ export function AgentDrillIn({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-neutral-950" data-agent-drill-in={agentId}>
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-neutral-800 px-2">
+      <header className="flex h-9 min-w-0 shrink-0 items-center gap-2 border-b border-neutral-800 px-2 coarse:h-12">
         <button
           type="button"
           onClick={onBack}
           className={cn(
-            "ac-press inline-flex h-6 items-center gap-1.5 rounded-md px-1.5 text-xs",
+            "ac-press inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs coarse:h-10 coarse:px-2.5",
             "text-neutral-500 hover:bg-neutral-800 hover:text-neutral-100",
             "focus:outline-none focus-visible:ring-1 focus-visible:ring-neutral-500"
           )}
@@ -271,20 +271,21 @@ export function AgentDrillIn({
           <span>Back</span>
         </button>
         <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-xs">
-          <span className="shrink-0 text-neutral-500">Agents</span>
-          <span aria-hidden className="shrink-0 text-neutral-600">/</span>
+          {/* Below `sm` the trail gives its width to the agent's name. */}
+          <span className="hidden shrink-0 text-neutral-500 sm:inline">Agents</span>
+          <span aria-hidden className="hidden shrink-0 text-neutral-600 sm:inline">/</span>
           <Icon size={13} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
-          <span className="min-w-0 truncate font-medium text-neutral-200">
+          <span className="min-w-0 truncate font-medium text-neutral-200" title={agent?.title ?? agentId}>
             {agent?.title ?? agentId}
           </span>
         </nav>
         {current && agent && visuals ? (
           <span
-            className="ml-auto flex shrink-0 items-center gap-2 font-mono text-[11px] text-neutral-500"
+            className="ml-auto flex min-w-0 max-w-[50%] shrink items-center gap-2 font-mono text-[11px] text-neutral-500"
             data-drill-in-status=""
           >
             <StatusDot tone={visuals.tone} size="xs" pulse={visuals.pulse} label={statusText} />
-            <span>{statusText}</span>
+            <span className="min-w-0 truncate" title={statusText}>{statusText}</span>
             <ElapsedTicker
               startedAt={agent.startedAt}
               endedAt={agent.completedAt}
@@ -310,7 +311,7 @@ export function AgentDrillIn({
         // items are still in the thread. Say so, and keep showing them — under
         // the remembered row's title, if one was seen, never its status.
         <div className="shrink-0 border-b border-neutral-800 px-3 py-2 sm:px-5">
-          <p className="mx-auto w-full max-w-3xl text-sm italic text-neutral-600">
+          <p className="mx-auto w-full max-w-3xl text-sm italic text-neutral-500">
             This agent is no longer in the thread&apos;s roster.
           </p>
         </div>
