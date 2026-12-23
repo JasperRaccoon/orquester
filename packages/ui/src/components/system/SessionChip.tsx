@@ -34,9 +34,9 @@ export const SessionChip: React.FC<{ sessionId: string; className?: string }> = 
         jumpToProject({ project, sessionId });
       }}
       className={cn(
-        "inline-flex max-w-[10rem] items-center gap-1 rounded bg-neutral-800/80 px-1.5 py-0.5 coarse:px-2 coarse:py-1.5",
-        "text-micro text-neutral-300 transition-colors hover:bg-neutral-700 hover:text-neutral-100",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
+        "inline-flex max-w-[10rem] items-center gap-1 rounded bg-neutral-800 px-1.5 py-0.5 coarse:px-2 coarse:py-1.5",
+        "text-micro text-neutral-300 transition-colors active:bg-neutral-700 can-hover:hover:bg-neutral-700 can-hover:hover:text-neutral-100",
+        "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
         className
       )}
     >

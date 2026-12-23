@@ -1,19 +1,21 @@
 /**
  * One block of a run, in detail (spec §7.3 — the inspector in Runs mode, a
- * step's sheet on a phone): its state, timing and attempts; for an agent the
+ * step's sheet on a phone): its state, timing and attempts; why it failed,
+ * before anything else; for an agent the
  * account decision (the pick and every skip with its reason), the hops
  * ("claude/a → usage limit (resets 22:40) → claude/b → finished"), "Working ·
  * 12m" with the latest activity line and **Open session**; a Wait block's
- * "waiting until …"; a sub-workflow's child run; then **Input | Output |
- * Error | Logs** — a JSON tree each ("Load full output" when the run carries
- * only a preview), the live log for code and shell blocks.
+ * "waiting until …"; a sub-workflow's child run; then the raw data, one tab
+ * at a time — **Input | Output | Logs**: a JSON tree each ("Load full output"
+ * when the run carries only a preview), the live log for code and shell
+ * blocks.
  *
  * A block a loop ran again (spec 2026-11-10 §7.4) shows its passes as chips;
  * everything below them is the picked pass (`BlockPasses`).
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, ChevronDown, Loader2, MessageSquare, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, Loader2, MessageSquare, PencilRuler, TriangleAlert } from "lucide-react";
 
 import type { AgentHop, WorkflowBlockRun, WorkflowNode } from "@orquester/api";
 
@@ -42,6 +44,13 @@ import {
 } from "../../../lib/workflows/run-view";
 import { blockAtPass, latestPassOf, shownPass } from "../../../lib/workflows/passes";
 import type { WorkflowRunEntry } from "../../../lib/workflows/store";
+import { DisclosureChevron, DisclosurePanel } from "../../agent-chat/primitives";
+import { ActivityPulse } from "../../ui/activity-pulse";
+import { Badge } from "../../ui/badge";
+import { Button } from "../../ui/button";
+import { Glide } from "../../ui/glide";
+import { IconButton } from "../../ui/icon-button";
+import { SkeletonRows } from "../../ui/skeleton";
 import { PassChips, PassNotes } from "./BlockPasses";
 import { GateRunSection } from "../gates/GateDecision";
 import { JsonTree } from "./JsonTree";
@@ -52,13 +61,14 @@ import {
   FOCUS_RING,
   RunSectionLabel,
   StatusGlyph,
-  TONE_SOFT,
-  TONE_TEXT,
+  statusText,
   type RunsVariant,
   type WorkflowRunsApi
 } from "./shared";
 
-export type BlockDetailsTab = "input" | "output" | "error" | "logs";
+export type BlockDetailsTab = "input" | "output" | "logs";
+
+const TAB_LABEL: Record<BlockDetailsTab, string> = { input: "Input", output: "Output", logs: "Logs" };
 
 export interface BlockRunDetailsProps {
   api: WorkflowRunsApi;
@@ -71,6 +81,8 @@ export interface BlockRunDetailsProps {
   onOpenSession?: (sessionId: string) => OpenSessionResult;
   /** Open a sub-workflow block's child run. */
   onOpenRun?: (runId: string) => void;
+  /** Open this block in the editor (the workflow as it is now, not as it ran). */
+  onEdit?: () => void;
   /** The tab to start on (else chosen by the block's state). */
   initialTab?: BlockDetailsTab;
   /** The pass to show first (a loop ran the block again); else the latest, following new passes. */
@@ -84,14 +96,14 @@ type FullOutput =
   | { status: "loaded"; value: unknown }
   | { status: "error"; error: string };
 
-/** The tab a block opens on: its error, its live log, else its output. */
+/** The tab a block opens on: its log while it writes one (or when that says why it failed), else its output. */
 export function defaultBlockTab(
   block: WorkflowBlockRun | undefined,
   type: WorkflowNode["type"] | undefined
 ): BlockDetailsTab {
   const logs = type === "code" || type === "shell";
   if (!block) return "input";
-  if (block.status === "failed" && block.error) return logs ? "logs" : "error";
+  if (block.status === "failed" && logs) return "logs";
   if (logs && (block.status === "running" || block.status === "queued")) return "logs";
   if (block.status === "pending" || block.status === "queued" || block.status === "skipped") return "input";
   return "output";
@@ -105,6 +117,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
   variant = "docked",
   onOpenSession = focusWorkflowSession,
   onOpenRun,
+  onEdit,
   initialTab,
   initialPass,
   className
@@ -185,23 +198,25 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
   const tabs: BlockDetailsTab[] = [
     "input",
     "output",
-    ...(block?.error ? (["error"] as const) : []),
     ...(logs ? (["logs"] as const) : [])
   ];
   const activeTab = tabs.includes(tab) ? tab : "output";
 
+  // A gate waits for the user (its own, or a loop at its limit); a Wait block only for a time.
+  const asks = status === "waiting" && (type === "gate" || block?.gateId !== undefined);
   const meta: string[] = [];
-  if (block?.startedAt) meta.push(`Started ${formatClock(block.startedAt, now)}`);
   if (elapsed !== null) meta.push(formatStepDuration(elapsed));
-  if (latestPassOf(latest) > 1) meta.push(`Pass ${passShown} of ${latestPassOf(latest)}`);
+  if (block?.startedAt) meta.push(`started ${formatClock(block.startedAt, now)}`);
+  if (latestPassOf(latest) > 1) meta.push(`pass ${passShown} of ${latestPassOf(latest)}`);
   if (block && block.attempt > 0 && (block.attempt > 1 || (maxTries ?? 1) > 1)) {
-    meta.push(maxTries ? `Attempt ${block.attempt} of ${maxTries}` : `Attempt ${block.attempt}`);
+    meta.push(maxTries ? `attempt ${block.attempt} of ${maxTries}` : `attempt ${block.attempt}`);
   }
   const finishedOn =
     block && (block.status === "succeeded" || block.status === "failed")
       ? finishedHandleText(node, block.handle)
       : null;
-  if (finishedOn) meta.push(`Finished on ${finishedOn}`);
+  if (finishedOn && block?.status !== "failed") meta.push(`went to ${finishedOn}`);
+  if (block?.pinned) meta.push("pinned output");
   const skipReason =
     status === "skipped" && definition
       ? block
@@ -210,31 +225,27 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
       : null;
 
   return (
-    <section aria-label={`${name} — run details`} className={cn("flex min-h-0 flex-col gap-3 p-3", className)}>
-      {/* Head. */}
+    <section aria-label={`${name} — run details`} className={cn("flex min-h-0 flex-col gap-4 p-4", className)}>
       <div className="flex min-w-0 items-start gap-2.5">
-        <span
-          className={cn(
-            "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset",
-            TONE_SOFT[view.tone]
-          )}
-        >
-          <StatusGlyph icon={view.icon} tone={view.tone} size={16} />
+        <span className="flex h-6 shrink-0 items-center">
+          <StatusGlyph icon={view.icon} size={16} asks={asks} />
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-sm font-medium leading-5 text-neutral-100" title={name}>
-            {name}
-          </h3>
-          <p className="text-xs leading-5 text-neutral-500 [overflow-wrap:anywhere]">
+          <h3 className="text-read font-medium text-neutral-50 [overflow-wrap:anywhere]">{name}</h3>
+          <p className="text-xs leading-5 tabular-nums text-neutral-400 [overflow-wrap:anywhere]">
             {type ? blockTypeLabel(type) : "Block"} ·{" "}
-            <span className={view.tone === "neutral" ? undefined : TONE_TEXT[view.tone]}>{view.label}</span>
-            {block?.pinned ? " · pinned output" : ""}
+            <span className={asks ? "text-warn" : statusText(view)}>{view.label}</span>
+            {meta.length > 0 ? ` · ${meta.join(" · ")}` : ""}
           </p>
-          {meta.length > 0 ? (
-            <p className="text-xs leading-5 tabular-nums text-neutral-500">{meta.join(" · ")}</p>
-          ) : null}
         </div>
+        {onEdit ? (
+          <IconButton label="Edit this block" title="Edit this block in the workflow as it is now" onClick={onEdit}>
+            <PencilRuler size={15} aria-hidden />
+          </IconButton>
+        ) : null}
       </div>
+
+      {block?.error ? <BlockFailure error={block.error} name={name} variant={variant} /> : null}
 
       <PassChips
         block={latest}
@@ -246,7 +257,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
       />
       <PassNotes block={block} />
 
-      {skipReason ? <p className="text-xs text-neutral-500">Did not run · {skipReason}</p> : null}
+      {skipReason ? <p className="text-ui text-neutral-400">Did not run: {skipReason}.</p> : null}
 
       {/* Agent. */}
       {type === "agent" && block ? (
@@ -269,7 +280,7 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
 
       {/* Wait. */}
       {type === "wait" && block?.status === "waiting" ? (
-        <p className="rounded-lg border border-warn/25 bg-warn/5 px-3 py-2 text-xs text-warn">{waitLine(block, now)}</p>
+        <p className="text-ui tabular-nums text-neutral-200">{waitLine(block, now)}</p>
       ) : null}
 
       {/* A gate's decision (spec 2026-11-10 §6.4) — also a loop-limit gate on any block. */}
@@ -277,26 +288,24 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
 
       {/* Sub-workflow. */}
       {type === "workflow" && block?.childRunId ? (
-        <button
+        <Button
           type="button"
+          size="sm"
+          variant="secondary"
           onClick={() => onOpenRun?.(block.childRunId!)}
           disabled={!onOpenRun}
-          className={cn(
-            "inline-flex w-fit items-center gap-1.5 rounded-md border border-neutral-700 px-2.5 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-60",
-            FOCUS_RING,
-            sheet ? "h-10" : "h-7 coarse:h-10"
-          )}
+          className={cn("w-fit", sheet && "h-10")}
         >
           <ArrowUpRight size={13} aria-hidden />
-          Open child run <span className="font-mono text-neutral-500">#{block.childRunId.slice(0, 8)}</span>
-        </button>
+          Open child run <span className="font-mono font-normal text-neutral-400">#{block.childRunId.slice(0, 8)}</span>
+        </Button>
       ) : null}
 
       {block?.warnings && block.warnings.length > 0 ? (
-        <ul className="space-y-1 rounded-lg border border-warn/25 bg-warn/5 px-3 py-2">
+        <ul className="space-y-1">
           {block.warnings.map((warning, index) => (
-            <li key={index} className="flex items-start gap-1.5 text-xs leading-5 text-warn">
-              <TriangleAlert size={12} aria-hidden className="mt-[3px] shrink-0" />
+            <li key={index} className="flex items-start gap-2 text-xs leading-5 text-neutral-300">
+              <TriangleAlert size={13} aria-hidden className="mt-[3px] shrink-0 text-warn" />
               <span className="min-w-0 break-words">{warning}</span>
             </li>
           ))}
@@ -304,115 +313,126 @@ export const BlockRunDetails: React.FC<BlockRunDetailsProps> = ({
       ) : null}
 
       {/* Data. */}
-      <div
-        role="tablist"
-        aria-label="Block data"
-        className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-neutral-800 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
-        {tabs.map((id) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === id}
-            onClick={() => setTab(id)}
-            className={cn(
-              "-mb-px shrink-0 border-b-2 px-3 text-xs font-medium capitalize transition-colors",
-              FOCUS_RING,
-              sheet ? "h-10" : "h-8 coarse:h-10",
-              activeTab === id
-                ? id === "error"
-                  ? "border-danger text-danger"
-                  : "border-neutral-300 text-neutral-100"
-                : "border-transparent text-neutral-500 hover:text-neutral-200"
-            )}
-          >
-            {id}
-          </button>
-        ))}
-      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        <div role="tablist" aria-label="Block data" className="relative flex shrink-0 items-center gap-0.5">
+          <Glide active={activeTab} />
+          {tabs.map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === id}
+              data-glide={activeTab === id ? "" : undefined}
+              onClick={() => setTab(id)}
+              className={cn(
+                "relative shrink-0 rounded-md px-2.5 text-xs font-medium transition-colors duration-150",
+                FOCUS_RING,
+                sheet ? "h-10 px-3.5 text-ui" : "h-7 coarse:h-10 coarse:px-3.5",
+                activeTab === id ? "text-neutral-50" : "text-neutral-400 can-hover:hover:text-neutral-200"
+              )}
+            >
+              {TAB_LABEL[id]}
+            </button>
+          ))}
+        </div>
 
-      <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
-        {activeTab === "input" ? (
-          input === null ? (
-            <Muted>Loading the run…</Muted>
-          ) : input.kind === "none" ? (
-            <Muted>{runOver ? "No input reached this block." : "Nothing has reached this block yet."}</Muted>
-          ) : (
-            <>
-              {earlierPass ? (
-                <p className="pb-1.5 text-micro text-neutral-500">What the latest pass read; an earlier pass's input is not kept.</p>
-              ) : null}
-              {input.from.length > 0 ? (
-                <p className="pb-1.5 text-micro text-neutral-500">
-                  {input.kind === "merge" ? "Merged from " : "From "}
-                  {input.from.map((source) => source.name).join(", ")}
-                  {input.truncated ? " · a preview (an upstream output is large)" : ""}
-                </p>
-              ) : null}
-              <JsonTree
-                value={input.value}
-                rootLabel={input.kind === "trigger" ? "trigger" : "input"}
-                rootPath={input.kind === "trigger" ? "trigger" : "input"}
+        <div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
+          {activeTab === "input" ? (
+            input === null ? (
+              <SkeletonRows rows={3} icon={false} label="Loading the run" />
+            ) : input.kind === "none" ? (
+              <Muted>{runOver ? "No input reached this block." : "Nothing has reached this block yet."}</Muted>
+            ) : (
+              <>
+                {earlierPass ? (
+                  <p className="pb-1.5 text-xs text-neutral-500">What the latest pass read; an earlier pass's input is not kept.</p>
+                ) : null}
+                {input.from.length > 0 ? (
+                  <p className="pb-1.5 text-xs text-neutral-500">
+                    {input.kind === "merge" ? "Merged from " : "From "}
+                    {input.from.map((source) => source.name).join(", ")}
+                    {input.truncated ? " · a preview (an upstream output is large)" : ""}
+                  </p>
+                ) : null}
+                <JsonTree
+                  value={input.value}
+                  rootLabel={input.kind === "trigger" ? "trigger" : "input"}
+                  rootPath={input.kind === "trigger" ? "trigger" : "input"}
+                  variant={variant}
+                />
+              </>
+            )
+          ) : null}
+
+          {activeTab === "output" ? (
+            <OutputPanel block={block} name={name} full={full} onLoadFull={earlierPass ? null : loadFull} sheet={sheet} variant={variant} />
+          ) : null}
+
+          {activeTab === "logs" && logs ? (
+            // Attempts restart with each pass and the daemon keeps the latest pass's log only:
+            // an earlier pass's attempt number would read the latest pass's log.
+            earlierPass ? (
+              <Muted>Only the latest pass's log is kept.</Muted>
+            ) : block && block.attempt > 0 ? (
+              <LogViewer
+                key={block.attempt}
+                api={api}
+                runId={runId}
+                nodeId={nodeId}
+                blockName={name}
+                attempt={block.attempt}
+                live={block.status === "running"}
+                sizes={block.logs}
+                initialStream={block.status === "failed" && (block.logs?.stderrBytes ?? 0) > 0 ? "stderr" : "stdout"}
                 variant={variant}
+                className="min-h-0 flex-1"
               />
-            </>
-          )
-        ) : null}
-
-        {activeTab === "output" ? (
-          <OutputPanel block={block} name={name} full={full} onLoadFull={earlierPass ? null : loadFull} sheet={sheet} variant={variant} />
-        ) : null}
-
-        {activeTab === "error" && block?.error ? (
-          <div className="space-y-2">
-            <div className="rounded-lg border border-danger-500/30 bg-danger-500/5 px-3 py-2">
-              <p className="text-xs font-medium text-danger">{blockErrorKindLabel(block.error.kind)}</p>
-              {blockErrorKindHint(block.error.kind) ? (
-                <p className="mt-1 text-xs leading-5 text-neutral-300">{blockErrorKindHint(block.error.kind)}</p>
-              ) : null}
-              <p className="mt-1 whitespace-pre-wrap break-words font-mono text-xs leading-5 text-neutral-200">
-                {block.error.message}
-              </p>
-            </div>
-            {block.error.detail !== undefined ? (
-              <JsonTree
-                value={block.error.detail}
-                rootLabel="detail"
-                rootPath={`nodes.${name}.error.detail`}
-                variant={variant}
-              />
-            ) : null}
-          </div>
-        ) : null}
-
-        {activeTab === "logs" && logs ? (
-          // Attempts restart with each pass and the daemon keeps the latest pass's log only:
-          // an earlier pass's attempt number would read the latest pass's log.
-          earlierPass ? (
-            <Muted>Only the latest pass's log is kept.</Muted>
-          ) : block && block.attempt > 0 ? (
-            <LogViewer
-              key={block.attempt}
-              api={api}
-              runId={runId}
-              nodeId={nodeId}
-              blockName={name}
-              attempt={block.attempt}
-              live={block.status === "running"}
-              sizes={block.logs}
-              initialStream={block.status === "failed" && (block.logs?.stderrBytes ?? 0) > 0 ? "stderr" : "stdout"}
-              variant={variant}
-              className="min-h-0 flex-1"
-            />
-          ) : (
-            <Muted>
-              {runOver ? "This block never ran, so it wrote no log." : "The log starts when the block runs."}
-            </Muted>
-          )
-        ) : null}
+            ) : (
+              <Muted>
+                {runOver ? "This block never ran, so it wrote no log." : "The log starts when the block runs."}
+              </Muted>
+            )
+          ) : null}
+        </div>
       </div>
     </section>
+  );
+};
+
+/** Why the block failed: its message first, what that kind of failure means, and the raw detail on demand. */
+const BlockFailure: React.FC<{ error: NonNullable<WorkflowBlockRun["error"]>; name: string; variant: RunsVariant }> = ({
+  error,
+  name,
+  variant
+}) => {
+  const [open, setOpen] = useState(false);
+  const hint = blockErrorKindHint(error.kind);
+  return (
+    <div role="group" aria-label="Error" className="space-y-1 rounded-lg bg-danger-soft/25 px-3 py-2.5">
+      <p className="text-xs font-medium text-danger">{blockErrorKindLabel(error.kind)}</p>
+      <p className="whitespace-pre-wrap text-ui text-neutral-100 [overflow-wrap:anywhere]">{error.message}</p>
+      {hint ? <p className="text-xs leading-5 text-neutral-400">{hint}</p> : null}
+      {error.detail !== undefined ? (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className={cn(
+              "-ml-1 inline-flex items-center gap-1 rounded-md pr-1.5 text-xs font-medium text-neutral-300 transition-colors duration-150 can-hover:hover:text-neutral-50",
+              FOCUS_RING,
+              variant === "sheet" ? "min-h-10" : "min-h-6 coarse:min-h-10"
+            )}
+          >
+            <DisclosureChevron open={open} />
+            Raw error
+          </button>
+          <DisclosurePanel open={open}>
+            {open ? <JsonTree value={error.detail} rootLabel="detail" rootPath={`nodes.${name}.error.detail`} variant={variant} /> : null}
+          </DisclosurePanel>
+        </>
+      ) : null}
+    </div>
   );
 };
 
@@ -421,14 +441,14 @@ const ReportPanel: React.FC<{ node: WorkflowNode | undefined; block: WorkflowBlo
   const report = blockReportView(node, block);
   if (!report) return null;
   return (
-    <div className="space-y-1.5 rounded-lg border border-info/25 bg-info-soft/10 px-3 py-2" aria-label="Reported result">
+    <div role="group" className="space-y-1.5" aria-label="Reported result">
       <div className="flex flex-wrap items-center gap-1.5">
         <RunSectionLabel>{report.provisional ? "Reported so far" : "Reported result"}</RunSectionLabel>
         {report.outcome ? (
-          <span className="rounded-full bg-info-soft/40 px-2 text-micro font-medium leading-5 text-info">{report.outcome}</span>
+          <Badge>{report.outcome}</Badge>
         ) : null}
       </div>
-      <p className="whitespace-pre-wrap break-words text-xs leading-5 text-neutral-200">{report.summary}</p>
+      <p className="whitespace-pre-wrap text-ui text-neutral-200 [overflow-wrap:anywhere]">{report.summary}</p>
       {report.outputs.length > 0 ? (
         <JsonTree value={Object.fromEntries(report.outputs.map((entry) => [entry.name, entry.value]))} rootLabel="outputs" rootPath={`nodes.${name}.output.outputs`} variant={variant} />
       ) : null}
@@ -437,9 +457,7 @@ const ReportPanel: React.FC<{ node: WorkflowNode | undefined; block: WorkflowBlo
 };
 
 const Muted: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <p className="rounded-lg border border-dashed border-neutral-800 px-3 py-4 text-center text-xs text-neutral-500">
-    {children}
-  </p>
+  <p className="px-2.5 py-2 text-ui text-neutral-400">{children}</p>
 );
 
 const OutputPanel: React.FC<{
@@ -453,39 +471,28 @@ const OutputPanel: React.FC<{
 }> = ({ block, name, full, onLoadFull, sheet, variant }) => {
   if (!block || !("output" in block) || block.output === undefined) {
     const live = block && (block.status === "running" || block.status === "waiting" || block.status === "queued");
-    return <Muted>{live ? "No output yet — it arrives when the block finishes." : "This block has no output."}</Muted>;
+    return <Muted>{live ? "No output yet. It arrives when the block finishes." : "This block has no output."}</Muted>;
   }
   // A whole output loaded for the latest pass never shows on an earlier one.
   const value = full.status === "loaded" && onLoadFull ? full.value : block.output;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1.5">
       {block.outputTruncated && !onLoadFull ? (
-        <p className="rounded-lg border border-neutral-800 bg-neutral-900/60 px-2.5 py-1.5 text-xs text-neutral-400">
-          A preview — the whole output of an earlier pass is not kept.
-        </p>
+        <p className="px-2.5 text-xs text-neutral-400">A preview: the whole output of an earlier pass is not kept.</p>
       ) : null}
       {block.outputTruncated && onLoadFull && full.status !== "loaded" ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-900/60 px-2.5 py-1.5 text-xs text-neutral-400">
+        <div className="flex flex-wrap items-center gap-2 pl-2.5 text-xs text-neutral-400">
           <span className="min-w-0 flex-1">
             {full.status === "error" ? (
               <span className="text-danger">{full.error}</span>
             ) : (
-              "A preview — the whole output is large."
+              "A preview: the whole output is large."
             )}
           </span>
-          <button
-            type="button"
-            onClick={onLoadFull}
-            disabled={full.status === "loading"}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 rounded-md border border-neutral-700 px-2 text-neutral-200 hover:bg-neutral-800 disabled:opacity-60",
-              FOCUS_RING,
-              sheet ? "h-10" : "h-7 coarse:h-10"
-            )}
-          >
+          <Button type="button" size="sm" variant="secondary" onClick={onLoadFull} disabled={full.status === "loading"} className={cn(sheet && "h-10")}>
             {full.status === "loading" ? <Loader2 size={13} aria-hidden className="motion-safe:animate-spin" /> : null}
             {full.status === "error" ? "Try again" : "Load full output"}
-          </button>
+          </Button>
         </div>
       ) : null}
       <JsonTree
@@ -517,113 +524,89 @@ const AgentSection: React.FC<{
   const [showSkips, setShowSkips] = useState(false);
   const skips = selection?.skipped ?? [];
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       {live || block.sessionId ? (
-        <div
-          className={cn(
-            "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-3 py-2",
-            block.status === "running"
-              ? "bg-info/5 ring-1 ring-inset ring-info/20"
-              : "bg-neutral-900/60 ring-1 ring-inset ring-neutral-800"
-          )}
-        >
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <div className="min-w-0 flex-1">
             {live ? (
-              <p
-                className={cn(
-                  "text-xs font-medium tabular-nums",
-                  block.status === "running"
-                    ? "text-info"
-                    : block.status === "waiting" || block.status === "queued"
-                      ? "text-warn"
-                      : "text-neutral-300"
-                )}
-              >
+              <p className="flex items-center gap-2 text-ui font-medium tabular-nums text-neutral-100">
+                {block.status === "running" ? <ActivityPulse size={10} /> : null}
                 {live}
               </p>
             ) : null}
             {block.activity && block.status === "running" ? (
-              <p className="truncate text-xs leading-5 text-neutral-300" title={block.activity}>
+              <p className="truncate text-xs leading-5 text-neutral-400" title={block.activity}>
                 {block.activity}
               </p>
             ) : null}
           </div>
           {block.sessionId ? (
-            <button
-              type="button"
-              onClick={() => onOpenSession(block.sessionId!)}
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1.5 rounded-md bg-neutral-200 px-2.5 text-xs font-medium text-neutral-900 hover:bg-neutral-50",
-                FOCUS_RING,
-                sheet ? "h-10" : "h-7 coarse:h-10"
-              )}
-            >
+            <Button type="button" size="sm" variant="secondary" onClick={() => onOpenSession(block.sessionId!)} className={cn(sheet && "h-10")}>
               <MessageSquare size={13} aria-hidden />
               Open session
-            </button>
+            </Button>
           ) : null}
           {sessionNote ? <p className="w-full text-xs text-warn">{sessionNote}</p> : null}
         </div>
       ) : null}
 
       {selection ? (
-        <div className="space-y-1.5">
-          <RunSectionLabel
-            aside={
-              skips.length > 0 ? (
-                <button
-                  type="button"
-                  aria-expanded={showSkips}
-                  onClick={() => setShowSkips((open) => !open)}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded px-1 text-micro text-neutral-400 hover:text-neutral-100",
-                    FOCUS_RING,
-                    sheet && "min-h-10"
-                  )}
-                >
-                  {skips.length} skipped
-                  <ChevronDown
-                    size={12}
-                    aria-hidden
-                    className={cn("transition-transform motion-reduce:transition-none", showSkips && "rotate-180")}
-                  />
-                </button>
-              ) : null
-            }
-          >
-            Account
-          </RunSectionLabel>
-          <div className="flex min-w-0 items-start gap-2 rounded-lg border border-neutral-800 px-3 py-2">
+        <div className="space-y-1">
+          <RunSectionLabel>Account</RunSectionLabel>
+          <div className="flex min-w-0 items-start gap-2">
             {selection.chosen ? (
               <span className="mt-0.5 shrink-0 text-neutral-300">
                 {getRegistryIcon("agent", selection.chosen.agent, 14)}
               </span>
             ) : null}
-            <p className="min-w-0 break-words text-xs leading-5 text-neutral-300">{selectionText(selection, now)}</p>
+            <p className="min-w-0 text-xs leading-5 text-neutral-300 [overflow-wrap:anywhere]">{selectionText(selection, now)}</p>
           </div>
-          {showSkips ? (
-            <ul className="space-y-1 pl-1">
-              {skips.map((skip) => (
-                <li
-                  key={`${skip.agent}:${skip.accountId}`}
-                  className="flex items-start gap-1.5 text-xs leading-5 text-neutral-500"
-                >
-                  <span aria-hidden className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-neutral-600" />
-                  <span className="min-w-0 break-words">{skipText(skip)}</span>
-                </li>
-              ))}
-            </ul>
+          {skips.length > 0 ? (
+            <>
+              <button
+                type="button"
+                aria-expanded={showSkips}
+                onClick={() => setShowSkips((open) => !open)}
+                className={cn(
+                  "-ml-1 inline-flex items-center gap-1 rounded-md pr-1.5 text-xs text-neutral-400 transition-colors duration-150 can-hover:hover:text-neutral-100",
+                  FOCUS_RING,
+                  sheet ? "min-h-10" : "min-h-6 coarse:min-h-10"
+                )}
+              >
+                <DisclosureChevron open={showSkips} />
+                {skips.length === 1 ? "1 account skipped" : `${skips.length} accounts skipped`}
+              </button>
+              <DisclosurePanel open={showSkips}>
+                {showSkips ? (
+                  <ul className="space-y-1 pl-4">
+                    {skips.map((skip) => (
+                      <li key={`${skip.agent}:${skip.accountId}`} className="text-xs leading-5 text-neutral-400 [overflow-wrap:anywhere]">
+                        {skipText(skip)}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </DisclosurePanel>
+            </>
           ) : null}
         </div>
       ) : null}
 
       {hops.length > 0 ? (
         <div className="space-y-1.5">
-          <RunSectionLabel>{hops.length > 1 ? `Hops · ${hops.length - 1}` : "Agent"}</RunSectionLabel>
+          <RunSectionLabel>
+            {hops.length > 1 ? (
+              <>
+                Hops <span className="font-normal tabular-nums text-neutral-500">{hops.length - 1}</span>
+              </>
+            ) : (
+              "Agent"
+            )}
+          </RunSectionLabel>
           {hops.length > 1 ? (
-            <p className="text-micro leading-4 text-neutral-500">{hopsText(hops, { status: block.status, now })}</p>
+            <p className="text-xs leading-5 text-neutral-500">{hopsText(hops, { status: block.status, now })}</p>
           ) : null}
-          <ol className="space-y-1">
+          <ol className="space-y-2">
             {hops.map((hop, index) => (
               <HopRow
                 key={`${hop.sessionId}:${index}`}
@@ -652,30 +635,26 @@ const HopRow: React.FC<{
   const end = hop.endedAt ? formatClock(hop.endedAt, now) : last && status === "running" ? "now" : "";
   const range = [formatClock(hop.startedAt, now), end].filter(Boolean).join(" – ");
   return (
-    <li className="flex min-w-0 items-start gap-2.5 rounded-lg border border-neutral-800 px-3 py-2">
-      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-neutral-800 text-neutral-200">
-        {getRegistryIcon("agent", hop.agent, 13)}
-      </span>
+    <li className="flex min-w-0 items-start gap-2.5">
+      <span className="flex h-5 w-4 shrink-0 items-center justify-center text-neutral-300">{getRegistryIcon("agent", hop.agent, 14)}</span>
       <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-xs font-medium text-neutral-200">
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="truncate text-ui font-medium text-neutral-200">
             {accountText(hop.agent, hop.accountId, hop.accountLabel)}
           </span>
-          <span className="shrink-0 text-micro text-neutral-500">{index === 0 ? "started" : hopViaText(hop.via)}</span>
+          <span className="shrink-0 text-xs text-neutral-500">{index === 0 ? "started" : hopViaText(hop.via)}</span>
         </span>
-        <span className="block truncate text-micro leading-4 text-neutral-500">
+        <span className="block truncate text-xs tabular-nums text-neutral-500">
           {[hop.model, range].filter(Boolean).join(" · ")}
         </span>
         {reason ? (
-          <span className="mt-1 inline-flex items-center gap-1 rounded-full border border-warn/30 bg-warn/5 px-1.5 text-micro leading-4 text-warn">
-            <TriangleAlert size={10} aria-hidden />
+          <span className="flex items-center gap-1.5 text-xs text-warn">
+            <TriangleAlert size={11} aria-hidden className="shrink-0" />
             {reason}
           </span>
         ) : last && (status === "succeeded" || status === "running") ? (
-          <span
-            className={cn("mt-1 inline-flex text-micro leading-4", status === "running" ? "text-info" : "text-ok")}
-          >
-            {status === "running" ? "working" : "finished"}
+          <span className={cn("block text-xs", status === "running" ? "text-accent" : "text-ok")}>
+            {status === "running" ? "Working" : "Finished"}
           </span>
         ) : null}
       </span>

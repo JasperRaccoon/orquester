@@ -14,7 +14,7 @@ import {
   type HighlightedLine
 } from "./highlight-core";
 import { useLanguageParser } from "./languages";
-import { tokenColor } from "./token-theme";
+import { inkOf } from "../../../files/code-ink";
 import { ChatIconButton } from "../../primitives";
 
 /**
@@ -58,6 +58,49 @@ export interface CodeBlockProps {
   body?: React.ReactNode;
 }
 
+/** What a fence's tag is called; any other tag shows as the agent wrote it. */
+const LANGUAGE_NAMES: Record<string, string> = {
+  bash: "Shell",
+  c: "C",
+  cpp: "C++",
+  cs: "C#",
+  css: "CSS",
+  diff: "Diff",
+  go: "Go",
+  html: "HTML",
+  java: "Java",
+  javascript: "JavaScript",
+  js: "JavaScript",
+  json: "JSON",
+  jsonc: "JSON",
+  jsx: "JSX",
+  kotlin: "Kotlin",
+  markdown: "Markdown",
+  md: "Markdown",
+  mermaid: "Mermaid",
+  php: "PHP",
+  py: "Python",
+  python: "Python",
+  rb: "Ruby",
+  rs: "Rust",
+  ruby: "Ruby",
+  rust: "Rust",
+  sh: "Shell",
+  shell: "Shell",
+  sql: "SQL",
+  swift: "Swift",
+  text: "Text",
+  toml: "TOML",
+  ts: "TypeScript",
+  tsx: "TSX",
+  txt: "Text",
+  typescript: "TypeScript",
+  xml: "XML",
+  yaml: "YAML",
+  yml: "YAML",
+  zsh: "Shell"
+};
+
 const WRAP_STORAGE_KEY = "orquester.agentChat.codeWrap";
 
 function readWrapPreference(): boolean {
@@ -79,11 +122,9 @@ function writeWrapPreference(value: boolean): void {
 }
 
 const HighlightedLineView = React.memo(function HighlightedLineView({
-  line,
-  mode
+  line
 }: {
   line: HighlightedLine;
-  mode: "light" | "dark";
 }) {
   return (
     <span className="block min-h-[1.4em]">
@@ -92,7 +133,7 @@ const HighlightedLineView = React.memo(function HighlightedLineView({
           // A line's token positions are stable as the document grows.
           // eslint-disable-next-line react/no-array-index-key
           key={index}
-          style={token.cls === null ? undefined : { color: tokenColor(mode, token.cls) }}
+          style={token.cls === null ? undefined : { color: inkOf(line, index) }}
         >
           {token.text}
         </span>
@@ -146,12 +187,12 @@ export const CodeBlock = React.memo(function CodeBlock({
     <div
       data-language={label}
       data-wrap={wrapped ? "true" : "false"}
-      className="my-[0.65rem] overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/60 first:mt-0 last:mb-0"
+      // As wide as the composer: the card pulls out by `--ac-bleed` and its own
+      // padding puts the code back on the text's edge (`.ac-column`).
+      className="group/code mx-[calc(var(--ac-bleed,0rem)*-1)] my-4 overflow-hidden rounded-lg bg-[rgb(var(--ac-code-surface,var(--n-900)))] ring-1 ring-inset ring-neutral-800/60"
     >
-      <div className="flex select-none items-center justify-between gap-2 pb-0 pl-3 pr-1.5 pt-1.5">
-        <span className="min-w-0 truncate font-mono text-micro leading-4 text-neutral-500">
-          {label || "text"}
-        </span>
+      <div className="flex h-9 select-none items-center justify-between gap-2 pe-2 ps-4">
+        <span className="min-w-0 truncate text-xs text-neutral-500">{LANGUAGE_NAMES[label.toLowerCase()] ?? (label || "Text")}</span>
         <span className="flex items-center gap-0.5" role="toolbar" aria-label="Code block actions">
           {leadingActions}
           {body === undefined ? (
@@ -160,8 +201,9 @@ export const CodeBlock = React.memo(function CodeBlock({
               label={wrapped ? "Disable line wrap" : "Wrap lines"}
               aria-pressed={wrapped}
               onClick={toggleWrap}
+              // Shows under the pointer, or while it is on; always there on touch.
               // The pressed state shows, not just its tooltip: wrapped reads as "on".
-              className="aria-pressed:bg-neutral-800 aria-pressed:text-neutral-200"
+              className="aria-pressed:bg-neutral-800 aria-pressed:text-neutral-200 can-hover:opacity-0 can-hover:focus-visible:opacity-100 can-hover:group-hover/code:opacity-100 can-hover:aria-pressed:opacity-100"
             >
               <WrapText size={12} strokeWidth={1.8} aria-hidden />
             </ChatIconButton>
@@ -175,11 +217,14 @@ export const CodeBlock = React.memo(function CodeBlock({
         body
       ) : (
         <pre
+          // The code's inks pick their value by `color-scheme` (`light-dark()`);
+          // an embed's host page may have the other one.
+          style={{ colorScheme: mode }}
           className={cn(
             // `overscroll-x-contain`: a sideways flick at the end of a long line
             // does not hand the gesture to the page (a phone's back swipe).
-            "ac-scroll-thin m-0 overflow-x-auto overscroll-x-contain px-[0.9rem] pb-[0.8rem] pt-1",
-            "font-mono text-[length:var(--font-size-code,0.8125rem)] leading-relaxed",
+            "ac-scroll-thin m-0 overflow-x-auto overscroll-x-contain px-4 pb-3.5 pt-0.5",
+            "font-mono text-[length:var(--font-size-code,0.8125rem)] leading-[1.6]",
             "text-neutral-200",
             wrapped && "whitespace-pre-wrap [overflow-wrap:anywhere]"
           )}
@@ -188,7 +233,7 @@ export const CodeBlock = React.memo(function CodeBlock({
             {lines.map((line, index) => (
               // A line's position is stable as tokens and new lines are appended.
               // eslint-disable-next-line react/no-array-index-key
-              <HighlightedLineView key={index} line={line} mode={mode} />
+              <HighlightedLineView key={index} line={line} />
             ))}
           </code>
         </pre>

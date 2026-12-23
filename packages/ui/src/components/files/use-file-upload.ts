@@ -93,7 +93,7 @@ export function useFileUpload(api: ApiClient, onUploaded: (destDir: string) => v
         if (toUpload.length === 0) {
           setStatus(
             oversized.length > 0
-              ? { text: `Skipped ${oversized.length} file(s) over ${MAX_UPLOAD_MB} MB`, error: true }
+              ? { text: `Skipped ${oversized.length} ${oversized.length === 1 ? "file" : "files"} over ${MAX_UPLOAD_MB} MB`, error: true }
               : null
           );
           return;
@@ -160,7 +160,7 @@ export function useFileUpload(api: ApiClient, onUploaded: (destDir: string) => v
         let skipped = 0;
         let bulk: ConflictChoice | null = null;
         if (conflicts.length > 0) {
-          setStatus({ text: `Resolving ${conflicts.length} conflict(s)…` });
+          setStatus({ text: `Resolving ${conflicts.length} ${conflicts.length === 1 ? "conflict" : "conflicts"}…` });
         }
         for (let i = 0; i < conflicts.length; i++) {
           const c = conflicts[i];
@@ -188,7 +188,7 @@ export function useFileUpload(api: ApiClient, onUploaded: (destDir: string) => v
           const policy = choice === "replace" && c.kind !== "dir" ? "overwrite" : "rename";
           // Pass 2 re-sends the file, so it gets its own bar (one file at a time).
           const again = new BatchProgress([c.item.file.size], (progress) =>
-            setStatus({ text: `Resolving ${conflicts.length} conflict(s)…`, progress })
+            setStatus({ text: `Resolving ${conflicts.length} ${conflicts.length === 1 ? "conflict" : "conflicts"}…`, progress })
           );
           again.begin(0, c.item.file.name);
           try {

@@ -18,46 +18,53 @@ import { isCompactCommandMessage } from "./row-chrome";
 type Row<K extends AgentChatTimelineRow["kind"]> = Extract<AgentChatTimelineRow, { kind: K }>;
 
 /**
- * Vertical rhythm is **bottom padding on the row shell**, not a `gap` on the
- * list, so each row kind declares its own relationship to the next one.
+ * The two decisions a row's shell takes for its kind.
  *
- * The pattern is the whole point: *activity rows cling together (8px),
- * conversation turns breathe (16px)*. A stream of twenty tool calls should read
- * as one block of work, not as twenty separate events.
- * *T3: `MessagesTimeline.tsx:1669-1701`.*
+ * **Rhythm** is padding on the row shell, not a `gap` on the list, so each row
+ * kind declares its own relationship to its neighbours: *activity rows cling
+ * together, prose stands clear of them, and a turn opens with room above it*.
+ * A stream of twenty tool calls should read as one block of work.
+ *
+ * **The edge** it lines up on (`.ac-column` in `styles/agent-chat.css`): words
+ * on the text's, cards on the composer's, the trail's glyphs on the text's.
+ * A page and an app take the whole column.
  */
-export function rowBottomPadding(row: AgentChatTimelineRow): string {
-  // A `/compact` submission renders as a marker, not a bubble (§4.6.5(b)), so
-  // it takes the marker's spacing too — otherwise a hairline sits in a 16px
-  // conversation gap and reads as a turn boundary.
-  if (row.kind === "message" && isCompactCommandMessage(row.message) && agentPromptOf(row.message) === null) {
-    return "pb-2";
+export function rowShellClass(row: AgentChatTimelineRow): string {
+  switch (row.kind) {
+    case "message":
+      // An agent's launch prompt is a bubble whatever it says; a `/compact`
+      // submission renders as a marker, not a bubble (§4.6.5(b)).
+      if (agentPromptOf(row.message) !== null) return "ac-card-edge pb-4";
+      if (isCompactCommandMessage(row.message)) return "ac-text py-2";
+      if (row.message.role === "user") return "ac-card-edge pb-3 pt-7";
+      if (row.message.role === "reasoning") return "ac-trail pb-0.5";
+      return row.showAssistantMeta ? "ac-text pb-1.5 pt-2" : "ac-text pb-3 pt-2";
+    case "assistant-meta":
+      return "ac-text pb-2";
+    case "work":
+    case "work-live":
+    case "work-toggle":
+    case "activity-group":
+    case "thinking":
+      return "ac-trail pb-0.5";
+    case "turn-fold":
+    case "working":
+      return "ac-text pb-1.5";
+    case "context-compaction":
+    case "goal-marker":
+      return "ac-text py-2";
+    case "visual":
+    case "mcp-app":
+      return "py-2";
+    case "image":
+    case "image-pending":
+    case "delegate-group":
+      return "ac-card-edge py-2";
+    case "turn-diff":
+    case "proposed-plan":
+    case "queued-message":
+      return "ac-card-edge pb-3 pt-2";
   }
-  if (row.kind === "work" && row.isExpandedToolGroup) return "pb-1";
-  if ((row.kind === "work-toggle" || row.kind === "work-live") && row.expanded) return "pb-0";
-  if (row.kind === "turn-fold" || row.kind === "working") return "pb-1.5";
-  if (
-    (row.kind === "message" && row.message.role === "assistant" && !row.showAssistantMeta) ||
-    (row.kind === "message" && row.message.role === "reasoning") ||
-    // A goal's landmark sits among the work it drives, not between turns.
-    row.kind === "goal-marker" ||
-    // A published page sits just above the reply it belongs to.
-    row.kind === "visual" ||
-    // So do the images an agent put in the chat, and the place one is coming in.
-    row.kind === "image" ||
-    row.kind === "image-pending" ||
-    // So does an MCP App, beside the reply its call belongs to.
-    row.kind === "mcp-app" ||
-    row.kind === "work" ||
-    row.kind === "work-live" ||
-    row.kind === "work-toggle" ||
-    row.kind === "delegate-group" ||
-    row.kind === "activity-group" ||
-    row.kind === "thinking"
-  ) {
-    return "pb-2";
-  }
-  return "pb-4";
 }
 
 
@@ -138,6 +145,12 @@ export function proposedPlanTitle(markdown: string): string {
     .map((line) => line.trim())
     .find((line) => line.length > 0);
   return firstLine !== undefined && firstLine.length > 0 ? firstLine.slice(0, 80) : "Proposed plan";
+}
+
+/** The plan without the heading its card already shows as its title. */
+export function planBodyMarkdown(markdown: string): string {
+  const [, body] = /^\s*#{1,6}[ \t]+[^\n]+\n+([\s\S]*\S[\s\S]*)$/.exec(markdown) ?? [];
+  return body ?? markdown;
 }
 
 export function planFileName(markdown: string): string {

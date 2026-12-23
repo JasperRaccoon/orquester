@@ -54,7 +54,7 @@
  */
 
 import React from "react";
-import { ArrowLeft, LoaderCircle, Terminal } from "lucide-react";
+import { ArrowLeft, Terminal } from "lucide-react";
 import { cn } from "../../../lib/cn";
 import type { RuntimeSubagent } from "@orquester/api/agent-chat";
 import type { AgentChatTimelineRow, DisclosureState } from "../../../lib/agent-chat/contracts";
@@ -62,7 +62,10 @@ import { collapsedTurnsAfter } from "../../../lib/agent-chat/drill-in.logic";
 import { useAgentChatDrillIn } from "../../../lib/agent-chat/hooks";
 import type { AgentDrillInProps, TimelineScrollPosition } from "../contracts";
 import { ChatTimeline } from "../timeline/ChatTimeline";
-import { ElapsedTicker, StatusDot } from "../primitives";
+import { ElapsedTicker } from "../primitives";
+import { Button } from "../../ui/button";
+import { SkeletonRows } from "../../ui/skeleton";
+import { RosterStateMark } from "./RosterRow";
 import {
   backgroundShellDisclosureIds,
   projectBackgroundShell,
@@ -257,34 +260,26 @@ export function AgentDrillIn({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-neutral-950" data-agent-drill-in={agentId}>
-      <header className="flex h-9 min-w-0 shrink-0 items-center gap-2 border-b border-neutral-800 px-2 coarse:h-12">
-        <button
-          type="button"
-          onClick={onBack}
-          className={cn(
-            "ac-press inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs coarse:h-10 coarse:px-2.5",
-            "text-neutral-500 hover:bg-neutral-800 hover:text-neutral-100",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
-          )}
-        >
-          <ArrowLeft size={12} aria-hidden />
-          <span>Back</span>
-        </button>
-        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-xs">
+      <header className="flex h-11 min-w-0 shrink-0 items-center gap-1.5 px-2 coarse:h-12">
+        <Button type="button" variant="ghost" size="sm" onClick={onBack} className="shrink-0 text-neutral-400">
+          <ArrowLeft size={14} aria-hidden />
+          Back
+        </Button>
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-ui">
           {/* Below `sm` the trail gives its width to the agent's name. */}
           <span className="hidden shrink-0 text-neutral-500 sm:inline">Agents</span>
           <span aria-hidden className="hidden shrink-0 text-neutral-600 sm:inline">/</span>
-          <Icon size={13} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
-          <span className="min-w-0 truncate font-medium text-neutral-200" title={agent?.title ?? agentId}>
+          <Icon size={14} aria-hidden className="shrink-0 text-neutral-500" />
+          <span className="min-w-0 truncate font-medium text-neutral-100" title={agent?.title ?? agentId}>
             {agent?.title ?? agentId}
           </span>
         </nav>
         {current && agent && visuals ? (
           <span
-            className="ml-auto flex min-w-0 max-w-[50%] shrink items-center gap-2 font-mono text-micro text-neutral-500"
+            className="ml-auto flex min-w-0 max-w-[50%] shrink items-center gap-2 pr-2 text-xs tabular-nums text-neutral-400"
             data-drill-in-status=""
           >
-            <StatusDot tone={visuals.tone} size="xs" pulse={visuals.pulse} label={statusText} />
+            <RosterStateMark tone={visuals.tone} pulse={visuals.pulse} label={statusText} />
             <span className="min-w-0 truncate" title={statusText}>{statusText}</span>
             <ElapsedTicker
               startedAt={agent.startedAt}
@@ -296,12 +291,12 @@ export function AgentDrillIn({
       </header>
 
       {current && agent ? (
-        <div className="shrink-0 border-b border-neutral-800 px-3 py-2 sm:px-5">
+        <div className="shrink-0 border-b border-neutral-800 px-3 pb-2.5 sm:px-5">
           <div className="mx-auto w-full max-w-3xl">
-            <p className="truncate text-sm leading-relaxed text-neutral-300" title={line}>
+            <p className="truncate text-ui text-neutral-300" title={line}>
               {line}
             </p>
-            <p className="ac-tabular mt-1 truncate font-mono text-micro text-neutral-500">
+            <p className="mt-0.5 truncate text-xs tabular-nums text-neutral-500">
               {rosterRowMetrics(agent).join(" · ")}
             </p>
           </div>
@@ -310,8 +305,8 @@ export function AgentDrillIn({
         // The roster dropped the row (its cap, or a host restart) while its
         // items are still in the thread. Say so, and keep showing them — under
         // the remembered row's title, if one was seen, never its status.
-        <div className="shrink-0 border-b border-neutral-800 px-3 py-2 sm:px-5">
-          <p className="mx-auto w-full max-w-3xl text-sm italic text-neutral-500">
+        <div className="shrink-0 border-b border-neutral-800 px-3 pb-2.5 sm:px-5">
+          <p className="mx-auto w-full max-w-3xl text-ui text-neutral-400">
             This agent is no longer in the thread&apos;s roster.
           </p>
         </div>
@@ -320,7 +315,7 @@ export function AgentDrillIn({
       {live.rowsTruncated && !live.rowsLoading ? (
         // The agent's rows passed what one frame carries: its newest are here.
         <div className="shrink-0 border-b border-neutral-800 px-3 py-1.5 sm:px-5" data-drill-in-truncated="">
-          <p className="mx-auto w-full max-w-3xl text-xs italic text-neutral-500">
+          <p className="mx-auto w-full max-w-3xl text-xs text-neutral-400">
             Only this agent&apos;s most recent activity was loaded.
           </p>
         </div>
@@ -332,14 +327,10 @@ export function AgentDrillIn({
         // rows themselves — never over a launch and an ending with nothing
         // between.
         <div
-          className="flex min-h-0 flex-1 items-start justify-center px-3 py-6 text-sm text-neutral-500"
+          className="min-h-0 flex-1 px-3 py-4 sm:px-5"
           data-drill-in-loading=""
-          role="status"
         >
-          <span className="inline-flex items-center gap-2">
-            <LoaderCircle size={14} strokeWidth={1.8} aria-hidden className="animate-spin motion-reduce:animate-none" />
-            Loading this agent&apos;s activity…
-          </span>
+          <SkeletonRows rows={5} label="Loading this agent's activity" className="mx-auto max-w-3xl" />
         </div>
       ) : (
         <ChatTimeline

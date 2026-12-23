@@ -3,11 +3,19 @@ import { SPEECH_RATE, speechLanguages, speechModels, type SpeechLanguage, type S
 import { DEFAULT_VOICE, type VoicePreferences } from "../../lib/voice/preferences";
 import { useAppStore } from "../../store/app";
 import { captureVoice, microphoneProblem } from "../../lib/voice/capture";
-import { Button, Switch } from "../ui";
-import { SegmentedControl, SettingRow, SettingsSection } from "./primitives";
+import { Button } from "../ui";
+import {
+  SegmentedControl,
+  SelectField,
+  SettingRow,
+  SettingsFold,
+  SettingsPage,
+  SettingsSection,
+  TEXTAREA_CLASS,
+  ToggleRow
+} from "./primitives";
 
-const field =
-  "w-full min-w-0 max-w-full rounded-lg border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-sm text-neutral-100 transition-colors focus:border-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
+const MODEL_NOTE: Partial<Record<string, string>> = { nemotron: "live", turbo: "most accurate" };
 const shortcutOptions = [
   { value: "auto", label: "Auto" }, { value: "hold", label: "Hold" }, { value: "toggle", label: "Toggle" }
 ] as const;
@@ -32,51 +40,132 @@ export function VoiceSettings() {
   }, [prefs.enabled, deviceRevision]);
 
   return (
-    <SettingsSection title="Voice dictation" description="Saved on this device. Audio goes to your connected Orquester server for transcription and is discarded.">
-      <SettingRow label="Microphone in chat" description="Stop to review the draft, Send to submit it, or Esc to discard. Up to five minutes.">
-        <Switch label="Microphone in chat" checked={prefs.enabled} onChange={enabled => change({ enabled })} />
-      </SettingRow>
-      {prefs.enabled && <>
-        <SettingRow label="Speech model" stacked htmlFor="voice-model"
-          description="Downloaded once on the server when you enable dictation in a chat. Whisper transcribes in longer segments.">
-          <select id="voice-model" className={field} value={prefs.model} onChange={e => change({ model: e.target.value as SpeechModel })}>
-            {Object.entries(speechModels).map(([id, model]) =>
-              <option key={id} value={id}>{model.name} · {id === "nemotron" ? "Live" : id === "turbo" ? "High accuracy" : "Lightweight"} · {model.mb} MB</option>)}
-          </select>
-        </SettingRow>
-        <SettingRow label="Language" htmlFor="voice-language" description="Choose Auto to transcribe each recording in the language you speak.">
-          <select id="voice-language" className={field} value={prefs.language} onChange={e => change({ language: e.target.value as SpeechLanguage })}>
-            {speechLanguages.map(lang => <option key={lang} value={lang}>{lang === "auto" ? "Auto" : names.of(lang)}</option>)}
-          </select>
-        </SettingRow>
-        <SettingRow label="Dictation shortcut" stacked description="⌘/Ctrl+Shift+D. Auto toggles on a tap and stops on release after a long press.">
-          <SegmentedControl ariaLabel="Dictation shortcut" options={shortcutOptions} value={prefs.shortcut} onChange={shortcut => change({ shortcut })} />
-        </SettingRow>
-        <SettingRow label="Microphone" htmlFor="voice-mic" stacked description="Test your microphone to grant access and see device names. Disconnected devices fall back to the system default.">
-          <select id="voice-mic" className={field} value={prefs.microphone} onChange={e => change({ microphone: e.target.value })}>
-            <option value="">System default</option>
-            {inputs.map((input, i) => <option key={input.deviceId} value={input.deviceId}>{input.label || `Microphone ${i + 1}`}</option>)}
-          </select>
-          <MicrophoneTest key={prefs.microphone} microphone={prefs.microphone} onPermission={refreshInputs} />
-        </SettingRow>
-        <SettingRow label="Dictionary" htmlFor="voice-dictionary" stacked description="One spelling per line, up to 100. Add alternate spellings after = and separate them with commas.">
-          <textarea id="voice-dictionary" rows={3} className={field} placeholder="Orquester = orchestra, orquester" maxLength={5000}
-            value={prefs.dictionary} onChange={e => change({ dictionary: e.target.value })} />
-        </SettingRow>
-        <SettingRow label="Remove filler sounds" description="Strip hesitations like “umm” and “ehm” from the finished transcript.">
-          <Switch label="Remove filler sounds" checked={prefs.removeFillers} onChange={removeFillers => change({ removeFillers })} />
-        </SettingRow>
-        <SettingRow label="Streaming transcription" description="Start transcribing as you speak. Turn this off to keep audio on this device until you stop recording.">
-          <Switch label="Streaming transcription" checked={prefs.streaming} onChange={streaming => change({ streaming })} />
-        </SettingRow>
-        <SettingRow label="Filter silence" description="Use Silero to skip quiet sections and reduce false transcripts.">
-          <Switch label="Filter silence" checked={prefs.filterSilence} onChange={filterSilence => change({ filterSilence })} />
-        </SettingRow>
-        <SettingRow label="CPU only" description="Off allows GPU acceleration with automatic CPU fallback.">
-          <Switch label="CPU only" checked={prefs.cpuOnly} onChange={cpuOnly => change({ cpuOnly })} />
-        </SettingRow>
-      </>}
-    </SettingsSection>
+    <SettingsPage title="Voice">
+      <SettingsSection title="Dictation" scope="device">
+        <ToggleRow
+          label="Dictate in chat"
+          name="Microphone in chat"
+          description="A microphone beside the message box. Stop to review the text, Send to send it, Esc to discard."
+          details={<p>Up to five minutes at a time. Your server transcribes the audio and then discards it.</p>}
+          checked={prefs.enabled}
+          onChange={(enabled) => change({ enabled })}
+        />
+        {prefs.enabled && (
+          <>
+            <SettingRow label="Speech model" htmlFor="voice-model" description="Downloaded to the server the first time you dictate.">
+              <SelectField
+                id="voice-model"
+                wrapClassName="w-72 max-sm:w-full"
+                value={prefs.model}
+                onChange={(e) => change({ model: e.target.value as SpeechModel })}
+              >
+                {Object.entries(speechModels).map(([id, model]) => (
+                  <option key={id} value={id}>
+                    {model.name} · {MODEL_NOTE[id] ?? "smallest"} · {model.mb} MB
+                  </option>
+                ))}
+              </SelectField>
+            </SettingRow>
+            <SettingRow label="Language" htmlFor="voice-language" description="Auto follows the language you speak in each recording.">
+              <SelectField
+                id="voice-language"
+                wrapClassName="w-40"
+                value={prefs.language}
+                onChange={(e) => change({ language: e.target.value as SpeechLanguage })}
+              >
+                {speechLanguages.map((lang) => (
+                  <option key={lang} value={lang}>
+                    {lang === "auto" ? "Auto" : names.of(lang)}
+                  </option>
+                ))}
+              </SelectField>
+            </SettingRow>
+            <SettingRow
+              label="Microphone"
+              htmlFor="voice-mic"
+              stacked
+              description="Test it to allow access and see your devices by name. One that is unplugged falls back to the default."
+            >
+              <SelectField
+                id="voice-mic"
+                wrapClassName="w-72 max-sm:w-full"
+                value={prefs.microphone}
+                onChange={(e) => change({ microphone: e.target.value })}
+              >
+                <option value="">System default</option>
+                {inputs.map((input, i) => (
+                  <option key={input.deviceId} value={input.deviceId}>
+                    {input.label || `Microphone ${i + 1}`}
+                  </option>
+                ))}
+              </SelectField>
+              <MicrophoneTest key={prefs.microphone} microphone={prefs.microphone} onPermission={refreshInputs} />
+            </SettingRow>
+            <SettingRow
+              label="Shortcut"
+              description="⌘/Ctrl+Shift+D. Auto: tap to start and stop, or hold while you talk."
+            >
+              <SegmentedControl
+                ariaLabel="Dictation shortcut"
+                options={shortcutOptions}
+                value={prefs.shortcut}
+                onChange={(shortcut) => change({ shortcut })}
+              />
+            </SettingRow>
+          </>
+        )}
+      </SettingsSection>
+
+      {prefs.enabled && (
+        <SettingsSection title="Transcript" scope="device">
+          <SettingRow
+            label="Dictionary"
+            htmlFor="voice-dictionary"
+            stacked
+            description="Names and terms it should spell right, one per line. After = add what it hears instead."
+          >
+            <textarea
+              id="voice-dictionary"
+              rows={3}
+              className={TEXTAREA_CLASS}
+              placeholder="Orquester = orchestra, orquester"
+              maxLength={5000}
+              value={prefs.dictionary}
+              onChange={(e) => change({ dictionary: e.target.value })}
+            />
+          </SettingRow>
+          <ToggleRow
+            label="Remove filler sounds"
+            description="Drops hesitations like “umm” and “ehm”."
+            checked={prefs.removeFillers}
+            onChange={(removeFillers) => change({ removeFillers })}
+          />
+          <SettingsFold label="Advanced" description="Streaming, silence and the processor">
+            <ToggleRow
+              label="Transcribe while speaking"
+              name="Streaming transcription"
+              description="Off keeps the audio on this device until you stop."
+              checked={prefs.streaming}
+              onChange={(streaming) => change({ streaming })}
+            />
+            <ToggleRow
+              label="Skip silence"
+              name="Filter silence"
+              description="Leaves out quiet parts, where false words come from."
+              checked={prefs.filterSilence}
+              onChange={(filterSilence) => change({ filterSilence })}
+            />
+            <ToggleRow
+              label="Use the CPU only"
+              name="CPU only"
+              description="Off uses the server's GPU when it has one."
+              checked={prefs.cpuOnly}
+              onChange={(cpuOnly) => change({ cpuOnly })}
+            />
+          </SettingsFold>
+        </SettingsSection>
+      )}
+    </SettingsPage>
   );
 }
 
@@ -139,10 +228,20 @@ function MicrophoneTest({ microphone, onPermission }: { microphone: string; onPe
     };
     source.start();
   };
-  return <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-neutral-400">
-    <Button size="sm" type="button" variant="outline" onClick={test}>{testing ? "Stop test" : "Test microphone"}</Button>
-    {testing && <meter aria-label="Input level" min={0} max={1} ref={meter} />}
-    {clip && <Button size="sm" type="button" variant="outline" onClick={play}>Play recording</Button>}
-    <span role="status">{error ?? "10 seconds · Only on this device"}</span>
-  </div>;
+  return (
+    <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-neutral-400">
+      <Button size="sm" type="button" variant="outline" onClick={test}>
+        {testing ? "Stop test" : "Test microphone"}
+      </Button>
+      {testing && <meter aria-label="Input level" min={0} max={1} ref={meter} />}
+      {clip && (
+        <Button size="sm" type="button" variant="ghost" onClick={play}>
+          Play recording
+        </Button>
+      )}
+      <span role={error ? "alert" : "status"} className={error ? "text-danger" : undefined}>
+        {error ?? (testing ? "Speak now" : clip ? "Kept on this device only" : "Ten seconds, on this device only")}
+      </span>
+    </div>
+  );
 }

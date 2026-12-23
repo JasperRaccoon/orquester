@@ -16,7 +16,9 @@ import { RepoIconDialog } from "../repo/RepoIconDialog";
 import { lazyDialog, lazyNamed } from "../ui/lazy";
 import { repoSecretCount } from "../secret-files/drift.logic";
 import { ContextMenu, Input, type ContextMenuItem } from "../ui";
-import { CountPill, RowActionsButton } from "./parts";
+import { Badge } from "../ui/badge";
+import { Count, ROW, ROW_BUTTON, ROW_ICON, ROW_IDLE, ROW_TRAILING, RowAction, RowActions, RowActionsButton } from "./parts";
+import { Unfold } from "./unfold";
 
 // Loads with its first opening.
 const SecretFilesDialog = lazyDialog(lazyNamed(() => import("../secret-files/SecretFilesDialog"), "SecretFilesDialog"));
@@ -74,9 +76,9 @@ const RepoLabelInput: React.FC<{
   };
 
   return (
-    <div className="px-1 py-1">
+    <div className="py-1 pl-2 pr-0.5">
       <div className="flex items-center gap-2">
-        <RepoIcon repoKey={repoKey} size={24} />
+        <RepoIcon repoKey={repoKey} size={16} />
         <Input
           autoFocus
           aria-label="Repo label"
@@ -165,7 +167,7 @@ export const RepoGroupSection: React.FC<{
   ];
 
   return (
-    <div role="group" aria-label={group.label} className="py-1">
+    <div role="group" aria-label={group.label}>
       {renaming ? (
         <RepoLabelInput
           repoKey={group.repoKey}
@@ -175,13 +177,7 @@ export const RepoGroupSection: React.FC<{
           onDone={() => setRenaming(false)}
         />
       ) : (
-        <div
-          {...press}
-          className={cn(
-            "group flex items-center rounded-lg text-neutral-200 transition-colors hover:bg-neutral-800/60 hover:text-neutral-50",
-            LONG_PRESS_SURFACE
-          )}
-        >
+        <div {...press} className={cn(ROW, LONG_PRESS_SURFACE, ROW_IDLE)}>
           <button
             type="button"
             aria-expanded={expanded}
@@ -190,52 +186,49 @@ export const RepoGroupSection: React.FC<{
             onClick={() => {
               if (!group.pinnedOpen) setRepoGroupCollapsed(group.repoKey, expanded);
             }}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1.5 text-left text-ui font-medium focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
+            className={cn(ROW_BUTTON, onClone ? "can-hover:group-hover:pr-14" : "can-hover:group-hover:pr-8", "h-8 coarse:h-11")}
           >
-            <ChevronRight
-              size={13}
-              aria-hidden
-              className={cn(
-                "shrink-0 text-neutral-500 transition-transform duration-150 motion-reduce:transition-none",
-                expanded && "rotate-90",
-                group.pinnedOpen && "opacity-50"
-              )}
-            />
-            <RepoIcon repoKey={group.repoKey} size={24} />
-            <span className="min-w-0 flex-1 truncate">{group.label}</span>
+            <span className={ROW_ICON}>
+              <RepoIcon repoKey={group.repoKey} size={16} />
+            </span>
+            <span className="flex min-w-0 flex-1 items-center gap-1">
+              <span className="min-w-0 truncate">{group.label}</span>
+              <ChevronRight
+                size={12}
+                aria-hidden
+                className={cn(
+                  "shrink-0 text-neutral-500 transition-[transform,opacity] duration-200 ease-out-expo motion-reduce:transition-none",
+                  expanded && "rotate-90",
+                  group.pinnedOpen && "opacity-40"
+                )}
+              />
+            </span>
             {secretCount && (
-              <CountPill tone="warn" title={secretCount.title}>
+              <Badge tone="warn" title={secretCount.title} className={ROW_TRAILING}>
                 <KeyRound size={11} aria-hidden />
                 {secretCount.count}
-              </CountPill>
+              </Badge>
             )}
-            <CountPill>{group.projects.length}</CountPill>
+            <Count className={ROW_TRAILING}>{group.projects.length}</Count>
           </button>
-          {onClone && (
-            <button
-              type="button"
-              aria-label={`New clone of ${group.label}`}
-              title={`New clone of ${group.label}`}
-              onClick={(event) => {
-                event.stopPropagation();
-                onClone();
-              }}
-              className={cn(
-                "flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-500 coarse:h-9 coarse:w-9",
-                "transition-[color,background-color,opacity] duration-150 hover:bg-neutral-700 hover:text-neutral-200",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-                "opacity-100 can-hover:opacity-0 can-hover:group-focus-within:opacity-100 can-hover:group-hover:opacity-100 can-hover:focus-visible:opacity-100"
-              )}
-            >
-              <Plus size={15} />
-            </button>
-          )}
-          <RowActionsButton label={`Actions for ${group.label}`} onOpen={setMenu} />
+          <RowActions>
+            {onClone && (
+              <RowAction label={`New clone of ${group.label}`} onClick={() => onClone()}>
+                <Plus size={15} aria-hidden />
+              </RowAction>
+            )}
+            <RowActionsButton label={`Actions for ${group.label}`} onOpen={setMenu} />
+          </RowActions>
         </div>
       )}
       {error && <p role="alert" className="px-2 pt-0.5 text-micro text-danger [overflow-wrap:anywhere]">{error}</p>}
 
-      {expanded && <div className="space-y-px pl-5">{children}</div>}
+      <Unfold
+        open={expanded}
+        className="relative space-y-px pb-1 pl-[1.625rem] before:absolute before:bottom-1 before:left-4 before:top-0.5 before:w-px before:bg-neutral-800"
+      >
+        {children}
+      </Unfold>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} title={group.label} />}
       <RepoIconDialog

@@ -60,8 +60,8 @@ export function SaveImageDialog(props: {
           void save();
         }}
       >
-        <p className="mb-1 text-sm font-medium text-neutral-100">Save to project</p>
-        <p className="mb-3 text-xs text-neutral-500">
+        <h2 className="mb-1 text-base font-semibold text-neutral-50">Save to project</h2>
+        <p className="mb-3 text-ui text-pretty text-neutral-400">
           A path inside the project. An existing file is never replaced; the name gets -v2, -v3, … instead.
         </p>
         <Input

@@ -1,5 +1,6 @@
 import React from "react";
-import { ChevronsDown, RotateCw } from "lucide-react";
+import { ChevronsDown, History, MessageSquare, RotateCw } from "lucide-react";
+import { Button } from "../../ui/button";
 
 import {
   checkpointRewindPrompt,
@@ -25,11 +26,12 @@ import {
 import { promptRewindTarget, rewindBusyReason } from "../../../lib/prompt-history/rewind.logic";
 import { TurnDiffModal, type TurnDiffRequest } from "../../agent-chat/TurnDiffModal";
 import { useComposerSending } from "../../agent-chat/composer/use-composer-sending";
-import { RailEmptyState, RailSearchInput, RailSegmented, type RailSegmentOption } from "../primitives";
+import { RailEmptyState, RailLoading, RailSearchInput, RailSegmented, type RailSegmentOption } from "../primitives";
 import type { RightRailPanelProps } from "../types";
 import { CheckpointCard } from "./CheckpointCard";
 import {
   CHECKPOINTS_HINT,
+  CHECKPOINT_SEARCH_PLACEHOLDER,
   indexViewOf,
   LIST_RENDER_STEP,
   NO_CHAT_TITLE,
@@ -44,7 +46,7 @@ import {
   showMoreLabel,
   type IndexView
 } from "./history-format";
-import { Spinner } from "./HistoryParts";
+import { Spinner, timelineRows } from "./HistoryParts";
 import { PromptCard } from "./PromptCard";
 import { TurnDiffInline } from "./TurnDiffInline";
 
@@ -90,7 +92,7 @@ export const PromptHistoryPanel: React.FC<RightRailPanelProps> = ({
   if (sessionId === null) {
     return (
       <div className="flex min-h-0 flex-1 flex-col" data-history-panel="">
-        <RailEmptyState title={NO_CHAT_TITLE} />
+        <RailEmptyState icon={<MessageSquare size={22} strokeWidth={1.5} />} title={NO_CHAT_TITLE} />
       </div>
     );
   }
@@ -286,11 +288,11 @@ function SessionHistory({
         className="flex min-h-0 flex-1 flex-col"
         {...(covered ? { inert: "", "aria-hidden": true } : {})}
       >
-        <div className="shrink-0 space-y-2 px-3 pb-2 pt-1 short:space-y-1.5 short:pb-1.5">
-          <RailSearchInput value={query} onChange={onQueryChange} placeholder={SEARCH_PLACEHOLDER} />
+        <div className="shrink-0 space-y-2 px-3 pb-2 pt-0.5 short:space-y-1.5 short:pb-1.5">
+          <RailSearchInput value={query} onChange={onQueryChange} placeholder={view === "prompts" ? SEARCH_PLACEHOLDER : CHECKPOINT_SEARCH_PLACEHOLDER} />
           <RailSegmented options={VIEW_OPTIONS} value={view} onChange={onViewChange} label="History view" />
         </div>
-        <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 pb-3">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
           {view === "prompts" ? (
             <PromptsBody
               prompts={visiblePrompts}
@@ -312,19 +314,26 @@ function SessionHistory({
               onShowMore={showMore}
               onLoadOlder={loadOlder}
               onRetry={retry}
+              onClearSearch={() => onQueryChange("")}
             />
           ) : threadLoading ? (
-            <RailEmptyState title="Loading checkpoints…" />
+            <RailLoading label="Loading checkpoints" />
           ) : model.checkpoints.length === 0 ? (
             <RailEmptyState
+              icon={<History size={22} strokeWidth={1.5} />}
               title={NO_CHECKPOINTS_TITLE}
               hint={gitRepo === false ? NOT_A_REPO_HINT : CHECKPOINTS_HINT}
             />
           ) : visibleCheckpoints.length === 0 ? (
-            <RailEmptyState title={noMatchTitle("checkpoints", query)} />
+            <RailEmptyState title={noMatchTitle("checkpoints", query)} action={<ClearSearch onClear={() => onQueryChange("")} />} />
           ) : (
             <>
-              {visibleCheckpoints.slice(0, renderLimit).map(renderCheckpoint)}
+              {timelineRows(
+                visibleCheckpoints.slice(0, renderLimit),
+                (entry) => entry.checkpoint.completedAt,
+                (entry) => entry.key,
+                renderCheckpoint
+              )}
               {visibleCheckpoints.length > renderLimit ? (
                 <ShowMoreRow hidden={visibleCheckpoints.length - renderLimit} onShowMore={showMore} />
               ) : null}
@@ -336,13 +345,19 @@ function SessionHistory({
         <TurnDiffInline
           request={diff.request}
           onBack={closeDiff}
-          className="absolute inset-0 z-10 bg-neutral-900"
+          className="absolute inset-0 z-10 animate-rise bg-neutral-950 motion-reduce:animate-none"
         />
       ) : null}
       {variant !== "sheet" ? <TurnDiffModal request={diff?.request ?? null} onClose={closeDiff} /> : null}
     </div>
   );
 }
+
+const ClearSearch: React.FC<{ onClear: () => void }> = ({ onClear }) => (
+  <Button type="button" size="sm" variant="secondary" onClick={onClear}>
+    Clear search
+  </Button>
+);
 
 /** The Prompts view's list, its edges and its empty states. */
 function PromptsBody({
@@ -355,7 +370,8 @@ function PromptsBody({
   renderPrompt,
   onShowMore,
   onLoadOlder,
-  onRetry
+  onRetry,
+  onClearSearch
 }: {
   /** What the search leaves, newest first. */
   prompts: readonly HistoryPrompt[];
@@ -371,6 +387,7 @@ function PromptsBody({
   onShowMore: () => void;
   onLoadOlder: () => void;
   onRetry: () => void;
+  onClearSearch: () => void;
 }): React.ReactElement {
   const note =
     index.kind === "fallback" ? (
@@ -389,10 +406,10 @@ function PromptsBody({
         <>
           {note}
           {loading ? (
-            <RailEmptyState title="Loading prompts…" />
+            <RailLoading label="Loading prompts" />
           ) : (
             <>
-              <RailEmptyState title={NO_PROMPTS_TITLE} hint={NO_PROMPTS_HINT} />
+              <RailEmptyState icon={<History size={22} strokeWidth={1.5} />} title={NO_PROMPTS_TITLE} hint={NO_PROMPTS_HINT} />
               {end}
             </>
           )}
@@ -410,7 +427,7 @@ function PromptsBody({
     return (
       <>
         {note}
-        <RailEmptyState title={noMatchTitle("prompts", query)} hint={pagingHint} />
+        <RailEmptyState title={noMatchTitle("prompts", query)} hint={pagingHint} action={<ClearSearch onClear={onClearSearch} />} />
         {end}
       </>
     );
@@ -419,7 +436,12 @@ function PromptsBody({
   return (
     <>
       {note}
-      {prompts.slice(0, renderLimit).map(renderPrompt)}
+      {timelineRows(
+        prompts.slice(0, renderLimit),
+        (prompt) => prompt.createdAt,
+        (prompt) => prompt.messageId,
+        renderPrompt
+      )}
       {/* Older prompts come after every loaded one is on screen. */}
       {hidden > 0 ? <ShowMoreRow hidden={hidden} onShowMore={onShowMore} /> : end}
     </>
@@ -459,7 +481,7 @@ function FallbackNote({
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex shrink-0 items-center gap-1 rounded px-1 text-neutral-400 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-2 coarse:min-h-10 coarse:px-2"
+          className="inline-flex shrink-0 items-center gap-1 rounded px-1 text-neutral-400 hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:-my-2 coarse:min-h-10 coarse:px-2"
         >
           <RotateCw size={11} aria-hidden />
           Retry
@@ -470,7 +492,7 @@ function FallbackNote({
 }
 
 const QUIET_BUTTON =
-  "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-neutral-500 transition-colors hover:bg-neutral-900 hover:text-neutral-200 coarse:min-h-10 coarse:px-3 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-neutral-500";
+  "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-neutral-400 transition-colors hover:bg-neutral-800/60 hover:text-neutral-100 coarse:min-h-10 coarse:px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-neutral-400";
 
 /**
  * The list's end: the first page on its way, a search paging the rest of the

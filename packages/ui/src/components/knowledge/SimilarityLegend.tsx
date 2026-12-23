@@ -5,10 +5,11 @@
 // for the pairs of entries that disagree, when any is drawn. It folds to one "Legend" button
 // (on a narrow canvas it starts folded, so the graph stays in view).
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Palette } from "lucide-react";
 import type { KnowledgeConceptRef } from "@orquester/api";
 
+import { IconButton } from "../ui";
 import { cn } from "../../lib/cn";
 import { SegmentedControl } from "../settings/primitives";
 import { CollectionDot } from "./parts";
@@ -35,12 +36,17 @@ export const SimilarityLegend: React.FC<{
    * follows a change of this (the device turned) until the user folds or unfolds it.
    */
   defaultCollapsed?: boolean;
-}> = ({ colorBy, onColorBy, legend, picked, onPick, onConcept, contradictions = 0, defaultCollapsed = false }) => {
+  /** Told whether it is folded, at first and each time that changes. */
+  onCollapsed?: (collapsed: boolean) => void;
+}> = ({ colorBy, onColorBy, legend, picked, onPick, onConcept, contradictions = 0, defaultCollapsed = false, onCollapsed }) => {
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [chosen, setChosen] = useState(false);
   useEffect(() => {
     if (!chosen) setCollapsed(defaultCollapsed);
   }, [defaultCollapsed, chosen]);
+  const onCollapsedRef = useRef(onCollapsed);
+  onCollapsedRef.current = onCollapsed;
+  useEffect(() => onCollapsedRef.current?.(collapsed), [collapsed]);
   const toggle = () => {
     setChosen(true);
     setCollapsed((c) => !c);
@@ -52,21 +58,21 @@ export const SimilarityLegend: React.FC<{
         type="button"
         aria-expanded={false}
         onClick={toggle}
-        className="pointer-events-auto inline-flex h-7 items-center gap-1.5 self-start rounded-full border border-neutral-800 bg-neutral-900/90 px-2.5 text-micro text-neutral-300 shadow-sm transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-9 coarse:px-3"
+        className="pointer-events-auto inline-flex h-8 items-center gap-1.5 self-start rounded-md bg-neutral-900 px-2.5 text-xs font-medium text-neutral-200 shadow-lg transition-colors active:bg-neutral-800 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:h-10 coarse:px-3"
       >
-        <Palette size={12} aria-hidden className="shrink-0 text-neutral-500" />
+        <Palette size={13} aria-hidden className="shrink-0 text-neutral-500" />
         Legend
-        {picked !== null && <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-neutral-300" />}
-        <ChevronDown size={12} aria-hidden className="shrink-0 text-neutral-500" />
+        {picked !== null && <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-accent-solid" />}
+        <ChevronDown size={13} aria-hidden className="shrink-0 text-neutral-500" />
       </button>
     );
   }
 
   return (
-    <div className="pointer-events-auto flex max-h-full w-56 max-w-full flex-col gap-2 rounded-lg border border-neutral-800 bg-neutral-900/90 p-2 shadow-sm animate-fade-in motion-reduce:animate-none">
+    <div className="pointer-events-auto flex max-h-full w-60 max-w-full flex-col rounded-lg bg-neutral-900 p-2 shadow-lg animate-fade-in motion-reduce:animate-none">
       {/* With a finger the options grow, so they take a line of their own under the label and the hide button. */}
-      <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5">
-        <span className="min-w-0 flex-1 whitespace-nowrap text-micro text-neutral-500">Colour by</span>
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 pb-2 pl-1.5">
+        <span className="min-w-0 flex-1 whitespace-nowrap text-xs text-neutral-400">Colour by</span>
         <SegmentedControl
           value={colorBy}
           options={COLOR_BY_OPTIONS}
@@ -75,63 +81,60 @@ export const SimilarityLegend: React.FC<{
           ariaLabel="Colour by"
           className="shrink-0 flex-nowrap coarse:order-last coarse:basis-full"
         />
-        <button
-          type="button"
-          aria-expanded
-          aria-label="Hide the legend"
-          title="Hide the legend"
-          onClick={toggle}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-8 coarse:w-8"
-        >
-          <ChevronUp size={13} />
-        </button>
+        <IconButton label="Hide the legend" aria-expanded onClick={toggle} className="h-6 w-6">
+          <ChevronUp size={14} />
+        </IconButton>
       </div>
       {legend.items.length > 0 && (
         <ul aria-label={colorBy === "cluster" ? "Clusters" : "Collections"} className="min-h-0 overflow-y-auto overscroll-contain">
-          {legend.items.map((item) => (
-            <li key={item.key}>
-              <button
-                type="button"
-                aria-pressed={picked === item.key}
-                title={picked === item.key ? "Stop marking these entries" : "Mark these entries"}
-                onClick={() => onPick(picked === item.key ? null : item.key)}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded px-1.5 py-0.5 text-left text-micro transition-colors coarse:py-2",
-                  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-                  picked === item.key ? "bg-neutral-800 text-neutral-100" : "text-neutral-300 hover:bg-neutral-800/60"
+          {legend.items.map((item) => {
+            const on = picked === item.key;
+            const concepts = onConcept ? (item.concepts ?? []) : [];
+            return (
+              <li key={item.key}>
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  title={on ? "Stop marking these entries" : "Mark these entries"}
+                  onClick={() => onPick(on ? null : item.key)}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors duration-150 coarse:py-2.5",
+                    "focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+                    on ? "bg-neutral-800 text-neutral-50" : "text-neutral-200 active:bg-neutral-800 can-hover:hover:bg-neutral-800/60"
+                  )}
+                >
+                  <CollectionDot color={item.color} />
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  <span className="shrink-0 tabular-nums text-neutral-500">{item.size.toLocaleString("en-US")}</span>
+                </button>
+                {concepts.length > 0 && (
+                  <div role="group" aria-label={`Top concepts of ${item.label}`} className="mb-1.5 flex flex-wrap gap-1 pl-[1.375rem] pr-1 pt-0.5">
+                    {concepts.map((concept) => (
+                      <button
+                        key={concept.id}
+                        type="button"
+                        data-cluster-concept={concept.id}
+                        title={`${concept.type}: show it in the Concepts layer`}
+                        onClick={() => onConcept?.(concept)}
+                        className="max-w-full truncate rounded bg-neutral-800/70 px-1.5 py-0.5 text-micro text-neutral-400 transition-colors active:bg-neutral-700 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:px-2.5 coarse:py-2"
+                      >
+                        {concept.name}
+                      </button>
+                    ))}
+                  </div>
                 )}
-              >
-                <CollectionDot color={item.color} />
-                <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                <span className="shrink-0 tabular-nums text-neutral-500">{item.size.toLocaleString("en-US")}</span>
-              </button>
-              {onConcept && item.concepts && item.concepts.length > 0 && (
-                <div role="group" aria-label={`Top concepts of ${item.label}`} className="mb-1 flex flex-wrap gap-1 pl-5 pr-1">
-                  {item.concepts.map((concept) => (
-                    <button
-                      key={concept.id}
-                      type="button"
-                      data-cluster-concept={concept.id}
-                      title={`${concept.type}: show it in the Concepts layer`}
-                      onClick={() => onConcept(concept)}
-                      className="max-w-full truncate rounded-full border border-neutral-800 px-1.5 py-px text-micro text-neutral-400 transition-colors hover:border-neutral-600 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-2.5 coarse:py-2"
-                    >
-                      {concept.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
       {legend.more > 0 && (
-        <p className="px-1.5 text-micro text-neutral-500">
+        <p className="px-1.5 pt-1 text-xs text-neutral-500">
           and {legend.more.toLocaleString("en-US")} more {legend.more === 1 ? "cluster" : "clusters"}
         </p>
       )}
       {contradictions > 0 && (
-        <p data-legend-contradictions className="flex items-center gap-2 px-1.5 text-micro text-neutral-400">
+        <p data-legend-contradictions className="flex items-center gap-2 px-1.5 pt-1.5 text-xs text-neutral-400">
           <span aria-hidden className="inline-block h-0.5 w-3 shrink-0 rounded-full bg-danger" />
           {contradictions.toLocaleString("en-US")} {contradictions === 1 ? "pair disagrees" : "pairs disagree"}
         </p>

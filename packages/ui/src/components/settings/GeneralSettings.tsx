@@ -2,7 +2,7 @@ import React, { useEffect, useState, useSyncExternalStore } from "react";
 import type { SelfUpdateStatusResponse } from "@orquester/api";
 import { Bell, Download, Loader2, RefreshCw } from "lucide-react";
 import { disablePush, enablePush, getSubscription, pushSupported } from "../../lib/push";
-import { Button, Switch } from "../ui";
+import { ActivityPulse, Button, Switch } from "../ui";
 import { useApi, useOrquester } from "../../context/orquester-context";
 import { useAppStore } from "../../store/app";
 import { serverVersionLabel } from "../../lib/server-version";
@@ -10,16 +10,7 @@ import { ApiError } from "../../lib/api-client";
 import { relativeTime } from "../../lib/relative-time";
 import { lastRunFailure, nextUpdatePhase, type FollowedRequest } from "../../lib/self-update.logic";
 import type { Runtime } from "../../types";
-import {
-  Badge,
-  InfoRow,
-  Notice,
-  SettingRow,
-  SettingsCard,
-  SettingsPage,
-  SettingsSection,
-  type Tone
-} from "./primitives";
+import { Badge, InfoRow, Notice, SettingRow, SettingsPage, SettingsSection, ToggleRow, type Tone } from "./primitives";
 
 /**
  * True when the web client runs as an installed PWA rather than in a browser
@@ -61,52 +52,38 @@ export const GeneralSettings: React.FC = () => {
   const [reloading, setReloading] = useState(false);
 
   return (
-    <SettingsPage title="General" description="How the app window behaves, what notifies you, and what you're connected to.">
-      <SettingsSection title="Window & tabs">
-        <SettingRow
+    <SettingsPage title="General">
+      <SettingsSection title="Window and tabs" scope="device">
+        <ToggleRow
           label="Confirm before closing a session"
-          description="Closing an agent or terminal tab ends its running session."
-        >
-          <Switch
-            label="Confirm before closing a session"
-            checked={appConfig.confirmCloseSession}
-            onChange={(checked) => void updateAppConfig({ confirmCloseSession: checked })}
-          />
-        </SettingRow>
+          description="Closing an agent or terminal tab ends what runs in it."
+          checked={appConfig.confirmCloseSession}
+          onChange={(checked) => updateAppConfig({ confirmCloseSession: checked })}
+        />
         {runtime === "desktop" && (
-          <SettingRow
+          <ToggleRow
             label="Run in background"
             description="Closing the window keeps the daemon running in the tray."
-          >
-            <Switch
-              label="Run in background"
-              checked={appConfig.runInBackground}
-              onChange={(checked) => void updateAppConfig({ runInBackground: checked })}
-            />
-          </SettingRow>
+            checked={appConfig.runInBackground}
+            onChange={(checked) => updateAppConfig({ runInBackground: checked })}
+          />
         )}
         {/* Only the desktop runtime has native window controls to replace. */}
         {runtime === "desktop" && (
-          <SettingRow
+          <ToggleRow
             label="Custom titlebar"
             description={
               // macOS keeps its hidden titlebar and traffic lights either way;
               // elsewhere the window's frame changes, which needs a new window.
               desktopHost?.platform === "darwin"
-                ? "In-app window controls in the top bar."
-                : "Frameless window with in-app window controls. The window reopens to apply a change."
+                ? "Window controls in the top bar."
+                : "Window controls in the top bar instead of a frame. The window reopens to apply it."
             }
-          >
-            <Switch
-              label="Custom titlebar"
-              checked={appConfig.useTitlebar}
-              // Saved first: the shell reads the setting back from app.json
-              // when it decides whether to rebuild the window.
-              onChange={(checked) =>
-                void updateAppConfig({ useTitlebar: checked }).then(() => desktopHost?.titlebarChanged?.())
-              }
-            />
-          </SettingRow>
+            checked={appConfig.useTitlebar}
+            // Saved first: the shell reads the setting back from app.json
+            // when it decides whether to rebuild the window.
+            onChange={(checked) => updateAppConfig({ useTitlebar: checked }).then(() => desktopHost?.titlebarChanged?.())}
+          />
         )}
       </SettingsSection>
 
@@ -120,12 +97,10 @@ export const GeneralSettings: React.FC = () => {
             active ? (
               <span className="inline-flex max-w-full items-center gap-2">
                 <span className="truncate">{active.name}</span>
-                <Badge tone={active.kind === "local" ? "neutral" : "info"}>
-                  {active.kind === "local" ? "Local" : "Remote"}
-                </Badge>
+                <Badge>{active.kind === "local" ? "Local" : "Remote"}</Badge>
               </span>
             ) : (
-              <span className="text-neutral-500">Not connected</span>
+              <span className="text-neutral-400">Not connected</span>
             )
           }
         />
@@ -134,7 +109,7 @@ export const GeneralSettings: React.FC = () => {
         {runtime === "web" && (
           <SettingRow
             label="Reload app"
-            description="Fetch the latest version if the app looks out of date after an update."
+            description="Gets the latest version if the app looks out of date."
           >
             <Button
               size="sm"
@@ -165,25 +140,25 @@ const DesktopNotificationsSection: React.FC = () => {
   const updateAppConfig = useAppStore((s) => s.updateAppConfig);
   const supported = typeof desktopHost?.notify === "function";
   return (
-    <SettingsSection title="Notifications">
-      <SettingRow
-        label="Desktop notifications"
-        description={
-          supported
-            ? "Notify when an agent needs you, finishes, has a plan ready or messages you, and when a workflow run ends — not for the session you're looking at. The app icon's badge counts sessions waiting on you."
-            : "This version of the desktop app can't show notifications. Update the app to turn them on."
-        }
-      >
-        {supported ? (
-          <Switch
-            label="Desktop notifications"
-            checked={enabled}
-            onChange={(checked) => void updateAppConfig({ desktopNotifications: checked })}
-          />
-        ) : (
+    <SettingsSection title="Notifications" scope="device">
+      {supported ? (
+        <ToggleRow
+          label="Desktop notifications"
+          description="When an agent needs you, finishes or writes to you, and when a workflow run ends."
+          details={
+            <p>Nothing for the session you're looking at. The app icon's badge counts the sessions waiting on you.</p>
+          }
+          checked={enabled}
+          onChange={(checked) => updateAppConfig({ desktopNotifications: checked })}
+        />
+      ) : (
+        <SettingRow
+          label="Desktop notifications"
+          description="This version of the desktop app can't show them. Update the app to turn them on."
+        >
           <Badge>Unavailable</Badge>
-        )}
-      </SettingRow>
+        </SettingRow>
+      )}
     </SettingsSection>
   );
 };
@@ -192,18 +167,16 @@ const DesktopNotificationsSection: React.FC = () => {
 const NotificationsSection: React.FC = () => {
   const supported = pushSupported();
   return (
-    <SettingsSection title="Notifications" bare>
+    <SettingsSection title="Notifications" scope="device">
       {supported ? (
         <PushNotificationsField />
       ) : (
-        <SettingsCard>
-          <SettingRow
-            label="Push notifications"
-            description="This browser can't receive web push. On iPhone and iPad, add the app to your Home Screen first."
-          >
-            <Badge>Unavailable</Badge>
-          </SettingRow>
-        </SettingsCard>
+        <SettingRow
+          label="Push notifications"
+          description="This browser can't receive them. On iPhone and iPad, add the app to your Home Screen first."
+        >
+          <Badge>Unavailable</Badge>
+        </SettingRow>
       )}
     </SettingsSection>
   );
@@ -450,7 +423,7 @@ const UpdatesRow: React.FC<{ connectionId: string }> = ({ connectionId }) => {
     <>
       <SettingRow label="Updates" description={description}>
         {updating ? (
-          <Badge tone="info" icon={<Loader2 size={11} className="animate-spin" />}>
+          <Badge tone="accent" icon={<ActivityPulse size={8} />}>
             Updating
           </Badge>
         ) : (
@@ -459,7 +432,7 @@ const UpdatesRow: React.FC<{ connectionId: string }> = ({ connectionId }) => {
               {checking ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Check now
             </Button>
             {canStart && from && (
-              <Button size="sm" variant="outline" disabled={starting || checking} onClick={() => void start(from)}>
+              <Button size="sm" disabled={starting || checking} onClick={() => void start(from)}>
                 {starting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Update
               </Button>
             )}
@@ -569,31 +542,26 @@ const PushNotificationsField: React.FC = () => {
 
   return (
     <>
-      <SettingsCard>
-        <SettingRow
-          label="Push notifications"
-          description="Get a push on this device when an agent session needs your attention."
-        >
-          {on && (
-            <Button size="sm" variant="ghost" disabled={testing} onClick={() => void sendTest()}>
-              {testing ? <Loader2 size={13} className="animate-spin" /> : <Bell size={13} />} Send test
-            </Button>
-          )}
-          {denied && <Badge tone="warn">Blocked</Badge>}
-          <Switch
-            label="Push notifications"
-            checked={on}
-            disabled={busy || denied}
-            onChange={(v) => void toggle(v)}
-          />
-        </SettingRow>
-      </SettingsCard>
-      {denied ? (
-        <Notice tone="warn" title="Notifications are blocked">
-          Allow them for this site in your browser's settings, then turn this on.
-        </Notice>
-      ) : (
-        status && <Notice tone={status.tone}>{status.text}</Notice>
+      <SettingRow
+        label="Push notifications"
+        description={
+          denied
+            ? "Blocked. Allow notifications for this site in your browser's settings, then turn this on."
+            : "When an agent needs you, even with the app closed."
+        }
+      >
+        {on && (
+          <Button size="sm" variant="ghost" disabled={testing} onClick={() => void sendTest()}>
+            {testing ? <Loader2 size={13} className="animate-spin" /> : <Bell size={13} />} Send test
+          </Button>
+        )}
+        {denied && <Badge tone="warn">Blocked</Badge>}
+        <Switch label="Push notifications" checked={on} disabled={busy || denied} onChange={(v) => void toggle(v)} />
+      </SettingRow>
+      {!denied && status && (
+        <div className="px-4 pb-3 before:!hidden">
+          <Notice tone={status.tone}>{status.text}</Notice>
+        </div>
       )}
     </>
   );

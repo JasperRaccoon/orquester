@@ -72,16 +72,12 @@ export function BusyAccountSwitchDialog({
   return (
     <Modal open={open} onClose={onClose} className="max-w-md" ariaLabel={`Switch to ${accountLabel}`}>
       <div className="w-full overflow-y-auto p-5">
-        <div className="mb-3 flex items-center gap-2">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-warn-soft/40 text-warn">
-            <AlertTriangle size={16} aria-hidden />
-          </span>
-          <p className="min-w-0 text-sm font-medium text-neutral-100">
-            Switch to {accountLabel} now?
-          </p>
-        </div>
+        <p className="mb-2 flex min-w-0 items-start gap-2 text-base font-medium text-neutral-50">
+          <AlertTriangle size={16} aria-hidden className="mt-1 shrink-0 text-warn" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">Switch to {accountLabel} now?</span>
+        </p>
 
-        <div className="space-y-2 text-sm text-neutral-400">
+        <div className="space-y-2 text-ui text-neutral-300">
           {list !== null ? (
             <p>
               Running now: {list}. All of it will be stopped and the agent restarted on {accountLabel}.
@@ -108,16 +104,16 @@ export function BusyAccountSwitchDialog({
         </div>
 
         {error !== null ? (
-          <p role="alert" className="mt-3 text-xs text-danger [overflow-wrap:anywhere]">
+          <p role="alert" className="mt-3 text-xs text-danger-300 [overflow-wrap:anywhere]">
             {error}
           </p>
         ) : null}
 
-        <div className="mt-4 flex flex-wrap justify-end gap-2">
-          <Button variant="outline" size="sm" onClick={onClose} autoFocus>
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <Button variant="secondary" onClick={onClose} autoFocus>
             {running ? "Close" : "Cancel"}
           </Button>
-          <Button size="sm" disabled={running} onClick={onConfirm} aria-busy={running}>
+          <Button disabled={running} onClick={onConfirm} aria-busy={running}>
             {running ? (
               <>
                 <LoaderCircle size={12} className="animate-spin" aria-hidden />

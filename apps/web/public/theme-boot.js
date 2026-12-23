@@ -22,6 +22,10 @@
     r.dataset.scheme = schemes.indexOf(p.scheme) >= 0 ? p.scheme : "mono";
     r.dataset.mode = m;
     r.style.colorScheme = m;
+    // The browser's bar until the app reads the scheme's own colour off the page
+    // (lib/theme.ts); the desktop's copy of this file has no such bar.
+    var bar = document.querySelector('meta[name="theme-color"]');
+    if (bar && m === "light") bar.content = "#f5f5f7";
   } catch (e) {
     /* no stamp: the stylesheet's own default (dark) stands */
   }

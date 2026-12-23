@@ -1,7 +1,8 @@
 /**
  * The profile editor's icon segmented bar (agent profiles spec §5.2, "Option
  * A"): five equal cells — MCP, Skills, Plugins, Hooks, Commands — each its
- * icon, its item count and a small label; the selected cell is raised.
+ * icon, its item count and a small label. The selected neutral glides between
+ * them; a kind whose items want attention carries a warning mark.
  * Settings is not a cell (it is the header's gear).
  *
  * A WAI-ARIA tablist: one tab stop, ←/→ (wrapping) and Home/End move and
@@ -9,21 +10,15 @@
  */
 
 import React from "react";
-import { Puzzle, Server, Sparkles, SquareSlash, Webhook, type LucideIcon } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 
 import type { SessionProfileItemKind } from "@orquester/api";
 
 import { useElementWidth } from "../../../hooks/use-element-width";
 import { cn } from "../../../lib/cn";
 import { PROFILE_KIND_LABELS, PROFILE_KIND_ORDER } from "../../../lib/session-profiles/logic";
-
-export const PROFILE_KIND_ICONS: Record<SessionProfileItemKind, LucideIcon> = {
-  mcp: Server,
-  skill: Sparkles,
-  plugin: Puzzle,
-  hook: Webhook,
-  command: SquareSlash
-};
+import { Glide } from "../../ui/glide";
+import { PROFILE_KIND_ICONS } from "../agent-profile/KindTabs";
 
 /** Below this bar width (px) a cell cannot fit "Commands": the narrow dock shows "Cmds" (the full word in its tooltip). */
 const NARROW_BAR_PX = 320;
@@ -37,11 +32,13 @@ export function profileKindTabId(baseId: string, kind: SessionProfileItemKind): 
 export const ProfileKindBar: React.FC<{
   value: SessionProfileItemKind;
   counts: Record<SessionProfileItemKind, number>;
+  /** How many items of a kind an agent skips. */
+  issues?: Partial<Record<SessionProfileItemKind, number>>;
   onChange: (kind: SessionProfileItemKind) => void;
   baseId: string;
   panelId: string;
   sheet: boolean;
-}> = ({ value, counts, onChange, baseId, panelId, sheet }) => {
+}> = ({ value, counts, issues = {}, onChange, baseId, panelId, sheet }) => {
   const [barRef, layout] = useElementWidth<HTMLDivElement, "narrow" | "wide">(barLayout);
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -71,10 +68,13 @@ export const ProfileKindBar: React.FC<{
       role="tablist"
       aria-label="Item kinds"
       onKeyDown={onKeyDown}
-      className="grid grid-cols-5 gap-0.5 rounded-xl bg-neutral-900/60 p-0.5 ring-1 ring-neutral-800"
+      className="relative grid grid-cols-5 gap-0.5 rounded-lg bg-neutral-800/50 p-0.5"
     >
+      <Glide active={value} className="bg-neutral-700/80 shadow-sm [[data-mode=light]_&]:bg-neutral-950" />
       {PROFILE_KIND_ORDER.map((kind) => {
         const selected = kind === value;
+        const wanting = issues[kind] ?? 0;
+        const attention = wanting > 0 ? `, ${wanting} ${wanting === 1 ? "needs" : "need"} attention` : "";
         const Icon = PROFILE_KIND_ICONS[kind];
         const label = (layout === "narrow" ? NARROW_LABELS[kind] : undefined) ?? PROFILE_KIND_LABELS[kind].short;
         return (
@@ -87,21 +87,23 @@ export const ProfileKindBar: React.FC<{
             aria-controls={panelId}
             tabIndex={selected ? 0 : -1}
             data-kind-cell={kind}
-            title={`${PROFILE_KIND_LABELS[kind].many}: ${counts[kind]}`}
-            aria-label={`${PROFILE_KIND_LABELS[kind].many}, ${counts[kind]}`}
+            data-glide={selected ? "" : undefined}
+            title={`${PROFILE_KIND_LABELS[kind].many}: ${counts[kind]}${attention}`}
+            aria-label={`${PROFILE_KIND_LABELS[kind].many}, ${counts[kind]}${attention}`}
             onClick={() => onChange(kind)}
             className={cn(
-              "flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg transition-colors duration-150",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
+              "relative flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-md transition-colors duration-150",
+              "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
               sheet ? "h-14" : "h-12 coarse:h-14",
               selected
-                ? "bg-neutral-700/70 text-neutral-50 shadow-sm ring-1 ring-neutral-600/60"
-                : "text-neutral-400 can-hover:hover:bg-neutral-800/60 can-hover:hover:text-neutral-200 active:bg-neutral-800/80"
+                ? "text-neutral-50"
+                : "text-neutral-400 can-hover:hover:text-neutral-200"
             )}
           >
             <span className="flex items-center gap-1">
               <Icon size={sheet ? 15 : 13} aria-hidden className={selected ? "text-neutral-200" : "text-neutral-500"} />
-              <span className="text-xs font-semibold tabular-nums">{counts[kind]}</span>
+              <span className={cn("text-xs font-medium tabular-nums", counts[kind] === 0 && "text-neutral-500")}>{counts[kind]}</span>
+              {wanting > 0 ? <AlertTriangle size={10} aria-hidden className="text-warn" /> : null}
             </span>
             <span className="w-full truncate px-0.5 text-center text-micro leading-3">{label}</span>
           </button>

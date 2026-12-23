@@ -194,11 +194,11 @@ const SheetFrame: React.FC<WorkflowSheetProps> = ({
             <div className="flex min-h-12 items-center gap-3 px-4 pb-2 short:min-h-10 short:pb-1">
               {leading}
               <div className="min-w-0 flex-1">
-                <div className="truncate text-read font-semibold leading-5 text-neutral-50" title={typeof heading === "string" ? heading : undefined}>
+                <div className="truncate text-read font-semibold text-neutral-50" title={typeof heading === "string" ? heading : undefined}>
                   {heading}
                 </div>
                 {subtitle ? (
-                  <div className="truncate text-xs leading-4 text-neutral-500" title={typeof subtitle === "string" ? subtitle : undefined}>
+                  <div className="truncate text-xs text-neutral-400" title={typeof subtitle === "string" ? subtitle : undefined}>
                     {subtitle}
                   </div>
                 ) : null}
@@ -209,7 +209,7 @@ const SheetFrame: React.FC<WorkflowSheetProps> = ({
                   type="button"
                   aria-label="Close"
                   onClick={onClose}
-                  className="-mr-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+                  className="-mr-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors active:bg-neutral-800 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   <X size={18} />
                 </button>
@@ -269,8 +269,8 @@ export const ActionSheet: React.FC<{
               action.onSelect();
             }}
             className={cn(
-              "flex min-h-12 w-full items-center gap-3.5 rounded-xl px-3 py-2 text-left transition-colors",
-              "active:bg-neutral-800 hover:bg-neutral-900 focus:outline-none focus-visible:bg-neutral-900 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
+              "flex min-h-12 w-full items-center gap-3.5 rounded-lg px-3 py-2 text-left transition-colors",
+              "active:bg-neutral-800 can-hover:hover:bg-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
               "disabled:pointer-events-none disabled:opacity-40",
               action.tone === "danger" ? "text-danger" : "text-neutral-100"
             )}
@@ -285,7 +285,7 @@ export const ActionSheet: React.FC<{
             ) : null}
             <span className="min-w-0 flex-1">
               <span className="block text-read leading-5 [overflow-wrap:anywhere]">{action.label}</span>
-              {action.hint ? <span className="block text-xs leading-4 text-neutral-500">{action.hint}</span> : null}
+              {action.hint ? <span className="block text-xs text-neutral-400">{action.hint}</span> : null}
             </span>
           </button>
         )

@@ -6,6 +6,7 @@ import { useOpenLayer } from "../../hooks/use-open-layer";
 import { cn } from "../../lib/cn";
 import { usePortalContainer } from "../../lib/portal-container";
 import { moveMenuFocus } from "./dropdown";
+import { leave } from "./leave";
 import { BottomSheet } from "./sheet";
 
 export interface ContextMenuItem {
@@ -55,10 +56,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = (props) => {
 /** The phone's context menu: the same items as rows of a bottom sheet. */
 const ContextMenuSheet: React.FC<ContextMenuProps> = ({ items, onClose, title }) => (
   <BottomSheet open onClose={onClose} label={title ?? "Actions"}>
-    {/* The thing the menu is about (a file or project name), in its own case —
-        not the sheet's uppercase section label — cut to one line. */}
+    {/* The thing the menu is about (a file or project name), cut
+        to one line. */}
     {title && (
-      <p className="truncate px-3 pb-1.5 text-sm font-medium text-neutral-300" title={title}>
+      <p className="truncate px-2 pb-2 text-read font-medium text-neutral-100" title={title}>
         {title}
       </p>
     )}
@@ -74,7 +75,7 @@ const ContextMenuSheet: React.FC<ContextMenuProps> = ({ items, onClose, title })
             onClose();
           }}
           className={cn(
-            "flex min-h-11 w-full gap-3 rounded-lg px-3 py-2.5 text-left transition-colors",
+            "flex min-h-11 w-full gap-3 rounded-lg px-2 py-2.5 text-left transition-colors",
             "focus:outline-none focus-visible:bg-neutral-800",
             item.description ? "items-start" : "items-center disabled:opacity-40",
             "disabled:pointer-events-none",
@@ -84,7 +85,7 @@ const ContextMenuSheet: React.FC<ContextMenuProps> = ({ items, onClose, title })
           {item.icon && (
             <span
               className={cn(
-                "flex h-5 w-5 shrink-0 items-center justify-center text-neutral-500",
+                "flex h-5 w-5 shrink-0 items-center justify-center opacity-70",
                 item.description && "mt-0.5",
                 item.description && item.disabled && "opacity-40"
               )}
@@ -95,7 +96,7 @@ const ContextMenuSheet: React.FC<ContextMenuProps> = ({ items, onClose, title })
           <span className="min-w-0 flex-1">
             <span className={cn("block truncate", item.description && item.disabled && "opacity-40")}>{item.label}</span>
             {item.description && (
-              <span className="mt-0.5 block whitespace-normal break-words text-xs leading-snug text-neutral-500">
+              <span className="mt-0.5 block whitespace-normal break-words text-xs leading-snug text-neutral-400">
                 {item.description}
               </span>
             )}
@@ -164,6 +165,7 @@ const ContextMenuPopover: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
       const now = root.activeElement;
       const stranded = now === null || now === document.body || menu.contains(now);
       if (stranded && before?.isConnected) before.focus({ preventScroll: true });
+      leave(menu, 90, [[menu, { opacity: 0 }]]);
     };
   }, []);
 
@@ -186,7 +188,7 @@ const ContextMenuPopover: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
       onMouseDown={(e) => e.stopPropagation()}
       className={cn(
         "z-[120] overflow-y-auto overscroll-contain rounded-lg border border-neutral-800 bg-neutral-900 p-1",
-        "shadow-xl outline-none animate-fade-in motion-reduce:animate-none"
+        "shadow-xl outline-none animate-menu-in motion-reduce:animate-none"
       )}
     >
       {items.map((item) => (
@@ -200,7 +202,7 @@ const ContextMenuPopover: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
             onClose();
           }}
           className={cn(
-            "flex w-full gap-2 rounded-md px-2 py-1.5 text-left text-ui transition-colors coarse:py-2.5",
+            "flex w-full gap-2 rounded px-2 py-1.5 text-left text-ui transition-colors coarse:py-2.5 coarse:text-sm",
             "focus:outline-none",
             // A described item dims only its icon and label: its reason stays readable.
             item.description ? "items-start" : "items-center disabled:opacity-40",
@@ -213,7 +215,7 @@ const ContextMenuPopover: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
           {item.icon && (
             <span
               className={cn(
-                "flex h-4 w-4 shrink-0 items-center justify-center text-neutral-500",
+                "flex h-4 w-4 shrink-0 items-center justify-center opacity-70",
                 // Level with the label's line, not the middle of a wrapped reason.
                 item.description && "mt-0.5",
                 item.description && item.disabled && "opacity-40"
@@ -225,7 +227,7 @@ const ContextMenuPopover: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
           {item.description ? (
             <span className="min-w-0 flex-1">
               <span className={cn("block truncate", item.disabled && "opacity-40")}>{item.label}</span>
-              <span className="block whitespace-normal break-words text-micro leading-snug text-neutral-500">
+              <span className="block whitespace-normal break-words text-xs leading-snug text-neutral-400">
                 {item.description}
               </span>
             </span>

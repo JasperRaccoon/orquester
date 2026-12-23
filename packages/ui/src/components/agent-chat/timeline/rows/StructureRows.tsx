@@ -10,9 +10,22 @@ import {
   compactionLabel,
   goalMarkerStats,
   planFileName,
+  planBodyMarkdown,
   proposedPlanTitle
 } from "../row-format";
-import { ChatIconButton, CopyButton, DisclosureChevron, WorkingIndicator } from "../../primitives";
+import {
+  ChatIconButton,
+  CopyButton,
+  DisclosureChevron,
+  ElapsedTicker,
+  IndeterminateBar,
+  ShimmerText
+} from "../../primitives";
+import { ActivityPulse } from "../../../ui/activity-pulse";
+import { Badge } from "../../../ui/badge";
+import { Button } from "../../../ui/button";
+import { Unfold } from "../Unfold";
+import { TRAIL_LINE, TrailSlot } from "./Trail";
 import { compactRequestLabel } from "../row-chrome";
 import { useTimelineRowContext } from "../context";
 import { ChatMarkdown } from "../markdown/ChatMarkdown";
@@ -52,7 +65,7 @@ export const CompactionRow = React.memo(function CompactionRow({
   const summary = failed ? undefined : row.summary;
   const expanded = ctx.isExpanded(row.id);
   return (
-    <div className={cn("text-xs", failed ? "text-danger" : "text-neutral-500")}>
+    <div className={cn("text-xs", failed ? "text-danger" : "text-neutral-400")}>
       <div role="separator" aria-label={label} className="ac-hairline py-1">
         {/* On a narrow column the label wraps under its rules rather than run
             off the edge; the toggle keeps its words together. */}
@@ -66,7 +79,7 @@ export const CompactionRow = React.memo(function CompactionRow({
               type="button"
               aria-expanded={expanded}
               onClick={() => ctx.setExpanded(row.id, !expanded)}
-              className="shrink-0 whitespace-nowrap rounded px-1 text-micro text-neutral-500 underline-offset-2 transition-colors hover:text-neutral-200 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-2 coarse:py-2"
+              className="shrink-0 whitespace-nowrap rounded px-1 font-medium text-neutral-200 underline-offset-2 transition-colors can-hover:hover:text-neutral-50 can-hover:hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-2 coarse:py-3"
             >
               {expanded ? "Hide summary" : "Show summary"}
             </button>
@@ -78,20 +91,20 @@ export const CompactionRow = React.memo(function CompactionRow({
           {row.detail}
         </p>
       ) : null}
-      {summary !== undefined && expanded ? (
-        <div className="ac-unfold mb-1 min-w-0 rounded-lg border border-neutral-800 bg-neutral-900/60 px-3 py-2">
-          <ChatMarkdown text={summary} onOpenFile={ctx.onOpenFile} />
+      <Unfold open={summary !== undefined && expanded} className="pb-1 pt-2">
+        <div className="ac-well min-w-0 rounded-lg bg-neutral-900 px-4 py-3.5">
+          <ChatMarkdown text={summary ?? ""} onOpenFile={ctx.onOpenFile} className="text-sm leading-[1.6] text-neutral-300" />
           {row.summaryTruncated === true && ctx.onLoadFullOutput ? (
             <button
               type="button"
               onClick={() => ctx.onLoadFullOutput?.(row.id)}
-              className="-mx-1 mt-1 rounded px-1 py-1 text-micro text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
+              className="-mx-1.5 mt-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-neutral-400 transition-colors can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2.5"
             >
               Load the full summary
             </button>
           ) : null}
         </div>
-      ) : null}
+      </Unfold>
     </div>
   );
 });
@@ -117,7 +130,7 @@ export const GoalMarkerRow = React.memo(function GoalMarkerRow({
   const failed = row.change === "failed";
   const stats = goalMarkerStats(row);
   return (
-    <div className={cn("text-xs", failed ? "text-danger" : "text-neutral-500")}>
+    <div className={cn("text-xs", failed ? "text-danger" : "text-neutral-400")}>
       <div
         role="separator"
         aria-label={row.label}
@@ -130,7 +143,7 @@ export const GoalMarkerRow = React.memo(function GoalMarkerRow({
         </span>
       </div>
       {stats !== null ? (
-        <p className="ac-tabular pb-0.5 text-center text-micro leading-4 text-neutral-500">{stats}</p>
+        <p className="ac-tabular pb-0.5 text-center text-xs text-neutral-500">{stats}</p>
       ) : null}
     </div>
   );
@@ -162,7 +175,7 @@ export const CompactRequestRow = React.memo(function CompactRequestRow({
     <div
       role="separator"
       aria-label={label}
-      className="ac-hairline py-1 text-xs text-neutral-500"
+      className="ac-hairline py-1 text-xs text-neutral-400"
     >
       <span className="flex min-w-0 items-center gap-1.5 text-center">
         <Minimize2 size={12} strokeWidth={1.8} aria-hidden className="shrink-0" />
@@ -172,6 +185,10 @@ export const CompactRequestRow = React.memo(function CompactRequestRow({
   );
 });
 
+/** A turn's own line: what it is doing or how long it took, then a hairline to the column's edge. */
+const TURN_LINE = "group/timeline-row ac-tabular relative flex h-7 min-w-0 items-center gap-3 text-ui coarse:h-9";
+const TURN_RULE = <span aria-hidden className="h-px min-w-4 flex-1 bg-neutral-800" />;
+
 /** The settled-turn fold: "Worked for 3m 12s". */
 export const TurnFoldRow = React.memo(function TurnFoldRow({
   row
@@ -180,16 +197,17 @@ export const TurnFoldRow = React.memo(function TurnFoldRow({
 }): React.ReactElement {
   const ctx = useTimelineRowContext();
   return (
-    <div className="group/timeline-row relative flex items-center gap-1 border-b border-neutral-800 pb-2 pe-0.5 pt-1">
+    <div className={TURN_LINE}>
       <button
         type="button"
         aria-expanded={row.expanded}
         onClick={() => ctx.setTurnExpanded(row.turnId, !row.expanded)}
-        className="ac-tabular flex min-h-6 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-8 coarse:pe-2"
+        className="-mx-1.5 flex h-full min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1.5 text-neutral-400 transition-colors can-hover:hover:bg-neutral-900 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
       >
-        <span>{row.label}</span>
-        <DisclosureChevron open={row.expanded} size={14} />
+        <span className="min-w-0 truncate">{row.label}</span>
+        <DisclosureChevron open={row.expanded} />
       </button>
+      {TURN_RULE}
     </div>
   );
 });
@@ -197,12 +215,10 @@ export const TurnFoldRow = React.memo(function TurnFoldRow({
 /**
  * The working row: the turn is alive.
  *
- * **One element, label replaced.** The `starting → running → tool name`
- * progression is a text swap inside a stable span, never a remount — remounting
- * restarts the shimmer and re-measures the line, so the handoff stutters. The
- * compaction phase is the same swap: `Working for 31s` becomes
- * `Compacting context…` in place, in the span that is already there.
- * *T3: `MessagesTimeline.tsx:2510-2530` — "one span for every label".*
+ * It is the settled fold's own line while the turn runs — the same place, the
+ * same hairline — so a turn that ends changes its words and nothing else. It
+ * stands still on purpose: what is happening now is the trail's last row, and
+ * the pulse is there.
  *
  * A compaction also **drops the elapsed ticker** and grows an indeterminate
  * bar. The timer is the honest readout for a turn whose rows keep arriving; a
@@ -217,15 +233,30 @@ export const WorkingRow = React.memo(function WorkingRow({
 }): React.ReactElement {
   const compacting = row.compacting === true;
   return (
-    <WorkingIndicator
-      divider
-      live
-      progress={compacting}
-      icon={compacting ? <Minimize2 size={14} strokeWidth={1.8} aria-hidden /> : undefined}
-      // The indicator writes "for <elapsed>" beside the label itself.
-      label={compacting ? COMPACTING_LABEL : row.createdAt === null ? "Working…" : "Working"}
-      startedAt={compacting ? undefined : row.createdAt}
-    />
+    <div>
+      <div className={TURN_LINE}>
+        {compacting ? (
+          <span className="flex min-w-0 items-center gap-2.5">
+            <ActivityPulse size={11} />
+            <ShimmerText live className="min-w-0 truncate">
+              {COMPACTING_LABEL}
+            </ShimmerText>
+          </span>
+        ) : (
+          <span className="shrink-0 text-neutral-400">
+            {row.createdAt === null ? (
+              "Working…"
+            ) : (
+              <>
+                Working for <ElapsedTicker startedAt={row.createdAt} live />
+              </>
+            )}
+          </span>
+        )}
+        {TURN_RULE}
+      </div>
+      {compacting ? <IndeterminateBar live className="mt-1" /> : null}
+    </div>
   );
 });
 
@@ -245,8 +276,15 @@ export const ThinkingRow = React.memo(function ThinkingRow({
   row: Row<"thinking">;
 }): React.ReactElement {
   return (
-    <div className="min-h-7">
-      {row.compacting === true ? null : <WorkingIndicator live label="Thinking" />}
+    <div className={TRAIL_LINE}>
+      {row.compacting === true ? null : (
+        <>
+          <TrailSlot iconName="brain" live />
+          <ShimmerText live className="min-w-0 truncate">
+            Thinking
+          </ShimmerText>
+        </>
+      )}
     </div>
   );
 });
@@ -314,6 +352,7 @@ export const ProposedPlanRow = React.memo(function ProposedPlanRow({
   const markdown = row.planMarkdown;
   const canCollapse = markdown.length > PLAN_COLLAPSE_CHARS || markdown.split("\n").length > PLAN_COLLAPSE_LINES;
   const title = proposedPlanTitle(markdown);
+  const body = React.useMemo(() => planBodyMarkdown(markdown), [markdown]);
 
   const { readFullPlanMarkdown } = ctx;
   const wholeMarkdown = React.useCallback(
@@ -333,50 +372,39 @@ export const ProposedPlanRow = React.memo(function ProposedPlanRow({
   }, [wholeMarkdown]);
 
   return (
-    <div className="rounded-lg border border-neutral-800 bg-neutral-900 p-3">
-      {/* One line at every width: the title truncates (its whole text one hover
-          away, and the plan's own heading right below), the actions stay put. */}
-      <div className="flex items-center justify-between gap-2 sm:gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="inline-flex shrink-0 items-center gap-1 rounded border border-neutral-800 px-1 font-mono text-micro text-neutral-500">
-            <ClipboardList size={11} strokeWidth={1.8} aria-hidden />
-            Plan
-          </span>
-          <h3 className="min-w-0 truncate text-sm font-medium text-neutral-100" title={title}>
-            {title}
-          </h3>
-          {row.implementedAt !== null ? (
-            <span className="shrink-0 text-micro leading-4 text-neutral-500">implemented</span>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5">
+    <div className="ac-well rounded-lg bg-neutral-900 px-4 pb-4 pt-2.5">
+      <div className="flex h-7 items-center gap-2 text-xs text-neutral-400">
+        <ClipboardList size={14} strokeWidth={1.8} aria-hidden className="shrink-0" />
+        <span>Plan</span>
+        {row.implementedAt !== null ? <Badge tone="ok">Implemented</Badge> : null}
+        <span className="-me-1.5 ms-auto flex shrink-0 items-center gap-0.5">
           <CopyButton size="xs" value={wholeMarkdown} label="Copy the plan" />
           <ChatIconButton size="xs" label="Download the plan as markdown" onClick={download}>
-            <Download size={12} strokeWidth={1.8} aria-hidden />
+            <Download size={13} strokeWidth={1.8} aria-hidden />
           </ChatIconButton>
-        </div>
+        </span>
       </div>
+      <h3 className="mt-1 text-title font-semibold text-neutral-50 [overflow-wrap:anywhere]">{title}</h3>
       <div className="mt-3">
         <div className={cn("relative", canCollapse && !expanded && "max-h-[26rem] overflow-hidden")}>
           {/* A plan is the agent's text too: a passage of it may be quoted (to Refine it). */}
           <div {...{ [QUOTE_SOURCE_ATTR]: `plan:${row.id}` }}>
-            <ChatMarkdown text={markdown} onOpenFile={ctx.onOpenFile} />
+            <ChatMarkdown text={body} onOpenFile={ctx.onOpenFile} />
           </div>
           {canCollapse && !expanded ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-neutral-900 via-neutral-900/80 to-transparent" />
           ) : null}
         </div>
         {canCollapse ? (
-          <div className="mt-3 flex justify-center">
-            <button
-              type="button"
-              onClick={() => setExpanded((value) => !value)}
-              aria-expanded={expanded}
-              className="ac-press rounded-md border border-neutral-700 px-2 py-1 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-3 coarse:py-2"
-            >
-              {expanded ? "Collapse plan" : "Expand plan"}
-            </button>
-          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="mt-3"
+            onClick={() => setExpanded((value) => !value)}
+            aria-expanded={expanded}
+          >
+            {expanded ? "Collapse plan" : "Expand plan"}
+          </Button>
         ) : null}
       </div>
     </div>

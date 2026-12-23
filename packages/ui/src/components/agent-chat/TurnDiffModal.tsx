@@ -107,7 +107,7 @@ export function TurnDiffBody({ request }: { request: TurnDiffRequest }): React.R
       onClick={() => setIgnoreWhitespace((value) => !value)}
       title={ignoreWhitespace ? "Whitespace-only changes are hidden" : "Hide whitespace-only changes"}
       className={cn(
-        "ac-press h-6 shrink-0 rounded px-1.5 text-micro focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-9 coarse:px-2.5",
+        "ac-press h-6 shrink-0 rounded-md px-2 text-xs focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-9 coarse:px-2.5",
         ignoreWhitespace
           ? "bg-neutral-700 text-neutral-100 hover:bg-neutral-600"
           : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
@@ -119,7 +119,7 @@ export function TurnDiffBody({ request }: { request: TurnDiffRequest }): React.R
   if (state?.error) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex shrink-0 justify-end border-b border-neutral-800 px-3 py-1.5">{toggle}</div>
+        <div className="flex shrink-0 justify-end px-3 py-1.5">{toggle}</div>
         <p className="px-4 py-6 text-sm text-danger [overflow-wrap:anywhere]">{state.error}</p>
       </div>
     );
@@ -150,10 +150,10 @@ export function TurnDiffModal({ request, onClose }: TurnDiffModalProps): React.R
   return (
     <Modal open={request !== null} onClose={onClose} className="max-h-[85dvh] max-w-4xl">
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3">
-          <span className="truncate text-sm text-neutral-200">
+        <div className="flex h-12 shrink-0 items-center justify-between gap-3 pl-4 pr-2.5">
+          <h2 className="min-w-0 truncate text-sm font-medium text-neutral-100" title={request !== null ? turnDiffTitle(request) : undefined}>
             {request !== null ? turnDiffTitle(request) : null}
-          </span>
+          </h2>
           <ModalCloseButton onClose={onClose} />
         </div>
         <div className="flex min-h-0 flex-1 flex-col">

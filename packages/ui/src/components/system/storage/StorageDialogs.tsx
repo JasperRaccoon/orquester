@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from "react";
-import { Pencil } from "lucide-react";
 import type { StorageNode } from "@orquester/api";
 import { useApi } from "../../../context/orquester-context";
 import { Button, ConfirmDialog, Input, Modal } from "../../ui";
@@ -59,9 +58,7 @@ export const StorageDeleteDialog: React.FC<{
               {node.kind === "dir" ? ` · ${node.items.toLocaleString()} items` : ""}
             </p>
             {typed && (
-              <p className="text-xs">
-                This is outside the workspaces. Type <code className="text-neutral-200">{node.name}</code> to confirm.
-              </p>
+              <p className="text-xs text-neutral-400">This is outside the workspaces, so deleting it asks for its name.</p>
             )}
             {error && (
               <Notice tone="danger">
@@ -130,19 +127,12 @@ export const StorageRenameDialog: React.FC<{
           void submit();
         }}
       >
-        <div className="mb-3 flex items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-md bg-neutral-800 text-neutral-300">
-            <Pencil size={15} />
-          </span>
-          <p className="text-sm font-medium text-neutral-100">{node?.kind === "dir" ? "Rename folder" : "Rename file"}</p>
-        </div>
-        {node && <p className="mb-2 break-all text-xs text-neutral-500">{node.path}</p>}
+        <h2 className="text-read font-medium text-neutral-50">{node?.kind === "dir" ? "Rename folder" : "Rename file"}</h2>
+        {node && <p className="mb-3 mt-1 break-all font-mono text-xs text-neutral-400">{node.path}</p>}
         <Input
           autoFocus
           aria-label="New name"
           value={value}
-          // 16px on mobile (text-base) prevents iOS from zooming on focus.
-          className="text-base md:text-sm"
           onFocus={(e) => e.currentTarget.select()}
           onChange={(e) => {
             setValue(e.target.value);
@@ -156,7 +146,7 @@ export const StorageRenameDialog: React.FC<{
           </Notice>
         )}
         <div className="mt-4 flex justify-end gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={onCancel}>
+          <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
             Cancel
           </Button>
           <Button type="submit" size="sm" disabled={busy || problem !== null || unchanged}>

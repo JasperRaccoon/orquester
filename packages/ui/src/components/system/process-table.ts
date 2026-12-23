@@ -13,19 +13,20 @@ export type SortDirection = "asc" | "desc";
 export type ProcessScope = "all" | "orquester";
 export type ProcessGrouping = "none" | "tree" | "name";
 
+/** The figures come first: a phone shows two columns beside the name before it scrolls. */
 export const PROCESS_COLUMNS: readonly ProcessColumn[] = [
-  "status",
   "cpu",
   "memory",
   "disk",
+  "status",
   "pid",
   "threads",
   "user",
   "uptime"
 ];
 
-/** Threads is the one column a ~900 px settings pane can spare by default. */
-const DEFAULT_COLUMNS: readonly ProcessColumn[] = PROCESS_COLUMNS.filter((column) => column !== "threads");
+/** What fits the settings pane without scrolling sideways; an open row shows the thread count and the user too. */
+const DEFAULT_COLUMNS: readonly ProcessColumn[] = PROCESS_COLUMNS.filter((column) => column !== "threads" && column !== "user");
 
 /** Numbers read biggest-first; names and ids read A→Z / lowest-first. */
 export function defaultDirection(key: ProcessSortKey): SortDirection {
@@ -224,6 +225,8 @@ export type TableRow =
 export const processRowKey = (pid: number): string => `p:${pid}`;
 const groupRowKey = (name: string): string => `g:${name}`;
 
+const NOT_HELD: ReadonlyMap<string, number> = new Map();
+
 /** Depth cap for the ancestor walk that rejects a cyclic ppid chain. */
 const ANCESTOR_WALK_LIMIT = 256;
 
@@ -238,15 +241,31 @@ const ANCESTOR_WALK_LIMIT = 256;
  *   is in `toggled`.
  *
  * `toggled` holds the keys the user flipped away from their layout's default.
+ *
+ * `held` maps row keys to the places they already have on screen: those rows
+ * keep that order whatever their new figures, and new ones follow. The table
+ * passes it while the pointer is over the rows, so a live re-sort never swaps
+ * the row about to be clicked.
  */
 export function buildRows(
   processes: readonly SystemProcessInfo[],
   grouping: ProcessGrouping,
   sort: ProcessSort,
-  toggled: ReadonlySet<string>
+  toggled: ReadonlySet<string>,
+  held: ReadonlyMap<string, number> = NOT_HELD
 ): TableRow[] {
-  const byMetrics = (a: { metrics: RowMetrics }, b: { metrics: RowMetrics }) =>
-    compareRows(a.metrics, b.metrics, sort.key, sort.direction);
+  const byMetrics = (
+    a: { proc?: SystemProcessInfo; metrics: RowMetrics },
+    b: { proc?: SystemProcessInfo; metrics: RowMetrics }
+  ) => {
+    if (held.size > 0) {
+      const left = held.get(a.proc ? processRowKey(a.proc.pid) : groupRowKey(a.metrics.name));
+      const right = held.get(b.proc ? processRowKey(b.proc.pid) : groupRowKey(b.metrics.name));
+      if (left !== undefined && right !== undefined) return left - right;
+      if (left !== undefined || right !== undefined) return left === undefined ? 1 : -1;
+    }
+    return compareRows(a.metrics, b.metrics, sort.key, sort.direction);
+  };
 
   if (grouping === "name") {
     const groups = new Map<string, SystemProcessInfo[]>();

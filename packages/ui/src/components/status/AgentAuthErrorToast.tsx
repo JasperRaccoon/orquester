@@ -1,8 +1,16 @@
 import React from "react";
-import { KeyRound, X } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import { useAppStore } from "../../store/app";
-import { agentAuthNoticeKey } from "../../lib/agent-auth-notice";
+import { agentAuthNoticeKey, type AgentAuthNotice } from "../../lib/agent-auth-notice";
+import { useRegistry } from "../../hooks";
+import { Toast, useLingering } from "./Toast";
 import { ACTION_TOAST_AUTO_DISMISS_MS, useAutoDismiss } from "./use-auto-dismiss";
+
+/** What the daemon's message adds to the title and the button: it often only repeats both. */
+function detailOf(notice: AgentAuthNotice): string | null {
+  const said = notice.message.replace(/\s*Open Settings → Accounts\.?\s*$/, "").trim();
+  return notice.tone !== "status" && /^\S+ is not signed in\.?$/.test(said) ? null : said || null;
+}
 
 /**
  * Toast for a chat provider's `auth.status` reporting an error (spec §7.7).
@@ -18,13 +26,16 @@ export const AgentAuthErrorToast: React.FC = () => {
   const error = useAppStore((s) => s.agentAuthError);
   const dismiss = useAppStore((s) => s.dismissAgentAuthError);
   const openSettings = useAppStore((s) => s.openSettings);
-  useAutoDismiss(
+  const hold = useAutoDismiss(
     error ? agentAuthNoticeKey(error) : null,
     dismiss,
     ACTION_TOAST_AUTO_DISMISS_MS
   );
 
-  if (!error) {
+  const agents = useRegistry().agents;
+  const { shown, leaving } = useLingering(error);
+
+  if (!shown) {
     return null;
   }
 
@@ -32,35 +43,26 @@ export const AgentAuthErrorToast: React.FC = () => {
   // is the problem (§7.7; T3 `ProviderStatusBanner.tsx:78-81`). An ambiguous
   // `unknown` gets the neutral one — telling a user to re-authenticate an
   // account that is signed in perfectly well is worse than saying nothing.
-  const signIn = error.tone !== "status";
+  const signIn = shown.tone !== "status";
+  // The notice carries the adapter's id ("grok"); the user knows the agent by name.
+  const name = agents.find((agent) => `provider:${agent.chat?.adapter}` === shown.sessionId)?.name ?? shown.agentName;
 
   return (
-    <div role="status" className="pointer-events-auto flex max-w-lg items-start gap-2.5 rounded-lg border border-danger-500/40 bg-neutral-900/95 py-2 pl-3 pr-2 text-sm shadow-xl backdrop-blur">
-      <KeyRound size={16} className="mt-0.5 shrink-0 text-danger" />
-      <div className="min-w-0 text-neutral-200">
-        <div className="font-medium">
-          {signIn ? `${error.agentName} needs signing in again` : `${error.agentName} status`}
-        </div>
-        <div className="text-xs text-neutral-400">{error.message}</div>
-        <button
-          type="button"
-          onClick={() => {
-            dismiss();
-            openSettings("accounts");
-          }}
-          className="mt-1.5 rounded border border-neutral-700 px-2 py-1 text-xs text-neutral-300 transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-3 coarse:py-2"
-        >
-          Open Settings → Accounts
-        </button>
-      </div>
-      <button
-        type="button"
-        onClick={dismiss}
-        aria-label="Dismiss"
-        className="-my-0.5 shrink-0 rounded p-1 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-mr-1 coarse:p-2.5"
-      >
-        <X size={14} />
-      </button>
-    </div>
+    <Toast
+      icon={<KeyRound size={15} className={signIn ? "text-danger" : "text-neutral-400"} aria-hidden />}
+      title={signIn ? `${name} needs signing in again` : `${name} status`}
+      message={detailOf(shown)}
+      action={{
+        label: signIn ? "Sign in" : "Open accounts",
+        title: "Settings → Accounts",
+        onClick: () => {
+          dismiss();
+          openSettings("accounts");
+        }
+      }}
+      onDismiss={dismiss}
+      leaving={leaving}
+      hold={hold}
+    />
   );
 };

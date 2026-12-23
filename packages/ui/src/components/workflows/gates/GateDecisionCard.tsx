@@ -1,13 +1,14 @@
 /**
  * A gate's decision card (spec 2026-11-10 §6.4), the one every surface shows —
  * the gate's block on the run canvas, the block's run details, the workflow's
- * rail card and a phone's bottom sheet: the question, its details (Markdown,
- * collapsed), one button per choice in its colour saying where it leads
- * ("→ Deploy", "↺ Fix", "→ End"), and a comment box for a choice that asks for
- * one (Send stays disabled while a required comment is empty). While an agent
- * decides, it says so — the person can still decide first.
+ * rail row and a phone's bottom sheet: the question, its details (Markdown;
+ * folded where the card shares a narrow list), one row per choice in its
+ * colour saying where it leads ("→ Deploy", "↺ Fix", "→ End"), and a comment
+ * box for a choice that asks for one (Send stays disabled while a required
+ * comment is empty). While an agent decides, it says so — the person can
+ * still decide first.
  *
- * Built on `BannerCard`, with the approval card's guards:
+ * With the approval card's guards:
  *
  *  - **No autofocus.** Nothing takes focus when it appears; picking a choice
  *    that asks for a comment moves focus into the box (the user's own act).
@@ -24,7 +25,7 @@
  */
 
 import React from "react";
-import { ChevronDown, Loader2, RotateCcw, ShieldCheck, UserRound } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { TOOL_APPROVAL_KEYBOARD_GUARD_MS } from "@orquester/api/agent-chat";
 import type { WorkflowGateChoiceColor, WorkflowGateChoiceView, WorkflowGateState } from "@orquester/api";
 
@@ -33,8 +34,11 @@ import { formatAgo } from "../../../lib/workflows/format";
 import { commentRule, gateDeciderNote, type ChoiceDestination } from "../../../lib/workflows/gates";
 import { formatClock } from "../../../lib/workflows/run-view";
 import { toolApprovalClickGuarded } from "../../agent-chat/banners/banner-model";
-import { BannerCard } from "../../agent-chat/primitives";
+import { DisclosureChevron } from "../../agent-chat/primitives";
 import { ChatMarkdown } from "../../agent-chat/timeline/markdown/ChatMarkdown";
+import { ActivityPulse } from "../../ui/activity-pulse";
+import { Button } from "../../ui/button";
+import { Textarea } from "../../ui/input";
 
 export type GateCardVariant = "docked" | "sheet" | "node";
 
@@ -58,14 +62,14 @@ export interface GateDecisionCardProps {
 }
 
 const COLOR: Record<WorkflowGateChoiceColor, string> = {
-  default: "border border-neutral-700 bg-neutral-900 text-neutral-100 hover:border-neutral-600 hover:bg-neutral-800",
-  primary: "bg-neutral-100 text-neutral-900 hover:bg-neutral-50",
-  success: "bg-ok/15 text-ok ring-1 ring-inset ring-ok/40 hover:bg-ok/25",
-  warning: "bg-warn/15 text-warn ring-1 ring-inset ring-warn/40 hover:bg-warn/25",
-  danger: "bg-danger/15 text-danger ring-1 ring-inset ring-danger/40 hover:bg-danger/25"
+  default: "bg-neutral-800 text-neutral-100 can-hover:hover:bg-neutral-700",
+  primary: "bg-accent-solid text-accent-ink can-hover:hover:bg-accent-solid/90",
+  success: "bg-ok/15 text-ok can-hover:hover:bg-ok/25",
+  warning: "bg-warn/15 text-warn can-hover:hover:bg-warn/25",
+  danger: "bg-danger/15 text-danger can-hover:hover:bg-danger/25"
 };
 
-const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-neutral-950";
+const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 const systemClock = (): number => Date.now();
 
@@ -89,7 +93,7 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
   const sheet = variant === "sheet";
   const [selected, setSelected] = React.useState<string | null>(null);
   const [comment, setComment] = React.useState("");
-  const [detailsOpen, setDetailsOpen] = React.useState(false);
+  const [detailsOpen, setDetailsOpen] = React.useState(sheet || !context);
   const [sending, setSending] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const inFlight = React.useRef(false);
@@ -178,10 +182,16 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
   const deciderNote = gateDeciderNote(gate);
   const asked = formatAgo(gate.openedAt, now);
   const until = gate.phase === "person" && gate.phaseDeadlineAt ? formatClock(gate.phaseDeadlineAt, now) : "";
-  const description = [context, gate.pass && gate.pass > 1 ? `pass ${gate.pass}` : null, asked ? `asked ${asked}` : null, until ? `until ${until}` : null]
-    .filter((part): part is string => Boolean(part))
-    .join(" · ");
-  const Icon = gate.source === "loop_limit" ? RotateCcw : ShieldCheck;
+  /** In a rail row, whose own dot already says it wants the user. */
+  const inRow = variant === "docked" && context !== undefined;
+  const agent = gate.phase === "agent";
+  const facts = [
+    context,
+    gate.source === "loop_limit" ? "loop limit" : null,
+    gate.pass && gate.pass > 1 ? `pass ${gate.pass}` : null,
+    asked ? `asked ${asked}` : null,
+    until ? `until ${until}` : null
+  ].filter((part): part is string => Boolean(part));
   const details = gate.details?.trim() ?? "";
   // Why the agent handed it over (its comment, its failure, its silence), in the daemon's words.
   const escalationReason = gate.escalationReason?.trim() ?? "";
@@ -193,191 +203,170 @@ export const GateDecisionCard: React.FC<GateDecisionCardProps> = ({
       role="group"
       aria-label={`Decision: ${title}`}
       data-gate-card={gate.gateId}
-      className={cn(node && "nodrag nopan nowheel cursor-default", className)}
+      className={cn(
+        "min-w-0",
+        // On the canvas it is part of its block, which already has a frame.
+        node ? "nodrag nopan nowheel cursor-default space-y-2" : "space-y-3 rounded-xl p-3 ring-1 ring-inset",
+        !node && (agent ? "bg-neutral-900 ring-neutral-800" : "bg-warn/[0.06] ring-warn/25"),
+        className
+      )}
     >
-      <BannerCard
-        variant={gate.phase === "agent" ? "info" : "warning"}
-        density={node ? "compact" : "spacious"}
-        noEnterAnimation={node}
-        icon={<Icon size={node ? 13 : 15} aria-hidden />}
-        title={title}
-        description={node ? undefined : description || undefined}
-        // A standalone card, not a drawer pulled out of a composer.
-        className="rounded-xl border-b"
-      >
-        <div className="space-y-2.5">
-          {deciderNote ? (
-            <p className={cn("flex items-start gap-1.5 leading-4 text-info", node ? "text-micro" : "text-xs")}>
-              <Loader2 size={12} aria-hidden className="mt-0.5 shrink-0 motion-safe:animate-spin" />
-              <span className="min-w-0">{deciderNote}</span>
-            </p>
-          ) : gate.escalated && !node ? (
-            <p className="flex items-start gap-1.5 text-xs leading-4 text-neutral-400">
-              <UserRound size={12} aria-hidden className="mt-0.5 shrink-0" />
-              <span className="min-w-0 break-words">
-                {gate.decider.label} handed this to you{escalationReason ? `: ${escalationReason}` : "."}
-              </span>
-            </p>
-          ) : null}
+      <div className="space-y-1">
+        {node ? null : (
+          <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs text-neutral-400">
+            <span className={cn("inline-flex shrink-0 items-center gap-2 font-medium", agent ? "text-neutral-200" : "text-warn")}>
+              {agent ? <ActivityPulse size={10} className="text-accent" /> : inRow ? null : <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-warn" />}
+              {agent ? "An agent is deciding" : "Needs your decision"}
+            </span>
+            <span className="min-w-0 tabular-nums [overflow-wrap:anywhere]">{facts.join(" · ")}</span>
+          </p>
+        )}
+        <p className={cn("font-medium text-neutral-50 [overflow-wrap:anywhere]", node ? "text-xs" : sheet ? "text-read" : "text-sm")}>{title}</p>
+        {deciderNote ? (
+          <p className={cn("text-neutral-300 [overflow-wrap:anywhere]", node ? "text-micro" : "text-xs")}>{deciderNote}</p>
+        ) : gate.escalated && !node ? (
+          <p className="text-xs text-neutral-300 [overflow-wrap:anywhere]">
+            {gate.decider.label} handed this to you{escalationReason ? `: ${escalationReason}` : "."}
+          </p>
+        ) : null}
+      </div>
 
-          {details && !node ? (
-            <div>
-              <button
-                type="button"
-                aria-expanded={detailsOpen}
-                aria-controls={detailsOpen ? `${ids}-details` : undefined}
-                onClick={() => setDetailsOpen(!detailsOpen)}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-1 text-xs font-medium text-neutral-300 hover:text-neutral-100",
-                  FOCUS,
-                  sheet ? "min-h-10" : "min-h-6 coarse:min-h-10"
-                )}
-              >
-                <ChevronDown size={13} aria-hidden className={cn("transition-transform motion-reduce:transition-none", !detailsOpen && "-rotate-90")} />
-                Details
-              </button>
-              {detailsOpen ? (
-                <div
-                  id={`${ids}-details`}
-                  className="mt-1.5 max-h-72 overflow-y-auto rounded-lg border border-neutral-800 bg-neutral-950/50 px-3 py-2"
-                >
-                  <ChatMarkdown text={details} remoteImages="click" className="text-xs text-neutral-200" />
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-
-          <div
-            role="group"
-            aria-label="Choices"
-            className={cn("flex gap-1.5", sheet ? "flex-col" : "flex-wrap")}
+      {details && !node ? (
+        <div>
+          <button
+            type="button"
+            aria-expanded={detailsOpen}
+            aria-controls={detailsOpen ? `${ids}-details` : undefined}
+            onClick={() => setDetailsOpen(!detailsOpen)}
+            className={cn(
+              "-ml-1 inline-flex items-center gap-1 rounded-md px-1 text-xs font-medium text-neutral-400 transition-colors duration-150 can-hover:hover:text-neutral-100",
+              FOCUS,
+              sheet ? "min-h-10" : "min-h-6 coarse:min-h-10"
+            )}
           >
-            {gate.choices.length === 0 ? (
-              <p className="text-xs text-neutral-500">This gate offers no choice to make.</p>
-            ) : null}
-            {gate.choices.map((choice) => {
-              const destination = destinations[choice.id];
-              const on = selected === choice.id;
-              return (
-                <button
-                  key={choice.id}
-                  ref={(element) => {
-                    if (element) choiceRefs.current.set(choice.id, element);
-                    else choiceRefs.current.delete(choice.id);
-                  }}
-                  type="button"
-                  aria-label={destination ? `${choice.label}, ${destination.spoken}` : choice.label}
-                  aria-expanded={commentRule(choice, "").asks ? on : undefined}
-                  aria-controls={on ? `${ids}-comment` : undefined}
-                  disabled={busy}
-                  onClick={(event) => {
-                    if (clickGuarded()) {
-                      event.preventDefault();
-                      return;
-                    }
-                    pick(choice);
-                  }}
-                  {...choiceKeys}
-                  className={cn(
-                    "ac-press inline-flex min-w-0 items-center gap-1.5 rounded-lg font-medium transition-colors",
-                    "disabled:pointer-events-none disabled:opacity-60",
-                    FOCUS,
-                    COLOR[choice.color ?? "default"],
-                    on && "ring-2 ring-neutral-300",
-                    node ? "min-h-8 px-2.5 text-micro" : sheet ? "min-h-11 w-full justify-between px-3.5 text-ui" : "min-h-8 px-3 text-xs coarse:min-h-10"
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    {sending === choice.id ? <Loader2 size={12} aria-hidden className="shrink-0 motion-safe:animate-spin" /> : null}
-                    <span className="truncate">{choice.label}</span>
-                  </span>
-                  {destination ? (
-                    <span aria-hidden className={cn("min-w-0 truncate font-normal opacity-75", node ? "text-micro" : "text-micro")}>
-                      {destination.text}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
-
-          {selectedChoice && rule ? (
-            <div id={`${ids}-comment`} className="space-y-1.5">
-              <label htmlFor={`${ids}-comment-input`} className={cn("block font-medium text-neutral-300", node ? "text-micro" : "text-xs")}>
-                {rule.required ? `Why “${selectedChoice.label}”? (required)` : `Add a comment to “${selectedChoice.label}” (optional)`}
-              </label>
-              <textarea
-                ref={commentRef}
-                id={`${ids}-comment-input`}
-                value={comment}
-                rows={node ? 2 : 3}
-                maxLength={2000}
-                aria-required={rule.required || undefined}
-                onChange={(event) => setComment(event.target.value)}
-                onKeyDown={(event) => {
-                  event.stopPropagation();
-                  if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
-                    event.preventDefault();
-                    if (!event.repeat && !keyboardGuarded()) submitComment();
-                  } else if (event.key === "Escape") {
-                    event.preventDefault();
-                    closeComment();
-                  }
-                }}
-                placeholder={rule.required ? "Say why — the next step reads it." : "Anything the next step should know"}
-                className={cn(
-                  "w-full resize-y rounded-md border border-neutral-800 bg-neutral-950/60 px-2.5 py-1.5 text-neutral-100",
-                  "placeholder:text-neutral-600 hover:border-neutral-700 focus:border-neutral-600 focus:outline-none",
-                  node ? "text-micro" : sheet ? "text-base" : "text-ui coarse:text-base"
-                )}
-              />
-              <div className="flex flex-wrap items-center justify-end gap-1.5">
-                <button
-                  type="button"
-                  onClick={closeComment}
-                  disabled={busy}
-                  className={cn(
-                    "inline-flex items-center rounded-md px-2.5 text-xs font-medium text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 disabled:opacity-50",
-                    FOCUS,
-                    sheet ? "min-h-11" : "min-h-8 coarse:min-h-10"
-                  )}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={!rule.canSend || busy}
-                  title={rule.canSend ? undefined : "Write a comment first"}
-                  onClick={(event) => {
-                    if (clickGuarded()) {
-                      event.preventDefault();
-                      return;
-                    }
-                    submitComment();
-                  }}
-                  {...choiceKeys}
-                  className={cn(
-                    "ac-press inline-flex items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors",
-                    "disabled:pointer-events-none disabled:opacity-50",
-                    FOCUS,
-                    COLOR[selectedChoice.color ?? "default"],
-                    sheet ? "min-h-11" : "min-h-8 coarse:min-h-10"
-                  )}
-                >
-                  {sending === selectedChoice.id ? <Loader2 size={12} aria-hidden className="motion-safe:animate-spin" /> : null}
-                  Send {selectedChoice.label}
-                </button>
-              </div>
+            <DisclosureChevron open={detailsOpen} />
+            Details
+          </button>
+          {detailsOpen ? (
+            <div id={`${ids}-details`} className="mt-1 max-h-72 overflow-y-auto overscroll-contain">
+              <ChatMarkdown text={details} remoteImages="click" className="text-ui text-neutral-200" />
             </div>
-          ) : null}
-
-          {error ? (
-            <p role="alert" className="text-xs leading-4 text-danger [overflow-wrap:anywhere]">
-              {error}
-            </p>
           ) : null}
         </div>
-      </BannerCard>
+      ) : null}
+
+      <div role="group" aria-label="Choices" className={cn("flex gap-1.5", node ? "flex-wrap" : "flex-col")}>
+        {gate.choices.length === 0 ? <p className="text-xs text-neutral-400">This gate offers no choice to make.</p> : null}
+        {gate.choices.map((choice) => {
+          const destination = destinations[choice.id];
+          const on = selected === choice.id;
+          return (
+            <button
+              key={choice.id}
+              ref={(element) => {
+                if (element) choiceRefs.current.set(choice.id, element);
+                else choiceRefs.current.delete(choice.id);
+              }}
+              type="button"
+              aria-label={destination ? `${choice.label}, ${destination.spoken}` : choice.label}
+              aria-expanded={commentRule(choice, "").asks ? on : undefined}
+              aria-controls={on ? `${ids}-comment` : undefined}
+              disabled={busy}
+              onClick={(event) => {
+                if (clickGuarded()) {
+                  event.preventDefault();
+                  return;
+                }
+                pick(choice);
+              }}
+              {...choiceKeys}
+              className={cn(
+                "ac-press inline-flex min-w-0 items-center gap-2 rounded-lg font-medium transition-colors duration-150",
+                "disabled:pointer-events-none disabled:opacity-60",
+                FOCUS,
+                COLOR[choice.color ?? "default"],
+                on && "ring-2 ring-neutral-400",
+                node
+                  ? "min-h-8 px-2.5 text-xs"
+                  : cn("w-full justify-between", sheet ? "min-h-11 px-3.5 text-sm" : "min-h-8 px-3 text-ui coarse:min-h-10")
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                {sending === choice.id ? <Loader2 size={12} aria-hidden className="shrink-0 motion-safe:animate-spin" /> : null}
+                <span className="truncate">{choice.label}</span>
+              </span>
+              {destination ? (
+                <span aria-hidden className={cn("min-w-0 truncate font-normal opacity-75", node ? "text-micro" : "text-xs")}>
+                  {destination.text}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+
+      {selectedChoice && rule ? (
+        <div id={`${ids}-comment`} className="animate-rise space-y-1.5 motion-reduce:animate-none">
+          <label htmlFor={`${ids}-comment-input`} className={cn("block font-medium text-neutral-300", node ? "text-micro" : "text-xs")}>
+            {rule.required ? `Why “${selectedChoice.label}”? (required)` : `Add a comment to “${selectedChoice.label}” (optional)`}
+          </label>
+          <Textarea
+            ref={commentRef}
+            id={`${ids}-comment-input`}
+            value={comment}
+            rows={node ? 2 : 3}
+            maxLength={2000}
+            aria-required={rule.required || undefined}
+            onChange={(event) => setComment(event.target.value)}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
+                event.preventDefault();
+                if (!event.repeat && !keyboardGuarded()) submitComment();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                closeComment();
+              }
+            }}
+            placeholder={rule.required ? "Say why. The next step reads it." : "Anything the next step should know"}
+            className={cn(node && "text-xs", sheet && "text-base")}
+          />
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <Button type="button" size="sm" variant="ghost" onClick={closeComment} disabled={busy} className={cn(sheet && "h-11")}>
+              Cancel
+            </Button>
+            <button
+              type="button"
+              disabled={!rule.canSend || busy}
+              title={rule.canSend ? undefined : "Write a comment first"}
+              onClick={(event) => {
+                if (clickGuarded()) {
+                  event.preventDefault();
+                  return;
+                }
+                submitComment();
+              }}
+              {...choiceKeys}
+              className={cn(
+                "ac-press inline-flex items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors duration-150",
+                "disabled:pointer-events-none disabled:opacity-50",
+                FOCUS,
+                COLOR[selectedChoice.color ?? "default"],
+                sheet ? "min-h-11" : "min-h-7 coarse:min-h-10"
+              )}
+            >
+              {sending === selectedChoice.id ? <Loader2 size={12} aria-hidden className="motion-safe:animate-spin" /> : null}
+              Send {selectedChoice.label}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {error ? (
+        <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 };

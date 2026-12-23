@@ -1,6 +1,7 @@
 import React from "react";
-import { Info, X } from "lucide-react";
+import { Info } from "lucide-react";
 import { useAppStore } from "../../store/app";
+import { Toast, useLingering } from "./Toast";
 import { useAutoDismiss } from "./use-auto-dismiss";
 
 /**
@@ -15,29 +16,22 @@ export const NoticeToast: React.FC = () => {
   const dismiss = useAppStore((s) => s.dismissNotice);
   // Advisory and actionless, so it leaves on its own rather than covering the
   // timeline until someone clicks it.
-  useAutoDismiss(notice ? `${notice.title ?? ""}\u0000${notice.message}` : null, dismiss);
+  const hold = useAutoDismiss(notice ? `${notice.title ?? ""}\u0000${notice.message}` : null, dismiss);
 
-  if (!notice) {
+  const { shown, leaving } = useLingering(notice);
+
+  if (!shown) {
     return null;
   }
 
   return (
-    <div role="status" className="pointer-events-auto flex max-w-lg items-start gap-2.5 rounded-lg border border-neutral-700 bg-neutral-900/95 py-2 pl-3 pr-2 text-sm shadow-xl backdrop-blur">
-      <Info size={16} className="mt-0.5 shrink-0 text-neutral-400" />
-      <div className="min-w-0 text-neutral-200">
-        {notice.title && <div className="font-medium">{notice.title}</div>}
-        <div className={notice.title ? "text-xs text-neutral-400" : undefined}>
-          {notice.message}
-        </div>
-      </div>
-      <button
-        type="button"
-        onClick={dismiss}
-        aria-label="Dismiss"
-        className="-my-0.5 shrink-0 rounded p-1 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-mr-1 coarse:p-2.5"
-      >
-        <X size={14} />
-      </button>
-    </div>
+    <Toast
+      icon={<Info size={15} className="text-neutral-400" aria-hidden />}
+      title={shown.title || shown.message}
+      message={shown.title ? shown.message : null}
+      onDismiss={dismiss}
+      leaving={leaving}
+      hold={hold}
+    />
   );
 };

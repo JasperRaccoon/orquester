@@ -176,14 +176,14 @@ const ExcalidrawBoard: React.FC<{
             void flush();
           }}
         >
-          Not saved — retry
+          Not saved. Try again
         </button>
       );
     }
     if (status.state === "conflict") {
       return (
         <span className="orq-whiteboard-status orq-whiteboard-status--failed">
-          Changed on disk:
+          File changed elsewhere
           <button type="button" className="orq-whiteboard-status-action" onClick={onReload}>
             Reload
           </button>

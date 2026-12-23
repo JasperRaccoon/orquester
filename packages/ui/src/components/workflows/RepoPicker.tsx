@@ -8,13 +8,14 @@
  */
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Check, FolderGit2, Loader2, Lock, Search } from "lucide-react";
+import { Check, ChevronDown, FolderGit2, Loader2, Lock, Search } from "lucide-react";
 
 import { cn } from "../../lib/cn";
 import { useAppStore } from "../../store/app";
 import type { AccountSummary, RepoSummary } from "../../types";
 import { Dropdown, DropdownEmpty, DropdownItem } from "../ui/dropdown";
 import { Input } from "../ui/input";
+import { SkeletonRows } from "../ui/skeleton";
 
 const URL_PLACEHOLDER: Record<string, string> = {
   github: "https://github.com/owner/repo, git@github.com:owner/repo.git, or owner/repo",
@@ -113,43 +114,39 @@ export const RepoPicker: React.FC<RepoPickerProps> = ({
     <div className="space-y-3">
       {canList ? (
         <div className="space-y-1.5">
-          <div className="text-xs text-neutral-400">{label}</div>
+          <div className="text-xs font-medium text-neutral-400">{label}</div>
           <Dropdown
             width="w-[min(26rem,calc(100vw-2rem))]"
             triggerClassName="max-w-full"
             trigger={
               <span
                 className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-md border border-neutral-700 bg-neutral-900 px-2.5 text-sm text-neutral-200",
-                  touch ? "h-10" : "h-8"
+                  "flex w-full items-center justify-between gap-2 rounded-md border border-neutral-700/80 bg-neutral-900/60 px-2.5 text-ui text-neutral-100 transition-colors can-hover:hover:border-neutral-600",
+                  touch ? "h-10" : "h-8 coarse:h-10"
                 )}
               >
-                <span className={cn("truncate", !picked && "text-neutral-400")}>
+                <span className={cn("truncate", !picked && "text-neutral-500")}>
                   {picked ? picked.fullName : "Select a repository…"}
                 </span>
-                {loading ? <Loader2 size={13} aria-hidden className="shrink-0 animate-spin text-neutral-500" /> : null}
+                {loading ? <Loader2 size={13} aria-hidden className="shrink-0 text-neutral-500 motion-safe:animate-spin" /> : <ChevronDown size={14} aria-hidden className="shrink-0 text-neutral-400" />}
               </span>
             }
           >
             <div className="px-1 pb-1 pt-0.5">
-              <div className="flex items-center gap-1.5 rounded border border-neutral-700 bg-neutral-900 px-2">
-                <Search size={13} aria-hidden className="shrink-0 text-neutral-500" />
-                <input
+              <div className="relative">
+                <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 z-[1] -translate-y-1/2 text-neutral-500" />
+                <Input
                   autoFocus
                   value={query}
                   placeholder="Search repositories…"
                   aria-label="Search repositories"
                   onChange={(event) => setQuery(event.target.value)}
-                  className="h-7 w-full bg-transparent text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none"
+                  className="pl-8"
                 />
               </div>
             </div>
             {loading ? (
-              <DropdownEmpty>
-                <span className="inline-flex items-center gap-1.5">
-                  <Loader2 size={12} className="animate-spin" /> Loading…
-                </span>
-              </DropdownEmpty>
+              <SkeletonRows rows={3} label="Loading repositories" />
             ) : null}
             {!loading && error ? <DropdownEmpty>{error}</DropdownEmpty> : null}
             {!loading && !error && filtered.length === 0 ? <DropdownEmpty>No repositories found</DropdownEmpty> : null}
@@ -177,7 +174,7 @@ export const RepoPicker: React.FC<RepoPickerProps> = ({
       ) : null}
 
       <div className="space-y-1.5">
-        <div className="text-xs text-neutral-400">{canList ? "…or paste a URL" : label}</div>
+        <div className="text-xs font-medium text-neutral-400">{canList ? "…or paste a URL" : label}</div>
         <Input
           value={typedUrl}
           spellCheck={false}
@@ -187,7 +184,7 @@ export const RepoPicker: React.FC<RepoPickerProps> = ({
           onChange={(event) => onChange(event.target.value, null)}
           className={cn(touch && "h-10", urlInputClassName)}
         />
-        {!canList && noAccountHint ? <p className="text-micro leading-snug text-neutral-500">{noAccountHint}</p> : null}
+        {!canList && noAccountHint ? <p className="text-xs text-neutral-400">{noAccountHint}</p> : null}
       </div>
     </div>
   );
@@ -213,7 +210,7 @@ export const WorkspaceRepoPicker: React.FC<WorkspaceRepoPickerProps> = ({ worksp
   const hint = !workspace
     ? "Choose a workspace to list its git account's repositories."
     : !account
-      ? "This workspace has no git account linked — link one (Settings → Git accounts) to pick a repository and to clone private ones."
-      : "The workspace's git account has no repository access (no token) — add one in Settings to list its repositories.";
+      ? "This workspace has no git account linked. Link one (Settings → Git accounts) to pick a repository and to clone private ones."
+      : "The workspace's git account has no repository access (no token). Add one in Settings to list its repositories.";
   return <RepoPicker account={account} noAccountHint={hint} {...rest} />;
 };

@@ -12,7 +12,7 @@ import { isActiveDeviceLease } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import { useDevicesEnabled, useDevicesState } from "../../lib/devices/hooks";
 import { useAppStore } from "../../store/app";
-import { IconButton } from "../ui";
+import { Badge, IconButton } from "../ui";
 
 /** How many devices are leased now (the header's count). */
 function useActiveLeaseCount(): number {
@@ -25,13 +25,11 @@ export const DevicesFleetHeader: React.FC = () => {
   const count = useActiveLeaseCount();
   return (
     <div className="flex min-w-0 items-center gap-1">
-      <span className="flex min-w-0 items-center gap-2 px-1 text-sm font-medium text-neutral-200">
+      <span className="flex min-w-0 items-center gap-2 px-1 text-ui font-medium text-neutral-100">
         <TabletSmartphone size={15} aria-hidden className="shrink-0 text-neutral-400" />
         Devices
         {count > 0 ? (
-          <span className="rounded-full bg-neutral-800 px-1.5 py-px text-micro font-normal tabular-nums text-neutral-400" aria-label={`${count} leased`}>
-            {count}
-          </span>
+          <Badge aria-label={`${count} leased`}>{count}</Badge>
         ) : null}
       </span>
       <div className="app-no-drag">

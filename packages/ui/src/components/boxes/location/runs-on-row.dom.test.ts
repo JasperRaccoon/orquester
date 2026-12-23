@@ -213,7 +213,7 @@ describe("the Runs on row of the new-project modal", () => {
     assert.equal(windows?.title, "Tailscale is not set up on this desktop");
     await click(windows);
     assert.equal(card("This host")?.getAttribute("aria-checked"), "true");
-    assert.ok([...document.querySelectorAll("button")].some((b) => b.textContent === "Set up more…Opens plugin settings"));
+    assert.ok([...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Set up more…"));
   });
 
   it("a box choice loads its offers and the Empty tab creates in a new VM", async () => {

@@ -40,8 +40,8 @@ export function DesktopShowButton({ link }: { link: DesktopRowLink }): React.Rea
       title={live ? `Show ${title ?? "the desktop"}` : "That desktop was closed"}
       className={cn(
         "inline-flex shrink-0 items-center gap-1 rounded px-1 text-micro text-neutral-400 transition-colors coarse:min-h-8 coarse:px-2",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-        live ? "hover:bg-neutral-800/60 hover:text-neutral-100" : "cursor-default text-neutral-600"
+        "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+        live ? "can-hover:hover:bg-neutral-800/60 can-hover:hover:text-neutral-100" : "cursor-default text-neutral-600"
       )}
     >
       <Monitor size={11} strokeWidth={1.8} aria-hidden className="shrink-0" />
@@ -62,7 +62,7 @@ export function DesktopScreenshotThumb({ link, title }: { link: DesktopRowLink; 
   const label = `Screenshot of ${title ?? "the desktop"}`;
   if (failed) {
     return (
-      <div className="ms-7 mt-1 inline-flex items-center gap-1 text-micro text-neutral-600" data-desktop-screenshot="unavailable">
+      <div className="ms-7 mt-1 inline-flex items-center gap-1 text-micro text-neutral-500" data-desktop-screenshot="unavailable">
         <ImageOff size={11} aria-hidden />
         Screenshot unavailable
       </div>
@@ -79,7 +79,7 @@ export function DesktopScreenshotThumb({ link, title }: { link: DesktopRowLink; 
           setOpen(true);
         }}
         onKeyDown={(event) => event.stopPropagation()}
-        className="ms-7 mt-1 block w-fit rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+        className="ms-7 mt-1 block w-fit rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         data-desktop-screenshot={screenshotId}
       >
         <img
@@ -88,12 +88,12 @@ export function DesktopScreenshotThumb({ link, title }: { link: DesktopRowLink; 
           loading="lazy"
           decoding="async"
           onError={() => setFailed(true)}
-          className="max-h-40 max-w-[min(100%,20rem)] rounded-md border border-neutral-800 bg-neutral-900 object-contain"
+          className="max-h-40 max-w-[min(100%,20rem)] rounded-md border border-neutral-800 object-contain"
         />
       </button>
       <Modal open={open} onClose={() => setOpen(false)} className="w-auto max-w-[min(92vw,64rem)] flex-col p-3">
         <div className="mb-2 flex items-center justify-between gap-3">
-          <p className="min-w-0 truncate text-sm text-neutral-300" title={label}>{label}</p>
+          <p className="min-w-0 truncate text-sm font-medium text-neutral-100" title={label}>{label}</p>
           <ModalCloseButton onClose={() => setOpen(false)} />
         </div>
         <img src={url} alt={label} className="max-h-[calc(100dvh-8rem)] min-h-0 max-w-full rounded-md object-contain" />

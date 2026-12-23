@@ -27,6 +27,7 @@ import {
 import { cn } from "../../lib/cn";
 import { AdaptiveMenu } from "../ui/adaptive-menu";
 import { DropdownItem, DropdownSeparator } from "../ui/dropdown";
+import { Tooltip, useTooltip } from "../ui/tooltip";
 import { DeviceDuoGlyph } from "./three/DeviceDuoGlyph";
 import type { AndroidFoldPosture } from "./three/DeviceAndroidFoldControls";
 import type { DeviceButton } from "./stream";
@@ -54,24 +55,6 @@ export interface DeviceToolbarProps {
   more: { onRelease: () => void; onPowerOff: () => void; onCopyKey: () => void; releasing: boolean; onRestartApp: () => void; restarting: boolean };
 }
 
-function Tip({ layout, text, shown }: { layout: ToolbarLayout; text: string; shown?: boolean }) {
-  return (
-    <span
-      role="tooltip"
-      className={cn(
-        "pointer-events-none absolute z-30 w-max max-w-[min(15rem,calc(100vw-1.5rem))] rounded-md border border-neutral-700/70 bg-neutral-900 px-2 py-1 text-micro leading-snug text-neutral-100 shadow-lg",
-        // Hover only where hovering exists: a touch screen's sticky :hover would
-        // leave the tip up after a tap. A touch gets `shown` instead (see ToolbarButton).
-        "opacity-0 transition-opacity duration-100 can-hover:group-hover/tip:opacity-100 group-focus-within/tip:opacity-100 motion-reduce:transition-none",
-        shown && "opacity-100",
-        layout === "rail" ? "right-full top-1/2 mr-2 -translate-y-1/2" : "bottom-full left-1/2 mb-2 -translate-x-1/2"
-      )}
-    >
-      {text}
-    </span>
-  );
-}
-
 export function ToolbarButton(props: {
   layout: ToolbarLayout;
   label: string;
@@ -82,7 +65,8 @@ export function ToolbarButton(props: {
   children: React.ReactNode;
 }) {
   const enabled = props.control?.enabled ?? true;
-  const tip = !enabled && props.control?.reason ? `${props.label} — ${props.control.reason}` : props.label;
+  const text = !enabled && props.control?.reason ? `${props.label}. ${props.control.reason}` : props.label;
+  const { handlers, tip } = useTooltip<HTMLButtonElement>({ label: text, side: props.layout === "rail" ? "left" : "top" });
   // A tap on a disabled control shows why for a moment: a touch screen has no
   // hover to read the tooltip with.
   const [reveal, setReveal] = React.useState(false);
@@ -92,9 +76,10 @@ export function ToolbarButton(props: {
     return () => clearTimeout(timer);
   }, [reveal]);
   return (
-    <span className="group/tip relative inline-flex">
+    <span className="relative inline-flex">
       <button
         type="button"
+        {...handlers}
         aria-label={props.label}
         aria-pressed={props.pressed}
         aria-disabled={!enabled || undefined}
@@ -104,24 +89,40 @@ export function ToolbarButton(props: {
           else setReveal(true);
         }}
         // A press keeps the keyboard on the device view.
-        onPointerDown={(event) => event.preventDefault()}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          handlers.onPointerDown();
+        }}
         className={cn(
-          "inline-flex h-8 w-8 items-center justify-center rounded-full text-neutral-300 transition-colors coarse:h-10 coarse:w-10",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-          enabled ? "hover:bg-neutral-800 hover:text-neutral-50" : "cursor-default opacity-35",
-          props.pressed && "bg-neutral-700/80 text-neutral-50",
-          props.danger && enabled && "hover:text-danger"
+          BUTTON_CLASS,
+          enabled ? "can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 active:bg-neutral-700" : "cursor-default opacity-35",
+          props.pressed && "bg-accent-solid/15 text-accent can-hover:hover:bg-accent-solid/25 can-hover:hover:text-accent",
+          props.danger && enabled && "can-hover:hover:text-danger"
         )}
       >
         {props.children}
       </button>
-      <Tip layout={props.layout} text={tip} shown={reveal} />
+      {tip}
+      {reveal ? (
+        <span
+          role="tooltip"
+          className={cn(
+            "pointer-events-none absolute z-30 w-max max-w-[min(15rem,calc(100vw-1.5rem))] rounded-md bg-neutral-100 px-2 py-1 text-xs font-medium text-neutral-900 shadow-lg animate-fade-in motion-reduce:animate-none",
+            props.layout === "rail" ? "right-full top-1/2 mr-2 -translate-y-1/2" : "bottom-full left-1/2 mb-2 -translate-x-1/2"
+          )}
+        >
+          {text}
+        </span>
+      ) : null}
     </span>
   );
 }
 
+const BUTTON_CLASS =
+  "inline-flex h-8 w-8 items-center justify-center rounded-md text-neutral-400 transition-colors coarse:h-10 coarse:w-10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+
 function Divider({ layout }: { layout: ToolbarLayout }) {
-  return <span aria-hidden className={cn("shrink-0 bg-neutral-700/60", layout === "rail" ? "my-0.5 h-px w-5" : "mx-0.5 h-5 w-px")} />;
+  return <span aria-hidden className={cn("shrink-0 bg-neutral-800", layout === "rail" ? "my-0.5 h-px w-5" : "mx-0.5 h-5 w-px")} />;
 }
 
 const ICON = { size: 16, strokeWidth: 1.8, "aria-hidden": true } as const;
@@ -129,9 +130,10 @@ const ICON = { size: 16, strokeWidth: 1.8, "aria-hidden": true } as const;
 export function DeviceToolbar(props: DeviceToolbarProps): React.ReactElement {
   const { layout } = props;
   const group = cn(
-    "pointer-events-auto flex shrink-0 items-center gap-0.5 border border-neutral-700/60 bg-neutral-900/85 p-1 shadow-sm backdrop-blur",
+    // The border keeps the rail's height as `railToolbarHeight` counts it.
+    "pointer-events-auto flex shrink-0 items-center gap-0.5 rounded-xl border border-transparent bg-neutral-900 p-1",
     // A phone's bar wraps its buttons onto a second row rather than run off a 320px screen.
-    layout === "rail" ? "flex-col rounded-full" : "max-w-full flex-row flex-wrap justify-center rounded-[1.25rem] coarse:rounded-3xl"
+    layout === "rail" ? "flex-col" : "max-w-full flex-row flex-wrap justify-center"
   );
   const RotateIcon = props.platform === "ios" ? RotateCcw : RotateCw;
   return (
@@ -193,17 +195,14 @@ export function DeviceToolbar(props: DeviceToolbarProps): React.ReactElement {
           title="Device"
           align="right"
           width="w-52"
-          triggerClassName="rounded-full focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+          triggerClassName="rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           trigger={
-            <span className="group/tip relative inline-flex">
-              <span
-                aria-label="More device actions"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-neutral-50 coarse:h-10 coarse:w-10"
-              >
+            <Tooltip label="More" side={layout === "rail" ? "left" : "top"}>
+              <span className={cn(BUTTON_CLASS, "can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100")}>
                 <MoreHorizontal {...ICON} />
+                <span className="sr-only">More</span>
               </span>
-              <Tip layout={layout} text="More" />
-            </span>
+            </Tooltip>
           }
         >
           {props.view.onReset && props.view.mode === "3d" ? (
@@ -221,7 +220,7 @@ export function DeviceToolbar(props: DeviceToolbarProps): React.ReactElement {
           <DropdownItem icon={<LogOut size={14} />} disabled={props.more.releasing} onClick={props.more.onRelease}>
             Release device
           </DropdownItem>
-          <DropdownItem icon={<Power size={14} />} disabled={props.more.releasing} onClick={props.more.onPowerOff} className="hover:text-danger">
+          <DropdownItem icon={<Power size={14} />} disabled={props.more.releasing} onClick={props.more.onPowerOff} danger>
             Power off and release
           </DropdownItem>
         </AdaptiveMenu>

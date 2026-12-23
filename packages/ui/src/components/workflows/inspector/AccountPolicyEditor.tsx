@@ -43,21 +43,23 @@ import {
   type UsageBar
 } from "../../../lib/workflows/inspector-usage";
 import { useAppStore } from "../../../store/app";
+import { Badge } from "../../ui/badge";
+import { Skeleton } from "../../ui/skeleton";
+import { Switch } from "../../ui/switch";
 import {
   Callout,
   ChipGroup,
   Disclosure,
   Field,
-  HelpTip,
   IconButton,
   NumberInput,
-  RadioCards,
   Segmented,
   SelectInput,
   SmallButton,
   ToggleRow
 } from "../ui/controls";
-import { FieldAnchor, InspectorContext, useRevealOpen } from "./inspector-context";
+import { GroupLabel, Hint, Messages, useTouchForm } from "./form";
+import { FieldAnchor, InspectorContext, problemText, useRevealOpen } from "./inspector-context";
 
 const TONE_VAR: Record<ReturnType<typeof usageTone>, string> = {
   ok: "var(--usage-ok)",
@@ -68,6 +70,16 @@ const TONE_VAR: Record<ReturnType<typeof usageTone>, string> = {
 
 /** The threshold a fresh limit starts at. */
 const DEFAULT_THRESHOLD = 85;
+
+const SLIDER = cn(
+  "block h-5 w-full cursor-pointer appearance-none bg-transparent focus:outline-none coarse:h-10",
+  "[&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,rgb(var(--accent-solid))_var(--at),rgb(var(--n-800))_var(--at))]",
+  "[&::-webkit-slider-thumb]:-mt-1.5 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-neutral-950 [&::-webkit-slider-thumb]:bg-accent-solid",
+  "[.wf-touch_&]:[&::-webkit-slider-thumb]:-mt-[11px]",
+  "[&::-moz-range-track]:h-1 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-neutral-800 [&::-moz-range-progress]:h-1 [&::-moz-range-progress]:rounded-full [&::-moz-range-progress]:bg-accent-solid",
+  "[&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-neutral-950 [&::-moz-range-thumb]:bg-accent-solid",
+  "focus-visible:[&::-webkit-slider-thumb]:ring-2 focus-visible:[&::-webkit-slider-thumb]:ring-accent focus-visible:[&::-moz-range-thumb]:ring-2 focus-visible:[&::-moz-range-thumb]:ring-accent"
+);
 
 function useNow(intervalMs: number): number {
   const [now, setNow] = useState(() => Date.now());
@@ -104,18 +116,18 @@ const Bar: React.FC<{ bar: UsageBar; threshold?: number; now: number }> = ({ bar
   const name = bar.label === "5h" ? "5-hour" : bar.label === "Week" ? "Weekly" : bar.label;
   return (
     <div
-      className="grid grid-cols-[42px_1fr_auto] items-center gap-2 text-micro leading-4"
+      className="grid grid-cols-[2.25rem_minmax(1.5rem,1fr)_auto] items-center gap-1.5 text-micro leading-4"
       title={`${name}: ${Math.round(bar.percent)}% used${threshold !== undefined ? ` · your limit ${formatPercent(threshold)}` : ""}${reset ? ` · resets in ${reset}` : ""}`}
     >
       <span className="truncate text-neutral-500">{bar.label}</span>
-      <span className="relative h-1.5 overflow-hidden rounded-full bg-neutral-800">
+      <span className="relative h-1 rounded-full bg-neutral-800">
         <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${percent}%`, background: TONE_VAR[usageTone(bar.percent)] }} />
         {threshold !== undefined ? (
-          <span aria-hidden className="absolute inset-y-[-2px] w-px bg-neutral-300/80" style={{ left: `${Math.min(100, threshold)}%` }} />
+          <span aria-hidden className="absolute -inset-y-[3px] w-px bg-neutral-300" style={{ left: `${Math.min(100, threshold)}%` }} />
         ) : null}
       </span>
       <span className={cn("tabular-nums", over ? "text-danger" : "text-neutral-400")}>
-        {Math.round(bar.percent)}%{reset ? <span className="text-neutral-600"> · {reset}</span> : null}
+        {Math.round(bar.percent)}%{reset ? <span className="text-neutral-500"> · {reset}</span> : null}
       </span>
     </div>
   );
@@ -139,50 +151,49 @@ const AccountRow: React.FC<{
     return limits.length > 0 ? Math.min(...limits) : undefined;
   };
   const locked = checked && !onToggle;
+  const touch = useTouchForm();
   return (
-    <div className={cn("rounded-lg border px-2.5 py-2 transition-colors", checked ? "border-neutral-700 bg-neutral-900" : "border-neutral-800/70 bg-transparent")}>
-      <div className="flex items-center gap-2">
+    <div className="px-2.5 py-2">
+      <div className="flex min-h-6 items-center gap-2">
         <label className={cn("flex min-w-0 flex-1 items-center gap-2", !locked && "cursor-pointer")} title={locked ? "Keep at least one account" : undefined}>
           <input
             type="checkbox"
             checked={checked}
             onChange={onToggle}
             disabled={locked}
-            className="h-3.5 w-3.5 shrink-0 accent-neutral-300 [.wf-touch_&]:h-5 [.wf-touch_&]:w-5"
+            className="h-3.5 w-3.5 shrink-0 accent-accent-solid [.wf-touch_&]:h-5 [.wf-touch_&]:w-5"
           />
           {ordered && checked ? (
-            <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded bg-neutral-800 px-1 text-micro font-semibold tabular-nums text-neutral-300">
-              {ordered.index + 1}
-            </span>
+            <span className="shrink-0 text-xs tabular-nums text-neutral-500">{ordered.index + 1}.</span>
           ) : null}
-          <span className={cn("min-w-0 flex-1 truncate text-xs", checked ? "text-neutral-200" : "text-neutral-500")} title={row.label}>
+          <span className={cn("min-w-0 flex-1 truncate text-ui", checked ? "text-neutral-100" : "text-neutral-500")} title={row.label}>
             {row.label}
           </span>
         </label>
         {row.needsReauth ? (
-          <span className="shrink-0 rounded bg-danger-soft/60 px-1.5 text-micro font-medium leading-4 text-danger" title="Its sign-in expired: it is skipped until you sign in again (Settings → Accounts)">
-            <KeyRound size={9} className="mr-0.5 inline" aria-hidden />
-            sign in again
-          </span>
+          <Badge tone="danger" title="Its sign-in expired: it is skipped until you sign in again (Settings → Accounts)">
+            <KeyRound size={10} aria-hidden />
+            Sign in again
+          </Badge>
         ) : null}
         {row.unknown && !row.needsReauth ? (
           <span className="shrink-0 text-micro text-neutral-500" title="No usage reading, or none in the last 20 minutes">
-            usage unknown
+            Usage unknown
           </span>
         ) : null}
         {ordered && checked ? (
           <span className="flex shrink-0 items-center">
-            <IconButton size="sm" label={`Try ${row.label} earlier`} disabled={ordered.index === 0} onClick={() => ordered.move(-1)} className="[.wf-touch_&]:h-9 [.wf-touch_&]:w-9">
-              <ArrowUp size={12} />
+            <IconButton size="sm" label={`Try ${row.label} earlier`} disabled={ordered.index === 0} onClick={() => ordered.move(-1)} className={touch ? "h-10 w-10" : undefined}>
+              <ArrowUp size={touch ? 15 : 13} aria-hidden />
             </IconButton>
-            <IconButton size="sm" label={`Try ${row.label} later`} disabled={ordered.index === ordered.count - 1} onClick={() => ordered.move(1)} className="[.wf-touch_&]:h-9 [.wf-touch_&]:w-9">
-              <ArrowDown size={12} />
+            <IconButton size="sm" label={`Try ${row.label} later`} disabled={ordered.index === ordered.count - 1} onClick={() => ordered.move(1)} className={touch ? "h-10 w-10" : undefined}>
+              <ArrowDown size={touch ? 15 : 13} aria-hidden />
             </IconButton>
           </span>
         ) : null}
       </div>
       {row.session || row.weekly || row.scoped.length > 0 ? (
-        <div className={cn("mt-1.5 space-y-1 pl-[22px] [.wf-touch_&]:pl-7", !checked && "opacity-60")}>
+        <div className={cn("mt-1 grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-x-4 gap-y-1 pl-[22px] [.wf-touch_&]:pl-7", !checked && "opacity-50")}>
           {row.session ? <Bar bar={row.session} threshold={policy.maxSessionPct} now={now} /> : null}
           {row.weekly ? <Bar bar={row.weekly} threshold={policy.maxWeeklyPct} now={now} /> : null}
           {row.scoped.map((bar) => (
@@ -194,7 +205,7 @@ const AccountRow: React.FC<{
   );
 };
 
-/** One usage limit: off (only a used-up window skips) or a slider + number, 5–100 %. */
+/** One usage limit: off (only a used-up window skips) or a number with a slider, 5–100 %. */
 const ThresholdRow: React.FC<{
   label: string;
   /** What "off" means for this window. */
@@ -206,30 +217,12 @@ const ThresholdRow: React.FC<{
   const on = value !== undefined;
   return (
     <div className="space-y-1.5">
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-neutral-200 [.wf-touch_&]:min-h-10">
-          <input
-            type="checkbox"
-            checked={on}
-            onChange={() => onChange(on ? undefined : DEFAULT_THRESHOLD)}
-            className="h-3.5 w-3.5 accent-neutral-300 [.wf-touch_&]:h-5 [.wf-touch_&]:w-5"
-          />
-          {label}
-        </label>
-        {on ? <span className="text-micro tabular-nums text-neutral-400">skipped at {formatPercent(value)} or more</span> : null}
-      </div>
-      {on ? (
-        <div className="flex items-center gap-2.5 pl-[22px] [.wf-touch_&]:pl-7">
-          <input
-            type="range"
-            min={5}
-            max={100}
-            step={5}
-            value={Math.max(5, Math.min(100, value))}
-            aria-label={`${label}: skip at`}
-            onChange={(event) => onChange(Number(event.target.value))}
-            className="h-6 min-w-0 flex-1 cursor-pointer accent-neutral-300"
-          />
+      <div className="flex min-h-8 items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="break-words text-ui text-neutral-200">{label}</div>
+          {on ? null : <Hint>{offText}</Hint>}
+        </div>
+        {on ? (
           <NumberInput
             value={value}
             onValue={(next) => onChange(next ?? DEFAULT_THRESHOLD)}
@@ -240,11 +233,24 @@ const ThresholdRow: React.FC<{
             allowEmpty={false}
             aria-label={`${label}: skip at percent`}
           />
-        </div>
-      ) : (
-        <p className="pl-[22px] [.wf-touch_&]:pl-7 text-micro leading-4 text-neutral-500">{offText}</p>
-      )}
-      {children ? <div className="pl-[22px] [.wf-touch_&]:pl-7">{children}</div> : null}
+        ) : null}
+        <Switch checked={on} onChange={(next) => onChange(next ? DEFAULT_THRESHOLD : undefined)} label={label} />
+      </div>
+      {on ? (
+        <input
+          type="range"
+          min={5}
+          max={100}
+          step={5}
+          value={Math.max(5, Math.min(100, value))}
+          aria-label={`${label}: skip at`}
+          onChange={(event) => onChange(Number(event.target.value))}
+          // The filled part is drawn here: the browser's own track is bright white on a dark page.
+          style={{ "--at": `${((Math.max(5, Math.min(100, value)) - 5) / 95) * 100}%` } as React.CSSProperties}
+          className={SLIDER}
+        />
+      ) : null}
+      {children}
     </div>
   );
 };
@@ -277,12 +283,11 @@ const ScopedModels: React.FC<{
             onValues={(next) => onChange(next.length > 0 ? next : undefined)}
           />
         ) : (
-          <p className="text-micro leading-4 text-neutral-500">This agent's models haven't loaded yet.</p>
+          <p className="text-xs text-neutral-400">This agent's models haven't loaded yet.</p>
         )}
-        <p className="text-micro leading-4 text-neutral-500">
-          None picked: checked whatever model this choice runs. Picked: checked only when it runs one of them — and a used-up {label} window then stops
-          those models even without a limit.
-          {value && !value.includes(entryModel) ? <span className="text-warn [overflow-wrap:anywhere]"> This choice runs “{entryModel}”, which isn't picked, so this limit is not checked.</span> : null}
+        <p className="text-xs text-neutral-400">
+          None picked: every model. Picked: only those, and a used-up {label} window stops them even without a limit.
+          {value && !value.includes(entryModel) ? <span className="text-warn [overflow-wrap:anywhere]"> This choice runs “{entryModel}”, so this limit isn't checked.</span> : null}
         </p>
       </Disclosure>
     </FieldAnchor>
@@ -358,83 +363,157 @@ export const AccountPolicyEditor: React.FC<{
     <div className="space-y-5">
       {policyProblems.length > 0 ? (
         <div className="space-y-0.5">
-          {policyProblems.map((problem, index) => (
-            <p key={index} className={cn("text-micro leading-4", problem.severity === "error" ? "text-danger" : "text-warn")}>
-              {problem.message.replace(/^[A-Za-z][A-Za-z0-9_]*: /, "")}
-            </p>
-          ))}
+          {policyProblems.map((problem, index) => {
+            const text = problemText(problem);
+            return <Messages key={index} {...(problem.severity === "error" ? { error: text } : { warning: text })} />;
+          })}
         </div>
       ) : null}
 
       <FieldAnchor field={`${anchor}.strategy`} className="space-y-2">
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs font-medium text-neutral-400">Which account runs it</span>
-        </div>
-        <RadioCards<AccountPolicy["strategy"]>
-          ariaLabel="Which account runs it"
+        <GroupLabel>Which account runs it</GroupLabel>
+        <Segmented<AccountPolicy["strategy"]>
+          label="Which account runs it"
+          size="sm"
+          wrap
           value={policy.strategy}
-          onValue={(strategy) => onChange(withStrategy(policy, managed, strategy))}
+          onChange={(strategy) => onChange(withStrategy(policy, managed, strategy))}
           options={[
-            {
-              value: "least-used",
-              label: "Most quota left",
-              description: "The account furthest from its usage limits.",
-              children: (
-                <FieldAnchor field={`${anchor}.leastUsedMetric`}>
-                  <Field label="Compare by" hint="On a tie, the one whose weekly quota resets sooner.">
-                    <SelectInput value={policy.leastUsedMetric} onValue={(value) => set({ leastUsedMetric: value as AccountPolicy["leastUsedMetric"] })}>
-                      <option value="max">Whichever limit is closer to full (recommended)</option>
-                      <option value="weekly">Weekly limit only</option>
-                      <option value="session">5-hour limit only</option>
-                    </SelectInput>
-                  </Field>
-                </FieldAnchor>
-              )
-            },
-            {
-              value: "soonest-reset",
-              label: "Quota that resets soonest",
-              description: "Uses up quota that is about to refill anyway, and saves the rest.",
-              children: (
-                <FieldAnchor field={`${anchor}.soonestResetWindow`}>
-                  <Field label="Which reset" hint="An account whose reset time isn't known goes last.">
-                    <Segmented<AccountPolicy["soonestResetWindow"]>
-                      label="Which reset"
-                      size="sm"
-                      wrap
-                      value={policy.soonestResetWindow}
-                      onChange={(soonestResetWindow) => set({ soonestResetWindow })}
-                      options={[
-                        { id: "weekly", label: "Weekly reset" },
-                        { id: "session", label: "5-hour reset" }
-                      ]}
-                    />
-                  </Field>
-                </FieldAnchor>
-              )
-            },
-            {
-              value: "fixed",
-              label: "Fixed order",
-              description: "Tries the accounts in your order below, moving on when one can't run: over a limit, resting after one, or signed out."
-            }
+            { id: "least-used", label: "Most quota left", description: "The account furthest from its usage limits." },
+            { id: "soonest-reset", label: "Resets soonest", description: "Uses up quota that is about to refill anyway, and saves the rest." },
+            { id: "fixed", label: "Fixed order", description: "Tries the accounts in the order below, moving on when one can't run." }
           ]}
+        />
+        {policy.strategy === "least-used" ? (
+          <FieldAnchor field={`${anchor}.leastUsedMetric`} className="pt-1">
+            <Field label="Compare by">
+              <SelectInput value={policy.leastUsedMetric} onValue={(value) => set({ leastUsedMetric: value as AccountPolicy["leastUsedMetric"] })}>
+                <option value="max">Whichever limit is closer to full (recommended)</option>
+                <option value="weekly">Weekly limit only</option>
+                <option value="session">5-hour limit only</option>
+              </SelectInput>
+            </Field>
+          </FieldAnchor>
+        ) : null}
+        {policy.strategy === "soonest-reset" ? (
+          <FieldAnchor field={`${anchor}.soonestResetWindow`} className="pt-1">
+            <Field label="Which reset" hint="An account whose reset time isn't known goes last.">
+              <Segmented<AccountPolicy["soonestResetWindow"]>
+                label="Which reset"
+                size="sm"
+                value={policy.soonestResetWindow}
+                onChange={(soonestResetWindow) => set({ soonestResetWindow })}
+                options={[
+                  { id: "weekly", label: "Weekly" },
+                  { id: "session", label: "5-hour" }
+                ]}
+              />
+            </Field>
+          </FieldAnchor>
+        ) : null}
+      </FieldAnchor>
+
+      <FieldAnchor field={`${anchor}.accounts`} className="space-y-2">
+        <GroupLabel
+          helpLabel="the account list"
+          help={
+            <>
+              <p>Untick an account to keep this choice off it.{fixed ? " The arrows set the order." : ""}</p>
+              <p>Each bar is an account's usage now, with a tick at your limit and the time until the window resets.</p>
+              <p>
+                {view.explicit
+                  ? "An account added later in Settings → Accounts isn't used until you tick it here."
+                  : "An account added later in Settings → Accounts is used too."}
+              </p>
+            </>
+          }
+          aside={
+            <span className="flex items-center gap-2 text-xs text-neutral-400">
+              {loaded ? accountsCountText(counts.allowed, counts.total) : null}
+              {loaded && managed.some((account) => !view.candidates.includes(account.id)) ? (
+                <SmallButton variant="ghost" className="-my-1 h-6 px-1.5 text-micro [.wf-touch_&]:h-9" onClick={() => apply(allowAllAccounts(policy, managed, policy.strategy))}>
+                  Use all
+                </SmallButton>
+              ) : null}
+            </span>
+          }
+        >
+          {fixed ? "Accounts, in the order tried" : "Accounts it may use"}
+        </GroupLabel>
+        {view.missing.length > 0 ? (
+          <Callout
+            tone="warn"
+            action={
+              <SmallButton onClick={() => apply(dropMissingAccounts(policy, managed, policy.strategy))}>
+                Remove {view.missing.length === 1 ? "it" : "them"}
+              </SmallButton>
+            }
+          >
+            Listed but not found among the {agentLabel} accounts: {view.missing.map((entry) => `“${entry}”`).join(", ")}. Runs skip{" "}
+            {view.missing.length === 1 ? "it" : "them"}.
+          </Callout>
+        ) : null}
+        {!loaded ? (
+          <div role="status" aria-label="Loading accounts" className="animate-pulse space-y-2 py-1 motion-reduce:animate-none">
+            <Skeleton className="w-2/5" />
+            <Skeleton className="w-3/5" />
+          </div>
+        ) : shownRows.length === 0 ? (
+          <Hint>No {agentLabel} accounts here. Add one in Settings → Accounts, or use the daemon's own sign-in below.</Hint>
+        ) : (
+          <div role="group" aria-label="Accounts" className="divide-y divide-neutral-800/70 rounded-lg border border-neutral-800">
+            {shownRows.map((row) => {
+              const checked = view.candidates.includes(row.id);
+              const toggle = row.isSystem
+                ? () => apply(setSystemAllowed(policy, managed, policy.strategy, !checked))
+                : () => apply(toggleAllowedAccount(policy, managed, policy.strategy, row.id));
+              const index = view.candidates.indexOf(row.id);
+              return (
+                <AccountRow
+                  key={row.id}
+                  row={row}
+                  policy={policy}
+                  model={model}
+                  checked={checked}
+                  {...(checked && lastOne && managed.length > 0 ? {} : { onToggle: toggle })}
+                  {...(fixed && checked
+                    ? { ordered: { index, count: view.candidates.length, move: (delta: number) => apply(moveAllowedAccount(policy, managed, row.id, delta)) } }
+                    : {})}
+                  now={now}
+                />
+              );
+            })}
+          </div>
+        )}
+      </FieldAnchor>
+
+      <FieldAnchor field={`${anchor}.includeSystem`} className="space-y-1">
+        <ToggleRow
+          checked={systemAllowed}
+          disabled={systemAllowed && lastOne && managed.length > 0}
+          onChange={(on) => apply(setSystemAllowed(policy, managed, policy.strategy, on))}
+          label="Also use the daemon's own sign-in"
+          description={`The System login: the ${agentLabel} sign-in of the user Orquester runs as.`}
         />
       </FieldAnchor>
 
-      <div className="space-y-3">
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs font-medium text-neutral-400">Skip an account once its usage reaches</span>
-          <HelpTip label="usage limits">
-            <p>Each provider meters an account in windows: a 5-hour one, a weekly one, and some add their own (e.g. Fable for some Claude models).</p>
-            <p>With a limit set, an account is skipped while that window is at the limit or above. Without one, it is skipped only once the window is used up (100%).</p>
-            <p>A window the provider doesn't report never skips an account.</p>
-          </HelpTip>
-        </div>
+      <div className="space-y-2">
+        <GroupLabel
+          helpLabel="usage limits"
+          help={
+            <>
+              <p>Each provider meters an account in windows: a 5-hour one, a weekly one, and some add their own (e.g. Fable for some Claude models).</p>
+              <p>With a limit on, an account is skipped while that window is at the limit or above. With it off, only once the window is used up.</p>
+              <p>A window the provider doesn't report never skips an account.</p>
+            </>
+          }
+        >
+          Skip an account at this usage
+        </GroupLabel>
         <FieldAnchor field={`${anchor}.maxSessionPct`}>
           <ThresholdRow
             label="5-hour limit"
-            offText="No limit — only skipped when used up (100%)."
+            offText="Off: skipped only when used up."
             value={policy.maxSessionPct}
             onChange={(maxSessionPct) => set({ maxSessionPct })}
           />
@@ -442,7 +521,7 @@ export const AccountPolicyEditor: React.FC<{
         <FieldAnchor field={`${anchor}.maxWeeklyPct`}>
           <ThresholdRow
             label="Weekly limit"
-            offText="No limit — only skipped when used up (100%)."
+            offText="Off: skipped only when used up."
             value={policy.maxWeeklyPct}
             onChange={(maxWeeklyPct) => set({ maxWeeklyPct })}
           />
@@ -455,7 +534,7 @@ export const AccountPolicyEditor: React.FC<{
             <FieldAnchor key={`${row.label}:${row.ruleIndex ?? `new${index}`}`} field={field}>
               <ThresholdRow
                 label={`${row.label} limit`}
-                offText={covers ? "No limit — only skipped when used up (100%)." : `No limit — not checked for “${model}”.`}
+                offText={covers ? "Off: skipped only when used up." : `Off: not checked for “${model}”.`}
                 value={rule?.maxPct}
                 onChange={(value) => setScoped(row, value)}
               >
@@ -475,93 +554,15 @@ export const AccountPolicyEditor: React.FC<{
         })}
       </div>
 
-      <FieldAnchor field={`${anchor}.accounts`} className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="text-xs font-medium text-neutral-400">{fixed ? "Accounts, in the order tried" : "Accounts it may use"}</span>
-            <HelpTip label="the account list">
-              <p>Untick an account to keep this choice off it.{fixed ? " The arrows set the order." : ""}</p>
-              <p>Each bar is an account's usage now, with a tick at your limit and the time until the window resets.</p>
-              <p>
-                {view.explicit
-                  ? "An account added later in Settings → Accounts isn't used until you tick it here."
-                  : "An account added later in Settings → Accounts is used too."}
-              </p>
-            </HelpTip>
-          </div>
-          <span className="flex items-center gap-2 text-micro text-neutral-500">
-            {loaded ? accountsCountText(counts.allowed, counts.total) : null}
-            {loaded && managed.some((account) => !view.candidates.includes(account.id)) ? (
-              <SmallButton variant="ghost" className="h-6 px-1.5 [.wf-touch_&]:h-9" onClick={() => apply(allowAllAccounts(policy, managed, policy.strategy))}>
-                Use all
-              </SmallButton>
-            ) : null}
-          </span>
-        </div>
-        {view.missing.length > 0 ? (
-          <Callout
-            tone="warn"
-            action={
-              <SmallButton onClick={() => apply(dropMissingAccounts(policy, managed, policy.strategy))}>
-                Remove {view.missing.length === 1 ? "it" : "them"}
-              </SmallButton>
-            }
-          >
-            Listed but not found among the {agentLabel} accounts: {view.missing.map((entry) => `“${entry}”`).join(", ")}. Runs skip{" "}
-            {view.missing.length === 1 ? "it" : "them"}.
-          </Callout>
-        ) : null}
-        {!loaded ? (
-          <p className="text-micro text-neutral-500">Loading accounts…</p>
-        ) : shownRows.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-neutral-800 px-3 py-2.5 text-micro leading-4 text-neutral-500">
-            No {agentLabel} accounts are set up here. Add one in Settings → Accounts, or use the daemon's own sign-in below.
-          </p>
-        ) : (
-          shownRows.map((row) => {
-            const checked = view.candidates.includes(row.id);
-            const toggle = row.isSystem
-              ? () => apply(setSystemAllowed(policy, managed, policy.strategy, !checked))
-              : () => apply(toggleAllowedAccount(policy, managed, policy.strategy, row.id));
-            const index = view.candidates.indexOf(row.id);
-            return (
-              <AccountRow
-                key={row.id}
-                row={row}
-                policy={policy}
-                model={model}
-                checked={checked}
-                {...(checked && lastOne && managed.length > 0 ? {} : { onToggle: toggle })}
-                {...(fixed && checked
-                  ? { ordered: { index, count: view.candidates.length, move: (delta: number) => apply(moveAllowedAccount(policy, managed, row.id, delta)) } }
-                  : {})}
-                now={now}
-              />
-            );
-          })
-        )}
-      </FieldAnchor>
-
-      <FieldAnchor field={`${anchor}.includeSystem`} className="space-y-1">
-        <ToggleRow
-          checked={systemAllowed}
-          disabled={systemAllowed && lastOne && managed.length > 0}
-          onChange={(on) => apply(setSystemAllowed(policy, managed, policy.strategy, on))}
-          label="Also use the daemon's own sign-in (System login)"
-          description={`The ${agentLabel} sign-in of the user the Orquester daemon runs as — not one of the accounts in Settings → Accounts. It is picked like any other account.`}
-        />
-      </FieldAnchor>
-
       <FieldAnchor field={`${anchor}.unknownUsage`}>
-        <Field label="If an account's usage can't be read" hint="Usage can't be read when the provider hasn't reported it, or not in the last 20 minutes.">
+        <Field label="If an account's usage can't be read" help={<p>The provider hasn't reported it, or not in the last 20 minutes.</p>}>
           <Segmented<AccountPolicy["unknownUsage"]>
             label="If an account's usage can't be read"
             size="sm"
-            wrap
             value={policy.unknownUsage}
             onChange={(unknownUsage) => set({ unknownUsage })}
             options={[
-              { id: "last", label: "Try it after the others", description: "Used only when no account with a reading can run." },
+              { id: "last", label: "Try it last", description: "Used only when no account with a reading can run." },
               { id: "exclude", label: "Don't use it", description: "Skipped until its usage can be read again." }
             ]}
           />

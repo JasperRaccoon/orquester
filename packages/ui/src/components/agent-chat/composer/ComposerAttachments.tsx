@@ -61,7 +61,7 @@ const PREVIEW_HEIGHT_PX = 202;
 const PREVIEW_GAP_PX = 6;
 
 /**
- * The attachment chips.
+ * The attachments: an image is a small picture, any other file a named chip.
  *
  * **Upload progress is a fill behind the name, not a percentage.** A number
  * that ticks changes width and makes the whole row twitch; the fill says the
@@ -69,9 +69,9 @@ const PREVIEW_GAP_PX = 6;
  * retry, because the alternative — dropping the file silently — leaves the
  * user sending a message that no longer references what they attached.
  *
- * Every chip carries the file-type icon of `icons/files`; an image chip shows
- * a thumbnail instead and a hover preview beside it, portaled because the
- * chip clips its overflow. The preview is gated to hover-capable pointers —
+ * A file carries the type icon of `icons/files`; an image is its own thumbnail,
+ * numbered as the text names it (`[Image #N]`), with a hover preview beside it,
+ * portaled because the tile clips its overflow. The preview is gated to hover-capable pointers —
  * mobile browsers synthesise `mouseenter` on tap — and the chip is already
  * the file's name.
  *
@@ -106,6 +106,7 @@ export function ComposerAttachments({
   // and a departed chip's key is forgotten together with its URL.
   const requestedRef = React.useRef(new Set<string>());
   const unmountedRef = React.useRef(false);
+  const requestPreviewRef = React.useRef<(attachment: StagedAttachment) => void>(() => undefined);
 
   React.useEffect(() => {
     unmountedRef.current = false;
@@ -135,6 +136,14 @@ export function ComposerAttachments({
       requestedRef.current.delete(key);
     }
     // `keyList` stands in for `attachments`: which chips exist, not their upload state.
+  }, [keyList]);
+
+  // A tile with no picture of its own (a reloaded draft, a delivered ref) asks
+  // for it as it appears; one that cannot be had stays a file icon.
+  React.useEffect(() => {
+    for (const attachment of attachmentsRef.current) {
+      if (attachment.status === "ready" && attachment.mimeType.startsWith("image/")) requestPreviewRef.current(attachment);
+    }
   }, [keyList]);
 
   const previewFor = (attachment: StagedAttachment): string | null =>
@@ -167,6 +176,8 @@ export function ComposerAttachments({
       });
   };
 
+  requestPreviewRef.current = requestPreview;
+
   if (attachments.length === 0) return null;
   const hovered = hover ? attachments.find((attachment) => attachment.key === hover.key) : undefined;
   const hoveredUrl = hovered ? previewFor(hovered) : null;
@@ -174,7 +185,7 @@ export function ComposerAttachments({
   return (
     <div
       data-chat-composer-attachments="true"
-      className="ac-scroll-thin flex max-h-32 min-w-0 flex-wrap items-center gap-1.5 overflow-y-auto overscroll-contain pb-2 short:max-h-20"
+      className="ac-scroll-thin flex max-h-40 min-w-0 flex-wrap items-end gap-1.5 overflow-y-auto overscroll-contain pb-1 short:max-h-20"
     >
       {attachments.map((attachment) => {
         const isImage = attachment.mimeType.startsWith("image/");
@@ -187,11 +198,9 @@ export function ComposerAttachments({
             title={attachment.error ?? attachment.name}
             data-attachment-chip={isImage ? "image" : "file"}
             className={cn(
-              "ac-unfold relative inline-flex h-7 min-w-0 max-w-56 items-center gap-1.5 overflow-hidden rounded-md coarse:h-9 coarse:pe-0.5",
-              "border px-2 text-micro",
-              failed
-                ? "border-danger-900/50 bg-danger-soft/40 text-danger-300"
-                : "border-neutral-800 bg-neutral-900/60 text-neutral-300"
+              "ac-unfold group/chip relative inline-flex min-w-0 items-center overflow-hidden rounded-lg text-xs",
+              isImage ? "h-14 w-14 shrink-0 justify-center coarse:h-16 coarse:w-16" : "h-8 max-w-60 gap-2 pl-2 pr-1 coarse:h-10",
+              failed ? "bg-danger-soft/50 text-danger-300 ring-1 ring-inset ring-danger-500/50" : "bg-neutral-800/70 text-neutral-200"
             )}
             onMouseEnter={
               isImage
@@ -227,43 +236,63 @@ export function ComposerAttachments({
                 : undefined
             }
           >
+            {isImage ? (
+              thumbnail ? (
+                <img
+                  src={thumbnail}
+                  alt={attachment.name}
+                  className={cn("h-full w-full object-cover", attachment.status === "uploading" && "opacity-50")}
+                />
+              ) : (
+                <FileTypeIcon name={attachment.name} mimeType={attachment.mimeType} size={20} />
+              )
+            ) : (
+              <span className="relative flex shrink-0 items-center">
+                <FileTypeIcon name={attachment.name} mimeType={attachment.mimeType} size={16} />
+              </span>
+            )}
             {attachment.status === "uploading" ? (
               <span
                 aria-hidden
-                className="absolute inset-y-0 left-0 bg-neutral-800/70 transition-[width] duration-200"
+                className={cn(
+                  "absolute left-0 bg-accent-solid transition-[width] duration-200",
+                  "bottom-0 h-0.5"
+                )}
                 style={{ width: `${Math.round(Math.min(1, Math.max(0, attachment.progress)) * 100)}%` }}
               />
             ) : null}
-            <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
-              {thumbnail ? (
-                <img src={thumbnail} alt="" className="h-4 w-4 rounded-[3px] object-cover" />
-              ) : (
-                <FileTypeIcon name={attachment.name} mimeType={attachment.mimeType} size={16} />
-              )}
-            </span>
-            {ordinal !== null ? (
-              <span className="relative shrink-0 font-mono text-micro text-neutral-500">#{ordinal}</span>
-            ) : null}
-            <span className="relative truncate">{attachment.name}</span>
+            {isImage ? (
+              ordinal !== null ? (
+                <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-micro font-medium tabular-nums text-white">
+                  {ordinal}
+                </span>
+              ) : null
+            ) : (
+              <span className="min-w-0 truncate">{attachment.name}</span>
+            )}
             {failed ? (
               <ChatIconButton
                 label={`Retry ${attachment.name}`}
                 size="micro"
                 disabled={disabled}
-                className="relative"
+                className={isImage ? "bg-black/60 text-white hover:bg-black/80 hover:text-white" : undefined}
                 onClick={() => onRetry(attachment.key)}
               >
-                <RotateCcw size={10} aria-hidden />
+                <RotateCcw size={12} aria-hidden />
               </ChatIconButton>
             ) : null}
             <ChatIconButton
               label={`Remove ${attachment.name}`}
               size="micro"
               disabled={disabled}
-              className="relative"
+              className={
+                isImage
+                  ? "absolute right-0.5 top-0.5 bg-black/60 text-white opacity-0 hover:bg-black/80 hover:text-white focus-visible:opacity-100 group-hover/chip:opacity-100 coarse:opacity-100"
+                  : undefined
+              }
               onClick={() => onRemove(attachment.key)}
             >
-              <X size={10} aria-hidden />
+              <X size={12} aria-hidden />
             </ChatIconButton>
           </span>
         );
@@ -282,7 +311,7 @@ export function ComposerAttachments({
                 ...(hover.placement === "above" ? { bottom: hover.offset } : { top: hover.offset }),
                 transform: "translateX(-50%)"
               }}
-              className="pointer-events-none z-[120] rounded-lg border border-neutral-800 bg-neutral-900 p-1 shadow-lg"
+              className="pointer-events-none z-[120] rounded-lg border border-neutral-700/70 bg-neutral-900 p-1 shadow-lg"
             >
               <img src={hoveredUrl} alt="" className="block max-h-48 max-w-64 rounded-md object-contain" />
             </div>,

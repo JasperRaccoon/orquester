@@ -50,11 +50,12 @@
   --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
   /* The accent (see `tailwind-preset.ts`): the orchid of the app's icon. Every
-     foreground clears 4.5:1 on its scheme's surfaces, and `--accent-ink` on the
-     solid. */
+     foreground clears 4.5:1 on its scheme's surfaces (`--n-800` and the wash
+     included), and `--accent-ink` on the solid, which deepens under a pointer
+     in both modes: a lighter hover would drop the ink below that. */
   --accent: 210 146 232;
   --accent-solid: 168 72 198;
-  --accent-solid-hover: 184 88 214;
+  --accent-solid-hover: 146 63 172;
   --accent-ink: 255 255 255;
 
   --shadow-rgb: 0 0 0;
@@ -204,7 +205,7 @@
 [data-mode="light"] {
   color-scheme: light;
 
-  --accent: 138 44 166;
+  --accent: 135 43 163;
   --accent-solid: 152 56 182;
   --accent-solid-hover: 134 44 162;
   --shadow-rgb: 24 20 32;
@@ -311,7 +312,7 @@
 [data-scheme="warm"][data-mode="dark"] {
   --accent: 240 160 120;
   --accent-solid: 190 86 44;
-  --accent-solid-hover: 206 100 56;
+  --accent-solid-hover: 165 75 38;
   --n-50: 250 250 249;
   --n-100: 245 245 244;
   --n-200: 231 229 228;
@@ -326,7 +327,7 @@
 }
 
 [data-scheme="warm"][data-mode="light"] {
-  --accent: 158 66 28;
+  --accent: 149 62 26;
   --accent-solid: 176 76 36;
   --accent-solid-hover: 154 64 28;
   --n-50: 12 10 9;
@@ -346,7 +347,7 @@
 [data-scheme="slate"][data-mode="dark"] {
   --accent: 122 190 235;
   --accent-solid: 34 114 170;
-  --accent-solid-hover: 44 130 190;
+  --accent-solid-hover: 30 99 148;
   --n-50: 246 247 248;
   --n-100: 231 233 234;
   --n-200: 211 214 215;
@@ -361,7 +362,7 @@
 }
 
 [data-scheme="slate"][data-mode="light"] {
-  --accent: 20 98 152;
+  --accent: 20 96 148;
   --accent-solid: 30 108 164;
   --accent-solid-hover: 20 92 144;
   --n-50: 14 15 16;
@@ -381,7 +382,7 @@
 [data-scheme="rose"][data-mode="dark"] {
   --accent: 246 150 172;
   --accent-solid: 196 62 98;
-  --accent-solid-hover: 212 76 112;
+  --accent-solid-hover: 171 54 85;
   --n-50: 248 247 247;
   --n-100: 235 233 234;
   --n-200: 216 214 215;
@@ -396,7 +397,7 @@
 }
 
 [data-scheme="rose"][data-mode="light"] {
-  --accent: 170 42 80;
+  --accent: 158 39 74;
   --accent-solid: 188 54 92;
   --accent-solid-hover: 166 42 78;
   --n-50: 18 17 18;
@@ -416,7 +417,7 @@
 [data-scheme="matcha"][data-mode="dark"] {
   --accent: 142 208 158;
   --accent-solid: 46 124 72;
-  --accent-solid-hover: 56 140 84;
+  --accent-solid-hover: 40 108 63;
   --n-50: 245 247 245;
   --n-100: 232 235 232;
   --n-200: 213 216 213;
@@ -451,7 +452,7 @@
 [data-scheme="dune"][data-mode="dark"] {
   --accent: 230 190 90;
   --accent-solid: 146 104 18;
-  --accent-solid-hover: 162 118 26;
+  --accent-solid-hover: 127 90 16;
   --n-50: 247 247 243;
   --n-100: 235 234 229;
   --n-200: 216 214 205;
@@ -486,7 +487,7 @@
 [data-scheme="amethyst"][data-mode="dark"] {
   --accent: 190 162 246;
   --accent-solid: 124 82 206;
-  --accent-solid-hover: 140 98 220;
+  --accent-solid-hover: 108 71 179;
   --n-50: 247 246 248;
   --n-100: 235 233 237;
   --n-200: 216 213 219;
@@ -579,9 +580,15 @@ body {
  * that styles its own focus, selection or touch behaviour still wins.
  */
 @layer base {
-  html {
+  /* `[data-mode]` is <html> in the app, and the embedded chat's wrapper: the
+     colours must resolve where the theme is set, not above it. */
+  html,
+  [data-mode] {
     caret-color: rgb(var(--accent));
     accent-color: rgb(var(--accent-solid));
+  }
+
+  html {
     /* A tap flashes the scheme's own wash instead of the platform's blue. */
     -webkit-tap-highlight-color: rgb(var(--n-500) / 0.15);
     /* iOS enlarges text when a phone turns to landscape; the layout already
@@ -623,6 +630,17 @@ body {
       scrollbar-width: thin;
     }
   }
+}
+
+/* A closed overlay playing its exit (`components/ui/leave.ts`): a picture of
+   itself, so nothing inside starts over and nothing under it is blocked. */
+[data-leaving] {
+  pointer-events: none;
+}
+[data-leaving],
+[data-leaving] * {
+  animation: none !important;
+  transition: none !important;
 }
 
 @layer utilities {

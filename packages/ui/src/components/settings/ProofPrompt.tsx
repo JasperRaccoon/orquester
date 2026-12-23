@@ -123,14 +123,14 @@ export const ProofPrompt: React.FC<ProofPromptProps> = ({
 
   const fieldError = (field: ProofField) =>
     failure?.field === field ? (
-      <p id={`${id}-${field}-error`} className="text-micro text-danger">
+      <p id={`${id}-${field}-error`} className="text-xs text-danger">
         {failure.message}
       </p>
     ) : null;
 
   return (
     <form className="space-y-3" onSubmit={(e) => void submit(e)} noValidate>
-      {message && <div className="text-xs leading-relaxed text-neutral-400">{message}</div>}
+      {message && <div className="text-pretty text-xs leading-relaxed text-neutral-400">{message}</div>}
       {children}
       {askPassword && (
         <FormField label="Password" htmlFor={`${id}-password`}>
@@ -178,18 +178,15 @@ export const ProofPrompt: React.FC<ProofPromptProps> = ({
       )}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {onCancel && (
-          <Button type="button" size="sm" variant="outline" onClick={onCancel}>
+          <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
         )}
         <Button
           type="submit"
           size="sm"
+          variant={danger ? "danger" : "default"}
           disabled={!ready}
-          className={cn(
-            danger && "bg-danger-600 text-white hover:bg-danger-500",
-            danger && "disabled:bg-danger-600/40 disabled:text-white/70"
-          )}
         >
           {busy && <Loader2 size={13} className="animate-spin" />}
           {submitLabel}

@@ -12,13 +12,14 @@
  */
 
 import React, { createContext, useContext } from "react";
-import { ChevronRight, RotateCcw, ShieldCheck } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { isGateWaiting, type Workflow, type WorkflowGateState } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
 import { useRunGates } from "../../../lib/workflows/gate-hooks";
 import { gatesOfNode, gateTitle } from "../../../lib/workflows/gates";
 import { usePhoneLayout } from "../phone/phone-context";
+import { ActivityPulse } from "../../ui/activity-pulse";
 import { BottomSheet } from "../../ui/sheet";
 import { GateDecision, GateRecordLine } from "./GateDecision";
 
@@ -40,7 +41,6 @@ const PhoneDecideRow: React.FC<{ gate: WorkflowGateState; run: GateCanvasValue }
   const close = React.useCallback(() => setOpen(false), []);
   const person = gate.phase === "person";
   const title = gateTitle(gate, run.definition, run.loopLimits);
-  const Icon = gate.source === "loop_limit" ? RotateCcw : ShieldCheck;
   return (
     <>
       <button
@@ -49,12 +49,12 @@ const PhoneDecideRow: React.FC<{ gate: WorkflowGateState; run: GateCanvasValue }
         aria-label={`Decide: ${title}`}
         onClick={() => setOpen(true)}
         className={cn(
-          "nodrag nopan flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 text-left ring-1 ring-inset transition-colors",
+          "nodrag nopan flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 text-left transition-colors duration-150",
           "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-          person ? "bg-warn/10 text-warn ring-warn/30 active:bg-warn/15" : "bg-info/10 text-info ring-info/30 active:bg-info/15"
+          person ? "bg-warn/10 text-warn active:bg-warn/20" : "bg-neutral-800/60 text-neutral-200 active:bg-neutral-800"
         )}
       >
-        <Icon size={14} aria-hidden className="shrink-0" />
+        {person ? <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" /> : <ActivityPulse size={10} className="shrink-0 text-accent" />}
         <span className="min-w-0 flex-1">
           <span className="block text-xs font-medium leading-4">{person ? "Decide" : `${gate.decider.label} is deciding`}</span>
           <span className="block truncate text-micro leading-4 text-neutral-300">{title}</span>
@@ -63,7 +63,7 @@ const PhoneDecideRow: React.FC<{ gate: WorkflowGateState; run: GateCanvasValue }
       </button>
       <BottomSheet open={open} onClose={close} title={gate.nodeName} label={title}>
         <div className="px-3 pb-3 pt-1">
-          <GateDecision gate={gate} definition={run.definition} loopLimits={run.loopLimits} variant="sheet" now={run.now} />
+          <GateDecision gate={gate} definition={run.definition} loopLimits={run.loopLimits} variant="sheet" now={run.now} className="bg-transparent p-0 ring-0" />
         </div>
       </BottomSheet>
     </>
@@ -80,7 +80,7 @@ export const GateNodeSlot: React.FC<{ nodeId: string; gateBlock: boolean }> = ({
     return (
       <div
         data-gate-slot=""
-        className="mt-2 border-t border-neutral-800/80 pt-2"
+        className="mt-2 border-t border-neutral-800 pt-2"
         // Keys typed in the card (its comment box) are not the canvas's shortcuts; clicks are not the block's.
         onKeyDown={stop}
         onClick={stop}

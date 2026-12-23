@@ -2,16 +2,17 @@
  * One leased device in the fleet grid: its ~1 fps thumbnail (polled only while the card is on
  * screen), name and model glyph, platform, the chat that holds it (a link: the chat opens with
  * its Device panel on this lease), agent, who drives it, the last action, uptime and its share
- * of the host's cost. A row on a phone (thumbnail left), a tile in the desktop grid.
+ * of the host's cost. The screen on the left, everything about it on the right.
  */
 
 import React from "react";
-import { AlertTriangle, ArrowUpRight, Bot, Clock, Hand, ImageOff, Loader2, MessageSquare } from "lucide-react";
+import { AlertTriangle, Bot, Hand, ImageOff } from "lucide-react";
 
 import type { DeviceActionEntry, DeviceHostSummary, DeviceLeaseSummary } from "@orquester/api";
 
 import { formatHourlyRate, formatUsd } from "../../lib/boxes/format";
 import { cn } from "../../lib/cn";
+import { ActivityPulse, Badge } from "../ui";
 import { openLeaseInChat } from "./actions";
 import {
   formatAgo,
@@ -23,7 +24,7 @@ import {
   thumbnailAspect,
   type ChatRef
 } from "./fleet.logic";
-import { DeviceGlyph, StatusPill, TONE_TEXT, platformText } from "./parts";
+import { DeviceGlyph, TONE_TEXT, platformText } from "./parts";
 import { useDeviceThumbnail, type DeviceThumbnailRequest } from "./use-device-thumbnail";
 import type { ThumbnailDeps } from "./thumbnail-poller";
 
@@ -66,11 +67,14 @@ const Thumbnail: React.FC<{
   }, [thumb.onScreen, onVisible, lease.id]);
 
   const live = note === null;
+  const failed = live && thumb.status === "error" && thumb.error ? thumb.error : null;
   return (
     <div
-      className="relative flex h-full max-w-full items-center justify-center overflow-hidden rounded-[10px] bg-neutral-900 ring-1 ring-inset ring-neutral-800"
-      style={{ aspectRatio: String(thumbnailAspect(lease)) }}
+      className="relative flex items-center justify-center overflow-hidden rounded-md bg-neutral-900 ring-1 ring-neutral-800"
+      // As large as the slot allows in the screen's own shape, so no bars show beside it.
+      style={{ aspectRatio: String(thumbnailAspect(lease)), width: `min(100%, calc(var(--slot) * ${thumbnailAspect(lease)}))` }}
       data-thumbnail-status={thumb.status}
+      title={failed ?? unavailable ?? undefined}
     >
       {thumb.src ? (
         <img
@@ -79,34 +83,13 @@ const Thumbnail: React.FC<{
           draggable={false}
           className={cn("h-full w-full object-contain transition-opacity", (!live || thumb.status === "paused" || thumb.status === "error") && "opacity-50")}
         />
+      ) : lease.state === "starting" || (live && url && (thumb.status === "loading" || thumb.status === "off")) ? (
+        <ActivityPulse size={14} />
+      ) : live && (unavailable || failed) ? (
+        <ImageOff size={16} aria-hidden className="text-neutral-500" />
       ) : (
-        <div className="flex flex-col items-center gap-1.5 px-2 text-center text-neutral-600">
-          {live && (thumb.status === "loading" || thumb.status === "off") && url ? (
-            <Loader2 size={16} aria-hidden className="animate-spin" />
-          ) : live && (unavailable || thumb.status === "error") ? (
-            <ImageOff size={16} aria-hidden />
-          ) : (
-            <DeviceGlyph platform={lease.platform} formFactor={formFactor} size={22} />
-          )}
-          {live && unavailable ? <span className="text-micro leading-tight">{unavailable}</span> : null}
-        </div>
+        <DeviceGlyph platform={lease.platform} formFactor={formFactor} size={22} className="text-neutral-600" />
       )}
-      {note ? (
-        <div className="absolute inset-x-1.5 bottom-1.5 flex justify-center">
-          <span className={cn("line-clamp-2 max-w-full rounded-md bg-neutral-950/85 px-1.5 py-0.5 text-center text-micro font-medium leading-tight", TONE_TEXT[note.tone])} title={note.label}>
-            {lease.state === "starting" ? <Loader2 size={9} aria-hidden className="mr-1 inline animate-spin align-[-1px]" /> : null}
-            {note.label}
-          </span>
-        </div>
-      ) : thumb.status === "error" && thumb.error ? (
-        <div className="absolute inset-x-1.5 bottom-1.5 flex justify-center">
-          <span className="max-w-full truncate rounded-md bg-neutral-950/85 px-1.5 py-0.5 text-micro text-warn" title={thumb.error}>
-            {thumb.error}
-          </span>
-        </div>
-      ) : thumb.status === "live" ? (
-        <span aria-label="Live thumbnail" className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-ok shadow-[0_0_0_2px_rgb(var(--n-950)/0.8)]" />
-      ) : null}
     </div>
   );
 };
@@ -118,14 +101,13 @@ export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat
   const open = chat.known ? () => openLeaseInChat(lease) : undefined;
   const userDrives = lease.controller === "user";
 
+  const note = leaseStateNote(lease);
+
   return (
     <li
       ref={setElement}
       data-lease-id={lease.id}
-      className={cn(
-        "group flex min-w-0 flex-row overflow-hidden rounded-xl border bg-neutral-900/40 transition-colors md:flex-col",
-        lease.state === "lost" ? "border-danger/30" : "border-neutral-800 hover:border-neutral-700"
-      )}
+      className={cn("group relative flex min-w-0 gap-3 rounded-lg p-2 transition-colors duration-150", open && "can-hover:hover:bg-neutral-900")}
     >
       <button
         type="button"
@@ -133,82 +115,72 @@ export const LeaseCard: React.FC<LeaseCardProps> = ({ lease, host, sharers, chat
         disabled={!open}
         aria-label={open ? `Show ${name} in “${chat.title}”` : `${name} (its chat is not open)`}
         className={cn(
-          "flex h-40 w-28 shrink-0 items-center justify-center bg-neutral-950/60 p-2 md:h-56 md:w-full md:p-3 short:md:h-40",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
+          "flex h-[--slot] w-24 shrink-0 items-start rounded-md [--slot:10rem] short:w-20 short:[--slot:8rem]",
+          "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
           open ? "cursor-pointer" : "cursor-default"
         )}
       >
         <Thumbnail lease={lease} request={thumbnail} unavailable={thumbnailUnavailable} container={element} onVisible={onVisible} deps={thumbnailDeps} />
       </button>
 
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5 border-l border-neutral-800/70 p-3 md:border-l-0 md:border-t">
+      <div className="flex min-w-0 flex-1 flex-col py-1">
         <div className="flex min-w-0 items-center gap-1.5">
-          <DeviceGlyph platform={lease.platform} formFactor={leaseFormFactor(lease)} className="text-neutral-400" />
-          <span className="min-w-0 flex-1 truncate text-ui font-medium text-neutral-100" title={name}>
+          <span className="min-w-0 truncate text-ui font-medium text-neutral-100" title={name}>
             {name}
           </span>
-          <span className="shrink-0 text-micro text-neutral-500">{platformText(lease.platform, lease.osVersion)}</span>
+          {userDrives ? (
+            <Badge icon={<Hand size={10} aria-hidden />} className="ml-auto">
+              You drive
+            </Badge>
+          ) : null}
         </div>
+        <p className="flex min-w-0 items-center gap-1 text-xs text-neutral-500">
+          <DeviceGlyph platform={lease.platform} formFactor={leaseFormFactor(lease)} size={13} />
+          <span className="min-w-0 truncate">{platformText(lease.platform, lease.osVersion)}</span>
+        </p>
 
         <button
           type="button"
           onClick={open}
           disabled={!open}
           className={cn(
-            "-mx-1 flex min-w-0 items-center gap-1.5 rounded px-1 text-left text-xs coarse:py-1.5",
+            "-mx-1 mt-1.5 flex min-w-0 max-w-full flex-col items-start rounded px-1 text-left text-xs coarse:min-h-10 coarse:justify-center",
             "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-            open ? "text-neutral-300 hover:text-neutral-50" : "text-neutral-500"
+            open ? "text-neutral-200 hover:text-neutral-50" : "text-neutral-500"
           )}
-          title={open ? "Open the chat with this device in its Device panel" : "This chat is not open on this server"}
+          title={open ? `Open “${chat.title}” with this device in its Device panel` : "This chat is not open on this server"}
         >
-          <MessageSquare size={12} aria-hidden className="shrink-0 text-neutral-500" />
-          <span className={cn("min-w-0 truncate", open && "underline-offset-2 group-hover:underline")}>{chat.title}</span>
-          {open ? <ArrowUpRight size={11} aria-hidden className="shrink-0 text-neutral-500" /> : null}
+          <span className={cn("block max-w-full truncate", open && "underline-offset-2 can-hover:group-hover:underline")}>{chat.title}</span>
+          {chat.agentName ? <span className="block max-w-full truncate text-neutral-500">{userDrives ? chat.agentName : `${chat.agentName} drives`}</span> : null}
         </button>
 
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-micro text-neutral-400">
-          {chat.agentName ? <span className="min-w-0 truncate">{chat.agentName}</span> : null}
-          <StatusPill
-            tone={userDrives ? "info" : "muted"}
-            label={userDrives ? "You drive" : "Agent drives"}
-            className="py-0"
-          />
-        </div>
-
-        <div className="flex min-w-0 items-center gap-1.5 text-micro" title={lastAction ? `${lastAction.summary} — ${new Date(lastAction.at).toLocaleString()}` : undefined}>
-          {lastAction ? (
-            <>
-              {lastAction.ok ? (
-                lastAction.actor === "user" ? (
-                  <Hand size={11} aria-label="You" className="shrink-0 text-info" />
-                ) : (
-                  <Bot size={11} aria-label="Agent" className="shrink-0 text-neutral-500" />
-                )
-              ) : (
+        <div className="mt-auto space-y-1 pt-2">
+          {note ? (
+            <p className={cn("line-clamp-2 text-xs [overflow-wrap:anywhere]", TONE_TEXT[note.tone])} title={note.label}>
+              {note.label}
+            </p>
+          ) : lastAction ? (
+            <p
+              className="flex min-w-0 items-center gap-1.5 text-xs"
+              title={`${lastAction.summary} — ${new Date(lastAction.at).toLocaleString()}`}
+            >
+              {!lastAction.ok ? (
                 <AlertTriangle size={11} aria-label="Failed" className="shrink-0 text-danger" />
+              ) : lastAction.actor === "user" ? (
+                <Hand size={11} aria-label="You" className="shrink-0 text-neutral-500" />
+              ) : (
+                <Bot size={11} aria-label="Agent" className="shrink-0 text-neutral-500" />
               )}
               <span className={cn("min-w-0 truncate", lastAction.ok ? "text-neutral-300" : "text-danger")}>{lastAction.summary}</span>
-              <span className="shrink-0 text-neutral-500">{formatAgo(lastAction.at, now)}</span>
-            </>
+              <span className="shrink-0 text-micro tabular-nums text-neutral-500">{formatAgo(lastAction.at, now)}</span>
+            </p>
           ) : (
-            <span className="text-neutral-600">No actions yet</span>
+            <p className="text-xs text-neutral-500">No actions yet</p>
           )}
-        </div>
-
-        <div className="mt-auto flex items-center justify-between gap-2 pt-1 text-micro tabular-nums text-neutral-500">
-          <span className="flex items-center gap-1" title="Leased for">
-            <Clock size={11} aria-hidden />
-            {formatUptime(msSince(lease.createdAt, now))}
-          </span>
-          {cost ? (
-            <span title={`Its share of the host: ${formatHourlyRate(cost.hourlyUsd)}`}>
-              <span className="text-neutral-300">{formatUsd(cost.spentUsd)}</span> · {formatHourlyRate(cost.hourlyUsd)}
-            </span>
-          ) : host?.kind === "local" ? (
-            <span>On this host</span>
-          ) : host?.kind === "byo" ? (
-            <span>Your machine</span>
-          ) : null}
+          <p className="truncate text-micro tabular-nums text-neutral-500" title={cost ? `Its share of the host: ${formatHourlyRate(cost.hourlyUsd)}` : undefined}>
+            Open {formatUptime(msSince(lease.createdAt, now))}
+            {cost ? ` · ${formatUsd(cost.spentUsd)} at ${formatHourlyRate(cost.hourlyUsd)}` : null}
+          </p>
         </div>
       </div>
     </li>

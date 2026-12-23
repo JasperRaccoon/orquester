@@ -35,6 +35,9 @@ import { WORKFLOW_LIMITS } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
 import type { EditorSaveState } from "../../../lib/workflows/editor-store";
+import { ActivityPulse } from "../../ui/activity-pulse";
+import { Glide } from "../../ui/glide";
+import { SwitchTrack } from "../EditorToolbar";
 import { ActionSheet } from "./WorkflowSheet";
 
 export type PhoneEditorView = "steps" | "canvas" | "runs";
@@ -139,9 +142,10 @@ export const PhoneTopBar: React.FC<PhoneTopBarProps> = (props) => {
               (event.target as HTMLInputElement).blur();
             }
           }}
-          className="block h-7 w-full min-w-0 truncate rounded-md border border-transparent bg-transparent px-1 text-base font-semibold text-neutral-50 transition-colors focus:border-neutral-700 focus:bg-neutral-900 focus:text-clip focus:outline-none"
+          className="peer block h-7 w-full min-w-0 truncate rounded-md border border-transparent bg-transparent px-1 text-base font-semibold text-neutral-50 transition-colors focus:border-accent focus:bg-neutral-900 focus:text-clip focus:outline-none"
         />
-        <div className="truncate px-1 text-micro leading-4 text-neutral-500">
+        {/* The name keeps its touch height, so this line tucks under it, and gives way to its frame while it is edited. */}
+        <div className="relative -mt-2 truncate px-1.5 text-xs leading-4 text-neutral-400 transition-opacity duration-150 peer-focus:invisible peer-focus:opacity-0 motion-reduce:transition-none">
           <SaveLine state={props.saveState} onRetry={props.onRetrySave} />
         </div>
       </div>
@@ -161,21 +165,7 @@ export const PhoneTopBar: React.FC<PhoneTopBarProps> = (props) => {
         }}
         className={cn("flex h-11 shrink-0 items-center gap-2 rounded-full px-2 transition-colors active:bg-neutral-900 short:h-10", FOCUS)}
       >
-        <span
-          aria-hidden
-          className={cn(
-            "relative inline-flex h-6 w-10 items-center rounded-full transition-colors",
-            props.enabled ? "bg-ok" : "bg-neutral-700",
-            blocked && "opacity-50"
-          )}
-        >
-          <span
-            className={cn(
-              "inline-block h-[18px] w-[18px] rounded-full bg-white shadow transition-transform motion-reduce:transition-none",
-              props.enabled ? "translate-x-[19px]" : "translate-x-[3px]"
-            )}
-          />
-        </span>
+        <SwitchTrack on={props.enabled} className={cn(blocked && "opacity-40")} />
       </button>
       <button
         type="button"
@@ -216,7 +206,8 @@ export const PhoneViewSwitch: React.FC<{
   liveRuns: number;
 }> = ({ view, onView, liveRuns }) => (
   <div className="shrink-0 border-b border-neutral-800 bg-neutral-950 px-3 py-2 short:py-1">
-    <div role="radiogroup" aria-label="View" className="mx-auto flex max-w-2xl rounded-xl bg-neutral-900 p-1 ring-1 ring-neutral-800">
+    <div role="radiogroup" aria-label="View" className="relative mx-auto flex max-w-2xl gap-0.5 rounded-lg bg-neutral-800/50 p-0.5">
+      <Glide active={view} className="bg-neutral-700/80 shadow-sm [[data-mode=light]_&]:bg-neutral-950" />
       {(
         [
           ["steps", "Steps"],
@@ -231,17 +222,16 @@ export const PhoneViewSwitch: React.FC<{
             type="button"
             role="radio"
             aria-checked={active}
+            data-glide={active ? "" : undefined}
             onClick={() => onView(id)}
             className={cn(
-              "flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg text-ui font-medium transition-colors duration-150 short:h-8",
+              "relative flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md text-sm font-medium transition-colors duration-150 short:h-8",
               FOCUS,
-              active ? "bg-neutral-800 text-neutral-50 shadow-sm" : "text-neutral-400 hover:text-neutral-200 active:text-neutral-200"
+              active ? "text-neutral-50" : "text-neutral-400 active:text-neutral-200 can-hover:hover:text-neutral-200"
             )}
           >
+            {id === "runs" && liveRuns > 0 ? <ActivityPulse size={10} label={`${liveRuns} running`} /> : null}
             {label}
-            {id === "runs" && liveRuns > 0 ? (
-              <span aria-label={`${liveRuns} running`} className="h-1.5 w-1.5 rounded-full bg-info motion-safe:animate-pulse" />
-            ) : null}
           </button>
         );
       })}
@@ -266,10 +256,10 @@ const ToolButton: React.FC<{
     onClick={onClick}
     disabled={disabled}
     className={cn(
-      "flex h-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl text-micro font-medium transition-[background-color,transform] duration-150 active:scale-95 disabled:pointer-events-none disabled:opacity-35 motion-reduce:transition-none short:h-10",
+      "flex h-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg text-micro font-medium transition-[background-color,transform] duration-150 active:scale-95 disabled:pointer-events-none disabled:opacity-35 motion-reduce:transition-none short:h-10",
       wide ? "px-3.5" : "w-12 short:w-11",
       FOCUS,
-      primary ? "bg-neutral-100 text-neutral-900 hover:bg-neutral-50 active:bg-neutral-300" : "text-neutral-300 hover:bg-neutral-800/60 active:bg-neutral-800"
+      primary ? "ml-1 bg-accent-solid text-accent-ink can-hover:hover:bg-accent-solid-hover" : "text-neutral-300 active:bg-neutral-800 can-hover:hover:bg-neutral-800/60"
     )}
   >
     {children}
@@ -293,13 +283,12 @@ export const PhoneToolbar: React.FC<{
     <div
       role="toolbar"
       aria-label="Editor"
-      className="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl border border-neutral-800 bg-neutral-900/95 p-1 shadow-xl backdrop-blur [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl border border-neutral-700/80 bg-neutral-900 p-1 shadow-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       <ToolButton label="Add a step" onClick={props.onAdd} disabled={props.readOnly} wide>
         <Plus size={18} aria-hidden />
         <span className="short:hidden">Add</span>
       </ToolButton>
-      <span aria-hidden className="mx-0.5 h-7 w-px bg-neutral-800" />
       <ToolButton label="Undo" onClick={props.onUndo} disabled={props.readOnly || !props.canUndo}>
         <Undo2 size={18} aria-hidden />
         <span className="short:hidden">Undo</span>
@@ -320,7 +309,6 @@ export const PhoneToolbar: React.FC<{
           </ToolButton>
         </>
       ) : null}
-      <span aria-hidden className="mx-0.5 h-7 w-px bg-neutral-800" />
       <ToolButton label="Run now" onClick={props.onRun} refEl={props.runRef} wide primary>
         <Play size={16} className="fill-current" aria-hidden />
         <span className="short:hidden">Run</span>

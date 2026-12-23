@@ -8,7 +8,7 @@
 // the first graph shown, so neither is in the app's main bundle.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Lightbulb, List, Loader2, RefreshCw, Settings, Share2, Waypoints } from "lucide-react";
+import { Lightbulb, List, RefreshCw, Settings, Share2 } from "lucide-react";
 import {
   KNOWLEDGE_GRAPH_PLUGIN_ID,
   knowledgeGraphFileName,
@@ -18,6 +18,8 @@ import {
 } from "@orquester/api";
 
 import { Button } from "../ui";
+import { ActivityPulse } from "../ui/activity-pulse";
+import { EmptyState } from "../main/EmptyState";
 import { cn } from "../../lib/cn";
 import { SegmentedControl } from "../settings/primitives";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
@@ -29,7 +31,7 @@ import { downloadBlob } from "../../lib/files";
 import { importKnowledgeGraph, knowledgeStore, loadKnowledge, loadKnowledgeGraphs, selectKnowledgeGraph, useKnowledgeState } from "../../lib/knowledge/store";
 import type { ApiClient } from "../../lib/api-client";
 import { useAppStore, type KnowledgeFocus } from "../../store/app";
-import { Centered, ErrorLine, KNOWLEDGE_CONTAINER, TOOLBAR_SEGMENTED } from "./parts";
+import { Centered, ErrorLine, KNOWLEDGE_CONTAINER, TOOLBAR_SEGMENTED, Waiting } from "./parts";
 import { graphFileError, knowledgeErrorCode, knowledgeErrorText, pruneSelectionHistory } from "./knowledge.logic";
 import { KnowledgeGraphView, type ConceptMarksRequest } from "./KnowledgeGraphView";
 import type { ConceptMarks } from "./graph.logic";
@@ -66,8 +68,16 @@ const NO_IDS: readonly string[] = [];
 
 /** Below this width (the `[@container(width<50rem)]:` variant) the side panel covers the content instead of sitting beside it. */
 const PANEL_BESIDE_MIN = 800;
+/** Below this width (the `[@container(width<40rem)]:` variant) it takes the whole width: a phone. */
+const PANEL_DRAWER_MIN = 640;
+type PanelPlace = "beside" | "drawer" | "full";
 /** Null for an element not laid out (no width yet, or a test DOM): the caller falls back to the screen. */
-const panelBeside = (width: number) => (width === 0 ? null : width >= PANEL_BESIDE_MIN);
+const panelPlace = (width: number): PanelPlace | null => (width === 0 ? null : width >= PANEL_BESIDE_MIN ? "beside" : width >= PANEL_DRAWER_MIN ? "drawer" : "full");
+
+/** The part of a phone's screen an open item takes over the graph, as a sheet from below (its class, `h-[58%]`). */
+const SHEET_COVERS = 0.58;
+/** The drawer's width over the graph (its class, `w-[26rem]`), in pixels. */
+const DRAWER_WIDTH = 416;
 
 export interface KnowledgeViewProps {
   /** What the view was asked to show (a citation, `openKnowledgeEntry`); applied each time its nonce moves. */
@@ -379,8 +389,8 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
   // sidebar), it closes to show it. The view's own width decides, as its layout does; until it is
   // measured, the viewport.
   const isDesktop = useIsDesktop();
-  const [rootRef, beside] = useElementWidth<HTMLDivElement, boolean | null>(panelBeside);
-  const panelCovers = beside === null ? !isDesktop : !beside;
+  const [rootRef, place] = useElementWidth<HTMLDivElement, PanelPlace | null>(panelPlace);
+  const panelCovers = place === null ? !isDesktop : place !== "beside";
   const [similaritySupported, setSimilaritySupported] = useState<boolean | null>(null);
   const [conceptMarks, setConceptMarks] = useState<ConceptMarksRequest | null>(null);
   const marksNonce = useRef(0);
@@ -396,6 +406,26 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
   // Where the panel covers the content, a phone's Back closes it (before it closes the view).
   const closePanel = useCallback(() => select(null), [select]);
   useBackClose(selection !== null && panelCovers, closePanel);
+  // Read over the whole view, until it is folded back (its button, or Escape) or closed.
+  const [expanded, setExpanded] = useState(false);
+  const reading = selection !== null;
+  useEffect(() => {
+    if (!reading) setExpanded(false);
+  }, [reading]);
+  useEffect(() => {
+    if (!expanded || !active) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const at = event.target instanceof Element ? event.target : null;
+      // Escape belongs first to a field, a menu or a dialog.
+      if (event.key !== "Escape" || event.defaultPrevented || at?.closest("input, textarea, [role=dialog], [role=menu]")) return;
+      event.preventDefault();
+      setExpanded(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expanded, active]);
+  // On a phone an item opened from the graph leaves the graph in sight above it.
+  const sheet = view === "graph" && place === "full";
   const conceptMarksShown = useCallback(() => setConceptMarks(null), []);
   // Known once a graph view asked (it stays known while the List or Insights view is shown).
   const onSimilaritySupport = useCallback((supported: boolean | null) => {
@@ -415,9 +445,7 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
   let body: React.ReactNode;
   if (!pluginsLoaded) {
     body = (
-      <Centered>
-        <Loader2 size={16} className="motion-safe:animate-spin" /> Loading…
-      </Centered>
+      <Waiting>Loading…</Waiting>
     );
   } else if (!on) {
     body = (
@@ -425,8 +453,8 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
         title="Knowledge Graph is off"
         description="Turn the Knowledge Graph plugin on in Settings → Plugins to save posts and notes from chats and browse them here."
         action={
-          <Button size="sm" variant="outline" onClick={openPlugins}>
-            <Settings size={13} /> Open Plugins
+          <Button onClick={openPlugins}>
+            <Settings size={14} /> Open Plugins
           </Button>
         }
       />
@@ -446,8 +474,8 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
         error={installing ? null : lastError}
         action={
           installing ? null : (
-            <Button size="sm" variant="outline" onClick={openPlugins}>
-              <Settings size={13} /> Open Plugins
+            <Button onClick={openPlugins}>
+              <Settings size={14} /> Open Plugins
             </Button>
           )
         }
@@ -457,22 +485,20 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
     body =
       statusError !== null ? (
         <Centered>
-          <ErrorLine>{knowledgeErrorText(statusError)}</ErrorLine>
-          <Button size="sm" variant="outline" onClick={() => client && void loadKnowledge(client).catch(() => undefined)}>
+          <ErrorLine className="text-ui">{knowledgeErrorText(statusError)}</ErrorLine>
+          <Button size="sm" variant="secondary" onClick={() => client && void loadKnowledge(client).catch(() => undefined)}>
             <RefreshCw size={13} /> Retry
           </Button>
         </Centered>
       ) : (
-        <Centered>
-          <Loader2 size={16} className="motion-safe:animate-spin" /> Opening the knowledge…
-        </Centered>
+        <Waiting>Opening the knowledge…</Waiting>
       );
   } else {
     const collectionList = collections?.collections ?? [];
     body = (
       <>
         {collectionsError !== null && collections === null && (
-          <div className="flex shrink-0 items-center gap-3 border-b border-neutral-800 px-4 py-1.5">
+          <div className="flex shrink-0 items-center gap-3 px-4 pt-2">
             <ErrorLine className="min-w-0 flex-1">Could not read the collections: {knowledgeErrorText(collectionsError)}</ErrorLine>
             <Button size="sm" variant="ghost" onClick={() => client && void loadKnowledge(client).catch(() => undefined)}>
               <RefreshCw size={12} /> Retry
@@ -481,7 +507,9 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
         )}
         {/* Not clipped: the graph search's results may reach past it, over the status bar. */}
         <div className="relative flex min-h-0 flex-1">
-          <div className="min-w-0 flex-1">
+          {/* A container of its own, so a view beside an open item lays out by the width it is left. Over the
+              item: the graph search's results may reach past the view. */}
+          <div className={cn("relative z-10 min-w-0 flex-1", KNOWLEDGE_CONTAINER)}>
             {view === "graph" ? (
               <KnowledgeGraphView
                 api={api}
@@ -502,6 +530,8 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
                 onSimilaritySupport={onSimilaritySupport}
                 active={active}
                 Canvas={Canvas}
+                covered={sheet && reading ? SHEET_COVERS : undefined}
+                coveredRight={place === "drawer" && reading ? DRAWER_WIDTH : undefined}
                 toolbarEnd={toggle}
                 toolbarStart={toolbarStart}
               />
@@ -538,15 +568,25 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
             )}
           </div>
           {selection && (
-            // Beside the content where there is room; else over it, as a drawer from the right
-            // (the content still peeking past it) or, where narrow, covering it.
+            // Beside the content where there is room (half of it for reading from the list, a column
+            // beside the graph); else over it: a drawer from the right, the content still peeking past
+            // it, or on a phone the whole width — from the graph as a sheet, the graph in sight above.
+            // `expanded` covers the view at any width.
             <div
               className={cn(
-                "w-[380px] max-w-[45%] shrink-0 animate-fade-in motion-reduce:animate-none",
-                "[@container(width<50rem)]:absolute [@container(width<50rem)]:inset-y-0 [@container(width<50rem)]:right-0 [@container(width<50rem)]:z-20",
-                // Exclusive ranges: two container rules on one property would otherwise win by stylesheet order.
-                "[@container(40rem<=width<50rem)]:max-w-[85%] [@container(40rem<=width<50rem)]:shadow-2xl [@container(40rem<=width<50rem)]:",
-                "[@container(width<40rem)]:w-full [@container(width<40rem)]:max-w-none"
+                "min-w-0 shrink-0 overflow-hidden bg-neutral-950",
+                expanded
+                  ? "absolute inset-0 z-20"
+                  : [
+                      "border-l border-neutral-800/70 animate-fade-in motion-reduce:animate-none",
+                      view === "list" ? "w-[clamp(25rem,54%,60rem)]" : "w-[26rem] max-w-[45%]",
+                      // Exclusive ranges: two container rules on one property would otherwise win by stylesheet order.
+                      "[@container(width<50rem)]:absolute [@container(width<50rem)]:z-20 [@container(40rem<=width<50rem)]:inset-y-0 [@container(40rem<=width<50rem)]:right-0 [@container(40rem<=width<50rem)]:w-[26rem] [@container(40rem<=width<50rem)]:max-w-[85%] [@container(40rem<=width<50rem)]:shadow-2xl",
+                      "[@container(width<40rem)]:inset-x-0 [@container(width<40rem)]:bottom-0 [@container(width<40rem)]:w-full [@container(width<40rem)]:max-w-none [@container(width<40rem)]:border-l-0",
+                      sheet
+                        ? "[@container(width<40rem)]:h-[58%] [@container(width<40rem)]:rounded-t-xl [@container(width<40rem)]:border-t [@container(width<40rem)]:shadow-2xl"
+                        : "[@container(width<40rem)]:h-full"
+                    ]
               )}
             >
               <KnowledgePanel
@@ -559,6 +599,9 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
                 onItem={setPanelItem}
                 onFindSimilar={(id) => openList(findSimilarQuery(id), "all")}
                 onShowConceptEntries={similaritySupported === true ? showConceptEntries : undefined}
+                expanded={expanded}
+                // Already the whole width on a phone, but for the sheet over its graph.
+                onExpanded={place === "full" && !sheet ? undefined : setExpanded}
               />
             </div>
           )}
@@ -583,6 +626,7 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
   );
 };
 
+/** The view while the plugin cannot show anything: what it waits for and the way there. */
 const PluginState: React.FC<{
   title: string;
   description: string;
@@ -590,15 +634,19 @@ const PluginState: React.FC<{
   error?: string | null;
   busy?: boolean;
 }> = ({ title, description, action, error, busy }) => (
-  <Centered>
-    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-neutral-800/80 text-neutral-500">
-      {busy ? <Loader2 size={18} className="motion-safe:animate-spin" /> : <Waypoints size={18} />}
-    </span>
-    <p className="text-neutral-300">{title}</p>
-    <p className="max-w-sm text-xs leading-relaxed text-neutral-500">{description}</p>
-    {error && <ErrorLine className="max-w-md">{error}</ErrorLine>}
-    {action}
-  </Centered>
+  <EmptyState
+    {...(busy ? { icon: <ActivityPulse size={24} /> } : { mascot: error ? ("alert" as const) : ("asleep" as const) })}
+    title={title}
+    description={description}
+    action={
+      error || action ? (
+        <div className="flex max-w-md flex-col items-center gap-4">
+          {error && <ErrorLine className="text-left text-ui">{error}</ErrorLine>}
+          {action}
+        </div>
+      ) : undefined
+    }
+  />
 );
 
 export default KnowledgeView;

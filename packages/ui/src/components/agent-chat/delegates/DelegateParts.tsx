@@ -95,7 +95,7 @@ export function DelegateAvatars({ refIds }: { refIds: readonly (string | null)[]
 /** The summary line's colour: act-now first, then in motion, then broken; else muted. */
 export function delegateSummaryTone(statuses: readonly DelegateChildStatus[]): string {
   if (statuses.includes("needs-input")) return "text-warn-300";
-  if (statuses.some(isDelegateLive)) return "text-info-300";
+  if (statuses.some(isDelegateLive)) return "text-neutral-200";
   if (statuses.includes("failed")) return "text-danger-300";
   return "text-neutral-500";
 }

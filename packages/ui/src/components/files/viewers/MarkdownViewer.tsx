@@ -1,14 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Code2, Eye, Save } from "lucide-react";
-import { Button } from "../../ui";
+import React, { useEffect, useState } from "react";
+import { Eye } from "lucide-react";
 import { Editor } from "../Editor";
-import { DirtyDot, FileHeader, HeaderNote, SaveErrorNote, ViewerMessage } from "../FileHeader";
-import { cn } from "../../../lib/cn";
+import { FileHeader, SaveButton, TextFileStatus, ViewerMessage, ViewSwitch } from "../FileHeader";
 import { useFileText } from "../../../hooks";
 import { useAppStore } from "../../../store/app";
-import { renderMarkdownDocument } from "../../../lib/markdown-preview";
-
-const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+import { markdownPage } from "./markdown-page";
+import { baseName, useSourceOnJump, type TextViewerProps } from "./text-viewer";
 
 /**
  * Markdown viewer with a Preview | Source toggle — the HtmlViewer pattern.
@@ -18,96 +15,59 @@ const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
  * editor (editable + saveable). A search-result jump lands in Source, where
  * lines exist.
  */
-export const MarkdownViewer: React.FC<{
-  path: string;
-  onBack: () => void;
-  jumpToLine?: number;
-  jumpToColumn?: number;
-  jumpLength?: number;
-  jumpNonce?: number;
-}> = ({ path, onBack, jumpToLine, jumpToColumn, jumpLength, jumpNonce }) => {
+export const MarkdownViewer: React.FC<TextViewerProps> = ({ path, onBack, ...jump }) => {
   const name = baseName(path);
-  const [view, setView] = useState<"preview" | "source">(jumpToLine != null ? "source" : "preview");
-  const { content, setContent, original, truncated, state, saving, saveError, save } = useFileText(path);
-  const readOnly = truncated;
-  const dirty = !readOnly && content !== original;
-  // The preview document carries its own colours, so it follows the resolved
-  // mode (like the editor pane), not the scheme.
-  const resolvedMode = useAppStore((s) => s.resolvedMode);
+  const [view, setView] = useState<"preview" | "source">(jump.jumpToLine != null ? "source" : "preview");
+  const file = useFileText(path);
+  const { content, setContent, original, truncated, state, save } = file;
+  const dirty = !truncated && content !== original;
+  useSourceOnJump(jump, () => setView("source"));
 
-  // A fresh search-result click while sitting in Preview must land on the line.
-  const lastJump = useRef(jumpNonce);
-  useEffect(() => {
-    if (jumpNonce !== lastJump.current) {
-      lastJump.current = jumpNonce;
-      if (jumpToLine != null) setView("source");
-    }
-  }, [jumpNonce, jumpToLine]);
+  const resolvedMode = useAppStore((s) => s.resolvedMode);
+  const colorScheme = useAppStore((s) => s.colorScheme);
+  const previewing = view === "preview" && state === "idle";
 
   // blob: URL (not srcDoc) so the document has a real URL: TOC `#anchor` links
   // scroll in place instead of navigating the app origin (same as HtmlViewer).
-  const previewHtml = useMemo(
-    () => renderMarkdownDocument(content, name, resolvedMode),
-    [content, name, resolvedMode]
-  );
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (state !== "idle") {
+    if (!previewing) return undefined;
+    let url: string | null = null;
+    let active = true;
+    void markdownPage(content, name, resolvedMode, document.documentElement).then((html) => {
+      if (!active) return;
+      url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      setBlobUrl(url);
+    });
+    return () => {
+      active = false;
       setBlobUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(new Blob([previewHtml], { type: "text/html" }));
-    setBlobUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [previewHtml, state]);
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [previewing, content, name, resolvedMode, colorScheme]);
 
   return (
     <>
       <FileHeader
         path={path}
         onBack={onBack}
-        status={(compact) => (
-          <>
-            {view === "source" && dirty && <DirtyDot />}
-            {dirty && saveError && <SaveErrorNote compact={compact} message={saveError} />}
-            {truncated && (
-              <HeaderNote compact={compact} short="partial">
-                truncated · read-only
-              </HeaderNote>
-            )}
-          </>
-        )}
+        status={(compact) => <TextFileStatus file={file} dirty={dirty} compact={compact} />}
         actions={(compact) => (
           <>
-            {view === "source" && state === "idle" && !readOnly && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!dirty || saving}
-                onClick={() => void save()}
-                aria-label={saving ? "Saving…" : "Save"}
-                title="Save (Ctrl+S / ⌘S)"
-                className="shrink-0"
-              >
-                <Save size={13} aria-hidden />
-                {!compact && (saving ? "Saving…" : "Save")}
-              </Button>
-            )}
-            <div role="group" aria-label="View" className="flex shrink-0 items-center overflow-hidden rounded-md border border-neutral-700">
-              <ToggleButton active={view === "preview"} label="Preview" compact={compact} onClick={() => setView("preview")}>
-                <Eye size={13} aria-hidden />
-              </ToggleButton>
-              <ToggleButton active={view === "source"} label="Source" compact={compact} onClick={() => setView("source")}>
-                <Code2 size={13} aria-hidden />
-              </ToggleButton>
-            </div>
+            <SaveButton file={file} dirty={dirty} compact={compact} />
+            <ViewSwitch
+              value={view}
+              preview={{ value: "preview", label: "Preview", icon: <Eye size={13} aria-hidden /> }}
+              compact={compact}
+              onChange={setView}
+            />
           </>
         )}
       />
       <div className="min-h-0 flex-1 overflow-hidden">
-        {state === "loading" && <ViewerMessage>Loading…</ViewerMessage>}
+        {(state === "loading" || (previewing && !blobUrl)) && <ViewerMessage>Loading…</ViewerMessage>}
         {state === "error" && <ViewerMessage tone="error">Could not read this file. It may have been moved or deleted.</ViewerMessage>}
-        {state === "idle" && view === "preview" && blobUrl && (
+        {previewing && blobUrl && (
           <iframe
             // Empty sandbox: no scripts, forms, popups, plugins, or same-origin
             // access — static markup/CSS only. src is a blob: URL (frame-src
@@ -116,48 +76,13 @@ export const MarkdownViewer: React.FC<{
             src={blobUrl}
             title={`Preview of ${name}`}
             referrerPolicy="no-referrer"
-            className={"h-full w-full border-0 " + (resolvedMode === "light" ? "bg-white" : "bg-neutral-900")}
+            className="h-full w-full border-0 bg-neutral-950 animate-fade-in motion-reduce:animate-none"
           />
         )}
         {state === "idle" && view === "source" && (
-          <Editor
-            filename={name}
-            value={content}
-            readOnly={readOnly}
-            jumpToLine={jumpToLine}
-            jumpToColumn={jumpToColumn}
-            jumpLength={jumpLength}
-            jumpNonce={jumpNonce}
-            onChange={setContent}
-            onSave={() => void save()}
-          />
+          <Editor filename={name} value={content} readOnly={truncated} {...jump} onChange={setContent} onSave={() => void save()} />
         )}
       </div>
     </>
   );
 };
-
-const ToggleButton: React.FC<{
-  active: boolean;
-  label: string;
-  /** Icon only, for a narrow header (the label stays the tooltip and accessible name). */
-  compact: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}> = ({ active, label, compact, onClick, children }) => (
-  <button
-    type="button"
-    aria-label={label}
-    aria-pressed={active}
-    title={label}
-    onClick={onClick}
-    className={cn(
-      "flex h-7 items-center gap-1 px-2 text-micro transition-colors coarse:h-9 coarse:px-3",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
-      active ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200"
-    )}
-  >
-    {children}
-    {!compact && label}
-  </button>
-);

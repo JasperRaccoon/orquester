@@ -11,6 +11,8 @@
 
 import React from "react";
 
+import { Keyboard, TextCursorInput } from "lucide-react";
+
 import type { DesktopActionEntry } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
@@ -38,12 +40,12 @@ function useFade<T extends Element>(): React.MutableRefObject<T | null> {
   return ref;
 }
 
-/** Tone classes: the agent's amber, a right click blue, a middle click neutral, a failure red. */
+/** Tone classes: the agent's accent, a right click blue, a middle click neutral, a failure red. */
 function toneOf(mark: { failed: boolean }, button: "left" | "middle" | "right" = "left") {
   if (mark.failed) return { ring: "border-danger", fill: "bg-danger/25", text: "text-danger", chip: "bg-danger-soft text-danger ring-danger/40" };
   if (button === "right") return { ring: "border-info", fill: "bg-info/25", text: "text-info", chip: "bg-neutral-950/90 text-info ring-info/40" };
   if (button === "middle") return { ring: "border-neutral-300", fill: "bg-neutral-300/25", text: "text-neutral-300", chip: "bg-neutral-950/90 text-neutral-200 ring-neutral-500/50" };
-  return { ring: "border-warn", fill: "bg-warn/25", text: "text-warn", chip: "bg-neutral-950/90 text-warn ring-warn-500/40" };
+  return { ring: "border-accent", fill: "bg-accent/25", text: "text-accent", chip: "bg-neutral-950/90 text-accent ring-accent/40" };
 }
 
 function Chip({ text, className }: { text: string; className: string }) {
@@ -113,7 +115,7 @@ function ScrollMark({ mark }: { mark: Extract<DesktopOverlayMark, { kind: "scrol
   const style: React.CSSProperties = mark.at ? { left: mark.at.x, top: mark.at.y } : { left: "50%", top: "50%" };
   return (
     <div ref={root} className="absolute -translate-x-1/2 -translate-y-1/2" style={style}>
-      <div ref={arrows} className={cn("flex h-10 w-10 items-center justify-center rounded-full bg-neutral-950/70 ring-1", tone.text, mark.failed ? "ring-danger/40" : "ring-warn-500/40")}>
+      <div ref={arrows} className={cn("flex h-10 w-10 items-center justify-center rounded-full bg-neutral-950/70 ring-1", tone.text, mark.failed ? "ring-danger/40" : "ring-accent/40")}>
         <svg width="18" height="18" viewBox="0 0 18 18" fill="none" style={{ transform: `rotate(${CHEVRON_TURN[mark.direction]}deg)` }}>
           <path d="M4 8.5 9 3.5l5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
           <path d="M4 14 9 9l5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" strokeOpacity="0.55" />
@@ -123,7 +125,7 @@ function ScrollMark({ mark }: { mark: Extract<DesktopOverlayMark, { kind: "scrol
   );
 }
 
-function BubbleMark({ mark, icon, text }: { mark: DesktopOverlayMark; icon: string; text: string }) {
+function BubbleMark({ mark, icon, text }: { mark: DesktopOverlayMark; icon: React.ReactNode; text: string }) {
   const root = React.useRef<HTMLDivElement | null>(null);
   React.useEffect(() => {
     animate(root.current, FADE.map((frame, index) => ({ ...frame, transform: index === 0 ? "translate(-50%, 6px)" : "translate(-50%, 0)" })), {
@@ -141,10 +143,10 @@ function BubbleMark({ mark, icon, text }: { mark: DesktopOverlayMark; icon: stri
       <span
         className={cn(
           "inline-flex max-w-[20rem] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs shadow-lg ring-1",
-          mark.failed ? "bg-danger-soft text-danger ring-danger/40" : "bg-neutral-950/90 text-neutral-100 ring-warn-500/40"
+          mark.failed ? "bg-danger-soft text-danger ring-danger/40" : "bg-neutral-950/90 text-neutral-100 ring-accent/40"
         )}
       >
-        <span className={mark.failed ? "text-danger" : "text-warn"}>{icon}</span>
+        <span className={cn("shrink-0", mark.failed ? "text-danger" : "text-accent")}>{icon}</span>
         <span className="truncate">{text}</span>
       </span>
     </div>
@@ -172,9 +174,9 @@ function Mark({ mark }: { mark: DesktopOverlayMark }) {
     case "scroll":
       return <ScrollMark mark={mark} />;
     case "text":
-      return <BubbleMark mark={mark} icon="⌨" text={`“${mark.text}”`} />;
+      return <BubbleMark mark={mark} icon={<TextCursorInput size={14} aria-hidden />} text={`“${mark.text}”`} />;
     case "key":
-      return <BubbleMark mark={mark} icon="⌘" text={mark.label} />;
+      return <BubbleMark mark={mark} icon={<Keyboard size={14} aria-hidden />} text={mark.label} />;
     case "label":
       return <LabelMark mark={mark} />;
   }

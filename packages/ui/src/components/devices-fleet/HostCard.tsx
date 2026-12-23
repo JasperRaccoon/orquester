@@ -1,20 +1,22 @@
 /**
- * A host's card above its devices: label, kind, status with detail, utilization, $/h and cost so
- * far, uptime and deadline, and its actions — Drain / Resume, Warm caches (pool hosts) and
- * Destroy (rented hosts, after a confirmation that names the cost).
+ * A host's row above its devices: label and status, then one line of facts (kind, utilization, $/h
+ * and cost so far, uptime and deadline), and its actions — Drain / Resume, Warm caches (pool hosts)
+ * and Destroy (rented hosts, after a confirmation that names the cost).
  */
 
 import React from "react";
-import { Ban, Flame, HardDrive, Laptop, Loader2, Play, Server, Trash2 } from "lucide-react";
+import { Ban, Flame, HardDrive, Hourglass, Laptop, Loader2, Play, Server, Trash2 } from "lucide-react";
 
 import { DEVICE_QUEUED_HOST_ID, type DeviceHostSummary } from "@orquester/api";
 
 import { formatCountdown, formatHourlyRate, formatUsd } from "../../lib/boxes/format";
 import { cn } from "../../lib/cn";
-import { Button, ConfirmDialog } from "../ui";
+import { ActivityPulse, Badge, Button, ConfirmDialog, type BadgeTone } from "../ui";
 import { destroyHost, setHostDraining, warmHostCaches, type FleetApi } from "./actions";
-import { canDestroy, canDrain, canWarmCaches, formatUptime, hostCost, hostKindLabel, hostStatusView, meterFill, msSince, resumeBlockedReason } from "./fleet.logic";
-import { Meter, Stat, StatusPill, TONE_TEXT } from "./parts";
+import { type FleetTone, canDestroy, canDrain, canWarmCaches, formatUptime, hostCost, hostKindLabel, hostStatusView, meterFill, msSince, resumeBlockedReason } from "./fleet.logic";
+import { Meter, TONE_TEXT } from "./parts";
+
+const STATUS_TONE: Readonly<Record<FleetTone, BadgeTone>> = { ok: "ok", info: "accent", warn: "warn", danger: "danger", muted: "neutral" };
 
 type Busy = "drain" | "destroy" | "warm" | null;
 
@@ -54,21 +56,60 @@ export const HostCard: React.FC<HostCardProps> = ({ host, leaseCount, now, api }
     }
   };
 
+  const facts: React.ReactNode[] = [
+    <span key="kind">{hostKindLabel(host)}</span>,
+    host.pool?.warm ? <span key="warm">kept warm</span> : null,
+    cost ? (
+      <span key="cost">
+        <span className="text-neutral-200">{formatHourlyRate(cost.hourlyUsd)}</span>, {formatUsd(cost.spentUsd)} so far
+      </span>
+    ) : host.kind === "box" ? null : (
+      <span key="cost">no charge</span>
+    ),
+    uptime ? <span key="uptime">up {uptime}</span> : null,
+    deadline ? (
+      <span key="deadline" className={deadline === "Time limit reached" ? "text-warn" : undefined}>
+        {deadline}
+      </span>
+    ) : null
+  ].filter(Boolean);
+
   return (
-    <div className="rounded-xl border border-neutral-800 bg-neutral-900/60 p-3 md:p-4" data-host-id={host.id}>
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-        <div className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-x-2 gap-y-1">
-          <HostIcon host={host} />
-          <h3 className="max-w-full shrink-0 truncate text-sm font-medium text-neutral-100" title={host.label}>
-            {host.label}
-          </h3>
-          <span className="shrink-0 rounded-md bg-neutral-800/70 px-1.5 py-0.5 text-micro text-neutral-400">{hostKindLabel(host)}</span>
-          {host.pool?.warm ? <span className="shrink-0 text-micro text-neutral-500">· kept warm</span> : null}
-          <StatusPill tone={status.tone} label={status.label} pulse={pulse} />
+    <div data-host-id={host.id}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        <div className="flex min-w-0 flex-1 basis-64 items-start gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-neutral-900">
+            <HostIcon host={host} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <h3 className="min-w-0 truncate text-sm font-medium text-neutral-100" title={host.label}>
+                {host.label}
+              </h3>
+              <Badge tone={STATUS_TONE[status.tone]} icon={pulse ? <ActivityPulse active size={8} /> : undefined}>
+                {status.label}
+              </Badge>
+            </div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-neutral-500">
+              {facts.map((fact, index) => (
+                <span key={index} className="whitespace-nowrap">
+                  {fact}
+                  {index < facts.length - 1 ? <span aria-hidden> ·</span> : null}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="ml-12 flex w-32 shrink-0 items-center gap-2.5 sm:ml-0 text-xs tabular-nums text-neutral-500">
+          <span className="whitespace-nowrap">
+            <span className="text-neutral-200">{host.capacity.used}</span> of {host.capacity.total}
+          </span>
+          <Meter fill={fill} tone={fill >= 1 ? "warn" : "info"} label={`${host.label} utilization`} className="flex-1" />
         </div>
 
         {api && (canDrain(host) || canWarmCaches(host) || canDestroy(host)) ? (
-          <div className="-ml-2 flex w-full shrink-0 flex-wrap items-center gap-1 sm:ml-0 sm:w-auto">
+          <div className="-mr-2 ml-auto flex shrink-0 flex-wrap items-center">
             {canDrain(host) ? (
               // A disabled button shows no tooltip: its wrapper carries the reason.
               <span className="inline-flex" title={resumeBlocked ?? undefined} data-resume-blocked={resumeBlocked !== null ? "" : undefined}>
@@ -113,27 +154,9 @@ export const HostCard: React.FC<HostCardProps> = ({ host, leaseCount, now, api }
         ) : null}
       </div>
 
-      {status.detail ? <p className={cn("mt-1 text-xs [overflow-wrap:anywhere]", status.tone === "danger" ? TONE_TEXT.danger : "text-neutral-500")}>{status.detail}</p> : null}
-
-      <div className="mt-3 grid grid-cols-3 gap-x-4 gap-y-2.5 sm:grid-cols-4">
-        <Stat label="Devices" className="col-span-3 sm:col-span-1">
-          <div className="flex items-center gap-2">
-            <span>
-              {host.capacity.used}
-              <span className="text-neutral-500"> / {host.capacity.total}</span>
-            </span>
-            <Meter fill={fill} tone={fill >= 1 ? "warn" : "info"} label={`${host.label} utilization`} className="max-w-28 flex-1" />
-          </div>
-        </Stat>
-        <Stat label="Rate">{cost ? formatHourlyRate(cost.hourlyUsd) : host.kind === "local" ? "Included" : host.kind === "byo" ? "Free" : "—"}</Stat>
-        {cost ? <Stat label="Cost so far">{formatUsd(cost.spentUsd)}</Stat> : null}
-        {uptime ? (
-          <Stat label="Uptime">
-            {uptime}
-            {deadline ? <span className={cn("block text-micro sm:ml-1.5 sm:inline", deadline === "Time limit reached" ? "text-warn" : "text-neutral-500")}>{deadline}</span> : null}
-          </Stat>
-        ) : null}
-      </div>
+      {status.detail ? (
+        <p className={cn("mt-1 pl-12 text-xs text-pretty [overflow-wrap:anywhere]", status.tone === "danger" ? TONE_TEXT.danger : "text-neutral-400")}>{status.detail}</p>
+      ) : null}
 
       <ConfirmDialog
         open={confirming}
@@ -167,15 +190,19 @@ export const HostCard: React.FC<HostCardProps> = ({ host, leaseCount, now, api }
  * The header of a group whose host the list does not know: devices still waiting for a host (a
  * panel Open in the pool's queue), or a lease that outlived its host.
  */
-export const UnknownHostCard: React.FC<{ hostId: string }> = ({ hostId }) => (
-  <div className="flex items-center gap-2 rounded-xl border border-dashed border-neutral-800 px-3 py-2.5 text-xs text-neutral-500" data-unknown-host={hostId}>
-    <Server size={14} aria-hidden className="shrink-0" />
-    {hostId === DEVICE_QUEUED_HOST_ID ? (
-      <span className="truncate">Waiting for a device host</span>
-    ) : (
-      <span className="truncate">
-        Host <span className="font-mono text-neutral-400">{hostId}</span> is no longer listed
+export const UnknownHostCard: React.FC<{ hostId: string }> = ({ hostId }) => {
+  const queued = hostId === DEVICE_QUEUED_HOST_ID;
+  return (
+    <div className="flex items-center gap-3 text-sm" data-unknown-host={hostId}>
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-neutral-900 text-neutral-400">
+        {queued ? <Hourglass size={16} aria-hidden /> : <Server size={16} aria-hidden />}
       </span>
-    )}
-  </div>
-);
+      <span className="min-w-0">
+        <span className="block truncate font-medium text-neutral-100">{queued ? "Waiting for a device host" : "Host no longer listed"}</span>
+        <span className="block truncate text-xs text-neutral-500">
+          {queued ? "Each opens as soon as a host has room" : <span className="font-mono">{hostId}</span>}
+        </span>
+      </span>
+    </div>
+  );
+};

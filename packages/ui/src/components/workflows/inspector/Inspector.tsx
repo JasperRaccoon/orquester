@@ -11,7 +11,7 @@
  */
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertCircle, AlertTriangle, ChevronDown, Copy, Info, MousePointerClick, Pin, Power, Trash2, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, ChevronDown, Copy, Info, Pin, Power, Trash2, X } from "lucide-react";
 
 import {
   isTriggerType,
@@ -29,14 +29,14 @@ import type { WorkflowEditor } from "../../../lib/workflows/editor-store";
 import { completionScopeFor } from "../../../lib/workflows/inspector-autocomplete";
 import { outputReference } from "../../../lib/workflows/inspector-data";
 import { BlockTile } from "../AddBlockMenu";
+import { Badge } from "../../ui/badge";
+import { Kbd } from "../../ui/kbd";
 import { usePhoneLayout } from "../phone/phone-context";
 import {
-  Callout,
   CopyChip,
   FOCUS_RING,
   HelpTip,
   IconButton,
-  Pill,
   ProblemBadge,
   ReadOnlyFieldset,
   Segmented,
@@ -47,6 +47,7 @@ import { BlockGuide } from "../ui/GuideText";
 import { AgentSettings } from "./AgentSettings";
 import { CommonSettings } from "./CommonSettings";
 import { DataTab } from "./DataTab";
+import { GroupLabel, Hint } from "./form";
 import {
   IfSettings,
   MergeSettings,
@@ -57,7 +58,7 @@ import {
   WaitSettings
 } from "./FlowSettings";
 import { GateSettings } from "./GateSettings";
-import { InspectorContext, useInspector, useNodeSetter, type InspectorContextValue, type InspectorReveal } from "./inspector-context";
+import { InspectorContext, problemText, useInspector, useNodeSetter, type InspectorContextValue, type InspectorReveal } from "./inspector-context";
 import { CodeSettings, HttpSettings, ShellSettings } from "./ProcessSettings";
 import { GitSettings, ManualSettings, ScheduleSettings } from "./TriggerSettings";
 
@@ -156,7 +157,7 @@ export const ProblemList: React.FC<{
       const Icon = SEVERITY_ICON[problem.severity];
       const canPick = pickable?.(problem) ?? true;
       const className = cn(
-        "flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs leading-[18px] transition-colors [.wf-touch_&]:min-h-10 [.wf-touch_&]:py-2.5",
+        "flex w-full items-start gap-2 rounded-md px-2.5 py-1.5 text-left text-xs leading-[18px] transition-colors [.wf-touch_&]:min-h-10 [.wf-touch_&]:py-2.5",
         problem.severity === "error" && "bg-danger-soft/25 text-danger",
         problem.severity === "warning" && "bg-warn-soft/20 text-warn",
         problem.severity === "info" && "bg-neutral-900 text-neutral-400",
@@ -168,7 +169,7 @@ export const ProblemList: React.FC<{
       const content = (
         <>
           <Icon size={13} aria-hidden className="mt-[3px] shrink-0" />
-          <span className="min-w-0 break-words">{strip ? problem.message.replace(/^[A-Za-z][A-Za-z0-9_]*: /, "") : problem.message}</span>
+          <span className="min-w-0 break-words">{strip ? problemText(problem) : problem.message}</span>
         </>
       );
       return (
@@ -225,22 +226,21 @@ const ProblemBar: React.FC<{
         aria-controls={open ? listId : undefined}
         onClick={() => setOpen(!open)}
         className={cn(
-          "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs leading-[18px] transition-colors [.wf-touch_&]:min-h-10",
+          "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs leading-[18px] transition-colors [.wf-touch_&]:min-h-10",
           errors > 0 ? "bg-danger-soft/25 text-danger hover:bg-danger-soft/40" : "bg-warn-soft/20 text-warn hover:bg-warn-soft/35",
           FOCUS_RING
         )}
       >
         <Icon size={13} aria-hidden className="shrink-0" />
         <span className="min-w-0 flex-1 font-medium">{words.join(" · ")}</span>
-        <span className="text-micro text-neutral-400">{open ? "Hide" : "Show"}</span>
         <ChevronDown
           size={13}
           aria-hidden
-          className={cn("shrink-0 text-neutral-400 transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-180")}
+          className={cn("shrink-0 text-neutral-400 transition-transform duration-200 ease-out-expo motion-reduce:transition-none", open && "rotate-180")}
         />
       </button>
       {open ? (
-        <div id={listId} className="mt-1.5 max-h-[40dvh] animate-fade-in overflow-y-auto overscroll-contain motion-reduce:animate-none">
+        <div id={listId} className="mt-1 max-h-[40dvh] animate-menu-in overflow-y-auto overscroll-contain motion-reduce:animate-none">
           <ProblemList problems={problems} onPick={onPick} pickable={pickable} />
         </div>
       ) : null}
@@ -258,21 +258,23 @@ function severityCounts(problems: readonly WorkflowProblem[]): ProblemCounts {
   };
 }
 
-/** A disabled block says so at the top of its settings, with the way back. */
-const DisabledNotice: React.FC = () => {
+/** A disabled block says so under its name, on both tabs, with the way back. */
+const DisabledNotice: React.FC<{ readOnly: boolean }> = ({ readOnly }) => {
   const { node } = useInspector();
   const setNode = useNodeSetter();
   if (node.disabled !== true || node.type === "note") return null;
-  const trigger = isTriggerType(node.type);
   return (
-    <div className="px-4 pt-4">
-      <Callout
-        tone="warn"
-        title={trigger ? "This trigger is disabled" : "This block is disabled"}
-        action={<SmallButton onClick={() => setNode({ disabled: undefined }, "disabled")}>Enable</SmallButton>}
-      >
-        {trigger ? "It won't start the workflow." : "Runs skip it and pass its input straight to the next block."}
-      </Callout>
+    <div className="mt-2.5 flex items-center gap-2 rounded-md bg-warn-soft/20 py-1 pl-2.5 pr-1 text-xs text-neutral-300">
+      <Power size={13} aria-hidden className="shrink-0 text-warn" />
+      <p className="min-w-0 flex-1 py-0.5">
+        <span className="font-medium text-warn">Disabled.</span>{" "}
+        {isTriggerType(node.type) ? "It won't start the workflow." : "Runs skip it and pass its input on."}
+      </p>
+      {readOnly ? null : (
+        <SmallButton variant="ghost" className="h-6 text-neutral-100" onClick={() => setNode({ disabled: undefined }, "disabled")}>
+          Enable
+        </SmallButton>
+      )}
     </div>
   );
 };
@@ -285,6 +287,7 @@ const NameField: React.FC<{ editor: WorkflowEditor; node: WorkflowNode; workflow
 }) => {
   const [text, setText] = useState(node.name);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   useEffect(() => {
     setText(node.name);
     setError(null);
@@ -321,7 +324,11 @@ const NameField: React.FC<{ editor: WorkflowEditor; node: WorkflowNode; workflow
           setText(event.target.value);
           setError(event.target.value.trim() === node.name ? null : validate(event.target.value.trim()));
         }}
-        onBlur={commit}
+        onFocus={() => setEditing(!readOnly)}
+        onBlur={() => {
+          setEditing(false);
+          commit();
+        }}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault();
@@ -336,19 +343,19 @@ const NameField: React.FC<{ editor: WorkflowEditor; node: WorkflowNode; workflow
           }
         }}
         className={cn(
-          "h-8 w-full min-w-0 text-ellipsis rounded-md border bg-transparent px-1.5 text-read font-semibold text-neutral-50 transition-colors",
-          "hover:border-neutral-800 focus:border-neutral-600 focus:bg-neutral-950/60 focus:outline-none",
+          "h-7 w-full min-w-0 text-ellipsis rounded-md border bg-transparent px-1.5 text-read font-semibold text-neutral-50 transition-[border-color,background-color,box-shadow] duration-150",
+          "focus:outline-none",
+          !readOnly && "can-hover:hover:border-neutral-700/80 focus:border-accent focus:bg-neutral-900/60 focus:ring-[3px] focus:ring-accent-solid/25",
           error ? "border-danger/60" : "border-transparent"
         )}
       />
       {error ? (
-        <p role="alert" className="px-1.5 text-micro leading-4 text-danger">
+        <p role="alert" className="mt-1 px-1.5 text-xs text-danger">
           {error}
         </p>
-      ) : node.type !== "note" && node.type !== "stop" ? (
-        <p className="px-1.5 text-micro leading-4 text-neutral-500">
-          Used in templates as <code className="font-mono text-neutral-400 [overflow-wrap:anywhere]">nodes.{node.name}</code>
-          {readOnly ? null : " · renaming updates them"}
+      ) : editing && node.type !== "note" && node.type !== "stop" ? (
+        <p className="mt-1 animate-fade-in px-1.5 text-xs text-neutral-400 motion-reduce:animate-none">
+          Renaming updates every <code className="font-mono text-neutral-400 [overflow-wrap:anywhere]">nodes.{node.name}</code> in the workflow.
         </p>
       ) : null}
     </div>
@@ -437,8 +444,8 @@ export const Inspector: React.FC<InspectorProps> = ({
     const someOff = chosen.some((candidate) => candidate.disabled);
     return (
       <div className={cn("flex h-full min-h-0 flex-col", touch)}>
-        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 px-4">
-          <span className="min-w-0 truncate text-sm font-semibold text-neutral-100">{selectedIds.length} blocks selected</span>
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-neutral-800/70 pl-4 pr-2">
+          <h2 className="min-w-0 truncate text-read font-semibold text-neutral-50">{selectedIds.length} blocks selected</h2>
           <IconButton label="Clear the selection" onClick={onClose}>
             <X size={15} />
           </IconButton>
@@ -461,30 +468,29 @@ export const Inspector: React.FC<InspectorProps> = ({
                   Delete
                 </SmallButton>
               </div>
-              <p className="text-micro leading-4 text-neutral-500">These act on every selected block. Pick one below to edit its settings.</p>
             </div>
           ) : (
-            <p className="text-micro leading-4 text-neutral-500">Pick one to see its settings.</p>
+            <Hint>Pick one to see its settings.</Hint>
           )}
-          <ul className="space-y-1">
+          <ul aria-label="Selected blocks" className="-mx-2 space-y-0.5">
             {chosen.map((candidate) => (
               <li key={candidate.id}>
                 <button
                   type="button"
                   onClick={() => onSelectNode(candidate.id)}
                   className={cn(
-                    "flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-neutral-900 active:bg-neutral-800/70 [.wf-touch_&]:min-h-11",
+                    "flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors can-hover:hover:bg-neutral-800/50 active:bg-neutral-800/70 [.wf-touch_&]:min-h-12",
                     FOCUS_RING
                   )}
                 >
                   <BlockTile type={candidate.type} agent={blockAgent(candidate)} size="sm" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-ui text-neutral-200" title={candidate.name}>
+                    <span className="block truncate text-ui font-medium text-neutral-100" title={candidate.name}>
                       {candidate.name}
                     </span>
-                    <span className="block truncate text-micro leading-4 text-neutral-500">{blockTitle(candidate.type)}</span>
+                    <span className="block truncate text-xs text-neutral-400">{blockTitle(candidate.type)}</span>
                   </span>
-                  {candidate.disabled ? <Pill>Disabled</Pill> : null}
+                  {candidate.disabled ? <Badge tone="warn">Disabled</Badge> : null}
                 </button>
               </li>
             ))}
@@ -498,22 +504,16 @@ export const Inspector: React.FC<InspectorProps> = ({
     const general = problems.filter((problem) => !problem.nodeId || problem.severity === "info");
     return (
       <div className={cn("flex h-full min-h-0 flex-col", touch)}>
-        <div className="flex h-12 shrink-0 items-center border-b border-neutral-800 px-4">
-          <span className="text-sm font-semibold text-neutral-100">Inspector</span>
-        </div>
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-4">
-          <div className="flex flex-col items-center gap-2.5 rounded-xl border border-dashed border-neutral-800 px-4 py-7 text-center">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-900 text-neutral-400 ring-1 ring-neutral-800">
-              <MousePointerClick size={18} />
-            </span>
-            <div className="text-ui font-medium text-neutral-200">Select a block to see its settings</div>
-            <p className="max-w-[240px] text-micro leading-[18px] text-neutral-500">
-              Add blocks with the “+” after a block, from the palette, or by pressing Tab over the canvas.
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4">
+          <div className="space-y-1">
+            <h2 className="text-read font-semibold text-neutral-50">Select a block to see its settings</h2>
+            <p className="text-xs text-pretty text-neutral-400">
+              Add one with the “+” after a block, from the palette, or by pressing Tab over the canvas.
             </p>
           </div>
           {general.length > 0 ? (
             <div className="space-y-2">
-              <div className="text-xs font-medium text-neutral-400">This workflow</div>
+              <GroupLabel>This workflow</GroupLabel>
               <ProblemList
                 problems={general}
                 onPick={(problem) => problem.nodeId && onSelectNode(problem.nodeId)}
@@ -524,20 +524,24 @@ export const Inspector: React.FC<InspectorProps> = ({
           ) : null}
           {/* Keyboard shortcuts mean nothing without a keyboard and a pointer that hovers. */}
           <div className="space-y-2 [.wf-touch_&]:hidden">
-            <div className="text-xs font-medium text-neutral-400">Shortcuts</div>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-micro text-neutral-500">
+            <GroupLabel>Shortcuts</GroupLabel>
+            <dl className="space-y-1.5 text-xs text-neutral-400">
               {[
-                ["Tab", "add a block at the pointer"],
-                ["⌘/Ctrl C · V · D", "copy · paste · duplicate"],
-                ["⌘/Ctrl Z · ⇧Z", "undo · redo"],
-                ["Arrows", "nudge (⇧ ×10)"],
-                ["Delete", "remove the selection"],
-                ["Shift-drag", "select an area"]
+                [["Tab"], "Add a block at the pointer"],
+                [["⌘/Ctrl", "C"], "Copy (V pastes, D duplicates)"],
+                [["⌘/Ctrl", "Z"], "Undo (⇧ redoes)"],
+                [["Arrows"], "Nudge (⇧ by 10)"],
+                [["Delete"], "Remove the selection"],
+                [["⇧", "Drag"], "Select an area"]
               ].map(([keys, text]) => (
-                <React.Fragment key={keys}>
-                  <dt className="font-medium text-neutral-400">{keys}</dt>
+                <div key={text as string} className="flex items-center justify-between gap-3">
                   <dd>{text}</dd>
-                </React.Fragment>
+                  <dt className="flex shrink-0 gap-1">
+                    {(keys as string[]).map((key) => (
+                      <Kbd key={key}>{key}</Kbd>
+                    ))}
+                  </dt>
+                </div>
               ))}
             </dl>
           </div>
@@ -564,61 +568,34 @@ export const Inspector: React.FC<InspectorProps> = ({
           touch
         )}
       >
-        <div className="shrink-0 border-b border-neutral-800 px-3 pb-2.5 pt-3 short:pb-2 short:pt-2">
-          <div className="flex items-start gap-2.5">
-            <div className="pt-0.5">
+        <div className="shrink-0 border-b border-neutral-800/70 px-4 pb-3 pt-3 short:pb-2 short:pt-2">
+          <div className="flex items-start gap-1.5">
+            <span className="mr-1 mt-0.5">
               <BlockTile type={node.type} agent={blockAgent(node)} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <NameField key={node.id} editor={editor} node={node} workflow={workflow} readOnly={readOnly} />
+              <p className="line-clamp-2 px-1.5 text-xs text-neutral-400 [overflow-wrap:anywhere]" title={summary || undefined}>
+                <span className="text-neutral-300">{entry.title}</span>
+                {summary ? ` · ${summary}` : null}
+              </p>
             </div>
-            <NameField key={node.id} editor={editor} node={node} workflow={workflow} readOnly={readOnly} />
-            <IconButton label="Close the inspector" onClick={onClose}>
-              <X size={15} />
-            </IconButton>
+            <span className="-mr-2 flex shrink-0 items-center gap-1">
+              <HelpTip label={`the ${entry.title} block`} align="end">
+                <BlockGuide type={node.type} />
+                {referable ? (
+                  <div className="space-y-1">
+                    <p>Blocks after it read its output as</p>
+                    <CopyChip text={outputReference(node.name)} />
+                  </div>
+                ) : null}
+              </HelpTip>
+              <IconButton label="Close the inspector" onClick={onClose}>
+                <X size={15} />
+              </IconButton>
+            </span>
           </div>
-          <div className="mt-1.5 flex items-start gap-1.5 pl-[42px]">
-            <p className="min-w-0 flex-1 break-words text-micro leading-4 text-neutral-500">
-              <span className="font-medium text-neutral-300">{entry.title}</span>
-              {summary ? ` · ${summary}` : null}
-            </p>
-            <HelpTip label={`the ${entry.title} block`} align="end" className="mt-px">
-              <BlockGuide type={node.type} />
-              {referable ? (
-                <div className="space-y-1">
-                  <p>Blocks after it read its output as</p>
-                  <CopyChip text={outputReference(node.name)} />
-                </div>
-              ) : null}
-            </HelpTip>
-          </div>
-          {node.disabled || hasPin ? (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-[42px]">
-              {node.disabled ? (
-                <button
-                  type="button"
-                  onClick={() => revealField("disabled")}
-                  title="Runs skip this block — change it under Run behaviour"
-                  className={cn("inline-flex items-center rounded-full [.wf-touch_&]:min-h-9", FOCUS_RING)}
-                >
-                  <Pill tone="warn">
-                    <Power size={10} aria-hidden />
-                    Disabled
-                  </Pill>
-                </button>
-              ) : null}
-              {hasPin && node.type !== "note" ? (
-                <button
-                  type="button"
-                  onClick={() => setTab("data")}
-                  title="It has a pinned output — see it on the Data tab"
-                  className={cn("inline-flex items-center rounded-full [.wf-touch_&]:min-h-9", FOCUS_RING)}
-                >
-                  <Pill tone="info">
-                    <Pin size={10} aria-hidden />
-                    Pinned output
-                  </Pill>
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+          <DisabledNotice readOnly={readOnly} />
           {node.type !== "note" ? (
             <Segmented
               label="Inspector tab"
@@ -641,6 +618,11 @@ export const Inspector: React.FC<InspectorProps> = ({
                   label: (
                     <>
                       Data
+                      {hasPin ? (
+                        <span className="inline-flex text-info" title="It has a pinned output">
+                          <Pin size={11} aria-label="Pinned output" />
+                        </span>
+                      ) : null}
                       <ProblemBadge problems={dataCounts} />
                     </>
                   )
@@ -657,7 +639,6 @@ export const Inspector: React.FC<InspectorProps> = ({
         >
           {tab === "settings" || node.type === "note" ? (
             <ReadOnlyFieldset key={node.id} readOnly={readOnly} className="min-w-0">
-              <DisabledNotice />
               <SettingsFor type={node.type} />
               {node.type !== "note" ? <CommonSettings /> : null}
             </ReadOnlyFieldset>

@@ -243,12 +243,13 @@ describe("the List view", () => {
     const toggle = doc().querySelector('[data-testid="view-toggle"]')!;
     assert.ok(classes(toggle.parentElement).has("shrink-0"));
 
-    // Filters, sort and Clear: one line under the search on a phone (flowing beside it when wide).
+    // Filters, sort and Clear: one line, which scrolls sideways where it does not fit.
     const sort = doc().querySelector('[role="radiogroup"][aria-label="Sort"]')!;
     assert.ok(classes(sort).has("flex-nowrap"));
     const line = sort.parentElement!;
     assert.ok(line.contains(doc().querySelector('[role="group"][aria-label="Filters"]')));
-    for (const name of ["[@container(width>=40rem)]:contents", "basis-full", "[@container(width<40rem)]:flex-nowrap", "[@container(width<40rem)]:overflow-x-auto"]) assert.ok(classes(line).has(name), name);
+    assert.ok(classes(line).has("overflow-x-auto"));
+    assert.ok(!classes(line).has("flex-wrap"));
   });
 
   it("searches 250 ms after typing, explains each hit, and pages with the cursor", async () => {
@@ -371,6 +372,19 @@ describe("the List view", () => {
     assert.match(text(), /First page entry.*Second page entry/);
   });
 
+  it("heads the plain list by when its entries were saved, once per stretch of time", async (t) => {
+    t.mock.method(Date, "now", () => Date.parse("2026-10-27T12:00:00.000Z"));
+    const saved = [Date.now() - 60_000, Date.now() - 3 * DAY, Date.now() - 4 * DAY, Date.parse("2026-03-10T12:00:00.000Z"), Date.parse("2025-03-10T12:00:00.000Z")];
+    await show({
+      listKnowledgeEntries: async (): Promise<KnowledgeEntriesResponse> => ({
+        entries: saved.map((at, i) => summary({ id: `ke_saved00000${i}`, title: `Entry ${i}`, savedAt: new Date(at).toISOString() })),
+        nextCursor: null
+      })
+    });
+    const rows = [...doc().querySelectorAll('ul[aria-label="Entries"] > li')].map((li) => (li.getAttribute("role") === "presentation" ? li.textContent : /Entry \d/.exec(li.textContent!)![0]));
+    assert.deepEqual(rows, ["Saved today", "Entry 0", "Saved in the last week", "Entry 1", "Entry 2", "Saved in March", "Entry 3", "Saved in March 2025", "Entry 4"]);
+  });
+
   it("moves between results with ↑/↓, opens with the card, and Esc clears the box", async () => {
     await show(
       {
@@ -425,9 +439,8 @@ describe("the List view", () => {
     const authors = doc().querySelector('[role="dialog"][aria-label="Filter by author"]')!;
     assert.match(authors.textContent!, /Om Patel \(@om_patel5\)\s*3/);
 
-    // Sorting is newest-first only, until searching.
-    const sort = doc().querySelector('[role="radiogroup"][aria-label="Sort"]')!;
-    assert.deepEqual([...sort.querySelectorAll("button")].map((b) => b.textContent), ["Newest"]);
+    // Sorting is newest-first only, until searching: no choice, no control.
+    assert.equal(doc().querySelector('[role="radiogroup"][aria-label="Sort"]'), null);
 
     await click(buttonNamed("Clear"));
     assert.deepEqual(current, EMPTY);

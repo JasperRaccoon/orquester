@@ -7,6 +7,7 @@ import type { ChatImageItem } from "../../images/chat-image";
 import { ChatImageLightbox } from "../../images/ChatImageLightbox";
 import { ChatImageView } from "../../images/ChatImageView";
 import { useChatHost } from "../../chat-host";
+import { ActivityPulse } from "../../../ui/activity-pulse";
 import { ShimmerText } from "../../primitives";
 import { useTimelineRowContext } from "../context";
 
@@ -51,10 +52,9 @@ export function ImageRow({
       : undefined;
 
   return (
-    // `px-1`: the assistant text's own inset, so the images line up with the reply.
-    <figure className="m-0 px-1">
+    <figure className="m-0">
       {row.image.title !== undefined ? (
-        <figcaption className="mb-1.5 text-sm text-neutral-300 [overflow-wrap:anywhere]">{row.image.title}</figcaption>
+        <figcaption className="mb-2 text-ui font-medium text-neutral-200 [overflow-wrap:anywhere]">{row.image.title}</figcaption>
       ) : null}
       <div
         className={cn(
@@ -66,7 +66,7 @@ export function ImageRow({
           <div key={item.key} className={cn("min-w-0", single && "max-w-full")}>
             <ChatImageView item={item} layout={single ? "single" : "grid"} onOpen={() => setOpen(index)} />
             {item.caption !== undefined ? (
-              <p className={cn("mt-1 text-xs text-neutral-400 [overflow-wrap:anywhere]", !single && "line-clamp-2")} title={item.caption}>
+              <p className={cn("mt-1.5 text-xs text-neutral-400 [overflow-wrap:anywhere]", !single && "line-clamp-2")} title={item.caption}>
                 {item.caption}
               </p>
             ) : null}
@@ -98,20 +98,20 @@ export function ImagePendingRow(): React.ReactElement {
   const useApprovalPending = useChatHost().useToolApprovalPending ?? useNoApprovalPending;
   const awaitingApproval = useApprovalPending(sessionId, GENERATE_IMAGE_TOOL_NAME);
   return (
-    <div className="px-1">
+    <div>
       <div
         role="status"
-        className={cn(
-          "flex aspect-square w-full max-w-64 items-center justify-center rounded-md border border-neutral-800 bg-neutral-900/60",
-          !awaitingApproval && "motion-safe:animate-pulse"
-        )}
+        className="flex aspect-square w-full max-w-64 flex-col items-center justify-center gap-3 rounded-lg bg-neutral-900"
       >
         {awaitingApproval ? (
-          <span className="text-xs text-neutral-400">Waiting for approval…</span>
+          <span className="text-ui text-neutral-300">Waiting for approval…</span>
         ) : (
-          <ShimmerText live className="text-xs">
-            Generating image…
-          </ShimmerText>
+          <>
+            <ActivityPulse size={18} />
+            <ShimmerText live className="text-ui">
+              Generating image…
+            </ShimmerText>
+          </>
         )}
       </div>
     </div>

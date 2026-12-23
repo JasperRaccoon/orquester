@@ -1,14 +1,14 @@
-import React, { useEffect, useState } from "react";
-import { Check, CheckCircle2, Copy, Laptop, Loader2, Network, Plus, RefreshCw, Trash2 } from "lucide-react";
+import React, { useState } from "react";
+import { Check, Laptop, Loader2, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
 import type { BoxSummary, ByoMachineKind, ByoPairingResponse } from "@orquester/api";
 
-import { copyText } from "../../../lib/clipboard";
 import { useAppStore } from "../../../store/app";
 import { boxesErrorText } from "../../../lib/boxes/errors";
 import { useNow } from "../../../lib/boxes/hooks";
 import { addByoMachine, newByoPairing, removeByoMachine, useBoxes, useBoxesLoaded } from "../../../lib/boxes/store";
-import { Button, ConfirmDialog, Input, Modal, ModalCloseButton } from "../../ui";
-import { Badge, EmptyState, FormField, Notice, SegmentedControl, SettingsSection } from "../../settings/primitives";
+import { ActivityPulse, Button, ConfirmDialog, Input, Modal, ModalCloseButton } from "../../ui";
+import { EmptyState, FormField, Notice, RowsSkeleton, SegmentedControl, SettingsSection } from "../../settings/primitives";
+import { CopyBlock, StateBadge } from "./bits";
 import {
   byoKindOf,
   byoMachines,
@@ -52,22 +52,20 @@ export const ByoMachinesCard: React.FC = () => {
   return (
     <SettingsSection
       title="Your machines"
-      description="Pair an always-on Mac, Linux or Windows machine you own. It is free, projects and approved agent chats can use it, and Orquester never deletes it."
+      description="An always-on Mac, Linux or Windows machine you own, for projects and for the agent chats you approve. Free, and never deleted."
       actions={
-        <Button size="sm" variant="outline" onClick={() => setDialog({ pairing: null })}>
+        <Button size="sm" variant="secondary" onClick={() => setDialog({ pairing: null })}>
           <Plus size={12} /> Add your machine
         </Button>
       }
     >
       {!loaded ? (
-        <div className="flex items-center gap-2 px-4 py-6 text-sm text-neutral-500">
-          <Loader2 size={14} className="animate-spin" /> Loading machines…
-        </div>
+        <RowsSkeleton rows={2} icon label="Loading machines" />
       ) : machines.length === 0 ? (
         <EmptyState
           icon={<Laptop size={18} />}
           title="No machines yet"
-          description="Add a Mac mini, a Linux server or a Windows PC you keep running: one command on it pairs it with this server."
+          description="One command on it pairs it with this server."
         />
       ) : (
         <ul aria-label="Your machines" className="divide-y divide-neutral-800/80">
@@ -106,21 +104,37 @@ const MachineRow: React.FC<{ box: BoxSummary; now: number; onPairing: (pairing: 
 
   return (
     <li className="space-y-2 px-4 py-3">
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5">
-        <div className="min-w-0 flex-1 basis-56">
-          <p className="truncate text-sm text-neutral-100" title={name}>
-            {name}
-          </p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-neutral-800/70 text-neutral-300">
+          <Laptop size={16} />
+        </span>
+        <div className="min-w-0 flex-1 basis-40">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <p className="min-w-0 truncate text-ui font-medium text-neutral-100 max-sm:text-sm" title={name}>
+              {name}
+            </p>
+            <StateBadge tone={status.tone} title={status.title}>
+              {status.label}
+            </StateBadge>
+          </div>
           <p className="truncate text-xs text-neutral-500">{byoSubline(box)}</p>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <Badge tone={status.tone} title={status.title ?? undefined}>
-            {status.label}
-          </Badge>
+        <div className="-mr-2 ml-auto flex shrink-0 flex-wrap items-center">
+          {box.state !== "pairing" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`Open ${name} in Settings → Machines`}
+              title="What agents may do on it, device simulators included (Settings → Machines)"
+              onClick={() => openSettings("machines")}
+            >
+              <SlidersHorizontal size={12} /> Access
+            </Button>
+          )}
           {box.state === "pairing" && (
             <Button
               size="sm"
-              variant="outline"
+              variant="ghost"
               disabled={busy !== null}
               aria-label={`New pairing command for ${name}`}
               onClick={() => void run("pairing", async () => onPairing(await newByoPairing(api!, box.id)), "Could not make a new pairing command.")}
@@ -129,25 +143,13 @@ const MachineRow: React.FC<{ box: BoxSummary; now: number; onPairing: (pairing: 
             </Button>
           )}
           {canRemoveMachine(box) && (
-            <Button size="sm" variant="outline" disabled={busy !== null} aria-label={`Remove ${name}`} onClick={() => setConfirm(true)}>
-              {busy === "remove" ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />} {box.state === "pairing" ? "Cancel" : "Remove"}
+            <Button size="sm" variant="ghost" disabled={busy !== null} aria-label={`Remove ${name}`} onClick={() => setConfirm(true)}>
+              {busy === "remove" && <Loader2 size={12} className="animate-spin" />}
+              {box.state === "pairing" ? "Cancel" : "Remove"}
             </Button>
           )}
         </div>
       </div>
-      {box.state !== "pairing" && (
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-neutral-500">
-          Device simulators, and what agents may do on {name}, are set in Settings → Machines.
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 rounded text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
-            aria-label={`Open ${name} in Settings → Machines`}
-            onClick={() => openSettings("machines")}
-          >
-            <Network size={12} /> Machines
-          </button>
-        </p>
-      )}
       {notice && <p className="text-xs text-neutral-400">{notice}</p>}
       {error && <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">{error}</p>}
       <ConfirmDialog
@@ -213,8 +215,8 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
   return (
     <Modal open onClose={onClose} className="max-w-xl">
       <div className="flex min-h-0 w-full flex-col">
-        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 px-4">
-          <span className="min-w-0 truncate text-sm font-medium text-neutral-100">
+        <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-1 pt-3">
+          <span className="min-w-0 truncate text-read font-semibold text-neutral-50">
             {pairing ? `Pair ${pairing.box.byo?.name ?? "your machine"}` : "Add your machine"}
           </span>
           <ModalCloseButton onClose={onClose} />
@@ -255,16 +257,20 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
             </>
           ) : (
             <>
-              <PairingCommand command={pairing.command} windows={pairing.box.kind === "windows"} />
-              <p className="text-xs leading-relaxed text-neutral-500">{pairingHint(byoKindOf(pairing.box.kind))}</p>
+              <CopyBlock
+                label={pairing.box.kind === "windows" ? "Run this in PowerShell as Administrator on the PC" : "Run this on the machine"}
+                ariaLabel="Copy the pairing command"
+                text={pairing.command}
+              />
+              <p className="text-xs text-pretty text-neutral-400">{pairingHint(byoKindOf(pairing.box.kind))}</p>
               {phase?.kind === "waiting" && (
                 <p className="flex items-center gap-2 text-xs text-neutral-400" role="status">
-                  <Loader2 size={12} className="animate-spin" /> Waiting for the machine… The command works once, for {phase.expiresInMinutes} more min.
+                  <ActivityPulse size={10} /> Waiting for the machine. The command works once, for {phase.expiresInMinutes} more min.
                 </p>
               )}
               {phase?.kind === "downloaded" && (
                 <p className="flex items-center gap-2 text-xs text-neutral-400" role="status">
-                  <Loader2 size={12} className="animate-spin" /> The machine fetched the script; waiting for orq-agent to connect…
+                  <ActivityPulse size={10} /> The machine fetched the script; waiting for orq-agent to connect.
                 </p>
               )}
               {phase?.kind === "connected" && (
@@ -297,15 +303,14 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
                 {phase?.kind === "expired" && (
                   <Button
                     size="sm"
-                    variant="outline"
                     disabled={busy !== null}
                     onClick={() => void act("renew", async () => setPairing(await newByoPairing(api!, pairing.box.id)), "Could not make a new command.")}
                   >
                     {busy === "renew" ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} New command
                   </Button>
                 )}
-                <Button size="sm" variant={phase?.kind === "connected" ? "default" : "outline"} onClick={onClose}>
-                  {phase?.kind === "connected" ? <CheckCircle2 size={12} /> : null} {phase?.kind === "connected" ? "Done" : "Close"}
+                <Button size="sm" variant={phase?.kind === "connected" ? "default" : "secondary"} onClick={onClose}>
+                  {phase?.kind === "connected" ? <Check size={12} /> : null} {phase?.kind === "connected" ? "Done" : "Close"}
                 </Button>
               </div>
             </>
@@ -314,30 +319,5 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
         </div>
       </div>
     </Modal>
-  );
-};
-
-/** The one-line command, with Copy. */
-const PairingCommand: React.FC<{ command: string; windows: boolean }> = ({ command, windows }) => {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 text-xs font-medium text-neutral-300">
-          {windows ? "Run this in PowerShell as Administrator on the PC" : "Run this on the machine"}
-        </span>
-        <Button size="sm" variant="ghost" aria-label="Copy the pairing command" onClick={() => void copyText(command).then((ok) => setCopied(ok))}>
-          {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "Copied" : "Copy"}
-        </Button>
-      </div>
-      <pre className="max-h-48 overflow-auto overscroll-contain rounded-md border border-neutral-800 bg-neutral-950 px-3 py-2 text-micro leading-relaxed text-neutral-200">
-        <code>{command}</code>
-      </pre>
-    </div>
   );
 };

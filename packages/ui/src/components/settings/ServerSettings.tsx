@@ -1,14 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { Loader2, ShieldOff, X } from "lucide-react";
+import { Loader2, X } from "lucide-react";
 import { DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT, type DaemonConfig } from "@orquester/config";
 import { cn } from "../../lib/cn";
-import { Button, Input, Modal, PasswordVerify, Switch } from "../ui";
+import { Button, Input } from "../ui";
 import { useApi } from "../../context/orquester-context";
 import { useAppStore } from "../../store/app";
-import { Badge, FormField, Notice, SettingRow, SettingsPage, SettingsSection } from "./primitives";
-import { AuthSessionsSettings } from "./AuthSessionsSettings";
+import { Badge, FormField, InfoRow, Notice, RowsSkeleton, SettingRow, SettingsPage, SettingsSection, ToggleRow } from "./primitives";
 import { TailnetSettings } from "./TailnetSettings";
-import { SecondFactorSettings } from "./SecondFactorSettings";
 
 /** The editable slice of daemon.json, as the form holds it. */
 interface Draft {
@@ -50,10 +48,6 @@ export const ServerSettings: React.FC = () => {
   const connections = useAppStore((s) => s.connections);
   const activeId = useAppStore((s) => s.activeConnectionId);
   const isLocal = connections.find((c) => c.id === activeId)?.kind === "local";
-  const protectArchived = useAppStore((s) => s.protectArchived);
-  const setProtectArchived = useAppStore((s) => s.setProtectArchived);
-  const [confirmDisable, setConfirmDisable] = useState(false);
-  const [protectError, setProtectError] = useState<string | null>(null);
 
   // `saved` is the config as last read from / written to the daemon; `draft` is
   // the form. The save bar appears only while they differ.
@@ -64,8 +58,6 @@ export const ServerSettings: React.FC = () => {
   const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SaveResult | null>(null);
-  // Bumped when turning on two-step sign-in signs the other devices out, so their list reloads.
-  const [sessionsVersion, setSessionsVersion] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -173,239 +165,182 @@ export const ServerSettings: React.FC = () => {
     }
   };
 
-  const changeProtect = (enabled: boolean) => {
-    setProtectError(null);
-    setProtectArchived(enabled).catch(() => setProtectError("Could not change archived-data protection."));
-  };
-
-  const placeholder = loaded ? undefined : "Loading…";
-
   return (
-    <SettingsPage title="Server" description="Where the daemon keeps workspaces and how remote clients reach it.">
-      {(!isLocal || loadFailed) && (
-        <div className="space-y-2">
-          {!isLocal && (
-            <Notice tone="info" title="Read-only on this connection">
-              Server settings can only be changed from the local app (unix socket). Connected over HTTP they are
-              read-only — except “Protect archived data”, two-step sign-in and API tokens, which have their own
-              endpoints and can be changed from any client.
-            </Notice>
-          )}
-          {loadFailed && <Notice tone="danger">Could not load daemon config.</Notice>}
-        </div>
-      )}
+    <SettingsPage title="Server" description="Where workspaces live, and how other devices reach this server.">
+      {loadFailed && <Notice tone="danger">Could not read the server's settings.</Notice>}
 
-      <SettingsSection title="Storage">
-        <SettingRow
-          stacked
-          label="Workspaces directory"
-          htmlFor="server-workspaces-dir"
-          description={
-            <>
-              The root folder every workspace lives in. Supports <code className="text-neutral-400">$userhome</code>{" "}
-              and <code className="text-neutral-400">$appdir</code>; existing workspaces are not moved.
-            </>
-          }
+      {!loaded ? (
+        !loadFailed && (
+          <SettingsSection title="Remote access">
+            <RowsSkeleton rows={3} label="Loading server settings" />
+          </SettingsSection>
+        )
+      ) : !isLocal ? (
+        // Over HTTP the daemon refuses changes, so there is nothing to fill in: just the facts.
+        <SettingsSection
+          title="Storage and remote access"
+          description="Change these in the desktop app on the server itself, or in its daemon.json."
         >
-          <Input
-            id="server-workspaces-dir"
-            className="font-mono text-xs"
-            spellCheck={false}
-            autoComplete="off"
-            value={draft.workspacesDir}
-            placeholder={placeholder}
-            disabled={!editable}
-            onChange={(e) => edit({ workspacesDir: e.target.value })}
+          <InfoRow label="Workspaces directory" mono value={saved.workspacesDir} />
+          <InfoRow
+            label="Remote access"
+            value={
+              saved.httpEnabled ? (
+                <>
+                  On, at{" "}
+                  <span className="font-mono text-xs">
+                    {saved.host}:{saved.port}
+                  </span>
+                </>
+              ) : (
+                "Off"
+              )
+            }
           />
-        </SettingRow>
-      </SettingsSection>
-
-      <SettingsSection
-        title="Remote access"
-        description="Expose the daemon over HTTP to the web app and other clients. Every request is token-gated."
-        actions={
-          saved &&
-          (saved.httpEnabled ? (
-            <Badge tone="ok">
-              Listening on {saved.host}:{saved.port}
-            </Badge>
-          ) : (
-            <Badge>Off</Badge>
-          ))
-        }
-      >
-        <SettingRow label="External HTTP access" description="Serve remote clients in addition to the local socket.">
-          <Switch
-            label="External HTTP access"
-            checked={draft.httpEnabled}
-            disabled={!editable}
-            onChange={(httpEnabled) => {
-              edit({ httpEnabled });
-              // The password field hides with the rest; don't send what can't be seen.
-              if (!httpEnabled) setPassword("");
-            }}
-          />
-        </SettingRow>
-
-        {draft.httpEnabled && (
-          <>
-            <div className="grid gap-3 px-4 py-3.5 sm:grid-cols-[minmax(0,1fr)_8rem]">
-              <FormField
-                label="Host"
-                htmlFor="server-http-host"
-                hint={
-                  <>
-                    <code>127.0.0.1</code> behind a reverse proxy; <code>0.0.0.0</code> for every interface.
-                  </>
-                }
-              >
-                <Input
-                  id="server-http-host"
-                  className="font-mono text-xs"
-                  spellCheck={false}
-                  autoComplete="off"
-                  value={draft.host}
-                  placeholder={DEFAULT_HTTP_HOST}
-                  disabled={!editable}
-                  onChange={(e) => edit({ host: e.target.value })}
-                />
-              </FormField>
-              <FormField label="Port" htmlFor="server-http-port">
-                <Input
-                  id="server-http-port"
-                  className={cn("font-mono text-xs tabular-nums", portError && "border-danger")}
-                  inputMode="numeric"
-                  autoComplete="off"
-                  aria-invalid={portError || undefined}
-                  value={draft.port}
-                  placeholder={String(DEFAULT_HTTP_PORT)}
-                  disabled={!editable}
-                  onChange={(e) => edit({ port: e.target.value })}
-                />
-              </FormField>
-            </div>
-
+          <InfoRow label="Password" value={passwordSet ? "Set" : "Not set"} />
+        </SettingsSection>
+      ) : (
+        <>
+          <SettingsSection title="Storage" scope="server">
             <SettingRow
               stacked
-              htmlFor="server-http-password"
-              label={
-                <span className="inline-flex items-center gap-2">
-                  Password
-                  {loaded && (passwordSet ? <Badge tone="ok">Set</Badge> : <Badge tone="warn">Not set</Badge>)}
-                </span>
-              }
+              label="Workspaces directory"
+              htmlFor="server-workspaces-dir"
               description={
-                passwordSet
-                  ? "Leave blank to keep the current password. At least 8 characters. A new password signs every device out."
-                  : "Required to turn on remote access. At least 8 characters."
+                <>
+                  Existing workspaces are not moved. <code className="font-mono text-neutral-300">$userhome</code> and{" "}
+                  <code className="font-mono text-neutral-300">$appdir</code> work here.
+                </>
               }
             >
               <Input
-                id="server-http-password"
-                type="password"
-                // Never let the browser fill a saved login in here: that would
-                // silently mark the form dirty with someone else's password.
-                autoComplete="new-password"
-                data-1p-ignore=""
-                data-lpignore="true"
-                className={cn(passwordTooShort && "border-danger")}
-                aria-invalid={passwordTooShort || undefined}
-                placeholder={passwordSet ? "••••••••" : "New password"}
-                value={password}
+                id="server-workspaces-dir"
+                className="font-mono text-xs"
+                spellCheck={false}
+                autoComplete="off"
+                value={draft.workspacesDir}
                 disabled={!editable}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  setResult(null);
-                }}
+                onChange={(e) => edit({ workspacesDir: e.target.value })}
               />
             </SettingRow>
-          </>
-        )}
+          </SettingsSection>
 
-        {isLocal && transportDirty && (
-          <div className="px-4 py-3">
-            <Notice tone="warn">
-              Saving restarts the HTTP listener: connected remote clients drop and reconnect with the new settings.
-            </Notice>
-          </div>
-        )}
-      </SettingsSection>
+          <SettingsSection title="Remote access" scope="server">
+            <ToggleRow
+              label="External HTTP access"
+              description="Serves the web app and other devices, behind a password."
+              checked={draft.httpEnabled}
+              disabled={!editable}
+              onChange={(httpEnabled) => {
+                edit({ httpEnabled });
+                // The password field hides with the rest; don't send what can't be seen.
+                if (!httpEnabled) setPassword("");
+              }}
+            >
+              {saved.httpEnabled && draft.httpEnabled && (
+                <Badge tone="ok">
+                  {saved.host}:{saved.port}
+                </Badge>
+              )}
+            </ToggleRow>
+
+            {draft.httpEnabled && (
+              <>
+                <div className="grid gap-3 px-4 py-3.5 sm:grid-cols-[minmax(0,1fr)_8rem]">
+                  <FormField
+                    label="Host"
+                    htmlFor="server-http-host"
+                    hint={
+                      <>
+                        <code className="font-mono text-neutral-300">127.0.0.1</code> behind a reverse proxy,{" "}
+                        <code className="font-mono text-neutral-300">0.0.0.0</code> for every interface.
+                      </>
+                    }
+                  >
+                    <Input
+                      id="server-http-host"
+                      className="font-mono text-xs"
+                      spellCheck={false}
+                      autoComplete="off"
+                      value={draft.host}
+                      placeholder={DEFAULT_HTTP_HOST}
+                      disabled={!editable}
+                      onChange={(e) => edit({ host: e.target.value })}
+                    />
+                  </FormField>
+                  <FormField label="Port" htmlFor="server-http-port">
+                    <Input
+                      id="server-http-port"
+                      className={cn("font-mono text-xs tabular-nums", portError && "border-danger")}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      aria-invalid={portError || undefined}
+                      value={draft.port}
+                      placeholder={String(DEFAULT_HTTP_PORT)}
+                      disabled={!editable}
+                      onChange={(e) => edit({ port: e.target.value })}
+                    />
+                  </FormField>
+                </div>
+
+                <SettingRow
+                  stacked
+                  htmlFor="server-http-password"
+                  label="Password"
+                  description={
+                    passwordSet
+                      ? "Leave blank to keep the current one. A new password signs every device out."
+                      : "Needed to turn on remote access. At least 8 characters."
+                  }
+                >
+                  <Input
+                    id="server-http-password"
+                    type="password"
+                    // Never let the browser fill a saved login in here: that would
+                    // silently mark the form dirty with someone else's password.
+                    autoComplete="new-password"
+                    data-1p-ignore=""
+                    data-lpignore="true"
+                    className={cn(passwordTooShort && "border-danger")}
+                    aria-invalid={passwordTooShort || undefined}
+                    placeholder={passwordSet ? "••••••••" : "New password"}
+                    value={password}
+                    disabled={!editable}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setResult(null);
+                    }}
+                  />
+                </SettingRow>
+              </>
+            )}
+          </SettingsSection>
+        </>
+      )}
 
       {/* Tailscale's https://….ts.net address for the remote transport, and shared dev-server previews. */}
       <TailnetSettings />
 
-      {(!isLocal || saved?.httpEnabled || passwordSet) && (
-        <>
-          <SecondFactorSettings onSessionsChanged={() => setSessionsVersion((v) => v + 1)} />
-          <AuthSessionsSettings reloadSignal={sessionsVersion} remoteAccessOn={saved?.httpEnabled ?? !isLocal} />
-        </>
-      )}
-
-      <SettingsSection title="Security">
-        <SettingRow
-          label={
-            <span className="inline-flex items-center gap-2">
-              Protect archived data
-              {!isLocal && <Badge tone="info">Editable from any client</Badge>}
-            </span>
-          }
-          description="Ask for the password before showing archived workspaces and projects. Other open clients pick the change up on their next connect."
-        >
-          <Switch
-            label="Protect archived data"
-            checked={protectArchived}
-            onChange={(next) => {
-              if (next) {
-                changeProtect(true);
-              } else {
-                // Retype-to-disable (spec decision #6): the curtain must not be
-                // one-click removable on an unattended open session.
-                setConfirmDisable(true);
-              }
-            }}
-          />
-        </SettingRow>
-        {protectError && (
-          <div className="px-4 py-3">
-            <Notice tone="danger">{protectError}</Notice>
-          </div>
-        )}
-      </SettingsSection>
-
       {isLocal && (dirty || result) && (
-        <div className="sticky bottom-0 z-10 space-y-2 pt-2">
-          {result && (
-            <div className="rounded-lg bg-neutral-900">
-              <Notice
-                tone={result.tone}
-                title={result.title}
-                action={
-                  <button
-                    type="button"
-                    aria-label="Dismiss"
-                    onClick={() => setResult(null)}
-                    className="rounded p-1 text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:p-2.5"
-                  >
-                    <X size={13} />
-                  </button>
-                }
-              >
-                {result.detail && <p>{result.detail}</p>}
-              </Notice>
-            </div>
-          )}
-          {dirty && (
+        // Sticky measures from inside the scroller's padding, which only the desktop pane has.
+        <div className="sticky bottom-3 z-10 md:-bottom-3 animate-rise motion-reduce:animate-none">
+          {dirty ? (
             <div
               role="region"
               aria-label="Unsaved changes"
               className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-neutral-700 bg-neutral-900 px-4 py-2.5 shadow-lg"
             >
               <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-2 text-sm text-neutral-200">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />
-                  Unsaved changes
-                </p>
-                {blocker && <p className="mt-0.5 text-xs text-warn">{blocker}</p>}
+                <p className="text-ui font-medium text-neutral-100">Unsaved changes</p>
+                {blocker ? (
+                  <p className="text-xs text-warn">{blocker}</p>
+                ) : result?.tone === "danger" ? (
+                  <p role="alert" className="text-xs text-danger">
+                    {result.title}: {result.detail}
+                  </p>
+                ) : (
+                  transportDirty && <p className="text-xs text-neutral-400">{draft.httpEnabled ? "Saving reconnects remote devices." : "Saving disconnects remote devices."}</p>
+                )}
               </div>
               <div className="ml-auto flex items-center gap-2">
                 <Button size="sm" variant="ghost" disabled={busy} onClick={discard}>
@@ -417,36 +352,30 @@ export const ServerSettings: React.FC = () => {
                 </Button>
               </div>
             </div>
+          ) : (
+            result && (
+              <div role="status" className="rounded-lg bg-neutral-950 shadow-lg">
+                <Notice
+                  tone={result.tone}
+                  title={result.title}
+                  action={
+                    <button
+                      type="button"
+                      aria-label="Dismiss"
+                      onClick={() => setResult(null)}
+                      className="rounded p-1 text-neutral-400 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:p-2.5"
+                    >
+                      <X size={13} />
+                    </button>
+                  }
+                >
+                  {result.detail && <p>{result.detail}</p>}
+                </Notice>
+              </div>
+            )
           )}
         </div>
       )}
-
-      <Modal open={confirmDisable} onClose={() => setConfirmDisable(false)} className="max-w-sm">
-        <div className="w-full space-y-3 overflow-y-auto overscroll-contain p-5 max-sm:p-4">
-          <div className="flex items-start gap-3">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-warn-soft/40 text-warn">
-              <ShieldOff size={15} />
-            </span>
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-neutral-100">Turn off archived-data protection</p>
-              <p className="mt-0.5 text-xs leading-relaxed text-neutral-500">
-                Archived workspaces and projects will show without asking for the password.
-              </p>
-            </div>
-          </div>
-          <div className="-mx-2">
-            <PasswordVerify
-              autoFocus
-              message="Retype your password to turn this off."
-              onCancel={() => setConfirmDisable(false)}
-              onVerified={() => {
-                setConfirmDisable(false);
-                changeProtect(false);
-              }}
-            />
-          </div>
-        </div>
-      </Modal>
     </SettingsPage>
   );
 };

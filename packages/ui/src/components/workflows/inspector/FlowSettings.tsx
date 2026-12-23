@@ -6,8 +6,8 @@
  * and focuses it.
  */
 
-import React, { useId, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronRight, ExternalLink, Plus, Trash2 } from "lucide-react";
+import React, { useMemo, useRef, useState } from "react";
+import { ExternalLink, Plus, X } from "lucide-react";
 
 import {
   isValidTimeZone,
@@ -20,8 +20,7 @@ import {
 import { NOTE_COLORS } from "@orquester/config";
 
 import { cn } from "../../../lib/cn";
-import { isUnaryOperator, nodeSummary, RULE_OPERATOR_LABELS, ruleText } from "../../../lib/workflows/catalog-ui";
-import { formatMinutes } from "../../../lib/workflows/durations";
+import { isUnaryOperator, RULE_OPERATOR_LABELS } from "../../../lib/workflows/catalog-ui";
 import { blockGuideSection, guideItemText } from "../../../lib/workflows/guide-text";
 import {
   caseLabelNote,
@@ -41,11 +40,7 @@ import {
   DurationInput,
   Field,
   FOCUS_RING,
-  HelpTip,
   IconButton,
-  ProblemBadge,
-  RadioCards,
-  Section,
   Segmented,
   SelectInput,
   SmallButton,
@@ -56,6 +51,7 @@ import {
 } from "../ui/controls";
 import { GuideItems, GuideText } from "../ui/GuideText";
 import { timeZones } from "../WorkflowSettingsModal";
+import { ASIDE_BUTTON, FormSection, GroupLabel, Hint, Item, ITEM_NAME_INPUT, ItemIndex, ItemList, Messages, useMoveFocus } from "./form";
 import {
   ConfigField,
   fieldMessages,
@@ -108,20 +104,11 @@ const RulesGuide: React.FC = () => (
     <GuideItems items={WORKFLOW_RULE_GUIDE} termLabel={ruleTermLabel} />
     {OPERATOR_GROUPS.map((group) => (
       <section key={group.label} className="space-y-1">
-        <h4 className="text-micro font-semibold text-neutral-500">{group.label} checks</h4>
+        <h4 className="font-medium text-neutral-100">{group.label} checks</h4>
         <GuideItems items={group.ops.map((op) => ({ term: op, text: WORKFLOW_RULE_OPERATOR_GUIDE[op] }))} termLabel={ruleTermLabel} />
       </section>
     ))}
   </div>
-);
-
-const RulesHelp: React.FC = () => (
-  <span className="flex items-center gap-1 text-micro text-neutral-500">
-    How rules compare
-    <HelpTip label="how rules compare" align="end">
-      <RulesGuide />
-    </HelpTip>
-  </span>
 );
 
 /** Messages on a rule's `left` / `right`, and on the rule itself (anything else under it). */
@@ -134,13 +121,10 @@ function ruleMessages(problems: Parameters<typeof problemsAt>[0], field: string)
   return { left, right, rule: fieldMessages(rest, field) };
 }
 
-const Note: React.FC<{ error?: string | null; warning?: string | null }> = ({ error, warning }) => (
-  <>
-    {error ? <p className="text-micro leading-4 text-danger">{error}</p> : null}
-    {warning ? <p className="text-micro leading-4 text-warn">{warning}</p> : null}
-  </>
-);
-
+/**
+ * One check, read left to right: the value, then how it is compared and with
+ * what. The controls carry their names; the layout is the sentence.
+ */
 const RuleRow: React.FC<{
   rule: WorkflowRule;
   index: number;
@@ -149,89 +133,73 @@ const RuleRow: React.FC<{
   onChange: (rule: WorkflowRule) => void;
   onRemove: (() => void) | null;
 }> = ({ rule, index, count, field, onChange, onRemove }) => {
-  const { scope, problems } = useInspector();
+  const { scope, problems, readOnly } = useInspector();
   const messages = ruleMessages(problems, field);
   const unary = isUnaryOperator(rule.op);
   const name = count > 1 ? `Rule ${index + 1}` : "Rule";
-  const label = "pt-1.5 text-micro leading-4 text-neutral-500";
+  const numeric = rule.op === "gt" || rule.op === "gte" || rule.op === "lt" || rule.op === "lte";
   return (
-    <FieldAnchor field={field}>
-      <div className="space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/30 p-2.5">
-        {count > 1 ? (
-          <div className="-mt-0.5 flex items-center justify-between gap-2">
-            <span className="text-micro font-medium text-neutral-400">{name}</span>
-            {onRemove ? (
-              <IconButton label={`Remove rule ${index + 1}`} tone="danger" size="sm" onClick={onRemove}>
-                <Trash2 size={12} />
-              </IconButton>
-            ) : null}
-          </div>
-        ) : null}
-        <div className="grid grid-cols-[5.25rem_minmax(0,1fr)] items-start gap-x-2 gap-y-1.5">
-          <span className={label} aria-hidden>
-            Value
-          </span>
-          <FieldAnchor field={`${field}.left`} className="min-w-0 space-y-1">
-            <TemplateEditor
-              value={rule.left}
-              onChange={(left) => onChange({ ...rule, left })}
-              scope={scope}
-              ariaLabel={`${name}: value`}
-              placeholder="{{ input.status }}"
-              monospace
-              invalid={messages.left.error !== null}
-            />
-            <Note error={messages.left.error} warning={messages.left.warning} />
-          </FieldAnchor>
-          <span className={label} aria-hidden>
-            Check
-          </span>
-          <SelectInput
-            value={rule.op}
-            aria-label={`${name}: comparison`}
-            onValue={(op) => {
-              const next = op as RuleOperator;
-              if (isUnaryOperator(next)) {
-                const { right: _right, ...rest } = rule;
-                onChange({ ...rest, op: next });
-              } else onChange({ ...rule, op: next, right: rule.right ?? "" });
-            }}
-          >
-            {OPERATOR_GROUPS.map((group) => (
-              <optgroup key={group.label} label={group.label}>
-                {group.ops.map((op) => (
-                  <option key={op} value={op}>
-                    {RULE_OPERATOR_LABELS[op]}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </SelectInput>
-          {!unary ? (
-            <>
-              <span className={label} aria-hidden>
-                Compared with
-              </span>
-              <FieldAnchor field={`${field}.right`} className="min-w-0 space-y-1">
-                <TemplateEditor
-                  value={rule.right ?? ""}
-                  onChange={(right) => onChange({ ...rule, right })}
-                  scope={scope}
-                  ariaLabel={`${name}: compared with`}
-                  placeholder={rule.op === "matches" ? "^v\\d+" : rule.op === "gt" || rule.op === "gte" || rule.op === "lt" || rule.op === "lte" ? "0" : "value"}
-                  monospace
-                  invalid={messages.right.error !== null}
-                />
-                <Note error={messages.right.error} warning={messages.right.warning} />
-              </FieldAnchor>
-            </>
-          ) : null}
+    <FieldAnchor field={field} className="space-y-1.5">
+      <FieldAnchor field={`${field}.left`} className="flex min-w-0 items-start gap-1">
+        <div className="min-w-0 flex-1 space-y-1">
+          <TemplateEditor
+            value={rule.left}
+            onChange={(left) => onChange({ ...rule, left })}
+            scope={scope}
+            ariaLabel={`${name}: value`}
+            placeholder="{{ input.status }}"
+            invalid={messages.left.error !== null}
+          />
+          <Messages {...messages.left} />
         </div>
-        <p className="break-words text-micro leading-4 text-neutral-500">
-          Checks <code className="font-mono text-neutral-400">{ruleText(rule)}</code>
-        </p>
-        <Note error={messages.rule.error} warning={messages.rule.warning} />
+        {onRemove && !readOnly ? (
+          <IconButton
+            label={`Remove rule ${index + 1}`}
+            tone="danger"
+            onClick={onRemove}
+          >
+            <X size={14} aria-hidden />
+          </IconButton>
+        ) : null}
+      </FieldAnchor>
+      <div className={cn("flex items-start gap-1.5", onRemove && !readOnly && "pr-9 [.wf-touch_&]:pr-11")}>
+        <SelectInput
+          value={rule.op}
+          aria-label={`${name}: comparison`}
+          className={unary ? "min-w-0 flex-1" : "w-[42%] shrink-0"}
+          onValue={(op) => {
+            const next = op as RuleOperator;
+            if (isUnaryOperator(next)) {
+              const { right: _right, ...rest } = rule;
+              onChange({ ...rest, op: next });
+            } else onChange({ ...rule, op: next, right: rule.right ?? "" });
+          }}
+        >
+          {OPERATOR_GROUPS.map((group) => (
+            <optgroup key={group.label} label={group.label}>
+              {group.ops.map((op) => (
+                <option key={op} value={op}>
+                  {RULE_OPERATOR_LABELS[op]}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </SelectInput>
+        {!unary ? (
+          <FieldAnchor field={`${field}.right`} className="min-w-0 flex-1 space-y-1">
+            <TemplateEditor
+              value={rule.right ?? ""}
+              onChange={(right) => onChange({ ...rule, right })}
+              scope={scope}
+              ariaLabel={`${name}: compared with`}
+              placeholder={rule.op === "matches" ? "^v\\d+" : numeric ? "0" : "value"}
+              invalid={messages.right.error !== null}
+            />
+            <Messages {...messages.right} />
+          </FieldAnchor>
+        ) : null}
       </div>
+      <Messages {...messages.rule} />
     </FieldAnchor>
   );
 };
@@ -245,9 +213,9 @@ const RuleList: React.FC<{
   onRules: (rules: WorkflowRule[]) => void;
   onCombine: (combine: Combine) => void;
 }> = ({ rules, combine, fieldPrefix, lead, onRules, onCombine }) => (
-  <div className="space-y-2">
+  <div className="space-y-3">
     {rules.length > 1 ? (
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-neutral-400">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-ui text-neutral-300">
         <span>{lead}</span>
         <Segmented
           label={`${lead}: all or any rule`}
@@ -255,16 +223,22 @@ const RuleList: React.FC<{
           value={combine}
           onChange={onCombine}
           options={[
-            { id: "all", label: "all rules hold" },
-            { id: "any", label: "any rule holds" }
+            { id: "all", label: "All" },
+            { id: "any", label: "Any" }
           ]}
-          className="min-w-0 flex-1"
+          className="w-28 shrink-0"
         />
+        <span>{combine === "all" ? "of these hold" : "of these holds"}</span>
       </div>
     ) : null}
     {rules.map((rule, index) => (
       <React.Fragment key={index}>
-        {index > 0 ? <div className="pl-2 text-micro font-medium text-neutral-500">{combine === "all" ? "and" : "or"}</div> : null}
+        {index > 0 ? (
+          <div className="flex items-center gap-2 text-xs font-medium text-neutral-400">
+            {combine === "all" ? "and" : "or"}
+            <span aria-hidden className="h-px flex-1 bg-neutral-800/70" />
+          </div>
+        ) : null}
         <RuleRow
           rule={rule}
           index={index}
@@ -288,16 +262,14 @@ export const IfSettings: React.FC = () => {
   const combine = useFieldMessages("config.combine");
   return (
     <InspectorSection
-      title="Conditions"
+      title="Goes to True when"
       anchors={["config.rules", "config.combine"]}
-      defaultOpen
-      description="Goes to True when the conditions hold, otherwise to False."
-      summary={rulesSummary(config.combine, config.rules)}
-      aside={<RulesHelp />}
+      collapsible={false}
+      help={<RulesGuide />}
     >
       {combine.error || combine.warning ? (
         <FieldAnchor field="config.combine">
-          <Note error={combine.error} warning={combine.warning} />
+          <Messages {...combine} />
         </FieldAnchor>
       ) : null}
       <FieldAnchor field="config.rules">
@@ -305,7 +277,7 @@ export const IfSettings: React.FC = () => {
           rules={config.rules}
           combine={config.combine}
           fieldPrefix="config.rules"
-          lead="True when"
+          lead="When"
           onRules={(rules) => setConfig({ rules }, "rules")}
           onCombine={(value) => {
             if (value !== config.combine) setConfig({ combine: value }, "combine");
@@ -316,8 +288,8 @@ export const IfSettings: React.FC = () => {
   );
 };
 
-/** One Switch case: its number and label always shown, its rules folded away behind a one-line summary. */
-const CaseCard: React.FC<{
+/** One Switch case: its number and label always shown, its rules folded away behind what they check. */
+const CaseItem: React.FC<{
   entry: SwitchCase;
   index: number;
   labels: readonly string[];
@@ -330,79 +302,55 @@ const CaseCard: React.FC<{
 }> = ({ entry, index, labels, isNew, onLabel, onRules, onCombine, onMove, onRemove }) => {
   const field = `config.cases.${index}`;
   const [open, setOpen] = useRevealOpen([field], labels.length === 1 || isNew);
-  const counts = useSectionProblems([field]);
   const note = caseLabelNote(labels, index);
-  const bodyId = useId();
   const labelMessages = useFieldMessages(`${field}.label`);
   return (
     <FieldAnchor field={field}>
-      <div className="rounded-xl border border-neutral-800 bg-neutral-900/60">
-        <div className="flex items-center gap-1 py-1.5 pl-1 pr-1">
-          {/* Folding only changes the view, so it works on a read-only workflow too. */}
-          <ViewButton
-            aria-expanded={open}
-            aria-controls={open ? bodyId : undefined}
-            aria-label={`${open ? "Hide" : "Show"} the rules of case ${index + 1}`}
-            onClick={() => setOpen(!open)}
-            className={cn(
-              "flex h-6 shrink-0 items-center gap-1 rounded-md px-1 text-neutral-500 transition-colors hover:text-neutral-200 [.wf-touch_&]:h-10",
-              FOCUS_RING
-            )}
-          >
-            <ChevronRight
-              size={13}
-              aria-hidden
-              className={cn("transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")}
-            />
-            <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-info-soft/40 px-1 text-micro font-semibold tabular-nums text-info">
-              {index + 1}
-            </span>
-          </ViewButton>
-          <FieldAnchor field={`${field}.label`} className="min-w-0 flex-1">
+      <Item
+        lead={<ItemIndex>{index + 1}</ItemIndex>}
+        title={
+          <FieldAnchor field={`${field}.label`}>
             <TextInput
               value={entry.label}
               aria-label={`Case ${index + 1} label`}
               placeholder={`case ${index + 1}`}
               invalid={labelMessages.error !== null}
               onValue={onLabel}
-              className="h-7 border-transparent bg-transparent px-1.5 font-medium hover:border-neutral-800"
+              className={ITEM_NAME_INPUT}
             />
           </FieldAnchor>
-          <ProblemBadge problems={counts} />
-          <IconButton size="sm" label={`Move case ${index + 1} up`} disabled={index === 0} onClick={() => onMove(-1)}>
-            <ArrowUp size={12} />
-          </IconButton>
-          <IconButton size="sm" label={`Move case ${index + 1} down`} disabled={index === labels.length - 1} onClick={() => onMove(1)}>
-            <ArrowDown size={12} />
-          </IconButton>
-          <IconButton size="sm" label={`Remove case ${index + 1}`} tone="danger" disabled={onRemove === null} onClick={() => onRemove?.()}>
-            <Trash2 size={12} />
-          </IconButton>
-        </div>
-        <div className="space-y-1 px-2.5 pb-2">
-          <Note error={labelMessages.error} warning={labelMessages.warning ?? note.warning} />
-          {note.hint ? <p className="text-micro leading-4 text-neutral-500">{note.hint}</p> : null}
-          {!open ? (
-            <p className="break-words text-micro leading-4 text-neutral-500">
-              When <code className="font-mono text-neutral-400">{rulesSummary(entry.combine, entry.rules)}</code>
-            </p>
-          ) : null}
-        </div>
-        {open ? (
-          <div id={bodyId} className="border-t border-neutral-800/80 p-2.5">
-            <FieldAnchor field={`${field}.rules`}>
-              <RuleList
-                rules={entry.rules}
-                combine={entry.combine}
-                fieldPrefix={`${field}.rules`}
-                lead="Matches when"
-                onRules={onRules}
-                onCombine={onCombine}
-              />
-            </FieldAnchor>
-          </div>
-        ) : null}
-      </div>
+        }
+        messages={
+          <>
+            <Messages error={labelMessages.error} warning={labelMessages.warning ?? note.warning} />
+            {note.hint ? <Hint>{note.hint}</Hint> : null}
+          </>
+        }
+        problems={useSectionProblems([field])}
+        open={open}
+        onOpenChange={setOpen}
+        contents={`the rules of case ${index + 1}`}
+        summary={<code className="font-mono text-micro text-neutral-400">{rulesSummary(entry.combine, entry.rules)}</code>}
+        actions={{
+          name: `case ${index + 1}`,
+          index,
+          count: labels.length,
+          onMove,
+          onRemove,
+          keepReason: "A Switch keeps at least one case"
+        }}
+      >
+        <FieldAnchor field={`${field}.rules`}>
+          <RuleList
+            rules={entry.rules}
+            combine={entry.combine}
+            fieldPrefix={`${field}.rules`}
+            lead="When"
+            onRules={onRules}
+            onCombine={onCombine}
+          />
+        </FieldAnchor>
+      </Item>
     </FieldAnchor>
   );
 };
@@ -416,6 +364,7 @@ export const SwitchSettings: React.FC = () => {
   const nextKey = useRef(config.cases.length);
   const [keys, setKeys] = useState<number[]>(() => config.cases.map((_, index) => index));
   const [added, setAdded] = useState<ReadonlySet<number>>(() => new Set());
+  const focus = useMoveFocus(config.cases);
   if (keys.length !== config.cases.length) {
     // Cases added or removed elsewhere (undo, another client): keep the first keys, mint the rest.
     const fitted = keys.slice(0, config.cases.length);
@@ -448,6 +397,7 @@ export const SwitchSettings: React.FC = () => {
     const cases = [...config.cases];
     [cases[index], cases[target]] = [cases[target]!, cases[index]!];
     reorder(cases, (from) => (from === index ? target : from === target ? index : from));
+    if (keys[index] !== undefined) focus.moved(keys[index], delta);
     const moved = [...keys];
     [moved[index], moved[target]] = [moved[target]!, moved[index]!];
     setKeys(moved);
@@ -493,63 +443,51 @@ export const SwitchSettings: React.FC = () => {
         title="Cases"
         anchors={["config.cases"]}
         defaultOpen
-        description="Checked top to bottom; the first case that matches picks the output. Each case has its own output."
+        description="The first case that matches picks the output."
+        help={<RulesGuide />}
         summary={`${config.cases.length} ${config.cases.length === 1 ? "case" : "cases"}: ${config.cases.map((entry, index) => caseOutputName(entry.label, index)).join(", ")}`}
-        aside={<RulesHelp />}
       >
-        {config.cases.map((entry, index) => (
-          <CaseCard
-            key={keys[index] ?? `extra-${index}`}
-            entry={entry}
-            index={index}
-            labels={labels}
-            isNew={keys[index] !== undefined && added.has(keys[index]!)}
-            onLabel={(label) => updateCase(index, { label }, "case-label")}
-            onRules={(rules) => updateCase(index, { rules }, "case-rules")}
-            onCombine={(combine) => {
-              if (combine !== entry.combine) updateCase(index, { combine }, "case-combine");
-            }}
-            onMove={(delta) => move(index, delta)}
-            onRemove={config.cases.length > 1 ? () => remove(index) : null}
-          />
-        ))}
-        <SmallButton icon={<Plus size={13} />} onClick={addCase}>
-          Add a case
-        </SmallButton>
+        <div ref={focus.ref} className="space-y-2">
+          <ItemList label="Cases, in the order checked">
+            {config.cases.map((entry, index) => (
+              <div key={keys[index] ?? `extra-${index}`} data-item={keys[index]}>
+                <CaseItem
+                  entry={entry}
+                  index={index}
+                  labels={labels}
+                  isNew={keys[index] !== undefined && added.has(keys[index]!)}
+                  onLabel={(label) => updateCase(index, { label }, "case-label")}
+                  onRules={(rules) => updateCase(index, { rules }, "case-rules")}
+                  onCombine={(combine) => {
+                    if (combine !== entry.combine) updateCase(index, { combine }, "case-combine");
+                  }}
+                  onMove={(delta) => move(index, delta)}
+                  onRemove={config.cases.length > 1 ? () => remove(index) : null}
+                />
+              </div>
+            ))}
+          </ItemList>
+          <SmallButton variant="ghost" icon={<Plus size={13} />} onClick={addCase} className="-ml-1">
+            Add a case
+          </SmallButton>
+        </div>
       </InspectorSection>
-      <InspectorSection
-        title="When nothing matches"
-        anchors={["config.fallback"]}
-        defaultOpen
-        summary={config.fallback ? "Takes the “default” output" : "Skips everything after this block"}
-      >
-        <FieldAnchor field="config.fallback">
-          <RadioCards
-            ariaLabel="When no case matches"
+      <InspectorSection title="When no case matches" anchors={["config.fallback"]} collapsible={false}>
+        <FieldAnchor field="config.fallback" className="space-y-1.5">
+          <Segmented<"default" | "skip">
+            label="When no case matches"
             value={config.fallback ? "default" : "skip"}
-            onValue={(value) => setFallback(value === "default")}
+            onChange={(value) => setFallback(value === "default")}
             options={[
-              {
-                value: "default",
-                label: "Use a “default” output",
-                description: "Connect what should happen when no case matches."
-              },
-              {
-                value: "skip",
-                label: "Skip everything after this block",
-                description: (
-                  <>
-                    Nothing wired to this block runs when no case matches; the rest of the run carries on.
-                    {config.fallback && defaultEdges > 0 ? (
-                      <span className="mt-1 block text-warn">
-                        Picking this removes the {defaultEdges === 1 ? "connection" : `${defaultEdges} connections`} from its “default” output.
-                      </span>
-                    ) : null}
-                  </>
-                )
-              }
+              { id: "default", label: "Default output", description: "Connect it to what should happen then." },
+              { id: "skip", label: "Skip the rest", description: "Nothing after this block runs; the rest of the run carries on." }
             ]}
           />
+          {config.fallback && defaultEdges > 0 ? (
+            <Hint>
+              “Skip the rest” removes the {defaultEdges === 1 ? "connection" : `${defaultEdges} connections`} from the default output.
+            </Hint>
+          ) : null}
         </FieldAnchor>
       </InspectorSection>
     </>
@@ -570,39 +508,32 @@ export const MergeSettings: React.FC = () => {
   const names = incomingBlockNames(workflow, node.id);
   const reference = `{{ nodes.${node.name}.output.${names[0] ?? "BlockA"} }}`;
   return (
-    <InspectorSection title="Joining branches" anchors={["config.mode"]} defaultOpen summary={nodeSummary(node)}>
+    <InspectorSection anchors={["config.mode"]} collapsible={false}>
       <FieldAnchor field="config.mode">
-        <RadioCards
-          ariaLabel="When it runs"
-          value={config.mode}
-          onValue={(mode) => {
-            if (mode !== config.mode) setConfig({ mode }, "mode");
-          }}
-          options={[
-            {
-              value: "all",
-              label: "Wait for every branch",
-              description: <GuideText text={MERGE_GUIDE.all} />
-            },
-            {
-              value: "first",
-              label: "Go on with the first branch",
-              description: <GuideText text={MERGE_GUIDE.first} />
-            }
-          ]}
-        />
+        <Field label="When it goes on">
+          <Segmented<"all" | "first">
+            label="When it goes on"
+            value={config.mode}
+            onChange={(mode) => setConfig({ mode }, "mode")}
+            options={[
+              { id: "all", label: "After every branch", description: <GuideText text={MERGE_GUIDE.all} /> },
+              { id: "first", label: "After the first", description: <GuideText text={MERGE_GUIDE.first} /> }
+            ]}
+          />
+        </Field>
       </FieldAnchor>
       <div className="space-y-1.5">
-        <div className="text-xs font-medium text-neutral-400">Its output</div>
-        <p className="text-micro leading-4 text-neutral-500">
-          One entry per branch that arrived, by block name
-          {config.mode === "first" ? " — with “first”, only what had arrived when it ran, usually one" : ""}:
-        </p>
-        <pre className="overflow-x-auto rounded-md bg-neutral-950/60 px-2 py-1.5 font-mono text-micro leading-4 text-neutral-300 ring-1 ring-inset ring-neutral-800">
+        <GroupLabel>What it outputs</GroupLabel>
+        <pre className="overflow-x-auto rounded-md bg-neutral-900/60 px-2.5 py-2 font-mono text-micro leading-4 text-neutral-300">
           {mergeOutputExample(names)}
         </pre>
-        {names.length < 2 ? <p className="text-micro leading-4 text-neutral-500">Wire two or more branches into it.</p> : null}
-        <p className="text-micro leading-4 text-neutral-500">A later block reads one branch as</p>
+        <Hint>
+          One entry per branch that arrived, by block name{config.mode === "first" ? ": usually just one" : ""}.
+          {names.length < 2 ? " Wire two or more branches into it." : null}
+        </Hint>
+      </div>
+      <div className="space-y-1.5">
+        <GroupLabel>Read one branch as</GroupLabel>
         <CopyChip text={reference} />
       </div>
     </InspectorSection>
@@ -626,23 +557,18 @@ export const StopSettings: React.FC = () => {
   const value = useFieldMessages("config.value");
   return (
     <InspectorSection
-      title="Ending the run"
       anchors={["config.as", "config.message", "config.value"]}
-      defaultOpen
-      description="Ends the whole run when it's reached; blocks still running in other branches are cancelled."
-      summary={nodeSummary(node)}
+      collapsible={false}
     >
       <FieldAnchor field="config.as">
         <Field label="End the run as">
-          <RadioCards
-            ariaLabel="End the run as"
+          <Segmented<StopConfig["as"]>
+            label="End the run as"
             value={config.as}
-            onValue={(as) => {
-              if (as !== config.as) setConfig({ as }, "as");
-            }}
+            onChange={(as) => setConfig({ as }, "as")}
             options={[
-              { value: "success", label: "Success", description: "Shown as Stopped in the run history — it counts as a success, not a failure." },
-              { value: "failure", label: "Failure", description: "Shown as Failed, like any failed run; failure notifications go out when they're on." }
+              { id: "success", label: "Success", description: "Shown as Stopped. Blocks still running in other branches are cancelled." },
+              { id: "failure", label: "Failure", description: "Shown as Failed, with a notification when those are on. Blocks still running are cancelled." }
             ]}
           />
         </Field>
@@ -677,7 +603,6 @@ export const StopSettings: React.FC = () => {
           scope={scope}
           ariaLabel="Final output"
           placeholder="{{ input }}"
-          monospace
           invalid={value.error !== null}
         />
       </ConfigField>
@@ -694,12 +619,8 @@ export const WaitSettings: React.FC = () => {
   const timezone = useFieldMessages("config.timezone");
   const workflowZone = workflow.settings.timezone;
   const zones = useMemo(timeZones, []);
-  const summary =
-    config.kind === "duration"
-      ? `Waits ${formatMinutes(config.minutes)}`
-      : `Until ${config.time} · ${config.timezone ? timeZoneLabel(config.timezone) : `${timeZoneLabel(workflowZone)} (the workflow's)`}`;
   return (
-    <InspectorSection title="Pause" anchors={["config"]} defaultOpen summary={summary}>
+    <InspectorSection anchors={["config"]} collapsible={false}>
       <FieldAnchor field="config.kind">
         <Segmented
           label="Wait kind"
@@ -708,13 +629,13 @@ export const WaitSettings: React.FC = () => {
             if (kind !== config.kind) setConfig((current) => waitConfigForKind(current, kind), "kind");
           }}
           options={[
-            { id: "duration", label: "For a while", description: "Waits a set time, then passes its input on." },
-            { id: "until", label: "Until a time of day", description: "Waits for the next time the clock shows this time, then passes its input on." }
+            { id: "duration", label: "For a while", description: "Then it passes its input on." },
+            { id: "until", label: "Until a time of day", description: "The next time the clock shows it, it passes its input on." }
           ]}
         />
       </FieldAnchor>
       {config.kind === "duration" ? (
-        <ConfigField path="config.minutes" label="Wait for" hint="At most 7 days. The wait carries on across a daemon restart.">
+        <ConfigField path="config.minutes" label="Wait for" hint="At most 7 days. It survives a restart of the daemon.">
           <DurationInput
             value={config.minutes}
             unit="minutes"
@@ -730,7 +651,7 @@ export const WaitSettings: React.FC = () => {
         </ConfigField>
       ) : (
         <>
-          <ConfigField path="config.time" label="Time of day" hint="If that time has already passed today, it waits until tomorrow.">
+          <ConfigField path="config.time" label="Time of day" hint="Past that time today, it waits until tomorrow.">
             <TimeInput
               value={config.time}
               onValue={(next) => setConfig((current) => ({ ...current, time: next }) as WaitConfig, "time")}
@@ -795,15 +716,14 @@ export const SubWorkflowSettings: React.FC = () => {
       : missing
         ? `Missing workflow (id ${config.workflowId})`
         : `Workflow ${config.workflowId} (loading…)`;
-  const summary = unset ? "Pick a workflow" : target ? nodeSummary(node, { workflowName: () => target.name }) : self ? "Runs itself (not allowed)" : missing ? "Missing workflow" : nodeSummary(node);
   return (
-    <InspectorSection title="Workflow to run" anchors={["config.workflowId", "config.input"]} defaultOpen summary={summary}>
+    <InspectorSection anchors={["config.workflowId", "config.input"]} collapsible={false}>
       <ConfigField
         path="config.workflowId"
-        label="Workflow"
+        label="Workflow to run"
         help={
           <>
-            <p>It runs to the end as its own run, linked to this one. It runs even while that workflow is turned off — its own triggers don&apos;t matter.</p>
+            <p>It runs to the end as its own run, linked to this one. It runs even while that workflow is off; its triggers don&apos;t matter.</p>
             <GuideItems items={CHILD_RUN.filter((item) => item.term !== "input")} />
           </>
         }
@@ -815,8 +735,8 @@ export const SubWorkflowSettings: React.FC = () => {
               onClick={() => useAppStore.getState().openWorkflowTab(currentProjectPath, target.id, { title: target.name })}
               title={`Open “${target.name}” in a tab`}
               className={cn(
-                "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-micro font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700/70",
-                "[.wf-touch_&]:-my-1.5 [.wf-touch_&]:h-9 [.wf-touch_&]:px-2.5",
+                "inline-flex shrink-0 items-center rounded-md font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700/70",
+                ASIDE_BUTTON,
                 FOCUS_RING
               )}
             >
@@ -836,9 +756,10 @@ export const SubWorkflowSettings: React.FC = () => {
         </SelectInput>
       </ConfigField>
       {target && target.errorCount > 0 ? (
-        <p className="-mt-2 text-micro leading-4 text-warn">
-          “{target.name}” has {target.errorCount === 1 ? "an error" : `${target.errorCount} errors`}; it won't start until {target.errorCount === 1 ? "it's" : "they're"} fixed.
-        </p>
+        <Messages
+          className="-mt-2.5"
+          warning={`“${target.name}” has ${target.errorCount === 1 ? "an error" : `${target.errorCount} errors`}; it won't start until ${target.errorCount === 1 ? "it's" : "they're"} fixed.`}
+        />
       ) : null}
       <ConfigField
         path="config.input"
@@ -849,7 +770,11 @@ export const SubWorkflowSettings: React.FC = () => {
             <GuideText text={guideItemText(CHILD_RUN, "input") ?? ""} />
           </p>
         }
-        hint="Left empty, this block's input is passed on."
+        hint={
+          <>
+            Empty: this block's input. That workflow reads it as <CopyChip text="{{ trigger.input }}" className="align-middle" />
+          </>
+        }
       >
         <TemplateEditor
           value={config.input ?? ""}
@@ -857,13 +782,8 @@ export const SubWorkflowSettings: React.FC = () => {
           scope={scope}
           ariaLabel="Input for the workflow"
           placeholder="{{ input }}"
-          monospace
           invalid={input.error !== null}
         />
-        <div className="flex flex-wrap items-center gap-1.5 text-micro leading-4 text-neutral-500">
-          <span>That workflow reads it as</span>
-          <CopyChip text="{{ trigger.input }}" />
-        </div>
       </ConfigField>
     </InspectorSection>
   );
@@ -891,33 +811,8 @@ export const NoteSettings: React.FC = () => {
   const { node } = useInspector();
   const setConfig = useConfigSetter<{ text: string; color: (typeof NOTE_COLORS)[number] }>();
   const config = node.config as { text: string; color: (typeof NOTE_COLORS)[number] };
-  const colourId = useId();
   return (
-    <Section title="Note" description="A sticky note on the canvas; it never runs.">
-      <FieldAnchor field="config.color" className="space-y-1.5">
-        <div id={colourId} className="text-xs font-medium text-neutral-400">
-          Colour
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-labelledby={colourId}>
-          {NOTE_COLORS.map((color) => (
-            <button
-              key={color}
-              type="button"
-              role="radio"
-              aria-checked={config.color === color}
-              aria-label={NOTE_COLOR_LABEL[color]}
-              title={NOTE_COLOR_LABEL[color]}
-              onClick={() => setConfig({ color }, "color")}
-              className={cn(
-                "h-7 w-7 rounded-full border-2 bg-[rgb(var(--wf-note)/0.55)] transition-transform hover:scale-110 [.wf-touch_&]:h-9 [.wf-touch_&]:w-9",
-                FOCUS_RING,
-                NOTE_SWATCH[color],
-                config.color === color ? "border-neutral-100" : "border-transparent"
-              )}
-            />
-          ))}
-        </div>
-      </FieldAnchor>
+    <FormSection>
       <FieldAnchor field="config.text">
         <Field label="Text">
           <TextArea
@@ -928,6 +823,28 @@ export const NoteSettings: React.FC = () => {
           />
         </Field>
       </FieldAnchor>
-    </Section>
+      <FieldAnchor field="config.color" className="space-y-1.5">
+        <GroupLabel>Colour</GroupLabel>
+        <div className="flex flex-wrap items-center gap-3 px-0.5 py-1" role="radiogroup" aria-label="Colour">
+          {NOTE_COLORS.map((color) => (
+            <button
+              key={color}
+              type="button"
+              role="radio"
+              aria-checked={config.color === color}
+              aria-label={NOTE_COLOR_LABEL[color]}
+              title={NOTE_COLOR_LABEL[color]}
+              onClick={() => setConfig({ color }, "color")}
+              className={cn(
+                "h-6 w-6 rounded-full bg-[rgb(var(--wf-note)/0.55)] ring-offset-2 ring-offset-neutral-950 transition-shadow duration-150 [.wf-touch_&]:h-9 [.wf-touch_&]:w-9",
+                FOCUS_RING,
+                NOTE_SWATCH[color],
+                config.color === color ? "ring-2 ring-accent" : "can-hover:hover:ring-2 can-hover:hover:ring-neutral-600"
+              )}
+            />
+          ))}
+        </div>
+      </FieldAnchor>
+    </FormSection>
   );
 };

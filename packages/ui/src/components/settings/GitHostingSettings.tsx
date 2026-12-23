@@ -9,24 +9,34 @@ import {
   KeyRound,
   Loader2,
   Plus,
-  Trash2,
+  Unplug,
   X
 } from "lucide-react";
 import type { AccountSummary, CreateAccountRequest, GitProviderId } from "@orquester/api";
 import { cn } from "../../lib/cn";
-import { Button, ConfirmDialog, Input, Modal, ModalCloseButton } from "../ui";
+import { Button, ConfirmDialog, IconButton, Input, Modal, ModalCloseButton } from "../ui";
 import { BitbucketIcon } from "../../icons";
 import { useAppStore } from "../../store/app";
-import { Badge, EmptyState, FormField, Notice, SettingsCard, SettingsPage, SettingsSection } from "./primitives";
+import {
+  Badge,
+  ChoiceCard,
+  EmptyState,
+  FormField,
+  Notice,
+  RadioGroup,
+  SettingsPage,
+  SettingsSection,
+  TEXTAREA_CLASS
+} from "./primitives";
 
 /** The three connectable git-hosting providers, in picker order. */
 const PROVIDERS: { id: GitProviderId; label: string; description: string }[] = [
-  { id: "github", label: "GitHub", description: "github.com, with a personal access token" },
-  { id: "bitbucket-cloud", label: "Bitbucket Cloud", description: "bitbucket.org, with a scoped API token" },
+  { id: "github", label: "GitHub", description: "github.com" },
+  { id: "bitbucket-cloud", label: "Bitbucket Cloud", description: "bitbucket.org" },
   {
     id: "bitbucket-server",
     label: "Bitbucket Data Center",
-    description: "Your own instance, with an HTTP access token"
+    description: "Your own instance"
   }
 ];
 
@@ -45,7 +55,7 @@ const Scopes: React.FC<{ items: string[] }> = ({ items }) => (
     {items.map((s) => (
       <code
         key={s}
-        className="mx-0.5 inline-block rounded bg-neutral-800 px-1 py-px font-mono text-micro text-neutral-300"
+        className="mx-0.5 inline-block rounded bg-neutral-800 px-1 py-px font-mono text-micro text-neutral-200"
       >
         {s}
       </code>
@@ -58,7 +68,7 @@ const ExtLink: React.FC<{ href: string; children: React.ReactNode }> = ({ href, 
     href={href}
     target="_blank"
     rel="noreferrer"
-    className="inline-flex items-center gap-0.5 text-neutral-300 underline underline-offset-2 hover:text-neutral-100"
+    className="inline-flex items-center gap-1 rounded font-medium text-neutral-200 underline decoration-neutral-600 underline-offset-2 hover:text-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
   >
     {children}
     <ExternalLink size={10} />
@@ -127,9 +137,6 @@ const daysUntilExpiry = (iso?: string): number | null => {
   return Number.isFinite(at) ? Math.ceil((at - Date.now()) / 86_400_000) : null;
 };
 
-const TEXTAREA_CLASS =
-  "w-full rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
-
 type TestState = { ok: boolean; text: string } | "busy";
 
 export const GitHostingSettings: React.FC = () => {
@@ -188,19 +195,14 @@ export const GitHostingSettings: React.FC = () => {
     }
   };
 
-  const addButton = (
-    <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
-      <Plus size={13} /> Add account
-    </Button>
-  );
-
-  return (
-    <SettingsPage
-      title="Git hosting"
-      description="Connected accounts supply SSH keys and a git identity for workspaces, and optionally repo access to browse and create repositories."
-      actions={!adding && accounts.length > 0 ? addButton : undefined}
-    >
-      {adding && (
+  if (adding) {
+    return (
+      <SettingsPage
+        title="Connect an account"
+        description="The token installs an SSH key and reads your identity. With repo access it is also kept on the server, to list and create repositories."
+        onBack={() => setAdding(false)}
+        backLabel="Git hosting"
+      >
         <ConnectAccountForm
           onCancel={() => setAdding(false)}
           onConnect={async (req) => {
@@ -213,28 +215,36 @@ export const GitHostingSettings: React.FC = () => {
             }
           }}
         />
-      )}
+      </SettingsPage>
+    );
+  }
 
+  return (
+    <SettingsPage
+      title="Git hosting"
+      description="An account gives a workspace its SSH key and commit identity, and lets you browse and create repositories."
+      actions={
+        accounts.length > 0 ? (
+          <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
+            <Plus size={14} /> Connect account
+          </Button>
+        ) : undefined
+      }
+    >
       {accounts.length === 0 ? (
-        !adding && (
-          <SettingsCard>
-            <EmptyState
-              icon={<GitBranch size={18} />}
-              title="No accounts connected"
-              description="Connect GitHub or Bitbucket to give workspaces an SSH key and commit identity, and to clone or create repositories."
-              action={
-                <Button size="sm" onClick={() => setAdding(true)}>
-                  <Plus size={13} /> Add account
-                </Button>
-              }
-            />
-          </SettingsCard>
-        )
+        <EmptyState
+          icon={<GitBranch size={22} />}
+          title="No accounts connected"
+          description="Connect GitHub or Bitbucket, then pick the account when you create a workspace."
+          className="py-14"
+          action={
+            <Button onClick={() => setAdding(true)}>
+              <Plus size={14} /> Connect account
+            </Button>
+          }
+        />
       ) : (
-        <SettingsSection
-          title="Accounts"
-          description="Pick one when creating a workspace; its projects commit and push as that identity."
-        >
+        <SettingsSection title="Accounts" description="Pick one when you create a workspace: its projects commit and push as that person.">
           {accounts.map((account) => (
             <AccountRow
               key={account.id}
@@ -317,22 +327,16 @@ const AccountRow: React.FC<{
 
   return (
     <div className="space-y-3 px-4 py-3.5">
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-2.5">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-neutral-800/80 text-neutral-300">
-          {providerIcon(account.provider, 17)}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
+        <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center self-start text-neutral-300">
+          {providerIcon(account.provider, 18)}
         </span>
         <div className="min-w-0 flex-1 basis-48">
           <div className="flex flex-wrap items-center gap-1.5">
-            <p className="mr-0.5 min-w-0 max-w-full truncate text-sm font-medium text-neutral-100" title={account.label}>
+            <p className="mr-0.5 min-w-0 max-w-full truncate text-ui font-medium text-neutral-100 max-sm:text-sm" title={account.label}>
               {account.label}
             </p>
-            {account.repoAccess ? (
-              <Badge tone="ok" icon={<Check size={10} />}>
-                Repo access
-              </Badge>
-            ) : (
-              <Badge>No repo access</Badge>
-            )}
+            {!account.repoAccess && <Badge title="It can clone and push, but not list or create repositories">No repo access</Badge>}
             {days !== null && (
               <Badge tone={days <= 0 ? "danger" : days <= 30 ? "warn" : "neutral"} title={expiryTitle}>
                 {days <= 0 ? "Token expired" : `Expires in ${days}d`}
@@ -340,7 +344,7 @@ const AccountRow: React.FC<{
             )}
             {account.keyPending && <Badge tone="warn">SSH key pending</Badge>}
           </div>
-          <p className="mt-0.5 break-words text-xs text-neutral-500">{meta.join(" · ")}</p>
+          <p className="mt-0.5 break-words text-xs text-neutral-400">{meta.join(" · ")}</p>
           {test && test !== "busy" && (
             <p className={cn("mt-1 flex items-start gap-1 text-xs", test.ok ? "text-ok" : "text-danger")}>
               {test.ok ? <Check size={12} className="mt-px shrink-0" /> : <X size={12} className="mt-px shrink-0" />}
@@ -349,7 +353,7 @@ const AccountRow: React.FC<{
           )}
         </div>
         {/* On phones the actions wrap below the identity, aligned with its text. */}
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-12 sm:pl-0">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-8 sm:pl-0">
           {!account.repoAccess && !editingToken && (
             <Button size="sm" variant="outline" onClick={() => onEditToken(true)}>
               <KeyRound size={13} /> Enable repo access
@@ -358,22 +362,19 @@ const AccountRow: React.FC<{
           <Button size="sm" variant="outline" disabled={test === "busy"} onClick={onTest}>
             {test === "busy" && <Loader2 size={13} className="animate-spin" />} Test
           </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={`Disconnect ${account.label}`}
-            title="Disconnect"
+          <IconButton
+            label={`Disconnect ${account.label}`}
             disabled={removing}
-            className="text-neutral-500 hover:text-danger"
+            className="can-hover:enabled:hover:text-danger"
             onClick={onRemove}
           >
-            {removing ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
-          </Button>
+            {removing ? <Loader2 size={14} className="animate-spin" /> : <Unplug size={14} />}
+          </IconButton>
         </div>
       </div>
 
       {(account.keyPending || editingToken || removeError) && (
-        <div className="space-y-2 sm:pl-12">
+        <div className="space-y-2 sm:pl-8">
           {account.keyPending && (
             <Notice
               tone="warn"
@@ -432,7 +433,7 @@ const RepoTokenForm: React.FC<{
   return (
     <form
       onSubmit={(e) => void submit(e)}
-      className="space-y-3 rounded-lg border border-neutral-800 bg-neutral-950/40 p-3"
+      className="space-y-3 rounded-lg bg-neutral-900 p-4"
     >
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
         <FormField label="Access token" htmlFor={tokenId} hint={REPO_TOKEN_HINT[account.provider]}>
@@ -457,10 +458,7 @@ const RepoTokenForm: React.FC<{
           </FormField>
         )}
       </div>
-      <p className="text-micro leading-relaxed text-neutral-500">
-        Stored securely on the daemon to list and create repositories. It is never displayed again and never
-        used on a clone command line.
-      </p>
+      <p className="text-xs leading-relaxed text-neutral-400">Kept on the server to list and create repositories. It is never shown again.</p>
       {error && <Notice tone="danger">{error}</Notice>}
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onDone}>
@@ -529,184 +527,141 @@ const ConnectAccountForm: React.FC<{
   };
 
   return (
-    <SettingsSection title="Connect an account" bare>
-      <form onSubmit={(e) => void submit(e)}>
-        <SettingsCard>
-          <div className="space-y-5 p-4">
-            <div role="radiogroup" aria-label="Provider" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {PROVIDERS.map((p) => {
-                const selected = provider === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    onClick={() => setProvider(p.id)}
-                    className={cn(
-                      "flex min-w-0 items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors active:bg-neutral-800/60",
-                      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-                      selected
-                        ? "border-neutral-500 bg-neutral-800/70"
-                        : "border-neutral-800 hover:border-neutral-700 hover:bg-neutral-800/30"
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md",
-                        selected ? "bg-neutral-700 text-neutral-100" : "bg-neutral-800/80 text-neutral-400"
-                      )}
-                    >
-                      {providerIcon(p.id, 15)}
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-sm font-medium text-neutral-100">{p.label}</span>
-                      <span className="block text-micro leading-snug text-neutral-500">{p.description}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+    <form onSubmit={(e) => void submit(e)} className="space-y-8">
+      <RadioGroup label="Provider" className="grid gap-2.5 sm:grid-cols-3">
+        {PROVIDERS.map((p) => (
+          <ChoiceCard key={p.id} selected={provider === p.id} onSelect={() => setProvider(p.id)} className="flex items-center gap-3 px-3 py-3">
+            <span aria-hidden className={cn("shrink-0", provider === p.id ? "text-accent" : "text-neutral-400")}>
+              {providerIcon(p.id, 20)}
+            </span>
+            <span className="min-w-0">
+              <span className="block text-ui font-medium text-neutral-50">{p.label}</span>
+              <span className="block text-xs text-neutral-400">{p.description}</span>
+            </span>
+          </ChoiceCard>
+        ))}
+      </RadioGroup>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <FormField label="Label" htmlFor="git-connect-label" hint="Shown when picking an account for a workspace.">
-                <Input
-                  id="git-connect-label"
-                  autoFocus
-                  placeholder="e.g. work"
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                />
-              </FormField>
+      <div className="grid gap-5 sm:grid-cols-2">
+        <FormField label="Label" htmlFor="git-connect-label" hint="How you will recognise it.">
+          <Input
+            id="git-connect-label"
+            autoFocus
+            placeholder="e.g. work"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+          />
+        </FormField>
 
-              {provider === "bitbucket-cloud" && (
-                <FormField label="Atlassian account email" htmlFor="git-connect-email">
-                  <Input
-                    id="git-connect-email"
-                    type="email"
-                    autoComplete="email"
-                    placeholder="you@example.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
-                </FormField>
-              )}
+        {provider === "bitbucket-cloud" && (
+          <FormField label="Atlassian account email" htmlFor="git-connect-email">
+            <Input
+              id="git-connect-email"
+              type="email"
+              autoComplete="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </FormField>
+        )}
 
-              {provider === "bitbucket-server" && (
-                <>
-                  <FormField label="Username" htmlFor="git-connect-username" hint="Your username on the instance.">
-                    <Input
-                      id="git-connect-username"
-                      autoComplete="off"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                    />
-                  </FormField>
-                  <FormField label="Server URL" htmlFor="git-connect-url" className="sm:col-span-2">
-                    <Input
-                      id="git-connect-url"
-                      type="url"
-                      placeholder="https://bitbucket.example.com/bitbucket"
-                      value={baseUrl}
-                      onChange={(e) => setBaseUrl(e.target.value)}
-                    />
-                  </FormField>
-                </>
-              )}
+        {provider === "bitbucket-server" && (
+          <>
+            <FormField label="Username" htmlFor="git-connect-username" hint="Your username on the instance.">
+              <Input
+                id="git-connect-username"
+                autoComplete="off"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+              />
+            </FormField>
+            <FormField label="Server URL" htmlFor="git-connect-url" className="sm:col-span-2">
+              <Input
+                id="git-connect-url"
+                type="url"
+                placeholder="https://bitbucket.example.com/bitbucket"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+              />
+            </FormField>
+          </>
+        )}
 
-              <FormField
-                label="Access token"
-                htmlFor="git-connect-token"
-                hint={CONNECT_TOKEN_HINT[provider]}
-                className="sm:col-span-2"
-              >
-                <Input
-                  id="git-connect-token"
-                  type="password"
-                  autoComplete="off"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                />
-              </FormField>
+        <FormField
+          label="Access token"
+          htmlFor="git-connect-token"
+          hint={CONNECT_TOKEN_HINT[provider]}
+          className="sm:col-span-2"
+        >
+          <Input
+            id="git-connect-token"
+            type="password"
+            autoComplete="off"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+          />
+        </FormField>
 
-              {provider !== "github" && (
-                <FormField
-                  label={provider === "bitbucket-cloud" ? "Token expires" : "Token expires (optional)"}
-                  htmlFor="git-connect-expiry"
-                  hint={
-                    provider === "bitbucket-cloud"
-                      ? "Atlassian tokens expire (max 1 year) — enter the expiry you chose."
-                      : "Used for the countdown badge."
-                  }
-                  className="sm:col-span-2"
-                >
-                  <Input
-                    id="git-connect-expiry"
-                    className="sm:w-44"
-                    type="date"
-                    value={tokenExpiresAt}
-                    onChange={(e) => setTokenExpiresAt(e.target.value)}
-                  />
-                </FormField>
-              )}
-            </div>
+        {provider !== "github" && (
+          <FormField
+            label={provider === "bitbucket-cloud" ? "Token expires" : "Token expires (optional)"}
+            htmlFor="git-connect-expiry"
+            hint={
+              provider === "bitbucket-cloud"
+                ? "The date you chose; Atlassian allows a year at most."
+                : "Warns you before it runs out."
+            }
+            className="sm:col-span-2"
+          >
+            <Input
+              id="git-connect-expiry"
+              className="sm:w-44"
+              type="date"
+              value={tokenExpiresAt}
+              onChange={(e) => setTokenExpiresAt(e.target.value)}
+            />
+          </FormField>
+        )}
+      </div>
 
-            {provider === "bitbucket-server" && (
-              <details className="group rounded-lg border border-neutral-800">
-                <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium text-neutral-400 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-3 [&::-webkit-details-marker]:hidden">
-                  <ChevronRight size={13} className="transition-transform group-open:rotate-90" />
-                  Advanced
-                  {caCertPem.trim() && <Badge className="ml-1">CA bundle set</Badge>}
-                </summary>
-                <div className="border-t border-neutral-800 p-3">
-                  <FormField
-                    label="CA bundle (PEM)"
-                    htmlFor="git-connect-ca"
-                    hint="Only for instances behind a self-signed or internal certificate."
-                  >
-                    <textarea
-                      id="git-connect-ca"
-                      rows={4}
-                      spellCheck={false}
-                      placeholder="-----BEGIN CERTIFICATE-----"
-                      value={caCertPem}
-                      onChange={(e) => setCaCertPem(e.target.value)}
-                      className={TEXTAREA_CLASS}
-                    />
-                  </FormField>
-                </div>
-              </details>
-            )}
+      {provider === "bitbucket-server" && (
+        <details className="group">
+          <summary className="-mx-2 inline-flex cursor-pointer list-none items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-neutral-300 transition-colors duration-150 can-hover:hover:bg-neutral-800/60 can-hover:hover:text-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:py-3 [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={14} aria-hidden className="text-neutral-500 transition-transform duration-200 group-open:rotate-90 motion-reduce:transition-none" />
+            Internal certificate
+            {caCertPem.trim() && <Badge className="ml-1">Added</Badge>}
+          </summary>
+          <FormField
+            label="CA bundle (PEM)"
+            htmlFor="git-connect-ca"
+            hint="Only for an instance behind a self-signed or internal certificate."
+            className="pt-3"
+          >
+            <textarea
+              id="git-connect-ca"
+              rows={4}
+              spellCheck={false}
+              placeholder="-----BEGIN CERTIFICATE-----"
+              value={caCertPem}
+              onChange={(e) => setCaCertPem(e.target.value)}
+              className={TEXTAREA_CLASS}
+            />
+          </FormField>
+        </details>
+      )}
 
-            <p className="text-micro leading-relaxed text-neutral-500">
-              {provider === "github" ? (
-                <>
-                  The token uploads an SSH key and reads your identity. With the <Scopes items={["repo"]} /> and{" "}
-                  <Scopes items={["read:org"]} /> scopes it is also stored securely on the daemon to list and create
-                  repositories. It is never displayed again.
-                </>
-              ) : (
-                <>
-                  The token uploads an SSH key, reads your identity, and is stored securely on the daemon to list and
-                  create repositories. It is never displayed again.
-                </>
-              )}
-            </p>
+      {error && <Notice tone="danger">{error}</Notice>}
 
-            {error && <Notice tone="danger">{error}</Notice>}
-          </div>
-
-          <div className="flex flex-wrap justify-end gap-2 bg-neutral-900/40 px-4 py-3">
-            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
-              Cancel
-            </Button>
-            <Button type="submit" size="sm" disabled={busy || !canConnect}>
-              {busy && <Loader2 size={13} className="animate-spin" />} Connect
-            </Button>
-          </div>
-        </SettingsCard>
-      </form>
-    </SettingsSection>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={busy || !canConnect}>
+          {busy && <Loader2 size={14} className="animate-spin" />} {busy ? "Connecting…" : "Connect"}
+        </Button>
+      </div>
+    </form>
   );
 };
 
@@ -726,7 +681,7 @@ const ManualKeyModal: React.FC<{ account: AccountSummary; onClose: () => void }>
       await navigator.clipboard.writeText(account.publicKey);
       setCopied(true);
     } catch {
-      setError("Could not copy — select the key above and copy it manually.");
+      setError("Could not copy. Select the key above and copy it manually.");
     }
   };
 
@@ -753,8 +708,8 @@ const ManualKeyModal: React.FC<{ account: AccountSummary; onClose: () => void }>
       <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-5 max-sm:p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-sm font-medium text-neutral-100">Add the SSH key manually</p>
-            <p className="mt-0.5 text-xs text-neutral-500 [overflow-wrap:anywhere]">
+            <p className="text-sm font-semibold text-neutral-50">Add the SSH key by hand</p>
+            <p className="mt-0.5 text-xs text-neutral-400 [overflow-wrap:anywhere]">
               {account.label} (@{account.login}) on {account.host}
             </p>
           </div>
@@ -772,10 +727,10 @@ const ManualKeyModal: React.FC<{ account: AccountSummary; onClose: () => void }>
             )}
             .
           </li>
-          <li>Come back and confirm — we check that the key landed.</li>
+          <li>Come back and confirm. Orquester checks that the key is there.</li>
         </ol>
         <div className="space-y-2">
-          <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md border border-neutral-800 bg-neutral-950 p-2 font-mono text-xs text-neutral-300">
+          <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md bg-neutral-950 p-2.5 font-mono text-xs text-neutral-300">
             {account.publicKey}
           </pre>
           <Button size="sm" variant="outline" onClick={() => void copy()}>

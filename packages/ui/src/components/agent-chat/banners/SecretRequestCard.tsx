@@ -4,7 +4,9 @@ import { KeyRound, ShieldCheck } from "lucide-react";
 import { SECRET_VALUE_MAX_CHARS, type SecretRequestSummary } from "@orquester/api/agent-chat";
 
 import { cn } from "../../../lib/cn";
+import { Button } from "../../ui/button";
 import { BannerCard } from "../primitives";
+import { CARD_DECISION } from "./card-parts";
 import { CARD_INPUT_CLASS, SECRET_INPUT_ATTRIBUTES } from "./secret-input";
 
 /**
@@ -86,9 +88,9 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
     <BannerCard
       variant="info"
       density="spacious"
-      icon={<KeyRound size={14} aria-hidden />}
-      title={<label htmlFor={inputId}>{request.name}</label>}
-      description="Secret requested"
+      icon={<KeyRound size={15} aria-hidden />}
+      title={<label htmlFor={inputId} className="font-mono">{request.name}</label>}
+      description="The agent asks for a secret"
       counter={pendingCount > 1 ? `1/${pendingCount}` : undefined}
     >
       <div className="min-w-0" data-secret-request={request.requestId}>
@@ -96,15 +98,15 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
             the top of the chat (the dock is bottom-anchored in a clipped
             overlay) and the field and buttons stay in view. */}
         <div className="ac-scroll-thin max-h-[min(12rem,28dvh)] min-w-0 overflow-y-auto">
-          <p className="whitespace-pre-wrap text-sm text-neutral-200 [overflow-wrap:anywhere]">{request.prompt}</p>
+          <p className="whitespace-pre-wrap text-sm text-neutral-100 [overflow-wrap:anywhere]">{request.prompt}</p>
           {request.purpose ? (
-            <p className="mt-1 whitespace-pre-wrap text-micro text-neutral-500 [overflow-wrap:anywhere]">
+            <p className="mt-1 whitespace-pre-wrap text-xs text-neutral-400 [overflow-wrap:anywhere]">
               For: {request.purpose}
             </p>
           ) : null}
-          <p className="mt-1 break-words text-micro text-neutral-500">{SECRET_REQUEST_SHARING_NOTE}</p>
+          <p className="mt-1 break-words text-xs text-neutral-400">{SECRET_REQUEST_SHARING_NOTE}</p>
         </div>
-        <div className="mt-2 flex min-w-0 items-center gap-2">
+        <div className="mt-3 flex min-w-0 items-center gap-2">
           <input
             id={inputId}
             {...SECRET_INPUT_ATTRIBUTES}
@@ -124,44 +126,35 @@ export function SecretRequestCard({ request, pendingCount, onAnswer }: SecretReq
           />
         </div>
         {error !== null ? (
-          <p role="alert" className="mt-1.5 text-micro text-danger-300 [overflow-wrap:anywhere]">
+          <p role="alert" className="mt-1.5 text-xs text-danger-300 [overflow-wrap:anywhere]">
             {error}
           </p>
         ) : null}
         {/* A narrow card stacks the note over the buttons: side by side, the
             buttons squeezed the note into a column a word wide. */}
         <div className="mt-3 flex min-w-0 flex-col gap-2.5 [@container(min-width:30rem)]:flex-row [@container(min-width:30rem)]:items-center [@container(min-width:30rem)]:justify-between">
-          <p id={noteId} className="flex min-w-0 items-start gap-1.5 text-micro leading-snug text-neutral-500">
+          <p id={noteId} className="flex min-w-0 items-start gap-1.5 text-micro text-neutral-500">
             <ShieldCheck size={12} className="mt-px shrink-0" aria-hidden />
             <span className="min-w-0">{SECRET_REQUEST_PRIVACY_NOTE}</span>
           </p>
           <div className="flex shrink-0 items-center justify-end gap-2">
-            <button
+            <Button
               type="button"
+              variant="secondary"
               disabled={submitting}
               onClick={() => void send({ answer: "decline" })}
-              className={cn(
-                "ac-press inline-flex h-7 items-center rounded-full border border-neutral-700 px-3 coarse:h-10 coarse:px-4",
-                "text-xs text-neutral-200 hover:bg-neutral-800",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-                "disabled:pointer-events-none disabled:opacity-50"
-              )}
+              className={CARD_DECISION}
             >
               Decline
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               disabled={!canSave}
               onClick={() => void send({ answer: "provide", value })}
-              className={cn(
-                "ac-press inline-flex h-7 items-center rounded-full bg-neutral-200 px-4 coarse:h-10 coarse:px-5",
-                "text-xs font-medium text-neutral-900 hover:bg-neutral-50",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-                "disabled:pointer-events-none disabled:opacity-50"
-              )}
+              className={CARD_DECISION}
             >
               {submitting ? "Sending…" : "Send securely"}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

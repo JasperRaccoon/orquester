@@ -81,8 +81,8 @@ export function nodeColors(
   return out;
 }
 
-const NODE_MIN_SIZE = 10;
-const NODE_MAX_SIZE = 44;
+const NODE_MIN_SIZE = 9;
+const NODE_MAX_SIZE = 32;
 
 /** Diameter by degree: square-root scaled so hubs stand out without swallowing the rest. */
 function nodeSize(degree: number, maxDegree: number, min = NODE_MIN_SIZE, max = NODE_MAX_SIZE): number {
@@ -91,17 +91,13 @@ function nodeSize(degree: number, maxDegree: number, min = NODE_MIN_SIZE, max = 
   return Math.round(min + (max - min) * Math.min(1, t));
 }
 
-/** How many labels the canvas draws at most at rest (the rest show on hover and selection). */
+/** How many nodes may be named while the whole graph is in view (zooming in names the rest, as room allows). */
 const MAX_LABELS = 60;
 
-/**
- * The concepts that carry a label: every one in a small graph, else the
- * `max` most connected (ties by entry count, then name), so labels stay legible.
- */
-function labelledNodes(nodes: readonly KnowledgeGraphNode[], max = MAX_LABELS): Set<string> {
-  if (nodes.length <= max) return new Set(nodes.map((n) => n.id));
-  const ranked = [...nodes].sort((a, b) => b.degree - a.degree || b.entryCount - a.entryCount || a.name.localeCompare(b.name));
-  return new Set(ranked.slice(0, max).map((n) => n.id));
+/** The nodes named from afar: every one in a small graph, else the `max` most connected (ties in the daemon's order). */
+function labelledNodes(nodes: readonly { id: string; degree: number }[], max = MAX_LABELS): Set<string> {
+  const ranked = nodes.length <= max ? nodes : [...nodes].sort((a, b) => b.degree - a.degree).slice(0, max);
+  return new Set(ranked.map((n) => n.id));
 }
 
 /** The note shown when the canvas holds part of the graph. */
@@ -114,11 +110,21 @@ export function truncationNote(graph: Pick<KnowledgeGraphResponse, "truncated" |
 export interface CanvasNode {
   id: string;
   label: string;
-  /** Shown at rest (else only on hover / selection). */
+  /** Named with the whole graph in view (else once zoomed in, hovered or selected). */
   labelled: boolean;
   size: number;
   /** Empty: drawn neutral. Several: drawn as a pie. */
   colors: KnowledgeColor[];
+  /** The region it belongs to (`CanvasGroup.id`), on a map with regions. */
+  group?: string;
+}
+
+/** A named region of the similarity map: the soft shape behind a cluster's entries. */
+export interface CanvasGroup {
+  id: string;
+  /** Null: drawn without a name. */
+  label: string | null;
+  color: KnowledgeColor;
 }
 
 /** A line between two canvas nodes (a concept graph's `KnowledgeEdge` is one). */
@@ -210,10 +216,8 @@ function clusterColors(clusters: readonly Pick<KnowledgeSimilarityCluster, "size
   return clusters.map((cluster) => (isSingleton(cluster) ? null : KNOWLEDGE_COLORS[next++ % KNOWLEDGE_COLORS.length]!));
 }
 
-const ENTRY_MIN_SIZE = 9;
-const ENTRY_MAX_SIZE = 26;
-/** Up to this many entries every title is shown at rest; above it titles show on hover and selection. */
-const ENTRY_LABELS_AT_REST = 40;
+const ENTRY_MIN_SIZE = 10;
+const ENTRY_MAX_SIZE = 22;
 
 /** The canvas' nodes for a similarity graph, coloured by cluster or by collection (as concepts are). */
 export function similarityCanvasNodes(
@@ -224,16 +228,26 @@ export function similarityCanvasNodes(
 ): CanvasNode[] {
   const maxDegree = graph.nodes.reduce((max, n) => Math.max(max, n.degree), 0);
   const palette = clusterColors(graph.clusters);
-  const labelled = graph.nodes.length <= ENTRY_LABELS_AT_REST;
+  const labelled = labelledNodes(graph.nodes);
   return graph.nodes.map((node) => {
     const clusterColor = palette[node.cluster] ?? null;
     return {
       id: node.id,
       label: node.title.trim() || "Untitled",
-      labelled,
+      labelled: labelled.has(node.id),
       size: nodeSize(node.degree, maxDegree, ENTRY_MIN_SIZE, ENTRY_MAX_SIZE),
-      colors: colorBy === "cluster" ? (clusterColor ? [clusterColor] : []) : nodeColors(node, colorOf, filter)
+      colors: colorBy === "cluster" ? (clusterColor ? [clusterColor] : []) : nodeColors(node, colorOf, filter),
+      ...(clusterColor ? { group: String(node.cluster) } : {})
     };
+  });
+}
+
+/** The map's regions: each cluster of two or more entries, in its colour. */
+export function similarityCanvasGroups(graph: Pick<KnowledgeSimilarityGraphResponse, "clusters">): CanvasGroup[] {
+  const palette = clusterColors(graph.clusters);
+  return graph.clusters.flatMap((cluster, index) => {
+    const color = palette[index];
+    return color ? [{ id: String(index), label: cluster.label, color }] : [];
   });
 }
 

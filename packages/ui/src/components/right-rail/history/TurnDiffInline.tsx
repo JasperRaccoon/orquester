@@ -47,12 +47,12 @@ export function TurnDiffInline({
           ref={backRef}
           type="button"
           onClick={onBack}
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-9 coarse:px-2.5"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:h-10 coarse:px-3"
         >
           <ChevronLeft size={14} aria-hidden />
           Back
         </button>
-        <span title={turnDiffTitle(request)} className="min-w-0 truncate text-sm text-neutral-200">
+        <span title={turnDiffTitle(request)} className="min-w-0 truncate text-sm font-medium text-neutral-100">
           {turnDiffTitle(request)}
         </span>
       </div>

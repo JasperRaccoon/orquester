@@ -95,7 +95,7 @@ describe("palette results", () => {
     const out = results("  ", rows, [app, api, project("idle")], { Old: 1, New: 9, Mid: 5, api: 3, app: 7 });
     assert.deepEqual(titles(out.sessions), ["New", "Mid", "Old"]);
     assert.deepEqual(out.projects.map((p) => p.name), ["app", "api"]);
-    assert.equal(out.projectsLabel, "Active");
+    assert.equal(out.projectsLabel, "Open projects");
     assert.equal(out.projectsFirst, false);
     const none = results("", [], [app, api], { api: 3 });
     assert.deepEqual(none.projects.map((p) => p.name), ["api", "app"]);

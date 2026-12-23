@@ -13,6 +13,7 @@ import {
   defaultCopySource,
   defaultPicks,
   gitUrlError,
+  importSummary,
   pickedCollisions,
   toggleAllPicks,
   togglePick,
@@ -212,4 +213,10 @@ test("errors: the daemon's nested code and message; placement by code", () => {
   assert.deepEqual(profileError(new Error("offline")), { code: null, message: "offline" });
   assert.equal(isAbort({ name: "AbortError" }), true);
   assert.equal(isAbort(new Error("x")), false);
+});
+
+test("import: the summary counts what is picked per kind, and says when a name is taken", () => {
+  assert.equal(importSummary([]), null);
+  assert.equal(importSummary([{ kind: "skill" }, { kind: "mcp" }, { kind: "skill" }]), "Adds 1 MCP server and 2 skills.");
+  assert.match(importSummary([{ kind: "skill", exists: true }, { kind: "hook" }]) ?? "", /^Adds 1 skill and 1 hook\. 1 already there/);
 });

@@ -41,11 +41,6 @@ export function filterPlugins(plugins: readonly PluginInfo[], query: string): Pl
   return plugins.filter((p) => p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q));
 }
 
-/** The plugin the detail panel shows: the selected one while listed, else the first listed. */
-export function selectedPlugin(listed: readonly PluginInfo[], selectedId: string | null): PluginInfo | null {
-  return listed.find((p) => p.id === selectedId) ?? listed[0] ?? null;
-}
-
 /**
  * What flipping a plugin's toggle to `enable` does: nothing (`blocked`:
  * turning it on where the server has no build of it), ask first (`confirm`:

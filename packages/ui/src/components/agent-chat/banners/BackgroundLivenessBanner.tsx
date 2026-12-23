@@ -2,7 +2,8 @@
 import React from "react";
 import type { BackgroundLiveness } from "@orquester/api/agent-chat";
 
-import { cn } from "../../../lib/cn";
+import { ActivityPulse } from "../../ui/activity-pulse";
+import { Button } from "../../ui/button";
 import { BannerCard, StatusDot } from "../primitives";
 import { backgroundLivenessTitle } from "./banner-model";
 
@@ -49,23 +50,19 @@ export function BackgroundLivenessBanner({
     <BannerCard
       variant="default"
       density="compact"
-      icon={<StatusDot tone={working ? "info" : "muted"} size="xs" pulse={working} />}
+      icon={working ? <ActivityPulse size={10} /> : <StatusDot tone="muted" size="xs" />}
       title={backgroundLivenessTitle(liveness, liveAgentCount, liveShellCount)}
       actions={
-        <button
+        <Button
           type="button"
+          variant="secondary"
+          size="sm"
           disabled={stopping}
           onClick={onStop}
           data-background-stop="true"
-          className={cn(
-            "ac-press inline-flex h-6 items-center rounded-md px-2 text-micro font-medium coarse:h-10 coarse:px-3 coarse:text-xs",
-            "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-            "disabled:pointer-events-none disabled:opacity-50"
-          )}
         >
           {stopping ? "Stopping…" : "Stop"}
-        </button>
+        </Button>
       }
     />
   );

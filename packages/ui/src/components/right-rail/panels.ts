@@ -9,6 +9,7 @@ import React from "react";
 import { Bookmark, History, KeyRound, Layers, Smartphone, Workflow, type LucideIcon } from "lucide-react";
 
 import { LazyBoundary, lazyNamed } from "../ui/lazy";
+import { RailPanelLoading } from "./primitives";
 import type { DockPanelId, RightRailPanelId, RightRailPanelProps } from "./types";
 
 /**
@@ -20,7 +21,7 @@ function lazyPanel(
   lazy: React.ComponentType<RightRailPanelProps>
 ): React.ComponentType<RightRailPanelProps> {
   return function LazyPanel(props: RightRailPanelProps) {
-    return React.createElement(LazyBoundary, null, React.createElement(lazy, props));
+    return React.createElement(LazyBoundary, { fallback: React.createElement(RailPanelLoading), children: React.createElement(lazy, props) });
   };
 }
 
@@ -107,9 +108,11 @@ export const RIGHT_RAIL_PANEL_ORDER: readonly DockPanelId[] = ["prompts", "histo
 
 /**
  * A phone's section bar, left to right: every panel, since a phone has no left
- * sidebar panels to host workflows and Agent Profiles.
+ * sidebar panels to host workflows and Agent Profiles. The bar shows the first
+ * ones and puts the rest behind "More", so workflows — where a run can be
+ * waiting for the user — come before the panels opened now and then.
  */
-export const MOBILE_SECTION_ORDER: readonly RightRailPanelId[] = ["prompts", "history", "secrets", "device", "workflows", "profile"];
+export const MOBILE_SECTION_ORDER: readonly RightRailPanelId[] = ["prompts", "history", "workflows", "secrets", "device", "profile"];
 
 /** Which plugin-gated panels may show: the Device panel (Device simulators), Secrets (Secrets management). */
 export interface RailPluginsEnabled {

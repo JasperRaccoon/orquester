@@ -1,11 +1,12 @@
-// The Knowledge view's list view: collections down the left (All, each one with
-// its entry count and the Agent Profiles that see it, Unfiled, "+ New
-// collection"); on the right the query bar (search, filters, sort) over either
-// the chosen collection's entries, newest first, paged — with a "Rediscover"
-// strip above them — or, while searching, the search's hits, explained and paged.
+// The Knowledge view's list view: the search over everything; collections down the
+// left (All, each one with its entry count and the Agent Profiles that see it,
+// Unfiled, "New collection"); on the right the chosen collection, its filters on one
+// line, and either its entries, newest first under the time they were saved, paged —
+// with a "Rediscover" strip above them — or, while searching, the search's hits,
+// explained and paged.
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Inbox, Loader2, Pencil, Plus, RefreshCw, SearchX } from "lucide-react";
+import { Loader2, Pencil, Plus, RefreshCw } from "lucide-react";
 import type {
   KnowledgeCollectionView,
   KnowledgeCollectionsResponse,
@@ -18,10 +19,10 @@ import type {
   KnowledgeSearchResponse
 } from "@orquester/api";
 
-import { Button, IconButton } from "../ui";
+import { Button, IconButton, Skeleton } from "../ui";
 import { cn } from "../../lib/cn";
 import { knowledgeStore } from "../../lib/knowledge/store";
-import { CollectionChip, CollectionDot, ErrorLine, PHONE_CHIP, PHONE_CHIP_ROW } from "./parts";
+import { CollectionChip, CollectionDot, ErrorLine, FirstEntry, KNOWLEDGE_CONTAINER, PHONE_CHIP, PHONE_CHIP_ROW } from "./parts";
 import {
   appendPage,
   collectionProfilesText,
@@ -33,6 +34,7 @@ import {
   rediscoverRequestOf,
   rediscoverSeeds,
   resultsCountText,
+  savedGroup,
   searchHitKey,
   searchKeyOf,
   searchPageOf,
@@ -40,8 +42,8 @@ import {
   type PageAnswer,
   type Pages
 } from "./knowledge.logic";
-import { hasFilters, isSearching, withUnlike, type KnowledgeQuery } from "./query-state";
-import { KnowledgeQueryBar, type KnowledgeFacetsApi } from "./KnowledgeQueryBar";
+import { EMPTY_KNOWLEDGE_QUERY, hasFilters, isSearching, withUnlike, type KnowledgeQuery } from "./query-state";
+import { KnowledgeExamples, KnowledgeFilters, KnowledgeSearchField, useQueryText, type KnowledgeFacetsApi } from "./KnowledgeQueryBar";
 import { ConceptHitCard, EntryCard, RESULT_ATTRIBUTE, RediscoverStrip } from "./KnowledgeResultCards";
 import type { KnowledgeSelection } from "./KnowledgePanel";
 
@@ -242,24 +244,31 @@ const CollectionRow: React.FC<{
       onClick={onClick}
       title={name}
       className={cn(
-        "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors coarse:py-2.5",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
-        active ? "bg-neutral-800/80 text-neutral-100" : "text-neutral-300 hover:bg-neutral-900 active:bg-neutral-800/60"
+        "flex min-w-0 flex-1 items-start gap-2.5 rounded-md px-2.5 py-1.5 text-left transition-colors duration-150 coarse:py-2.5",
+        "focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+        active ? "bg-neutral-800 text-neutral-50" : "text-neutral-300 active:bg-neutral-800/60 can-hover:hover:bg-neutral-900 can-hover:hover:text-neutral-100"
       )}
     >
-      {color !== undefined && <CollectionDot color={color} className="mt-1.5" />}
+      {/* The place of the dot stays without one, so every name starts on one line. */}
+      <span aria-hidden className="flex h-5 w-2 shrink-0 items-center">
+        {color !== undefined && <CollectionDot color={color} />}
+      </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-ui">{name}</span>
-        {profiles && <span className="block truncate text-micro text-neutral-500" title={profiles}>{profiles}</span>}
+        <span className="block truncate text-ui font-medium leading-5">{name}</span>
+        {profiles && (
+          <span className="block truncate text-micro text-neutral-500" title={profiles}>
+            {profiles}
+          </span>
+        )}
       </span>
       {/* With a mouse the edit button takes the count's place on hover; without one both stay. */}
       <span
         className={cn(
-          "mt-px shrink-0 text-micro tabular-nums text-neutral-500",
+          "shrink-0 text-xs leading-5 tabular-nums text-neutral-500",
           onEdit ? "can-hover:group-focus-within:invisible can-hover:group-hover:invisible" : null
         )}
       >
-        {count}
+        {count.toLocaleString("en-US")}
       </span>
     </button>
     {/* Faded, not `invisible`: a hidden button could never take keyboard focus. Without hover
@@ -268,7 +277,7 @@ const CollectionRow: React.FC<{
       <IconButton
         label={`Edit ${name}`}
         onClick={onEdit}
-        className="h-6 w-6 can-hover:absolute can-hover:right-0.5 can-hover:top-0.5 can-hover:opacity-0 can-hover:focus-visible:opacity-100 can-hover:group-focus-within:opacity-100 can-hover:group-hover:opacity-100 no-hover:ml-0.5"
+        className="h-6 w-6 can-hover:absolute can-hover:right-1 can-hover:top-1 can-hover:opacity-0 can-hover:focus-visible:opacity-100 can-hover:group-focus-within:opacity-100 can-hover:group-hover:opacity-100 no-hover:ml-0.5"
       >
         <Pencil size={12} />
       </IconButton>
@@ -276,28 +285,25 @@ const CollectionRow: React.FC<{
   </li>
 );
 
-/** Placeholder cards while the first page loads, shaped like the entry cards they stand for. */
-const CardSkeletons: React.FC<{ label: string }> = ({ label }) => (
-  <div role="status" aria-label={label} className="mx-auto max-w-3xl space-y-2">
-    <p className="flex items-center gap-2 pb-1 text-sm text-neutral-500">
-      <Loader2 size={14} className="motion-safe:animate-spin" /> {label}
-    </p>
-    {[0, 1, 2].map((i) => (
-      <div key={i} aria-hidden className="space-y-2 rounded-lg border border-neutral-800/70 px-3.5 py-3 motion-safe:animate-pulse">
-        <div className="h-3.5 w-2/3 rounded bg-neutral-800" />
-        <div className="h-2.5 w-1/3 rounded bg-neutral-800/70" />
-        <div className="h-2.5 w-full rounded bg-neutral-800/50" />
-        <div className="h-2.5 w-5/6 rounded bg-neutral-800/50" />
+/** The rows on their way, in the shape of the rows they stand for. */
+const RowSkeletons: React.FC<{ label: string }> = ({ label }) => (
+  <div role="status" aria-label={label} className="animate-pulse space-y-9 pt-5 motion-reduce:animate-none">
+    {["w-3/5", "w-2/5", "w-1/2", "w-2/3"].map((width) => (
+      <div key={width} className="space-y-3">
+        <Skeleton className={cn("h-4", width)} />
+        <Skeleton className="w-1/4 opacity-70" />
+        <Skeleton className="opacity-50" />
+        <Skeleton className="w-5/6 opacity-50" />
       </div>
     ))}
   </div>
 );
 
-const EmptyResults: React.FC<{ icon: React.ReactNode; title: string; hint: string }> = ({ icon, title, hint }) => (
-  <div className="flex flex-col items-center gap-2 py-12 text-center">
-    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-neutral-800/80 text-neutral-500">{icon}</span>
-    <p className="text-sm text-neutral-300">{title}</p>
-    <p className="max-w-sm text-xs leading-relaxed text-neutral-500">{hint}</p>
+const EmptyResults: React.FC<{ title: string; hint: string; action?: React.ReactNode }> = ({ title, hint, action }) => (
+  <div className="flex flex-col items-center gap-1.5 py-16 text-center animate-rise motion-reduce:animate-none">
+    <p className="text-read font-medium text-neutral-100">{title}</p>
+    <p className="max-w-sm text-pretty text-ui text-neutral-400">{hint}</p>
+    {action && <div className="mt-3">{action}</div>}
   </div>
 );
 
@@ -309,10 +315,10 @@ const MoreButton: React.FC<{
   onMore: () => void;
 }> = ({ nextCursor, more, waiting, onMore }) =>
   nextCursor || more.error ? (
-    <div className="mx-auto flex max-w-3xl flex-col items-center gap-2 py-3">
+    <div className="flex flex-col items-center gap-2 py-4">
       {more.error && <ErrorLine>{more.error}</ErrorLine>}
       {nextCursor && (
-        <Button size="sm" variant="outline" onClick={onMore} disabled={more.busy || waiting}>
+        <Button size="sm" variant="secondary" onClick={onMore} disabled={more.busy || waiting}>
           {more.busy && <Loader2 size={12} className="motion-safe:animate-spin" />} Load more
         </Button>
       )}
@@ -429,14 +435,19 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
   const page = searching ? search.page : entries.page;
   const retry = searching ? search.retry : entries.retry;
 
+  const words = useQueryText(query, onQueryChange);
+  const counted = collection === "all" ? collections?.totalEntries : collection === "unfiled" ? collections?.unfiledCount : current?.entryCount;
+  const openEntry = (id: string) => onSelect({ kind: "entry", id });
+
   let body: React.ReactNode;
+  let firstRun = false;
   if (page.status === "loading") {
-    body = <CardSkeletons label={searching ? "Searching…" : "Loading entries…"} />;
+    body = <RowSkeletons label={searching ? "Searching…" : "Loading entries…"} />;
   } else if (page.status === "error") {
     body = (
-      <div className="mx-auto max-w-3xl space-y-3 py-6">
-        <ErrorLine>{page.message}</ErrorLine>
-        <Button size="sm" variant="outline" onClick={retry}>
+      <div className="flex flex-col items-start gap-3 py-8">
+        <ErrorLine className="text-ui">{page.message}</ErrorLine>
+        <Button size="sm" variant="secondary" onClick={retry}>
           <RefreshCw size={13} /> Retry
         </Button>
       </div>
@@ -445,13 +456,20 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
     const hits = search.page.items;
     body = (
       <>
-        <p aria-live="polite" className="mx-auto mb-2 max-w-3xl text-micro text-neutral-500">
-          {resultsCountText(search.page.total, hits.length)}
-        </p>
         {hits.length === 0 ? (
-          <EmptyResults icon={<SearchX size={18} />} title="No results" hint="Try other words, fewer filters, or another collection." />
+          <EmptyResults
+            title="No results"
+            hint={collection === "all" ? "Try other words, or fewer filters." : `Nothing in ${heading}. Try other words, or look in every collection.`}
+            action={
+              collection === "all" ? null : (
+                <Button size="sm" variant="secondary" onClick={() => onCollection("all")}>
+                  Search all entries
+                </Button>
+              )
+            }
+          />
         ) : (
-          <ul id={resultsId} ref={resultsRef} aria-label="Search results" onKeyDown={onResultsKeyDown} className="mx-auto max-w-3xl space-y-2">
+          <ul id={resultsId} ref={resultsRef} aria-label="Search results" onKeyDown={onResultsKeyDown}>
             {hits.map((hit) =>
               hit.kind === "entry" ? (
                 <EntryCard
@@ -459,7 +477,7 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
                   entry={hit.entry}
                   collections={list}
                   selected={selectedEntry === hit.entry.id}
-                  onSelect={() => onSelect({ kind: "entry", id: hit.entry.id })}
+                  onSelect={() => openEntry(hit.entry.id)}
                   match={hit.match}
                   onLessLike={
                     query.similarTo.length > 0
@@ -486,13 +504,16 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
     );
   } else if (entries.page.status === "ready") {
     const items = entries.page.items;
+    firstRun = items.length === 0 && !filtered && collection === "all";
+    const now = Date.now();
+    let group: string | null = null;
     body = (
       <>
         {rediscover && !filtered && (
           <RediscoverStrip
             entries={rediscover}
             selectedId={selectedEntry}
-            onSelect={(id) => onSelect({ kind: "entry", id })}
+            onSelect={openEntry}
             onDismiss={() => {
               rediscoverDismissed = true;
               setDismissed(true);
@@ -501,25 +522,42 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
         )}
         {items.length === 0 ? (
           filtered ? (
-            <EmptyResults icon={<SearchX size={18} />} title="No entries match these filters" hint="Choose other values, or Clear the filters." />
+            <EmptyResults
+              title="No entries match these filters"
+              hint="Choose other values, or clear the filters."
+              action={
+                <Button size="sm" variant="secondary" onClick={() => onQueryChange(EMPTY_KNOWLEDGE_QUERY)}>
+                  Clear filters
+                </Button>
+              }
+            />
           ) : (
             <EmptyResults
-              icon={<Inbox size={18} />}
-              title={collection === "all" ? "No entries yet" : "No entries here"}
-              hint="Paste a post into any chat and ask the agent to add it to the knowledge."
+              title="No entries here"
+              hint={
+                collection === "unfiled"
+                  ? "Entries saved without a collection are listed here."
+                  : "Ask an agent to add a post to this collection, or put an entry in it with Edit."
+              }
             />
           )
         ) : (
-          <ul id={resultsId} ref={resultsRef} aria-label="Entries" onKeyDown={onResultsKeyDown} className="mx-auto max-w-3xl space-y-2">
-            {items.map((entry) => (
-              <EntryCard
-                key={entry.id}
-                entry={entry}
-                collections={list}
-                selected={selectedEntry === entry.id}
-                onSelect={() => onSelect({ kind: "entry", id: entry.id })}
-              />
-            ))}
+          <ul id={resultsId} ref={resultsRef} aria-label="Entries" onKeyDown={onResultsKeyDown}>
+            {items.map((entry) => {
+              const saved = savedGroup(entry.savedAt, now);
+              const heads = saved !== null && saved !== group;
+              if (saved !== null) group = saved;
+              return (
+                <React.Fragment key={entry.id}>
+                  {heads && (
+                    <li role="presentation" className="pb-1 pt-7 text-xs font-medium text-neutral-400 first:pt-2">
+                      {saved}
+                    </li>
+                  )}
+                  <EntryCard entry={entry} collections={list} selected={selectedEntry === entry.id} onSelect={() => openEntry(entry.id)} />
+                </React.Fragment>
+              );
+            })}
           </ul>
         )}
         <MoreButton nextCursor={entries.page.nextCursor} more={entries.more} waiting={entries.refetching} onMore={() => void entries.loadMore()} />
@@ -528,86 +566,102 @@ export const KnowledgeListView: React.FC<KnowledgeListViewProps> = ({
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full">
-      {/* Where the view is narrow the sidebar gives way to a row of collection chips under the top bar. */}
-      <nav aria-label="Collections" className="flex w-56 shrink-0 flex-col border-r border-neutral-800 [@container(width<40rem)]:hidden">
-        <div className="flex h-11 shrink-0 items-center px-3 text-micro font-medium text-neutral-500">Collections</div>
-        <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-1.5 pb-2">
-          <CollectionRow name="All" count={collections?.totalEntries ?? 0} active={collection === "all"} onClick={() => onCollection("all")} />
-          {list.map((c) => (
-            <CollectionRow
-              key={c.id}
-              name={c.name}
-              count={c.entryCount}
-              color={c.color}
-              profiles={collectionProfilesText(c)}
-              active={collection === c.id}
-              onClick={() => onCollection(c.id)}
-              onEdit={() => onEditCollection(c)}
-            />
-          ))}
-          <CollectionRow name="Unfiled" count={collections?.unfiledCount ?? 0} color={null} profiles="Global chats only" active={collection === "unfiled"} onClick={() => onCollection("unfiled")} />
-        </ul>
-        <div className="shrink-0 border-t border-neutral-800 p-1.5">
-          <Button size="sm" variant="ghost" className="w-full justify-start" onClick={onNewCollection}>
-            <Plus size={13} /> New collection
-          </Button>
-        </div>
-      </nav>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-neutral-800 px-4 py-1.5 short:min-h-10 short:py-1 [@container(width<40rem)]:px-3">
-          {toolbarStart}
-          <h2 className="min-w-0 truncate text-sm font-medium text-neutral-100" title={heading}>
-            {heading}
-          </h2>
-          {current?.description && (
-            <span className="hidden min-w-0 truncate text-xs text-neutral-500 [@container(width>=40rem)]:inline" title={current.description}>
-              {current.description}
-            </span>
-          )}
-          {/* The sidebar's edit button, where the sidebar is hidden. */}
-          {current && (
-            <IconButton
-              label={`Edit ${current.name}`}
-              onClick={() => onEditCollection(current)}
-              className="hidden h-8 w-8 shrink-0 [@container(width<40rem)]:inline-flex"
-            >
-              <Pencil size={13} />
-            </IconButton>
-          )}
-          <span className="flex-1" />
-          <div className="flex shrink-0 items-center">{toolbarEnd}</div>
-        </div>
-        <div
-          role="group"
-          aria-label="Choose a collection"
-          className={cn("flex shrink-0 items-center gap-1 border-b border-neutral-800 px-3 py-2 short:py-1.5 [@container(width>=40rem)]:hidden", PHONE_CHIP_ROW)}
-        >
-          <CollectionChip name="All" color={null} dot={false} active={collection === "all"} onClick={() => onCollection("all")} className={PHONE_CHIP} />
-          {list.map((c) => (
-            <CollectionChip key={c.id} name={c.name} color={c.color} active={collection === c.id} onClick={() => onCollection(c.id)} className={PHONE_CHIP} />
-          ))}
-          <CollectionChip name="Unfiled" color={null} active={collection === "unfiled"} onClick={() => onCollection("unfiled")} className={PHONE_CHIP} />
-          <button
-            type="button"
-            onClick={onNewCollection}
-            className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-dashed border-neutral-700 px-3 text-micro text-neutral-400 transition-colors hover:border-neutral-600 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
-          >
-            <Plus size={12} /> New collection
-          </button>
-        </div>
-        <KnowledgeQueryBar
-          api={api}
-          collection={collection}
-          query={query}
-          onQueryChange={onQueryChange}
-          titleOf={titleOf}
+    <div className="flex h-full min-h-0 w-full flex-col">
+      {/* The view's own line, the same in Graph and Insights: the graph, the search, the views. Where
+          narrow the search takes a line of its own, except on a short screen (a phone held sideways). */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pb-2 pt-3 short:pb-1 short:pt-1.5">
+        {toolbarStart && <div className="flex min-w-0 max-w-[45%] shrink-0">{toolbarStart}</div>}
+        <KnowledgeSearchField
+          words={words}
           onFocusResults={focusFirstResult}
           inputRef={inputRef}
           resultsId={resultsId}
+          className="w-72 [@container(width>=56rem)]:w-96 [@container(width<40rem)]:order-last [@container(width<40rem)]:w-full [@container(width<40rem)]:short:order-none [@container(width<40rem)]:short:w-auto [@container(width<40rem)]:short:flex-1"
         />
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 [@container(width<40rem)]:px-3">{body}</div>
+        <div className="ml-auto flex shrink-0 items-center">{toolbarEnd}</div>
+      </div>
+      <div
+        role="group"
+        aria-label="Choose a collection"
+        className={cn(
+          "flex shrink-0 items-center gap-0.5 pb-1 pl-2 [@container(width>=40rem)]:hidden",
+          PHONE_CHIP_ROW
+        )}
+      >
+        <CollectionChip name="All" color={null} dot={false} active={collection === "all"} onClick={() => onCollection("all")} className={PHONE_CHIP} />
+        {list.map((c) => (
+          <CollectionChip key={c.id} name={c.name} color={c.color} active={collection === c.id} onClick={() => onCollection(c.id)} className={PHONE_CHIP} />
+        ))}
+        <CollectionChip name="Unfiled" color={null} active={collection === "unfiled"} onClick={() => onCollection("unfiled")} className={PHONE_CHIP} />
+        <Button size="sm" variant="ghost" className="shrink-0 text-neutral-400" onClick={onNewCollection}>
+          <Plus size={13} /> New collection
+        </Button>
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <nav
+          aria-label="Collections"
+          className="flex w-60 shrink-0 flex-col [@container(width<40rem)]:hidden [@container(40rem<=width<52rem)]:w-52"
+        >
+          <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-4 pt-2">
+            <CollectionRow name="All" count={collections?.totalEntries ?? 0} active={collection === "all"} onClick={() => onCollection("all")} />
+            {list.map((c) => (
+              <CollectionRow
+                key={c.id}
+                name={c.name}
+                count={c.entryCount}
+                color={c.color}
+                profiles={collectionProfilesText(c)}
+                active={collection === c.id}
+                onClick={() => onCollection(c.id)}
+                onEdit={() => onEditCollection(c)}
+              />
+            ))}
+            <CollectionRow
+              name="Unfiled"
+              count={collections?.unfiledCount ?? 0}
+              color={null}
+              profiles="Global chats only"
+              active={collection === "unfiled"}
+              onClick={() => onCollection("unfiled")}
+            />
+            <li className="pt-1">
+              <Button size="sm" variant="ghost" className="w-full justify-start gap-2 px-2 text-neutral-400" onClick={onNewCollection}>
+                <Plus size={13} /> New collection
+              </Button>
+            </li>
+          </ul>
+        </nav>
+
+        {/* Its own container: beside an open item it is as narrow as a phone, and lays out as one. */}
+        <div className={cn("min-w-0 flex-1 overflow-y-auto overscroll-contain", KNOWLEDGE_CONTAINER)}>
+          {firstRun ? (
+            <FirstEntry />
+          ) : (
+            <div className="mx-auto max-w-3xl px-6 pb-10 pt-2 [@container(width<40rem)]:px-4 [@container(width<40rem)]:pb-6">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <div className="flex min-w-0 items-center gap-2 [@container(width<40rem)]:flex-1">
+                  <h2 className="min-w-0 truncate text-title font-semibold text-neutral-50" title={heading}>
+                    {heading}
+                  </h2>
+                  <span aria-live="polite" className="shrink-0 text-ui tabular-nums text-neutral-500">
+                    {searching ? (search.page.status === "ready" ? resultsCountText(search.page.total, search.page.items.length) : null) : counted?.toLocaleString("en-US")}
+                  </span>
+                  {/* The sidebar's edit button, where the sidebar is hidden. */}
+                  {current && (
+                    <IconButton label={`Edit ${current.name}`} onClick={() => onEditCollection(current)} className="hidden shrink-0 [@container(width<40rem)]:inline-flex">
+                      <Pencil size={13} />
+                    </IconButton>
+                  )}
+                </div>
+                <span className="flex-1 [@container(width<40rem)]:hidden" />
+                <KnowledgeFilters api={api} collection={collection} query={query} onQueryChange={onQueryChange} words={words} />
+              </div>
+              {current?.description && <p className="mt-0.5 line-clamp-2 max-w-xl text-pretty text-ui text-neutral-400">{current.description}</p>}
+              <KnowledgeExamples query={query} onQueryChange={onQueryChange} titleOf={titleOf} className="mt-2" />
+              <div className="mt-2">{body}</div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

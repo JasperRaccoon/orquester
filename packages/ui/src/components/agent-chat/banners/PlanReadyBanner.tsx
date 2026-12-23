@@ -26,7 +26,7 @@ export function PlanReadyBanner({ planTitle }: PlanReadyBannerProps): React.Reac
   return (
     <BannerCard
       variant="info"
-      icon={<ClipboardList size={14} aria-hidden />}
+      icon={<ClipboardList size={15} aria-hidden />}
       title="Plan ready"
       description={planTitle ?? undefined}
     />

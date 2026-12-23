@@ -1,6 +1,6 @@
 export { Button, type ButtonProps, type ButtonVariant, type ButtonSize } from "./button";
 export { IconButton, type IconButtonProps } from "./icon-button";
-export { Input, type InputProps } from "./input";
+export { Input, Select, Textarea, type InputProps, type SelectProps, type TextareaProps } from "./input";
 export {
   Dropdown,
   DropdownItem,
@@ -27,4 +27,4 @@ export { Kbd } from "./kbd";
 export { Mascot, type MascotMood, type MascotProps } from "./mascot";
 export { Segmented, type SegmentedOption, type SegmentedProps } from "./segmented";
 export { Skeleton, SkeletonRows } from "./skeleton";
-export { Tooltip, type TooltipProps } from "./tooltip";
+export { Tooltip, useTooltip, type TooltipProps, type TooltipSide } from "./tooltip";

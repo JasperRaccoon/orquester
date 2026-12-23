@@ -7,7 +7,7 @@
  */
 
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { KeyRound, Search } from "lucide-react";
+import { Check, ChevronDown, KeyRound, Search } from "lucide-react";
 
 import { isValidTimeZone, type Workflow, type WorkflowProject, type WorkflowSettings } from "@orquester/api";
 
@@ -17,8 +17,9 @@ import type { WorkflowEditor } from "../../lib/workflows/editor-store";
 import { browserTimeZone } from "../../lib/workflows/templates";
 import { useAppStore } from "../../store/app";
 import { WorkspaceRepoPicker } from "./RepoPicker";
-import { Modal, ModalCloseButton } from "../ui/modal";
-import { Field, NumberInput, Section, Segmented, SelectInput, SmallButton, TextInput, ToggleRow } from "./ui/controls";
+import { DialogHeader } from "../right-rail/workflows/dialog-parts";
+import { Modal } from "../ui/modal";
+import { Field, FOCUS_RING, INPUT_CLASS, NumberInput, Section, Segmented, SelectInput, SmallButton, TextArea, TextInput, ToggleRow } from "./ui/controls";
 import { ProjectSelect } from "./ui/ProjectSelect";
 import { usePhoneLayout } from "./phone/phone-context";
 
@@ -36,7 +37,37 @@ export function timeZones(): string[] {
   return ["UTC", "Europe/London", "Europe/Madrid", "Europe/Berlin", "America/New_York", "America/Los_Angeles", "Asia/Tokyo", "Australia/Sydney"];
 }
 
+/** The chosen zone, and under it, once asked for, every other one: a list of four hundred is not a setting to scroll past. */
 const TimeZonePicker: React.FC<{ value: string; onChange: (zone: string) => void }> = ({ value, onChange }) => {
+  const [open, setOpen] = useState(false);
+  const local = browserTimeZone();
+  return (
+    <div className="space-y-1.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`Time zone: ${value.replace(/_/g, " ")}`}
+        onClick={() => setOpen(!open)}
+        className={cn(INPUT_CLASS, "flex items-center gap-2 text-left", FOCUS_RING)}
+      >
+        <span className="min-w-0 flex-1 truncate">{value.replace(/_/g, " ")}</span>
+        {value === local ? <span className="shrink-0 text-xs text-neutral-400">this device</span> : null}
+        <ChevronDown size={14} aria-hidden className={cn("shrink-0 text-neutral-400 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-180")} />
+      </button>
+      {open ? (
+        <TimeZoneList
+          value={value}
+          onChange={(zone) => {
+            onChange(zone);
+            setOpen(false);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+};
+
+const TimeZoneList: React.FC<{ value: string; onChange: (zone: string) => void }> = ({ value, onChange }) => {
   const [query, setQuery] = useState("");
   const zones = useMemo(timeZones, []);
   const local = browserTimeZone();
@@ -53,12 +84,12 @@ const TimeZonePicker: React.FC<{ value: string; onChange: (zone: string) => void
     return list;
   }, [query, zones]);
   return (
-    <div className="space-y-1.5">
-      <div className="relative">
-        <Search size={13} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
-        <TextInput value={query} onValue={setQuery} placeholder={`Search — now ${value}`} aria-label="Search time zones" className="pl-7" />
+    <div className="animate-fade-in rounded-lg border border-neutral-800 motion-reduce:animate-none">
+      <div className="relative p-1.5 pb-0">
+        <Search size={14} aria-hidden className="pointer-events-none absolute left-4 top-1/2 z-[1] -translate-y-1/2 text-neutral-500" />
+        <TextInput value={query} onValue={setQuery} autoFocus placeholder="Search time zones" aria-label="Search time zones" className="pl-8" />
       </div>
-      <div ref={listRef} role="listbox" aria-label="Time zones" className="relative max-h-40 overflow-y-auto rounded-md border border-neutral-800 bg-neutral-950/40 p-1">
+      <div ref={listRef} role="listbox" aria-label="Time zones" className="relative max-h-48 overflow-y-auto overscroll-contain p-1.5">
         {!zones.includes(value) ? (
           <div className="px-2 py-1 text-xs text-danger">“{value}” is not a zone this browser knows.</div>
         ) : null}
@@ -70,15 +101,16 @@ const TimeZonePicker: React.FC<{ value: string; onChange: (zone: string) => void
             aria-selected={zone === value}
             onClick={() => onChange(zone)}
             className={cn(
-              "flex w-full min-w-0 items-center justify-between gap-2 rounded px-2 py-1 text-left text-xs focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-10",
-              zone === value ? "bg-neutral-800 text-neutral-50" : "text-neutral-300 hover:bg-neutral-900"
+              "flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-ui focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:min-h-10",
+              zone === value ? "bg-neutral-800 text-neutral-50" : "text-neutral-300 can-hover:hover:bg-neutral-800/60"
             )}
           >
-            <span className="truncate">{zone.replace(/_/g, " ")}</span>
-            {zone === local ? <span className="shrink-0 text-micro text-neutral-500">this device</span> : null}
+            <span className="min-w-0 flex-1 truncate">{zone.replace(/_/g, " ")}</span>
+            {zone === local ? <span className="shrink-0 text-xs text-neutral-400">this device</span> : null}
+            {zone === value ? <Check size={14} aria-hidden className="shrink-0 text-accent" /> : null}
           </button>
         ))}
-        {shown.length === 0 ? <div className="px-2 py-1.5 text-xs text-neutral-500">No zone matches.</div> : null}
+        {shown.length === 0 ? <div className="px-2 py-1.5 text-ui text-neutral-400">No zone matches.</div> : null}
       </div>
     </div>
   );
@@ -135,15 +167,7 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
 
   return (
     <Modal open={open} onClose={onClose} className="max-h-[calc(100dvh-1.5rem)] max-w-xl flex-col sm:max-h-[88vh]">
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-neutral-800 px-4">
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-neutral-100">Workflow settings</div>
-          <div className="truncate text-xs text-neutral-500" title={workflow.name}>
-            {workflow.name}
-          </div>
-        </div>
-        <ModalCloseButton onClose={onClose} />
-      </div>
+      <DialogHeader title="Workflow settings" subtitle={workflow.name} onClose={onClose} />
       <fieldset
         disabled={readOnly}
         // `min-w-0`: a fieldset is at least as wide as its widest child by default, which pushed a
@@ -151,20 +175,19 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
         className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain", (phone || coarse) && "wf-touch", phone && "pb-[env(safe-area-inset-bottom)]")}
         data-keyboard-surface=""
       >
-        <Section title="About">
+        <Section className="px-5" title="About">
           <Field label="Description" htmlFor={`${ids}-description`}>
-            <textarea
+            <TextArea
               id={`${ids}-description`}
               value={workflow.description ?? ""}
-              onChange={(event) => setDescription(event.target.value)}
+              onValue={setDescription}
               rows={2}
               placeholder="What this workflow is for"
-              className="w-full resize-y rounded-md border border-neutral-800 bg-neutral-950/60 px-2.5 py-2 text-ui text-neutral-100 placeholder:text-neutral-600 hover:border-neutral-700 focus:border-neutral-600 focus:outline-none coarse:text-base"
             />
           </Field>
         </Section>
 
-        <Section title="Where it runs">
+        <Section className="px-5" title="Where it runs">
           <Segmented
             label="Project kind"
             // Long labels flow onto a second row on a narrow phone instead of truncating.
@@ -228,7 +251,7 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
                   <Field label="Branch, tag or commit (optional)">
                     <TextInput
                       value={project.source.ref ?? ""}
-                      placeholder="default branch"
+                      placeholder="Default branch"
                       className="font-mono text-xs"
                       onValue={(ref) => {
                         const source = project.source as { kind: "clone"; url: string };
@@ -254,7 +277,7 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
           )}
         </Section>
 
-        <Section title="When it is already running">
+        <Section className="px-5" title="When it is already running">
           <Segmented
             label="Overlap"
             // Long labels flow onto a second row on a narrow phone instead of truncating.
@@ -281,7 +304,7 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
               />
             </Field>
           ) : (
-            <p className="text-micro leading-4 text-neutral-500">
+            <p className="text-xs text-neutral-400">
               {settings.overlap === "skip"
                 ? "A trigger that fires mid-run is recorded as skipped. Run now can still run it anyway."
                 : "At most one fire waits; it starts when the running one ends."}
@@ -289,7 +312,7 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
           )}
         </Section>
 
-        <Section title="Timing">
+        <Section className="px-5" title="Timing">
           <Field label="Time zone" hint="Schedules and Wait-until times are read in it.">
             <TimeZonePicker value={settings.timezone} onChange={(timezone) => isValidTimeZone(timezone) && setSettings({ timezone }, "timezone")} />
           </Field>
@@ -299,14 +322,14 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
               onValue={(runTimeoutMinutes) => setSettings({ runTimeoutMinutes }, "timeout")}
               min={1}
               suffix="min"
-              placeholder="no limit"
+              placeholder="No limit"
               className="w-36"
               aria-label="Run timeout"
             />
           </Field>
         </Section>
 
-        <Section title="Notifications">
+        <Section className="px-5" title="Notifications">
           <ToggleRow
             checked={settings.notify.onFailure}
             onChange={(onFailure) => setSettings({ notify: { ...settings.notify, onFailure } }, "notify-failure")}
@@ -319,10 +342,10 @@ export const WorkflowSettingsModal: React.FC<WorkflowSettingsModalProps> = ({
           />
         </Section>
 
-        <Section title="Secrets">
-          <p className="text-xs leading-5 text-neutral-400">
-            Values the blocks read as <code className="text-neutral-300">{"{{ secrets.NAME }}"}</code> — write-only, and replaced by a
-            placeholder in every stored output and log.
+        <Section className="px-5" title="Secrets">
+          <p className="text-xs text-neutral-400">
+            Values the blocks read as <code className="font-mono text-neutral-200">{"{{ secrets.NAME }}"}</code>. Write-only, and hidden in every
+            stored output and log.
           </p>
           <SmallButton icon={<KeyRound size={12} aria-hidden />} onClick={onOpenSecrets} className="coarse:h-10 coarse:px-3.5 coarse:text-ui">
             Manage this workflow's secrets

@@ -264,12 +264,14 @@ describe("Agent Profiles panel", () => {
     const cards = [...document.querySelectorAll("[data-profile-card]")].map((card) => card.getAttribute("data-profile-card"));
     assert.deepEqual(cards, ["global", "p1", "p2"]);
     const developer = document.querySelector('[data-profile-card="p1"]')!;
-    assert.match(developer.textContent ?? "", /2 skills/);
-    assert.match(developer.textContent ?? "", /1 MCP(?!s)/);
-    assert.match(developer.textContent ?? "", /0 plugins/);
+    assert.match(developer.textContent ?? "", /2\sskills/);
+    assert.match(developer.textContent ?? "", /1\sMCP(?!s)/);
+    assert.doesNotMatch(developer.textContent ?? "", /plugin/, "a kind it has none of is not counted");
     assert.equal(developer.querySelector("[data-profile-status]")?.textContent, "Preparing Codex…");
     assert.equal(document.querySelector('[data-profile-card="p2"] [data-profile-status]'), null);
-    assert.ok(buttonByText("Settings → Agent config"), "Global links to Agent config");
+    await click(document.querySelector('[data-profile-card="global"]'));
+    assert.deepEqual([useAppStore.getState().settingsOpen, useAppStore.getState().settingsSection], [true, "agent-config"], "Global opens Agent config");
+    await act(async () => useAppStore.setState({ settingsOpen: false, settingsSection: null }));
 
     const search = document.querySelector<HTMLInputElement>('input[type="search"]')!;
     const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;

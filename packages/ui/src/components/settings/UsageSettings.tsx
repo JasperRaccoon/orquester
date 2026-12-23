@@ -6,27 +6,23 @@ import type { UsageResetFormat } from "../../lib/usage-display";
 import { getRegistryIcon } from "../../icons";
 import { useRegistry, useUsageResetFormat } from "../../hooks";
 import { useAppStore } from "../../store/app";
-import { Button, Switch } from "../ui";
+import { Button } from "../ui";
 import { UsagePricesDialog } from "../usage/UsagePricesDialog";
-import { Badge, SegmentedControl, SettingRow, SettingsPage, SettingsSection, type Tone } from "./primitives";
+import { LinkRow, SegmentedControl, SettingRow, SettingsPage, SettingsSection, ToggleRow, useSave } from "./primitives";
 import { UsageOverview } from "./UsageOverview";
 
 /** "Model prices": opens the editor for the connected daemon's per-model prices. */
-const ModelPricesSection: React.FC = () => {
+const ModelPricesRow: React.FC = () => {
   const [open, setOpen] = React.useState(false);
   return (
-    <SettingsSection
-      title="Model prices"
-      description="Set or map the per-model prices behind the API-equivalent cost estimates on this daemon."
-      actions={
-        <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-          Edit prices…
-        </Button>
-      }
-      bare
-    >
+    <>
+      <LinkRow
+        label="Model prices"
+        description="What the cost estimates charge per model. Set your own, or map a model to another's price."
+        onOpen={() => setOpen(true)}
+      />
       <UsagePricesDialog open={open} onClose={() => setOpen(false)} />
-    </SettingsSection>
+    </>
   );
 };
 
@@ -60,9 +56,10 @@ export const UsageSettings: React.FC = () => {
   const loadUsage = useAppStore((s) => s.loadUsage);
   const registry = useRegistry();
   const [resetFormat, setResetFormat] = useUsageResetFormat();
+  const chipSave = useSave();
   const [refreshing, setRefreshing] = React.useState(false);
 
-  const setUsage = (patch: Partial<typeof prefs>) => void updateAppConfig({ usage: { ...prefs, ...patch } });
+  const setUsage = (patch: Partial<typeof prefs>) => updateAppConfig({ usage: { ...prefs, ...patch } });
 
   const refresh = async () => {
     setRefreshing(true);
@@ -73,37 +70,31 @@ export const UsageSettings: React.FC = () => {
     }
   };
 
-  const agentHint = (id: UsageAgentId): { label: string; tone: Tone } => {
+  const agentHint = (id: UsageAgentId): string => {
     // Grok's credential can come from a managed account alone — the grok CLI
     // need not be installed for usage to report.
-    if (id !== "grok") {
-      const installed = registry.agents.some((a) => a.id === id && a.enabled);
-      if (!installed) return { label: "Not installed", tone: "neutral" };
-    }
+    if (id !== "grok" && !registry.agents.some((a) => a.id === id && a.enabled)) return "Not installed";
     const found = usage?.agents.find((a) => a.id === id);
-    if (!found) return { label: id === "grok" ? "Not linked" : "Not logged in", tone: "neutral" };
-    if (found.stale) {
-      return { label: found.plan ? `Logged in · ${found.plan} — updating…` : "Logged in — updating…", tone: "ok" };
-    }
-    return { label: found.plan ? `Logged in · ${found.plan}` : "Logged in", tone: "ok" };
+    if (!found) return "Not signed in";
+    return ["Signed in", found.plan, found.stale && "updating…"].filter(Boolean).join(" · ");
   };
 
   // With the chip off, "Chip shows" has nothing to drive: it stays changeable
   // (the choice is kept for when the chip returns) but reads as secondary.
   // The per-agent switches stay at full strength — they also decide which
-  // cards the overview marks Hidden and which missing logins it lists.
+  // agents the overview marks Hidden and which missing logins it lists.
   const chipOff = !prefs.enabled;
 
   return (
     <SettingsPage
       title="Usage"
-      description="Quota for each agent login, read from the active daemon — credentials never leave it."
+      description="How much of each agent's plan is used, and when it resets."
       wide
       actions={
-        <div className="flex flex-wrap items-center gap-2">
+        <>
           <Button
             size="sm"
-            variant="outline"
+            variant="ghost"
             onClick={() => {
               const state = useAppStore.getState();
               state.setSettingsOpen(false);
@@ -117,7 +108,7 @@ export const UsageSettings: React.FC = () => {
             {refreshing ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
             Refresh
           </Button>
-        </div>
+        </>
       }
     >
       <SettingsSection
@@ -125,7 +116,7 @@ export const UsageSettings: React.FC = () => {
         bare
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-micro text-neutral-500">Resets as</span>
+            <span className="text-xs text-neutral-400">Resets as</span>
             <SegmentedControl
               size="xs"
               ariaLabel="Show reset times as"
@@ -142,23 +133,23 @@ export const UsageSettings: React.FC = () => {
         <UsageOverview refreshing={refreshing} onRefresh={() => void refresh()} />
       </SettingsSection>
 
-      <SettingsSection title="Top-bar chip" description="A compact quota chip that opens a details panel.">
-        <SettingRow label="Show usage in the top bar" icon={<Gauge size={14} />}>
-          <Switch
-            label="Show usage in the top bar"
-            checked={prefs.enabled}
-            onChange={(v) => setUsage({ enabled: v })}
-          />
-        </SettingRow>
+      <SettingsSection title="Top-bar chip" scope="device">
+        <ToggleRow
+          label="Show usage in the top bar"
+          description="A small quota reading that opens the details."
+          checked={prefs.enabled}
+          onChange={(enabled) => setUsage({ enabled })}
+        />
         <SettingRow
+          save={chipSave.state}
           label="Chip shows"
-          description={chipOff ? "Applies once the chip is shown." : "Which agent drives the collapsed chip."}
-          className={cn("transition-opacity", chipOff && "opacity-50")}
+          description={chipOff ? "Applies once the chip is shown." : "Busiest is the agent closest to a limit."}
+          className={cn("transition-opacity duration-150", chipOff && "opacity-50")}
         >
           <SegmentedControl
             ariaLabel="Chip shows"
             value={prefs.chip}
-            onChange={(chip) => setUsage({ chip })}
+            onChange={(chip) => void chipSave.run(() => setUsage({ chip }))}
             options={CHIP_OPTIONS.map((o) => ({
               ...o,
               icon: o.value === "busiest" ? <Gauge size={12} /> : getRegistryIcon("agent", o.value, 12)
@@ -167,34 +158,23 @@ export const UsageSettings: React.FC = () => {
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection
-        title="Agents in the chip and panel"
-        description="Turning an agent off keeps it out of the chip and panel; its card above stays, marked Hidden."
-      >
-        {USAGE_AGENTS.map(({ id, label }) => {
-          const hint = agentHint(id);
-          return (
-            <SettingRow
-              key={id}
-              label={label}
-              icon={getRegistryIcon("agent", id, 14)}
-              description={
-                <Badge tone={hint.tone}>
-                  {hint.label}
-                </Badge>
-              }
-            >
-              <Switch
-                label={`Show ${label} usage`}
-                checked={prefs.agents[id] ?? true}
-                onChange={(v) => setUsage({ agents: { ...prefs.agents, [id]: v } })}
-              />
-            </SettingRow>
-          );
-        })}
+      <SettingsSection title="Agents shown" description="In the chip and its panel. One turned off stays above, marked Hidden." scope="device">
+        {USAGE_AGENTS.map(({ id, label }) => (
+          <ToggleRow
+            key={id}
+            label={label}
+            name={`Show ${label} usage`}
+            icon={getRegistryIcon("agent", id, 16)}
+            description={agentHint(id)}
+            checked={prefs.agents[id] ?? true}
+            onChange={(shown) => setUsage({ agents: { ...prefs.agents, [id]: shown } })}
+          />
+        ))}
       </SettingsSection>
 
-      <ModelPricesSection />
+      <SettingsSection title="Cost" scope="server">
+        <ModelPricesRow />
+      </SettingsSection>
     </SettingsPage>
   );
 };

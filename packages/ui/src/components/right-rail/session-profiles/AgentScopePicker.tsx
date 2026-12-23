@@ -21,6 +21,7 @@ import {
 import { cn } from "../../../lib/cn";
 import { agentLabel } from "../../../lib/session-profiles/logic";
 import { agentIcon } from "../agent-profile/AgentPicker";
+import { FieldError, Hint } from "../agent-profile/editor/fields";
 
 const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
@@ -61,12 +62,12 @@ export const AgentScopePicker: React.FC<{
   const selected = (agent: SessionProfileAgentId) => value === "all" || value.includes(agent);
   const chip = (active: boolean) =>
     cn(
-      "inline-flex items-center gap-1.5 rounded-full border text-xs font-medium transition-colors",
+      "inline-flex items-center gap-1.5 rounded-full border text-xs font-medium transition-colors duration-150",
       FOCUS_RING,
       touch ? "h-10 px-3" : "h-7 px-2.5 coarse:h-10 coarse:px-3",
       active
-        ? "border-neutral-300 bg-neutral-100 text-neutral-900"
-        : "border-neutral-800 bg-neutral-900/40 text-neutral-300 hover:border-neutral-700 hover:text-neutral-100"
+        ? "border-transparent bg-accent-solid/15 text-accent"
+        : "border-neutral-700 text-neutral-300 can-hover:hover:border-neutral-600 can-hover:hover:text-neutral-100"
     );
 
   return (
@@ -111,14 +112,10 @@ export const AgentScopePicker: React.FC<{
         })}
       </div>
       {single && kind === "hook" ? (
-        <p className="text-micro leading-4 text-neutral-500">
-          A hook is written in one agent's own events. OpenCode has none — add an OpenCode plugin instead.
-        </p>
+        <Hint>A hook is written in one agent's own events. OpenCode has none: add an OpenCode plugin instead.</Hint>
       ) : null}
       {problem && showError ? (
-        <p id={`${id}-error`} className="text-xs text-danger">
-          {problem}
-        </p>
+        <FieldError id={`${id}-error`}>{problem}</FieldError>
       ) : null}
     </div>
   );

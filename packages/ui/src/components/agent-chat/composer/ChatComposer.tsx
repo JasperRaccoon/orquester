@@ -2,7 +2,7 @@
 // apps/web/src/components/ChatView.tsx (the composer overlay and its inset)
 import React from "react";
 import { flushSync } from "react-dom";
-import { Wand2 } from "lucide-react";
+import { Paperclip } from "lucide-react";
 import type {
   AttachmentRef,
   ComposerContextRecord,
@@ -53,7 +53,6 @@ import {
   type DraftPersistScheduler
 } from "./composer-draft";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
-import { ComposerSchedule } from "./ComposerSchedule";
 import { ComposerQuotes } from "./ComposerQuotes";
 import { ComposerTokenMenu } from "./ComposerTokenMenu";
 import {
@@ -165,15 +164,19 @@ function attachmentRefs(attachments: readonly StagedAttachment[]): AttachmentRef
     .filter((ref): ref is AttachmentRef => ref !== undefined);
 }
 
-/** 70px → 200px, T3's prompt bounds. *T3: `ComposerPromptEditorTiptap.tsx:729-736`.* */
-const PROMPT_MIN_PX = 70;
-const PROMPT_MAX_PX = 200;
+/** Two lines at rest, about ten before it scrolls. */
+const PROMPT_MIN_PX = 44;
+const PROMPT_MAX_PX = 220;
+/** The phone's resting row, before it is focused: one line. */
+const PROMPT_COLLAPSED_MIN_PX = 24;
 /**
  * The bounds on a short screen — a phone on its side, or any phone with its
  * keyboard up — where 200px of draft would leave no transcript above it.
  */
-const PROMPT_SHORT_MIN_PX = 44;
+const PROMPT_SHORT_MIN_PX = 24;
 const PROMPT_SHORT_MAX_PX = 120;
+/** A new line opens by growing, not by jumping. */
+const PROMPT_GROW = "height 160ms cubic-bezier(0.16, 1, 0.3, 1)";
 
 /** `/effort <id>`: see the note on {@link effortArgumentFromDraft}. */
 const EFFORT_ARGUMENT = /^\/effort\s+(\S+)$/i;
@@ -197,6 +200,10 @@ function effortArgumentFromDraft(text: string): string | null {
  * can reach. `composerSubmissionIntentForEnter` already takes the other two.
  */
 const SEND_SHORTCUT = "enter" as const;
+
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 function isApplePlatform(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -289,7 +296,6 @@ function ChatComposerView({
   hasPendingRequest,
   pendingRequests,
   queue,
-  activePlan,
   actionableProposedPlan,
   reverting,
   rewindTargets,
@@ -370,6 +376,10 @@ function ChatComposerView({
    */
   const liveThreadRef = React.useRef<string | null>(null);
   const insetRef = React.useRef(0);
+  /** The field's height once its growth settles; null until it is measured. */
+  const promptHeightRef = React.useRef<number | null>(null);
+  /** The control `openControl` is opening, read by the button it presses. */
+  const requestedControlRef = React.useRef<ComposerShortcutCommand | null>(null);
   const restingRef = React.useRef(true);
   const retryFilesRef = React.useRef(new Map<string, File>());
   /** Latched by the paste-as-text chord; read and cleared by the next paste. */
@@ -379,6 +389,8 @@ function ChatComposerView({
   const [draft, setDraft] = React.useState<DraftState>(EMPTY_DRAFT);
   const [cursor, setCursor] = React.useState(0);
   const [focused, setFocused] = React.useState(false);
+  /** Files are over the composer, about to be dropped. */
+  const [dropping, setDropping] = React.useState(false);
   const [highlightedIndex, setHighlightedIndex] = React.useState(0);
   const [menuDismissed, setMenuDismissed] = React.useState(false);
   /** The sent prompt ArrowUp/ArrowDown recalled into the draft, while it stays unedited. */
@@ -531,11 +543,18 @@ function ChatComposerView({
     draft.text.length === 0 &&
     draft.attachments.length === 0 &&
     draft.quotes.length === 0;
-  restingRef.current = resting;
+  // Only a phone's composer is shorter at rest (`isComposerCollapsedMobile`).
+  restingRef.current = resting && isMobile;
 
   const publishHeight = React.useCallback(
-    (height: number) => {
-      const next = Math.ceil(height);
+    (measured: number) => {
+      // The height the composer is growing to, so the timeline moves once per
+      // growth and not once per frame of it.
+      const growing =
+        promptHeightRef.current === null || !textareaRef.current
+          ? 0
+          : promptHeightRef.current - textareaRef.current.getBoundingClientRect().height;
+      const next = Math.ceil(measured + growing - 0.01);
       if (next <= 0) return;
       const inset = resolveComposerTimelineInset({
         currentInset: insetRef.current,
@@ -605,10 +624,23 @@ function ChatComposerView({
   React.useLayoutEffect(() => {
     const element = textareaRef.current;
     if (!element) return;
+    const shown = promptHeightRef.current === null ? null : element.getBoundingClientRect().height;
+    element.style.transition = "none";
     element.style.height = "auto";
-    const min = collapsed ? 32 : shortViewport ? PROMPT_SHORT_MIN_PX : PROMPT_MIN_PX;
+    const content = element.scrollHeight;
+    const min = shortViewport ? PROMPT_SHORT_MIN_PX : collapsed ? PROMPT_COLLAPSED_MIN_PX : PROMPT_MIN_PX;
     const max = shortViewport || keyboardOpen ? PROMPT_SHORT_MAX_PX : PROMPT_MAX_PX;
-    element.style.height = `${Math.min(max, Math.max(min, element.scrollHeight))}px`;
+    const next = Math.min(max, Math.max(min, content));
+    promptHeightRef.current = next;
+    // No scrollbar while it opens: it only scrolls once it can grow no further.
+    element.style.overflowY = content > max ? "auto" : "hidden";
+    if (shown !== null && Math.abs(shown - next) > 1 && !prefersReducedMotion()) {
+      element.style.height = `${shown}px`;
+      // Commits the start height, so the next line animates from it.
+      void element.offsetHeight;
+      element.style.transition = PROMPT_GROW;
+    }
+    element.style.height = `${next}px`;
   }, [collapsed, draft.text, shortViewport, keyboardOpen]);
 
   // ---------------------------------------------------------------------
@@ -725,7 +757,13 @@ function ChatComposerView({
     const target = findComposerShortcutTarget(shellRef.current, command);
     if (!target) return;
     target.focus({ preventScroll: true });
-    target.click();
+    // A control that absorbed several opens at the one that was asked for.
+    requestedControlRef.current = command;
+    try {
+      target.click();
+    } finally {
+      requestedControlRef.current = null;
+    }
   }, []);
 
   /**
@@ -1784,7 +1822,7 @@ function ChatComposerView({
   voiceShortcut.current = voice.shortcut;
 
   /**
-   * "Send later" (`ComposerSchedule`): the whole draft — its quotes, text and uploaded
+   * "Send later" (`SchedulePanel`): the whole draft — its quotes, text and uploaded
    * attachments, with the mode and model it would be sent with now — handed to the daemon to send
    * at `sendAt`. The draft is cleared only once the daemon holds it; a refusal leaves it as it was,
    * with the reason on the status line. Resolves whether it was scheduled.
@@ -1830,6 +1868,11 @@ function ChatComposerView({
     setNotice(null);
     return true;
   };
+
+  const scheduleDraftRef = React.useRef(scheduleDraft);
+  scheduleDraftRef.current = scheduleDraft;
+  /** {@link scheduleDraft} held stable, so typing does not re-render the footer. */
+  const scheduleLater = React.useCallback((sendAt: Date) => scheduleDraftRef.current(sendAt), []);
 
   /**
    * Escape interrupts a running turn — and **returns every queued message to
@@ -2193,25 +2236,32 @@ function ChatComposerView({
       {...(reverting ? { inert: "" } : {})}
       data-agent-chat-composer-shell={sessionId}
       data-slot="composer-shell"
-      // No side inset of its own below `sm`: the column's padding is the
-      // gutter, so a phone's few hundred pixels go to the draft and the chips.
-      // The banner dock's inset (ChatBannerDock) is measured from this one.
-      className="pointer-events-auto w-full min-w-0 pb-2 sm:px-4 sm:pb-3 short:sm:pb-1.5"
+      // No side inset of its own: the column's padding is the gutter, so the
+      // composer spans exactly the transcript it answers, and the banner dock
+      // over it is measured from the same edges.
+      className="pointer-events-auto w-full min-w-0 pb-2 sm:pb-3 short:sm:pb-1.5"
       onDragOver={(event) => {
-        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false);
       }}
       onDrop={(event) => {
+        setDropping(false);
         const files = Array.from(event.dataTransfer.files ?? []);
         if (files.length === 0) return;
         event.preventDefault();
         stageFiles(files);
       }}
     >
-      <div className="mx-auto w-full min-w-0 max-w-3xl">
-        {showMenu ? (
+      <div className="relative mx-auto w-full min-w-0 max-w-3xl">
+        {showMenu && trigger ? (
           <ComposerTokenMenu
             id={menuId}
             items={menuItems}
+            query={trigger.query}
             highlightedIndex={highlightedIndex}
             onHighlight={setHighlightedIndex}
             onPick={pickMenuItem}
@@ -2231,13 +2281,20 @@ function ChatComposerView({
           className={cn(
             // Opaque on purpose: the timeline scrolls BEHIND this overlay, and
             // a translucent surface would show rows sliding through the draft.
-            "rounded-[1.375rem] border border-neutral-800 bg-neutral-900",
-            "px-3 pb-2 pt-3 shadow-[0_12px_28px_-18px_rgb(0_0_0/40%)] sm:px-4 sm:pt-3.5 short:pb-1.5 short:sm:pt-2",
+            "relative rounded-2xl border bg-neutral-900 p-2 shadow-md",
             "transition-[border-color,box-shadow] duration-200 ease-out motion-reduce:transition-none",
-            focused && "border-neutral-700 shadow-[0_12px_32px_-16px_rgb(0_0_0/55%)]",
-            collapsed && "py-1.5"
+            focused ? "border-neutral-600 shadow-lg" : "border-neutral-700/70 can-hover:hover:border-neutral-700"
           )}
         >
+          {dropping ? (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -inset-px z-10 flex animate-fade-in items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-accent-solid bg-neutral-900/95 text-ui font-medium text-accent motion-reduce:animate-none"
+            >
+              <Paperclip size={16} aria-hidden />
+              Drop to attach
+            </div>
+          ) : null}
           {voice.notice}
           <ComposerQuotes quotes={draft.quotes} onRemove={removeQuote} disabled={reverting} />
 
@@ -2294,8 +2351,8 @@ function ChatComposerView({
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             className={cn(
-              "ac-scroll-thin block w-full resize-none overflow-y-auto bg-transparent",
-              "text-neutral-100 placeholder:text-neutral-600 focus:outline-none",
+              "ac-scroll-thin mt-1 block w-full resize-none bg-transparent px-2 [scrollbar-gutter:stable]",
+              "text-neutral-100 placeholder:text-neutral-500 focus:outline-none",
               // ≥16px on a coarse pointer is not a style choice: iOS Safari
               // zooms the viewport on focus of anything smaller, and the zoom
               // does not undo itself.
@@ -2306,13 +2363,13 @@ function ChatComposerView({
           />
 
           {statusText ? (
-            <p className="pt-1 text-micro leading-snug text-warn-300 [overflow-wrap:anywhere]" role="status">
+            <p className="px-2 pt-1 text-xs text-warn-300 [overflow-wrap:anywhere]" role="status">
               {statusText}
             </p>
           ) : pendingWording ? (
             <p
               data-composer-pending-hint="true"
-              className="pt-1 text-micro leading-snug text-neutral-500"
+              className="px-2 pt-1 text-xs text-neutral-400"
               role="status"
             >
               {pendingWording.hint}
@@ -2321,8 +2378,8 @@ function ChatComposerView({
 
           <ComposerLinkChips text={draft.text} projectPath={sessionProjectPath} />
 
-          {/* A size container: the chip row turns into one swiping strip when this row is narrow, whatever the viewport. */}
-          <div className="flex min-w-0 items-end justify-between gap-2 pt-2 [container-type:inline-size] short:pt-1">
+          {/* A size container: the row's words give way to its icons where it is narrow, whatever the viewport. */}
+          <div className="flex min-w-0 items-center gap-1 pt-2 [container-type:inline-size] short:pt-1">
             <ComposerFooterControls
               reverting={reverting}
               attachmentsFull={draft.attachments.length >= MAX_TURN_ATTACHMENTS}
@@ -2352,16 +2409,20 @@ function ChatComposerView({
               onToggleFullHistory={toggleFullHistory}
               actions={actions}
               onNotice={setNotice}
+              requested={requestedControlRef}
+              scheduleBlocked={
+                voice.recording || voice.waiting
+                  ? "Finish dictation first"
+                  : reverting
+                    ? REVERT_RUNNING_REASON
+                    : !sendable
+                      ? "Write a message to send later"
+                      : (uploadBlock ?? countBlock)
+              }
+              onSchedule={onScheduleTurn && planFollowUp === null ? scheduleLater : undefined}
             />
 
-            <div className="flex shrink-0 items-end gap-1">
-            {onScheduleTurn && planFollowUp === null ? (
-              <ComposerSchedule
-                disabledReason={voice.recording || voice.waiting ? "Finish dictation first" : reverting ? REVERT_RUNNING_REASON : !sendable ? "Write a message to send later" : (uploadBlock ?? countBlock)}
-                onSchedule={scheduleDraft}
-                returnFocusTo={returnFocusToField}
-              />
-            ) : null}
+            <div className="flex shrink-0 items-center gap-1">
             {voice.button}
             <ComposerPrimaryActions
               isRunning={isTurnActive}
@@ -2378,14 +2439,6 @@ function ChatComposerView({
             </div>
           </div>
         </form>
-
-        {activePlan && activePlan.steps.length > 0 ? (
-          <p className="ac-tabular flex items-center gap-1 px-2 pt-1 text-micro text-neutral-500">
-            <Wand2 size={11} aria-hidden />
-            Plan: {activePlan.steps.filter((step) => step.status === "completed").length}/
-            {activePlan.steps.length} steps
-          </p>
-        ) : null}
       </div>
     </div>
   );

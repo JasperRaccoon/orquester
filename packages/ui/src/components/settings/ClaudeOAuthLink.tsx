@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useState } from "react";
-import { Link2, Loader2 } from "lucide-react";
+import { Loader2, Plus } from "lucide-react";
 import { Button, Input } from "../ui";
 import { useAppStore } from "../../store/app";
 import { Notice, SettingRow } from "./primitives";
@@ -65,9 +65,9 @@ export const ClaudeOAuthLink: React.FC = () => {
     return (
       <div>
         <SettingRow
-          icon={<Link2 size={14} />}
+          icon={<Plus size={16} />}
           label="Sign in with Claude"
-          description="Sign in on claude.ai, then paste the code the page shows back here."
+          description="Sign in on claude.ai, then paste the code it shows here."
         >
           <Button
             size="sm"
@@ -81,7 +81,7 @@ export const ClaudeOAuthLink: React.FC = () => {
               });
             }}
           >
-            {pending === "start" ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />} Sign in
+            {pending === "start" && <Loader2 size={13} className="animate-spin" />} Sign in
           </Button>
         </SettingRow>
         {(error || status?.lastError) && <div className="space-y-2 px-4 pb-3.5">{feedback}</div>}
@@ -136,13 +136,13 @@ export const ClaudeOAuthLink: React.FC = () => {
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-micro text-neutral-500">
+        <p className="text-xs text-neutral-400">
           {link ? `Link expires ${formatStamp(link.expiresAt)}. ` : ""}The account appears above once the code is
           accepted.
         </p>
         <Button
           size="sm"
-          variant="outline"
+          variant="ghost"
           disabled={busy}
           onClick={() => {
             void run("cancel", async () => {

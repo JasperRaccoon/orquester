@@ -4,7 +4,7 @@
  * The chip is a compact readout in the status line's stable slot before the
  * plan chip — `Goal round 3`, `Goal paused`, `Goal budget 48k/50k tok` — in
  * the in-motion tone while the goal is active and the warn tone once it has
- * stopped short. Its label shimmers only while a turn is actually running.
+ * stopped short.
  * A goal a deploy HELD (goals §5.7) reads `Goal paused for update` in the
  * in-motion tone, and its popover says it resumes by itself: the tab reads
  * working, and nothing went wrong.
@@ -35,7 +35,6 @@ import { dismissWhenChatTabLeaves } from "../../../lib/agent-chat-active-tab";
 import { Button } from "../../ui/button";
 import { Dropdown, DropdownContext } from "../../ui/dropdown";
 import { DROPDOWN_DESTRUCTIVE_ATTRIBUTE } from "../../ui/dropdown-logic";
-import { ShimmerText } from "../primitives";
 import {
   deriveGoalChip,
   deriveGoalPanel,
@@ -45,7 +44,7 @@ import {
 
 /** The chip's tone, on the theme's semantic scale (the tab marker's too). */
 const CHIP_TONE: Record<GoalChipTone, string> = {
-  info: "text-info-300",
+  info: "text-accent",
   warn: "text-warn-300"
 };
 
@@ -56,7 +55,7 @@ const CHIP_TONE: Record<GoalChipTone, string> = {
  * count and the context meter off screen — and it shows the repo's focus ring.
  */
 const TRIGGER_CLASS =
-  "min-w-0 shrink rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
+  "min-w-0 shrink rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 export interface GoalChipProps {
   /**
@@ -66,7 +65,7 @@ export interface GoalChipProps {
   sessionId?: string | null;
   /** The thread's goal. A finished one — or none — renders nothing. */
   goal: AgentGoal;
-  /** The status line's own "a turn is running": an active goal's label shimmers. */
+  /** The status line's own "a turn is running". */
   turnRunning: boolean;
   /**
    * The paused goal is held for an Orquester update (goals §5.7,
@@ -108,8 +107,8 @@ export function GoalChip({
         <span
           title={chip.title}
           className={cn(
-            "ac-press inline-flex h-6 min-w-0 items-center gap-1 rounded-md px-1 font-mono coarse:h-9 coarse:px-2",
-            "hover:bg-neutral-800",
+            "ac-press inline-flex h-6 min-w-0 items-center gap-1 rounded-md px-1.5 coarse:h-9 coarse:px-2",
+            "can-hover:hover:bg-neutral-800",
             CHIP_TONE[chip.tone]
           )}
         >
@@ -117,10 +116,7 @@ export function GoalChip({
           {/* The visible fragments are for the eye; the button's spoken name
               is the one sentence in the `sr-only` span below. */}
           <span aria-hidden className="inline-flex min-w-0 items-center gap-1">
-            {/* `.ac-shimmer` owns its colour while live; settled, the tone does. */}
-            <ShimmerText live={chip.live} className={cn(!chip.live && CHIP_TONE[chip.tone])}>
-              Goal
-            </ShimmerText>
+            <span>Goal</span>
             {chip.detail !== null ? (
               <>
                 {/* Below `sm` the short form, capped hard: the popover has the rest. */}
@@ -167,9 +163,9 @@ function Fact({
   title?: string | undefined;
 }): React.ReactElement {
   return (
-    <div className="flex items-baseline justify-between gap-3 text-micro leading-4">
-      <span className="shrink-0 text-neutral-500">{label}</span>
-      <span className="ac-tabular min-w-0 text-right text-neutral-300" title={title}>
+    <div className="flex items-baseline justify-between gap-3 text-xs">
+      <span className="shrink-0 text-neutral-400">{label}</span>
+      <span className="ac-tabular min-w-0 text-right text-neutral-200" title={title}>
         {children}
       </span>
     </div>
@@ -191,15 +187,15 @@ function GoalPanel({
   return (
     <div className="flex flex-col gap-2 p-3">
       <div className="flex items-baseline justify-between gap-3">
-        <div className="flex items-center gap-1.5 text-xs font-medium text-neutral-400">
-          <Target size={12} aria-hidden />
+        <div className="flex items-center gap-1.5 text-ui font-medium text-neutral-100">
+          <Target size={14} aria-hidden className="text-neutral-400" />
           Goal
         </div>
-        <div className="min-w-0 text-right text-micro leading-4 text-neutral-400">
+        <div className="min-w-0 text-right text-xs text-neutral-400">
           {panel.statusLabel}
           {panel.phase !== null ? (
             <>
-              <span className="mx-1 text-neutral-600">·</span>
+              <span className="mx-1 text-neutral-500">·</span>
               {panel.phase}
             </>
           ) : null}
@@ -207,15 +203,15 @@ function GoalPanel({
       </div>
 
       {/* ~12 lines of 16px before it scrolls: a long objective is read, not a wall. */}
-      <p className="ac-scroll-thin max-h-[min(12rem,30dvh)] select-text overflow-y-auto overscroll-contain whitespace-pre-wrap text-xs leading-4 text-neutral-200 [overflow-wrap:anywhere]">
+      <p className="ac-scroll-thin max-h-[min(12rem,30dvh)] select-text overflow-y-auto overscroll-contain whitespace-pre-wrap text-ui text-neutral-200 [overflow-wrap:anywhere]">
         {panel.objective}
       </p>
 
       {panel.rounds !== null ? <Fact label="Rounds">{panel.rounds}</Fact> : null}
       {panel.lastCheck !== null ? (
-        <div className="flex flex-col gap-0.5 text-micro leading-4">
-          <span className="text-neutral-500">Last check</span>
-          <span className="select-text whitespace-pre-wrap break-words text-neutral-300">
+        <div className="flex flex-col gap-0.5 text-xs">
+          <span className="text-neutral-400">Last check</span>
+          <span className="select-text whitespace-pre-wrap break-words text-neutral-200">
             {panel.lastCheck}
           </span>
         </div>
@@ -233,7 +229,7 @@ function GoalPanel({
           {actions.map((model) => (
             <Button
               key={model.action}
-              variant="outline"
+              variant="secondary"
               size="sm"
               // What the button will say on the user's behalf, before it does.
               title={`Sends “${model.text}”`}
@@ -249,7 +245,7 @@ function GoalPanel({
           ))}
         </div>
       ) : actionsNote !== null ? (
-        <p className="text-micro leading-4 text-neutral-500">{actionsNote}</p>
+        <p className="text-xs text-neutral-400">{actionsNote}</p>
       ) : null}
     </div>
   );

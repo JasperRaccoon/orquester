@@ -1,11 +1,12 @@
 // Ported from T3 Code (MIT): apps/web/src/components/chat/ComposerPendingApprovalPanel.tsx,
 // apps/web/src/components/chat/ComposerPendingApprovalActions.tsx
 import React from "react";
-import { Ellipsis, ShieldIcon, TriangleAlert } from "lucide-react";
-import type { ApprovalDecision, PendingApproval, ThreadItem } from "@orquester/api/agent-chat";
+import { Ellipsis, FilePen, FileSearch, KeyRound, Plug, SquareTerminal, TriangleAlert, type LucideIcon } from "lucide-react";
+import type { ApprovalDecision, PendingApproval, ProviderRequestKind, ThreadItem } from "@orquester/api/agent-chat";
 
 import { cn } from "../../../lib/cn";
-import { BannerCard } from "../primitives";
+import { Button } from "../../ui/button";
+import { BannerCard, Kbd } from "../primitives";
 import { ComposerMenuRow, ComposerPopover } from "../primitives/ComposerPopover";
 import {
   approvalDetailAriaLabel,
@@ -13,19 +14,15 @@ import {
   approvalKindLabel,
   splitApprovalOptions
 } from "./banner-model";
-import {
-  APPROVAL_DETAIL_UNAVAILABLE,
-  diffLineTone,
-  resolveApprovalDetail,
-  type DiffLineTone
-} from "./approval-detail";
+import { APPROVAL_DETAIL_UNAVAILABLE, resolveApprovalDetail } from "./approval-detail";
+import { CARD_DECISION, CARD_WELL, CARD_WELL_HEIGHT, DiffLines } from "./card-parts";
 
-/** Per-line diff colouring, in the themed scale (never a literal colour). */
-const DIFF_TONE: Record<DiffLineTone, string> = {
-  added: "text-ok-300",
-  removed: "text-danger-300",
-  meta: "text-neutral-500",
-  context: "text-neutral-300"
+const KIND_ICON: Record<ProviderRequestKind, LucideIcon> = {
+  command: SquareTerminal,
+  "file-read": FileSearch,
+  "file-change": FilePen,
+  "mcp-elicitation": Plug,
+  permission: KeyRound
 };
 
 export interface ApprovalCardProps {
@@ -43,36 +40,31 @@ export interface ApprovalCardProps {
   onRespond: (decision: ApprovalDecision) => void;
 }
 
-const PRIMARY_BUTTON =
-  "ac-press inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium coarse:h-10 coarse:px-3.5 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent " +
-  "disabled:pointer-events-none disabled:opacity-50";
-
 /**
- * The approval card.
+ * The approval card: the question, then the thing itself, then the decision.
  *
  * `variant="warning"` with `density="spacious"` is not decoration: this is the
  * one card a turn is blocked on, and T3 picks exactly that pair for it.
  *
- * Three details carry the design:
- *
- *  - **The detail block is 80px tall, scrollable and keyboard-focusable.** A
- *    long command must be readable without leaving the banner, which is what
+ *  - **The detail block is capped, scrollable and keyboard-focusable.** A long
+ *    command must be readable without leaving the card, which is what
  *    `tabIndex={0}` buys; dropping it makes a long command unreachable for
- *    anyone not using a mouse. An `mcp-elicitation` renders prose, everything
- *    else mono.
- *  - **Approve and Decline are primary; every other advertised option is in
- *    the overflow.** With no advertised options the offered set is §4.3's
- *    default four, which puts "Always allow this session" and "Cancel" in that
- *    menu — it falls out of the split rather than being spelled twice.
- *  - **An option's `warning` becomes a triangle, a tooltip and an
- *    `aria-description`.** The string is the provider's own (a prompt-injection
+ *    anyone not using a mouse. A command wraps (every part of it is part of
+ *    what is approved); a diff keeps its lines and scrolls sideways; an
+ *    `mcp-elicitation` renders prose.
+ *  - **Approve is the one accent button, last in the row**, so Shift+Tab from
+ *    the composer lands on it. Decline sits beside it; every other advertised
+ *    option is in the overflow. With no advertised options the offered set is
+ *    §4.3's default four, which puts "Always allow this session" and "Cancel"
+ *    in that menu — it falls out of the split rather than being spelled twice.
+ *  - **An option's `warning` is said on the card**, and is its button's
+ *    `aria-description`. The string is the provider's own (a prompt-injection
  *    notice, typically) and is never paraphrased.
  *
  * Under the detail, **why the provider asked** (`approval.reason`) when it
  * said: Claude's `decisionReason` — an ask rule, a path outside the
- * workspace, a safety check — or Codex's own reason. Plain text, one short
- * line, absent when the provider gave none.
+ * workspace, a safety check — or Codex's own reason. Plain text, absent when
+ * the provider gave none.
  *
  * It never steals focus and is never a modal: the user can keep typing with an
  * approval sitting there (§7.5) — and sending that message declines the
@@ -104,57 +96,45 @@ export function ApprovalCard({
   // An elicitation is prose; a diff must stay monospaced whatever the kind.
   const prose = approvalDetailIsProse(approval.requestKind) && !detail.isDiff;
   const { primary, overflow } = splitApprovalOptions(approval.options);
+  // The answer that lets it happen reads last, whatever order the provider listed them in.
+  const decisions = [...primary].sort((left, right) => Number(left.decision === "accept") - Number(right.decision === "accept"));
+  const warnings = [...new Set(primary.flatMap((option) => (option.warning ? [option.warning] : [])))];
+  const Icon = KIND_ICON[approval.requestKind] ?? KeyRound;
 
   return (
     <BannerCard
       variant="warning"
       density="spacious"
-      icon={<ShieldIcon size={14} aria-hidden />}
+      icon={<Icon size={15} aria-hidden />}
       title={label}
       description={approvalCardDescription(approval)}
       counter={pendingCount > 1 ? `1/${pendingCount}` : undefined}
+      footnote={
+        <span className="hidden items-center gap-1.5 fine:[@container(min-width:30rem)]:flex">
+          <Kbd combo="Shift+Tab" />
+          to answer from the keyboard
+        </span>
+      }
       actions={
         <>
-          {primary.map((option) => (
-            <button
-              key={option.decision}
-              type="button"
-              disabled={isResponding}
-              aria-description={option.warning}
-              title={option.warning}
-              onClick={() => onRespond(option.decision)}
-              className={cn(
-                PRIMARY_BUTTON,
-                option.decision === "accept"
-                  ? "bg-neutral-200 text-neutral-900 hover:bg-neutral-50"
-                  : "border border-neutral-700 text-neutral-200 hover:bg-neutral-800"
-              )}
-            >
-              {option.warning ? (
-                <TriangleAlert size={12} className="shrink-0 text-warn" aria-hidden />
-              ) : null}
-              <span className="max-w-40 truncate">{option.label}</span>
-            </button>
-          ))}
           {overflow.length > 0 ? (
             <ComposerPopover
               align="end"
-              width="w-60"
+              width="w-64"
               label={`${label} — more options`}
               renderTrigger={(triggerProps) => (
-                <button
+                <Button
                   {...triggerProps}
                   type="button"
+                  variant="ghost"
+                  size="icon"
                   disabled={isResponding}
                   aria-label="More approval options"
                   title="More approval options"
-                  className={cn(
-                    PRIMARY_BUTTON,
-                    "w-7 justify-center px-0 border border-neutral-700 text-neutral-300 hover:bg-neutral-800 coarse:w-10 coarse:px-0"
-                  )}
+                  className="h-8 w-8 shrink-0"
                 >
-                  <Ellipsis size={14} aria-hidden />
-                </button>
+                  <Ellipsis size={16} aria-hidden />
+                </Button>
               )}
             >
               {(close) =>
@@ -166,9 +146,7 @@ export function ApprovalCard({
                     title={option.warning}
                     hint={option.warning}
                     icon={
-                      option.warning ? (
-                        <TriangleAlert size={12} className="text-warn" aria-hidden />
-                      ) : undefined
+                      option.warning ? <TriangleAlert size={14} className="text-warn" aria-hidden /> : undefined
                     }
                     onClick={() => {
                       close();
@@ -181,6 +159,20 @@ export function ApprovalCard({
               }
             </ComposerPopover>
           ) : null}
+          {decisions.map((option) => (
+            <Button
+              key={option.decision}
+              type="button"
+              variant={option.decision === "accept" ? "default" : "secondary"}
+              disabled={isResponding}
+              aria-description={option.warning}
+              title={option.warning}
+              onClick={() => onRespond(option.decision)}
+              className={CARD_DECISION}
+            >
+              <span className="max-w-48 truncate">{option.label}</span>
+            </Button>
+          ))}
         </>
       }
     >
@@ -188,24 +180,16 @@ export function ApprovalCard({
         aria-label={approvalDetailAriaLabel(approval.requestKind)}
         tabIndex={0}
         className={cn(
-          // A file change can be long: the 80px cap and the thin scrollbar are
-          // what let a whole diff be read without leaving the banner.
-          "ac-scroll-thin block max-h-20 w-full min-w-0 overflow-auto rounded-md",
-          "bg-neutral-900/50 px-2 py-1.5 text-xs text-neutral-200",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
-          prose ? "whitespace-pre-wrap break-words font-sans" : "whitespace-pre font-mono"
+          CARD_WELL,
+          CARD_WELL_HEIGHT,
+          detail.isDiff ? "whitespace-pre font-mono" : "whitespace-pre-wrap [overflow-wrap:anywhere]",
+          !detail.isDiff && (prose ? "font-sans text-ui" : "font-mono")
         )}
       >
         {detail.text === null ? (
-          <span className="font-sans italic text-warn-300">{APPROVAL_DETAIL_UNAVAILABLE}</span>
+          <span className="font-sans text-warn-300">{APPROVAL_DETAIL_UNAVAILABLE}</span>
         ) : detail.isDiff ? (
-          // Per-line tone, so an addition and a removal are distinguishable at
-          // a glance — the whole point of showing the diff before approving it.
-          detail.text.split("\n").map((line, index) => (
-            <span key={index} className={cn("block", DIFF_TONE[diffLineTone(line)])}>
-              {line === "" ? "\u00a0" : line}
-            </span>
-          ))
+          <DiffLines text={detail.text} />
         ) : (
           detail.text
         )}
@@ -213,11 +197,17 @@ export function ApprovalCard({
       {approval.reason ? (
         <p
           data-approval-reason="true"
-          className="mt-1.5 min-w-0 whitespace-pre-wrap break-words text-micro leading-snug text-neutral-400"
+          className="mt-2 min-w-0 whitespace-pre-wrap break-words text-xs text-neutral-400"
         >
           {approval.reason}
         </p>
       ) : null}
+      {warnings.map((warning) => (
+        <p key={warning} className="mt-2 flex min-w-0 items-start gap-1.5 text-xs text-warn-300">
+          <TriangleAlert size={13} className="mt-0.5 shrink-0" aria-hidden />
+          <span className="min-w-0 break-words">{warning}</span>
+        </p>
+      ))}
     </BannerCard>
   );
 }

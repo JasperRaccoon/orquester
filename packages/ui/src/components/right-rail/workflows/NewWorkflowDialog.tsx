@@ -7,7 +7,7 @@
  */
 
 import React, { useEffect, useId, useMemo, useState } from "react";
-import { FolderGit2, FolderOpen, Loader2, Sparkles } from "lucide-react";
+import { FolderOpen, Loader2 } from "lucide-react";
 
 import type { Workflow } from "@orquester/api";
 
@@ -112,8 +112,8 @@ export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ projectPat
           void submit();
         }}
       >
-        <DialogHeader title="New workflow" subtitle="Starts with a manual trigger — build it in the editor." onClose={onClose} />
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        <DialogHeader title="New workflow" subtitle="It starts empty; you build it in the editor." onClose={onClose} />
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-5 pt-1">
           <Field id={`${ids}-name`} label="Name" error={fieldError("name")}>
             <Input
               id={`${ids}-name`}
@@ -126,23 +126,23 @@ export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ projectPat
             />
           </Field>
 
-          <div className="space-y-2">
-            <div className="text-xs text-neutral-400">Runs in</div>
+          <div className="space-y-3">
+            <div className="-mb-1.5 text-xs font-medium text-neutral-300">Runs in</div>
             <RailSegmented
               label="Where the workflow runs"
               options={targetOptions}
               value={draft.target}
               onChange={(target) => change({ target })}
             />
-            <div className="rounded-lg border border-neutral-800 bg-neutral-950/40 p-3">
+            <div key={draft.target} className="animate-rise motion-reduce:animate-none">
               {draft.target === "this" ? (
-                <div className="flex items-center gap-2.5 text-sm">
+                <div className="flex items-center gap-2.5 text-ui">
                   <FolderOpen size={15} aria-hidden className="shrink-0 text-neutral-500" />
                   <div className="min-w-0">
                     <div title={baseName(projectPath)} className="truncate text-neutral-200">
                       {baseName(projectPath)}
                     </div>
-                    <div title={projectPath} className="truncate text-xs text-neutral-500 [direction:rtl] [text-align:left]">
+                    <div title={projectPath} className="truncate font-mono text-xs text-neutral-500 [direction:rtl] [text-align:left]">
                       <bdi>{projectPath}</bdi>
                     </div>
                   </div>
@@ -206,7 +206,7 @@ export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ projectPat
                         }}
                       />
                       {fieldError("cloneUrl") ? (
-                        <p role="alert" className="text-micro text-danger">
+                        <p role="alert" className="text-xs text-danger">
                           {fieldError("cloneUrl")}
                         </p>
                       ) : null}
@@ -223,10 +223,7 @@ export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ projectPat
                       </Field>
                     </div>
                   ) : (
-                    <p className="flex items-center gap-1.5 text-micro text-neutral-500">
-                      <FolderGit2 size={12} aria-hidden />
-                      An empty directory, fresh for every run.
-                    </p>
+                    <p className="text-xs text-neutral-500">An empty directory, fresh for every run.</p>
                   )}
                 </div>
               )}
@@ -234,18 +231,18 @@ export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ projectPat
           </div>
 
           {error !== null ? (
-            <p role="alert" className="break-words text-xs text-danger">
+            <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">
               {error}
             </p>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-neutral-800 px-4 py-3">
-          <Button type="button" variant="outline" onClick={onClose} className={cn(touch && "h-10 flex-1")}>
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-neutral-800 px-5 py-3">
+          <Button type="button" variant="ghost" onClick={onClose} className={cn(touch && "h-10 flex-1")}>
             Cancel
           </Button>
           <Button type="submit" disabled={saving} className={cn(touch && "h-10 flex-1")}>
-            {saving ? <Loader2 size={14} aria-hidden className="animate-spin" /> : <Sparkles size={14} aria-hidden />}
-            Create
+            {saving ? <Loader2 size={14} aria-hidden className="motion-safe:animate-spin" /> : null}
+            Create workflow
           </Button>
         </div>
       </form>

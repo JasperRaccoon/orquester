@@ -35,7 +35,7 @@ export const UploadConflictModal: React.FC<{ prompt: ConflictPrompt | null }> = 
     >
       <div className="w-full overflow-y-auto p-5">
         <div className="mb-3 flex items-center gap-2.5">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-warn-500/10 text-warn">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-warn-500/10 text-warn">
             <FileWarning size={16} aria-hidden />
           </span>
           <p className="min-w-0 text-sm font-medium text-neutral-100">
@@ -45,7 +45,7 @@ export const UploadConflictModal: React.FC<{ prompt: ConflictPrompt | null }> = 
 
         <p className="text-sm leading-relaxed text-neutral-400 [overflow-wrap:anywhere]">
           <code className="text-neutral-300">{prompt.relativePath}</code>
-          {isDir && " is a folder in the project — it can't be replaced by a file."}
+          {isDir ? " is a folder in the project, so a file can't replace it." : " is already in the project."}
         </p>
 
         {prompt.remaining > 0 && (
@@ -54,25 +54,26 @@ export const UploadConflictModal: React.FC<{ prompt: ConflictPrompt | null }> = 
               type="checkbox"
               checked={all}
               onChange={(e) => setAll(e.target.checked)}
-              className="h-3.5 w-3.5 shrink-0 accent-neutral-300 coarse:h-5 coarse:w-5"
+              className="h-3.5 w-3.5 shrink-0 coarse:h-5 coarse:w-5"
             />
-            Apply to all {prompt.remaining} remaining conflict(s)
+            {prompt.remaining === 1 ? "Do the same for the other conflict" : `Do the same for the other ${prompt.remaining} conflicts`}
           </label>
         )}
 
         {/* Stacked full-width on a phone (Replace on top, in thumb reach); a row from `sm` up. */}
         <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => choose("skip")}>
+          <Button variant="ghost" size="sm" className="w-full sm:w-auto" onClick={() => choose("skip")}>
             Skip
           </Button>
-          <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => choose("keepBoth")}>
+          <Button variant="secondary" size="sm" className="w-full sm:w-auto" onClick={() => choose("keepBoth")}>
             Keep both
           </Button>
           {!isDir && (
             <Button
               size="sm"
+              variant="danger"
               onClick={() => choose("replace")}
-              className="w-full bg-danger-600 text-white hover:bg-danger-500 sm:w-auto"
+              className="w-full sm:w-auto"
             >
               Replace
             </Button>

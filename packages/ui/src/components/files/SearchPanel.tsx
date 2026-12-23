@@ -1,20 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ChevronDown,
-  ChevronsDownUp,
-  ChevronsUpDown,
-  Ellipsis,
-  Eye,
-  File as FileIcon,
-  RefreshCw,
-  Search,
-  WholeWord,
-  X
-} from "lucide-react";
+import { ChevronDown, ChevronsDownUp, ChevronsUpDown, EyeOff, RefreshCw, Search, SlidersHorizontal, WholeWord, X } from "lucide-react";
 import fuzzysort from "fuzzysort";
 import { matchesGlobList, mergeGlobLists, parseGlobList, type CompiledGlobList } from "@orquester/config/glob";
 import { cn } from "../../lib/cn";
+import { FileTypeIcon } from "../../icons/files";
 import { IconButton, Input } from "../ui";
+import { PANE_BAR } from "./FileHeader";
 import { useApi } from "../../context/orquester-context";
 import { ApiError } from "../../lib/api-client";
 import { loadSearchOptions, persistSearchOptions, type SearchOptions } from "../../lib/search-options";
@@ -72,7 +63,7 @@ function renderFuzzy(text: string, offset: number, matched: Set<number>): React.
     if (!run) return;
     out.push(
       runMatched ? (
-        <span key={key} className="font-medium text-warn-300">
+        <span key={key} className="font-semibold text-accent">
           {run}
         </span>
       ) : (
@@ -91,6 +82,18 @@ function renderFuzzy(text: string, offset: number, matched: Set<number>): React.
   return out;
 }
 
+/** Characters kept before a match, so it shows in a narrow column. */
+const LEAD = 14;
+
+/** What an excerpt opens with: no indentation, and cut from the left when the match sits far into its line. */
+function leadOf(before: string): string {
+  const lead = before.trimStart();
+  return lead.length > LEAD * 1.5 ? `…${lead.slice(-LEAD)}` : lead;
+}
+
+/** The text a search found, in the colour of a selection: opening the result selects it. */
+const HIT = "rounded-sm bg-accent-solid/35 text-neutral-50";
+
 /**
  * VSCode-like search over a project: a fuzzy quick-open "Files" section (instant,
  * per keystroke, glob-filtered client-side) plus a debounced full-text section
@@ -101,9 +104,13 @@ export const SearchPanel: React.FC<{
   root: string;
   /** boxes: false when regex search can't run where `root` lives (a box without ripgrep). */
   regexSearch?: boolean;
+  /** What the bar holds beside the field while nothing is searched. */
+  actions?: React.ReactNode;
+  /** The search field, for a caller that sends focus to it. */
+  inputRef: React.MutableRefObject<HTMLInputElement | null>;
   onOpenFile: (path: string, size: number, line?: number, column?: number, matchLength?: number) => void;
   onActiveChange: (active: boolean) => void;
-}> = ({ root, regexSearch = true, onOpenFile, onActiveChange }) => {
+}> = ({ root, regexSearch = true, actions, inputRef, onOpenFile, onActiveChange }) => {
   const api = useApi();
   const [query, setQuery] = useState("");
   const [options, setOptions] = useState<SearchOptions>(() => loadSearchOptions(root));
@@ -138,7 +145,6 @@ export const SearchPanel: React.FC<{
   const skipNextPersistRef = useRef(false);
   const prevQueryRef = useRef(query);
 
-  const inputRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef<Map<string, HTMLElement>>(new Map());
   const registerRow = (key: string) => (el: HTMLElement | null) => {
     if (el) rowRefs.current.set(key, el);
@@ -388,13 +394,6 @@ export const SearchPanel: React.FC<{
     setCollapsed(allCollapsed ? new Set() : new Set(contentFiles.map((f) => f.path)));
   };
 
-  const clearSearch = () => {
-    setQuery("");
-    setContent(null);
-    setContentError(null);
-    inputRef.current?.focus();
-  };
-
   // Flat navigable row list (fuzzy rows, then per file: header + visible matches).
   const navRows = useMemo<NavRow[]>(() => {
     const rows: NavRow[] = [];
@@ -484,14 +483,18 @@ export const SearchPanel: React.FC<{
     if (e.key === "ArrowDown" && navRows.length) {
       e.preventDefault();
       focusKey(navRows[0].key);
+    } else if (e.key === "Enter" && navRows[0]) {
+      // The best match, straight from the field: a file by name first.
+      e.preventDefault();
+      activateRow(navRows[0]);
     } else if (e.key === "Escape" && query) {
       e.preventDefault();
       setQuery("");
     }
   };
 
-  const rowFocusRing =
-    "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent";
+  const rowClass =
+    "flex w-full items-center rounded-md text-left transition-colors duration-100 can-hover:hover:bg-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent";
 
   const filesCache = filesCacheRef.current;
   const filesReady = !!filesCache && filesCache.root === root && filesCache.includeIgnored === includeIgnored;
@@ -501,6 +504,9 @@ export const SearchPanel: React.FC<{
   // that row, and both `filtersExpanded=false` and the bad glob persist across reloads, so
   // otherwise a collapsed row would blank the text-match section with no visible reason.
   const showFilters = filtersExpanded || hasFieldError;
+  // Said on the options button while they are folded away: a search that finds less than expected explains itself.
+  const narrowed = caseSensitive || wholeWord || regex || includeIgnored || !!include.trim() || !!exclude.trim();
+  const showToggles = active || showFilters;
   const noResults =
     active &&
     filesReady &&
@@ -526,45 +532,54 @@ export const SearchPanel: React.FC<{
       {/* Scoped indeterminate-progress keyframe (self-contained; no global CSS). */}
       <style>{"@keyframes orq-search-indeterminate{0%{transform:translateX(-120%)}100%{transform:translateX(420%)}}"}</style>
       <div className="relative">
-        {/* The option toggles wrap under the field when the pane is too narrow
-            for both (a phone, a narrow tree pane) instead of squeezing it. */}
-        <div className="flex flex-wrap items-center gap-1 p-2">
-          <div className="relative min-w-[11rem] flex-1">
+        <div className={cn(PANE_BAR, "gap-0.5 pl-2 pr-1.5 coarse:pr-1")}>
+          <div className="relative mr-0.5 min-w-0 flex-1">
             <Search
               size={14}
               aria-hidden
-              className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-neutral-500 coarse:left-3"
+              className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-neutral-500 coarse:left-2.5"
             />
             <Input
               ref={inputRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onInputKeyDown}
-              placeholder="Search files…"
+              placeholder="Search files"
               aria-label="Search files"
               autoCorrect="off"
               autoCapitalize="off"
               spellCheck={false}
-              // 16px on mobile (text-base) prevents iOS from zooming on focus.
-              className="pl-7 pr-8 text-base md:text-sm coarse:pl-9 coarse:pr-10"
+              className="h-7 border-transparent bg-neutral-900 pl-7 pr-7 coarse:h-10 coarse:pl-8 coarse:pr-9"
             />
             {query && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                title="Clear"
-                onClick={() => setQuery("")}
-                className={cn(
-                  "absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-neutral-500 transition-colors",
-                  "hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-                  "coarse:h-8 coarse:w-8"
-                )}
+              <IconButton
+                label="Clear search"
+                shortcut="Esc"
+                onClick={() => {
+                  setQuery("");
+                  inputRef.current?.focus();
+                }}
+                className="absolute right-0.5 top-1/2 h-6 w-6 -translate-y-1/2 enabled:active:scale-100 coarse:h-9 coarse:w-9"
               >
                 <X size={13} />
-              </button>
+              </IconButton>
             )}
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          <IconButton
+            label="Toggle search details"
+            title={showFilters ? "Hide search options" : narrowed ? "Search options (in use)" : "Search options"}
+            aria-expanded={showFilters}
+            onClick={() => setOption({ filtersExpanded: !filtersExpanded })}
+            className={cn(showFilters ? "bg-neutral-800 text-neutral-50" : narrowed && "text-accent")}
+          >
+            <SlidersHorizontal size={14} />
+          </IconButton>
+          {!active && actions}
+        </div>
+
+        {/* How to match, beside what to do with the results. */}
+        {showToggles && (
+          <div className="flex items-center gap-0.5 px-2 pb-1.5 animate-fade-in motion-reduce:animate-none">
             <ToggleButton active={caseSensitive} onClick={() => toggleOption("caseSensitive")} label="Match case">
               Aa
             </ToggleButton>
@@ -579,36 +594,39 @@ export const SearchPanel: React.FC<{
             >
               .*
             </ToggleButton>
-            <ToggleButton
-              active={includeIgnored}
-              onClick={() => toggleOption("includeIgnored")}
-              label="Include gitignored files"
-            >
-              <Eye size={15} />
+            <ToggleButton active={includeIgnored} onClick={() => toggleOption("includeIgnored")} label="Include gitignored files">
+              <EyeOff size={14} />
             </ToggleButton>
-            <ToggleButton
-              active={showFilters}
-              onClick={() => setOption({ filtersExpanded: !filtersExpanded })}
-              label="Toggle search details"
-              ariaExpanded={showFilters}
-            >
-              <Ellipsis size={15} />
-            </ToggleButton>
+            <span className="flex-1" />
+            {contentStarted && (
+              <>
+                <IconButton label="Refresh search" onClick={onRefresh}>
+                  <RefreshCw size={13} />
+                </IconButton>
+                <IconButton
+                  label={allCollapsed ? "Expand all" : "Collapse all"}
+                  disabled={contentFiles.length === 0}
+                  onClick={toggleCollapseAll}
+                >
+                  {allCollapsed ? <ChevronsUpDown size={14} /> : <ChevronsDownUp size={14} />}
+                </IconButton>
+              </>
+            )}
           </div>
-        </div>
+        )}
 
         {showFilters && (
-          <div className="flex flex-col gap-1.5 px-2 pb-2" aria-live="polite">
+          <div className="flex flex-col gap-1.5 px-2 pb-2.5 animate-fade-in motion-reduce:animate-none" aria-live="polite">
             <GlobField
-              label="files to include"
-              placeholder="e.g. *.ts, src/**"
+              label="Files to include"
+              placeholder="Only in, e.g. *.ts, src/**"
               value={include}
               error={fieldErrors.include}
               onChange={(v) => setOption({ include: v })}
             />
             <GlobField
-              label="files to exclude"
-              placeholder="e.g. **/dist/**"
+              label="Files to exclude"
+              placeholder="Skip, e.g. **/dist/**"
               value={exclude}
               error={fieldErrors.exclude}
               onChange={(v) => setOption({ exclude: v })}
@@ -620,7 +638,7 @@ export const SearchPanel: React.FC<{
         {contentBusy && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden">
             <div
-              className="h-full w-1/4 rounded-full bg-neutral-400/70"
+              className="h-full w-1/4 rounded-full bg-accent"
               style={{ animation: "orq-search-indeterminate 1s ease-in-out infinite" }}
             />
           </div>
@@ -628,17 +646,17 @@ export const SearchPanel: React.FC<{
       </div>
 
       {active && (
-        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-2" aria-busy={contentBusy}>
-          {filesError && <p role="alert" className="px-3 py-1 text-xs text-danger">{filesError}</p>}
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1.5 pb-6" aria-busy={contentBusy}>
+          {filesError && <p role="alert" className="px-2 py-1 text-xs text-danger">{filesError}</p>}
           {filesTruncated && (
-            <p className="px-3 py-1 text-micro text-neutral-600">
+            <p className="px-2 py-1 text-xs text-neutral-400">
               Too many files: names are matched among {filesCache.prepared.length.toLocaleString()} of them,
               gitignored and deeper ones last.
             </p>
           )}
 
           {fileResults.length > 0 && (
-            <div className="mb-1">
+            <div className="mb-2">
               <SectionLabel>Files</SectionLabel>
               {fileResults.map((fr) => {
                 const base = baseName(fr.path);
@@ -655,12 +673,9 @@ export const SearchPanel: React.FC<{
                     onFocus={() => setActiveKey(key)}
                     onKeyDown={(e) => onRowKeyDown(e, key)}
                     onClick={() => onOpenFile(`${root}/${fr.path}`, fr.size)}
-                    className={cn(
-                      "flex w-full items-center gap-1.5 px-2 py-1 text-left text-sm text-neutral-300 hover:bg-neutral-900 coarse:py-2",
-                      rowFocusRing
-                    )}
+                    className={cn(rowClass, "h-7 gap-2 px-2 text-ui text-neutral-300 coarse:h-10")}
                   >
-                    <FileIcon size={13} className="shrink-0 text-neutral-600" />
+                    <FileTypeIcon name={base} size={15} className="shrink-0" />
                     <span className="flex min-w-0 flex-1 items-baseline gap-2">
                       {/* The name keeps its room; the folder gives way first. */}
                       <span className="min-w-0 max-w-full shrink-0 truncate text-neutral-100" title={fr.path}>
@@ -680,37 +695,24 @@ export const SearchPanel: React.FC<{
 
           {contentStarted && (
             <div className={cn(contentBusy && content && "opacity-70")}>
-              {/* Fixed-height header so its appearance never shifts the list. */}
-              <div className="flex h-8 items-center gap-1 px-2 coarse:h-11">
-                <p className="min-w-0 flex-1 truncate text-micro text-neutral-500">
+              {content?.totalMatches !== 0 && (
+                <SectionLabel>
                   {content ? (
                     <>
-                      {content.totalMatches} {content.totalMatches === 1 ? "result" : "results"} in{" "}
-                      {content.files.length} {content.files.length === 1 ? "file" : "files"}
-                      {content.limitHit && " (limited)"}
+                      <span className="tabular-nums">{content.totalMatches.toLocaleString()}</span>{" "}
+                      {content.totalMatches === 1 ? "match" : "matches"} in{" "}
+                      <span className="tabular-nums">{content.files.length.toLocaleString()}</span>{" "}
+                      {content.files.length === 1 ? "file" : "files"}
+                      {content.limitHit && " (the first ones)"}
                     </>
                   ) : (
-                    <span className=" text-neutral-600">Text matches</span>
+                    "Text matches"
                   )}
-                </p>
-                <IconButton label="Refresh search" className="h-6 w-6" onClick={onRefresh}>
-                  <RefreshCw size={13} />
-                </IconButton>
-                <IconButton
-                  label={allCollapsed ? "Expand all" : "Collapse all"}
-                  className="h-6 w-6"
-                  disabled={contentFiles.length === 0}
-                  onClick={toggleCollapseAll}
-                >
-                  {allCollapsed ? <ChevronsUpDown size={13} /> : <ChevronsDownUp size={13} />}
-                </IconButton>
-                <IconButton label="Clear search" className="h-6 w-6" onClick={clearSearch}>
-                  <X size={13} />
-                </IconButton>
-              </div>
+                </SectionLabel>
+              )}
 
               {contentError && (
-                <p role="alert" className="px-3 py-1 text-xs text-danger [overflow-wrap:anywhere]">
+                <p role="alert" className="px-2 py-1 text-xs text-danger [overflow-wrap:anywhere]">
                   {contentError}
                 </p>
               )}
@@ -732,22 +734,22 @@ export const SearchPanel: React.FC<{
                         onFocus={() => setActiveKey(headKey)}
                         onKeyDown={(e) => onRowKeyDown(e, headKey)}
                         onClick={() => toggleCollapse(file.path)}
-                        className={cn(
-                          "flex w-full items-center gap-1 px-2 py-1 text-left text-sm text-neutral-300 hover:bg-neutral-900 coarse:py-2",
-                          rowFocusRing
-                        )}
+                        className={cn(rowClass, "h-7 gap-1 pl-0.5 pr-2 text-ui text-neutral-300 coarse:h-10")}
                       >
-                        <span className="shrink-0 text-neutral-500">
-                          <ChevronDown
-                            size={13}
-                            className={cn("transition-transform duration-150 motion-reduce:transition-none", isCollapsed && "-rotate-90")}
-                          />
-                        </span>
+                        <ChevronDown
+                          size={14}
+                          aria-hidden
+                          className={cn(
+                            "shrink-0 text-neutral-500 transition-transform duration-200 ease-out-expo motion-reduce:transition-none",
+                            isCollapsed && "-rotate-90"
+                          )}
+                        />
+                        <FileTypeIcon name={base} size={15} className="mr-1 shrink-0" />
                         <span className="min-w-0 flex-1 truncate" title={file.path}>
-                          <span className="text-neutral-200">{base}</span>
+                          <span className="font-medium text-neutral-100">{base}</span>
                           {dir && <span className="ml-2 text-xs text-neutral-500">{dir}</span>}
                         </span>
-                        <span className="ml-1 shrink-0 rounded bg-neutral-800 px-1.5 text-micro leading-4 text-neutral-400">
+                        <span className="ml-1 shrink-0 text-micro tabular-nums text-neutral-400">
                           {file.matches.length}
                           {file.truncated && "+"}
                         </span>
@@ -764,17 +766,13 @@ export const SearchPanel: React.FC<{
                               onFocus={() => setActiveKey(matchKey)}
                               onKeyDown={(e) => onRowKeyDown(e, matchKey)}
                               onClick={() => onOpenFile(`${root}/${file.path}`, file.size, m.line, m.column, m.matchLength)}
-                              className={cn(
-                                "flex w-full items-start gap-2 py-1 pl-5 pr-2 text-left text-xs hover:bg-neutral-900 coarse:py-2 sm:pl-7",
-                                rowFocusRing
-                              )}
+                              title={m.text.trim()}
+                              className={cn(rowClass, "h-6 gap-2 pl-3 pr-2 text-xs coarse:h-9")}
                             >
-                              <span className="min-w-[2.25rem] shrink-0 text-right tabular-nums text-neutral-600">{m.line}</span>
+                              <span className="min-w-[1.75rem] shrink-0 text-right text-micro tabular-nums text-neutral-500">{m.line}</span>
                               <span className="min-w-0 flex-1 truncate font-mono text-neutral-400">
-                                {m.text.slice(0, m.start)}
-                                <span className="rounded-sm bg-warn-500/30 text-warn-50">
-                                  {m.text.slice(m.start, m.end)}
-                                </span>
+                                {leadOf(m.text.slice(0, m.start))}
+                                <span className={HIT}>{m.text.slice(m.start, m.end)}</span>
                                 {m.text.slice(m.end)}
                               </span>
                             </button>
@@ -787,11 +785,9 @@ export const SearchPanel: React.FC<{
           )}
 
           {noResults && (
-            <div className="px-3 py-3 text-xs text-neutral-600">
-              <p className="text-neutral-500">No results</p>
-              <p className="mt-0.5 [overflow-wrap:anywhere]">
-                No file name or text matches “{trimmed}”. {noResultsHint}
-              </p>
+            <div className="px-2 py-4 text-ui">
+              <p className="text-neutral-200 [overflow-wrap:anywhere]">Nothing matches “{trimmed}”</p>
+              <p className="mt-0.5 text-xs text-neutral-400">{noResultsHint}</p>
             </div>
           )}
         </div>
@@ -800,34 +796,23 @@ export const SearchPanel: React.FC<{
   );
 };
 
+/** One way to match, on or off. */
 const ToggleButton: React.FC<{
   active: boolean;
   onClick: () => void;
   label: string;
-  ariaExpanded?: boolean;
   disabled?: boolean;
   children: React.ReactNode;
-}> = ({ active, onClick, label, ariaExpanded, disabled, children }) => (
-  <button
-    type="button"
-    aria-label={label}
+}> = ({ active, onClick, label, disabled, children }) => (
+  <IconButton
+    label={label}
     aria-pressed={active}
-    aria-expanded={ariaExpanded}
-    title={label}
     onClick={onClick}
     disabled={disabled}
-    className={cn(
-      "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-xs font-semibold transition-colors coarse:h-10 coarse:w-10",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-      disabled
-        ? "cursor-not-allowed text-neutral-600"
-        : active
-        ? "bg-neutral-700 text-neutral-100"
-        : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
-    )}
+    className={cn("text-xs font-semibold", active && "bg-accent-solid/15 text-accent can-hover:enabled:hover:bg-accent-solid/25 can-hover:enabled:hover:text-accent")}
   >
     {children}
-  </button>
+  </IconButton>
 );
 
 const GlobField: React.FC<{
@@ -847,14 +832,12 @@ const GlobField: React.FC<{
       autoCorrect="off"
       autoCapitalize="off"
       spellCheck={false}
-      className={cn("h-7 text-base md:text-xs", error && "border-danger-500/60 ring-1 ring-danger-500/60")}
+      className="h-7 text-xs"
     />
-    {error && <p role="alert" className="px-1 pt-0.5 text-micro text-danger [overflow-wrap:anywhere]">{error}</p>}
+    {error && <p role="alert" className="px-1 pt-1 text-xs text-danger [overflow-wrap:anywhere]">{error}</p>}
   </div>
 );
 
 const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <p className="px-2 pb-0.5 pt-1 text-micro font-semibold text-neutral-600">
-    {children}
-  </p>
+  <p className="flex h-7 min-w-0 items-center gap-1 truncate px-2 text-xs font-medium text-neutral-400">{children}</p>
 );

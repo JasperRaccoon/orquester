@@ -101,10 +101,10 @@ const UpdateDialog: React.FC<KnowledgeGraphUpdateDialogProps & { offer: Knowledg
     <Modal open onClose={close} className="max-w-[560px]" ariaLabel={title}>
       <div className="flex w-full min-w-0 flex-col">
         <div className="shrink-0 space-y-1 px-5 pb-3 pt-5 short:pb-2 short:pt-3">
-          <h2 className="text-sm font-medium text-neutral-100 [overflow-wrap:anywhere]">{title}</h2>
-          <p className="text-xs leading-relaxed text-neutral-500 [overflow-wrap:anywhere]">{subtitle(preview, fileName)}</p>
+          <h2 className="text-read font-semibold text-neutral-50 [overflow-wrap:anywhere]">{title}</h2>
+          <p className="text-pretty text-ui text-neutral-400 [overflow-wrap:anywhere]">{subtitle(preview, fileName)}</p>
         </div>
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-4">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-5">
           <Notices preview={preview} />
           <div role="radiogroup" aria-label="How to update" className="grid gap-2 sm:grid-cols-2">
             <ModeCard
@@ -126,25 +126,24 @@ const UpdateDialog: React.FC<KnowledgeGraphUpdateDialogProps & { offer: Knowledg
           <Figures outcome={outcome} />
           <FileChanges preview={preview} outcome={outcome} />
           <LocalChanges preview={preview} outcome={outcome} mirror={mirror} />
-          <p className="text-micro leading-relaxed text-neutral-500">
+          <p className="text-pretty text-xs leading-relaxed text-neutral-500">
             Stays as it is here: the name {quoted(copyName)}, who can see it, and the Agent Profiles that select it.
           </p>
         </div>
-        <div className="shrink-0 space-y-3 border-t border-neutral-800 px-5 py-3">
+        <div className="shrink-0 space-y-3 border-t border-neutral-800/70 px-5 py-3">
           {error && <ErrorLine>{error}</ErrorLine>}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={close}>
+            <Button type="button" variant="ghost" disabled={busy} onClick={close}>
               Cancel
             </Button>
             <Button
               type="button"
-              size="sm"
+              variant={mirror ? "danger" : undefined}
               disabled={busy || !api}
               aria-busy={busy || undefined}
               onClick={() => void apply()}
-              className={cn(mirror && "bg-danger-600 text-white hover:bg-danger-500 disabled:bg-danger-600/40 disabled:text-white/70")}
             >
-              {busy && <Loader2 size={12} aria-hidden className="motion-safe:animate-spin" />}
+              {busy && <Loader2 size={14} aria-hidden className="motion-safe:animate-spin" />}
               {mirror ? "Mirror the file" : "Update"}
             </Button>
           </div>
@@ -185,11 +184,11 @@ const Notices: React.FC<{ preview: KnowledgeGraphUpdatePreview }> = ({ preview }
           role="note"
           data-notice={notice.key}
           className={cn(
-            "flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs leading-relaxed",
-            notice.tone === "warn" ? "border-warn/30 bg-warn-soft/20 text-warn" : "border-neutral-800 bg-neutral-800/40 text-neutral-300"
+            "flex items-start gap-2 rounded-lg px-3 py-2 text-xs leading-relaxed",
+            notice.tone === "warn" ? "bg-warn-soft/35 text-neutral-200" : "bg-neutral-800/50 text-neutral-300"
           )}
         >
-          {notice.tone === "warn" ? <AlertTriangle size={13} aria-hidden className="mt-0.5 shrink-0" /> : <Info size={13} aria-hidden className="mt-0.5 shrink-0 text-neutral-500" />}
+          {notice.tone === "warn" ? <AlertTriangle size={13} aria-hidden className="mt-0.5 shrink-0 text-warn" /> : <Info size={13} aria-hidden className="mt-0.5 shrink-0 text-neutral-400" />}
           <span className="min-w-0">{notice.text}</span>
         </p>
       ))}
@@ -212,35 +211,35 @@ const ModeCard: React.FC<{ selected: boolean; disabled: boolean; danger?: boolea
     disabled={disabled}
     onClick={onSelect}
     className={cn(
-      "flex flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:opacity-60",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
+      "flex flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors duration-200 disabled:opacity-60",
+      "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
       selected
         ? danger
           ? "border-danger/60 bg-danger-soft/40"
-          : "border-neutral-500 bg-neutral-800/70"
-        : "border-neutral-800 hover:border-neutral-700 hover:bg-neutral-800/30"
+          : "border-accent bg-accent-solid/10"
+        : "border-neutral-800 can-hover:enabled:hover:border-neutral-700 can-hover:enabled:hover:bg-neutral-800/40"
     )}
   >
-    <span className="flex items-center gap-2 text-sm font-medium text-neutral-100">
+    <span className="flex items-center gap-2 text-ui font-medium text-neutral-50">
       <span
         aria-hidden
         className={cn(
           "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border",
-          selected ? (danger ? "border-danger" : "border-neutral-200") : "border-neutral-600"
+          selected ? (danger ? "border-danger" : "border-accent") : "border-neutral-600"
         )}
       >
-        {selected && <span className={cn("h-1.5 w-1.5 rounded-full", danger ? "bg-danger" : "bg-neutral-200")} />}
+        {selected && <span className={cn("h-1.5 w-1.5 rounded-full", danger ? "bg-danger" : "bg-accent")} />}
       </span>
       {title}
     </span>
-    <span className={cn("text-micro leading-snug", selected && danger ? "text-danger" : "text-neutral-500")}>{description}</span>
+    <span className={cn("text-pretty text-xs", selected && danger ? "text-danger" : "text-neutral-400")}>{description}</span>
   </button>
 );
 
 /** The three figures of the choice: documents and concepts before → after, and what will be linked here. */
 const Figures: React.FC<{ outcome: KnowledgeGraphUpdateOutcome }> = ({ outcome }) => (
   // On a phone: one compact line per figure (label, then value), so the lists stay in view.
-  <dl className="grid grid-cols-1 gap-1 sm:grid-cols-3 sm:gap-2">
+  <dl className="grid grid-cols-1 gap-1 sm:grid-cols-[auto_auto_1fr] sm:gap-x-8">
     <Figure label="Documents" value={`${fmt(outcome.entries.before)} → ${fmt(outcome.entries.after)}`} />
     <Figure label="Concepts" value={`${fmt(outcome.concepts.before)} → ${fmt(outcome.concepts.after)}`} />
     <Figure
@@ -251,16 +250,16 @@ const Figures: React.FC<{ outcome: KnowledgeGraphUpdateOutcome }> = ({ outcome }
 );
 
 const Figure: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <div className="rounded-md border border-neutral-800 bg-neutral-950/40 px-2.5 py-2 max-sm:flex max-sm:items-baseline max-sm:justify-between max-sm:gap-3 max-sm:py-1.5">
-    <dt className="text-micro text-neutral-500">{label}</dt>
-    <dd className="text-xs tabular-nums text-neutral-100 max-sm:text-right">{value}</dd>
+  <div className="min-w-0 max-sm:flex max-sm:items-baseline max-sm:justify-between max-sm:gap-3">
+    <dt className="text-xs text-neutral-400">{label}</dt>
+    <dd className="text-ui font-medium tabular-nums text-neutral-50 max-sm:text-right">{value}</dd>
   </div>
 );
 
 const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <section aria-label={title} className="space-y-1">
-    <h3 className="text-micro font-medium text-neutral-500">{title}</h3>
-    <div className="divide-y divide-neutral-800/70 rounded-md border border-neutral-800">{children}</div>
+    <h3 className="text-xs font-medium text-neutral-400">{title}</h3>
+    <div className="-mx-2">{children}</div>
   </section>
 );
 
@@ -273,15 +272,15 @@ const Row: React.FC<{ label: string; fate: string; danger?: boolean; children?: 
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-start gap-1.5 px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:py-2.5"
+        className="flex w-full items-start gap-1.5 rounded-md px-2 py-1.5 text-left text-ui transition-colors duration-150 can-hover:hover:bg-neutral-800/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:py-2.5"
       >
-        <ChevronRight size={13} aria-hidden className={cn("mt-px shrink-0 text-neutral-500 transition-transform", open && "rotate-90")} />
+        <ChevronRight size={14} aria-hidden className={cn("mt-[3px] shrink-0 text-neutral-500 transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")} />
         <span className="min-w-0 flex-1 text-neutral-200 [overflow-wrap:anywhere]">{label}</span>
-        <span data-fate className={cn("shrink-0 text-right max-sm:max-w-[45%]", danger ? "text-danger" : "text-neutral-500")}>
+        <span data-fate className={cn("shrink-0 text-right text-xs leading-5 max-sm:max-w-[45%]", danger ? "text-danger" : "text-neutral-400")}>
           {fate}
         </span>
       </button>
-      {open && <div className="space-y-1.5 px-2.5 pb-2 pl-7 text-xs">{children}</div>}
+      {open && <div className="animate-rise space-y-1.5 pb-2.5 pl-7 pr-2 text-xs leading-relaxed motion-reduce:animate-none">{children}</div>}
     </div>
   );
 };
@@ -304,7 +303,7 @@ function Titles<T extends KnowledgeGraphUpdateDoc>({ list, render }: { list: Kno
         (shown.length < list.items.length ? (
           <button
             type="button"
-            className="rounded text-neutral-500 underline-offset-2 hover:text-neutral-300 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-1.5"
+            className="rounded text-neutral-400 underline-offset-2 can-hover:hover:text-neutral-100 can-hover:hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:py-1.5"
             onClick={() => setAll(true)}
           >
             …and {fmt(more)} more
@@ -331,7 +330,7 @@ const ChangedDoc: React.FC<{ doc: KnowledgeGraphUpdateChangedDoc; note?: string 
 );
 
 const BodyDiff: React.FC<{ diff: KnowledgeTextDiff }> = ({ diff }) => (
-  <div data-diff className="max-h-56 space-y-1 overflow-y-auto rounded-md border border-neutral-800 bg-neutral-950/60 p-2 font-mono text-micro leading-relaxed">
+  <div data-diff className="max-h-56 space-y-1 overflow-y-auto rounded-md bg-neutral-950/60 p-2 font-mono text-micro leading-relaxed">
     {diff.parts.map((part, i) =>
       part.kind === "same" ? (
         <p key={i} className="text-neutral-600">
@@ -376,7 +375,7 @@ const FileChanges: React.FC<{ preview: KnowledgeGraphUpdatePreview; outcome: Kno
   const empty = added.count + updated.count + removed.count + collectionCount === 0;
   return (
     <Section title="What changed in the file">
-      {empty && <p className="px-2.5 py-1.5 text-xs text-neutral-500">Nothing.</p>}
+      {empty && <p className="px-2 py-1 text-ui text-neutral-500">Nothing.</p>}
       {added.count > 0 && (
         <Row label={`+${plural(added.count, "new document", "new documents")}`} fate="added">
           <Titles list={added} />
@@ -432,7 +431,7 @@ const LocalChanges: React.FC<{ preview: KnowledgeGraphUpdatePreview; outcome: Kn
   const collectionsGo = collections.some((c) => collectionGoes(c, outcome));
   return (
     <Section title={preview.exact ? "What changed here since the last update" : "What is only here"}>
-      {empty && <p className="px-2.5 py-1.5 text-xs text-neutral-500">Nothing.</p>}
+      {empty && <p className="px-2 py-1 text-ui text-neutral-500">Nothing.</p>}
       {own.count > 0 && (
         <Row
           label={preview.exact ? `${plural(own.count, "document", "documents")} saved here` : `${plural(own.count, "document", "documents")} only here`}

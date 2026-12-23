@@ -158,6 +158,7 @@ describe("PluginsSettings toggles", () => {
       platform: "supported" as const
     }));
     show([plugin({ enabled: true, engine: "tsrs", engines })]);
+    await click(document().querySelector('button[aria-label="Show Better TS Typecheck"]')!);
     const radio = (label: string) =>
       [...document().querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="Engine"] button[role="radio"]')].find(
         (b) => b.textContent?.startsWith(label)

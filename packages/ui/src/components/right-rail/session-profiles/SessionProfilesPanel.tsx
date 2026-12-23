@@ -9,7 +9,7 @@
  * item editor. What it draws is `ProfileLibrary` and `ProfileEditorView`.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { SESSION_PROFILE_WORKFLOW_USES_CHANGED, type SessionProfileDetail, type SessionProfileItem, type SessionProfileItemKind } from "@orquester/api";
 
@@ -210,40 +210,58 @@ export const SessionProfilesPanel: React.FC<RightRailPanelProps> = ({ variant })
     [api, openEditor, openProfileId, profile?.name, summary?.name]
   );
 
+  // Keyboard focus follows the drill-in: the pressed row is gone, so it goes to the way back, and
+  // back in the library to the row it came from. Focus that is somewhere else is left there.
+  const viewRef = useRef<HTMLDivElement>(null);
+  const cameFrom = useRef(openProfileId);
+  useLayoutEffect(() => {
+    const before = cameFrom.current;
+    cameFrom.current = openProfileId;
+    if (before === openProfileId || (document.activeElement !== null && document.activeElement !== document.body)) return;
+    const cards = [...(viewRef.current?.querySelectorAll<HTMLElement>("[data-profile-card]") ?? [])];
+    const target =
+      openProfileId !== null
+        ? viewRef.current?.querySelector<HTMLElement>("[data-profile-back]")
+        : cards.find((card) => card.getAttribute("data-profile-card") === before);
+    target?.focus();
+  }, [openProfileId]);
+
   return (
     <>
-      {openProfileId === null ? (
-        <ProfileLibrary
-          sheet={sheet}
-          profiles={list.profiles}
-          shown={shown}
-          errors={list.errors}
-          loadError={list.error}
-          query={query}
-          onQueryChange={setQuery}
-          notice={notice}
-          onDismissNotice={dismissSessionProfilesNotice}
-          onNew={() => setSettings({ mode: "create" })}
-          onImportFile={() => openImport({ mode: "import-profile" })}
-          onOpen={(id) => openSessionProfile(id)}
-          onOpenAgentConfig={() => openSettingsPage("agent-config")}
-          onRetry={() => void loadSessionProfiles(api, { force: true })}
-        />
-      ) : (
-        <ProfileEditorView
-          sheet={sheet}
-          profile={profile}
-          fallback={summary ? { name: summary.name, ...(summary.icon !== undefined ? { icon: summary.icon } : {}) } : null}
-          loadError={entry.error}
-          kind={kind}
-          onKindChange={pickKind}
-          pendingIds={pending}
-          highlightId={highlightId}
-          notice={notice}
-          actions={actions}
-          importActions={importActions}
-        />
-      )}
+      <div ref={viewRef} className="contents">
+        {openProfileId === null ? (
+          <ProfileLibrary
+            sheet={sheet}
+            profiles={list.profiles}
+            shown={shown}
+            errors={list.errors}
+            loadError={list.error}
+            query={query}
+            onQueryChange={setQuery}
+            notice={notice}
+            onDismissNotice={dismissSessionProfilesNotice}
+            onNew={() => setSettings({ mode: "create" })}
+            onImportFile={() => openImport({ mode: "import-profile" })}
+            onOpen={(id) => openSessionProfile(id)}
+            onOpenAgentConfig={() => openSettingsPage("agent-config")}
+            onRetry={() => void loadSessionProfiles(api, { force: true })}
+          />
+        ) : (
+          <ProfileEditorView
+            sheet={sheet}
+            profile={profile}
+            fallback={summary ? { name: summary.name, ...(summary.icon !== undefined ? { icon: summary.icon } : {}) } : null}
+            loadError={entry.error}
+            kind={kind}
+            onKindChange={pickKind}
+            pendingIds={pending}
+            highlightId={highlightId}
+            notice={notice}
+            actions={actions}
+            importActions={importActions}
+          />
+        )}
+      </div>
 
       <ProfileSettingsDialog
         open={settings !== null}

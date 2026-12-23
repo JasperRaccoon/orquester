@@ -1,14 +1,13 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { FileText, KeyRound, Loader2 } from "lucide-react";
+import { CheckCircle2, FileText } from "lucide-react";
 
 import type { SecretFileCompare, SecretKeyChange } from "@orquester/api";
 
 import { useApi } from "../../context/orquester-context";
 import { ApiError } from "../../lib/api-client";
-import { cn } from "../../lib/cn";
 import { useSecretVault } from "../../lib/secret-files/hooks";
 import { useAppStore } from "../../store/app";
-import { Button, Modal, ModalCloseButton } from "../ui";
+import { Badge, Button, Modal, ModalCloseButton, Skeleton, type BadgeTone } from "../ui";
 import {
   compareSummaryText,
   compareTargets,
@@ -27,10 +26,10 @@ const errorText = (err: unknown): string => {
   return err instanceof Error && err.message ? err.message : "Could not compare this file.";
 };
 
-const CHANGE_BADGE: Record<Exclude<SecretKeyChange, "same">, { label: string; title: string; className: string }> = {
-  added: { label: "added", title: "In this project, not in the vault", className: "bg-ok-soft/40 text-ok" },
-  removed: { label: "removed", title: "In the vault, not in this project", className: "bg-danger-soft/40 text-danger" },
-  changed: { label: "changed", title: "A different value here than in the vault", className: "bg-warn-soft/40 text-warn" }
+const CHANGE_BADGE: Record<Exclude<SecretKeyChange, "same">, { label: string; title: string; tone: BadgeTone }> = {
+  added: { label: "added", title: "In this project, not in the vault", tone: "ok" },
+  removed: { label: "removed", title: "In the vault, not in this project", tone: "danger" },
+  changed: { label: "changed", title: "A different value here than in the vault", tone: "warn" }
 };
 
 /**
@@ -102,42 +101,37 @@ const CompareBody: React.FC<{
 
   return (
     <div className="flex max-h-[90dvh] w-full flex-col">
-      <div className="flex items-center gap-3 border-b border-neutral-800 px-4 py-3 sm:px-5">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-warn-soft/40 text-warn">
-          <KeyRound size={15} aria-hidden />
-        </span>
+      <div className="flex shrink-0 items-start gap-3 px-4 pb-3 pt-4 sm:px-5">
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-medium text-neutral-100">Compare with the vault</h2>
-          <p className="truncate text-xs text-neutral-500" title={clone?.projectName ?? projectPath}>{clone?.projectName ?? projectPath}</p>
+          <h2 className="text-read font-semibold text-neutral-50">Compare with the vault</h2>
+          <p className="truncate text-xs text-neutral-400" title={clone?.projectName ?? projectPath}>{clone?.projectName ?? projectPath}</p>
         </div>
         <ModalCloseButton onClose={onClose} />
       </div>
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3 sm:px-5">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 pb-4 pt-1 sm:px-5">
         {targets.length === 0 ? (
-          <p className="py-4 text-center text-sm text-neutral-500">Every secret file of this project is in sync.</p>
+          <p className="flex items-center gap-2 py-4 text-ui text-neutral-200">
+            <CheckCircle2 size={15} aria-hidden className="shrink-0 text-ok" />
+            Every secret file of this project is in sync.
+          </p>
         ) : (
           targets.map((target) => {
             const file = stateOf(target);
             return (
-              <section
-                key={target}
-                aria-label={target}
-                className="rounded-lg border border-neutral-800 bg-neutral-950/40"
-              >
-                <div className="flex items-center gap-2 border-b border-neutral-800/70 px-3 py-2">
-                  <FileText size={13} aria-hidden className="shrink-0 text-neutral-500" />
-                  <span className="min-w-0 flex-1 truncate font-mono text-xs text-neutral-200" title={target}>
+              <section key={target} aria-label={target}>
+                <div className="flex min-h-7 items-center gap-2 border-b border-neutral-800 pb-1.5">
+                  <span className="min-w-0 flex-1 truncate font-mono text-ui text-neutral-100" title={target}>
                     {target}
                   </span>
-                  {file && <span className="shrink-0 text-micro text-neutral-500">{secretFileStateText(file)}</span>}
+                  {file && <span className="shrink-0 text-xs text-neutral-400">{secretFileStateText(file)}</span>}
                   {canOpen && targets.length > 1 && (
-                    <Button size="sm" variant="ghost" className="h-6 px-2 coarse:h-9 coarse:px-3" onClick={() => openFile(target)}>
+                    <Button size="sm" variant="ghost" className="h-6 px-2" onClick={() => openFile(target)}>
                       Open
                     </Button>
                   )}
                 </div>
-                <div className="px-3 py-2">
+                <div className="pt-2">
                   <CompareResult result={results.get(target) ?? { status: "loading" }} />
                 </div>
               </section>
@@ -146,12 +140,12 @@ const CompareBody: React.FC<{
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-neutral-800 px-4 py-3 sm:px-5">
-        <p className="min-w-0 flex-1 basis-48 text-xs text-neutral-500">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-neutral-800 px-4 py-3 sm:px-5">
+        <p className="min-w-0 flex-1 basis-48 text-xs text-neutral-400">
           Values are never shown here. To see values, open the file.
         </p>
         {canOpen && targets.length === 1 && (
-          <Button size="sm" variant="outline" onClick={() => openFile(targets[0])}>
+          <Button size="sm" variant="secondary" onClick={() => openFile(targets[0])}>
             <FileText size={13} /> Open file
           </Button>
         )}
@@ -163,9 +157,10 @@ const CompareBody: React.FC<{
 const CompareResult: React.FC<{ result: FileCompare }> = ({ result }) => {
   if (result.status === "loading") {
     return (
-      <p role="status" className="flex items-center gap-2 text-xs text-neutral-500">
-        <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden /> Comparing…
-      </p>
+      <div role="status" aria-label="Comparing" className="animate-pulse space-y-2.5 py-1 motion-reduce:animate-none">
+        <Skeleton className="w-1/2" />
+        <Skeleton className="w-2/5" />
+      </div>
     );
   }
   if (result.status === "error") return <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">{result.message}</p>;
@@ -193,23 +188,20 @@ const CompareResult: React.FC<{ result: FileCompare }> = ({ result }) => {
           {differing.map(({ key, change }) => {
             const badge = CHANGE_BADGE[change as Exclude<SecretKeyChange, "same">];
             return (
-              <li key={key} className="flex items-center gap-2">
+              <li key={key} className="flex items-center gap-2 leading-5">
                 <span className="min-w-0 flex-1 truncate font-mono text-xs text-neutral-200" title={key}>
                   {key}
                 </span>
-                <span
-                  title={badge.title}
-                  className={cn("shrink-0 rounded-full px-1.5 py-px text-micro font-medium", badge.className)}
-                >
+                <Badge tone={badge.tone} title={badge.title}>
                   {badge.label}
-                </span>
+                </Badge>
               </li>
             );
           })}
         </ul>
       )}
       {same > 0 && (
-        <p className="text-micro text-neutral-500">
+        <p className="text-xs text-neutral-500">
           {same} {same === 1 ? "variable is" : "variables are"} the same
         </p>
       )}

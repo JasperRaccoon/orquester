@@ -33,11 +33,13 @@ import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import type { AgentPanelWorkflowGroup, RuntimeSubagent } from "@orquester/api/agent-chat";
 import { cn } from "../../../lib/cn";
 import { isTerminalSubagentStatus, type TaskStopControl } from "../../../lib/agent-chat/roster.logic";
-import { ChatIconButton, ElapsedTicker, StatusDot } from "../primitives";
+import { ActivityPulse } from "../../ui/activity-pulse";
+import { ChatIconButton } from "../primitives";
 import { formatSubagentTokenCount } from "./format";
 import { rosterRowTicks, rosterStatusVisual } from "./roster-rows";
 import { workflowGroupSummary } from "./roster-summary";
 import { AgentRosterRow } from "./AgentRosterRow";
+import { ROSTER_ROW, ROSTER_ROW_BUTTON, RosterRowCells, RosterRowFrame, RosterStateMark } from "./RosterRow";
 import { TaskStopButton, taskStop, type TaskStop } from "./TaskStopButton";
 
 type Phase = AgentPanelWorkflowGroup["phases"][number];
@@ -50,56 +52,60 @@ function workflowLabel(workflow: RuntimeSubagent): string {
   return workflow.workflowName ?? workflow.title;
 }
 
+/** One segment per member, as the plan's progress draws its steps: settled, at work, broken, to come. */
+function MemberSegments({ members }: { members: readonly RuntimeSubagent[] }): React.ReactElement {
+  return (
+    <span aria-hidden className="flex shrink-0 items-center gap-0.5">
+      {members.map((member) => (
+        <span
+          key={member.id}
+          className={cn(
+            "h-1 w-2 rounded-full transition-colors duration-200",
+            member.status === "failed"
+              ? "bg-danger"
+              : isTerminalSubagentStatus(member.status)
+                ? "bg-neutral-400"
+                : rosterRowTicks(member.status)
+                  ? "bg-accent"
+                  : "bg-neutral-700"
+          )}
+        />
+      ))}
+    </span>
+  );
+}
+
 function PhaseRail({ group }: { group: AgentPanelWorkflowGroup }): React.ReactElement | null {
   if (group.phases.length === 0) return null;
   return (
-    <div className="flex flex-wrap items-center gap-1 px-1.5 pb-1 pt-1.5">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1 pl-8 pr-2 text-xs">
       {group.phases.map((phase, index) => (
-        <div key={phase.index} className="flex items-center gap-1">
-          {index > 0 ? (
-            <ChevronRight size={12} aria-hidden className="text-neutral-600" />
-          ) : null}
-          <div
+        <React.Fragment key={phase.index}>
+          {index > 0 ? <ChevronRight size={12} aria-hidden className="text-neutral-600" /> : null}
+          <span
             className={cn(
-              "flex items-center gap-1 rounded-sm border px-1.5 py-0.5",
+              "inline-flex items-center gap-1.5",
               phase.state === "running"
-                ? "border-info-900/50"
+                ? "font-medium text-neutral-100"
                 : phase.state === "done"
-                  ? "border-ok-900/50"
-                  : "border-neutral-800"
+                  ? "text-neutral-400"
+                  : "text-neutral-500"
             )}
           >
-            <span
-              className={cn(
-                "font-mono text-micro",
-                phase.state === "running"
-                  ? "text-info-300"
-                  : phase.state === "done"
-                    ? "text-ok-300"
-                    : "text-neutral-500"
-              )}
-            >
-              {phase.state === "done" ? <Check size={10} aria-hidden className="mr-0.5 inline align-[-1px]" /> : null}
-              {phase.title}
-            </span>
-            <span className="flex items-center gap-0.5">
-              {phase.members.length === 0 ? (
-                <span className="font-mono text-micro text-neutral-600">–</span>
-              ) : (
-                phase.members.map((member) => (
-                  <StatusDot
-                    key={member.id}
-                    tone={rosterStatusVisual(member.status).tone}
-                    size="xs"
-                  />
-                ))
-              )}
-            </span>
-          </div>
-        </div>
+            {phase.state === "done" ? <Check size={12} aria-hidden /> : null}
+            {phase.title}
+            <MemberSegments members={phase.members} />
+          </span>
+        </React.Fragment>
       ))}
     </div>
   );
+}
+
+/** A status as the state column draws it. */
+function markOf(status: RuntimeSubagent["status"]): Pick<ReturnType<typeof rosterStatusVisual>, "tone" | "pulse"> {
+  const { tone, pulse } = rosterStatusVisual(status);
+  return { tone, pulse };
 }
 
 function PhaseSection({
@@ -128,24 +134,21 @@ function PhaseSection({
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         className={cn(
-          "ac-press mt-2 flex w-full min-w-0 items-center gap-1.5 rounded-sm px-1.5 text-left coarse:py-2",
-          "text-micro font-medium  hover:bg-neutral-800/40",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
-          phase.state === "done"
-            ? "text-ok-300"
-            : phase.state === "running"
-              ? "text-info-300"
-              : "text-neutral-500"
+          "ac-press flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs coarse:h-10",
+          "can-hover:hover:bg-neutral-800/50",
+          "focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+          phase.state === "running" ? "text-neutral-100" : phase.state === "done" ? "text-neutral-300" : "text-neutral-500"
         )}
       >
-        {open ? (
-          <ChevronDown size={12} aria-hidden className="shrink-0" />
-        ) : (
-          <ChevronRight size={12} aria-hidden className="shrink-0" />
-        )}
-        {phase.state === "done" ? <Check size={12} aria-hidden className="shrink-0" /> : null}
-        <span className="min-w-0 truncate" title={phase.title}>{phase.title}</span>
-        <span className="shrink-0 whitespace-nowrap font-normal normal-case text-neutral-500">
+        <span aria-hidden className="flex w-4 shrink-0 justify-center text-neutral-500">
+          <ChevronRight
+            size={13}
+            className={cn("transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")}
+          />
+        </span>
+        <span className="min-w-0 truncate font-medium" title={phase.title}>{phase.title}</span>
+        {phase.state === "running" ? <ActivityPulse size={9} /> : null}
+        <span className="shrink-0 whitespace-nowrap tabular-nums text-neutral-500">
           {phase.state === "pending" && phase.members.length === 0
             ? "pending"
             : phase.state === "done"
@@ -153,23 +156,23 @@ function PhaseSection({
               : `${phase.activeCount} active · ${phase.settledCount} done`}
         </span>
         {!open && phase.members.length > 0 ? (
-          <span className="ml-auto flex items-center gap-0.5">
-            {phase.members.map((member) => (
-              <StatusDot key={member.id} tone={rosterStatusVisual(member.status).tone} size="xs" />
-            ))}
+          <span className="ml-auto">
+            <MemberSegments members={phase.members} />
           </span>
         ) : null}
       </button>
-      {open
-        ? phase.members.map((member) => (
+      {open ? (
+        <div className="flex flex-col gap-px pl-4">
+          {phase.members.map((member) => (
             <AgentRosterRow
               key={member.id}
               agent={member}
               active={member.id === activeAgentId}
               onOpen={onOpenAgent}
             />
-          ))
-        : null}
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -190,18 +193,20 @@ function ExpandedWorkflow({
   const summary = workflowGroupSummary(group);
   const workflowActive = group.workflow.id === activeAgentId;
   return (
-    <section className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-1.5">
-      <div className="flex items-center gap-2 px-1.5 pt-0.5 text-micro font-medium text-neutral-500">
-        <StatusDot tone={rosterStatusVisual(group.workflow.status).tone} size="xs" />
+    <section className="flex flex-col gap-px">
+      <div className="flex h-8 items-center gap-2 px-2 text-ui coarse:h-10">
+        <span className="flex w-4 shrink-0 justify-center">
+          <RosterStateMark {...markOf(group.workflow.status)} />
+        </span>
         {/* The coordinator's drill-in: the script it runs, as its prompt. */}
         <button
           type="button"
           onClick={() => onOpenAgent(group.workflow.id)}
           title="Open the workflow and its script"
           className={cn(
-            "ac-press min-w-0 truncate rounded-sm text-left  coarse:py-2",
-            "hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-            workflowActive && "text-neutral-200"
+            "ac-press min-w-0 truncate rounded text-left font-medium text-neutral-100 underline-offset-2 coarse:py-2",
+            "can-hover:hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+            workflowActive && "underline"
           )}
         >
           {workflowLabel(group.workflow)}
@@ -209,7 +214,7 @@ function ExpandedWorkflow({
         {/* Nothing to settle until the first member is reported: "0/0
             settled" said the run had none. */}
         {summary.agents > 0 ? (
-          <span className="ml-auto shrink-0 whitespace-nowrap font-mono normal-case text-neutral-500">
+          <span className="ml-auto shrink-0 whitespace-nowrap text-xs tabular-nums text-neutral-400">
             {summary.settled}/{summary.agents} settled
           </span>
         ) : null}
@@ -222,12 +227,12 @@ function ExpandedWorkflow({
           />
         ) : null}
         <ChatIconButton
-          size="micro"
+          size="xs"
           label="Collapse workflow"
           onClick={onCollapse}
-          className={cn("-mr-0.5", summary.agents === 0 && !stop && "ml-auto")}
+          className={cn("-mr-1", summary.agents === 0 && !stop && "ml-auto")}
         >
-          <ChevronDown size={12} aria-hidden />
+          <ChevronDown size={14} aria-hidden />
         </ChatIconButton>
       </div>
       <PhaseRail group={group} />
@@ -273,47 +278,36 @@ function CollapsedWorkflow({
   const { agents, failed, totalTokens } = workflowGroupSummary(group);
   const { workflow } = group;
   return (
-    <section className="flex items-center gap-1">
-      <button
-        type="button"
-        onClick={onExpand}
-        aria-expanded={false}
-        className={cn(
-          "ac-press flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left",
-          "hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1",
-          "focus-visible:ring-inset focus-visible:ring-accent"
-        )}
+    <section>
+      {/* The Stop sits beside the expand button, never inside it: a button in a button. */}
+      <RosterRowFrame
+        label={workflowLabel(workflow)}
+        title={`Stop ${workflowLabel(workflow)} and all of its agents`}
+        stop={stop}
       >
-        <StatusDot
-          tone={rosterStatusVisual(failed > 0 ? "failed" : workflow.status).tone}
-          size="xs"
-        />
-        <span className="min-w-0 truncate text-sm text-neutral-200">{workflowLabel(workflow)}</span>
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-micro text-neutral-500">
-          {failed > 0 ? <span className="text-danger-300">{failed} failed ·</span> : null}
-          {agents > 0 ? <span>{agents} {agents === 1 ? "agent" : "agents"} ·</span> : null}
-          <span className="ac-tabular">{formatSubagentTokenCount(totalTokens)} tok</span>
-          {workflow.startedAt ? (
-            <span className="ac-tabular">
-              ·{" "}
-              <ElapsedTicker
-                startedAt={workflow.startedAt}
-                endedAt={workflow.completedAt}
-                live={rosterRowTicks(workflow.status)}
-              />
-            </span>
-          ) : null}
-          <ChevronRight size={12} aria-hidden />
-        </span>
-      </button>
-      {/* Beside the expand button, never inside it: a button in a button. */}
-      {stop ? (
-        <TaskStopButton
-          label={workflowLabel(workflow)}
-          title={`Stop ${workflowLabel(workflow)} and all of its agents`}
-          stop={stop}
-        />
-      ) : null}
+        <button
+          type="button"
+          onClick={onExpand}
+          aria-expanded={false}
+          className={cn(ROSTER_ROW, ROSTER_ROW_BUTTON)}
+        >
+          <RosterRowCells
+            mark={<RosterStateMark {...markOf(failed > 0 ? "failed" : workflow.status)} />}
+            name={workflowLabel(workflow)}
+            activity={
+              <>
+                {failed > 0 ? <span className="text-danger-300">{failed} failed · </span> : null}
+                {agents > 0 ? `${agents} ${agents === 1 ? "agent" : "agents"}` : "Workflow"}
+              </>
+            }
+            metrics={`${formatSubagentTokenCount(totalTokens)} tok`}
+            startedAt={workflow.startedAt}
+            endedAt={workflow.completedAt}
+            live={rosterRowTicks(workflow.status)}
+            stoppable={stop !== null}
+          />
+        </button>
+      </RosterRowFrame>
     </section>
   );
 }

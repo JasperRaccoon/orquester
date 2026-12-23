@@ -112,7 +112,7 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
     return (
       <p
         className={cn(
-          "rounded-xl border border-dashed border-neutral-800 px-3 py-6 text-center text-xs text-neutral-500",
+          "px-3 py-8 text-center text-xs text-neutral-400",
           className
         )}
       >
@@ -122,12 +122,12 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
   }
 
   return (
-    <div className={cn("overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/40", className)}>
+    <div className={className}>
       <div
         aria-hidden="true"
         className={cn(
           COLUMNS,
-          "border-b border-neutral-800 bg-neutral-900/60 px-3 py-1.5 text-micro font-medium  text-neutral-500"
+          "border-b border-neutral-800 px-2 py-1.5 text-xs text-neutral-500"
         )}
       >
         <span />
@@ -186,9 +186,9 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
               }}
               className={cn(
                 COLUMNS,
-                "group px-3 py-1.5 text-xs outline-none transition-colors motion-reduce:transition-none coarse:py-2.5",
-                "hover:bg-neutral-800/50 focus-visible:bg-neutral-800/70 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
-                "active:bg-neutral-800/70 coarse:select-none coarse:[-webkit-touch-callout:none]",
+                "group px-2 py-1.5 text-xs outline-none transition-colors motion-reduce:transition-none coarse:py-2.5",
+                "can-hover:hover:bg-neutral-900 focus-visible:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+                "active:bg-neutral-900 coarse:select-none coarse:[-webkit-touch-callout:none]",
                 openable && "cursor-pointer"
               )}
             >
@@ -199,12 +199,12 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
                 <span
                   className={cn(
                     "block truncate",
-                    node.kind === "dir" || node.kind === "file" ? "text-neutral-200" : "italic text-neutral-400"
+                    node.kind === "dir" || node.kind === "file" ? "text-neutral-200" : "text-neutral-400"
                   )}
                 >
                   {node.name}
                 </span>
-                <span className="mt-1 block h-1 overflow-hidden rounded-full bg-neutral-800">
+                <span className="mt-1 block h-[3px] overflow-hidden rounded-full bg-neutral-800/70">
                   <span
                     className="block h-full rounded-full"
                     style={{ width: `${bar}%`, backgroundColor: swatchColor(node, slots.get(node), mode) }}
@@ -213,7 +213,7 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
               </span>
               <span className="text-right tabular-nums">
                 <span className="block text-neutral-200">{formatBytes(node.sizeBytes)}</span>
-                {share && <span className="block text-micro text-neutral-500 sm:hidden">{share}</span>}
+                {share && <span className="block text-neutral-500 sm:hidden">{share}</span>}
               </span>
               <span className="hidden text-right tabular-nums text-neutral-400 sm:block">{share ?? "—"}</span>
               <span className="hidden text-right tabular-nums text-neutral-500 sm:block">
@@ -224,7 +224,7 @@ export const StorageList: React.FC<StorageMapProps> = ({ root, onOpen, onContext
                 tabIndex={-1}
                 aria-hidden="true"
                 className={cn(
-                  "flex h-6 w-6 items-center justify-center rounded text-neutral-500 transition-opacity hover:bg-neutral-700/60 hover:text-neutral-200 coarse:-my-1 coarse:h-9 coarse:w-9",
+                  "flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-opacity can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-200 coarse:-my-1 coarse:h-9 coarse:w-9",
                   // Revealed on hover where a pointer can hover; always there on touch.
                   "can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-visible:opacity-100"
                 )}

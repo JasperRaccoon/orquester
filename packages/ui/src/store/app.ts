@@ -2227,8 +2227,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     // app setting is toggled while connected to that remote. The adapter branch
     // keeps it as the documented write-only cache (nothing reads it back).
     const { agents: _agents, ...localPersisted } = appConfig;
-    const result = adapter ? adapter.save(full) : homeApi?.updateAppConfig(localPersisted);
-    await result?.catch(() => undefined);
+    // A failed save rejects: the control that made the change says so.
+    await (adapter ? adapter.save(full) : homeApi?.updateAppConfig(localPersisted));
   },
 
   submitCredentials: async (username, password) => {

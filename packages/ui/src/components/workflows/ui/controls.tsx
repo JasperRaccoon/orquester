@@ -2,7 +2,7 @@
  * The workflow editor's form vocabulary: fields, inputs, a segmented switch,
  * radio cards, chips, toggles, collapsible sections, callouts, help tips,
  * key/value tables and small icon buttons — the rail's and the composer's
- * look (neutral scale, 8 px radii, 12–13 px type), sized for a 320–640 px
+ * look (the shared `Input`'s fields, the app's one accent for what is on), sized for a 320–640 px
  * inspector.
  */
 
@@ -30,19 +30,27 @@ import {
   formatUnitCount,
   type DurationUnit
 } from "../../../lib/workflows/durations";
+import { Glide } from "../../ui/glide";
 import { Popover } from "./Popover";
 
-export const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
+export const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
-export const INPUT_CLASS = cn(
-  "h-8 w-full min-w-0 rounded-md border border-neutral-800 bg-neutral-950/60 px-2.5 text-ui text-neutral-100",
-  "placeholder:text-neutral-600 hover:border-neutral-700 focus:border-neutral-600 focus:outline-none",
-  "disabled:opacity-50",
-  // 16 px on touch screens: iOS zooms the page into any smaller field on focus (tablets in the desktop layout too).
-  "coarse:text-base"
+/** The shared `Input`'s field, for controls it has no variant of (a time, a multi-line editor). */
+const FIELD_CLASS = cn(
+  "min-w-0 rounded-md border border-neutral-700/80 bg-neutral-900/60 text-ui text-neutral-100",
+  "transition-[color,background-color,border-color,box-shadow] duration-150 placeholder:text-neutral-500",
+  "can-hover:enabled:hover:border-neutral-600 focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent-solid/25",
+  "disabled:cursor-not-allowed disabled:opacity-50"
 );
 
-const INVALID_CLASS = "border-danger/60 hover:border-danger/70";
+export const INPUT_CLASS = cn(
+  FIELD_CLASS,
+  "h-8 w-full px-2.5",
+  // 16 px on touch screens: iOS zooms the page into any smaller field on focus (tablets in the desktop layout too).
+  "coarse:h-10 coarse:text-base"
+);
+
+const INVALID_CLASS = "border-danger-500/70 can-hover:enabled:hover:border-danger-500 focus:border-danger focus:ring-danger-500/25";
 
 /** Whether an optional ReactNode prop has something to show ("" and false count as nothing). */
 function present(node: React.ReactNode): boolean {
@@ -281,7 +289,7 @@ export const Field: React.FC<{
   );
   const footnote =
     hasHint || hasDefault ? (
-      <p className="text-micro leading-4 text-neutral-500">
+      <p className="text-xs text-neutral-400">
         {hasHint ? hint : null}
         {hasHint && hasDefault ? " · " : null}
         {hasDefault ? <>Default: {defaultNote}</> : null}
@@ -307,7 +315,7 @@ export const Field: React.FC<{
               {label}
             </label>
           )}
-          {optional ? <span className="shrink-0 text-micro text-neutral-600">optional</span> : null}
+          {optional ? <span className="shrink-0 text-xs text-neutral-500">optional</span> : null}
           {present(help) ? <HelpTip label={typeof label === "string" ? label : "this setting"}>{help}</HelpTip> : null}
         </div>
         {aside}
@@ -316,8 +324,8 @@ export const Field: React.FC<{
       <FieldContext.Provider value={control}>{children}</FieldContext.Provider>
       {hasNotes ? (
         <div id={notesId} className="space-y-0.5">
-          {error ? <p className="text-micro leading-4 text-danger">{error}</p> : null}
-          {warning ? <p className="text-micro leading-4 text-warn">{warning}</p> : null}
+          {error ? <p className="text-xs text-danger">{error}</p> : null}
+          {warning ? <p className="text-xs text-warn">{warning}</p> : null}
           {footnote}
         </div>
       ) : null}
@@ -398,8 +406,8 @@ export const TextArea = React.forwardRef<
       spellCheck={mono ? false : props.spellCheck}
       onChange={(event) => onValue(event.target.value)}
       className={cn(
-        "block w-full min-w-0 resize-y rounded-md border border-neutral-800 bg-neutral-950/60 px-2.5 py-1.5 text-ui leading-5 text-neutral-100",
-        "placeholder:text-neutral-600 hover:border-neutral-700 focus:border-neutral-600 focus:outline-none disabled:opacity-50",
+        FIELD_CLASS,
+        "block w-full resize-y px-2.5 py-1.5 leading-5",
         mono && "font-mono text-xs leading-[18px]",
         invalid && INVALID_CLASS,
         className,
@@ -470,7 +478,7 @@ export const NumberInput: React.FC<{
         className={cn(INPUT_CLASS, "tabular-nums", suffix && "pr-10", invalid && INVALID_CLASS)}
       />
       {suffix ? (
-        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-micro text-neutral-500">
+        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-neutral-500">
           {suffix}
         </span>
       ) : null}
@@ -529,8 +537,8 @@ export const TimeInput: React.FC<{
         if (event.target.value) onValue(event.target.value);
       }}
       className={cn(
-        "h-8 rounded-md border border-neutral-800 bg-neutral-950/60 px-2 text-ui tabular-nums text-neutral-100 [color-scheme:inherit] coarse:text-base",
-        "hover:border-neutral-700 focus:border-neutral-600 focus:outline-none disabled:opacity-50",
+        FIELD_CLASS,
+        "h-8 px-2 tabular-nums [color-scheme:inherit] coarse:h-10 coarse:text-base",
         invalid && INVALID_CLASS,
         className
       )}
@@ -650,7 +658,7 @@ export const DurationInput: React.FC<{
         <span className="text-xs text-neutral-400">{UNIT_WORDS[shown][count === 1 ? 0 : 1]}</span>
       )}
       {notes.length > 0 ? (
-        <span className="text-micro tabular-nums text-neutral-500">
+        <span className="text-xs tabular-nums text-neutral-400">
           {notes.join(" · ")}
         </span>
       ) : null}
@@ -700,11 +708,12 @@ export function Segmented<T extends string>({
       role="radiogroup"
       aria-label={label}
       className={cn(
-        "flex min-w-0 max-w-full items-center gap-0.5 rounded-lg bg-neutral-950/60 p-0.5 ring-1 ring-neutral-800",
+        "relative flex min-w-0 max-w-full items-center gap-0.5 rounded-lg bg-neutral-800/50 p-0.5",
         wrap && "flex-wrap",
         !hasDescriptions && className
       )}
     >
+      <Glide active={value} className="bg-neutral-700/80 shadow-sm [[data-mode=light]_&]:bg-neutral-950" />
       {options.map((option) => {
         const active = option.id === value;
         return (
@@ -713,6 +722,7 @@ export function Segmented<T extends string>({
             type="button"
             role="radio"
             aria-checked={active}
+            data-glide={active ? "" : undefined}
             disabled={option.disabled}
             title={option.title ?? (typeof option.label === "string" ? option.label : undefined)}
             onClick={() => {
@@ -720,15 +730,13 @@ export function Segmented<T extends string>({
               if (!active) onChange(option.id);
             }}
             className={cn(
-              "flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 font-medium transition-colors duration-150",
+              "relative flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 font-medium transition-colors duration-150",
               wrap ? "flex-auto" : "flex-1",
               FOCUS_RING,
               // A finger gets a taller segment on any touch screen, not only inside `wf-touch`.
-              size === "sm" ? "h-6 text-micro coarse:h-9" : "h-7 text-xs coarse:h-10",
+              size === "sm" ? "h-6 text-xs coarse:h-9" : "h-7 text-ui coarse:h-10",
               "disabled:cursor-not-allowed disabled:opacity-40",
-              active
-                ? "bg-neutral-800 text-neutral-50 shadow-sm"
-                : "text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200 active:bg-neutral-800/70"
+              active ? "text-neutral-50" : "text-neutral-400 can-hover:hover:text-neutral-200"
             )}
           >
             {typeof option.label === "string" ? <span className="min-w-0 truncate">{option.label}</span> : option.label}
@@ -741,7 +749,7 @@ export function Segmented<T extends string>({
   return (
     <div className={cn("space-y-1.5", className)}>
       {group}
-      {selected && present(selected.description) ? <p className="text-micro leading-4 text-neutral-500">{selected.description}</p> : null}
+      {selected && present(selected.description) ? <p className="text-xs text-neutral-400">{selected.description}</p> : null}
     </div>
   );
 }
@@ -800,8 +808,8 @@ export function RadioCards<T extends string>({
               key={option.value}
               className={cn(
                 "rounded-lg border transition-colors",
-                active ? "border-neutral-600 bg-neutral-900" : "border-neutral-800",
-                !active && !option.disabled && "hover:border-neutral-700",
+                active ? "border-accent/60 bg-accent-solid/10" : "border-neutral-800",
+                !active && !option.disabled && "can-hover:hover:border-neutral-700",
                 option.disabled && "opacity-60"
               )}
             >
@@ -834,18 +842,18 @@ export function RadioCards<T extends string>({
                   aria-hidden
                   className={cn(
                     "mt-[3px] flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border",
-                    active ? "border-neutral-100" : "border-neutral-600"
+                    active ? "border-accent-solid bg-accent-solid" : "border-neutral-500"
                   )}
                 >
-                  {active ? <span className="h-1.5 w-1.5 rounded-full bg-neutral-100" /> : null}
+                  {active ? <span className="h-1.5 w-1.5 rounded-full bg-accent-ink" /> : null}
                 </span>
                 <span className="min-w-0">
                   <span className={cn("block text-ui font-medium", active ? "text-neutral-50" : "text-neutral-200")}>{option.label}</span>
                   {present(option.description) ? (
-                    <span className="mt-0.5 block text-micro leading-4 text-neutral-500">{option.description}</span>
+                    <span className="mt-0.5 block text-xs text-neutral-400">{option.description}</span>
                   ) : null}
                   {option.disabled && present(option.disabledReason) ? (
-                    <span className="mt-0.5 block text-micro leading-4 text-neutral-500">{option.disabledReason}</span>
+                    <span className="mt-0.5 block text-xs text-neutral-400">{option.disabledReason}</span>
                   ) : null}
                 </span>
               </button>
@@ -902,8 +910,8 @@ export function ChipGroup<T extends string>({
               "h-8 min-w-10 max-w-full truncate rounded-md px-2.5 text-xs font-medium transition-colors [.wf-touch_&]:h-10",
               FOCUS_RING,
               on
-                ? "bg-neutral-100 text-neutral-900"
-                : "bg-neutral-900 text-neutral-400 ring-1 ring-inset ring-neutral-800 hover:text-neutral-100 active:bg-neutral-800"
+                ? "bg-accent-solid/15 text-accent ring-1 ring-inset ring-accent/40"
+                : "text-neutral-300 ring-1 ring-inset ring-neutral-700/80 active:bg-neutral-800 can-hover:hover:text-neutral-100 can-hover:hover:ring-neutral-600"
             )}
           >
             {option.label}
@@ -929,7 +937,7 @@ export const ToggleRow: React.FC<{
         <label htmlFor={id} className={cn("block break-words text-ui text-neutral-200", !disabled && "cursor-pointer")}>
           {label}
         </label>
-        {description ? <p className="mt-0.5 break-words text-micro leading-4 text-neutral-500">{description}</p> : null}
+        {description ? <p className="mt-0.5 break-words text-xs text-neutral-400">{description}</p> : null}
       </div>
       <button
         id={id}
@@ -939,16 +947,19 @@ export const ToggleRow: React.FC<{
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
-          "relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-40",
-          "[.wf-touch_&]:after:absolute [.wf-touch_&]:after:-inset-2.5 [.wf-touch_&]:after:content-['']",
-          FOCUS_RING,
-          checked ? "bg-neutral-200" : "bg-neutral-700 hover:bg-neutral-600"
+          "group relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-40",
+          "coarse:after:absolute coarse:after:-inset-2.5 coarse:after:content-['']",
+          "focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+          // The shared `Switch`'s look; its own button only for the id the row's label points at.
+          checked
+            ? "bg-accent-solid can-hover:enabled:hover:bg-accent-solid-hover"
+            : "bg-neutral-700 can-hover:enabled:hover:bg-neutral-600 [[data-mode=light]_&]:bg-neutral-500"
         )}
       >
         <span
           className={cn(
-            "inline-block h-3.5 w-3.5 rounded-full bg-neutral-950 transition-transform motion-reduce:transition-none",
-            checked ? "translate-x-[18px]" : "translate-x-[3px]"
+            "absolute top-[3px] h-3.5 rounded-full bg-white shadow-sm transition-[left,right] duration-200 ease-out-expo motion-reduce:transition-none",
+            checked ? "left-[19px] right-[3px] group-enabled:group-active:left-[15px]" : "left-[3px] right-[19px] group-enabled:group-active:right-[15px]"
           )}
         />
       </button>
@@ -1064,7 +1075,7 @@ export const Section: React.FC<{
                 FOCUS_RING
               )}
             >
-              <span className="flex min-h-5 min-w-0 items-center gap-1 text-ui font-medium text-neutral-100 [.wf-touch_&]:min-h-10">
+              <span className="flex min-h-5 min-w-0 items-center gap-1 text-sm font-medium text-neutral-100 [.wf-touch_&]:min-h-10">
                 <ChevronRight
                   size={13}
                   aria-hidden
@@ -1076,17 +1087,17 @@ export const Section: React.FC<{
                 <span className="min-w-0 break-words">{title}</span>
               </span>
               {summaryShown ? (
-                <span className="line-clamp-2 w-full min-w-0 pl-[17px] text-micro font-normal leading-4 text-neutral-500">{summary}</span>
+                <span className="line-clamp-2 w-full min-w-0 pl-[17px] text-xs font-normal text-neutral-400">{summary}</span>
               ) : null}
             </ViewButton>
           ) : (
-            <h3 className="flex min-h-5 min-w-0 items-center break-words text-ui font-medium text-neutral-100">{title}</h3>
+            <h3 className="flex min-h-5 min-w-0 items-center break-words text-sm font-medium text-neutral-100">{title}</h3>
           )}
           {badge ? <span className={cn("flex min-h-5 items-center", collapsible && "[.wf-touch_&]:min-h-10")}>{badge}</span> : null}
         </div>
         {aside}
       </div>
-      {present(description) ? <p className="-mt-1.5 mb-3 break-words text-micro leading-4 text-neutral-500">{description}</p> : null}
+      {present(description) ? <p className="-mt-1.5 mb-3 break-words text-xs text-neutral-400">{description}</p> : null}
       {shown ? (
         <div id={bodyId} className={cn("min-w-0 space-y-4", collapsible && "animate-fade-in motion-reduce:animate-none")}>
           {children}
@@ -1238,8 +1249,8 @@ export const SmallButton: React.FC<
       "disabled:pointer-events-none disabled:opacity-40",
       FOCUS_RING,
       variant === "outline" &&
-        "border border-neutral-800 text-neutral-200 hover:border-neutral-700 hover:bg-neutral-800/60 active:bg-neutral-800",
-      variant === "solid" && "bg-neutral-100 text-neutral-900 hover:bg-neutral-50 active:bg-neutral-200",
+        "border border-neutral-700 text-neutral-200 hover:border-neutral-600 hover:bg-neutral-800/60 active:bg-neutral-800",
+      variant === "solid" && "bg-accent-solid text-accent-ink shadow-sm hover:bg-accent-solid-hover active:opacity-90",
       variant === "ghost" && "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 active:bg-neutral-700/70",
       className
     )}
@@ -1283,7 +1294,7 @@ export const CopyChip: React.FC<{ text: string; label?: string; className?: stri
       )}
     >
       <span className="min-w-0 break-all">{text}</span>
-      <span className="mt-[3px] inline-flex shrink-0 items-center gap-1 font-sans text-micro leading-3 text-neutral-500" aria-live="polite">
+      <span className="mt-[3px] inline-flex shrink-0 items-center gap-1 font-sans text-micro leading-3 text-neutral-400" aria-live="polite">
         {copied ? (
           <>
             <Check size={11} aria-hidden className="text-ok" />
@@ -1323,7 +1334,7 @@ export const KeyValueTable: React.FC<{
 }> = ({ rows, onChange, namePlaceholder = "Name", valuePlaceholder = "Value", addLabel, nameInvalid, renderValue, rowMessage, emptyText }) => (
   <NoFieldId>
     <div className="space-y-1.5">
-      {rows.length === 0 && emptyText ? <p className="text-micro text-neutral-500">{emptyText}</p> : null}
+      {rows.length === 0 && emptyText ? <p className="text-xs text-neutral-400">{emptyText}</p> : null}
       {rows.map((row, index) => {
         const problem = nameInvalid?.(row.name) ?? null;
         const message = rowMessage?.(index);
@@ -1364,8 +1375,8 @@ export const KeyValueTable: React.FC<{
                 <Trash2 size={13} />
               </IconButton>
             </div>
-            {message?.error ? <p className="pr-9 text-micro leading-4 text-danger">{message.error}</p> : null}
-            {message?.warning ? <p className="pr-9 text-micro leading-4 text-warn">{message.warning}</p> : null}
+            {message?.error ? <p className="pr-9 text-xs text-danger">{message.error}</p> : null}
+            {message?.warning ? <p className="pr-9 text-xs text-warn">{message.warning}</p> : null}
           </div>
         );
       })}

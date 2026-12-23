@@ -11,7 +11,7 @@ import { useApi } from "../../context/orquester-context";
 import { ApiError } from "../../lib/api-client";
 import { Button, Modal, ModalCloseButton } from "../ui";
 import { CopyButton } from "../agent-chat/primitives/CopyButton";
-import { Badge, Notice, SettingRow, SettingsSection } from "./primitives";
+import { Badge, Notice, RowsSkeleton, SettingRow, SettingsSection } from "./primitives";
 import { authErrorCode, ProofPrompt } from "./ProofPrompt";
 
 const dateOf = (iso: string | null): string => {
@@ -88,13 +88,13 @@ const RecoveryCodes: React.FC<{ codes: string[]; onDone: () => void }> = ({ code
   };
   return (
     <div className="space-y-3">
-      <p className="text-xs leading-relaxed text-neutral-400">
+      <p className="text-pretty text-xs leading-relaxed text-neutral-400">
         Keep these somewhere safe, away from this device. Each one signs you in once if you lose your authenticator.
         They are not shown again.
       </p>
       <ul
         aria-label="Recovery codes"
-        className="grid grid-cols-1 gap-x-4 gap-y-1 rounded-md border border-neutral-800 bg-neutral-950 px-3 py-2.5 font-mono text-sm text-neutral-200 min-[360px]:grid-cols-2"
+        className="grid grid-cols-1 gap-x-4 gap-y-1 rounded-lg bg-neutral-950 px-3.5 py-3 font-mono text-sm text-neutral-200 min-[360px]:grid-cols-2"
       >
         {codes.map((code) => (
           <li key={code} className="break-all">
@@ -133,10 +133,10 @@ const DialogFrame: React.FC<{
   <Modal open onClose={dismissible ? onClose : ignore} onBackdropClick={ignore} className="max-w-md" ariaLabel={title}>
     <div className="w-full space-y-4 overflow-y-auto overscroll-contain p-5 max-sm:p-4">
       <div className="flex items-start gap-3">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral-800 text-neutral-300">
+        <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-solid/15 text-accent">
           {icon}
         </span>
-        <p className="min-w-0 flex-1 pt-1.5 text-sm font-medium text-neutral-100">{title}</p>
+        <p className="min-w-0 flex-1 pt-1 text-base font-medium text-neutral-50">{title}</p>
         {dismissible && <ModalCloseButton onClose={onClose} />}
       </div>
       {children}
@@ -197,7 +197,7 @@ const SetupDialog: React.FC<{
             password
             code={false}
             submitLabel="Continue"
-            message="After your password, signing in will also ask for a code from an authenticator app. Enter your password to start."
+            message="Signing in will then ask for a code from an authenticator app too. Enter your password to start."
             failureMessage="Could not start setup."
             onCancel={onClose}
             onSubmit={start}
@@ -207,13 +207,13 @@ const SetupDialog: React.FC<{
       {step.kind === "scan" && (
         <div className="space-y-4">
           {step.notice && <Notice tone="warn">{step.notice}</Notice>}
-          <p className="text-xs leading-relaxed text-neutral-400">
+          <p className="text-pretty text-xs leading-relaxed text-neutral-400">
             Scan this with your authenticator app (1Password, Google Authenticator, Authy…).
           </p>
           <QrImage value={step.setup.otpauthUri} />
           <div className="space-y-1">
-            <p className="text-micro text-neutral-500">Can't scan? Enter this key</p>
-            <div className="flex items-start gap-2 rounded-md border border-neutral-800 bg-neutral-950 px-2.5 py-1.5">
+            <p className="text-xs text-neutral-400">Can't scan? Enter this key</p>
+            <div className="flex items-start gap-2 rounded-lg bg-neutral-950 px-3 py-1.5">
               <code className="min-w-0 flex-1 break-all font-mono text-xs text-neutral-200" data-testid="second-factor-secret">
                 {step.setup.secret}
               </code>
@@ -306,7 +306,7 @@ const ManageDialog: React.FC<{
 type Dialog = { kind: "setup"; initial: SetupStep } | { kind: "codes" } | { kind: "disable" };
 
 /**
- * Settings → Server: "Two-step sign-in" — a code from an authenticator app (or a one-time recovery
+ * Settings → Security: "Two-step sign-in" — a code from an authenticator app (or a one-time recovery
  * code) after the password on remote sign-in. Over HTTP every change re-asks the password and, once
  * on, a code; over the local socket it does not.
  */
@@ -381,8 +381,7 @@ export const SecondFactorSettings: React.FC<{
   return (
     <SettingsSection
       title="Two-step sign-in"
-      description="After the password, signing in remotely also asks for a code from an authenticator app."
-      actions={status && (enabled ? <Badge tone={status.unavailable ? "danger" : "ok"}>On</Badge> : <Badge>Off</Badge>)}
+      actions={enabled && <Badge tone={status?.unavailable ? "danger" : "ok"}>On</Badge>}
     >
       {alert && (
         <div className="px-4 py-3">
@@ -423,12 +422,12 @@ export const SecondFactorSettings: React.FC<{
       )}
 
       {status === null ? (
-        !error && <p className="px-4 py-3.5 text-xs text-neutral-500">Loading…</p>
+        !error && <RowsSkeleton rows={1} icon label="Loading two-step sign-in" />
       ) : !enabled ? (
         <SettingRow
-          icon={<ShieldCheck size={14} />}
+          icon={<ShieldCheck size={16} />}
           label="Authenticator app"
-          description="Off: the password alone signs a device in."
+          description="Ask for a code from an app after the password. Right now the password alone signs a device in."
         >
           <Button size="sm" variant="outline" disabled={starting} onClick={() => void begin()}>
             {starting && <Loader2 size={13} className="animate-spin" />}
@@ -439,16 +438,16 @@ export const SecondFactorSettings: React.FC<{
         !status.unavailable && (
           <>
             <SettingRow
-              icon={<ShieldCheck size={14} />}
+              icon={<ShieldCheck size={16} />}
               label={status.enabledAt ? `On since ${dateOf(status.enabledAt)}` : "On"}
               description="Signing in asks for your password, then an authenticator or recovery code."
             >
-              <Button size="sm" variant="outline" className="text-danger-300" onClick={() => setDialog({ kind: "disable" })}>
+              <Button size="sm" variant="outline" className="text-danger" onClick={() => setDialog({ kind: "disable" })}>
                 Turn off
               </Button>
             </SettingRow>
             <SettingRow
-              icon={<KeyRound size={14} />}
+              icon={<KeyRound size={16} />}
               label={
                 <span className="inline-flex flex-wrap items-center gap-2">
                   Recovery codes

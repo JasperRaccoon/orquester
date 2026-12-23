@@ -52,17 +52,16 @@ export const ProjectsView: React.FC = () => {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+      {/* The last rows fade out over the footer instead of being cut by a line. */}
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-2 pb-5 pt-2.5 [mask-image:linear-gradient(to_bottom,black_calc(100%-1.25rem),transparent)]">
         <OpenedAgents />
-        <div className="border-t border-neutral-800/80 pt-3">
-          <WorkspaceList
-            inlineCreate={inlineCreate}
-            onInlineCreateDone={() => setInlineCreate(null)}
-            onCreate={(kind, workspace) => void create(kind, workspace)}
-            onCloneRepo={(workspace, preset) => void cloneRepo(workspace, preset)}
-            onNewWorkspace={() => setWorkspaceModalOpen(true)}
-          />
-        </div>
+        <WorkspaceList
+          inlineCreate={inlineCreate}
+          onInlineCreateDone={() => setInlineCreate(null)}
+          onCreate={(kind, workspace) => void create(kind, workspace)}
+          onCloneRepo={(workspace, preset) => void cloneRepo(workspace, preset)}
+          onNewWorkspace={() => setWorkspaceModalOpen(true)}
+        />
       </div>
 
       <NewProjectModal

@@ -39,6 +39,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 import { cn } from "../../../lib/cn";
+import { Button } from "../../ui/button";
 import { BottomSheet } from "../../ui/sheet";
 import { ComposerMenuRow, ComposerPopover } from "../primitives/ComposerPopover";
 import { BannerCard } from "../primitives";
@@ -60,6 +61,7 @@ import {
   toolApprovalPrimaryLabel,
   type ToolApprovalKeyEvent
 } from "./banner-model";
+import { CARD_DECISION } from "./card-parts";
 import { CARD_INPUT_CLASS, SECRET_INPUT_ATTRIBUTES } from "./secret-input";
 import { previewFlagSections, ToolApprovalPreview } from "./tool-approval-preview";
 
@@ -79,14 +81,8 @@ export interface ToolApprovalCardProps {
   now?: () => number;
 }
 
-const BUTTON =
-  "ac-press inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium coarse:h-10 coarse:px-3.5 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent " +
-  "disabled:pointer-events-none disabled:opacity-50";
-const PRIMARY = "bg-neutral-200 text-neutral-900 hover:bg-neutral-50";
-const SECONDARY = "border border-neutral-700 text-neutral-200 hover:bg-neutral-800";
 const LINK =
-  "rounded text-micro text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline coarse:px-1 coarse:py-2 " +
+  "rounded text-xs text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline coarse:px-1 coarse:py-2 " +
   "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
 
 function useTicker(now: () => number, intervalMs: number): number {
@@ -291,11 +287,11 @@ export function ToolApprovalCard({
         expandAll={expandAll}
       />
       {previewCut && full === null ? (
-        <button type="button" className={cn(LINK, "mt-1.5 text-info-300")} disabled={loadingFull} onClick={loadFull} data-load-full="">
+        <button type="button" className={cn(LINK, "mt-2 font-medium text-accent")} disabled={loadingFull} onClick={loadFull} data-load-full="">
           {loadingFull ? "Loading the full preview…" : "View all — load the whole preview"}
         </button>
       ) : null}
-      {fullError ? <p className="mt-1 text-micro text-danger-300">{fullError}</p> : null}
+      {fullError ? <p className="mt-1 text-xs text-danger-300">{fullError}</p> : null}
     </>
   );
 
@@ -309,17 +305,21 @@ export function ToolApprovalCard({
       icon={
         // boxes: a temporary-box card spends money; it carries the VM glyph.
         isBoxApprovalCard(card) ? (
-          <Server size={14} aria-hidden />
+          <Server size={15} aria-hidden />
         ) : isAccountApprovalCard(card) ? (
-          <KeyRound size={14} aria-hidden />
+          <KeyRound size={15} aria-hidden />
         ) : toolset ? (
-          <Wrench size={14} aria-hidden />
+          <Wrench size={15} aria-hidden />
         ) : (
-          <ShieldAlert size={14} aria-hidden />
+          <ShieldAlert size={15} aria-hidden />
         )
       }
-      title={toolApprovalKindBadge(card)}
-      description={card.tool}
+      title={card.title}
+      description={
+        <>
+          {toolApprovalKindBadge(card)} · <span className="font-mono">{card.tool}</span>
+        </>
+      }
       counter={pendingCount > 1 ? `1/${pendingCount}` : undefined}
     >
       {/* `role="group"` with a name: the card is one decision, read as one. Never focused by itself. */}
@@ -334,16 +334,15 @@ export function ToolApprovalCard({
         {/* Capped, so a long preview never grows the card past the top of the
             chat (the dock is bottom-anchored in a clipped overlay): it scrolls
             here and the decision row below stays in view. */}
-        <div className="ac-scroll-thin max-h-[min(28rem,45dvh)] min-w-0 overflow-y-auto" data-tool-approval-body="">
-          <p className="break-words text-sm font-medium text-neutral-100">{card.title}</p>
-          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-micro">
-            <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-neutral-300" data-scope-badge="">
+        <div className="ac-scroll-thin max-h-[min(28rem,45dvh)] short:max-h-[18dvh] min-w-0 overflow-y-auto" data-tool-approval-body="">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+            <span className="rounded-md bg-neutral-800 px-2 py-0.5 font-medium text-neutral-200" data-scope-badge="">
               {card.scope.label}
             </span>
             {(card.scope.projects ?? []).map((project) => (
               <span
                 key={project.path}
-                className="rounded-full bg-neutral-800/70 px-2 py-0.5 text-neutral-400"
+                className="rounded-md bg-neutral-800/60 px-2 py-0.5 text-neutral-300"
                 title={sanitizeApprovalLabel(project.path, 4096)}
               >
                 {project.workspace}
@@ -351,17 +350,17 @@ export function ToolApprovalCard({
               </span>
             ))}
           </div>
-          <p className="mt-2 break-words text-xs text-neutral-300" data-change-sentence="">
+          <p className="mt-2 break-words text-ui text-neutral-200" data-change-sentence="">
             {toolApprovalChangeSentence(card)}
           </p>
           {card.reason ? (
             <div className="mt-2 text-xs">
-              <span className="text-neutral-500">The agent's reason</span>
-              <p className="mt-0.5 whitespace-pre-wrap break-words text-neutral-400">{card.reason}</p>
+              <span className="font-medium text-neutral-400">The agent's reason</span>
+              <p className="mt-0.5 whitespace-pre-wrap break-words text-neutral-300">{card.reason}</p>
             </div>
           ) : null}
 
-          <div className="mt-2 min-w-0">
+          <div className="mt-3 min-w-0">
             {isMobile ? (
               <>
                 {/* The flags stay in sight on the card; screen readers get them once, in the sheet
@@ -371,9 +370,10 @@ export function ToolApprovalCard({
                     <ToolApprovalPreview sections={flags} fullLoaded loadingFull={false} onLoadFull={loadFull} />
                   </div>
                 ) : null}
-                <button
+                <Button
                   type="button"
-                  className={cn(BUTTON, SECONDARY, "mt-2 w-full justify-center")}
+                  variant="secondary"
+                  className={cn("w-full", flags.length > 0 && "mt-2")}
                   onClick={() => {
                     setSheetOpen(true);
                     // Opening the review is viewing it: a cut preview loads whole there.
@@ -383,7 +383,7 @@ export function ToolApprovalCard({
                 >
                   Review what will run ({shown.sections.length} {shown.sections.length === 1 ? "part" : "parts"}
                   {warningCount > 0 ? `, ${warningCount} ${warningCount === 1 ? "flag" : "flags"}` : ""})
-                </button>
+                </Button>
                 <BottomSheet open={sheetOpen} onClose={() => setSheetOpen(false)} label={`Preview: ${card.title}`}>
                   <div className="px-2 pb-3 text-xs">
                     <p className="mb-2 break-words text-sm font-medium text-neutral-100">{card.title}</p>
@@ -402,8 +402,8 @@ export function ToolApprovalCard({
                 const inputId = `${card.approvalId}-secret-${field.key}`;
                 return (
                   <div key={field.key} className="min-w-0">
-                    <label htmlFor={inputId} className="mb-1 flex items-center gap-1.5 text-micro text-neutral-400">
-                      <KeyRound size={11} aria-hidden />
+                    <label htmlFor={inputId} className="mb-1 flex items-center gap-1.5 text-xs font-medium text-neutral-300">
+                      <KeyRound size={12} aria-hidden />
                       {field.label}
                     </label>
                     <input
@@ -430,7 +430,7 @@ export function ToolApprovalCard({
 
           {denyOpen ? (
             <div className="mt-3 min-w-0">
-              <label htmlFor={denyReasonId} className="mb-1 block text-micro text-neutral-400">
+              <label htmlFor={denyReasonId} className="mb-1 block text-xs font-medium text-neutral-300">
                 Why not? Sent to the agent as your words (optional)
               </label>
               <textarea
@@ -448,53 +448,56 @@ export function ToolApprovalCard({
         </div>
 
         {error !== null ? (
-          <p role="alert" className="mt-2 text-micro text-danger-300">
+          <p role="alert" className="mt-2 text-xs text-danger-300">
             {error}
           </p>
         ) : null}
 
         {/* Phones have no hover tooltip: why Approve is disabled is said next to it. */}
         {isMobile && approveBlocked !== null && !submitting ? (
-          <p className="mt-2 text-micro text-warn-300" data-approve-blocked="">
+          <p className="mt-2 text-xs text-warn-300" data-approve-blocked="">
             {previewComplete ? approveBlocked : "Open Review to load the whole preview before approving."}
           </p>
         ) : null}
 
         <div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-micro text-neutral-500">
-            <span className="ac-tabular" data-expiry="">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-400">
+            <span className="tabular-nums" data-expiry="">
               {toolApprovalExpiryText(card.expiresAt, time)}
             </span>
             {onOpenSettings ? (
               <button type="button" className={cn(LINK, "inline-flex items-center gap-1")} onClick={onOpenSettings}>
-                <Settings2 size={11} aria-hidden />
+                <Settings2 size={12} aria-hidden />
                 Grants in Settings › Agent tools
               </button>
             ) : null}
           </div>
           {/* Never `shrink-0`: on a narrow card the row is wider than the card
-              and must wrap inside it, not run off its edge. */}
-          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+              and must wrap inside it, not run off its edge — there the decision
+              takes the full width, with the side road above it. */}
+          <div className="ml-auto flex min-w-0 max-w-full grow flex-wrap items-center justify-end gap-2">
             {!denyOpen ? (
-              <button
+              <Button
                 type="button"
-                className={LINK}
+                variant="ghost"
                 disabled={submitting}
+                className="basis-full text-neutral-400 [@container(min-width:30rem)]:basis-auto"
                 onClick={() => {
                   focusDenyReason.current = true;
                   setDenyOpen(true);
                 }}
               >
                 Deny with a reason…
-              </button>
+              </Button>
             ) : null}
-            <button type="button" className={cn(BUTTON, SECONDARY)} disabled={submitting} onClick={deny} data-deny="">
+            <Button type="button" variant="secondary" disabled={submitting} onClick={deny} className={CARD_DECISION} data-deny="">
               Deny
-            </button>
+            </Button>
             {remember !== null ? (
-              <button
+              <Button
                 type="button"
-                className={cn(BUTTON, SECONDARY)}
+                variant="secondary"
+                className={CARD_DECISION}
                 disabled={!canApprove}
                 onClick={approveClick(() => approve(undefined, true))}
                 {...approveKeys(() => approve(undefined, true))}
@@ -502,12 +505,12 @@ export function ToolApprovalCard({
                 title={approveBlocked ?? remember.hint}
               >
                 {remember.label}
-              </button>
+              </Button>
             ) : null}
-            <div className="inline-flex items-center">
-              <button
+            <div className="flex min-w-0 flex-auto items-center [@container(min-width:30rem)]:flex-none">
+              <Button
                 type="button"
-                className={cn(BUTTON, PRIMARY, grantChoices.length > 0 && "rounded-r-none")}
+                className={cn("min-w-0 flex-1 whitespace-nowrap", grantChoices.length > 0 && "rounded-r-none")}
                 disabled={!canApprove}
                 onClick={approveClick(() => approve())}
                 {...approveKeys(() => approve())}
@@ -515,24 +518,25 @@ export function ToolApprovalCard({
                 title={approveBlocked ?? undefined}
               >
                 {submitting ? "Sending…" : toolApprovalPrimaryLabel(card)}
-              </button>
+              </Button>
               {grantChoices.length > 0 ? (
                 <ComposerPopover
                   align="end"
                   width="w-72"
                   label="Approve and grant"
                   renderTrigger={(triggerProps) => (
-                    <button
+                    <Button
                       {...triggerProps}
                       type="button"
+                      size="icon"
                       disabled={!canApprove}
                       aria-label="More ways to approve"
                       title={approveBlocked ?? "More ways to approve"}
-                      className={cn(BUTTON, PRIMARY, "w-7 justify-center rounded-l-none border-l border-neutral-400 px-0 coarse:w-10 coarse:px-0")}
+                      className="ml-px h-8 shrink-0 rounded-l-none"
                       data-grant-menu=""
                     >
-                      <ChevronDown size={13} aria-hidden />
-                    </button>
+                      <ChevronDown size={14} aria-hidden />
+                    </Button>
                   )}
                 >
                   {(close) =>

@@ -10,7 +10,7 @@ import { useRepoIdentity } from "../../lib/repo-identities/hooks";
 import { prepareRepoIconUpload, RepoIconPrepareError, type PreparedRepoIcon } from "../../lib/repo-identities/shrink";
 import { formatBytes, IMAGE_UNREADABLE } from "../../lib/repo-identities/shrink.logic";
 import { clearRepoIcon, fetchRepoFavicon, setRepoEmoji, uploadRepoIcon } from "../../lib/repo-identities/store";
-import { Button, Input, Modal, ModalCloseButton } from "../ui";
+import { Button, Glide, Input, Kbd, Modal, ModalCloseButton } from "../ui";
 import { RepoIcon } from "./RepoIcon";
 
 type Tab = "emoji" | "image" | "website";
@@ -21,6 +21,9 @@ const TABS: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
   { id: "image", label: "Image", icon: <ImageIcon size={13} /> },
   { id: "website", label: "Website", icon: <Globe size={13} /> }
 ];
+
+/** A start for a keyboard with no emoji key: picking one fills the field, "Use emoji" saves it. */
+const SUGGESTIONS = ["🚀", "📦", "🧪", "🛠️", "🌐", "📱", "🎨", "📊", "🔐", "🤖", "🎮", "📚"];
 
 function initialTab(identity: RepoIdentity | undefined): Tab {
   const icon = identity?.icon;
@@ -204,31 +207,36 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
       if (!disabled) submit();
     }
   };
-  const spinner = <Loader2 size={13} className="animate-spin" aria-hidden />;
+  const spinner = <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden />;
 
   return (
-    <div className="flex min-h-0 w-full flex-col overflow-y-auto p-4 sm:p-5">
-      <div className="mb-4 flex items-center gap-3">
+    <div className="flex min-h-0 w-full flex-col overflow-y-auto p-5">
+      <div className="mb-5 flex items-start gap-3">
         <RepoIcon repoKey={repoKey} size={40} />
-        <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-100" title={repoLabel}>
-          Repo icon — {repoLabel}
-        </h2>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-read font-semibold text-neutral-50">Repo icon</h2>
+          <p className="truncate text-xs text-neutral-400" title={repoLabel}>
+            {repoLabel}
+          </p>
+        </div>
         <ModalCloseButton onClose={onClose} />
       </div>
 
-      <div role="tablist" aria-label="Icon source" className="mb-4 grid grid-cols-3 gap-1 rounded-lg bg-neutral-950/60 p-1">
+      <div role="tablist" aria-label="Icon source" className="relative mb-4 grid shrink-0 grid-cols-3 gap-0.5 rounded-lg bg-neutral-800/50 p-0.5">
+        <Glide active={tab} className="bg-neutral-700/80 shadow-sm [[data-mode=light]_&]:bg-neutral-950" />
         {TABS.map((item) => (
           <button
             key={item.id}
             type="button"
             role="tab"
             aria-selected={tab === item.id}
+            data-glide={tab === item.id ? "" : undefined}
             disabled={disabled && tab !== item.id}
             onClick={() => switchTab(item.id)}
             className={cn(
-              "flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors coarse:h-10",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50",
-              tab === item.id ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:text-neutral-200"
+              "relative flex h-7 min-w-0 items-center justify-center gap-1.5 rounded-md text-ui font-medium transition-colors duration-150 coarse:h-9",
+              "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50",
+              tab === item.id ? "text-neutral-50" : "text-neutral-400 can-hover:hover:text-neutral-200"
             )}
           >
             {item.icon}
@@ -252,16 +260,36 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
                   setError(null);
                 }}
                 onKeyDown={onEnter(submitEmoji)}
-                className="h-9 min-w-0 flex-1 text-center text-lg"
+                className="min-w-0 flex-1 text-center text-base"
               />
-              <Button onClick={submitEmoji} disabled={disabled || emoji.trim().length === 0} className="h-9 shrink-0">
+              <Button onClick={submitEmoji} disabled={disabled || emoji.trim().length === 0} className="shrink-0">
                 {busy === "emoji" && spinner}
                 Use emoji
               </Button>
             </div>
-            <p className="text-xs text-neutral-500">
-              One emoji. Your system's emoji picker works here (Win + . on Windows, Ctrl + Cmd + Space on
-              macOS, the emoji key on a phone keyboard).
+            <div role="group" aria-label="Suggestions" className="-mx-1 grid grid-cols-6 gap-0.5 sm:grid-cols-12">
+              {SUGGESTIONS.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={emoji === value}
+                  disabled={disabled}
+                  onClick={() => {
+                    setEmoji(value);
+                    setError(null);
+                  }}
+                  className={cn(
+                    "flex h-8 items-center justify-center rounded-md text-base transition-colors duration-150 coarse:h-10",
+                    "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50",
+                    emoji === value ? "bg-accent-solid/15" : "can-hover:hover:bg-neutral-800 active:bg-neutral-800"
+                  )}
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+            <p className="flex flex-wrap items-center gap-1 text-xs text-neutral-500 coarse:hidden">
+              Any emoji works. Open your system's picker with <Kbd>Win .</Kbd> or <Kbd>Ctrl Cmd Space</Kbd>
             </p>
           </>
         )}
@@ -279,17 +307,17 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
               }}
             />
             <div className="flex items-center gap-3">
-              <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950/60">
+              <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-neutral-800/60">
                 {preview ? (
                   <img src={preview.url} alt="Chosen image" draggable={false} className="h-full w-full object-cover" />
                 ) : busy === "prepare" ? (
-                  <Loader2 size={16} className="animate-spin text-neutral-500" aria-hidden />
+                  <Loader2 size={16} className="animate-spin motion-reduce:animate-none text-neutral-500" aria-hidden />
                 ) : (
                   <ImageIcon size={18} className="text-neutral-600" aria-hidden />
                 )}
               </span>
               <div className="min-w-0 flex-1 space-y-1">
-                <Button variant="outline" size="sm" disabled={disabled} onClick={() => fileRef.current?.click()}>
+                <Button variant="secondary" size="sm" disabled={disabled} onClick={() => fileRef.current?.click()}>
                   {preview ? "Choose another…" : "Choose image…"}
                 </Button>
                 <p className="text-xs text-neutral-500">
@@ -327,9 +355,9 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
                   setError(null);
                 }}
                 onKeyDown={onEnter(submitWebsite)}
-                className="h-9 min-w-0 flex-1 text-base sm:text-sm"
+                className="min-w-0 flex-1"
               />
-              <Button onClick={submitWebsite} disabled={disabled || domain.trim().length === 0} className="h-9 shrink-0">
+              <Button onClick={submitWebsite} disabled={disabled || domain.trim().length === 0} className="shrink-0">
                 {busy === "website" && spinner}
                 {icon?.kind === "image" && icon.source && shownDomain(domain) === icon.source.domain
                   ? "Refresh icon"
@@ -355,8 +383,8 @@ const RepoIconDialogBody: React.FC<{ repoKey: string; repoLabel: string; onClose
       </div>
 
       {icon !== undefined && (
-        <div className="mt-4 flex border-t border-neutral-800 pt-3">
-          <Button variant="ghost" size="sm" disabled={disabled} onClick={remove} className="text-danger-300">
+        <div className="mt-4 flex">
+          <Button variant="ghost" size="sm" disabled={disabled} onClick={remove} className="-ml-2.5 text-danger">
             {busy === "remove" ? spinner : <Trash2 size={13} aria-hidden />}
             Remove icon
           </Button>

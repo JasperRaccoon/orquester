@@ -21,6 +21,18 @@ describe("the graph layout", () => {
     for (const { x, y } of Object.values(positions)) assert.ok(Number.isFinite(x) && Number.isFinite(y));
   });
 
+  it("takes the shape of the view: tall for a phone, wide for a desktop", () => {
+    const nodes = Array.from({ length: 40 }, (_, i) => ({ id: `n${i}`, size: 14 }));
+    const edges = nodes.map((_, i) => ({ source: `n${(i * 7) % 40}`, target: `n${(i * i + 3) % 40}` }));
+    const shape = (aspect: number) => {
+      const at = Object.values(computeLayout({ nodes, edges, aspect }));
+      const span = (of: number[]) => Math.max(...of) - Math.min(...of);
+      return span(at.map((p) => p.x)) / span(at.map((p) => p.y));
+    };
+    assert.ok(shape(0.6) < 0.9, "tall");
+    assert.ok(shape(1.7) > 1.1, "wide");
+  });
+
   it("keeps concepts from overlapping above the old 150-concept layout boundary", () => {
     // A hub with many leaves, a chain off it, and unlinked concepts: the shapes that used to pile up.
     const nodes = [{ id: "hub", size: 44 }];

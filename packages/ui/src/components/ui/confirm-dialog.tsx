@@ -3,7 +3,6 @@ import { AlertTriangle } from "lucide-react";
 import { Button } from "./button";
 import { Input } from "./input";
 import { Modal } from "./modal";
-import { cn } from "../../lib/cn";
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -57,46 +56,42 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   return (
     <Modal open={open} onClose={onCancel} className="max-w-sm" ariaLabel={title}>
       <div className="w-full overflow-y-auto p-5">
-        <div className="mb-3 flex items-center gap-2.5">
-          <span
-            className={cn(
-              "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
-              danger ? "bg-danger-500/10 text-danger" : "bg-neutral-800 text-neutral-300"
-            )}
-          >
-            <AlertTriangle size={16} aria-hidden />
-          </span>
-          <p className="min-w-0 text-sm font-medium text-neutral-100 [overflow-wrap:anywhere]">{title}</p>
+        <div className="mb-1.5 flex items-start gap-2">
+          {/* Only for what cannot be undone: a plain question is not an alarm. */}
+          {danger && <AlertTriangle size={16} aria-hidden className="mt-1 shrink-0 text-danger" />}
+          <p className="min-w-0 text-read font-semibold text-neutral-100 [overflow-wrap:anywhere]">{title}</p>
         </div>
 
-        <div className="text-sm leading-relaxed text-neutral-400 [overflow-wrap:anywhere]">{message}</div>
+        <div className="text-sm text-neutral-400 [overflow-wrap:anywhere]">{message}</div>
 
         {confirmText && (
-          <Input
-            autoFocus
-            aria-label={`Type ${confirmText} to confirm`}
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            className="mt-3"
-            placeholder={confirmText}
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                confirm();
-              }
-            }}
-          />
+          <div className="mt-4 space-y-1.5">
+            <p aria-hidden className="text-xs text-neutral-400 [overflow-wrap:anywhere]">
+              Type <span className="font-medium text-neutral-100">{confirmText}</span> to confirm
+            </p>
+            <Input
+              autoFocus
+              aria-label={`Type ${confirmText} to confirm`}
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  confirm();
+                }
+              }}
+            />
+          </div>
         )}
 
         {/* On a phone the two stack full-width, the action on top and in
             thumb reach; side by side from `sm` up. */}
-        <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button
-            variant="outline"
-            size="sm"
+            variant="secondary"
             className="w-full sm:w-auto"
             // A destructive prompt starts on the safe choice; Tab reaches the action.
             autoFocus={!confirmText && danger}
@@ -105,15 +100,11 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             Cancel
           </Button>
           <Button
-            size="sm"
+            variant={danger ? "danger" : "default"}
             disabled={!gateOk}
             autoFocus={!confirmText && !danger}
             onClick={confirm}
-            className={cn(
-              "w-full sm:w-auto",
-              danger && "bg-danger-600 text-white hover:bg-danger-500",
-              danger && "disabled:bg-danger-600/40 disabled:text-white/70"
-            )}
+            className="w-full sm:w-auto"
           >
             {confirmLabel}
           </Button>

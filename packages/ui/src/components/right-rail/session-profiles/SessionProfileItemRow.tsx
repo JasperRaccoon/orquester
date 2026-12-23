@@ -1,10 +1,10 @@
 /**
- * One item of an Agent Profile (spec §5.2): its name, then the agent-scope
- * tag ("all agents", "Claude only") and a short description on the second
- * line, the on/off switch and a "…" menu (Edit · Delete). The name and
- * description are a button too: a tap opens the editor (the menu's Edit).
+ * One item of an Agent Profile (spec §5.2): its name, then a short description
+ * on the second line — led by the agents it is for when that is not all of
+ * them ("Claude only") — the on/off switch and a "…" menu (Edit · Delete). The
+ * name and description are a button too: a tap opens the editor (the menu's Edit).
  * Agents in scope that cannot load it (an MCP transport the agent lacks) are
- * an amber note — the item still loads for the others. Off rows are dimmed;
+ * an amber line — the item still loads for the others. Off rows are dimmed;
  * the row never shifts around its controls.
  *
  * Presentational: everything arrives as props.
@@ -19,10 +19,10 @@ import { cn } from "../../../lib/cn";
 import { agentLabel, scopeLabel } from "../../../lib/session-profiles/logic";
 import { AdaptiveMenu } from "../../ui/adaptive-menu";
 import { DropdownItem, DropdownSeparator } from "../../ui/dropdown";
-import { WarningChip } from "../agent-profile/InstructionsCard";
+import { WarningLine } from "../agent-profile/InstructionsCard";
 import { RailSwitch, railCardClass } from "../primitives";
 
-const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
+const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 export const SessionProfileItemRow: React.FC<{
   item: SessionProfileItem;
@@ -46,49 +46,52 @@ export const SessionProfileItemRow: React.FC<{
           ? [item.plugin.marketplace, item.plugin.version].filter(Boolean).join(" · ")
           : "");
   const scope = scopeLabel(item.agents);
+  // Every agent is the rule: only a narrower scope is worth a word on the row.
+  const narrowed = scope !== scopeLabel("all");
   return (
     <div
       data-session-profile-item={item.id}
       aria-busy={busy ? true : undefined}
-      className={cn(railCardClass(false), highlighted && "border-neutral-500 bg-neutral-900/80 ring-1 ring-neutral-500/50")}
+      className={cn(railCardClass(false), highlighted && "border-transparent bg-accent-solid/15")}
     >
-      <div className={cn("flex items-center gap-1 pl-3 pr-1", sheet ? "min-h-14 py-1" : "min-h-12 py-1.5")}>
+      <div className={cn("flex items-center gap-1 pr-1", sheet ? "min-h-14" : "min-h-12")}>
         <button
           type="button"
           onClick={onEdit}
           data-item-open=""
           className={cn(
-            "-my-1 -ml-2 min-w-0 flex-1 rounded-lg py-1 pl-2 pr-1 text-left transition-[opacity,background-color] duration-150 can-hover:hover:bg-neutral-800/40 active:bg-neutral-800/60",
+            "min-w-0 flex-1 self-stretch rounded-lg px-2 py-1.5 text-left transition-opacity duration-150 focus-visible:ring-inset",
             FOCUS_RING,
             !item.enabled && "opacity-55"
           )}
         >
-          {/* The name has the first line to itself; the scope tag leads the second. */}
+          {/* The name has the first line (two, when it is long) to itself. */}
           <span className="flex min-w-0 items-center gap-1.5">
-            <span title={item.name} className="min-w-0 truncate text-ui font-medium text-neutral-100">
+            <span title={item.name} className="line-clamp-2 min-w-0 text-ui font-medium leading-5 text-neutral-100 [overflow-wrap:anywhere]">
               {item.name}
             </span>
             {!item.enabled ? <span className="sr-only">(off)</span> : null}
-            {busy ? <Loader2 size={12} aria-hidden className="shrink-0 animate-spin text-neutral-500" /> : null}
+            {busy ? <Loader2 size={12} aria-hidden className="shrink-0 animate-spin text-neutral-500 motion-reduce:animate-none" /> : null}
           </span>
-          {/* Flows inline and wraps to two lines: a narrow dock still shows a useful part of a command or URL. */}
-          <span
-            title={secondLine || undefined}
-            className={cn(
-              "mt-1 line-clamp-2 text-xs leading-[18px] text-neutral-400 [overflow-wrap:anywhere]",
-              // A command line or URL fills the first line rather than jumping whole to the second.
-              item.description === undefined && (item.kind === "mcp" || item.kind === "hook") && "break-all"
-            )}
-          >
+          {narrowed || secondLine ? (
+            // Flows inline and wraps to two lines: a narrow dock still shows a useful part of a command or URL.
             <span
-              data-scope-tag=""
-              title={`Applies to ${scope}`}
-              className="mr-1.5 inline-block max-w-full truncate rounded-md border border-neutral-700/80 px-1.5 align-top text-micro leading-4 text-neutral-400"
+              title={secondLine || undefined}
+              className={cn(
+                "mt-0.5 line-clamp-2 text-xs leading-4 text-neutral-400 [overflow-wrap:anywhere]",
+                // A command line or URL fills the first line rather than jumping whole to the second.
+                item.description === undefined && (item.kind === "mcp" || item.kind === "hook") && "break-all"
+              )}
             >
-              {scope}
+              {narrowed ? (
+                <span data-scope-tag="" title={`Applies to ${scope}`} className="text-neutral-200">
+                  {scope}
+                </span>
+              ) : null}
+              {narrowed && secondLine ? <span aria-hidden> · </span> : null}
+              {secondLine}
             </span>
-            {secondLine}
-          </span>
+          ) : null}
         </button>
         <RailSwitch
           checked={item.enabled}
@@ -108,7 +111,7 @@ export const SessionProfileItemRow: React.FC<{
             <span
               title="More actions"
               className={cn(
-                "inline-flex shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
+                "inline-flex shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100",
                 sheet ? "h-10 w-10" : "h-7 w-7 coarse:h-10 coarse:w-10"
               )}
             >
@@ -124,16 +127,16 @@ export const SessionProfileItemRow: React.FC<{
           <DropdownItem
             icon={<Trash2 size={14} />}
             onClick={onDelete}
-            className={cn("text-danger hover:bg-danger-500/10 hover:text-danger", sheet && "py-3")}
+            className={cn("text-danger can-hover:hover:bg-danger-500/10 can-hover:hover:text-danger", sheet && "py-3")}
           >
             Delete
           </DropdownItem>
         </AdaptiveMenu>
       </div>
       {item.unsupported && item.unsupported.length > 0 ? (
-        <div className={cn("flex flex-wrap gap-1.5 px-3", sheet ? "-mt-2 pb-1" : "-mt-0.5 pb-2")}>
+        <div className="flex flex-col items-start gap-1 px-2 pb-2">
           {item.unsupported.map((entry) => (
-            <WarningChip key={entry.agent} message={`Skipped for ${agentLabel(entry.agent)}: ${entry.reason}`} />
+            <WarningLine key={entry.agent} message={`Skipped for ${agentLabel(entry.agent)}: ${entry.reason}`} />
           ))}
         </div>
       ) : null}

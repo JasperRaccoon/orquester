@@ -31,16 +31,16 @@ export function ChangeKindSplit({
     >
       {rows.map((row) => (
         <span key={row.kind} aria-hidden className="inline-flex items-center gap-1 whitespace-nowrap">
-          <span className="text-neutral-500">{row.label}</span>
+          <span className="text-neutral-400">{row.label}</span>
           {withLines && (row.additions > 0 || row.deletions > 0) ? (
-            <span className="font-mono tabular-nums">
-              {row.additions > 0 ? <span className="text-[color:var(--diff-add-fg)]">+{row.additions}</span> : null}
+            <span className="tabular-nums">
+              {row.additions > 0 ? <span className="text-[color:var(--git-added)]">+{row.additions}</span> : null}
               {row.additions > 0 && row.deletions > 0 ? " " : null}
-              {row.deletions > 0 ? <span className="text-[color:var(--diff-del-fg)]">−{row.deletions}</span> : null}
+              {row.deletions > 0 ? <span className="text-[color:var(--git-deleted)]">−{row.deletions}</span> : null}
             </span>
           ) : (
             // Files mode, or a kind with no line counts (binary files, a pure rename).
-            <span className="font-mono tabular-nums text-neutral-400">
+            <span className="tabular-nums text-neutral-500">
               {withLines ? `${row.files} file${row.files === 1 ? "" : "s"}` : row.files}
             </span>
           )}

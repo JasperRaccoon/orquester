@@ -492,6 +492,42 @@ export function entryDate(entry: Pick<KnowledgeEntryMeta, "postedAt" | "savedAt"
   return formatKnowledgeDate(entry.postedAt ?? entry.savedAt);
 }
 
+/** `entryDate` for a list: this year's dates without the year ("Oct 11"). */
+export function entryShortDate(entry: Pick<KnowledgeEntryMeta, "postedAt" | "savedAt">, now = Date.now()): string | null {
+  return entryDate(entry)?.replace(`, ${new Date(now).getFullYear()}`, "") ?? null;
+}
+
+/** The site an entry is from ("x.com"), or null without a web address. */
+export function entrySource(url: string | null): string | null {
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  try {
+    return new URL(url).hostname.replace(/^www\./, "") || null;
+  } catch {
+    return null;
+  }
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * The stretch of time an entry was saved in, as the list's headings: "Saved today", "Saved
+ * yesterday", "Saved in the last week", "Saved in November" (with its year when not this one).
+ * Null when the date does not parse. By the viewer's own calendar.
+ */
+export function savedGroup(savedAt: string, now = Date.now()): string | null {
+  const at = new Date(savedAt);
+  if (!Number.isFinite(at.getTime())) return null;
+  const today = new Date(now);
+  const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  if (at.getTime() >= midnight) return "Saved today";
+  // Noon of the day before, whatever its length (a clock change).
+  const yesterday = new Date(midnight - DAY_MS / 2);
+  if (at.getTime() >= new Date(yesterday.getFullYear(), yesterday.getMonth(), yesterday.getDate()).getTime()) return "Saved yesterday";
+  if (at.getTime() >= midnight - 6 * DAY_MS) return "Saved in the last week";
+  const month = at.toLocaleDateString("en-US", { month: "long", ...(at.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) });
+  return `Saved ${at.getFullYear() === today.getFullYear() && at.getMonth() === today.getMonth() ? "earlier in" : "in"} ${month}`;
+}
+
 /** Only an http(s) URL is offered as "Open post". */
 export function entryPostUrl(entry: Pick<KnowledgeEntryMeta, "url">): string | null {
   return entry.url && /^https?:\/\//i.test(entry.url) ? entry.url : null;
@@ -877,7 +913,6 @@ export function appendPage<T>(previous: Pages<T> | null, answer: PageAnswer<T>, 
 
 // --- Rediscover ----------------------------------------------------------------
 
-const DAY_MS = 86_400_000;
 /** Entries saved in this many days seed "Rediscover"… */
 export const REDISCOVER_RECENT_DAYS = 7;
 /** …which shows entries saved longer ago than this. */

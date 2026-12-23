@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import type { ProviderUsageWindow } from "@orquester/api";
 
-import { mergeProviderUsageWindows, providerWindowsToNormalized } from "./usage-format.ts";
+import { mergeProviderUsageWindows, providerWindowsToNormalized, resetCell } from "./usage-format.ts";
 
 const win = (over: Partial<ProviderUsageWindow> & { id: string }): ProviderUsageWindow => ({
   kind: "session",
@@ -35,4 +35,12 @@ test("a window the daemon's own poll already covers is dropped, not printed twic
     rows.map((r) => r.id),
     ["provider:other"]
   );
+});
+
+test("resetCell reads a countdown, and says so when a stale reading is past its own reset", () => {
+  const now = Date.parse("2026-08-17T00:00:00Z");
+  assert.equal(resetCell("2026-08-17T02:14:00Z", "relative", now), "2h 14m");
+  assert.equal(resetCell("2026-08-20T14:00:30Z", "relative", now), "3d 14h");
+  assert.equal(resetCell("2026-08-16T20:00:00Z", "relative", now, true), "has reset");
+  assert.equal(resetCell(undefined, "relative", now), "");
 });

@@ -16,7 +16,7 @@ export interface UploadProgressBarProps {
  * slim track, then the file name against the byte counter. The fill eases to
  * its new width and carries a soft sheen while bytes are still moving, so a
  * stalled link reads differently from a slow one. Styled on the neutral scale
- * + the `info` token so it sits in every colour scheme without branching.
+ * + the accent (work running now) so it sits in every colour scheme without branching.
  */
 export const UploadProgressBar: React.FC<UploadProgressBarProps> = ({ progress, label = "Uploading", className }) => {
   const pct = Math.max(0, Math.min(100, Math.round(progress.fraction * 100)));
@@ -34,7 +34,7 @@ export const UploadProgressBar: React.FC<UploadProgressBarProps> = ({ progress, 
       </div>
       <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-neutral-800">
         <div
-          className="relative h-full overflow-hidden rounded-full bg-info transition-[width] duration-300 ease-out"
+          className="relative h-full overflow-hidden rounded-full bg-accent transition-[width] duration-300 ease-out"
           style={{ width: `${pct}%` }}
         >
           {pct < 100 && (

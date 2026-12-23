@@ -7,6 +7,7 @@ import { Loader2 } from "lucide-react";
 import type { KnowledgeCollectionView, KnowledgeEntry } from "@orquester/api";
 
 import { Button, Input } from "../ui";
+import { Textarea } from "../ui/input";
 import { cn } from "../../lib/cn";
 import { updateKnowledgeEntry, type KnowledgeApi } from "../../lib/knowledge/store";
 import { CollectionChip, PHONE_CHIP, ErrorLine } from "./parts";
@@ -25,8 +26,8 @@ const Field: React.FC<{ label: string; htmlFor: string; children: React.ReactNod
   children,
   className
 }) => (
-  <div className={cn("space-y-1", className)}>
-    <label htmlFor={htmlFor} className="block text-micro font-medium text-neutral-400">
+  <div className={cn("space-y-1.5", className)}>
+    <label htmlFor={htmlFor} className="block text-xs font-medium text-neutral-400">
       {label}
     </label>
     {children}
@@ -67,7 +68,7 @@ export const KnowledgeEntryEditor: React.FC<{
   return (
     <form
       aria-label="Edit entry"
-      className="space-y-3"
+      className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -77,16 +78,15 @@ export const KnowledgeEntryEditor: React.FC<{
         <Input id={`${id}-title`} value={form.title} onChange={(e) => set("title", e.target.value)} />
       </Field>
       <Field label="Text (kept verbatim)" htmlFor={`${id}-body`}>
-        <textarea
+        <Textarea
           id={`${id}-body`}
           value={form.body}
           onChange={(e) => set("body", e.target.value)}
-          rows={10}
-          // 16 px text on a phone: iOS zooms into a smaller field.
-          className="w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-2 text-ui leading-relaxed text-neutral-100 transition-colors hover:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent max-sm:text-base"
+          rows={14}
+          className="px-3 py-2.5 leading-relaxed sm:text-sm"
         />
       </Field>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-x-3 gap-y-4 [@container(width>=36rem)]:grid-cols-4">
         <Field label="Kind" htmlFor={`${id}-kind`}>
           <Input id={`${id}-kind`} list={`${id}-kinds`} value={form.kind} onChange={(e) => set("kind", e.target.value)} />
           <datalist id={`${id}-kinds`}>
@@ -108,31 +108,31 @@ export const KnowledgeEntryEditor: React.FC<{
       <Field label="URL" htmlFor={`${id}-url`}>
         <Input id={`${id}-url`} placeholder="https://" value={form.url} onChange={(e) => set("url", e.target.value)} />
       </Field>
-      <fieldset className="space-y-1">
-        <legend className="text-micro font-medium text-neutral-400">Collections</legend>
+      <fieldset className="space-y-1.5">
+        <legend className="text-xs font-medium text-neutral-400">Collections</legend>
         {collections.length === 0 ? (
-          <p className="text-xs text-neutral-500">No collections yet.</p>
+          <p className="text-ui text-neutral-500">No collections yet.</p>
         ) : (
-          <div className="flex flex-wrap gap-1">
+          <div className="-ml-2 flex flex-wrap gap-1">
             {collections.map((c) => (
               <CollectionChip key={c.id} name={c.name} color={c.color} active={form.collections.includes(c.id)} onClick={() => toggle(c.id)} className={PHONE_CHIP} />
             ))}
           </div>
         )}
-        {form.collections.length === 0 && <p className="text-micro text-neutral-500">With none it is Unfiled: only Global chats see it.</p>}
+        {form.collections.length === 0 && <p className="text-xs text-neutral-500">With none it is Unfiled: only Global chats see it.</p>}
       </fieldset>
 
       {"error" in result && <ErrorLine>{result.error}</ErrorLine>}
       {error && <ErrorLine>{error}</ErrorLine>}
       {patch && changed && patchNeedsLinking(patch) && (
-        <p className="text-micro text-neutral-500">Saving re-links this entry in the background.</p>
+        <p className="text-xs text-neutral-500">Saving re-links this entry in the background.</p>
       )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" size="sm" variant="ghost" onClick={onDone} disabled={saving}>
+      <div className="flex flex-wrap justify-end gap-2 pt-1">
+        <Button type="button" variant="ghost" onClick={onDone} disabled={saving}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={!changed || saving || !api}>
-          {saving && <Loader2 size={12} className="motion-safe:animate-spin" />} Save
+        <Button type="submit" disabled={!changed || saving || !api}>
+          {saving && <Loader2 size={13} className="motion-safe:animate-spin" />} Save
         </Button>
       </div>
     </form>

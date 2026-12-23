@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useBackClose } from "../../hooks/use-back-close";
 import { useViewportHeight } from "../../hooks/use-viewport-height";
@@ -6,6 +6,7 @@ import { cn } from "../../lib/cn";
 import { openTrackedLayer } from "../../lib/open-layers";
 import { usePortalContainer } from "../../lib/portal-container";
 import { DropdownContext } from "./dropdown";
+import { leave } from "./leave";
 
 export interface BottomSheetProps {
   open: boolean;
@@ -82,6 +83,14 @@ const SheetSurface: React.FC<Omit<BottomSheetProps, "open">> = ({ onClose, title
   const height = useViewportHeight();
   const [pull, setPull] = useState(0);
   const drag = useRef<{ y: number; t: number } | null>(null);
+  // It leaves the way it came, from wherever a pull left it.
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const [surface, scrim, panel] = [surfaceRef.current, scrimRef.current, panelRef.current];
+    return () => leave(surface, 190, [[scrim, { opacity: 0 }], [panel, { transform: "translateY(100%)" }]]);
+  }, []);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -111,15 +120,18 @@ const SheetSurface: React.FC<Omit<BottomSheetProps, "open">> = ({ onClose, title
     // box — a dropdown panel, tooltip, confirm dialog — has to portal to
     // the portal container rather than render inline here.
     <div
+      ref={surfaceRef}
       style={height ? { height } : undefined}
       className="fixed inset-x-0 top-0 z-[110] flex h-[100dvh] flex-col justify-end overflow-hidden"
       onMouseDown={onClose}
     >
       <div
-        className="absolute inset-0 bg-black/60 animate-fade-in motion-reduce:animate-none"
+        ref={scrimRef}
+        className="absolute inset-0 bg-black/65 animate-fade-in motion-reduce:animate-none [[data-mode=light]_&]:bg-black/35"
         style={pull > 0 ? { opacity: Math.max(0.2, 1 - pull / 400) } : undefined}
       />
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={label ?? title}
@@ -147,7 +159,7 @@ const SheetSurface: React.FC<Omit<BottomSheetProps, "open">> = ({ onClose, title
           onPointerCancel={(e) => endDrag(e, true)}
           className="flex shrink-0 cursor-grab touch-none items-center justify-center pb-2 pt-2.5 active:cursor-grabbing"
         >
-          <span className="h-1 w-9 rounded-full bg-neutral-700" />
+          <span className="h-1 w-9 rounded-full bg-neutral-600" />
         </div>
         <div
           className={cn(
@@ -157,7 +169,7 @@ const SheetSurface: React.FC<Omit<BottomSheetProps, "open">> = ({ onClose, title
           )}
         >
           {title && (
-            <p className="truncate px-4 pb-1 text-micro font-medium text-neutral-500" title={title}>
+            <p className="truncate px-4 pb-2 text-read font-medium text-neutral-100" title={title}>
               {title}
             </p>
           )}

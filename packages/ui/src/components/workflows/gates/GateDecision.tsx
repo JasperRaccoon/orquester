@@ -67,9 +67,9 @@ export const GateRecordLine: React.FC<{ gate: WorkflowGateState; now: number; co
     <p
       role="status"
       className={cn(
-        "flex min-w-0 items-start gap-1.5 leading-4",
+        "flex min-w-0 items-start gap-1.5",
         compact ? "text-micro" : "text-xs",
-        gate.decision ? "text-neutral-300" : "text-neutral-500",
+        gate.decision ? "text-neutral-300" : "text-neutral-400",
         className
       )}
     >
@@ -134,10 +134,10 @@ export const GateRunSection: React.FC<{
         <GateDecision key={gate.gateId} gate={gate} definition={definition} loopLimits={loopLimits} variant={variant} now={now} />
       ))}
       {settled.length > 0 ? (
-        <div className="space-y-1 rounded-lg border border-neutral-800 bg-neutral-900/50 px-3 py-2">
+        <div className="space-y-2">
           {settled.map((gate) => (
             <div key={gate.gateId} className="min-w-0 space-y-0.5">
-              <p className="truncate text-micro text-neutral-500">
+              <p className="truncate text-xs text-neutral-400">
                 {gateTitle(gate, definition, loopLimits)}
                 {gate.pass && gate.pass > 1 ? ` · pass ${gate.pass}` : ""}
               </p>

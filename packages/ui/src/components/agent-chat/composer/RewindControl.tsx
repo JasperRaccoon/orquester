@@ -3,15 +3,16 @@
 // (the "Edit from here?" confirm on `onRevertToTurnCount`'s path — a popover here, not a
 // modal). The picker is the Claude Code CLI's double Escape, which T3 does not have.
 import React from "react";
-import { History, Paperclip, Undo2 } from "lucide-react";
+import { Paperclip, Undo2 } from "lucide-react";
 
 import { cn } from "../../../lib/cn";
 import { rewindTargetPreview, type RewindTarget } from "../../../lib/agent-chat/rewind.logic";
 import type { RewindToHereProps } from "../chat-host";
-import { ChatIconButton, Kbd } from "../primitives";
+import { Button } from "../../ui/button";
+import { ChatIconButton } from "../primitives";
 import { useTimelineRowContext } from "../timeline/context";
 import { formatRowTimestamp } from "../timeline/timestamp";
-import { ComposerMenuRow, ComposerPopover } from "../primitives/ComposerPopover";
+import { ComposerMenuNote, ComposerMenuRow, ComposerPopover } from "../primitives/ComposerPopover";
 
 /**
  * "Rewind to here" — the surfaces (spec §5.5, §7.3, §7.4).
@@ -20,7 +21,8 @@ import { ComposerMenuRow, ComposerPopover } from "../primitives/ComposerPopover"
  *
  *  - the per-row button under a user message (T3's "Edit from here"), whose
  *    popover is just {@link RewindConfirmPanel};
- *  - the composer's picker, {@link RewindControl} — the CLI's "press Esc twice
+ *  - the composer's picker, {@link RewindPickerPanel}, a page of its "+"
+ *    menu that the double Escape opens directly — the CLI's "press Esc twice
  *    to jump to a previous message": every rewindable message, newest first,
  *    and the same confirm once one is picked.
  *
@@ -158,49 +160,35 @@ export function RewindConfirmPanel({
         if (event.key === "Enter" && event.repeat) event.preventDefault();
       }}
     >
-      <div className="px-1 text-micro text-neutral-500">Rewind to here</div>
+      <div className="px-1 text-xs font-medium text-neutral-400">Rewind to here</div>
       <blockquote
         className={cn(
-          "line-clamp-3 whitespace-pre-wrap border-l-2 border-neutral-700 pl-2",
-          "text-xs leading-relaxed text-neutral-300 [overflow-wrap:anywhere]"
+          "mx-1 line-clamp-3 whitespace-pre-wrap rounded-lg bg-neutral-800/60 px-2.5 py-2",
+          "text-ui text-neutral-200 [overflow-wrap:anywhere]"
         )}
       >
         {quote}
       </blockquote>
-      <p className="px-1 text-micro leading-snug text-neutral-400">
+      <p className="px-1 text-xs text-neutral-400">
         {rewindConfirmSentence(droppedTurnCount)}
       </p>
-      <div className="flex items-center justify-end gap-1.5">
-        <button
-          type="button"
-          onClick={onBack}
-          className={cn(
-            "ac-press inline-flex h-7 items-center rounded-md px-2.5 text-xs text-neutral-300",
-            "hover:bg-neutral-800 hover:text-neutral-100",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
-          )}
-        >
+      <div className="flex items-center justify-end gap-1.5 pt-0.5">
+        <Button variant="ghost" size="sm" onClick={onBack}>
           Back
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          size="sm"
           data-rewind-confirm-action="rewind"
           // Focused on mount: Enter confirms, as in the CLI.
           autoFocus
           disabled={busy}
           title={busy ? REWIND_BUSY_TITLE : undefined}
           onClick={onConfirm}
-          className={cn(
-            "ac-press inline-flex h-7 items-center rounded-md bg-neutral-200 px-3 text-xs font-medium",
-            "text-neutral-900 hover:bg-neutral-50",
-            "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-            "focus-visible:ring-offset-1 focus-visible:ring-offset-neutral-900",
-            // Keeps the pointer (no `pointer-events-none`), so the title says why.
-            "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-neutral-200"
-          )}
+          // Keeps the pointer while disabled, so the title says why.
+          className="disabled:pointer-events-auto disabled:cursor-not-allowed"
         >
           Rewind
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -209,18 +197,6 @@ export function RewindConfirmPanel({
 // ---------------------------------------------------------------------------
 // The picker
 // ---------------------------------------------------------------------------
-
-/** The rows of a list, in DOM order — what the arrow keys walk. */
-function menuRows(container: HTMLElement | null): HTMLElement[] {
-  if (!container) return [];
-  return Array.from(container.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'));
-}
-
-function focusRow(row: HTMLElement | undefined): void {
-  if (!row) return;
-  row.focus({ preventScroll: true });
-  row.scrollIntoView?.({ block: "nearest" });
-}
 
 interface RewindTargetListProps {
   targets: readonly RewindTarget[];
@@ -239,55 +215,24 @@ function RewindTargetList({
   // The keyboard lands in the list the moment it opens — the double Escape
   // opened it, so the arrow keys and Enter are what come next.
   React.useEffect(() => {
-    const rows = menuRows(listRef.current);
+    const rows = Array.from(listRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
     const back =
       focusMessageId === null
         ? undefined
         : rows.find((row) => row.dataset.rewindTarget === focusMessageId);
-    focusRow(back ?? rows[0]);
+    const row = back ?? rows[0];
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView?.({ block: "nearest" });
     // Mount only: a target list that re-renders must not steal focus back.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const rows = menuRows(event.currentTarget);
-    if (rows.length === 0) return;
-    const current = rows.findIndex((row) => row === document.activeElement);
-    let next: number;
-    switch (event.key) {
-      case "ArrowDown":
-        next = current === -1 ? 0 : (current + 1) % rows.length;
-        break;
-      case "ArrowUp":
-        next = current === -1 ? rows.length - 1 : (current - 1 + rows.length) % rows.length;
-        break;
-      case "Home":
-        next = 0;
-        break;
-      case "End":
-        next = rows.length - 1;
-        break;
-      default:
-        // Enter is the focused row's own click; Escape is the popover's.
-        return;
-    }
-    event.preventDefault();
-    focusRow(rows[next]);
-  };
-
   return (
     <div data-rewind-picker="true">
-      <div className="flex items-center justify-between gap-2 px-2 pt-1 text-micro text-neutral-500">
-        <span>Rewind to an earlier message</span>
-        <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
-          <Kbd>Esc</Kbd>
-          <Kbd>Esc</Kbd>
-        </span>
-      </div>
-      <p className="px-2 pb-1.5 pt-0.5 text-micro leading-snug text-neutral-500">
+      <ComposerMenuNote className="pb-1.5 pt-0">
         The chat goes back to just before the message you pick. Files are not changed.
-      </p>
-      <div ref={listRef} onKeyDown={onKeyDown}>
+      </ComposerMenuNote>
+      <div ref={listRef}>
         {targets.slice(0, REWIND_PICKER_LIMIT).map((target) => {
           const preview = rewindTargetPreview(target.text, 90);
           return (
@@ -298,10 +243,10 @@ function RewindTargetList({
               trailing={
                 target.attachmentCount > 0 ? (
                   <span
-                    className="ac-tabular inline-flex items-center gap-0.5 text-micro text-neutral-500"
+                    className="inline-flex items-center gap-0.5 text-xs tabular-nums text-neutral-400"
                     title={`${target.attachmentCount} attachment${target.attachmentCount === 1 ? "" : "s"}`}
                   >
-                    <Paperclip size={11} aria-hidden />
+                    <Paperclip size={12} aria-hidden />
                     {target.attachmentCount}
                     <span className="sr-only">
                       {target.attachmentCount === 1 ? " attachment" : " attachments"}
@@ -320,7 +265,7 @@ function RewindTargetList({
   );
 }
 
-interface RewindPickerPanelProps {
+export interface RewindPickerPanelProps {
   /** Newest first, as `deriveRewindTargets` returns them. */
   targets: readonly RewindTarget[];
   /** Something is in flight: the confirm's Rewind waits for idle. */
@@ -334,7 +279,7 @@ interface RewindPickerPanelProps {
  * to the list. Mounted fresh on every open (the popover renders its panel only
  * while open), so a closed picker always reopens on the list.
  */
-function RewindPickerPanel({
+export function RewindPickerPanel({
   targets,
   busy = false,
   onRewind
@@ -367,75 +312,6 @@ function RewindPickerPanel({
       focusMessageId={cameBackFrom}
       onPick={(target) => setPickedId(target.messageId)}
     />
-  );
-}
-
-export interface RewindControlProps {
-  /** Newest first. Empty renders nothing at all. */
-  targets: readonly RewindTarget[];
-  isTurnActive: boolean;
-  reverting: boolean;
-  hasPendingRequest: boolean;
-  /** A composer send from this thread is still on its way (§7.4). */
-  isSending: boolean;
-  onRewind: (target: RewindTarget) => void;
-  /** Focus returns here when the picker closes — the composer, like every chip. */
-  returnFocusTo?: () => HTMLElement | null;
-}
-
-/**
- * The composer's rewind picker: an icon button in the resting controls,
- * carrying the `rewind` token so the double Escape reaches it through
- * `openControl("rewind")` (§7.4's convention — a token without a chord, like
- * the account chip). Absent when there is nothing to rewind to.
- */
-export function RewindControl({
-  targets,
-  isTurnActive,
-  reverting,
-  hasPendingRequest,
-  isSending,
-  onRewind,
-  returnFocusTo
-}: RewindControlProps): React.ReactElement | null {
-  if (targets.length === 0) return null;
-  const enabled = rewindPickerEnabled({
-    targetCount: targets.length,
-    isTurnActive,
-    reverting,
-    hasPendingRequest,
-    isSending
-  });
-  return (
-    <ComposerPopover
-      label="Rewind"
-      width="w-96"
-      returnFocusTo={returnFocusTo}
-      renderTrigger={(triggerProps) => (
-        <ChatIconButton
-          {...triggerProps}
-          size="sm"
-          label="Rewind to an earlier message"
-          title={enabled ? "Rewind to an earlier message (Esc Esc)" : REWIND_BUSY_TITLE}
-          data-composer-shortcut="rewind"
-          disabled={!enabled}
-          className={cn("disabled:opacity-40 coarse:h-10 coarse:w-10", REWIND_DISABLED_EXPLAINS_ITSELF)}
-        >
-          <History size={14} aria-hidden />
-        </ChatIconButton>
-      )}
-    >
-      {(close) => (
-        <RewindPickerPanel
-          targets={targets}
-          busy={!enabled}
-          onRewind={(target) => {
-            close();
-            onRewind(target);
-          }}
-        />
-      )}
-    </ComposerPopover>
   );
 }
 

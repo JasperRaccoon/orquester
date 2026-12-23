@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Check, Copy, Download, Link2, Loader2 } from "lucide-react";
+import { Check, Copy, Loader2, Plus } from "lucide-react";
 import type { DeviceLinkAgent } from "@orquester/api";
-import { Button } from "../ui";
+import { ActivityPulse, Button, IconButton } from "../ui";
 import { useAppStore } from "../../store/app";
 import { copyText } from "../../lib/clipboard";
 import { Notice, SettingRow } from "./primitives";
@@ -12,8 +12,8 @@ const COPY: Record<DeviceLinkAgent, { label: string; description: React.ReactNod
     label: "Sign in with Grok",
     description: (
       <>
-        Link an account with a one-time code on accounts.x.ai, or adopt the login a terminal{" "}
-        <code className="text-neutral-400">grok login</code> left on the server.
+        With a one-time code on accounts.x.ai, or take the login a{" "}
+        <code className="font-mono text-neutral-300">grok login</code> left on the server.
       </>
     ),
     linkTitle: "Sign in on accounts.x.ai with a one-time code"
@@ -22,8 +22,8 @@ const COPY: Record<DeviceLinkAgent, { label: string; description: React.ReactNod
     label: "Sign in with ChatGPT",
     description: (
       <>
-        Link an account with a one-time code on auth.openai.com. If ChatGPT refuses the code, turn on device code
-        sign-in in its security settings.
+        With a one-time code on auth.openai.com. If ChatGPT refuses it, turn on device code sign-in in its security
+        settings.
       </>
     ),
     linkTitle: "Sign in on auth.openai.com with a one-time code"
@@ -99,7 +99,7 @@ export const DeviceCodeLink: React.FC<{ agent: DeviceLinkAgent }> = ({ agent }) 
   if (!linking) {
     return (
       <div>
-        <SettingRow icon={<Link2 size={14} />} label={copy.label} description={copy.description}>
+        <SettingRow icon={<Plus size={16} />} label={copy.label} description={copy.description}>
           <Button
             size="sm"
             variant="outline"
@@ -112,7 +112,7 @@ export const DeviceCodeLink: React.FC<{ agent: DeviceLinkAgent }> = ({ agent }) 
               });
             }}
           >
-            {pending === "link" ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />} Link with code
+            {pending === "link" && <Loader2 size={13} className="animate-spin" />} Link with code
           </Button>
           {agent === "grok" && (
             <Button
@@ -128,8 +128,7 @@ export const DeviceCodeLink: React.FC<{ agent: DeviceLinkAgent }> = ({ agent }) 
                 });
               }}
             >
-              {pending === "import" ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}{" "}
-              Import server login
+              {pending === "import" && <Loader2 size={13} className="animate-spin" />} Import server login
             </Button>
           )}
         </SettingRow>
@@ -140,8 +139,8 @@ export const DeviceCodeLink: React.FC<{ agent: DeviceLinkAgent }> = ({ agent }) 
 
   return (
     <div className="space-y-3 px-4 py-4">
-      <div className="flex items-center gap-2 text-sm text-neutral-200">
-        <Loader2 size={14} className="animate-spin text-info" />
+      <div role="status" className="flex items-center gap-2.5 text-ui font-medium text-neutral-100">
+        <ActivityPulse />
         Waiting for you to approve the sign-in…
       </div>
 
@@ -152,32 +151,29 @@ export const DeviceCodeLink: React.FC<{ agent: DeviceLinkAgent }> = ({ agent }) 
           </LinkStep>
           <LinkStep title="2 · Enter this code">
             <div className="flex items-center gap-2">
-              <span className="select-all font-mono text-xl font-semibold tracking-[0.2em] text-neutral-100">
+              <span className="select-all font-mono text-title font-semibold tracking-[0.2em] text-neutral-50">
                 {link.userCode}
               </span>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label="Copy code"
-                title="Copy code"
+              <IconButton
+                label="Copy code"
                 onClick={() => {
                   void copyText(link.userCode).then((ok) => ok && setCopied(true));
                 }}
               >
                 {copied ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
-              </Button>
+              </IconButton>
             </div>
           </LinkStep>
         </ol>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-micro text-neutral-500">
+        <p className="text-xs text-neutral-400">
           {link ? `Code expires ${formatStamp(link.expiresAt)}. ` : ""}The account appears above once approved.
         </p>
         <Button
           size="sm"
-          variant="outline"
+          variant="ghost"
           disabled={busy}
           onClick={() => {
             void run("cancel", async () => {

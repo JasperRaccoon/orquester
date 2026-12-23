@@ -447,7 +447,7 @@ describe("the entry panel", () => {
     it("says what is new here and which cluster it joins; nothing from an older daemon", async () => {
       await show(phase2());
       const line = doc().querySelector("[data-knowledge-novelty]")!;
-      assert.match(line.textContent!, /New here:\s*Short trial\s*· Part of “Trials” \(6 entries\)/);
+      assert.match(line.textContent!, /New here:\s*Short trial\s*Part of “Trials” \(6 entries\)/);
       await click(buttonNamed("Short trial", line));
       assert.deepEqual(selected, [{ kind: "concept", id: "tactic-short" }]);
 

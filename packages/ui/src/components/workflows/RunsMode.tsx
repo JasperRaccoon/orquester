@@ -2,24 +2,25 @@
  * The editor tab's Runs mode (workflows spec §7.3, §7.4):
  *
  * - **Desktop:** the runs list (live, filterable, paged) on the left — folded
- *   to a rail that opens it over the canvas when the tab is narrow; the
- *   selected run's header (status, trigger, timing, Cancel / Retry / Retry
- *   from failed block / Delete temp project) over its FROZEN definition drawn
- *   read-only with the run overlay (click a block to select it); the selected
- *   block's run details on the right — its failed, live or last block by
- *   default.
- * - **Phone:** the run's step timeline (tap a step → its details in a sheet,
- *   with Open session), the runs list one tap away in a sheet, and the canvas
- *   overlay one tap away.
+ *   to a rail that opens it over the run when the tab is narrow; the selected
+ *   run's header (how it stands and why, its trigger and timing, Decide /
+ *   Cancel / Retry / Retry from failed block / Delete temp project) over its
+ *   steps as a timeline — or, one switch away, its FROZEN definition drawn
+ *   read-only with the run overlay (click a step or a block to select it); the
+ *   selected block's run details on the right — its failed, live or last block
+ *   by default.
+ * - **Phone:** what waits for the user first, then the run's step timeline
+ *   (tap a step → its details in a sheet, with Open session), the runs list
+ *   one tap away in a sheet, and the canvas overlay one tap away.
  *
  * Live runs stay current through the workflows store (`useWorkflowRun`). A
  * retry selects the run it started.
  */
 
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ChevronDown, History, ListTree, Loader2, Network, PanelLeftClose, PencilRuler } from "lucide-react";
+import { ChevronDown, History, ListTree, Network, PanelLeftClose, PencilRuler } from "lucide-react";
 
-import { isRunActive } from "@orquester/api";
+import { isGateWaiting, isRunActive, type WorkflowRunSummary } from "@orquester/api";
 
 import { useApi } from "../../context/orquester-context";
 import { useElementWidth } from "../../hooks/use-element-width";
@@ -33,7 +34,13 @@ import { deriveRunOverlay } from "../../lib/workflows/overlay";
 import { runStatusView, runTimeline, type RunStatusFilter } from "../../lib/workflows/run-view";
 import { pickBlockId, pickRunId, type PhoneRunPane } from "../../lib/workflows/runs-mode";
 import type { WorkflowRunEntry } from "../../lib/workflows/store";
+import { EmptyState } from "../main/EmptyState";
+import { Button } from "../ui/button";
+import { IconButton } from "../ui/icon-button";
+import { Segmented, type SegmentedOption } from "../ui/segmented";
+import { SkeletonRows } from "../ui/skeleton";
 import { StandaloneWorkflowCanvas } from "./canvas/WorkflowCanvas";
+import { GateDecision } from "./gates/GateDecision";
 import { GateCanvasContext, type GateCanvasValue } from "./gates/GateNodeSlot";
 import { usePhoneLayout } from "./phone/phone-context";
 import { WorkflowSheet } from "./phone/WorkflowSheet";
@@ -42,7 +49,7 @@ import { focusWorkflowSession, isWorkflowSessionOpen, type OpenSessionResult } f
 import { RunHeader } from "./runs/RunHeader";
 import { RunsList } from "./runs/RunsList";
 import { RunTimeline } from "./runs/RunTimeline";
-import { StatusGlyph, useNow, type WorkflowRunsApi } from "./runs/shared";
+import { FOCUS_RING, startedByText, StatusGlyph, useNow, type WorkflowRunsApi } from "./runs/shared";
 import { useRunActions } from "./runs/use-run-actions";
 import { useRunHistory } from "./runs/use-run-history";
 import { useRunOnScreen } from "./runs/use-run-on-screen";
@@ -120,8 +127,22 @@ function useRunsView(context: WorkflowRunsModeProps) {
     () => (runId ? { runId, definition, loopLimits: loopLimits ?? null, now } : null),
     [runId, definition, loopLimits, now]
   );
-  return { api, history, runId, entry, now, definition, items, overlay, blockId, setPicked, actions, filter, setFilter, focused, gateCanvas };
+  /** The decisions of this run that wait for the user, the oldest first. */
+  const waiting = useMemo(
+    () =>
+      Object.values(gates)
+        .filter((gate) => isGateWaiting(gate) && gate.phase === "person")
+        .sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt)),
+    [gates]
+  );
+  return { api, history, runId, entry, now, definition, items, overlay, blockId, setPicked, actions, filter, setFilter, focused, gateCanvas, waiting };
 }
+
+const RUN_PANES: ReadonlyArray<SegmentedOption<PhoneRunPane>> = [
+  { value: "timeline", label: "Steps", icon: <ListTree size={14} aria-hidden /> },
+  { value: "canvas", label: "Canvas", icon: <Network size={14} aria-hidden /> }
+];
+const PHONE_RUN_PANES = RUN_PANES.map((option) => ({ ...option, iconOnly: true }));
 
 // ---------------------------------------------------------------------------
 // Desktop
@@ -135,13 +156,26 @@ function runsDensityOf(width: number): RunsDensity {
 const LIST_WIDTH: Record<RunsDensity, string> = { wide: "w-[288px]", medium: "w-[248px]", narrow: "w-[280px]" };
 const DETAILS_WIDTH: Record<RunsDensity, string> = { wide: "w-[400px]", medium: "w-[340px]", narrow: "w-[min(320px,45%)]" };
 
+/** Steps or canvas, kept while the user goes from run to run and tab to tab. Memory only. */
+let rememberedPane: PhoneRunPane = "timeline";
+
 const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
   const view = useRunsView(context);
-  const { history, entry, runId, now, definition, overlay, blockId, actions } = view;
+  const { history, entry, runId, now, definition, overlay, blockId, actions, waiting } = view;
+  const [pane, setPaneState] = useState<PhoneRunPane>(rememberedPane);
+  const setPane = (next: PhoneRunPane): void => {
+    rememberedPane = next;
+    setPaneState(next);
+  };
   const [measure, measured] = useElementWidth<HTMLDivElement, RunsDensity>(runsDensityOf);
   const density = measured ?? "wide";
   const folded = density === "narrow";
-  // Folded, the list opens over the canvas; picking a run (or Escape, or a click beside it) closes it.
+  // Nothing to list, and nothing wrong with the list: one empty screen, not two.
+  const empty = !entry && !history.loading && !history.error && history.runs.length === 0;
+  /** The pass a step's pass chip asked for (null: the latest). */
+  const [pass, setPass] = useState<number | null>(null);
+  useEffect(() => setPass(null), [runId]);
+  // Folded, the list opens over the run; picking a run (or Escape, or a click beside it) closes it.
   const [listOpen, setListOpen] = useState(false);
   useEffect(() => {
     if (!folded || !context.show) setListOpen(false);
@@ -159,20 +193,15 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
 
   const list = (
     <>
-      <div className="flex h-11 shrink-0 items-center gap-2 px-3 text-ui font-medium text-neutral-100">
-        <History size={14} aria-hidden className="text-neutral-500" />
+      <div className="flex h-11 shrink-0 items-center gap-2 pl-4 pr-2 text-ui font-medium text-neutral-100">
         Runs
-        <span className="text-xs font-normal tabular-nums text-neutral-500">{history.runs.length > 0 ? history.runs.length : ""}</span>
+        <span className="text-xs font-normal tabular-nums text-neutral-500">
+          {history.runs.length > 0 ? `${history.runs.length}${history.hasMore ? "+" : ""}` : ""}
+        </span>
         {folded ? (
-          <button
-            type="button"
-            aria-label="Hide the runs"
-            title="Hide the runs"
-            onClick={() => setListOpen(false)}
-            className="ml-auto flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:w-10"
-          >
+          <IconButton label="Hide the runs" className="ml-auto" onClick={() => setListOpen(false)}>
             <PanelLeftClose size={15} aria-hidden />
-          </button>
+          </IconButton>
         ) : null}
       </div>
       <RunsList
@@ -197,29 +226,27 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
     </>
   );
 
+  // The decision is already on screen when its step is the one shown.
+  const gateNode = waiting[0]?.nodeId ?? null;
+  const decide = gateNode && gateNode !== blockId ? () => view.setPicked(gateNode) : undefined;
+
   return (
     <div ref={measure} className="relative flex min-h-0 min-w-0 flex-1">
-      {folded ? (
+      {empty ? null : folded ? (
         <div className="flex w-11 shrink-0 flex-col items-center border-r border-neutral-800 bg-neutral-950 py-2 coarse:w-14">
-          <button
-            type="button"
-            aria-label={`Show the runs${history.runs.length > 0 ? ` (${history.runs.length})` : ""}`}
-            aria-expanded={listOpen}
+          <IconButton
+            label={`Show the runs${history.runs.length > 0 ? ` (${history.runs.length})` : ""}`}
             title="Runs"
+            tooltipSide="right"
+            aria-expanded={listOpen}
             onClick={() => setListOpen((open) => !open)}
-            className={cn(
-              "relative flex h-8 w-8 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-10 coarse:w-10",
-              "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-              listOpen && "bg-neutral-800 text-neutral-100"
-            )}
+            className={cn("relative h-8 w-8", listOpen && "bg-neutral-800 text-neutral-50")}
           >
             <History size={16} aria-hidden />
-            {history.runs.length > 0 ? (
-              <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-neutral-800 px-1 text-center text-micro font-medium leading-4 tabular-nums text-neutral-300 ring-2 ring-neutral-950">
-                {history.runs.length > 99 ? "99+" : history.runs.length}
-              </span>
+            {history.runs.some((run) => (run.pendingPersonGates ?? 0) > 0) ? (
+              <span aria-hidden className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-warn" />
             ) : null}
-          </button>
+          </IconButton>
         </div>
       ) : (
         <aside aria-label="Runs" className={cn("flex shrink-0 flex-col border-r border-neutral-800 bg-neutral-950", LIST_WIDTH[density])}>
@@ -250,10 +277,28 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
               now={now}
               actions={actions}
               onOpenRun={(id) => context.selectRun(id)}
+              onDecide={decide}
+              aside={<Segmented size="sm" label="Show the run as" options={RUN_PANES} value={pane} onChange={setPane} />}
               className="shrink-0 border-b border-neutral-800 bg-neutral-950"
             />
             <div className="relative min-h-0 flex-1">
-              {definition && overlay ? (
+              {pane === "timeline" ? (
+                <div
+                  key={`${runId ?? "none"}:steps`}
+                  className="h-full animate-rise overflow-y-auto overscroll-contain motion-reduce:animate-none"
+                >
+                  <RunTimeline
+                    entry={entry}
+                    now={now}
+                    selectedNodeId={blockId}
+                    onSelectBlock={(nodeId, pass) => {
+                      view.setPicked(nodeId);
+                      setPass(pass ?? null);
+                    }}
+                    className="mx-auto max-w-3xl pt-2"
+                  />
+                </div>
+              ) : definition && overlay ? (
                 <GateCanvasContext.Provider value={view.gateCanvas}>
                   <StandaloneWorkflowCanvas
                     key={runId ?? "none"}
@@ -262,7 +307,9 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
                     readOnly
                     selection={{ nodeIds: blockId ? [blockId] : [], edgeIds: [] }}
                     onSelectionChange={(next) => {
-                      if (next.nodeIds.length > 0) view.setPicked(next.nodeIds[next.nodeIds.length - 1]!);
+                      if (next.nodeIds.length === 0) return;
+                      view.setPicked(next.nodeIds[next.nodeIds.length - 1]!);
+                      setPass(null);
                     }}
                     summaryContext={context.summaryContext}
                     minimap={false}
@@ -271,11 +318,11 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
               ) : (
                 <RunLoading entry={entry} />
               )}
-              <FrozenNote entry={entry} onEdit={() => context.openEditor(blockId ?? undefined)} />
+              {pane === "canvas" ? <FrozenNote entry={entry} onEdit={() => context.openEditor(blockId ?? undefined)} /> : null}
             </div>
           </>
         ) : (
-          <NoRun loading={history.loading} hasRuns={history.runs.length > 0} onEditor={() => context.openEditor()} />
+          <NoRun loading={history.loading} failed={history.error !== null} hasRuns={history.runs.length > 0} onEditor={() => context.openEditor()} />
         )}
       </div>
 
@@ -287,6 +334,8 @@ const DesktopRuns: React.FC<WorkflowRunsModeProps> = (context) => {
             entry={entry}
             nodeId={blockId}
             now={now}
+            {...(pass !== null ? { initialPass: pass } : {})}
+            onEdit={() => context.openEditor(blockId)}
             onOpenRun={(id) => context.selectRun(id)}
             className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
           />
@@ -304,7 +353,10 @@ const FrozenNote: React.FC<{ entry: WorkflowRunEntry; onEdit: () => void }> = ({
         type="button"
         onClick={onEdit}
         title="The run used the workflow as it was when it started"
-        className="pointer-events-auto inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-neutral-800 bg-neutral-900/90 px-2.5 text-xs text-neutral-400 shadow-lg backdrop-blur transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10"
+        className={cn(
+          "pointer-events-auto inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md bg-neutral-900/90 px-2 text-xs text-neutral-400 transition-colors duration-150 can-hover:hover:text-neutral-100 coarse:h-10",
+          FOCUS_RING
+        )}
       >
         <PencilRuler size={13} aria-hidden className="shrink-0" />
         <span className="truncate">
@@ -314,33 +366,39 @@ const FrozenNote: React.FC<{ entry: WorkflowRunEntry; onEdit: () => void }> = ({
     </div>
   ) : null;
 
-const RunLoading: React.FC<{ entry: WorkflowRunEntry }> = ({ entry }) => (
-  <div role="status" className="flex h-full items-center justify-center gap-2 px-6 text-center text-xs text-neutral-500 [overflow-wrap:anywhere]">
-    {entry.error ? null : <Loader2 size={13} aria-hidden className="shrink-0 motion-safe:animate-spin" />}
-    {entry.error ? `Couldn't load the run: ${entry.error}` : "Loading the run…"}
-  </div>
-);
-
-const NoRun: React.FC<{ loading: boolean; hasRuns: boolean; onEditor: () => void }> = ({ loading, hasRuns, onEditor }) => (
-  <div className="flex h-full flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-neutral-900 text-neutral-400 ring-1 ring-neutral-800">
-      <History size={20} aria-hidden />
-    </span>
-    <div className="text-sm font-medium text-neutral-200">
-      {loading ? "Loading runs…" : hasRuns ? "Pick a run to see how it went" : "No runs yet"}
+const RunLoading: React.FC<{ entry: WorkflowRunEntry }> = ({ entry }) =>
+  entry.error ? (
+    <EmptyState title="Couldn't load the run" description={entry.error} />
+  ) : (
+    <div className="p-4">
+      <SkeletonRows rows={4} label="Loading the run" />
     </div>
-    {!loading && !hasRuns ? (
-      <p className="max-w-xs text-xs leading-5 text-neutral-500">Run now starts one; an enabled workflow's triggers start the rest.</p>
-    ) : null}
-    <button
-      type="button"
-      onClick={onEditor}
-      className="mt-1 inline-flex h-9 items-center gap-1.5 rounded-lg border border-neutral-800 px-3 text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-900 active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-11 coarse:px-4 coarse:text-ui"
-    >
+  );
+
+const NoRun: React.FC<{ loading: boolean; failed: boolean; hasRuns: boolean; onEditor: () => void }> = ({ loading, failed, hasRuns, onEditor }) => {
+  if (loading) {
+    return (
+      <div className="flex-1 p-4">
+        <SkeletonRows rows={5} label="Loading the runs" />
+      </div>
+    );
+  }
+  const back = (
+    <Button type="button" variant="secondary" onClick={onEditor}>
       Back to the editor
-    </button>
-  </div>
-);
+    </Button>
+  );
+  if (failed) return <EmptyState title="Couldn't load the runs" action={back} />;
+  if (hasRuns) return <EmptyState title="Pick a run to see how it went" action={back} />;
+  return (
+    <EmptyState
+      mascot="asleep"
+      title="No runs yet"
+      description="Run now starts one. Once the workflow is on, its triggers start the rest."
+      action={back}
+    />
+  );
+};
 
 // ---------------------------------------------------------------------------
 // Phone
@@ -348,7 +406,7 @@ const NoRun: React.FC<{ loading: boolean; hasRuns: boolean; onEditor: () => void
 
 const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
   const view = useRunsView(context);
-  const { history, entry, runId, now, definition, overlay, actions } = view;
+  const { history, entry, runId, now, definition, overlay, actions, waiting } = view;
   const [pane, setPane] = useState<PhoneRunPane>("timeline");
   const [listOpen, setListOpen] = useState(false);
   const [detailsFor, setDetailsFor] = useState<string | null>(null);
@@ -395,55 +453,16 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
   };
   const detailsName = detailsFor ? (entry?.blocks[detailsFor]?.name ?? definition?.nodes.find((node) => node.id === detailsFor)?.name ?? "Step") : "";
   const summary = entry?.summary ?? null;
-  const status = summary ? runStatusView(summary) : null;
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-neutral-800 px-3 py-2 short:py-1">
-        <button
-          type="button"
-          onClick={() => setListOpen(true)}
-          className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900 px-3 text-left transition-colors hover:border-neutral-700 active:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent short:h-10"
-          aria-label="All runs"
-        >
-          {status ? <StatusGlyph icon={status.icon} tone={status.tone} size={15} /> : <History size={15} aria-hidden className="text-neutral-500" />}
-          <span className="min-w-0 flex-1 truncate text-ui font-medium text-neutral-100">
-            {summary ? `${formatAgo(summary.startedAt ?? summary.queuedAt, now) || "now"} · ${status?.label}` : history.loading ? "Loading runs…" : "No runs yet"}
-          </span>
-          <span className="shrink-0 text-xs tabular-nums text-neutral-500">{history.runs.length > 0 ? `${history.runs.length} runs` : ""}</span>
-          <ChevronDown size={15} aria-hidden className="shrink-0 text-neutral-500" />
-        </button>
-        {entry ? (
-          <div role="radiogroup" aria-label="Show the run as" className="flex shrink-0 rounded-xl bg-neutral-900 p-1 ring-1 ring-neutral-800">
-            {(
-              [
-                ["timeline", "Steps", ListTree],
-                ["canvas", "Canvas", Network]
-              ] as const
-            ).map(([id, label, Icon]) => (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={pane === id}
-                aria-label={label}
-                onClick={() => setPane(id)}
-                title={label}
-                className={cn(
-                  "flex h-9 w-10 items-center justify-center rounded-lg transition-colors short:h-8",
-                  "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-                  pane === id ? "bg-neutral-800 text-neutral-50" : "text-neutral-500 hover:text-neutral-300 active:text-neutral-200"
-                )}
-              >
-                <Icon size={17} aria-hidden />
-              </button>
-            ))}
-          </div>
-        ) : null}
+        <RunPicker run={summary} loading={history.loading} count={history.runs.length} more={history.hasMore} now={now} onOpen={() => setListOpen(true)} />
+        {entry ? <Segmented label="Show the run as" options={PHONE_RUN_PANES} value={pane} onChange={setPane} /> : null}
       </div>
 
       {!entry ? (
-        <NoRun loading={history.loading} hasRuns={history.runs.length > 0} onEditor={() => context.openEditor()} />
+        <NoRun loading={history.loading} failed={history.error !== null} hasRuns={history.runs.length > 0} onEditor={() => context.openEditor()} />
       ) : pane === "canvas" ? (
         <div className="relative min-h-0 flex-1">
           {definition && overlay ? (
@@ -477,11 +496,20 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
               now={now}
               actions={actions}
               variant="sheet"
-              onOpenInCanvas={() => setPane("canvas")}
+              decision={waiting.map((gate) => (
+                <GateDecision
+                  key={gate.gateId}
+                  gate={gate}
+                  definition={definition}
+                  loopLimits={entry.loopLimits}
+                  variant="sheet"
+                  now={now}
+                  context={gate.nodeName}
+                />
+              ))}
               onOpenRun={(id) => context.selectRun(id)}
-              className="border-b border-neutral-800"
             />
-            <RunTimeline entry={entry} now={now} selectedNodeId={detailsFor} onSelectBlock={openStep} variant="sheet" className="pt-2" />
+            <RunTimeline entry={entry} now={now} selectedNodeId={detailsFor} onSelectBlock={openStep} variant="sheet" className="border-t border-neutral-800 pt-2" />
           </div>
         </div>
       )}
@@ -545,3 +573,39 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
     </div>
   );
 };
+
+/** The run on screen, as the button that opens the list of them all. How it went is the header's, right below. */
+const RunPicker: React.FC<{
+  run: WorkflowRunSummary | null;
+  loading: boolean;
+  count: number;
+  more: boolean;
+  now: number;
+  onOpen: () => void;
+}> = ({ run, loading, count, more, now, onOpen }) => (
+  <button
+    type="button"
+    aria-label="All runs"
+    onClick={onOpen}
+    className={cn(
+      "flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg bg-neutral-800/50 px-3 text-left transition-colors duration-150 active:bg-neutral-800",
+      FOCUS_RING
+    )}
+  >
+    {run ? (
+      <StatusGlyph icon={runStatusView(run).icon} size={15} asks={(run.pendingPersonGates ?? 0) > 0} />
+    ) : (
+      <History size={15} aria-hidden className="text-neutral-500" />
+    )}
+    <span className="min-w-0 flex-1 truncate text-ui font-medium text-neutral-100">
+      {run ? `${startedByText(run)} · ${formatAgo(run.startedAt ?? run.queuedAt, now) || "now"}` : loading ? "Loading the runs" : "No runs yet"}
+    </span>
+    {count > 1 ? (
+      <span className="shrink-0 text-xs tabular-nums text-neutral-400">
+        {count}
+        {more ? "+" : ""}
+      </span>
+    ) : null}
+    <ChevronDown size={15} aria-hidden className="shrink-0 text-neutral-500" />
+  </button>
+);

@@ -16,7 +16,7 @@
  */
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AlertTriangle, Copy, Hammer, Loader2, RefreshCw, ScrollText, Waypoints } from "lucide-react";
+import { AlertTriangle, Check, Copy, Hammer, Loader2, RefreshCw, ScrollText, Waypoints } from "lucide-react";
 import {
   KNOWLEDGE_CONCURRENCY_MIN,
   type KnowledgeGraphView,
@@ -36,7 +36,7 @@ import type { KnowledgeSettingsAnswer } from "../../lib/knowledge/validate";
 import { relativeTime } from "../../lib/relative-time";
 import { useAppStore } from "../../store/app";
 import { Button, ConfirmDialog, Input, Switch } from "../ui";
-import { InfoRow, Notice, SettingRow, SettingsSection } from "../settings/primitives";
+import { InfoRow, Notice, RowsSkeleton, SelectField, SettingRow, SettingsCard, SettingsSection } from "../settings/primitives";
 import { conceptMergesText, knowledgeCountsText, knowledgeErrorText, linkingView } from "./knowledge.logic";
 import {
   KNOWLEDGE_DEFAULT_MODEL,
@@ -56,9 +56,6 @@ import {
 import { WorkerTranscriptDialog } from "./WorkerTranscriptDialog";
 import { AccountPolicyEditor } from "../workflows/inspector/AccountPolicyEditor";
 import { ReadOnlyFieldset } from "../workflows/ui/controls";
-
-const SELECT_CLASS =
-  "h-8 min-w-0 max-w-full rounded-md border border-neutral-700 bg-neutral-900 px-2 text-base text-neutral-100 disabled:opacity-50 sm:text-sm";
 
 export const KnowledgePluginSection: React.FC<{ enabled: boolean }> = ({ enabled }) => (
   <>
@@ -103,7 +100,7 @@ const KnowledgeActivity: React.FC = () => {
               tone="danger"
               title="Could not read the knowledge status"
               action={
-                <Button size="sm" variant="outline" onClick={() => api && void loadKnowledgeStatus(api).catch(() => undefined)}>
+                <Button size="sm" variant="secondary" onClick={() => api && void loadKnowledgeStatus(api).catch(() => undefined)}>
                   <RefreshCw size={13} /> Retry
                 </Button>
               }
@@ -112,9 +109,7 @@ const KnowledgeActivity: React.FC = () => {
             </Notice>
           </div>
         ) : (
-          <div className="flex items-center gap-2 px-4 py-3 text-sm text-neutral-500">
-            <Loader2 size={13} className="motion-safe:animate-spin" /> Loading…
-          </div>
+          <RowsSkeleton />
         )
       ) : (
         <KnowledgeStatusRows
@@ -126,7 +121,7 @@ const KnowledgeActivity: React.FC = () => {
       )}
       <div className="flex flex-wrap gap-2 px-4 py-3">
         <RebuildButton disabled={status === null || !status.installed} graph={shown} />
-        <Button size="sm" variant="outline" onClick={openView}>
+        <Button size="sm" variant="secondary" onClick={openView}>
           <Waypoints size={13} /> Open Knowledge
         </Button>
       </div>
@@ -142,8 +137,8 @@ function tokensOfEvery(graphs: readonly KnowledgeGraphView[], window: "week" | "
 /** The graphs, one line each: what it holds and its linking state. Picking one shows its details below. */
 const GraphRows: React.FC<{ graphs: readonly KnowledgeGraphView[]; graphId: string | null; onShow: (graphId: string) => void }> = ({ graphs, graphId, onShow }) => (
   <div className="px-4 py-2.5">
-    <p className="text-sm text-neutral-400">Graphs</p>
-    <ul aria-label="Knowledge graphs" className="mt-1.5 space-y-0.5">
+    <p className="text-ui text-neutral-400 max-sm:text-sm">Graphs</p>
+    <ul aria-label="Knowledge graphs" className="-mx-2 mt-1.5 space-y-0.5">
       {graphs.map((graph) => {
         const linking = linkingView(graph.linking, [], Date.now(), graph.failedEntries);
         return (
@@ -155,16 +150,16 @@ const GraphRows: React.FC<{ graphs: readonly KnowledgeGraphView[]; graphId: stri
               title={graph.description || undefined}
               onClick={() => onShow(graph.id)}
               className={cn(
-                "flex w-full flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-neutral-800/60 coarse:py-2.5",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-                graph.id === graphId && "bg-neutral-800/80"
+                "flex w-full flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-left text-ui transition-colors duration-150 can-hover:hover:bg-neutral-800/60 coarse:py-2.5 max-sm:text-sm",
+                "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                graph.id === graphId && "bg-neutral-800"
               )}
             >
-              <span className="min-w-0 truncate text-neutral-200" title={graph.name}>
+              <span className={cn("min-w-0 truncate font-medium", graph.id === graphId ? "text-neutral-50" : "text-neutral-200")} title={graph.name}>
                 {graph.name}
               </span>
               {!graph.globalChats && <span className="shrink-0 text-micro text-neutral-500">private</span>}
-              <span className="ml-auto min-w-0 text-right text-xs tabular-nums text-neutral-500">
+              <span className="ml-auto min-w-0 text-right text-xs tabular-nums text-neutral-400">
                 {knowledgeCountsText(graph)} ·{" "}
                 <span className={cn((linking.tone === "paused" || linking.tone === "failed" || graph.error !== null) && "text-warn")}>
                   {graph.error !== null ? "Could not be opened" : linking.label}
@@ -233,8 +228,8 @@ const KnowledgeStatusRows: React.FC<{
       )}
       {workers.length > 0 && (
         <div className="px-4 py-2.5">
-          <p className="text-sm text-neutral-400">Worker sessions</p>
-          <ul aria-label="Worker sessions" className="mt-1.5 space-y-1">
+          <p className="text-ui text-neutral-400 max-sm:text-sm">Worker sessions</p>
+          <ul aria-label="Worker sessions" className="mt-1.5 space-y-1.5">
             {workers.map((worker) => (
               <WorkerRow key={worker.sessionId} worker={worker} onOpenTranscript={setTranscript} />
             ))}
@@ -249,9 +244,9 @@ const KnowledgeStatusRows: React.FC<{
 /** A read-only row whose value may carry a second, quieter line. */
 const DetailRow: React.FC<{ label: string; value: React.ReactNode; detail: string | null }> = ({ label, value, detail }) => (
   <div className="flex items-start justify-between gap-4 px-4 py-2.5">
-    <span className="shrink-0 text-sm text-neutral-400">{label}</span>
+    <span className="shrink-0 text-ui text-neutral-400 max-sm:text-sm">{label}</span>
     <div className="min-w-0 text-right">
-      <p className="text-sm text-neutral-200">{value}</p>
+      <p className="text-ui text-neutral-100 max-sm:text-sm">{value}</p>
       {detail && <p className="mt-0.5 text-xs leading-relaxed tabular-nums text-neutral-500">{detail}</p>}
     </div>
   </div>
@@ -284,9 +279,9 @@ const WorkerRow: React.FC<{ worker: KnowledgeWorkerView; onOpenTranscript: (sess
           type="button"
           onClick={() => onOpenTranscript(worker.sessionId)}
           aria-label={`Open the transcript of worker ${worker.sessionId}`}
-          className="inline-flex items-center gap-1 rounded text-info-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-1 coarse:px-1 coarse:py-2"
+          className="inline-flex items-center gap-1 rounded font-medium text-neutral-200 underline-offset-2 transition-colors duration-150 can-hover:hover:text-neutral-50 can-hover:hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:-my-1 coarse:px-1 coarse:py-2"
         >
-          <ScrollText size={11} /> Transcript
+          <ScrollText size={12} /> Transcript
         </button>
       ) : (
         <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
@@ -298,9 +293,9 @@ const WorkerRow: React.FC<{ worker: KnowledgeWorkerView; onOpenTranscript: (sess
             onClick={copy}
             aria-label={`Copy the session id of worker ${worker.sessionId}`}
             title={copied ? "Copied" : "Copy session id"}
-            className="inline-flex shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-8 coarse:w-8"
+            className="inline-flex shrink-0 items-center justify-center rounded text-neutral-500 transition-colors duration-150 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:h-10 coarse:w-10"
           >
-            <Copy size={11} />
+            {copied ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
           </button>
         </span>
       )}
@@ -356,7 +351,7 @@ const RebuildButton: React.FC<{ disabled: boolean; graph?: Pick<KnowledgeGraphVi
 
   return (
     <>
-      <Button size="sm" variant="outline" className="min-w-0 max-w-full" title={graph ? `Rebuild “${graph.name}”` : undefined} disabled={disabled || busy || !api} onClick={ask}>
+      <Button size="sm" variant="secondary" className="min-w-0 max-w-full" title={graph ? `Rebuild “${graph.name}”` : undefined} disabled={disabled || busy || !api} onClick={ask}>
         {busy ? <Loader2 size={13} className="shrink-0 motion-safe:animate-spin" /> : <Hammer size={13} className="shrink-0" />}{" "}
         <span className="min-w-0 truncate">{graph ? `Rebuild “${graph.name}”` : "Rebuild graph"}</span>
       </Button>
@@ -442,7 +437,7 @@ const KnowledgeIndexingSettings: React.FC = () => {
               tone="danger"
               title="Could not read the indexing settings"
               action={
-                <Button size="sm" variant="outline" onClick={load}>
+                <Button size="sm" variant="secondary" onClick={load}>
                   <RefreshCw size={13} /> Retry
                 </Button>
               }
@@ -451,9 +446,7 @@ const KnowledgeIndexingSettings: React.FC = () => {
             </Notice>
           </div>
         ) : (
-          <div className="flex items-center gap-2 px-4 py-3 text-sm text-neutral-500">
-            <Loader2 size={13} className="motion-safe:animate-spin" /> Loading…
-          </div>
+          <RowsSkeleton />
         )}
       </SettingsSection>
     );
@@ -494,16 +487,18 @@ const KnowledgeIndexingSettings: React.FC = () => {
 
   return (
     <SettingsSection title="Indexing">
-      <form aria-label="Knowledge indexing settings" className="divide-y divide-neutral-800/80" onSubmit={(event) => void save(event)}>
+      <form aria-label="Knowledge indexing settings" onSubmit={(event) => void save(event)}>
+       {/* The form's own hairline stands above its first row. */}
+       <SettingsCard className="mx-0 [&>*:first-child]:before:hidden">
         {accountPolicy === null ? (
           <SettingRow
             label="Indexing account"
             htmlFor={`${ids}-account`}
-            description="The Claude account whose sessions link new entries into the graph. Automatic uses the first one that can run, and moves on when one reaches its usage limit. This server only supports choosing the one account it tries first; update the server to choose accounts by policy."
+            description="The Claude account whose sessions link new entries into the graph."
+            details="Automatic uses the first one that can run, and moves on when one reaches its usage limit. This server only supports choosing the one account it tries first; update the server to choose accounts by policy."
           >
-            <select
+            <SelectField
               id={`${ids}-account`}
-              className={SELECT_CLASS}
               disabled={saving}
               value={form.accountId ?? ""}
               onChange={(event) => change({ accountId: event.target.value === "" ? null : event.target.value })}
@@ -513,13 +508,14 @@ const KnowledgeIndexingSettings: React.FC = () => {
                   {option.label}
                 </option>
               ))}
-            </select>
+            </SelectField>
           </SettingRow>
         ) : (
           <SettingRow
             stacked
             label="Indexing accounts"
-            description="Which Claude accounts the indexing sessions use, chosen like a workflow Agent block: the one with the most quota left, the one whose quota resets soonest, or a fixed order. When one can't run, the next one takes over; when none can, indexing pauses until the earliest reset."
+            description="Which Claude accounts link new entries into the graph."
+            details="When one can't run, the next one takes over; when none can, indexing pauses until the earliest reset."
           >
             <ReadOnlyFieldset readOnly={saving} className="min-w-0 max-w-2xl">
               <AccountPolicyEditor
@@ -573,7 +569,8 @@ const KnowledgeIndexingSettings: React.FC = () => {
         </SettingRow>
         <SettingRow
           label="Re-link with context"
-          description="Extract linked entries again, each shown the concepts of similar entries, so they reuse the same names. Every re-link costs a full extraction. Off: only entries a run failed to extract are retried; concept merge checks still align names between runs."
+          description="Read linked entries again beside similar ones, so they reuse the same concept names. Each costs a full extraction."
+          details="Off: only entries a run failed to extract are retried; concept merge checks still align names between runs."
         >
           <Switch checked={form.relink} disabled={saving} label="Re-link with context" onChange={(relink) => change({ relink })} />
         </SettingRow>
@@ -604,6 +601,7 @@ const KnowledgeIndexingSettings: React.FC = () => {
             {saving && <Loader2 size={13} className="motion-safe:animate-spin" />} Save
           </Button>
         </div>
+       </SettingsCard>
       </form>
     </SettingsSection>
   );

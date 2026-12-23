@@ -131,7 +131,7 @@ export const SessionStatusDot: React.FC<{
         "shrink-0",
         waiting ? "fill-warn text-warn" : settled ? "fill-neutral-600 text-neutral-600" : "fill-ok-vivid text-ok-vivid",
         // The pulse means "act now": never a turn this client has already read.
-        !settled && !readFinished && "animate-pulse",
+        !settled && !readFinished && "animate-pulse motion-reduce:animate-none",
         dotClassName
       )}
     />

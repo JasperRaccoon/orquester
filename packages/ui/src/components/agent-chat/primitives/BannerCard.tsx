@@ -2,7 +2,7 @@ import React from "react";
 import { X } from "lucide-react";
 import { cn } from "../../../lib/cn";
 import { ChatIconButton } from "./ChatIconButton";
-import { TONE_BAND, TONE_BAND_TEXT, type ChatTone } from "./tone";
+import { TONE_TEXT, type ChatTone } from "./tone";
 
 export type BannerVariant = "default" | "info" | "success" | "warning" | "error";
 export type BannerDensity = "compact" | "default" | "spacious";
@@ -24,23 +24,25 @@ const VARIANT_TONE: Record<BannerVariant, ChatTone> = {
  * `ChatComposer.tsx:6150-6155` which picks `spacious` exactly for approvals*
  */
 const DENSITY: Record<BannerDensity, string> = {
-  compact: "px-2 py-1 gap-1.5",
-  default: "px-2.5 py-1.5 gap-2",
-  spacious: "px-3 py-3 gap-2"
+  compact: "px-3 py-2",
+  default: "px-3 py-2.5",
+  spacious: "p-3 [@container(min-width:30rem)]:p-4"
 };
 
 export interface BannerCardProps {
   variant?: BannerVariant;
   density?: BannerDensity;
-  /** 12–16px lucide glyph. Sits in a fixed 24px column so titles line up. */
+  /** 14–16px lucide glyph, in the variant's tone: the only colour on the card. */
   icon?: React.ReactNode;
   title: React.ReactNode;
   /** One line, truncated. Anything longer belongs in `children`. */
   description?: React.ReactNode;
   /** `1/N` when several requests are queued behind this one. */
   counter?: React.ReactNode;
-  /** Buttons, right-aligned on the first row; under the body on a narrow card that has one. */
+  /** Buttons: on the title's row, or in a footer under the body of a card that has one. */
   actions?: React.ReactNode;
+  /** Beside the actions of a card with a body, at the start of its footer: a key hint, an expiry. */
+  footnote?: React.ReactNode;
   /** The expanded body — detail blocks, option lists. */
   children?: React.ReactNode;
   onDismiss?: () => void;
@@ -51,7 +53,7 @@ export interface BannerCardProps {
 }
 
 /**
- * The docked banner — the chat's one interruption surface.
+ * The docked card — the chat's one interruption surface.
  *
  * Everything that needs the user *now* renders here, between the status line
  * and the composer: approvals, questions, the plan-ready prompt, the
@@ -59,26 +61,18 @@ export interface BannerCardProps {
  * timeline, because the timeline scrolls away and a request that scrolls away
  * is a turn that hangs.
  *
- * Three things make it feel like T3's:
- *
- *  - **It is attached, not floating.** Square bottom corners and no bottom
- *    border, so it reads as a drawer pulled out of the composer rather than a
- *    card resting on top of it.
- *    *T3: apps/web/src/components/chat/ComposerBanner.tsx:55, 111*
+ *  - **The composer's own material.** The same surface, corner and hairline,
+ *    one gap above it: a second object of the same kind, not a coloured
+ *    drawer. The variant colours the icon alone, so the words and the one
+ *    accent button are what the eye lands on.
  *  - **It never steals focus.** The user can keep typing with an approval
  *    sitting there (spec §7.5). No autofocus, no modal, no focus trap.
- *  - **It leaves downwards.** `ac-banner-exit` drops it 64px behind the
- *    composer over 220ms — long enough to see where it went.
+ *  - **It leaves downwards.** `ac-banner-exit` drops it behind the composer.
  *
- * The row is a three-column grid — fixed icon column, flexible content,
- * auto actions — so a stack of banners has its icons and titles on the same
- * vertical lines regardless of what each one contains.
- *
- * The card is a size container and lays itself out by its OWN width, not the
- * viewport's: a phone and a narrow desktop pane get the same narrow card. A
- * narrow card with a body puts its actions under the body, right-aligned,
- * and lets the body use the icon column; a header row of buttons would
- * otherwise crush the title or run off the card.
+ * A card with a body reads top to bottom — what is asked, what it is about,
+ * then the decision, right-aligned under it — at every width; one without a
+ * body keeps its actions on the title's row, and drops them under it when the
+ * CARD (it is a size container) is narrow.
  */
 export function BannerCard({
   variant = "default",
@@ -88,6 +82,7 @@ export function BannerCard({
   description,
   counter,
   actions,
+  footnote,
   children,
   onDismiss,
   dismissLabel = "Dismiss",
@@ -96,71 +91,57 @@ export function BannerCard({
 }: BannerCardProps): React.ReactElement {
   const tone = VARIANT_TONE[variant];
   const hasBody = Boolean(children);
+  const detail = description ? (
+    <span
+      className={cn(
+        "min-w-0 text-xs leading-5 text-neutral-400",
+        // Beside a compact title, or on its own line when less than 10rem is left there.
+        density === "compact" ? "flex-1 basis-40 truncate" : "basis-full truncate"
+      )}
+    >
+      {description}
+    </span>
+  ) : null;
   return (
     <div
       data-variant={variant}
       data-density={density}
       className={cn(
-        // Square-bottomed and bottom-borderless: the composer closes the shape.
-        "rounded-t-xl border border-b-0 text-xs [container-type:inline-size]",
-        TONE_BAND[tone],
-        DENSITY[density],
+        "rounded-2xl border border-neutral-700/70 bg-neutral-900 text-xs text-neutral-300 shadow-md [container-type:inline-size]",
         !noEnterAnimation && "ac-banner-enter",
         className
       )}
     >
-      {/* Icon, content, actions, dismiss. Spaced by padding, not a column gap,
-          so an empty actions column leaves no gap behind. */}
-      <div className="grid w-full min-w-0 grid-cols-[1.5rem_minmax(0,1fr)_auto_auto] items-center">
-        <span
-          className={cn(
-            "col-start-1 row-start-1 flex h-6 w-6 items-center justify-center",
-            TONE_BAND_TEXT[tone]
-          )}
-        >
-          {icon}
-        </span>
-        <div className="col-start-2 row-start-1 flex min-w-0 items-center gap-2 ps-1.5">
-          {/* The title wins the row: it wraps rather than run off the card. The
-              description truncates beside it, or drops to its own line when
-              less than 8rem is left there — never squeezed out of sight. */}
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className={cn("min-w-0 font-medium [overflow-wrap:anywhere]", TONE_BAND_TEXT[tone])}>{title}</span>
-            {description ? (
-              <span className="min-w-0 flex-1 basis-32 truncate text-neutral-500">{description}</span>
+      <div className={DENSITY[density]}>
+        <div className={cn("flex min-w-0 flex-wrap justify-end gap-x-2 gap-y-1.5", hasBody ? "items-start" : "items-center")}>
+          <div className="flex min-w-0 flex-1 basis-52 items-start gap-2">
+            {icon ? (
+              <span className={cn("flex h-5 w-4 shrink-0 items-center justify-center", TONE_TEXT[tone])}>{icon}</span>
+            ) : null}
+            <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+              <span className="min-w-0 text-ui font-medium leading-5 text-neutral-50 [overflow-wrap:anywhere]">{title}</span>
+              {detail}
+            </div>
+            {counter ? (
+              <span className="shrink-0 text-xs tabular-nums leading-5 text-neutral-400">{counter}</span>
             ) : null}
           </div>
-          {counter ? (
-            <span className="ac-tabular shrink-0 text-micro text-neutral-500">
-              {counter}
-            </span>
+          {actions && !hasBody ? (
+            <div className="-my-1 -mr-1 flex shrink-0 items-center gap-1.5">{actions}</div>
+          ) : null}
+          {onDismiss ? (
+            <ChatIconButton label={dismissLabel} size="xs" onClick={onDismiss} className="-my-0.5 -mr-1 coarse:-my-1.5">
+              <X size={14} aria-hidden />
+            </ChatIconButton>
           ) : null}
         </div>
-        {actions ? (
-          <div
-            className={cn(
-              "flex items-center gap-1.5",
-              hasBody
-                ? "col-span-full row-start-3 mt-3 min-w-0 flex-wrap justify-end [@container(min-width:30rem)]:col-span-1 [@container(min-width:30rem)]:col-start-3 [@container(min-width:30rem)]:row-start-1 [@container(min-width:30rem)]:mt-0 [@container(min-width:30rem)]:flex-nowrap [@container(min-width:30rem)]:ps-1.5"
-                : "col-start-3 row-start-1 shrink-0 ps-1.5"
-            )}
-          >
-            {actions}
-          </div>
-        ) : null}
-        {onDismiss ? (
-          <div className="col-start-4 row-start-1 flex ps-1.5">
-            <ChatIconButton label={dismissLabel} size="xs" onClick={onDismiss}>
-              <X size={12} aria-hidden />
-            </ChatIconButton>
-          </div>
-        ) : null}
-        {/* Aligned under the title, not under the icon, once the card is wide
-            enough to spare the icon column — the icon column is chrome, and
-            body text hanging off it reads as a second column. */}
         {hasBody ? (
-          <div className="col-span-full row-start-2 mt-2 min-w-0 [@container(min-width:30rem)]:ps-[1.875rem]">
-            {children}
+          <div className={cn("min-w-0", density === "spacious" ? "mt-2.5" : "mt-2")}>{children}</div>
+        ) : null}
+        {hasBody && (actions || footnote) ? (
+          <div className="mt-3 flex min-w-0 items-center justify-end gap-2">
+            {footnote ? <div className="mr-auto min-w-0 text-xs text-neutral-400">{footnote}</div> : null}
+            {actions}
           </div>
         ) : null}
       </div>

@@ -10,6 +10,8 @@
 
 import React from "react";
 
+import { CircleDot, TextCursorInput } from "lucide-react";
+
 import type { DeviceActionEntry, DeviceScreen } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
@@ -45,7 +47,7 @@ function MarkLabel({ text, failed, className }: { text: string; failed: boolean;
     <span
       className={cn(
         "max-w-[14rem] truncate rounded-full px-2 py-0.5 text-micro font-medium shadow-md ring-1",
-        failed ? "bg-danger-soft text-danger ring-danger/40" : "bg-neutral-950/90 text-warn ring-warn-500/40",
+        failed ? "bg-danger-soft text-danger ring-danger/40" : "bg-neutral-950/90 text-accent ring-accent/40",
         className
       )}
     >
@@ -73,11 +75,11 @@ function TapMark({ placed }: { placed: Placed & { mark: Extract<OverlayMark, { k
       </div>
     );
   }
-  const tone = mark.failed ? "border-danger bg-danger/20" : "border-warn bg-warn/25";
+  const tone = mark.failed ? "border-danger bg-danger/20" : "border-accent bg-accent/25";
   return (
     <div ref={root} className="absolute" style={{ left: at.x, top: at.y }}>
       <span aria-hidden className={cn("absolute left-0 top-0 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2", tone)} />
-      <span ref={ring} aria-hidden className={cn("absolute left-0 top-0 h-9 w-9 rounded-full border", mark.failed ? "border-danger/70" : "border-warn/70")} style={{ transform: "translate(-50%, -50%)" }} />
+      <span ref={ring} aria-hidden className={cn("absolute left-0 top-0 h-9 w-9 rounded-full border", mark.failed ? "border-danger/70" : "border-accent/70")} style={{ transform: "translate(-50%, -50%)" }} />
       <MarkLabel text={mark.long ? `Held · ${mark.label}` : mark.label} failed={mark.failed} className="absolute bottom-4 left-0 -translate-x-1/2" />
     </div>
   );
@@ -99,7 +101,7 @@ function SwipeMark({ placed }: { placed: Placed & { mark: Extract<OverlayMark, {
     );
   }
   return (
-    <svg ref={root} aria-hidden className={cn("absolute inset-0 h-full w-full overflow-visible", mark.failed ? "text-danger" : "text-warn")}>
+    <svg ref={root} aria-hidden className={cn("absolute inset-0 h-full w-full overflow-visible", mark.failed ? "text-danger" : "text-accent")}>
       <line ref={line} x1={at.x} y1={at.y} x2={to.x} y2={to.y} stroke="currentColor" strokeWidth={6} strokeLinecap="round" strokeOpacity={0.5} pathLength={1} strokeDasharray="1" />
       <circle cx={at.x} cy={at.y} r={5} fill="currentColor" fillOpacity={0.35} />
       <circle cx={to.x} cy={to.y} r={7} fill="currentColor" fillOpacity={0.85} />
@@ -107,7 +109,7 @@ function SwipeMark({ placed }: { placed: Placed & { mark: Extract<OverlayMark, {
   );
 }
 
-function BubbleMark({ placed, text, icon }: { placed: Placed; text: string; icon: string }) {
+function BubbleMark({ placed, text, icon }: { placed: Placed; text: string; icon: React.ReactNode }) {
   const root = React.useRef<HTMLDivElement | null>(null);
   React.useEffect(() => {
     animate(root.current, [...FADE.map((frame, index) => (index === 0 ? { ...frame, transform: "translate(-50%, 6px)" } : { ...frame, transform: "translate(-50%, 0)" }))], {
@@ -125,10 +127,10 @@ function BubbleMark({ placed, text, icon }: { placed: Placed; text: string; icon
       <span
         className={cn(
           "inline-flex max-w-[16rem] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs shadow-lg ring-1",
-          placed.mark.failed ? "bg-danger-soft text-danger ring-danger/40" : "bg-neutral-950/90 text-neutral-100 ring-warn-500/40"
+          placed.mark.failed ? "bg-danger-soft text-danger ring-danger/40" : "bg-neutral-950/90 text-neutral-100 ring-accent/40"
         )}
       >
-        <span aria-hidden className="text-warn">
+        <span aria-hidden className="shrink-0 text-accent">
           {icon}
         </span>
         <span className="truncate">{text}</span>
@@ -198,9 +200,9 @@ export function DeviceAgentOverlay(props: {
           case "swipe":
             return <SwipeMark key={mark.id} placed={{ ...item, mark }} />;
           case "text":
-            return <BubbleMark key={mark.id} placed={item} text={mark.text} icon="⌨" />;
+            return <BubbleMark key={mark.id} placed={item} text={mark.text} icon={<TextCursorInput size={14} />} />;
           case "key":
-            return <BubbleMark key={mark.id} placed={item} text={mark.label} icon="●" />;
+            return <BubbleMark key={mark.id} placed={item} text={mark.label} icon={<CircleDot size={14} />} />;
         }
       })}
     </div>

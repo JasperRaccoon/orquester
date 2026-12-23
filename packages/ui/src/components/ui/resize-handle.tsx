@@ -19,8 +19,10 @@ export interface ResizeHandleProps extends UseResizeDragOptions {
 }
 
 /**
- * A draggable divider: a 1px visible seam line (matching the neutral panel
- * borders) plus a wider invisible hit area straddling it. The hit area is
+ * A draggable divider: nothing at rest but the gap between two panes, a grip in
+ * the middle of that gap under a pointer, and a longer accent one while it
+ * moves. Under a finger, which cannot hover, the grip is always there, quietly.
+ * A wider invisible hit area straddles the seam. The hit area is
  * absolutely positioned so it never affects layout, carries `touch-action:none`
  * (Pointer Events own the gesture) and `app-no-drag` (inert on web; protects the
  * Electron titlebar drag band), and exposes `role="separator"` +
@@ -44,16 +46,20 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = ({
       className={cn("group relative shrink-0", vertical ? "w-0 self-stretch" : "h-0 w-full", className)}
       style={style}
     >
-      {/* Idle-transparent 1px seam: the root has ZERO in-flow footprint (w-0/h-0),
-          so an inline seam never adds a pixel beside its pane — the pane's own
-          border-box border shows through at rest, keeping default layouts
-          byte-identical to pre-feature. The seam paints only on hover/drag. */}
+      {/* The root has ZERO in-flow footprint (w-0/h-0), so the grip never adds
+          a pixel beside its pane. A pointer passing over does not light it. */}
       <span
         aria-hidden
         className={cn(
-          "pointer-events-none absolute transition-colors can-hover:group-hover:bg-neutral-600",
-          dragging && "bg-neutral-500",
-          vertical ? "inset-y-0 left-0 w-px" : "inset-x-0 top-0 h-px"
+          "pointer-events-none absolute z-10 rounded-full transition-[height,width,background-color,opacity] duration-200 ease-out-expo motion-reduce:transition-none",
+          vertical ? "left-0 top-1/2 w-1 -translate-x-1/2 -translate-y-1/2" : "left-1/2 top-0 h-1 -translate-x-1/2 -translate-y-1/2",
+          dragging
+            ? cn("bg-accent", vertical ? "h-16" : "w-16")
+            : cn(
+                "bg-neutral-500 opacity-0 can-hover:group-hover:opacity-100 can-hover:group-hover:delay-75",
+                vertical ? "h-9 can-hover:group-hover:h-12" : "w-9 can-hover:group-hover:w-12",
+                !dragOpts.disabled && "coarse:opacity-50"
+              )
         )}
       />
       {/* Wider invisible hit target straddling the seam; layout-neutral. */}

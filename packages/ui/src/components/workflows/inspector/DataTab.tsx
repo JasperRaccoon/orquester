@@ -1,12 +1,12 @@
 /**
- * The inspector's Data tab (workflows spec §7.2, §7.6): how later blocks read
- * this one's output, what it received and produced in the workflow's latest
- * run, its pinned output (what a test of a later block gets instead of running
- * this one) and "Test block".
+ * The inspector's Data tab (workflows spec §7.2, §7.6): what the block
+ * produced and received in the workflow's latest run, with "Test block"; its
+ * pinned output (what a test of a later block gets instead of running this
+ * one); and how later blocks read its output.
  */
 
 import React, { useMemo, useState } from "react";
-import { ExternalLink, FlaskConical, Loader2, Pencil, Pin, PinOff } from "lucide-react";
+import { ArrowRight, Loader2, Pencil, Pin, PinOff, Play } from "lucide-react";
 
 import {
   isTriggerType,
@@ -32,16 +32,21 @@ import {
   testStartedNote
 } from "../../../lib/workflows/inspector-data";
 import { blockStatusView, runStatusView } from "../../../lib/workflows/run-view";
+import { ActivityPulse } from "../../ui/activity-pulse";
+import { Badge } from "../../ui/badge";
+import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
+import { SkeletonRows } from "../../ui/skeleton";
 import { usePhoneLayout } from "../phone/phone-context";
 import { JsonTree } from "../runs/JsonTree";
 import { StatusGlyph, useNow } from "../runs/shared";
-import { Callout, CopyChip, Disclosure, HelpTip, Pill, Section, SmallButton, TextArea } from "../ui/controls";
+import { Callout, CopyChip, Disclosure, SmallButton, TextArea } from "../ui/controls";
 import { GuideItems, GuideSections, GuideText } from "../ui/GuideText";
-import { fieldMessages, useInspector } from "./inspector-context";
 import { GateRunSection } from "../gates/GateDecision";
+import { ASIDE_BUTTON, FormSection, GroupLabel, Hint, Messages } from "./form";
+import { fieldMessages, useInspector } from "./inspector-context";
 
-const MUTED = "text-xs leading-5 text-neutral-500";
+const MUTED = "text-xs text-pretty text-neutral-400";
 
 /** "an If", "a Switch" (`capital`: "An If"). */
 function withArticle(title: string, capital = false): string {
@@ -65,60 +70,65 @@ const UseItsData: React.FC = () => {
   const outputGuide = blockOutputGuide(node.type);
   if (node.type === "stop") {
     return (
-      <Section title="Use this block's data">
+      <FormSection title="Read it from other blocks">
         <p className={MUTED}>
           <GuideText text={entry.output} /> Nothing runs after it.
         </p>
-      </Section>
+      </FormSection>
     );
   }
-  const trigger = isTriggerType(node.type);
   return (
-    <Section
-      title="Use this block's data"
-      aside={
-        <HelpTip label="using a block's data" align="end">
+    <FormSection
+      title="Read it from other blocks"
+      help={
+        <>
           <p>
-            Type <code className="font-mono">{"{{"}</code> in a field that takes data — a prompt, a URL, a shell variable's value, a
-            condition — to insert data from earlier blocks. Only blocks that finished before the one reading them are there.
+            Type <code className="font-mono">{"{{"}</code> in a field that takes data (a prompt, a URL, a variable, a condition) to insert
+            it. Only blocks that finished before the one reading them are there.
           </p>
           <p>
             Add a path for one field: <code className="font-mono">{`{{ nodes.${node.name}.output.text }}`}</code>.
           </p>
           <GuideItems items={nodePathGuide(node.name)} />
           <p>Renaming the block updates every reference to it.</p>
-        </HelpTip>
+        </>
       }
     >
-      {trigger ? (
-        <div className="space-y-1.5">
-          <p className={MUTED}>Blocks after it read the event that started the run as</p>
-          <CopyChip text="{{ trigger }}" />
-          <p className={MUTED}>whichever trigger fired — or, only when this one did, as</p>
-          <CopyChip text={reference} />
-        </div>
+      {isTriggerType(node.type) ? (
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 text-xs text-neutral-400">
+          <dt>Whichever trigger fired</dt>
+          <dd>
+            <CopyChip text="{{ trigger }}" />
+          </dd>
+          <dt>Only this one</dt>
+          <dd>
+            <CopyChip text={reference} />
+          </dd>
+        </dl>
       ) : (
-        <div className="space-y-1.5">
-          <p className={MUTED}>Blocks after it read its output as</p>
-          <CopyChip text={reference} />
-        </div>
+        <CopyChip text={reference} />
       )}
-      <div className="space-y-0.5">
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs font-medium text-neutral-400">What it outputs</span>
-          {outputGuide.length > 0 ? (
-            <HelpTip label="what it outputs">
-              <GuideSections sections={outputGuide} />
-            </HelpTip>
-          ) : null}
-        </div>
-        <p className="break-words text-xs leading-5 text-neutral-300">
+      <div className="space-y-1">
+        <GroupLabel help={outputGuide.length > 0 ? <GuideSections sections={outputGuide} /> : undefined} helpLabel="what it holds">
+          What it holds
+        </GroupLabel>
+        <p className="break-words text-xs text-neutral-300">
           <GuideText text={entry.output} />
         </p>
       </div>
-    </Section>
+    </FormSection>
   );
 };
+
+/** A run's or a block's state: running work moves the way it does everywhere, the rest is its glyph. */
+const State: React.FC<{ view: { icon: React.ComponentProps<typeof StatusGlyph>["icon"]; tone: React.ComponentProps<typeof StatusGlyph>["tone"]; label: string } }> = ({
+  view
+}) => (
+  <span className="inline-flex items-center gap-1.5">
+    {view.icon === "running" ? <ActivityPulse /> : <StatusGlyph icon={view.icon} tone={view.tone} size={14} />}
+    <span className="font-medium text-neutral-100">{view.label}</span>
+  </span>
+);
 
 export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onOpenRun }) => {
   const api = useApi();
@@ -190,7 +200,7 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
 
   const pinnedSection =
     !trigger && (pinnable || hasPin || node.type === "if" || node.type === "switch") ? (
-      <Section title="Pinned output">
+      <FormSection title="Pinned output" help="When you test a block after this one, it gets the pinned output instead of running this block. Normal runs ignore it.">
         {editing !== null ? (
           <div className="space-y-2">
             <TextArea
@@ -206,76 +216,54 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
               invalid={draft !== null && !draft.ok}
               aria-label="Pinned output as JSON"
             />
-            {draft !== null && !draft.ok ? (
-              <p className="text-micro leading-4 text-danger">{draft.error}</p>
-            ) : (
-              <p className="text-micro leading-4 text-neutral-500">Valid JSON. A test of a later block gets exactly this.</p>
-            )}
-            {pinError ? <p className="text-micro leading-4 text-danger">{pinError}</p> : null}
+            {draft !== null && !draft.ok ? null : <Hint>A test of a later block gets exactly this.</Hint>}
+            <Messages error={draft !== null && !draft.ok ? draft.error : null} />
+            <Messages error={pinError} />
             <div className="flex flex-wrap gap-2">
-              <SmallButton
-                variant="solid"
-                icon={<Pin size={12} />}
+              <Button
+                type="button"
+                size="sm"
                 disabled={draft === null || !draft.ok}
                 onClick={() => {
                   if (draft?.ok) pin(draft.value);
                 }}
               >
-                Pin
-              </SmallButton>
+                Pin it
+              </Button>
               <SmallButton variant="ghost" onClick={() => setEditing(null)}>
                 Cancel
               </SmallButton>
             </div>
           </div>
         ) : hasPin ? (
-          <div className="space-y-2">
-            {pinnable ? (
-              <Callout
-                tone="info"
-                title="Pinned"
-                action={
-                  !readOnly ? (
-                    <>
-                      <SmallButton icon={<Pencil size={12} />} onClick={() => setEditing(JSON.stringify(pinned, null, 2) ?? "{}")}>
-                        Edit
-                      </SmallButton>
-                      <SmallButton icon={<PinOff size={12} />} onClick={() => pin(null)}>
-                        Unpin
-                      </SmallButton>
-                    </>
-                  ) : null
-                }
-              >
-                When you test a block after this one, it gets this output instead of running this block. Normal runs ignore it.
-              </Callout>
-            ) : (
-              <Callout
-                tone="warn"
-                title="Pinned, but never used"
-                action={
-                  !readOnly ? (
-                    <SmallButton icon={<PinOff size={12} />} onClick={() => pin(null)}>
-                      Unpin
-                    </SmallButton>
-                  ) : null
-                }
-              >
+          <div className="space-y-3">
+            {pinnable ? null : (
+              <Callout tone="warn" title="Pinned, but never used">
                 {node.type === "stop"
                   ? "Nothing runs after a Stop block, so a pinned output is never read."
                   : `Tests take ${withArticle(WORKFLOW_BLOCK_CATALOG[node.type].title)} block's result from a recent run instead of a pinned output.`}
               </Callout>
             )}
-            {pinnedMessages.error ? <p className="text-micro leading-4 text-danger">{pinnedMessages.error}</p> : null}
-            {pinnedMessages.warning ? <p className="text-micro leading-4 text-warn">{pinnedMessages.warning}</p> : null}
-            {pinError ? <p className="text-micro leading-4 text-danger">{pinError}</p> : null}
+            <Messages {...pinnedMessages} />
+            <Messages error={pinError} />
             <JsonTree value={pinned} rootLabel="output" rootPath={outputPath} variant={variant} />
+            {!readOnly ? (
+              <div className="flex flex-wrap gap-2">
+                {pinnable ? (
+                  <SmallButton icon={<Pencil size={12} />} onClick={() => setEditing(JSON.stringify(pinned, null, 2) ?? "{}")}>
+                    Edit
+                  </SmallButton>
+                ) : null}
+                <SmallButton icon={<PinOff size={12} />} onClick={() => pin(null)}>
+                  Unpin
+                </SmallButton>
+              </div>
+            ) : null}
           </div>
         ) : pinnable ? (
           <div className="space-y-2">
             <p className={MUTED}>
-              Pin an output to test the blocks after this one without running this one again.
-              {pinnableValue(block?.output) ? " Use “Pin this output” above, or write one." : null}
+              Pin an output to test the blocks after this one without running it again.
             </p>
             {!readOnly ? (
               <SmallButton icon={<Pencil size={12} />} onClick={() => setEditing(pinDraftText(block))}>
@@ -285,174 +273,155 @@ export const DataTab: React.FC<{ onOpenRun?: (runId: string) => void }> = ({ onO
           </div>
         ) : (
           <p className={MUTED}>
-            {withArticle(WORKFLOW_BLOCK_CATALOG[node.type].title, true)} block can't be pinned: it picks a branch, so tests of later
-            blocks take its result from a recent run.
+            {withArticle(WORKFLOW_BLOCK_CATALOG[node.type].title, true)} block picks a branch, so it can't be pinned: tests of
+            later blocks take its result from a recent run.
           </p>
         )}
-      </Section>
+      </FormSection>
     ) : null;
 
   const runView = latest ? runStatusView(latest) : null;
   const blockView = block ? blockStatusView(block.status) : null;
 
+  const testHelp = trigger ? (
+    <p>
+      Runs only this trigger and opens the test run. It outputs what a manual start would,{" "}
+      <code className="font-mono">{'{ kind: "manual", input: null }'}</code>, not a real event.
+    </p>
+  ) : (
+    <>
+      <p>
+        Runs only this block, for real, and opens the test run. Its input is the pinned output of the blocks before it, or else their
+        results from a recent run.
+      </p>
+      {hasPin ? <p>Its own pinned output isn't used: the point is to run it.</p> : null}
+      {node.disabled ? <p>It's disabled, so the test only passes its input through.</p> : null}
+    </>
+  );
+
   return (
     <>
-      <UseItsData />
-
-      {hasPin ? pinnedSection : null}
-
-      <Section title="Latest run">
+      <FormSection
+        title="Latest run"
+        help={readOnly ? undefined : testHelp}
+        aside={
+          readOnly ? undefined : (
+            <SmallButton
+              icon={testing ? <Loader2 size={12} aria-hidden className="motion-safe:animate-spin" /> : <Play size={12} aria-hidden />}
+              disabled={testing}
+              title={trigger ? undefined : "Runs only this block, for real"}
+              onClick={() => (node.type === "agent" && !node.disabled ? setConfirmAgent(true) : void test())}
+            >
+              Test block
+            </SmallButton>
+          )
+        }
+      >
+        {testNote ? <Hint className="text-xs text-neutral-300">{testNote}</Hint> : null}
         {!latest || !runView ? (
-          <p className={MUTED}>No run yet. Run the workflow, or test this block below, to see what it receives and returns.</p>
+          <p className={MUTED}>
+            No run yet. {readOnly ? "What it receives and returns shows here once the workflow has run." : "Run the workflow, or test this block, to see what it receives and returns."}
+          </p>
         ) : (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-              <StatusGlyph icon={runView.icon} tone={runView.tone} size={13} />
-              <span className="text-neutral-200">{runView.label}</span>
-              <span className="text-neutral-500">· {formatAgo(latest.startedAt ?? latest.queuedAt, now)}</span>
-              {latest.test ? <Pill>Test run</Pill> : null}
+          <>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-neutral-400">
+              <State view={blockView ?? runView} />
+              {block && block.attempt > 1 ? <span>after {block.attempt} tries</span> : null}
+              <span>{formatAgo(latest.startedAt ?? latest.queuedAt, now)}</span>
+              {latest.test ? <Badge>Test run</Badge> : null}
+              {block?.pinned ? <Badge>Pinned output</Badge> : null}
               {onOpenRun ? (
-                <SmallButton variant="ghost" icon={<ExternalLink size={12} />} onClick={() => onOpenRun(latest.id)} className="ml-auto">
+                <SmallButton variant="ghost" onClick={() => onOpenRun(latest.id)} className={cn(ASIDE_BUTTON, "ml-auto text-xs")}>
                   Open run
+                  <ArrowRight size={12} aria-hidden />
                 </SmallButton>
               ) : null}
             </div>
 
-            {!block || !blockView ? (
-              <p className={cn(MUTED, !run?.detail && !run?.error && "flex items-center gap-1.5")}>
-                {run?.detail ? (
-                  "The latest run didn't reach this block."
-                ) : run?.error ? (
-                  `Couldn't load that run: ${run.error}`
-                ) : (
-                  <>
-                    <Loader2 size={12} aria-hidden className="shrink-0 motion-safe:animate-spin" />
-                    Loading the latest run…
-                  </>
-                )}
-              </p>
+            {!block ? (
+              run?.detail ? (
+                <p className={MUTED}>The latest run didn't reach this block.</p>
+              ) : run?.error ? (
+                <Messages error={`Couldn't load that run: ${run.error}`} />
+              ) : (
+                <SkeletonRows rows={2} icon={false} label="Loading the latest run" />
+              )
             ) : (
               <>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                  <span className="text-neutral-500">This block:</span>
-                  <StatusGlyph icon={blockView.icon} tone={blockView.tone} size={13} />
-                  <span className="text-neutral-200">{blockView.label}</span>
-                  {block.attempt > 1 ? <span className="text-neutral-500">· after {block.attempt} tries</span> : null}
-                  {block.pinned ? <span className="text-neutral-500">· used its pinned output</span> : null}
-                </div>
-
                 {/* A test run's gate is answered here and in the run view (spec 2026-11-10 §7.5). */}
-                {latest ? (
-                  <GateRunSection
-                    runId={latest.id}
-                    nodeId={node.id}
-                    definition={run?.detail?.definition ?? null}
-                    loopLimits={run?.loopLimits}
-                    now={now}
-                    variant={variant}
-                  />
-                ) : null}
+                <GateRunSection
+                  runId={latest.id}
+                  nodeId={node.id}
+                  definition={run?.detail?.definition ?? null}
+                  loopLimits={run?.loopLimits}
+                  now={now}
+                  variant={variant}
+                />
 
-                {!trigger ? (
-                  <Disclosure
-                    label="Input"
-                    summary={
-                      input.kind === "none"
-                        ? "none in that run"
-                        : input.kind === "single"
-                          ? `from ${input.from}`
-                          : `from ${Object.keys(input.value).length} blocks`
-                    }
-                  >
-                    {input.kind === "none" ? (
-                      <p className={MUTED}>It received no input in that run.</p>
-                    ) : (
-                      <div className="space-y-1">
-                        <p className="text-micro text-neutral-500">
-                          {input.kind === "single" ? `From ${input.from}` : "Several blocks arrived: their outputs, by block name"}
-                        </p>
-                        <JsonTree value={input.value} rootLabel="input" rootPath="input" variant={variant} />
-                      </div>
-                    )}
-                  </Disclosure>
-                ) : null}
-
-                <Disclosure label="Output" defaultOpen>
-                  {block.error ? <Callout tone="danger">{block.error.message}</Callout> : null}
-                  {block.output !== undefined ? (
-                    <div className="space-y-2">
-                      {block.pinned ? <p className="text-micro text-neutral-500">Its pinned output, used by that test run</p> : null}
-                      <JsonTree value={block.output} rootLabel="output" rootPath={outputPath} variant={variant} />
-                      {block.outputTruncated ? (
-                        <p className="text-micro leading-4 text-neutral-500">Only a preview is shown here; the run view loads the whole output.</p>
-                      ) : null}
-                      {!readOnly && pinnable && pinnableValue(block.output) ? (
-                        <>
+                {block.error ? <Callout tone="danger">{block.error.message}</Callout> : null}
+                {block.output !== undefined ? (
+                  <div className="space-y-2">
+                    <GroupLabel
+                      aside={
+                        !readOnly && pinnable && pinnableValue(block.output) ? (
                           <SmallButton
-                            icon={pinning ? <Loader2 size={12} className="motion-safe:animate-spin" /> : <Pin size={12} />}
+                            variant="ghost"
+                            icon={pinning ? <Loader2 size={12} aria-hidden className="motion-safe:animate-spin" /> : <Pin size={12} aria-hidden />}
                             onClick={() => void pinFromRun()}
                             disabled={pinning}
-                            title={block.outputTruncated ? "Pins the whole output, read from the run" : undefined}
+                            title={block.outputTruncated ? "Pins the whole output, read from the run" : "Tests of later blocks get this output"}
+                            className={ASIDE_BUTTON}
                           >
-                            {hasPin ? "Pin this output instead" : "Pin this output"}
+                            {hasPin ? "Pin this instead" : "Pin this output"}
                           </SmallButton>
-                          {pinError && editing === null && !hasPin ? <p className="text-micro leading-4 text-danger">{pinError}</p> : null}
-                        </>
-                      ) : null}
+                        ) : undefined
+                      }
+                    >
+                      Output
+                    </GroupLabel>
+                    <JsonTree value={block.output} rootLabel="output" rootPath={outputPath} variant={variant} />
+                    {block.outputTruncated ? <Hint>Only a preview is shown here; the run view loads the whole output.</Hint> : null}
+                    {pinError && editing === null && !hasPin ? <Messages error={pinError} /> : null}
+                  </div>
+                ) : !block.error ? (
+                  <p className={MUTED}>{block.status === "running" || block.status === "waiting" ? "Its output shows here when it finishes." : "No output."}</p>
+                ) : null}
+
+                {trigger ? null : input.kind === "none" ? (
+                  <Hint>It received no input in that run.</Hint>
+                ) : (
+                  <Disclosure label="Input" summary={input.kind === "single" ? `from ${input.from}` : `from ${Object.keys(input.value).length} blocks`}>
+                    <div className="space-y-2">
+                      <Hint>{input.kind === "single" ? `From ${input.from}.` : "Several blocks arrived: their outputs, by block name."}</Hint>
+                      <JsonTree value={input.value} rootLabel="input" rootPath="input" variant={variant} />
                     </div>
-                  ) : !block.error ? (
-                    <p className={MUTED}>No output.</p>
-                  ) : null}
-                </Disclosure>
+                  </Disclosure>
+                )}
               </>
             )}
-          </div>
+          </>
         )}
-      </Section>
-
-      {hasPin ? null : pinnedSection}
-
-      {!readOnly ? (
-        <Section title="Test">
-          {trigger ? (
-            <p className={MUTED}>
-              Runs only this trigger, as a manual test, and opens the test run. It outputs what a manual start would —{" "}
-              <code className="font-mono text-micro">{'{ kind: "manual", input: null }'}</code> — not a real event.
-            </p>
-          ) : (
-            <p className={MUTED}>
-              Runs only this block, for real, and opens the test run. Its input comes from the blocks before it: their pinned outputs
-              where they have one, else their results from a recent run.
-              {hasPin ? " Its own pinned output isn't used — the point is to run it." : null}
-              {node.disabled ? " It's disabled, so the test only passes its input through." : null}
-            </p>
-          )}
-          <SmallButton
-            icon={testing ? <Loader2 size={12} className="motion-safe:animate-spin" /> : <FlaskConical size={12} />}
-            disabled={testing}
-            onClick={() => (node.type === "agent" && !node.disabled ? setConfirmAgent(true) : void test())}
-          >
-            Test block
-          </SmallButton>
-          {testNote ? <p className="text-micro leading-4 text-neutral-400">{testNote}</p> : null}
-          {/* Mounted only while asked (closing unmounts it, which hands focus back the same way). */}
-          {confirmAgent ? (
-            <ConfirmDialog
-              open
-              title="Start a real agent session?"
-              message={`Testing runs the agent for real: it opens a chat, works in the project and uses your quota.${
-                hasPin ? " (Its pinned output is only used when you test the blocks after it.)" : ""
+        {/* Mounted only while asked (closing unmounts it, which hands focus back the same way). */}
+        {confirmAgent ? (
+          <ConfirmDialog
+            open
+            title="Start a real agent session?"
+            message={`Testing runs the agent for real: it opens a chat, works in the project and uses your quota.${
+              hasPin ? " (Its pinned output is only used when you test the blocks after it.)" : ""
               }`}
-              confirmLabel="Run the agent"
-              onCancel={() => setConfirmAgent(false)}
-              onConfirm={() => {
-                setConfirmAgent(false);
-                void test();
-              }}
-            />
-          ) : null}
-        </Section>
-      ) : null}
+            confirmLabel="Run the agent"
+            onCancel={() => setConfirmAgent(false)}
+            onConfirm={() => {
+              setConfirmAgent(false);
+              void test();
+            }}
+          />
+        ) : null}
+      </FormSection>
+
+      {pinnedSection}
+
+      <UseItsData />
     </>
   );
 };

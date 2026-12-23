@@ -9,13 +9,14 @@
  */
 
 import React from "react";
-import { ArrowUpRight, ChevronRight, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, ChevronRight } from "lucide-react";
 import type { WorkflowGateState, WorkflowSummary } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
 import { useWorkflowGatesLoad, useWorkflowWaitingGates } from "../../../lib/workflows/gate-hooks";
 import { gateTitle } from "../../../lib/workflows/gates";
 import { useWorkflowRun } from "../../../lib/workflows/hooks";
+import { ActivityPulse } from "../../ui/activity-pulse";
 import { BottomSheet } from "../../ui/sheet";
 import { GateDecision } from "./GateDecision";
 
@@ -36,8 +37,8 @@ export interface WorkflowGateCardsProps {
 }
 
 const LINK =
-  "inline-flex items-center gap-1 rounded-md px-1.5 text-micro text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-50";
+  "inline-flex items-center gap-1 rounded-md px-1.5 text-xs text-neutral-400 transition-colors duration-150 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 " +
+  "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-50";
 
 const OpenRunButton: React.FC<{ onClick: () => void; disabledReason: string | null; sheet: boolean }> = ({ onClick, disabledReason, sheet }) => (
   <button
@@ -63,8 +64,8 @@ const DockedGate: React.FC<{ gate: WorkflowGateState; now: number; onOpenRun: ()
   const definition = entry?.detail?.definition ?? null;
   return (
     <div className="space-y-1">
-      <GateDecision gate={gate} definition={definition} loopLimits={entry?.loopLimits} variant="docked" now={now} context={gate.nodeName} />
-      <div className="flex justify-end">
+      <GateDecision gate={gate} definition={definition} loopLimits={entry?.loopLimits} variant="docked" now={now} context={gate.nodeName} className="space-y-2 bg-transparent p-0 ring-0" />
+      <div className="-ml-1.5">
         <OpenRunButton onClick={onOpenRun} disabledReason={disabledReason} sheet={false} />
       </div>
     </div>
@@ -92,14 +93,14 @@ const SheetGate: React.FC<{
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
         className={cn(
-          "flex min-h-12 w-full min-w-0 items-center gap-2.5 rounded-lg px-3 py-1.5 text-left ring-1 ring-inset transition-colors",
+          "flex min-h-12 w-full min-w-0 items-center gap-2.5 rounded-lg px-3 py-1.5 text-left transition-colors duration-150",
           "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-          person ? "bg-warn/10 ring-warn/30 active:bg-warn/15" : "bg-info/10 ring-info/30 active:bg-info/15"
+          person ? "bg-warn/10 active:bg-warn/20" : "bg-neutral-800/60 active:bg-neutral-800"
         )}
       >
-        <ShieldCheck size={16} aria-hidden className={cn("shrink-0", person ? "text-warn" : "text-info")} />
+        {person ? <span aria-hidden className="mx-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-warn" /> : <ActivityPulse size={10} className="shrink-0 text-accent" />}
         <span className="min-w-0 flex-1">
-          <span className={cn("block text-micro font-medium ", person ? "text-warn" : "text-info")}>
+          <span className={cn("block text-xs font-medium", person ? "text-warn" : "text-neutral-300")}>
             {person ? "Needs your decision" : `${gate.decider.label} is deciding`}
           </span>
           <span className="block truncate text-ui text-neutral-100">{title}</span>
@@ -108,7 +109,7 @@ const SheetGate: React.FC<{
       </button>
       <BottomSheet open={open} onClose={close} title={workflowName}>
         <div className="space-y-2 px-3 pb-3 pt-1">
-          <GateDecision gate={gate} definition={definition} loopLimits={entry?.loopLimits} variant="sheet" now={now} context={gate.nodeName} />
+          <GateDecision gate={gate} definition={definition} loopLimits={entry?.loopLimits} variant="sheet" now={now} context={gate.nodeName} className="bg-transparent p-0 ring-0" />
           <div className="flex justify-end">
             <OpenRunButton
               onClick={() => {

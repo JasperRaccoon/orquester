@@ -1,7 +1,8 @@
 import React from "react";
-import { Check, Loader2 } from "lucide-react";
+import { Check } from "lucide-react";
 import { getRegistryIcon } from "../../icons";
 import { cn } from "../../lib/cn";
+import { ActivityPulse } from "../ui";
 
 /**
  * Where opening a past conversation stands, oldest step first:
@@ -45,13 +46,15 @@ export const ChatLoadingScreen: React.FC<{
       className={cn("flex h-full w-full items-center justify-center bg-neutral-950 px-6", className)}
     >
       <div className="w-full max-w-sm">
-        <div className="mb-5 flex items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-neutral-900 text-neutral-200">
+        <div className="mb-6 flex items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-neutral-900 text-neutral-200">
             {getRegistryIcon("agent", agentRefId, 20)}
           </span>
           <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-neutral-100">{title}</p>
-            <p className="text-xs text-neutral-500">Opening this {agentName} conversation…</p>
+            <p className="truncate text-read font-medium text-neutral-50" title={title}>
+              {title}
+            </p>
+            <p className="text-ui text-neutral-400">Opening this {agentName} conversation</p>
           </div>
         </div>
 
@@ -60,19 +63,20 @@ export const ChatLoadingScreen: React.FC<{
             const done = index < current;
             const active = index === current;
             return (
-              <li key={step.kind} className="flex items-center gap-2.5 text-ui">
-                <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+              <li key={step.kind} className="flex items-center gap-3 text-ui">
+                <span className="flex h-4 w-10 shrink-0 items-center justify-center">
                   {done ? (
-                    <Check size={14} className="text-ok" />
+                    <Check size={14} className="text-neutral-400" />
                   ) : active ? (
-                    <Loader2 size={14} className="animate-spin text-neutral-300" />
+                    <ActivityPulse size={11} />
                   ) : (
-                    <span className="h-1.5 w-1.5 rounded-full bg-neutral-700" />
+                    <span className="h-1 w-1 rounded-full bg-neutral-600" />
                   )}
                 </span>
                 <span
                   className={cn(
-                    done ? "text-neutral-500" : active ? "text-neutral-100" : "text-neutral-600"
+                    "min-w-0 transition-colors duration-200 motion-reduce:transition-none",
+                    done ? "text-neutral-400" : active ? "text-neutral-100" : "text-neutral-500"
                   )}
                 >
                   {step.label}
@@ -82,21 +86,28 @@ export const ChatLoadingScreen: React.FC<{
           })}
         </ol>
 
-        <div className="mt-5">
-          <div className="relative h-1.5 overflow-hidden rounded-full bg-neutral-800">
+        {/* Lined up under the steps' words. The space is there from the first
+            step, so the bar's arrival moves nothing. */}
+        <div className="mt-5 pl-[3.25rem]">
+          <div className={cn("h-1 overflow-hidden rounded-full", percent !== null && "bg-neutral-800")}>
             {percent !== null ? (
               <div
-                className="h-full rounded-full bg-neutral-300 transition-[width] duration-300"
-                style={{ width: `${percent}%` }}
+                className="h-full origin-left rounded-full bg-accent-solid transition-transform duration-300 ease-out-expo motion-reduce:transition-none"
+                style={{ transform: `scaleX(${percent / 100})` }}
               />
-            ) : (
-              <div className="upload-sheen absolute inset-y-0 left-0 w-1/4 rounded-full bg-neutral-500" />
-            )}
+            ) : null}
           </div>
-          <p className="mt-1.5 text-right text-micro tabular-nums text-neutral-500">
-            {stage.kind === "importing"
-              ? `${stage.done} / ${stage.total} events · ${percent ?? 0}%`
-              : "Long conversations can take a few seconds"}
+          <p className="mt-2 flex justify-between gap-3 text-xs tabular-nums text-neutral-400">
+            {stage.kind === "importing" ? (
+              <>
+                <span>
+                  {stage.done.toLocaleString()} of {stage.total.toLocaleString()} events
+                </span>
+                <span>{percent ?? 0}%</span>
+              </>
+            ) : (
+              "Long conversations can take a few seconds"
+            )}
           </p>
         </div>
       </div>

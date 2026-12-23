@@ -389,7 +389,7 @@ describe("Host status → Storage", () => {
     await click(menuItem("Delete")!);
 
     const confirm = () => buttons().find((b) => b.textContent?.trim() === "Delete" && b.getAttribute("role") !== "menuitem")!;
-    const input = doc().querySelector('input[placeholder="scratch"]') as HTMLInputElement;
+    const input = doc().querySelector('input[aria-label="Type scratch to confirm"]') as HTMLInputElement;
     assert.ok(input, "a field to type the name into");
     assert.equal(confirm().disabled, true);
     await type(input, "scratc");

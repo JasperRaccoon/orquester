@@ -1,11 +1,11 @@
 /**
  * An agent block's choices (workflows spec §5.1): the agents it may run, in
- * the order the engine falls back across them on usage limits. Each choice is
- * a collapsible card — one line when closed ("Claude · Opus · High effort —
- * Most quota left · skip at 85% weekly"), the first open, any with a problem
- * opening itself — that picks an agent (registry agents with a chat adapter),
+ * the order the engine falls back across them on usage limits. One choice is
+ * just its fields; with more, each is an item of a list — "Claude · Opus" and
+ * what else is set, opening into the same fields, any with a problem opening
+ * itself — that picks an agent (registry agents with a chat adapter),
  * a model and its options (effort…) from the live provider catalogue (the
- * composer's pure helpers), and the account policy. Cards reorder by dragging
+ * composer's pure helpers), and the account policy. Items reorder by dragging
  * the grip or with the arrows. "Who would run now?" asks the daemon to run the
  * selection against live usage and says who it picked and why every other
  * account was passed over — in words, and marked out of date once the choices
@@ -16,8 +16,8 @@
  * reason under it; options no visible control shows are listed, not dropped.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, CheckCircle2, ChevronRight, CircleSlash, GripVertical, Loader2, Plus, Trash2, UserSearch } from "lucide-react";
+import React, { useMemo, useRef, useState } from "react";
+import { CheckCircle2, CircleSlash, GripVertical, Loader2, Plus, UserSearch } from "lucide-react";
 
 import {
   WORKFLOW_LIMITS,
@@ -37,9 +37,10 @@ import { defaultAgentLabel, defaultModelLabel } from "../../../lib/workflows/cat
 import { accountFamily } from "../../../lib/workflows/inspector-usage";
 import { useAppStore } from "../../../store/app";
 import { currentOptionValue, findReasoningDescriptor, optionDescriptors, resolveSelectedModel } from "../../agent-chat/composer/composer-model";
-import { Field, IconButton, ProblemBadge, SelectInput, SmallButton, TextInput, ToggleRow, ViewButton } from "../ui/controls";
+import { Callout, Disclosure, Field, ProblemBadge, SelectInput, SmallButton, TextInput, ToggleRow } from "../ui/controls";
 import { AccountPolicyEditor, allowedCounts, useManagedAccounts } from "./AccountPolicyEditor";
-import { countProblems, FieldAnchor, problemsAt, useInspector, useRevealOpen } from "./inspector-context";
+import { GroupLabel, Hint, Item, ItemIndex, ItemList, Messages, useMoveFocus } from "./form";
+import { countProblems, FieldAnchor, problemsAt, problemText, useInspector, useRevealOpen } from "./inspector-context";
 
 const DEFAULT_POLICY: AccountPolicy = {
   strategy: "least-used",
@@ -78,7 +79,6 @@ function modelsLoaded(agent: string, providers: readonly ProviderSnapshot[]): bo
   return provider !== null && provider.status !== "unknown" && provider.models.length > 0;
 }
 
-const stripName = (message: string): string => message.replace(/^[A-Za-z][A-Za-z0-9_]*: /, "");
 
 /** The problems on exactly `field` (not under it). */
 function problemsOn(problems: readonly WorkflowProblem[], field: string): WorkflowProblem[] {
@@ -153,11 +153,12 @@ function movedCardIds(ids: readonly number[], from: number, to: number): number[
 }
 
 const ChainCard: React.FC<{
-  /** The card's client id (stable across reorders; `data-chain-card`). */
+  /** The choice's client id (stable across reorders). */
   cardId: number;
   entry: AgentChainEntry;
   index: number;
   count: number;
+  isNew: boolean;
   agents: AgentChoice[];
   providers: readonly ProviderSnapshot[];
   onChange: (entry: AgentChainEntry) => void;
@@ -166,11 +167,11 @@ const ChainCard: React.FC<{
   dragProps: React.HTMLAttributes<HTMLDivElement>;
   onGripDragStart: (event: React.DragEvent) => void;
   dropTarget: boolean;
-}> = ({ cardId, entry, index, count, agents, providers, onChange, onMove, onRemove, dragProps, onGripDragStart, dropTarget }) => {
-  const { problems } = useInspector();
+}> = ({ cardId, entry, index, count, isNew, agents, providers, onChange, onMove, onRemove, dragProps, onGripDragStart, dropTarget }) => {
+  const { problems, readOnly } = useInspector();
   const base = `config.chain.${index}`;
-  const [open, setOpen] = useRevealOpen([base], index === 0);
-  const [accountsOpen, setAccountsOpen] = useRevealOpen([`${base}.accounts`], true);
+  const [open, setOpen] = useRevealOpen([base], isNew);
+  const [accountsOpen, setAccountsOpen] = useRevealOpen([`${base}.accounts`]);
   const counts = countProblems(problems, [base]);
 
   const models = modelsFor(entry.agent, providers);
@@ -208,7 +209,7 @@ const ChainCard: React.FC<{
   let modelError: string | null = null;
   let modelWarning: string | null = null;
   for (const problem of modelProblems) {
-    const text = problem.code === "unknown_model" ? (problem.severity === "error" ? unavailableText : notCheckedText) : stripName(problem.message);
+    const text = problem.code === "unknown_model" ? (problem.severity === "error" ? unavailableText : notCheckedText) : problemText(problem);
     if (problem.severity === "error") modelError ??= text;
     else if (problem.severity === "warning") modelWarning ??= text;
   }
@@ -220,268 +221,244 @@ const ChainCard: React.FC<{
         ? problem.severity === "error"
           ? `“${entry.agent}” isn't a chat agent on this machine. Runs skip this choice until you pick one that is.`
           : `${agentLabel} isn't available on this machine right now, so runs skip this choice.`
-        : stripName(problem.message);
+        : problemText(problem);
     if (problem.severity === "error") agentMessages.error ??= text;
     else if (problem.severity === "warning") agentMessages.warning ??= text;
   }
   // No catalogue in the editor's validation yet: say it here anyway.
   if (unknownModel === undefined && unavailable && models.length > 0) modelWarning ??= unavailableText;
 
-  const summary = [
-    [agentLabel, modelLabel + (unavailable ? " (unavailable)" : ""), optionsText(entry, descriptors)].filter(Boolean).join(" · "),
-    family
-      ? policySummary(policy, { model: entry.model, ...(accountsLoaded ? { accounts: allowedCounts(policy, managed) } : {}) })
-      : "runs on the daemon's own sign-in"
-  ].join(" — ");
+  const accountsSummary = policySummary(policy, { model: entry.model, ...(accountsLoaded ? { accounts: allowedCounts(policy, managed) } : {}) });
+  const summary = [optionsText(entry, descriptors), family ? accountsSummary : "The daemon's own sign-in"].filter(Boolean).join(" · ");
 
   // Other problems on the entry (its options, a schema issue), each once.
   const cardProblems = problemsAt(problems, base).filter(
     (problem) =>
       !problem.field!.startsWith(`${base}.agent`) && !problem.field!.startsWith(`${base}.model`) && !problem.field!.startsWith(`${base}.accounts`)
   );
-  const title = index === 0 ? "First choice" : `Fallback ${index}`;
 
-  return (
-    <div
-      {...dragProps}
-      data-chain-card={cardId}
-      className={cn(
-        "rounded-xl border bg-neutral-900/70 transition-colors",
-        dropTarget ? "border-neutral-400" : counts.errors > 0 ? "border-danger/50" : "border-neutral-800"
-      )}
-    >
-      <div className={cn("flex items-start gap-1.5 py-1.5 pl-1.5 pr-1", open && "border-b border-neutral-800/80")}>
-        <span
-          draggable
-          onDragStart={onGripDragStart}
-          className="mt-[3px] cursor-grab rounded text-neutral-600 hover:text-neutral-300 active:cursor-grabbing [.wf-touch_&]:hidden"
-          title="Drag to reorder"
-          aria-hidden
-        >
-          <GripVertical size={14} />
-        </span>
-        <ViewButton
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="flex min-w-0 flex-1 items-start gap-1.5 rounded text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-accent [.wf-touch_&]:min-h-9"
-        >
-          <span className="mt-[1px] flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-neutral-800 px-1 text-micro font-semibold tabular-nums text-neutral-300">
-            {index + 1}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="flex min-h-5 items-center gap-1 text-xs font-medium text-neutral-200">
-              <ChevronRight
-                size={13}
-                aria-hidden
-                className={cn("shrink-0 text-neutral-500 transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")}
-              />
-              {title}
-            </span>
-            {!open ? <span className="block break-words pb-0.5 pl-[17px] text-micro leading-4 text-neutral-500">{summary}</span> : null}
-          </span>
-        </ViewButton>
-        <ProblemBadge problems={counts} className="mt-[3px]" />
-        <span className="flex shrink-0 items-center">
-          <IconButton size="sm" label={`Move ${title.toLowerCase()} up`} data-chain-move="up" disabled={index === 0} onClick={() => onMove(-1)} className="[.wf-touch_&]:h-9 [.wf-touch_&]:w-9">
-            <ArrowUp size={12} />
-          </IconButton>
-          <IconButton size="sm" label={`Move ${title.toLowerCase()} down`} data-chain-move="down" disabled={index === count - 1} onClick={() => onMove(1)} className="[.wf-touch_&]:h-9 [.wf-touch_&]:w-9">
-            <ArrowDown size={12} />
-          </IconButton>
-          <IconButton
-            size="sm"
-            label={count === 1 ? "An agent block needs at least one choice" : `Remove ${title.toLowerCase()}`}
-            tone="danger"
-            disabled={count === 1}
-            onClick={onRemove}
-            className="[.wf-touch_&]:h-9 [.wf-touch_&]:w-9"
+  const settings = (
+    <>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] items-start gap-x-2 gap-y-3.5">
+        <FieldAnchor field={`${base}.agent`}>
+          <Field label="Agent" error={agentMessages.error} warning={agentMessages.warning}>
+            <SelectInput
+              value={entry.agent}
+              onValue={(agent) => {
+                const nextModels = modelsFor(agent, providers).filter((model) => model.isLegacy !== true);
+                const model = resolveSelectedModel(nextModels, null)?.slug ?? entry.model;
+                // Another family's account ids mean nothing here: the allow-list starts over.
+                const sameFamily = accountFamily(agent) === accountFamily(entry.agent);
+                // Options belong to the model; anything else on the entry is kept.
+                const { options: _options, ...rest } = entry;
+                onChange({ ...rest, agent, model, accounts: sameFamily ? policy : { ...policy, accounts: undefined } });
+              }}
+            >
+              {!agentKnown ? <option value={entry.agent}>{defaultAgentLabel(entry.agent)} (not on this machine)</option> : null}
+              {agents.map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.label}
+                  {agent.installed ? "" : " (not installed)"}
+                </option>
+              ))}
+            </SelectInput>
+          </Field>
+        </FieldAnchor>
+
+        <FieldAnchor field={`${base}.model`}>
+          <Field
+            label="Model"
+            error={modelError}
+            warning={modelWarning}
+            hint={
+              exactModel ? (
+                exactModel.name !== modelName(exactModel) || exactModel.subProvider ? (
+                  <span title={exactModel.slug}>
+                    {exactModel.name}
+                    {exactModel.subProvider ? ` · via ${exactModel.subProvider}` : null}
+                  </span>
+                ) : null
+              ) : models.length === 0 ? (
+                `${agentLabel}'s models haven't loaded. Type the model's id exactly as the agent knows it.`
+              ) : null
+            }
           >
-            <Trash2 size={12} />
-          </IconButton>
-        </span>
-      </div>
-      {open ? (
-        <div className="min-w-0 animate-fade-in space-y-3 p-3 motion-reduce:animate-none">
-          <FieldAnchor field={`${base}.agent`}>
-            <Field label="Agent" error={agentMessages.error} warning={agentMessages.warning}>
+            {models.length > 0 ? (
               <SelectInput
-                value={entry.agent}
-                onValue={(agent) => {
-                  const nextModels = modelsFor(agent, providers).filter((model) => model.isLegacy !== true);
-                  const model = resolveSelectedModel(nextModels, null)?.slug ?? entry.model;
-                  // Another family's account ids mean nothing here: the allow-list starts over.
-                  const sameFamily = accountFamily(agent) === accountFamily(entry.agent);
-                  // Options belong to the model; anything else on the entry is kept.
-                  const { options: _options, ...rest } = entry;
-                  onChange({ ...rest, agent, model, accounts: sameFamily ? policy : { ...policy, accounts: undefined } });
+                value={entry.model}
+                onValue={(model) => {
+                  const picked = models.find((candidate) => candidate.slug === model);
+                  const keep = (entry.options ?? []).filter((option) =>
+                    optionDescriptors(picked ?? null).some((descriptor) => descriptor.id === option.id)
+                  );
+                  onChange({ ...entry, model, ...(keep.length > 0 ? { options: keep } : { options: undefined }) });
                 }}
               >
-                {!agentKnown ? <option value={entry.agent}>{defaultAgentLabel(entry.agent)} (not on this machine)</option> : null}
-                {agents.map((agent) => (
-                  <option key={agent.id} value={agent.id}>
-                    {agent.label}
-                    {agent.installed ? "" : " (not installed)"}
+                {!exactModel ? (
+                  <option value={entry.model}>
+                    {entry.model} ({loaded ? "unavailable" : "not checked yet"})
+                  </option>
+                ) : null}
+                {models.map((model) => (
+                  <option key={model.slug} value={model.slug}>
+                    {modelName(model)}
+                    {model.isDefault ? " (default)" : ""}
+                    {model.isLegacy ? " (older)" : ""}
                   </option>
                 ))}
               </SelectInput>
-            </Field>
-          </FieldAnchor>
+            ) : (
+              <TextInput value={entry.model} onValue={(model) => onChange({ ...entry, model })} placeholder="Model id" invalid={modelError !== null} />
+            )}
+          </Field>
+        </FieldAnchor>
 
-          <FieldAnchor field={`${base}.model`}>
-            <Field
-              label="Model"
-              error={modelError}
-              warning={modelWarning}
-              hint={
-                exactModel ? (
-                  <>
-                    {exactModel.name !== modelName(exactModel) ? `${exactModel.name} · ` : null}
-                    <code className="text-neutral-400 [overflow-wrap:anywhere]">{exactModel.slug}</code>
-                    {exactModel.subProvider ? ` · via ${exactModel.subProvider}` : null}
-                  </>
-                ) : models.length === 0 ? (
-                  `${agentLabel}'s models haven't loaded. Type the model's id exactly as the agent knows it.`
-                ) : null
-              }
-            >
-              {models.length > 0 ? (
-                <SelectInput
-                  value={entry.model}
-                  onValue={(model) => {
-                    const picked = models.find((candidate) => candidate.slug === model);
-                    const keep = (entry.options ?? []).filter((option) =>
-                      optionDescriptors(picked ?? null).some((descriptor) => descriptor.id === option.id)
-                    );
-                    onChange({ ...entry, model, ...(keep.length > 0 ? { options: keep } : { options: undefined }) });
-                  }}
-                >
-                  {!exactModel ? (
-                    <option value={entry.model}>
-                      {entry.model} ({loaded ? "unavailable" : "not checked yet"})
-                    </option>
-                  ) : null}
-                  {models.map((model) => (
-                    <option key={model.slug} value={model.slug}>
-                      {modelName(model)}
-                      {model.isDefault ? " (default)" : ""}
-                      {model.isLegacy ? " (older)" : ""}
+      </div>
+
+      {descriptors.length > 0 ? (
+        <FieldAnchor field={`${base}.options`} className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] items-start gap-x-2 gap-y-3.5">
+          {descriptors.map((descriptor) => {
+            if (descriptor.type !== "select") {
+              return (
+                <div key={descriptor.id} className="col-span-full">
+                  <ToggleRow
+                    checked={currentOptionValue(selection, descriptor) === true}
+                    onChange={(value) => setOption(descriptor.id, value)}
+                    label={descriptor.label}
+                    {...(descriptor.description ? { description: descriptor.description } : {})}
+                  />
+                </div>
+              );
+            }
+            const current = String(currentOptionValue(selection, descriptor) ?? "");
+            const choice = descriptor.options.find((candidate) => candidate.id === current);
+            return (
+              <Field key={descriptor.id} label={descriptor.label} help={descriptor.description} hint={choice?.description}>
+                <SelectInput value={current} onValue={(value) => setOption(descriptor.id, value)}>
+                  {choice ? null : <option value={current}>{current || "Default"}</option>}
+                  {descriptor.options.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                      {option.isDefault ? " (default)" : ""}
                     </option>
                   ))}
                 </SelectInput>
-              ) : (
-                <TextInput value={entry.model} onValue={(model) => onChange({ ...entry, model })} placeholder="Model id" invalid={modelError !== null} />
-              )}
-            </Field>
-          </FieldAnchor>
+              </Field>
+            );
+          })}
+        </FieldAnchor>
+      ) : null}
 
-          {descriptors.length > 0 ? (
-            <FieldAnchor field={`${base}.options`} className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-x-2 gap-y-3">
-              {descriptors.map((descriptor) => {
-                if (descriptor.type !== "select") {
-                  return (
-                    <div key={descriptor.id} className="col-span-full">
-                      <ToggleRow
-                        checked={currentOptionValue(selection, descriptor) === true}
-                        onChange={(value) => setOption(descriptor.id, value)}
-                        label={descriptor.label}
-                        {...(descriptor.description ? { description: descriptor.description } : {})}
-                      />
-                    </div>
-                  );
-                }
-                const current = String(currentOptionValue(selection, descriptor) ?? "");
-                const choice = descriptor.options.find((candidate) => candidate.id === current);
-                return (
-                  <Field key={descriptor.id} label={descriptor.label} help={descriptor.description} hint={choice?.description}>
-                    <SelectInput value={current} onValue={(value) => setOption(descriptor.id, value)}>
-                      {choice ? null : <option value={current}>{current || "Default"}</option>}
-                      {descriptor.options.map((option) => (
-                        <option key={option.id} value={option.id}>
-                          {option.label}
-                          {option.isDefault ? " (default)" : ""}
-                        </option>
-                      ))}
-                    </SelectInput>
-                  </Field>
-                );
-              })}
-            </FieldAnchor>
-          ) : null}
-
-          {stray.options.length > 0 ? (
-            <div className="space-y-1.5 rounded-lg border border-neutral-800 px-2.5 py-2" data-chain-stray-options="">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-neutral-400">{descriptors.length > 0 ? "Other options set" : "Options set"}</span>
-                <SmallButton variant="ghost" className="h-6 px-1.5 [.wf-touch_&]:h-9" onClick={clearStray}>
-                  Clear
-                </SmallButton>
-              </div>
-              <ul className="space-y-0.5 text-micro leading-4 text-neutral-300">
-                {stray.options.map((option) => (
-                  <li key={option.id}>
-                    {option.label}: <code className="text-neutral-400">{option.value}</code>
-                  </li>
-                ))}
-              </ul>
-              <p className={cn("text-micro leading-4", stray.refused ? "text-warn" : "text-neutral-500")}>
-                {stray.refused
-                  ? `${modelLabel} doesn't take ${stray.options.length === 1 ? "this option" : "these options"}: runs skip this choice until you clear ${stray.options.length === 1 ? "it" : "them"}.`
-                  : exactModel
-                    ? "Sent as they are; this form has no control for them."
-                    : models.length === 0
-                      ? "Sent as they are: there is nothing to check them against until the models load."
-                      : "Kept with the model above. Pick a listed model to set its options here."}
-              </p>
-            </div>
-          ) : null}
-
-          {cardProblems.map((problem, at) => (
-            <p key={at} className={cn("text-micro leading-4", problem.severity === "error" ? "text-danger" : "text-warn")}>
-              {stripName(problem.message)}
+      {stray.options.length > 0 ? (
+        <div data-chain-stray-options="">
+          <Callout
+            tone={stray.refused ? "warn" : "info"}
+            title={descriptors.length > 0 ? "Other options set" : "Options set"}
+            action={<SmallButton onClick={clearStray}>Clear</SmallButton>}
+          >
+            <ul>
+              {stray.options.map((option) => (
+                <li key={option.id}>
+                  {option.label}: <code className="font-mono text-neutral-400">{option.value}</code>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 text-neutral-400">
+              {stray.refused
+                ? `${modelLabel} doesn't take ${stray.options.length === 1 ? "this option" : "these options"}: runs skip this choice until you clear ${stray.options.length === 1 ? "it" : "them"}.`
+                : exactModel
+                  ? "Sent as they are; this form has no control for them."
+                  : models.length === 0
+                    ? "Sent as they are: there is nothing to check them against until the models load."
+                    : "Kept with the model above. Pick a listed model to set its options here."}
             </p>
-          ))}
-
-          {family ? (
-            <FieldAnchor field={`${base}.accounts`} className="rounded-lg border border-neutral-800/80 bg-neutral-950/40">
-              <ViewButton
-                aria-expanded={accountsOpen}
-                onClick={() => setAccountsOpen(!accountsOpen)}
-                className="flex w-full items-start gap-1.5 rounded-lg px-2.5 py-2 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-accent [.wf-touch_&]:min-h-10"
-              >
-                <ChevronRight
-                  size={13}
-                  aria-hidden
-                  className={cn("mt-px shrink-0 text-neutral-500 transition-transform duration-150 ease-out motion-reduce:transition-none", accountsOpen && "rotate-90")}
-                />
-                <span className="min-w-0">
-                  <span className="block text-xs font-medium text-neutral-300">Accounts</span>
-                  {!accountsOpen ? (
-                    <span className="block text-micro leading-4 text-neutral-500">
-                      {policySummary(policy, { model: entry.model, ...(accountsLoaded ? { accounts: allowedCounts(policy, managed) } : {}) })}
-                    </span>
-                  ) : null}
-                </span>
-                <ProblemBadge problems={countProblems(problems, [`${base}.accounts`])} className="ml-auto" />
-              </ViewButton>
-              {accountsOpen ? (
-                <div className="border-t border-neutral-800/80 p-2.5">
-                  <AccountPolicyEditor
-                    family={family}
-                    agentLabel={agentLabel}
-                    model={entry.model}
-                    models={models}
-                    anchor={`${base}.accounts`}
-                    policy={policy}
-                    onChange={(accounts) => onChange({ ...entry, accounts })}
-                  />
-                </div>
-              ) : null}
-            </FieldAnchor>
-          ) : (
-            <p className="text-micro leading-4 text-neutral-500">{agentLabel} has no accounts to pick: it always runs on the daemon's own sign-in.</p>
-          )}
+          </Callout>
         </div>
       ) : null}
+
+      {cardProblems.map((problem, at) => {
+        const text = problemText(problem);
+        return <Messages key={at} {...(problem.severity === "error" ? { error: text } : { warning: text })} />;
+      })}
+
+      {family ? (
+        <FieldAnchor field={`${base}.accounts`}>
+          <Disclosure
+            label={
+              <span className="inline-flex items-center gap-1.5">
+                Accounts
+                <ProblemBadge problems={countProblems(problems, [`${base}.accounts`])} />
+              </span>
+            }
+            summary={accountsSummary}
+            open={accountsOpen}
+            onOpenChange={setAccountsOpen}
+          >
+            <AccountPolicyEditor
+              family={family}
+              agentLabel={agentLabel}
+              model={entry.model}
+              models={models}
+              anchor={`${base}.accounts`}
+              policy={policy}
+              onChange={(accounts) => onChange({ ...entry, accounts })}
+            />
+          </Disclosure>
+        </FieldAnchor>
+      ) : (
+        <Hint>{agentLabel} has no accounts to pick: it runs on the daemon's own sign-in.</Hint>
+      )}
+    </>
+  );
+
+  // One choice needs no list around it: no order, no name, nothing to remove.
+  if (count === 1) return <div className="space-y-3.5">{settings}</div>;
+  const name = index === 0 ? "first choice" : `fallback ${index}`;
+  return (
+    <div
+      {...dragProps}
+      data-item={cardId}
+      className={cn("transition-colors first:rounded-t-lg last:rounded-b-lg", dropTarget && "bg-accent-solid/15")}
+    >
+      <Item
+        lead={
+          <span className="relative z-10 flex shrink-0">
+            <span className="transition-opacity duration-150 can-hover:group-hover/item:opacity-0 [.wf-touch_&]:!opacity-100">
+              <ItemIndex tone={counts.errors > 0 ? "danger" : "neutral"}>{index + 1}</ItemIndex>
+            </span>
+            {readOnly ? null : (
+              <span
+                draggable
+                onDragStart={onGripDragStart}
+                className="absolute -inset-1 flex cursor-grab items-center justify-center text-neutral-400 opacity-0 transition-opacity duration-150 can-hover:group-hover/item:opacity-100 active:cursor-grabbing [.wf-touch_&]:hidden"
+                title="Drag to reorder"
+                aria-hidden
+              >
+                <GripVertical size={14} />
+              </span>
+            )}
+          </span>
+        }
+        title={
+          <span className="block min-w-0 text-ui [overflow-wrap:anywhere]">
+            <span className="font-medium text-neutral-100">{agentLabel}</span>
+            <span className={unavailable ? "text-warn" : "text-neutral-400"}>
+              {" "}
+              · {modelLabel}
+              {unavailable ? " (unavailable)" : ""}
+            </span>
+          </span>
+        }
+        rowOpens
+        problems={counts}
+        open={open}
+        onOpenChange={setOpen}
+        contents={`the settings of the ${name}`}
+        summary={summary}
+        actions={{ name, index, count, onMove, onRemove }}
+      >
+        {settings}
+      </Item>
     </div>
   );
 };
@@ -518,44 +495,44 @@ const DecisionView: React.FC<{
   stale: boolean;
   onRefresh: () => void;
 }> = ({ decision, names, now, stale, onRefresh }) => (
-  <div className={cn("space-y-2 rounded-lg border border-neutral-800 bg-neutral-950/50 p-2.5 text-xs", stale && "opacity-70")} data-chain-decision="">
+  <div className="animate-rise space-y-3 rounded-lg bg-neutral-900/60 p-3 text-xs motion-reduce:animate-none" data-chain-decision="">
     {stale ? (
-      <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-warn">
-        <span>Out of date: the choices changed since this check.</span>
-        <SmallButton variant="ghost" className="h-6 px-1.5 [.wf-touch_&]:h-9" onClick={onRefresh}>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-warn">
+        <span>The choices changed since this check.</span>
+        <SmallButton variant="ghost" className="-my-1 h-6 px-1.5 [.wf-touch_&]:h-9" onClick={onRefresh}>
           Check again
         </SmallButton>
       </div>
     ) : null}
     {decision.chosen ? (
-      <div className="flex items-start gap-2">
+      <div className={cn("flex items-start gap-2", stale && "opacity-60")}>
         <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-ok" />
         <div className="min-w-0">
-          <div className="font-medium text-neutral-100">{choiceLine(decision.chosen, names)}</div>
-          <div className="text-micro leading-4 text-neutral-500" title={decision.reason}>
+          <div className="text-ui font-medium text-neutral-50">{choiceLine(decision.chosen, names)}</div>
+          <div className="text-neutral-400" title={decision.reason}>
             {decisionReasonText(decision, names, now)}
           </div>
         </div>
       </div>
     ) : (
-      <div className="flex items-start gap-2">
+      <div className={cn("flex items-start gap-2", stale && "opacity-60")}>
         <CircleSlash size={14} className="mt-0.5 shrink-0 text-danger" />
         <div className="min-w-0">
-          <div className="font-medium text-danger">Nobody could run it right now</div>
-          <div className="text-micro leading-4 text-neutral-500" title={decision.reason}>
+          <div className="text-ui font-medium text-danger">Nobody could run it right now</div>
+          <div className="text-neutral-400" title={decision.reason}>
             {decisionReasonText(decision, names, now)}
           </div>
         </div>
       </div>
     )}
     {decision.skipped.length > 0 ? (
-      <div className="space-y-1 border-t border-neutral-800 pt-2">
-        <div className="text-micro font-medium text-neutral-400">Passed over</div>
+      <div className={cn("space-y-1", stale && "opacity-60")}>
+        <GroupLabel>Passed over</GroupLabel>
         <ul className="space-y-1">
           {decision.skipped.map((skip, index) => {
             const line = skipLine(skip, names);
             return (
-              <li key={`${skip.agent}:${skip.accountId}:${index}`} className="text-micro leading-4 text-neutral-500" title={skip.detail}>
+              <li key={`${skip.agent}:${skip.accountId}:${index}`} className="text-neutral-500 [overflow-wrap:anywhere]" title={skip.detail}>
                 <span className="text-neutral-300">{line.who}</span>: {line.text}
               </li>
             );
@@ -582,19 +559,8 @@ export const ChainEditor: React.FC<{
   const nextId = useRef(0);
   const ids = useRef<number[]>([]);
   if (ids.current.length !== chain.length) ids.current = fitCardIds(ids.current, chain.length, () => ++nextId.current);
-  const listRef = useRef<HTMLDivElement | null>(null);
-  const focusAfterMove = useRef<{ id: number; delta: number } | null>(null);
-  useEffect(() => {
-    const request = focusAfterMove.current;
-    if (!request) return;
-    focusAfterMove.current = null;
-    // Reordering moves the card's element, which drops focus: put it back on the arrow used, or the
-    // other one when that one is now disabled (the card reached an end).
-    const card = listRef.current?.querySelector(`[data-chain-card="${request.id}"]`);
-    const used = card?.querySelector<HTMLButtonElement>(`[data-chain-move="${request.delta < 0 ? "up" : "down"}"]`);
-    const other = card?.querySelector<HTMLButtonElement>(`[data-chain-move="${request.delta < 0 ? "down" : "up"}"]`);
-    (used && !used.disabled ? used : other)?.focus();
-  }, [chain]);
+  const added = useRef(new Set<number>());
+  const focus = useMoveFocus(chain);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
   const [preview, setPreview] = useState<Preview>({ state: "idle" });
@@ -623,6 +589,7 @@ export const ChainEditor: React.FC<{
     const model = resolveSelectedModel(current, null)?.slug ?? "default";
     if (readOnly) return;
     ids.current.push(++nextId.current);
+    added.current.add(nextId.current);
     onChange([...chain, { agent: id, model, accounts: { ...DEFAULT_POLICY } }]);
   };
 
@@ -640,72 +607,76 @@ export const ChainEditor: React.FC<{
   const listProblems = problemsOn(problems, "config.chain");
   const full = chain.length >= WORKFLOW_LIMITS.maxAgentChain;
 
+  const choices = chain.map((entry, index) => (
+    <ChainCard
+      key={ids.current[index]}
+      cardId={ids.current[index]!}
+      entry={entry}
+      index={index}
+      count={chain.length}
+      isNew={added.current.has(ids.current[index]!)}
+      agents={agents}
+      providers={providers}
+      onChange={(next) => onChange(chain.map((current, i) => (i === index ? next : current)))}
+      onMove={(delta) => {
+        focus.moved(ids.current[index]!, delta);
+        move(index, index + delta);
+      }}
+      onRemove={() => remove(index)}
+      dropTarget={overIndex === index && dragIndex !== null && dragIndex !== index}
+      onGripDragStart={(event) => {
+        setDragIndex(index);
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", String(index));
+      }}
+      dragProps={{
+        onDragOver: (event) => {
+          if (dragIndex === null) return;
+          event.preventDefault();
+          setOverIndex(index);
+        },
+        onDrop: (event) => {
+          event.preventDefault();
+          if (dragIndex !== null) move(dragIndex, index);
+          setDragIndex(null);
+          setOverIndex(null);
+        },
+        onDragEnd: () => {
+          setDragIndex(null);
+          setOverIndex(null);
+        }
+      }}
+    />
+  ));
+
   return (
-    <div ref={listRef} className="space-y-2">
-      {chain.map((entry, index) => (
-        <ChainCard
-          key={ids.current[index]}
-          cardId={ids.current[index]!}
-          entry={entry}
-          index={index}
-          count={chain.length}
-          agents={agents}
-          providers={providers}
-          onChange={(next) => onChange(chain.map((current, i) => (i === index ? next : current)))}
-          onMove={(delta) => {
-            focusAfterMove.current = { id: ids.current[index]!, delta };
-            move(index, index + delta);
-          }}
-          onRemove={() => remove(index)}
-          dropTarget={overIndex === index && dragIndex !== null && dragIndex !== index}
-          onGripDragStart={(event) => {
-            setDragIndex(index);
-            event.dataTransfer.effectAllowed = "move";
-            event.dataTransfer.setData("text/plain", String(index));
-          }}
-          dragProps={{
-            onDragOver: (event) => {
-              if (dragIndex === null) return;
-              event.preventDefault();
-              setOverIndex(index);
-            },
-            onDrop: (event) => {
-              event.preventDefault();
-              if (dragIndex !== null) move(dragIndex, index);
-              setDragIndex(null);
-              setOverIndex(null);
-            },
-            onDragEnd: () => {
-              setDragIndex(null);
-              setOverIndex(null);
-            }
-          }}
-        />
-      ))}
-      {listProblems.map((problem, at) => (
-        <p key={at} className={cn("text-micro leading-4", problem.severity === "error" ? "text-danger" : "text-warn")}>
-          {problem.code === "chain_too_long"
+    <div className="space-y-2">
+      <div ref={focus.ref}>{chain.length > 1 ? <ItemList label="Choices, in the order tried">{choices}</ItemList> : choices}</div>
+      {listProblems.map((problem, at) => {
+        const text =
+          problem.code === "chain_too_long"
             ? `At most ${WORKFLOW_LIMITS.maxAgentChain} choices: remove ${chain.length - WORKFLOW_LIMITS.maxAgentChain} before the workflow can be turned on.`
-            : stripName(problem.message)}
-        </p>
-      ))}
-      <div className="flex flex-wrap items-center gap-2 pt-1">
-        <SmallButton icon={<Plus size={13} />} onClick={add} disabled={full} title={full ? `At most ${WORKFLOW_LIMITS.maxAgentChain} choices` : undefined}>
+            : problemText(problem);
+        return <Messages key={at} {...(problem.severity === "error" ? { error: text } : { warning: text })} />;
+      })}
+      <div className="-ml-1 flex flex-wrap items-center gap-1 pt-1">
+        <SmallButton variant="ghost" icon={<Plus size={13} />} onClick={add} disabled={full} title={full ? `At most ${WORKFLOW_LIMITS.maxAgentChain} choices` : undefined}>
           Add a fallback
         </SmallButton>
         <SmallButton
+          variant="ghost"
           icon={preview.state === "loading" ? <Loader2 size={13} className="motion-safe:animate-spin" /> : <UserSearch size={13} />}
           onClick={() => void whoRuns()}
           disabled={preview.state === "loading"}
         >
           Who would run now?
         </SmallButton>
-        {full ? <span className="text-micro text-neutral-500">At most {WORKFLOW_LIMITS.maxAgentChain} choices.</span> : null}
+        {full ? <span className="pl-1 text-xs text-neutral-400">At most {WORKFLOW_LIMITS.maxAgentChain} choices.</span> : null}
       </div>
       {preview.state === "done" ? (
         <DecisionView decision={preview.decision} names={names} now={preview.at} stale={preview.key !== chainKey} onRefresh={() => void whoRuns()} />
       ) : null}
-      {preview.state === "error" ? <p className="text-micro text-danger">Couldn't check: {preview.message}</p> : null}
+      {preview.state === "error" ? <Messages error={`Couldn't check: ${preview.message}`} /> : null}
     </div>
   );
 };

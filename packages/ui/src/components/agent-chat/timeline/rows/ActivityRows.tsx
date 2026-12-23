@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowDownToLine, ArrowRightLeft, ArrowUpRight, CircleStop, Layers, UserRound, X } from "lucide-react";
+import { ArrowDownToLine, ArrowRightLeft, ArrowUpRight, CircleStop, Layers, UserRound } from "lucide-react";
 import { stopCascadedSummary } from "@orquester/api/agent-chat";
 
 import type { RuntimeSubagent } from "@orquester/api";
@@ -11,12 +11,10 @@ import { profileChangeSummary } from "../../../../lib/session-profiles/logic";
 import type { AgentChatTimelineRow, WorkLogEntry } from "../../../../lib/agent-chat/contracts";
 import { fullOutputSourceOf } from "../../../../lib/agent-chat/full-output";
 import {
-  DisclosureChevron,
-  ShimmerText,
-  TONE_BAND,
-  TONE_BAND_TEXT,
-  useVisibleAnimation
+  CopyButton,
+  ShimmerText
 } from "../../primitives";
+import { ActivityPulse } from "../../../ui/activity-pulse";
 import { useTimelineRoster, useTimelineRowContext, type TimelineRowContextValue } from "../context";
 import {
   liveWorkEntryLabel,
@@ -47,9 +45,12 @@ import {
   resolveSpawnRowAgents
 } from "../../../../lib/agent-chat/roster.logic";
 import { TimelineRowTimestamp } from "../timestamp";
-import { ChatMarkdown } from "../markdown/ChatMarkdown";
+import { ChatMarkdown, REASONING_PROSE } from "../markdown/ChatMarkdown";
+import { Unfold } from "../Unfold";
+import { FileTypeIcon } from "../../../../icons/files";
 import { InlineDiff, looksLikeUnifiedDiff } from "./InlineDiff";
 import { WorkEntryIcon } from "./icons";
+import { FailedMark, TRAIL_INDENT, TRAIL_LINE, TRAIL_PRESS, TrailChevron, TrailSlot } from "./Trail";
 import { ChatIconButton } from "../../primitives/ChatIconButton";
 import { useChatHost } from "../../chat-host";
 
@@ -61,16 +62,6 @@ const useNoName = (): undefined => undefined;
 
 type Row<K extends AgentChatTimelineRow["kind"]> = Extract<AgentChatTimelineRow, { kind: K }>;
 
-// ---------------------------------------------------------------------------
-// The live activity line — the one row shape every activity surface reuses
-// ---------------------------------------------------------------------------
-
-/**
- * `w-fit` is deliberate: the hover/focus background hugs the text instead of
- * spanning the whole column, which is what keeps a long run of tool rows
- * reading as a list of *things* rather than a list of stripes.
- * *T3: `MessagesTimeline.tsx:3158-3226`.*
- */
 function LiveActivityLine({
   label,
   iconName,
@@ -84,37 +75,16 @@ function LiveActivityLine({
   failed?: boolean;
   trailing?: React.ReactNode;
 }): React.ReactElement {
-  const animate = useVisibleAnimation();
-  // D §4.2's travelling focus band — T3's `live-tool-shine` rail. It rides
-  // *behind* the row while the row is genuinely running, never on a failure
-  // (a failed row is settled, and a band under it reads as still-working).
-  const sweeping = live && !failed;
+  const running = live && !failed;
   return (
-    <span className="relative flex min-h-6 w-fit max-w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-0.5 py-0.5 text-sm leading-relaxed coarse:min-h-8">
-      {sweeping ? (
-        <span
-          ref={animate}
-          aria-hidden
-          className="ac-sweep pointer-events-none absolute inset-y-0 bg-neutral-100/[0.06]"
-        />
-      ) : null}
-      {/* Muted in both states: a failed tool keeps its identity glyph and gets
-          the trailing mark below — the destructive treatment is reserved for a
-          severe failure, which the standalone tool row renders (§7.3). */}
-      <span
-        className="flex h-6 w-6 shrink-0 items-center justify-center text-neutral-500"
-        role={failed ? "img" : undefined}
-        aria-label={failed ? "Tool call failed" : undefined}
-      >
-        <WorkEntryIcon name={iconName} />
-      </span>
-      <ShimmerText live={live} className="min-w-0 flex-1 truncate">
+    <>
+      <TrailSlot iconName={iconName} live={running} failed={failed} />
+      <ShimmerText live={running} className="min-w-0 truncate">
         {label}
       </ShimmerText>
-      {/* A non-zero exit is a MUTED mark, never the destructive treatment (§7.3). */}
-      {failed ? <X size={12} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500/40" /> : null}
+      {failed ? <FailedMark /> : null}
       {trailing}
-    </span>
+    </>
   );
 }
 
@@ -178,7 +148,7 @@ function ToolOutput({
       }}
       {...(shell ? { "data-shell-output": "true" } : {})}
       className={cn(
-        "ac-scroll-thin cursor-text select-text overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono text-[length:var(--font-size-code,0.6875rem)] leading-relaxed text-neutral-400",
+        "ac-scroll-thin cursor-text select-text overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono text-[length:var(--font-size-code,0.75rem)] leading-[1.6] text-neutral-400",
         // The shell drill-in's pane is the view: most of a short landscape phone, not a fixed 60%.
         shell ? "max-h-[60dvh] short:max-h-[70dvh]" : "max-h-64 short:max-h-48"
       )}
@@ -209,17 +179,17 @@ function QuestionAnswerHistory({
     ...new Set([...Object.keys(answer.questionTextById ?? {}), ...Object.keys(answer.answers)])
   ];
   return (
-    <div className="ac-unfold ms-7 mt-2 space-y-2" onClick={stopRowToggle}>
+    <div className="space-y-2.5">
       {questionIds.map((questionId) => {
         const value = answer.answers[questionId];
         return (
-          <div key={questionId} className="space-y-1">
+          <div key={questionId} className="space-y-0.5">
             {answer.questionTextById?.[questionId] ? (
-              <p className="whitespace-pre-wrap break-words text-sm text-neutral-500">
+              <p className="whitespace-pre-wrap break-words text-ui text-neutral-400">
                 {answer.questionTextById[questionId]}
               </p>
             ) : null}
-            <p className="ms-3 whitespace-pre-wrap break-words text-sm text-neutral-300">
+            <p className="whitespace-pre-wrap break-words text-ui font-medium text-neutral-100">
               {typeof value === "string" ? value : JSON.stringify(value)}
             </p>
           </div>
@@ -230,8 +200,34 @@ function QuestionAnswerHistory({
 }
 
 // ---------------------------------------------------------------------------
-// The rerouted-model notice
+// Notices: facts about this point in the conversation
 // ---------------------------------------------------------------------------
+
+/**
+ * A fact about this point in the conversation, on the trail's own lines: its
+ * glyph in the slot, its words where the labels are. No band and no colour of
+ * its own — nothing here failed or waits for the user.
+ */
+function NoticeLine({
+  id,
+  icon,
+  action,
+  children,
+  ...data
+}: {
+  id: string;
+  icon: React.ReactNode;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+} & { [key: `data-${string}`]: string }): React.ReactElement {
+  return (
+    <div data-activity-id={id} {...data} className="flex min-h-7 min-w-0 items-start gap-2.5 px-1.5 py-1 text-ui text-neutral-300">
+      <span className="flex h-5 w-4 shrink-0 items-center justify-center text-neutral-400">{icon}</span>
+      <span className="min-w-0 break-words">{children}</span>
+      {action}
+    </div>
+  );
+}
 
 /**
  * "You asked for X, Y answered" (§7.3).
@@ -248,22 +244,10 @@ function QuestionAnswerHistory({
 function RerouteNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactElement {
   const detail = entry.detail?.trim() ?? "";
   return (
-    <div
-      data-activity-id={entry.id}
-      className={cn(
-        "my-0.5 flex min-w-0 items-start gap-1.5 rounded-md border px-2 py-1 text-xs leading-4",
-        TONE_BAND.info,
-        TONE_BAND_TEXT.info
-      )}
-    >
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-        <WorkEntryIcon name="shuffle" size={12} />
-      </span>
-      <span className="min-w-0 flex-1 break-words">
-        {entry.label}
-        {detail.length > 0 ? <span className="text-neutral-400"> · {detail}</span> : null}
-      </span>
-    </div>
+    <NoticeLine id={entry.id} icon={<WorkEntryIcon name="shuffle" size={14} className="text-info" />}>
+      {entry.label}
+      {detail.length > 0 ? <span className="text-neutral-400"> · {detail}</span> : null}
+    </NoticeLine>
   );
 }
 
@@ -285,19 +269,9 @@ function IdentityNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactEleme
     shortLabel: shortAccountLabel
   });
   return (
-    <div
-      data-activity-id={entry.id}
-      className={cn(
-        "my-0.5 flex min-w-0 items-start gap-1.5 rounded-md border px-2 py-1 text-xs leading-4",
-        TONE_BAND.info,
-        TONE_BAND_TEXT.info
-      )}
-    >
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-        <UserRound size={12} aria-hidden />
-      </span>
-      <span className="min-w-0 flex-1 break-words">{label}</span>
-    </div>
+    <NoticeLine id={entry.id} icon={<UserRound size={14} strokeWidth={1.8} aria-hidden />}>
+      {label}
+    </NoticeLine>
   );
 }
 
@@ -311,20 +285,9 @@ function ProfileNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactElemen
   const profiles = useProfiles();
   const label = entry.profileSwitch ? profileChangeSummary(entry.profileSwitch, profiles) : entry.label;
   return (
-    <div
-      data-activity-id={entry.id}
-      data-profile-change=""
-      className={cn(
-        "my-0.5 flex min-w-0 items-start gap-1.5 rounded-md border px-2 py-1 text-xs leading-4",
-        TONE_BAND.info,
-        TONE_BAND_TEXT.info
-      )}
-    >
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-        <Layers size={12} aria-hidden />
-      </span>
-      <span className="min-w-0 flex-1 break-words">{label}</span>
-    </div>
+    <NoticeLine id={entry.id} data-profile-change="" icon={<Layers size={14} strokeWidth={1.8} aria-hidden />}>
+      {label}
+    </NoticeLine>
   );
 }
 
@@ -339,31 +302,26 @@ function StopCascadeNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactEl
   const liveTitle = useTitle(cause.parentSessionId);
   const label = stopCascadedSummary(cause.action, liveTitle ?? cause.parentTitle);
   return (
-    <div
-      data-activity-id={entry.id}
+    <NoticeLine
+      id={entry.id}
       data-stop-cascade={cause.parentSessionId}
-      className={cn(
-        "my-0.5 flex min-w-0 items-start gap-1.5 rounded-md border px-2 py-1 text-xs leading-4",
-        TONE_BAND.info,
-        TONE_BAND_TEXT.info
-      )}
+      icon={<CircleStop size={14} strokeWidth={1.8} aria-hidden />}
+      action={
+        chatTabs && liveTitle !== undefined ? (
+          <button
+            type="button"
+            onClick={() => chatTabs.open(cause.parentSessionId)}
+            title={`Open “${liveTitle}”`}
+            className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-xs text-accent underline-offset-2 can-hover:hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-2 coarse:h-9 coarse:px-2"
+          >
+            Open
+            <ArrowUpRight size={12} strokeWidth={1.8} aria-hidden />
+          </button>
+        ) : undefined
+      }
     >
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-        <CircleStop size={12} aria-hidden />
-      </span>
-      <span className="min-w-0 flex-1 break-words">{label}</span>
-      {chatTabs && liveTitle !== undefined ? (
-        <button
-          type="button"
-          onClick={() => chatTabs.open(cause.parentSessionId)}
-          title={`Open “${liveTitle}”`}
-          className="-my-1 inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-1 text-micro underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-2 coarse:px-2 coarse:py-2"
-        >
-          Open
-          <ArrowUpRight size={11} strokeWidth={1.8} aria-hidden />
-        </button>
-      ) : null}
-    </div>
+      {label}
+    </NoticeLine>
   );
 }
 
@@ -380,40 +338,31 @@ function ContinuationNoticeRow({ entry }: { entry: WorkLogEntry }): React.ReactE
   const liveTitle = useTitle(continuation.parentThreadId);
   const detail = entry.detail?.trim() ?? "";
   return (
-    <div
-      data-activity-id={entry.id}
+    <NoticeLine
+      id={entry.id}
       data-continued-from={continuation.parentThreadId}
-      className={cn(
-        "my-0.5 flex min-w-0 items-start gap-1.5 rounded-md border px-2 py-1 text-xs leading-4",
-        TONE_BAND.info,
-        TONE_BAND_TEXT.info
-      )}
+      icon={<ArrowRightLeft size={14} strokeWidth={1.8} aria-hidden />}
     >
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-        <ArrowRightLeft size={12} aria-hidden />
-      </span>
-      <span className="min-w-0 flex-1 break-words">
-        Continued from{" "}
-        {!chatTabs ? (
-          <span>“{continuation.sourceTitle}”</span>
-        ) : liveTitle !== undefined ? (
-          <button
-            type="button"
-            data-thread-link={continuation.parentThreadId}
-            onClick={() => chatTabs.open(continuation.parentThreadId)}
-            title={`Open “${liveTitle}”`}
-            className="inline rounded font-medium underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
-          >
-            “{liveTitle}”
-            <ArrowUpRight size={11} strokeWidth={1.8} aria-hidden className="ml-0.5 inline align-[-1px]" />
-          </button>
-        ) : (
-          <span title="That chat's tab was closed">“{continuation.sourceTitle}” (closed)</span>
-        )}{" "}
-        <span className="text-neutral-400">({continuation.sourceLabel})</span>
-        {detail.length > 0 ? <span className="block text-neutral-400">{detail}</span> : null}
-      </span>
-    </div>
+      Continued from{" "}
+      {!chatTabs ? (
+        <span>“{continuation.sourceTitle}”</span>
+      ) : liveTitle !== undefined ? (
+        <button
+          type="button"
+          data-thread-link={continuation.parentThreadId}
+          onClick={() => chatTabs.open(continuation.parentThreadId)}
+          title={`Open “${liveTitle}”`}
+          className="inline rounded text-accent underline-offset-2 can-hover:hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+        >
+          “{liveTitle}”
+          <ArrowUpRight size={12} strokeWidth={1.8} aria-hidden className="ml-0.5 inline align-[-1px]" />
+        </button>
+      ) : (
+        <span title="That chat's tab was closed">“{continuation.sourceTitle}” (closed)</span>
+      )}{" "}
+      <span className="text-neutral-400">({continuation.sourceLabel})</span>
+      {detail.length > 0 ? <span className="block text-xs text-neutral-400">{detail}</span> : null}
+    </NoticeLine>
   );
 }
 
@@ -438,7 +387,7 @@ export function ThreadLink({
 }): React.ReactElement {
   if (title === undefined) {
     return (
-      <span className="shrink-0 text-micro text-neutral-600" data-thread-link="closed" title="That chat's tab was closed">
+      <span className="shrink-0 text-xs text-neutral-500" data-thread-link="closed" title="That chat's tab was closed">
         closed
       </span>
     );
@@ -453,10 +402,10 @@ export function ThreadLink({
       }}
       onKeyDown={(event) => event.stopPropagation()}
       title={`Open “${title}”`}
-      className="inline-flex min-w-0 max-w-[45%] shrink items-center gap-0.5 rounded px-1 text-micro text-neutral-400 transition-colors hover:bg-neutral-800/60 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-8 coarse:px-2"
+      className="inline-flex h-5 min-w-0 max-w-[45%] shrink items-center gap-0.5 rounded px-1 text-xs text-accent underline-offset-2 can-hover:hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-8 coarse:px-2"
     >
       <span className="min-w-0 truncate">{title}</span>
-      <ArrowUpRight size={11} strokeWidth={1.8} aria-hidden className="shrink-0" />
+      <ArrowUpRight size={12} strokeWidth={1.8} aria-hidden className="shrink-0" />
     </button>
   );
 }
@@ -471,6 +420,10 @@ function ThreadLinkButton({
 }): React.ReactElement {
   const title = chatTabs.useTitle(link.threadId);
   return <ThreadLink link={link} title={title} onOpen={chatTabs.open} />;
+}
+
+function patchedFileLabel({ detail: _patch, ...entry }: WorkLogEntry, workspaceRoot: string | undefined): string {
+  return workEntryDisplayLabel(entry, workspaceRoot);
 }
 
 const ToolEntryRow = React.memo(function ToolEntryRow({
@@ -510,12 +463,14 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
   if (workEntryIsContinuation(entry)) return <ContinuationNoticeRow entry={entry} />;
 
   const iconName: RowGlyphName = warning || destructive ? "circle-alert" : workEntryIconName(entry);
-  const label =
+  const namedLabel =
     deviceLink !== undefined
       ? workEntryDisplayLabel(entry, ctx.workspaceRoot, () => storeDeviceName)
       : desktopLink !== undefined
         ? workEntryDisplayLabel(entry, ctx.workspaceRoot, undefined, () => desktopTitle)
         : (displayLabel ?? workEntryDisplayLabel(entry, ctx.workspaceRoot));
+  // An edit whose detail is its patch is named by its file, not by `diff --git`.
+  const label = looksLikeUnifiedDiff(namedLabel) ? patchedFileLabel(entry, ctx.workspaceRoot) : namedLabel;
   const detail = entry.detail?.trim() ?? "";
   const command = entry.command?.trim() ?? "";
   const changedFiles = entry.changedFiles ?? [];
@@ -534,144 +489,183 @@ const ToolEntryRow = React.memo(function ToolEntryRow({
 
   // §7.3's row-tone table, and nothing beyond it: a warning gets the warn
   // colour, a SEVERE failure the destructive one, and every other row —
-  // including a tool that exited non-zero — stays muted.
-  const iconClass = warning ? "text-warn" : destructive ? "text-danger" : "text-neutral-500";
-  const headingClass = warning
-    ? "font-medium text-warn"
-    : destructive
-      ? "font-medium text-danger"
-      : "text-neutral-400";
+  // including a tool that exited non-zero, which only says "failed" — stays muted.
+  const headingClass = warning ? "text-warn" : destructive ? "text-danger" : "text-neutral-400";
+  // A command (and a path, which is all a file change's label is) is set in
+  // mono; the words of any other tool in the interface's own type.
+  const mono = command.length > 0 ? label.trim() === command : changedFiles.length > 0 && (detail.length === 0 || diff !== null);
+  // Likewise a detail that is the row's own label, when it fits in one.
+  const detailInLabel = label.trim() === detail && detail.length <= 160 && !detail.includes("\n");
+  const hasOutput = diff === null && detail.length > 0 && !detailInLabel;
+  // A short command is whole in its own label; one too long for a line, or a
+  // label in words, repeats it in the body — as does a command that printed
+  // nothing, so that opening its row always shows something to copy.
+  const commandInBody =
+    command.length > 0 &&
+    (label.trim() !== command ||
+      command.length > 72 ||
+      command.includes("\n") ||
+      (!hasOutput && diff === null && changedFiles.length === 0));
+  const wrapLabel = expanded && !commandInBody && (detailInLabel || label.trim() !== detail);
+
+  // Every path in a project starts with the same folders: closed, the row names
+  // the file from the project down; open, it says the whole path. Never in a
+  // command, which reads as it ran.
+  const shownLabel =
+    !expanded && command.length === 0 && ctx.workspaceRoot ? label.replace(`${ctx.workspaceRoot}/`, "") : label;
 
   const toggle = (): void => ctx.setExpanded(entry.id, !expanded);
 
   return (
-    <div
-      data-activity-id={entry.id}
-      {...(shellRow ? { "data-background-shell": "true" } : {})}
-      {...(canExpand
-        ? {
-            role: "button" as const,
-            tabIndex: 0,
-            "aria-expanded": expanded,
-            "aria-label": failed ? `${label}, tool call failed` : label,
-            onClick: toggle,
-            onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                toggle();
+    <div {...(shellRow ? { "data-background-shell": "true" } : {})} className={cn("min-w-0", expanded && canExpand && "mb-1.5")}>
+      <div
+        data-activity-id={entry.id}
+        {...(canExpand
+          ? {
+              role: "button" as const,
+              tabIndex: 0,
+              "aria-expanded": expanded,
+              "aria-label": failed ? `${label}, tool call failed` : label,
+              onClick: toggle,
+              onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  toggle();
+                }
               }
             }
-          }
-        : {})}
-      className={cn(
-        "group/timeline-row relative flex flex-col rounded-md px-0.5 transition-colors",
-        insideExpandedGroup ? "py-0" : "py-0.5",
-        expanded && "mb-1",
-        canExpand &&
-          "cursor-pointer hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
-      )}
-    >
-      {/* Expanded, a long label wraps: the glyph and the chevron stay on its first line. */}
-      <div className={cn("flex select-none gap-1.5 coarse:min-h-8", expanded ? "items-start" : "items-center")}>
+          : {})}
+        // Expanded, a long label wraps: the glyph and the chevron stay on its first line.
+        className={cn(TRAIL_LINE, canExpand && TRAIL_PRESS, wrapLabel && "items-start")}
+      >
+        <TrailSlot
+          iconName={iconName}
+          failed={failed}
+          className={warning ? "text-warn" : destructive ? "text-danger" : undefined}
+        />
         <span
-          className={cn("flex h-6 w-6 shrink-0 items-center justify-center", iconClass)}
-          role={failed ? "img" : undefined}
-          aria-label={failed ? "Tool call failed" : undefined}
+          className={cn(
+            "min-w-0",
+            mono && "font-mono text-xs leading-5",
+            // Collapsed truncates; expanded wraps AND becomes selectable —
+            // without `select-text` a drag to select it toggles the row.
+            wrapLabel ? "select-text whitespace-pre-wrap [overflow-wrap:anywhere]" : "truncate",
+            expanded && !warning && !destructive ? "text-neutral-200" : headingClass
+          )}
+          onClick={wrapLabel ? stopRowToggleWhileSelectingText : undefined}
+          onPointerDown={wrapLabel ? stopRowToggle : undefined}
+          title={wrapLabel ? undefined : label}
         >
-          <WorkEntryIcon name={iconName} />
+          {shownLabel}
         </span>
-        <div className={cn("flex min-w-0 flex-1 gap-1.5", expanded ? "items-start" : "items-center")}>
-          <p className="flex w-full min-w-0 items-baseline gap-1.5 text-sm leading-relaxed">
-            <span
-              className={cn(
-                "min-w-0 flex-1",
-                // Collapsed truncates; expanded wraps AND becomes selectable —
-                // without `select-text` a drag to select output toggles the row.
-                expanded ? "select-text whitespace-pre-wrap break-words" : "truncate",
-                headingClass
-              )}
-              onClick={expanded ? stopRowToggleWhileSelectingText : undefined}
-              onPointerDown={expanded ? stopRowToggle : undefined}
-              title={expanded ? undefined : label}
-            >
-              {label}
-            </span>
-          </p>
-          {entry.threadLink && chatTabs ? <ThreadLinkButton link={entry.threadLink} chatTabs={chatTabs} /> : null}
-          {deviceLink && deviceRows ? <deviceRows.ShowButton link={deviceLink} sessionId={ctx.sessionId} /> : null}
-          {desktopLink && desktopRows ? <desktopRows.ShowButton link={desktopLink} /> : null}
-          {failed && !destructive ? (
-            <X size={12} strokeWidth={1.8} aria-hidden className={cn("shrink-0 text-neutral-500/40", expanded && "mt-1.5")} />
-          ) : null}
+        {failed && !destructive ? <FailedMark /> : null}
+        {entry.threadLink && chatTabs ? <ThreadLinkButton link={entry.threadLink} chatTabs={chatTabs} /> : null}
+        {deviceLink && deviceRows ? <deviceRows.ShowButton link={deviceLink} sessionId={ctx.sessionId} /> : null}
+        {desktopLink && desktopRows ? <desktopRows.ShowButton link={desktopLink} /> : null}
+        {canExpand ? <TrailChevron open={expanded} /> : null}
+        <span className="ms-auto flex shrink-0">
           <TimelineRowTimestamp createdAt={entry.createdAt} />
-          {/* `invisible`, not absent, so labels stay aligned down the column.
-              As tall as a line of the label, so the chevron centres on its first. */}
-          <span className={cn("flex h-6 w-4 shrink-0 items-center justify-center", !canExpand && "invisible")}>
-            <DisclosureChevron open={expanded} />
-          </span>
-        </div>
+        </span>
       </div>
       {deviceLink?.screenshotId && deviceRows ? (
         <deviceRows.ScreenshotThumb link={deviceLink} name={deviceLink.name ?? storeDeviceName} />
       ) : null}
       {desktopLink?.screenshotId && desktopRows ? <desktopRows.ScreenshotThumb link={desktopLink} title={desktopTitle} /> : null}
-      {expanded && entry.questionAnswer ? <QuestionAnswerHistory answer={entry.questionAnswer} /> : null}
-      {expanded && canExpand && entry.questionAnswer === undefined ? (
-        <div
-          className="ac-unfold ms-7 mt-1 min-w-0 cursor-default rounded-md bg-neutral-900/60 px-3 py-2 max-sm:ms-3 max-sm:px-2.5"
-          onClick={stopRowToggle}
-          onPointerDown={stopRowToggle}
-        >
-          {command.length > 0 ? (
-            <pre className="ac-scroll-thin mb-2 max-h-24 select-text overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono text-micro leading-relaxed text-neutral-300 last:mb-0">
-              {command}
-            </pre>
-          ) : null}
-          {diff !== null ? (
-            <InlineDiff diff={diff} workspaceRoot={ctx.workspaceRoot} onOpenFile={ctx.onOpenFile} />
-          ) : detail.length > 0 ? (
-            <ToolOutput id={entry.id} text={detail} ctx={ctx} shell={shellRow} />
-          ) : null}
-          {diff === null && changedFiles.length > 0 ? (
-            <div className={cn("flex flex-col gap-0.5", (command.length > 0 || detail.length > 0) && "mt-2")}>
-              {changedFiles.map((path) => {
-                const { onOpenFile } = ctx;
-                return onOpenFile ? (
-                  <button
-                    key={path}
-                    type="button"
-                    title={path}
-                    onClick={() => onOpenFile(path)}
-                    className="flex w-full min-w-0 items-center rounded px-1 py-0.5 text-left font-mono text-micro text-neutral-400 transition-colors hover:bg-neutral-800/60 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-8"
-                  >
-                    <span className="min-w-0 truncate">{path}</span>
-                  </button>
-                ) : (
-                  <span key={path} title={path} className="flex w-full min-w-0 items-center px-1 py-0.5 font-mono text-micro text-neutral-400">
-                    <span className="min-w-0 truncate">{path}</span>
-                  </span>
-                );
-              })}
-            </div>
-          ) : null}
-          {/* A promise that the read really has more: where the slimmer
-              stamped `truncated` (§5.6), the item; where a command's output
-              streamed, the host's join of it, of which this row may hold only
-              the latest (`fullOutputSourceOf`). */}
-          {fullOutput !== null && ctx.onLoadFullOutput ? (
-            <button
-              type="button"
-              onClick={() => ctx.onLoadFullOutput?.(entry.id, fullOutput)}
-              className="-mx-1 mt-1 rounded px-1 py-1 text-micro text-neutral-500 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2"
-            >
-              Load full output
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      <Unfold open={expanded && canExpand} className={cn(TRAIL_INDENT, "min-w-0 pb-1 pt-0.5 max-sm:ms-1.5")}>
+        {entry.questionAnswer ? (
+          <QuestionAnswerHistory answer={entry.questionAnswer} />
+        ) : (
+          <>
+            {commandInBody || hasOutput ? (
+              <div className="min-w-0 overflow-hidden rounded-lg bg-neutral-900">
+                {commandInBody ? <CommandPane command={command} /> : null}
+                {hasOutput ? (
+                  <div className={cn("group/output relative px-3.5 py-2.5", commandInBody && "border-t border-neutral-800")}>
+                    <ToolOutput id={entry.id} text={detail} ctx={ctx} shell={shellRow} />
+                    <CopyButton
+                      value={detail}
+                      label="Copy output"
+                      size="xs"
+                      className="absolute right-2 top-2 bg-neutral-900 can-hover:opacity-0 can-hover:focus-visible:opacity-100 can-hover:group-hover/output:opacity-100"
+                    />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {diff !== null ? (
+              <div className={cn("min-w-0", commandInBody && "mt-2")}>
+                <InlineDiff diff={diff} workspaceRoot={ctx.workspaceRoot} onOpenFile={ctx.onOpenFile} />
+              </div>
+            ) : null}
+            {diff === null && changedFiles.length > 0 ? (
+              <div className={cn("-mx-1.5 flex flex-col", (commandInBody || hasOutput) && "mt-1.5")}>
+                {changedFiles.map((path) => (
+                  <ChangedPath key={path} path={path} onOpenFile={ctx.onOpenFile} />
+                ))}
+              </div>
+            ) : null}
+            {/* A promise that the read really has more: where the slimmer
+                stamped `truncated` (§5.6), the item; where a command's output
+                streamed, the host's join of it, of which this row may hold only
+                the latest (`fullOutputSourceOf`). */}
+            {fullOutput !== null && ctx.onLoadFullOutput ? (
+              <button
+                type="button"
+                onClick={() => ctx.onLoadFullOutput?.(entry.id, fullOutput)}
+                className="-mx-1.5 mt-1 rounded-md px-1.5 py-1 text-xs font-medium text-neutral-400 transition-colors can-hover:hover:bg-neutral-900 can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2.5"
+              >
+                Load full output
+              </button>
+            ) : null}
+          </>
+        )}
+      </Unfold>
     </div>
   );
 });
+
+/** The whole command, with the prompt sign it was typed after and its copy button. */
+function CommandPane({ command }: { command: string }): React.ReactElement {
+  return (
+    <div className="flex min-w-0 items-start gap-2 py-2.5 pe-2 ps-3.5">
+      <span aria-hidden className="select-none font-mono text-xs leading-[1.6] text-neutral-500">
+        $
+      </span>
+      <pre className="ac-scroll-thin max-h-40 min-w-0 flex-1 select-text overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono text-xs leading-[1.6] text-neutral-100 short:max-h-24">
+        {command}
+      </pre>
+      <CopyButton value={command} label="Copy command" size="xs" className="-my-0.5" />
+    </div>
+  );
+}
+
+/** A file a tool touched: its icon and its path, opening it where something can. */
+function ChangedPath({ path, onOpenFile }: { path: string; onOpenFile: ((path: string) => void) | null }): React.ReactElement {
+  const line = (
+    <>
+      <FileTypeIcon name={path} size={14} className="shrink-0" />
+      <span className="min-w-0 truncate">{path}</span>
+    </>
+  );
+  const shape = "flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-left font-mono text-xs text-neutral-300";
+  return onOpenFile ? (
+    <button
+      type="button"
+      title={path}
+      onClick={() => onOpenFile(path)}
+      className={cn(
+        shape,
+        "transition-colors can-hover:hover:bg-neutral-900 can-hover:hover:text-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-10"
+      )}
+    >
+      {line}
+    </button>
+  ) : (
+    <span title={path} className={shape}>
+      {line}
+    </span>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // work / work-live / work-toggle
@@ -683,7 +677,7 @@ export const WorkRow = React.memo(function WorkRow({ row }: { row: Row<"work"> }
     [row.groupedEntries]
   );
   return (
-    <div className={row.isExpandedToolGroup ? "ms-7 flex flex-col" : "flex flex-col"}>
+    <div className={cn("flex min-w-0 flex-col", row.isExpandedToolGroup && "ms-[1.625rem] max-sm:ms-3")}>
       {entries.map((entry) =>
         // A spawn batch is its spawn row in every state — "Kicked off …" while
         // a member works, "Ran …" once all are done, its members one click
@@ -730,19 +724,20 @@ export const WorkLiveRow = React.memo(function WorkLiveRow({
       ? row.entry.toolCallId
       : null;
   return (
-    <div className="group/live-row flex min-h-6 w-full max-w-full items-center gap-1">
+    <div className="group/live-row flex w-full min-w-0 items-center gap-1">
       <button
         type="button"
         aria-expanded={row.expanded}
         aria-label={failed ? `${label}, tool call failed` : undefined}
         onClick={() => ctx.setExpanded(row.groupId, !row.expanded)}
-        className="flex min-h-6 min-w-0 flex-1 cursor-pointer items-center rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-8"
+        className={cn(TRAIL_LINE, TRAIL_PRESS)}
       >
         <LiveActivityLine
           label={label}
           iconName={workEntryIconName(row.entry)}
           live={row.active && !failed}
           failed={failed}
+          trailing={<TrailChevron open={row.expanded} />}
         />
       </button>
       {backgroundToolUseId !== null ? (
@@ -782,16 +777,16 @@ export const WorkToggleRow = React.memo(function WorkToggleRow({
       aria-expanded={row.expanded}
       aria-label={row.hasFailure ? `${row.summary}, tool call failed` : row.summary}
       onClick={() => ctx.setExpanded(row.groupId, !row.expanded)}
-      className="group/timeline-row relative flex min-h-6 w-full cursor-pointer items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-sm leading-relaxed transition-colors duration-150 hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-8"
+      className={cn(TRAIL_LINE, TRAIL_PRESS)}
     >
-      <span className="flex h-6 w-6 shrink-0 items-center justify-center text-neutral-500">
-        <WorkEntryIcon name={toolGroupSummaryIconName(row.summaryKind)} />
-      </span>
-      <span className="min-w-0 flex-1 truncate text-neutral-400" title={label}>
+      <TrailSlot iconName={toolGroupSummaryIconName(row.summaryKind)} />
+      <span className={cn("min-w-0 truncate", row.expanded ? "text-neutral-200" : "text-neutral-400")} title={label}>
         {label}
       </span>
-      <TimelineRowTimestamp createdAt={row.createdAt} />
-      <DisclosureChevron open={row.expanded} />
+      <TrailChevron open={row.expanded} />
+      <span className="ms-auto flex shrink-0">
+        <TimelineRowTimestamp createdAt={row.createdAt} />
+      </span>
     </button>
   );
 });
@@ -804,10 +799,8 @@ export const WorkToggleRow = React.memo(function WorkToggleRow({
  * The compressed representation of everything the agent did between two
  * assistant messages, and the densest thing in the UI.
  *
- * **The whole header row is the toggle and it carries no chevron** —
- * `aria-expanded` only. That is a real departure from generic disclosure UI and
- * it is what keeps a collapsed timeline calm.
- * *T3: `MessagesTimeline.tsx:2661-2678`.*
+ * The whole header row is the toggle; its chevron shows only under the pointer
+ * (`TrailChevron`), which is what keeps a collapsed timeline calm.
  */
 export const ActivityGroupRow = React.memo(function ActivityGroupRow({
   row
@@ -895,16 +888,19 @@ export const ActivityGroupRow = React.memo(function ActivityGroupRow({
         aria-label={failed ? `${label}, tool call failed` : undefined}
         onClick={() => ctx.setExpanded(row.groupId, !row.expanded)}
         title={typeof label === "string" ? label : undefined}
-        className="flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+        className={cn(TRAIL_LINE, TRAIL_PRESS)}
       >
         <LiveActivityLine
           label={label}
           iconName={iconEntry ? workEntryIconName(iconEntry) : "brain"}
           live={row.active && !failed && (thinking || liveWork !== undefined)}
           failed={failed}
+          trailing={<TrailChevron open={row.expanded} />}
         />
       </button>
-      {row.expanded ? <div className="ac-unfold mt-2 flex flex-col">{details}</div> : null}
+      <Unfold open={row.expanded} className="ms-[1.625rem] flex min-w-0 flex-col pt-0.5 max-sm:ms-3">
+        {details}
+      </Unfold>
     </div>
   );
 });
@@ -935,28 +931,28 @@ function ReasoningTraceBlock({
           type="button"
           aria-expanded={expanded}
           onClick={() => ctx.setReasoningExpanded(first.id, !expanded)}
-          className="flex min-h-6 w-full cursor-pointer select-none items-center gap-1.5 rounded-md px-0.5 text-left text-sm leading-relaxed transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-8"
+          className={cn(TRAIL_LINE, TRAIL_PRESS)}
         >
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center text-neutral-500">
-            <WorkEntryIcon name="brain" />
+          <TrailSlot iconName="brain" live={live} />
+          <span className={cn("min-w-0 truncate", expanded ? "text-neutral-200" : "text-neutral-400")}>
+            {expanded ? label : preview}
           </span>
-          <span className="min-w-0 flex-1 truncate text-neutral-400">{expanded ? label : preview}</span>
-          <DisclosureChevron open={expanded} />
+          <TrailChevron open={expanded} />
         </button>
       ) : null}
-      {expanded && withText.length > 0 ? (
-        <div className="ac-scroll-thin ms-7 max-h-96 space-y-3 overflow-auto overscroll-contain px-0.5 py-1 select-text max-sm:ms-3">
+      <Unfold open={expanded && withText.length > 0} className={cn(showHeader ? TRAIL_INDENT : "ms-1.5", "max-sm:ms-1.5")}>
+        <div className="ac-scroll-thin max-h-96 select-text space-y-3 overflow-auto overscroll-contain pb-2 pe-2 pt-0.5">
           {withText.map((entry) => (
             <ChatMarkdown
               key={entry.id}
               text={entry.detail ?? ""}
               streaming={live && entry === entries.at(-1)}
               onOpenFile={ctx.onOpenFile}
-              className="text-neutral-300"
+              className={REASONING_PROSE}
             />
           ))}
         </div>
-      ) : null}
+      </Unfold>
     </div>
   );
 }
@@ -1033,7 +1029,7 @@ const AgentSpawnRow = React.memo(function AgentSpawnRow({
         type="button"
         aria-expanded={expanded}
         onClick={() => ctx.setAgentRowExpanded(entry.id, !expanded)}
-        className="flex min-w-0 max-w-full cursor-pointer select-none rounded-md text-left transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+        className={cn(TRAIL_LINE, TRAIL_PRESS)}
       >
         <LiveActivityLine
           label={
@@ -1053,44 +1049,54 @@ const AgentSpawnRow = React.memo(function AgentSpawnRow({
           iconName="bot"
           live={summary.live && active !== false}
           failed={summary.tone === "failed"}
+          trailing={<TrailChevron open={expanded} />}
         />
       </button>
-      {expanded ? (
-        <div className="ac-unfold ms-7 mt-0.5 flex flex-col">
+      <Unfold open={expanded} className="ms-[1.625rem] flex min-w-0 flex-col max-sm:ms-3">
           {coordinator !== null ? (
             // The run itself: its drill-in heads with the workflow's script.
             <SpawnMemberLine agentId={coordinator.id} onOpen={ctx.onOpenAgent}>
               <span className="min-w-0 flex-1 truncate text-neutral-400">
                 Workflow · {coordinator.workflowName ?? coordinator.title}
               </span>
-              <span className="shrink-0 text-neutral-500">{MEMBER_STATUS_LABEL[coordinator.status]}</span>
+              <MemberStatus status={coordinator.status} />
             </SpawnMemberLine>
           ) : null}
           {agents.map((agent) => (
             <SpawnMemberLine key={agent.id} agentId={agent.id} onOpen={ctx.onOpenAgent}>
               <span className="min-w-0 flex-1 truncate text-neutral-300">{agent.title}</span>
-              <span className="shrink-0 text-neutral-500">{MEMBER_STATUS_LABEL[agent.status]}</span>
+              <MemberStatus status={agent.status} />
             </SpawnMemberLine>
           ))}
           {ownText !== null ? (
             <>
-              <p className="whitespace-pre-wrap break-words px-1 py-0.5 text-xs text-neutral-400">{ownText}</p>
-              <span className="px-1 py-0.5 text-xs italic text-neutral-600">
+              <p className="whitespace-pre-wrap break-words px-1.5 py-1 text-xs text-neutral-400">{ownText}</p>
+              <span className="px-1.5 py-1 text-xs text-neutral-500">
                 Its agents are no longer in the roster.
               </span>
             </>
           ) : agents.length === 0 ? (
-            <span className="px-1 py-0.5 text-xs italic text-neutral-600">
+            <span className="px-1.5 py-1 text-xs text-neutral-500">
               {coordinator !== null && !isTerminalSubagentStatus(coordinator.status)
                 ? "No agents reported yet"
                 : "No agent rows reported"}
             </span>
           ) : null}
-        </div>
-      ) : null}
+      </Unfold>
     </div>
   );
 });
+
+/** A member's state word; the pulse beside it while it works. */
+function MemberStatus({ status }: { status: RuntimeSubagent["status"] }): React.ReactElement {
+  const label = MEMBER_STATUS_LABEL[status];
+  return (
+    <span className={cn("flex shrink-0 items-center gap-1.5 text-xs", status === "failed" ? "text-danger" : "text-neutral-500")}>
+      {label === "Working" ? <ActivityPulse size={9} /> : null}
+      {label}
+    </span>
+  );
+}
 
 /** One agent a spawn row lists: opens its drill-in, or — with no drill-in to open (the embed) — a plain line. */
 function SpawnMemberLine({
@@ -1102,12 +1108,12 @@ function SpawnMemberLine({
   onOpen: ((agentId: string) => void) | null;
   children: React.ReactNode;
 }): React.ReactElement {
-  if (!onOpen) return <div className="flex min-w-0 items-center gap-2 px-1 py-0.5 text-xs">{children}</div>;
+  if (!onOpen) return <div className="flex min-h-7 min-w-0 items-center gap-2 px-1.5 text-ui">{children}</div>;
   return (
     <button
       type="button"
       onClick={() => onOpen(agentId)}
-      className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs transition-colors hover:bg-neutral-800/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-8"
+      className="flex min-h-7 min-w-0 items-center gap-2 rounded-md px-1.5 text-left text-ui transition-colors can-hover:hover:bg-neutral-900 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent coarse:min-h-10"
     >
       {children}
     </button>

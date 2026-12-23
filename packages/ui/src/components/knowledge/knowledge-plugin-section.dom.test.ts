@@ -448,11 +448,11 @@ describe("the Knowledge Graph plugin section", () => {
   it("Reset puts the saved policy back", async () => {
     settings = { ...settings, accountPolicy: { ...AUTO, strategy: "soonest-reset", maxWeeklyPct: 80 } };
     await show();
-    assert.equal(radioNamed("Quota that resets soonest").getAttribute("aria-checked"), "true");
+    assert.equal(radioNamed("Resets soonest").getAttribute("aria-checked"), "true");
     await click(radioNamed("Most quota left"));
     assert.ok(!buttonNamed("Save").disabled);
     await click(buttonNamed("Reset"));
-    assert.equal(radioNamed("Quota that resets soonest").getAttribute("aria-checked"), "true");
+    assert.equal(radioNamed("Resets soonest").getAttribute("aria-checked"), "true");
     assert.ok(buttonNamed("Save").disabled);
     assert.deepEqual(puts, []);
   });

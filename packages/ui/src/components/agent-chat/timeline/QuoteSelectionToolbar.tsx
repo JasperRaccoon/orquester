@@ -384,7 +384,7 @@ export function QuoteSelectionToolbar({
       onKeyDown={onToolbarKeyDown}
       style={{ position: "fixed", left: 0, top: 0, visibility: "hidden" }}
       className={cn(
-        "z-[110] flex select-none items-center gap-0.5 rounded-lg border border-neutral-700",
+        "z-[110] flex animate-fade-in select-none items-center gap-0.5 rounded-lg border border-neutral-800 motion-reduce:animate-none",
         "bg-neutral-900 p-0.5 shadow-lg"
       )}
     >

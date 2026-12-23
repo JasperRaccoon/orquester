@@ -21,16 +21,13 @@
 import React from "react";
 import {
   Apple,
-  Bot,
   CheckCircle2,
   AlertTriangle,
-  ChevronRight,
   Circle,
   Laptop,
   ExternalLink,
   Loader2,
   MinusCircle,
-  Package,
   Server,
   Smartphone,
   Trash2,
@@ -66,8 +63,7 @@ import { loadDevices, startDeviceSetup, updateDevicesSettings } from "../../lib/
 import { useSettingsMachines } from "../../lib/machines/hooks";
 import { updateMachine } from "../../lib/machines/store";
 import { useAppStore } from "../../store/app";
-import { Button, ConfirmDialog, Input } from "../ui";
-import { Switch } from "../ui/switch";
+import { ActivityPulse, Button, ConfirmDialog, Input } from "../ui";
 import {
   deviceHostRows,
   fixLabel,
@@ -88,17 +84,28 @@ import {
   type SetupStepIcon
 } from "./devices-settings.logic";
 import { machineStateView } from "./machines-settings.logic";
-import { Badge, EmptyState, Notice, SegmentedControl, SettingRow, SettingsPage, SettingsSection } from "./primitives";
+import {
+  Badge,
+  EmptyState,
+  Notice,
+  RowsSkeleton,
+  SegmentedControl,
+  SelectField,
+  SettingRow,
+  SettingsFold,
+  SettingsPage,
+  SettingsSection,
+  ToggleRow,
+  useSave
+} from "./primitives";
 
 const ANDROID_LICENCE_URL = "https://developer.android.com/studio/terms";
-
-const selectClass =
-  "h-7 min-w-0 max-w-full rounded-md border border-neutral-700 bg-neutral-900 px-1.5 text-base text-neutral-100 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 sm:text-xs";
 
 /** What the page's controls share: the saver, and which control is saving now. */
 interface SaveContext {
   saving: string | null;
-  save: (key: string, patch: DevicesSettingsPatch) => void;
+  /** Rejects when the server refused, so the control that asked says so. */
+  save: (key: string, patch: DevicesSettingsPatch) => Promise<unknown>;
 }
 
 // ---------------------------------------------------------------------------
@@ -132,19 +139,19 @@ const NumberField: React.FC<{
       return;
     }
     setError(null);
-    if (parsed.value !== value) ctx.save(id, patch(parsed.value));
+    if (parsed.value !== value) ctx.save(id, patch(parsed.value)).catch((err) => setError(boxesErrorText(err)));
   };
   const busy = ctx.saving === id;
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex items-center gap-1.5">
-        {prefix && <span className="text-xs text-neutral-500">{prefix}</span>}
+        {prefix && <span className="text-xs text-neutral-400">{prefix}</span>}
         <Input
           id={`devices-${id}`}
           aria-label={label}
           aria-invalid={error !== null}
           inputMode={integer ? "numeric" : "decimal"}
-          className={cn("h-7 w-20 text-right text-xs tabular-nums", error && "border-danger")}
+          className={cn("w-20 text-right tabular-nums", error && "border-danger")}
           value={text}
           disabled={disabled || busy}
           onChange={(event) => {
@@ -162,11 +169,11 @@ const NumberField: React.FC<{
             }
           }}
         />
-        {suffix && <span className="text-xs text-neutral-500">{suffix}</span>}
+        {suffix && <span className="text-xs text-neutral-400">{suffix}</span>}
         {busy && <Loader2 size={12} className="animate-spin text-neutral-500" aria-label="Saving" />}
       </div>
       {error && (
-        <span role="alert" className="text-micro text-danger">
+        <span role="alert" className="max-w-60 text-pretty text-right text-xs text-danger">
           {error}
         </span>
       )}
@@ -185,36 +192,50 @@ const TextField: React.FC<{
   patch: (value: string | null) => DevicesSettingsPatch;
 }> = ({ id, label, value, placeholder, disabled, ctx, patch }) => {
   const [text, setText] = React.useState(value ?? "");
+  const [error, setError] = React.useState<string | null>(null);
   React.useEffect(() => setText(value ?? ""), [value]);
   const commit = () => {
     const next = nullableText(text);
-    if (next !== value) ctx.save(id, patch(next));
+    setError(null);
+    if (next !== value) ctx.save(id, patch(next)).catch((err) => setError(boxesErrorText(err)));
   };
   return (
-    <Input
-      aria-label={label}
-      className="h-7 w-48 max-w-full text-xs"
-      placeholder={placeholder}
-      value={text}
-      disabled={disabled || ctx.saving === id}
-      onChange={(event) => setText(event.target.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") commit();
-      }}
-    />
+    <div className="flex min-w-0 flex-col items-end gap-1">
+      <Input
+        aria-label={label}
+        aria-invalid={error !== null}
+        className="w-52 max-w-full"
+        placeholder={placeholder}
+        value={text}
+        disabled={disabled || ctx.saving === id}
+        onChange={(event) => setText(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit();
+        }}
+      />
+      {error && (
+        <span role="alert" className="max-w-60 text-pretty text-right text-xs text-danger">
+          {error}
+        </span>
+      )}
+    </div>
   );
 };
 
-const SettingSwitch: React.FC<{
+/** An on/off device setting, its save shown at the switch. */
+const DeviceToggle: React.FC<{
   id: string;
   label: string;
+  /** The switch's own name, where the row's is not enough. */
+  name?: string;
+  description?: React.ReactNode;
+  icon?: React.ReactNode;
   checked: boolean;
-  disabled?: boolean;
   ctx: SaveContext;
   patch: (on: boolean) => DevicesSettingsPatch;
-}> = ({ id, label, checked, disabled, ctx, patch }) => (
-  <Switch checked={checked} label={label} disabled={disabled || ctx.saving === id} onChange={(on) => ctx.save(id, patch(on))} />
+}> = ({ id, ctx, patch, ...row }) => (
+  <ToggleRow {...row} disabled={ctx.saving === id} onChange={(on) => ctx.save(id, patch(on))} />
 );
 
 /** The profiles a platform offers, each a switch-like chip. */
@@ -226,10 +247,12 @@ const ProfilesRow: React.FC<{ platform: DevicePlatform; settings: DevicesSetting
 }) => {
   const chosen = new Set(settings[platform].profiles);
   const key = `${platform}.profiles`;
+  const save = useSave();
   return (
     <SettingRow
       label="Profiles"
-      description={platform === "android" ? "The models an emulator is prepared for (one AVD each)." : "The models agents and the panel's picker offer."}
+      description={platform === "android" ? "The models an emulator is prepared for." : "The models agents and you can pick from."}
+      save={save.state}
       stacked
     >
       <div className="flex flex-wrap gap-1.5" role="group" aria-label={`${DEVICE_PLATFORM_LABELS[platform]} profiles`}>
@@ -242,18 +265,18 @@ const ProfilesRow: React.FC<{ platform: DevicePlatform; settings: DevicesSetting
               role="checkbox"
               aria-checked={on}
               disabled={disabled || ctx.saving === key}
-              onClick={() => ctx.save(key, profilesPatch(settings, platform, profile.id, !on))}
+              onClick={() => save.run(() => ctx.save(key, profilesPatch(settings, platform, profile.id, !on)))}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors coarse:min-h-9 coarse:px-3",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50",
+                "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors duration-150 coarse:min-h-10 coarse:px-3",
+                "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50",
                 on
-                  ? "border-neutral-600 bg-neutral-800 text-neutral-100"
-                  : "border-neutral-800 text-neutral-500 hover:border-neutral-700 hover:text-neutral-300"
+                  ? "border-transparent bg-accent-solid/15 text-accent"
+                  : "border-neutral-800 text-neutral-400 can-hover:hover:border-neutral-600 can-hover:hover:text-neutral-200"
               )}
             >
-              {on ? <CheckCircle2 size={12} className="text-ok" /> : <Circle size={12} />}
+              {on ? <CheckCircle2 size={13} aria-hidden /> : <Circle size={13} aria-hidden />}
               {profile.label}
-              <span className="text-micro text-neutral-500">{profile.os}</span>
+              <span className="font-normal text-neutral-400">{profile.os}</span>
             </button>
           );
         })}
@@ -267,11 +290,11 @@ const ProfilesRow: React.FC<{ platform: DevicePlatform; settings: DevicesSetting
 // ---------------------------------------------------------------------------
 
 const STEP_ICON: Readonly<Record<SetupStepIcon, React.ReactNode>> = {
-  pending: <Circle size={12} className="text-neutral-600" />,
-  spinner: <Loader2 size={12} className="animate-spin text-info" />,
+  pending: <Circle size={12} className="text-neutral-500" />,
+  spinner: <ActivityPulse size={12} />,
   done: <CheckCircle2 size={12} className="text-ok" />,
   failed: <XCircle size={12} className="text-danger" />,
-  skipped: <MinusCircle size={12} className="text-neutral-600" />
+  skipped: <MinusCircle size={12} className="text-neutral-500" />
 };
 
 /** The live install / repair: a bar, the steps, the latest log line. */
@@ -281,8 +304,8 @@ const SetupProgress: React.FC<{ platform: DevicePlatform }> = ({ platform }) => 
   return (
     <div className="space-y-2.5 px-4 py-3.5" aria-live="polite" data-device-setup={platform}>
       <div className="flex items-center justify-between gap-3">
-        <p className={cn("text-sm", view.running ? "text-neutral-200" : "text-danger")}>{view.title}</p>
-        {view.running && <Loader2 size={14} className="animate-spin text-neutral-500" aria-hidden />}
+        <p className={cn("text-ui font-medium", view.running ? "text-neutral-100" : "text-danger")}>{view.title}</p>
+        {view.running && view.percent !== null && <span className="text-xs tabular-nums text-neutral-400">{view.percent}%</span>}
       </div>
       {view.running && (
         <div
@@ -294,7 +317,7 @@ const SetupProgress: React.FC<{ platform: DevicePlatform }> = ({ platform }) => 
           {...(view.percent !== null ? { "aria-valuenow": view.percent } : {})}
         >
           <div
-            className={cn("h-full rounded-full bg-neutral-300 transition-[width] duration-500", view.percent === null && "w-1/3 animate-pulse")}
+            className={cn("h-full rounded-full bg-accent-solid transition-[width] duration-500 motion-reduce:transition-none", view.percent === null && "w-1/3 animate-pulse")}
             style={view.percent !== null ? { width: `${view.percent}%` } : undefined}
           />
         </div>
@@ -304,9 +327,9 @@ const SetupProgress: React.FC<{ platform: DevicePlatform }> = ({ platform }) => 
           {view.steps.map((step) => (
             <li key={step.id} className="flex items-start gap-2 text-xs">
               <span className="mt-0.5 shrink-0">{STEP_ICON[step.icon]}</span>
-              <span className={cn(step.icon === "pending" || step.icon === "skipped" ? "text-neutral-500" : "text-neutral-300")}>{step.label}</span>
+              <span className={cn(step.icon === "pending" || step.icon === "skipped" ? "text-neutral-400" : "text-neutral-200")}>{step.label}</span>
               {step.detail && (
-                <span className="min-w-0 truncate text-neutral-500" title={step.detail}>
+                <span className="min-w-0 truncate text-neutral-400" title={step.detail}>
                   {step.detail}
                 </span>
               )}
@@ -315,7 +338,7 @@ const SetupProgress: React.FC<{ platform: DevicePlatform }> = ({ platform }) => 
         </ol>
       )}
       {view.logLine && (
-        <p className="truncate rounded-md bg-neutral-950/60 px-2 py-1 font-mono text-micro text-neutral-400" title={view.logLine}>
+        <p className="truncate rounded-lg bg-neutral-900/70 px-3 py-1.5 font-mono text-xs text-neutral-400" title={view.logLine}>
           {view.logLine}
         </p>
       )}
@@ -374,41 +397,20 @@ const HOST_STATUS_TEXT: Readonly<Record<DeviceHostSummary["status"], string>> = 
 
 const SimulatorMachineRow: React.FC<{ machine: MachineSummary }> = ({ machine }) => {
   const api = useAppStore((s) => s.api);
-  const [saving, setSaving] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const change = async (devices: boolean) => {
-    if (!api || saving) return;
-    setSaving(true);
-    setError(null);
-    try {
-      await updateMachine(api, machine.id, { capabilities: { devices } });
-    } catch (err) {
-      setError(boxesErrorText(err, "Could not change simulator access."));
-    } finally {
-      setSaving(false);
-    }
-  };
   return (
-    <SettingRow
-      icon={<Laptop size={14} />}
-      className="flex-nowrap gap-x-3"
+    <ToggleRow
+      icon={<Laptop size={16} />}
       label={<span className="block truncate" title={machine.name}>{machine.name}</span>}
+      name={`Device simulators on ${machine.name}`}
       description={
-        <>
-          {MACHINE_OS_LABELS[machine.os]} · {machine.state === "ready" ? "Connected" : machineStateView(machine).label}
-          {machine.visibility === "hidden" && <span className="block">This choice only takes effect when you unhide the machine in Machines.</span>}
-          {error && <span role="alert" className="block text-danger">{error}</span>}
-        </>
+        machine.visibility === "hidden"
+          ? "Hidden in Machines, so this takes effect once you unhide it."
+          : `${MACHINE_OS_LABELS[machine.os]} · ${machine.state === "ready" ? "Connected" : machineStateView(machine).label}`
       }
-    >
-      {saving && <Loader2 size={12} className="animate-spin text-neutral-500" aria-label="Saving" />}
-      <Switch
-        label={`Device simulators on ${machine.name}`}
-        checked={machine.capabilities.devices}
-        disabled={!api || saving}
-        onChange={(on) => void change(on)}
-      />
-    </SettingRow>
+      checked={machine.capabilities.devices}
+      disabled={!api}
+      onChange={(devices) => api && updateMachine(api, machine.id, { capabilities: { devices } })}
+    />
   );
 };
 
@@ -418,19 +420,22 @@ const SimulatorMachinesSection: React.FC<{ onMachines: () => void }> = ({ onMach
   const paired = machines?.filter((machine) => !machine.self && machine.boxId !== null);
   return (
     <SettingsSection
-      title="Simulators on your machines"
-      description="Choose where Orquester can set up and run simulators. Turning off access stops simulators on that machine."
+      title="Your machines"
+      description="Where Orquester may set up and run simulators. Turning one off stops the simulators on it."
       actions={
-        <Button size="sm" variant="outline" onClick={onMachines}>
-          <Laptop size={12} />
+        <Button size="sm" variant="ghost" onClick={onMachines}>
           Manage machines
         </Button>
       }
     >
-      {loadError && <Notice tone="danger">{loadError}</Notice>}
-      {!paired && !loadError && <div className="px-4 py-3 text-xs text-neutral-500">Loading machines…</div>}
+      {loadError && (
+        <div className="px-4 py-3">
+          <Notice tone="danger">{loadError}</Notice>
+        </div>
+      )}
+      {!paired && !loadError && <RowsSkeleton rows={2} icon label="Loading machines" />}
       {paired?.length === 0 && !loadError && (
-        <EmptyState icon={<Laptop size={16} />} title="No paired machines" description="Pair a computer in Machines to run simulators on it." />
+        <EmptyState icon={<Laptop size={22} />} title="No paired machines" description="Pair a computer in Machines to run simulators on it." />
       )}
       {paired?.map((machine) => <SimulatorMachineRow key={machine.id} machine={machine} />)}
     </SettingsSection>
@@ -443,14 +448,13 @@ const HostsSection: React.FC<{ hosts: readonly DeviceHostSummary[]; settings: De
   return (
     <SettingsSection
       title="Device hosts"
-      description="Where devices run. Placement tries this host first, then your own machines, then rented hosts."
+      description="Where devices run, in the order they are tried."
     >
       {rows.length === 0 ? (
         <EmptyState
-          icon={<Server size={16} />}
+          icon={<Server size={22} />}
           title="No device host yet"
-          description="Enable a paired machine above, turn on Android below for this host, or let the first iPhone rent a Mac."
-          className="py-5"
+          description="Turn on one of your machines above, or a platform below."
         />
       ) : (
         rows.map((row) => (
@@ -458,26 +462,26 @@ const HostsSection: React.FC<{ hosts: readonly DeviceHostSummary[]; settings: De
             key={row.id}
             label={
               <span className="inline-flex min-w-0 items-center gap-1.5">
-                {row.order !== null ? <span className="shrink-0 text-micro tabular-nums text-neutral-500">{row.order}.</span> : null}
+                {row.order !== null ? <span className="shrink-0 text-xs tabular-nums text-neutral-400">{row.order}.</span> : null}
                 <span className="truncate" title={row.label}>
                   {row.label}
                 </span>
               </span>
             }
-            icon={row.owner === "rented" ? <Server size={14} /> : <Laptop size={14} />}
+            icon={row.owner === "rented" ? <Server size={16} /> : <Laptop size={16} />}
             description={
               <span className="block space-y-1">
                 <span className="block">{[row.ownerText, row.platformsText, row.capacityText, row.statusDetail].filter(Boolean).join(" · ")}</span>
-                <span className="block text-neutral-500">{row.placementText}</span>
+                <span className="block">{row.placementText}</span>
                 {row.problems.map((problem) => (
                   <span key={problem.code} className="flex items-start gap-1.5 text-neutral-300">
-                    <AlertTriangle size={12} aria-hidden className="mt-0.5 shrink-0 text-warning" />
+                    <AlertTriangle size={12} aria-hidden className="mt-0.5 shrink-0 text-warn" />
                     <span className="min-w-0 [overflow-wrap:anywhere]">
                       {problem.message}
                       {problem.fix ? (
                         <>
                           {" "}
-                          <span className="text-neutral-500">Fix:</span> <span className="select-text font-mono text-micro text-neutral-200">{problem.fix}</span>
+                          <span className="text-neutral-400">Fix:</span> <span className="select-text font-mono text-neutral-200">{problem.fix}</span>
                         </>
                       ) : null}
                     </span>
@@ -494,22 +498,23 @@ const HostsSection: React.FC<{ hosts: readonly DeviceHostSummary[]; settings: De
   );
 };
 
-const AndroidSection: React.FC<{ settings: DevicesSettingsValue; host: DeviceHostSummary | undefined; ctx: SaveContext; onError: (text: string) => void }> = ({
+const AndroidSection: React.FC<{ settings: DevicesSettingsValue; host: DeviceHostSummary | undefined; ctx: SaveContext }> = ({
   settings,
   host,
-  ctx,
-  onError
+  ctx
 }) => {
   const api = useAppStore((s) => s.api);
   const job = useDeviceSetupJob("android");
   const [starting, setStarting] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
   const summary = readinessSummary(host?.readiness.checks ?? []);
   const jobRunning = job?.state === "running";
   const setup = (actions?: string[]) => {
     if (!api) return;
     setStarting(true);
+    setError(null);
     void startDeviceSetup(api, "android", actions)
-      .catch((err) => onError(boxesErrorText(err)))
+      .catch((err) => setError(boxesErrorText(err)))
       .finally(() => setStarting(false));
   };
   const busy = starting || jobRunning;
@@ -517,7 +522,6 @@ const AndroidSection: React.FC<{ settings: DevicesSettingsValue; host: DeviceHos
   return (
     <SettingsSection
       title="Android on this host"
-      description="Emulators run on this machine (Linux with KVM), booted from a prepared snapshot in seconds."
       actions={
         enabled && host && (summary.canInstall || summary.canRepair) ? (
           <Button size="sm" variant="outline" disabled={busy} onClick={() => setup()}>
@@ -527,16 +531,28 @@ const AndroidSection: React.FC<{ settings: DevicesSettingsValue; host: DeviceHos
         ) : undefined
       }
     >
-      <SettingRow label="Android emulators" icon={<Smartphone size={14} />} description="Agents and the Device panel can open Android devices.">
-        <SettingSwitch id="android.enabled" label="Enable Android" checked={enabled} ctx={ctx} patch={(on) => ({ android: { enabled: on } })} />
-      </SettingRow>
+      <DeviceToggle
+        id="android.enabled"
+        label="Android emulators"
+        name="Enable Android"
+        icon={<Smartphone size={16} />}
+        description="Agents and the Device panel can open Android devices. Needs Linux with KVM."
+        checked={enabled}
+        ctx={ctx}
+        patch={(on) => ({ android: { enabled: on } })}
+      />
+      {error && (
+        <div className="px-4 py-3">
+          <Notice tone="danger">{error}</Notice>
+        </div>
+      )}
       {enabled && host && (
         <SettingRow
           label={host.label}
           description={[host.statusDetail, summary.label, host.capacity.total > 0 ? `${host.capacity.used} of ${host.capacity.total} devices running` : null]
             .filter(Boolean)
             .join(" · ")}
-          icon={<Server size={14} />}
+          icon={<Server size={16} />}
         >
           <Badge tone={HOST_STATUS_TONE[host.status]}>{HOST_STATUS_TEXT[host.status]}</Badge>
         </SettingRow>
@@ -544,21 +560,19 @@ const AndroidSection: React.FC<{ settings: DevicesSettingsValue; host: DeviceHos
       {enabled && host && <ReadinessList host={host} busy={busy} onFix={(actionId) => setup([actionId])} />}
       {enabled && <SetupProgress platform="android" />}
       {enabled && (summary.canInstall || summary.canRepair || jobRunning) && (
-        <div className="px-4 py-3">
-          <Notice tone="info">
-            Installing accepts the Android SDK licence.{" "}
-            <a href={ANDROID_LICENCE_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-neutral-200 underline underline-offset-2">
-              Read the terms
-              <ExternalLink size={10} aria-hidden />
-            </a>
-          </Notice>
-        </div>
+        <p className="px-4 py-3 text-xs leading-relaxed text-neutral-400">
+          Installing accepts the Android SDK licence.{" "}
+          <a href={ANDROID_LICENCE_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-neutral-200 underline decoration-neutral-600 underline-offset-2">
+            Read the terms
+            <ExternalLink size={11} aria-hidden />
+          </a>
+        </p>
       )}
       {enabled && <ProfilesRow platform="android" settings={settings} ctx={ctx} />}
       {enabled && (
         <SettingRow
           label="Most devices at once"
-          description="The host also limits it by free memory and cores; above it an agent is told the host is full."
+          description="Fewer when memory or cores run short."
           htmlFor="devices-android.maxLocalDevices"
         >
           <NumberField
@@ -584,7 +598,7 @@ const MacHostRow: React.FC<{ host: DeviceHostSummary; now: number; onDestroy: (h
 }) => {
   const view = macHostView(host, now);
   return (
-    <SettingRow label={host.label} icon={<Apple size={14} />} description={[view.line, `${host.capacity.used} of ${host.capacity.total} simulators`].filter(Boolean).join(" · ")}>
+    <SettingRow label={host.label} icon={<Apple size={16} />} description={[view.line, `${host.capacity.used} of ${host.capacity.total} simulators`].filter(Boolean).join(" · ")}>
       {view.countdown && <Badge>{view.countdown}</Badge>}
       <Badge tone={HOST_STATUS_TONE[host.status]}>{HOST_STATUS_TEXT[host.status]}</Badge>
       <Button size="sm" variant="ghost" disabled={destroying || host.status === "stopping"} onClick={() => onDestroy(host)} aria-label={`Destroy ${host.label}`}>
@@ -609,18 +623,18 @@ const ResearchMacRows: React.FC<{
   const patch = (changes: { enabled?: boolean; iphoneSource?: string | null; cloudosSource?: string | null }): DevicesSettingsPatch => ({ research: { vphoneHosts: { [boxId]: changes } } });
   return (
     <>
-      <SettingRow label={`${VPHONE_RESEARCH_LABEL} · ${mac.label}`} description={VPHONE_RESEARCH_NOTICE}>
-        <SettingSwitch
-          id={`research.${boxId}.enabled`}
-          label={`${VPHONE_RESEARCH_LABEL} on ${mac.label}`}
-          checked={entry?.enabled === true}
-          ctx={ctx}
-          patch={(enabled) => patch({ enabled })}
-        />
-      </SettingRow>
+      <DeviceToggle
+        id={`research.${boxId}.enabled`}
+        label={`${VPHONE_RESEARCH_LABEL} · ${mac.label}`}
+        name={`${VPHONE_RESEARCH_LABEL} on ${mac.label}`}
+        description={VPHONE_RESEARCH_NOTICE}
+        checked={entry?.enabled === true}
+        ctx={ctx}
+        patch={(enabled) => patch({ enabled })}
+      />
       {entry?.enabled === true && (
         <>
-          <SettingRow label="iPhone firmware (IPSW)" description="A path on that Mac, or a download link. Building the VM template needs it.">
+          <SettingRow label="iPhone firmware (IPSW)" description="A path on that Mac, or a download link.">
             <TextField
               id={`research.${boxId}.iphoneSource`}
               label={`iPhone firmware (IPSW) on ${mac.label}`}
@@ -630,7 +644,7 @@ const ResearchMacRows: React.FC<{
               patch={(iphoneSource) => patch({ iphoneSource })}
             />
           </SettingRow>
-          <SettingRow label="cloudOS firmware (IPSW)" description="A path on that Mac, or a download link. Building the VM template needs it.">
+          <SettingRow label="cloudOS firmware (IPSW)" description="A path on that Mac, or a download link.">
             <TextField
               id={`research.${boxId}.cloudosSource`}
               label={`cloudOS firmware (IPSW) on ${mac.label}`}
@@ -647,11 +661,10 @@ const ResearchMacRows: React.FC<{
   );
 };
 
-const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly DeviceHostSummary[]; ctx: SaveContext; onError: (text: string) => void }> = ({
+const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly DeviceHostSummary[]; ctx: SaveContext }> = ({
   settings,
   hosts,
-  ctx,
-  onError
+  ctx
 }) => {
   const api = useAppStore((s) => s.api);
   const boxesOn = useBoxesEnabled();
@@ -669,11 +682,14 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
   const ownMacs = ownMacHosts(hosts);
   const setupRunning = useDeviceSetupJob("ios")?.state === "running";
   const [settingUp, setSettingUp] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const sizeSave = useSave();
   const setUpResearchHost = (hostId: string, actionId: string) => {
     if (!api) return;
     setSettingUp(true);
+    setError(null);
     void startDeviceSetup(api, "ios", [actionId], hostId)
-      .catch((err) => onError(boxesErrorText(err)))
+      .catch((err) => setError(boxesErrorText(err)))
       .finally(() => setSettingUp(false));
   };
 
@@ -696,19 +712,32 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
     if (!api) return;
     setDestroyTarget(null);
     setDestroying(host.id);
+    setError(null);
     void api
       .destroyDeviceHost(host.id)
-      .catch((err) => onError(boxesErrorText(err)))
+      .catch((err) => setError(boxesErrorText(err)))
       .finally(() => setDestroying(null));
   };
   const enabled = ios.enabled;
   const rentDisabled = !providerReady;
 
   return (
-    <SettingsSection title="iPhone & iPad (Mac hosts)" description="Simulators run on rented macOS boxes, shared by every chat and torn down when idle.">
-      <SettingRow label="iOS simulators" icon={<Apple size={14} />} description="Agents and the Device panel can open iPhones and iPads.">
-        <SettingSwitch id="ios.enabled" label="Enable iPhone & iPad" checked={enabled} ctx={ctx} patch={(on) => ({ ios: { enabled: on } })} />
-      </SettingRow>
+    <SettingsSection title="iPhone and iPad" description="On your own Mac, or on a rented one that every chat shares.">
+      <DeviceToggle
+        id="ios.enabled"
+        label="iOS simulators"
+        name="Enable iPhone & iPad"
+        icon={<Apple size={16} />}
+        description="Agents and the Device panel can open iPhones and iPads."
+        checked={enabled}
+        ctx={ctx}
+        patch={(on) => ({ ios: { enabled: on } })}
+      />
+      {error && (
+        <div className="px-4 py-3">
+          <Notice tone="danger">{error}</Notice>
+        </div>
+      )}
       {enabled && !providerReady && (
         <div className="px-4 py-3">
           <Notice
@@ -720,7 +749,7 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
               </Button>
             }
           >
-            Mac hosts are rented through the Ephemeral AI VMs plugin. Connect {provider?.label ?? "Blacksmith"} there to run iPhone and iPad simulators.
+            Macs are rented through Ephemeral AI VMs. Connect {provider?.label ?? "Blacksmith"} there first.
           </Notice>
         </div>
       )}
@@ -729,18 +758,23 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
           <SettingRow
             label="Provider"
             description={provider ? `${provider.label}${provider.status === "connected" ? " · connected" : ""}` : "Blacksmith"}
-            icon={<Server size={14} />}
           >
             <Badge tone={providerReady ? "ok" : "warn"}>{providerReady ? "Ready" : "Not set up"}</Badge>
           </SettingRow>
-          <SettingRow label="Size" description={hourly !== null ? `About ${formatHourlyRate(hourly)} while a host runs.` : "The macOS box each host rents."}>
+          <SettingRow
+            label="Size"
+            description={hourly !== null ? `About ${formatHourlyRate(hourly)} while a host runs.` : "The macOS box each host rents."}
+            save={sizeSave.state}
+          >
             {sizes && sizes.length > 0 ? (
-              <select
+              <SelectField
                 aria-label="Mac host size"
-                className={selectClass}
                 value={ios.size}
                 disabled={rentDisabled || ctx.saving === "ios.size"}
-                onChange={(event) => ctx.save("ios.size", { ios: { size: event.target.value } })}
+                onChange={(event) => {
+                  const size = event.target.value;
+                  sizeSave.run(() => ctx.save("ios.size", { ios: { size } }));
+                }}
               >
                 {!sizeOffer && <option value={ios.size}>{ios.size}</option>}
                 {sizes.map((size) => (
@@ -748,7 +782,7 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
                     {size.label} · {size.vcpu} vCPU · {size.ramGb} GB{size.hourlyUsd !== null ? ` · ${formatHourlyRate(size.hourlyUsd)}` : ""}
                   </option>
                 ))}
-              </select>
+              </SelectField>
             ) : (
               <TextField
                 id="ios.size"
@@ -761,50 +795,52 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
               />
             )}
           </SettingRow>
-          <SettingRow label="Lifetime" description="A Mac host is destroyed at this age, devices or not. Android hosts: Fleet → Android host lifetime.">
-            <NumberField
-              id="ios.lifetimeMinutes"
-              label="Lifetime in minutes"
-              suffix="min"
-              value={ios.lifetimeMinutes}
-              limits={DEVICES_SETTINGS_LIMITS.lifetimeMinutes}
-              disabled={rentDisabled}
-              ctx={ctx}
-              patch={(value) => ({ ios: { lifetimeMinutes: value } })}
-            />
-          </SettingRow>
-          <SettingRow
-            label="Idle teardown"
-            description="Any rented device host (Mac or Linux) with no device for this long is destroyed, except hosts kept warm; your own Mac stops its device helpers. The same setting as Fleet → Idle teardown."
-          >
-            <NumberField
-              id="ios.idleTeardownMinutes"
-              label="Idle teardown in minutes"
-              suffix="min"
-              value={settings.pool.idleTeardownMinutes}
-              limits={DEVICES_SETTINGS_LIMITS.idleTeardownMinutes}
-              disabled={rentDisabled}
-              ctx={ctx}
-              patch={(value) => ({ pool: { idleTeardownMinutes: value } })}
-            />
-          </SettingRow>
-          <SettingRow label="Simulators per host" description="At most; a host runs fewer when its memory is short. Beyond that a second host is rented.">
-            <NumberField
-              id="ios.maxSimulatorsPerHost"
-              label="Simulators per host"
-              value={ios.maxSimulatorsPerHost}
-              limits={DEVICES_SETTINGS_LIMITS.maxSimulatorsPerHost}
-              disabled={rentDisabled}
-              ctx={ctx}
-              patch={(value) => ({ ios: { maxSimulatorsPerHost: value } })}
-            />
-          </SettingRow>
+          <SettingsFold label="Limits" description="How long a rented Mac lives, and how many simulators it runs.">
+            <SettingRow label="Lifetime" description="A Mac host is destroyed at this age, in use or not.">
+              <NumberField
+                id="ios.lifetimeMinutes"
+                label="Lifetime in minutes"
+                suffix="min"
+                value={ios.lifetimeMinutes}
+                limits={DEVICES_SETTINGS_LIMITS.lifetimeMinutes}
+                disabled={rentDisabled}
+                ctx={ctx}
+                patch={(value) => ({ ios: { lifetimeMinutes: value } })}
+              />
+            </SettingRow>
+            <SettingRow
+              label="Idle teardown"
+              description="Any rented host with no device for this long is destroyed, Mac or Linux."
+            >
+              <NumberField
+                id="ios.idleTeardownMinutes"
+                label="Idle teardown in minutes"
+                suffix="min"
+                value={settings.pool.idleTeardownMinutes}
+                limits={DEVICES_SETTINGS_LIMITS.idleTeardownMinutes}
+                disabled={rentDisabled}
+                ctx={ctx}
+                patch={(value) => ({ pool: { idleTeardownMinutes: value } })}
+              />
+            </SettingRow>
+            <SettingRow label="Simulators per host" description="At most. Beyond that a second host is rented.">
+              <NumberField
+                id="ios.maxSimulatorsPerHost"
+                label="Simulators per host"
+                value={ios.maxSimulatorsPerHost}
+                limits={DEVICES_SETTINGS_LIMITS.maxSimulatorsPerHost}
+                disabled={rentDisabled}
+                ctx={ctx}
+                patch={(value) => ({ ios: { maxSimulatorsPerHost: value } })}
+              />
+            </SettingRow>
+          </SettingsFold>
           <SettingRow
             label="Renting Mac hosts"
             description={
               settings.pool.rentWithoutAsking
-                ? `Without asking, up to $${settings.pool.monthlyCapUsd} a month (Fleet below: one switch and cap for every device host).`
-                : "The first iPhone or iPad an agent opens asks you in its chat before renting. “Rent device hosts without asking” under Fleet changes that."
+                ? `Without asking, up to $${settings.pool.monthlyCapUsd} a month. Change it under Fleet.`
+                : "An agent asks you in its chat before renting one. Change it under Fleet."
             }
           />
           <ProfilesRow platform="ios" settings={settings} ctx={ctx} />
@@ -813,7 +849,7 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
       {(enabled || running.length > 0) &&
         (running.length === 0 ? (
           providerReady ? (
-            <EmptyState icon={<Apple size={16} />} title="No Mac host running" description={noMacHostText(hourly).replace(/^No Mac host running — /, "")} className="py-5" />
+            <EmptyState icon={<Apple size={22} />} title="No Mac host running" description={noMacHostText(hourly).replace(/^No Mac host running — /, "")} className="py-5" />
           ) : null
         ) : (
           running.map((host) => <MacHostRow key={host.id} host={host} now={now} destroying={destroying === host.id} onDestroy={setDestroyTarget} />)
@@ -851,34 +887,34 @@ const AgentsSection: React.FC<{ settings: DevicesSettingsValue; ctx: SaveContext
   const openSettings = useAppStore((s) => s.openSettings);
   return (
     <SettingsSection title="Agents">
-      <SettingRow
+      <DeviceToggle
+        id="agents.enabled"
         label="Let agents use devices"
-        icon={<Bot size={14} />}
         description={
           <>
-            Agent chats get the device tools (list, open, drive, screenshot, close) while a platform is on.{" "}
+            Chats get tools to open, drive and screenshot a device.{" "}
             <button
               type="button"
-              className="rounded text-neutral-300 underline underline-offset-2 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+              className="rounded text-neutral-300 underline decoration-neutral-600 underline-offset-2 can-hover:hover:text-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:-my-2.5 coarse:py-2.5"
               onClick={() => openSettings("agent-tools")}
             >
               Agent tools settings
             </button>
           </>
         }
-      >
-        <SettingSwitch id="agents.enabled" label="Let agents use devices" checked={settings.agents.enabled} ctx={ctx} patch={(on) => ({ agents: { enabled: on } })} />
-      </SettingRow>
-      <SettingRow label="Show the device when an agent opens one" description="The right rail opens on the Device panel, unless you closed it for that chat.">
-        <SettingSwitch
-          id="agents.followAgentDevices"
-          label="Show the device when an agent opens one"
-          checked={settings.agents.followAgentDevices}
-          ctx={ctx}
-          patch={(on) => ({ agents: { followAgentDevices: on } })}
-        />
-      </SettingRow>
-      <SettingRow label="Release idle devices after" description="With no agent or viewer activity for this long, a chat's device is released.">
+        checked={settings.agents.enabled}
+        ctx={ctx}
+        patch={(on) => ({ agents: { enabled: on } })}
+      />
+      <DeviceToggle
+        id="agents.followAgentDevices"
+        label="Show the device when an agent opens one"
+        description="Opens the Device panel, unless you closed it for that chat."
+        checked={settings.agents.followAgentDevices}
+        ctx={ctx}
+        patch={(on) => ({ agents: { followAgentDevices: on } })}
+      />
+      <SettingRow label="Release idle devices after" description="When neither the agent nor you have used it for this long.">
         <NumberField
           id="leaseIdleMinutes"
           label="Release idle devices after, in minutes"
@@ -889,7 +925,7 @@ const AgentsSection: React.FC<{ settings: DevicesSettingsValue; ctx: SaveContext
           patch={(value) => ({ leaseIdleMinutes: value })}
         />
       </SettingRow>
-      <SettingRow label="Devices per chat" description="How many devices one chat may hold at once.">
+      <SettingRow label="Devices per chat" description="The most one chat may hold at once.">
         <NumberField
           id="maxLeasesPerChat"
           label="Devices per chat"
@@ -907,9 +943,9 @@ const ToolsSection: React.FC<{ hosts: readonly DeviceHostSummary[] }> = ({ hosts
   const rows = toolRows(hosts);
   const multiHost = new Set(rows.map((row) => row.hostLabel)).size > 1;
   return (
-    <SettingsSection title="Tools" description="The pinned device tools (expo-device-hub, agent-device) each host runs.">
+    <SettingsSection title="Tools" description="What each host runs to drive its devices.">
       {rows.length === 0 ? (
-        <p className="px-4 py-3.5 text-xs text-neutral-500">Shown once the host has been checked.</p>
+        <p className="px-4 py-3 text-xs text-neutral-400">Shown once the host has been checked.</p>
       ) : (
         rows.map((row) => {
           const badge = READINESS_BADGE[row.state];
@@ -917,7 +953,6 @@ const ToolsSection: React.FC<{ hosts: readonly DeviceHostSummary[] }> = ({ hosts
             <SettingRow
               key={row.id}
               label={row.label}
-              icon={<Package size={14} />}
               description={[row.detail, multiHost ? row.hostLabel : null].filter(Boolean).join(" · ") || undefined}
             >
               <Badge tone={badge.tone}>{row.state === "ok" ? "Installed" : badge.text}</Badge>
@@ -930,148 +965,135 @@ const ToolsSection: React.FC<{ hosts: readonly DeviceHostSummary[] }> = ({ hosts
 };
 
 const FleetSection: React.FC<{ settings: DevicesSettingsValue; ctx: SaveContext }> = ({ settings, ctx }) => {
-  const [open, setOpen] = React.useState(false);
+  const placementSave = useSave();
   const poolSummary = useDevicesState((s) => s.pool);
   const pool = settings.pool;
   const L = DEVICES_SETTINGS_LIMITS;
   return (
-    <section className="space-y-3">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="-mx-1 flex items-center gap-1.5 rounded px-1 text-sm font-medium text-neutral-200 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-10"
-      >
-        <ChevronRight size={14} className={cn("text-neutral-500 transition-transform", open && "rotate-90")} aria-hidden />
-        Fleet (preview)
-        <Badge>Phase 2</Badge>
-      </button>
-      {open && (
-        <div className="divide-y divide-neutral-800/80 overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/40">
-          {poolSummary && (
-            <SettingRow
-              label="Pool now"
-              description={`${poolSummary.hosts} host${poolSummary.hosts === 1 ? "" : "s"} · ${poolSummary.capacity.used} of ${poolSummary.capacity.total} devices · ${formatHourlyRate(poolSummary.hourlyUsd)}${poolSummary.queue > 0 ? ` · ${poolSummary.queue} waiting` : ""}`}
-            />
-          )}
-          <SettingRow label="Placement" description={PLACEMENT_HINTS[pool.placement]} stacked>
-            <SegmentedControl<DevicePlacementMode>
-              ariaLabel="Placement"
-              value={pool.placement}
-              options={DEVICE_PLACEMENT_MODES.map((mode) => ({ value: mode, label: PLACEMENT_LABELS[mode] }))}
-              onChange={(mode) => ctx.save("pool.placement", { pool: { placement: mode } })}
-            />
-          </SettingRow>
-          <SettingRow label="Pool provider" description="The box provider pool hosts are rented from; blank: none.">
-            <TextField id="pool.provider" label="Pool provider" value={pool.provider} placeholder="none" ctx={ctx} patch={(value) => ({ pool: { provider: value } })} />
-          </SettingRow>
-          <SettingRow label="Android host size" description="Linux (KVM) size; blank: the provider's default.">
-            <TextField
-              id="pool.androidSize"
-              label="Android host size"
-              value={pool.androidSize}
-              placeholder="provider default"
-              ctx={ctx}
-              patch={(value) => ({ pool: { androidSize: value } })}
-            />
-          </SettingRow>
-          <SettingRow label="Android host lifetime" description="A rented Linux host is destroyed at this age, devices or not.">
-            <NumberField
-              id="pool.androidLifetimeMinutes"
-              label="Android host lifetime in minutes"
-              suffix="min"
-              value={pool.androidLifetimeMinutes}
-              limits={L.lifetimeMinutes}
-              ctx={ctx}
-              patch={(value) => ({ pool: { androidLifetimeMinutes: value } })}
-            />
-          </SettingRow>
-          <SettingRow label="iOS host size" description="macOS size; blank: the Mac host size above.">
-            <TextField id="pool.iosSize" label="iOS host size" value={pool.iosSize} placeholder="same as Mac hosts" ctx={ctx} patch={(value) => ({ pool: { iosSize: value } })} />
-          </SettingRow>
-          <SettingRow label="Most pool hosts">
-            <NumberField id="pool.maxHosts" label="Most pool hosts" value={pool.maxHosts} limits={L.maxHosts} ctx={ctx} patch={(value) => ({ pool: { maxHosts: value } })} />
-          </SettingRow>
-          <SettingRow label="Hourly cap" description="The pool's summed cost per hour.">
-            <NumberField
-              id="pool.maxHourlyUsd"
-              label="Hourly cap in US dollars"
-              prefix="$"
-              suffix="/h"
-              integer={false}
-              value={pool.maxHourlyUsd}
-              limits={L.maxHourlyUsd}
-              ctx={ctx}
-              patch={(value) => ({ pool: { maxHourlyUsd: value } })}
-            />
-          </SettingRow>
-          <SettingRow label="Warm Android hosts" description="Ready hosts kept running for fast opens.">
-            <NumberField
-              id="pool.minWarmHosts.android"
-              label="Warm Android hosts"
-              value={pool.minWarmHosts.android}
-              limits={L.minWarmHosts}
-              ctx={ctx}
-              patch={(value) => ({ pool: { minWarmHosts: { android: value } } })}
-            />
-          </SettingRow>
-          <SettingRow label="Warm iOS hosts">
-            <NumberField
-              id="pool.minWarmHosts.ios"
-              label="Warm iOS hosts"
-              value={pool.minWarmHosts.ios}
-              limits={L.minWarmHosts}
-              ctx={ctx}
-              patch={(value) => ({ pool: { minWarmHosts: { ios: value } } })}
-            />
-          </SettingRow>
-          <SettingRow label="Idle teardown" description="A rented host with no device for this long is destroyed, except warm ones (the same setting as the Mac hosts' Idle teardown).">
-            <NumberField
-              id="pool.idleTeardownMinutes"
-              label="Idle teardown in minutes"
-              suffix="min"
-              value={pool.idleTeardownMinutes}
-              limits={L.idleTeardownMinutes}
-              ctx={ctx}
-              patch={(value) => ({ pool: { idleTeardownMinutes: value } })}
-            />
-          </SettingRow>
-          <SettingRow label="Wait for room" description="How long a request above the caps waits before failing.">
-            <NumberField
-              id="pool.capacityWaitSeconds"
-              label="Wait for room in seconds"
-              suffix="s"
-              value={pool.capacityWaitSeconds}
-              limits={L.capacityWaitSeconds}
-              ctx={ctx}
-              patch={(value) => ({ pool: { capacityWaitSeconds: value } })}
-            />
-          </SettingRow>
-          <SettingRow label="Rent device hosts without asking" description="Mac and Linux hosts alike: within the caps, no approval card.">
-            <SettingSwitch
-              id="pool.rentWithoutAsking"
-              label="Rent device hosts without asking"
-              checked={pool.rentWithoutAsking}
-              ctx={ctx}
-              patch={(on) => ({ pool: { rentWithoutAsking: on } })}
-            />
-          </SettingRow>
-          <SettingRow label="Monthly cap" description="This month's device-host spend, plus what running hosts are committed to, plus a new host's whole time limit. Above it, renting asks again.">
-            <NumberField
-              id="pool.monthlyCapUsd"
-              label="Monthly cap in US dollars"
-              prefix="$"
-              integer={false}
-              value={pool.monthlyCapUsd}
-              limits={L.monthlyCapUsd}
-              disabled={!pool.rentWithoutAsking}
-              ctx={ctx}
-              patch={(value) => ({ pool: { monthlyCapUsd: value } })}
-            />
-          </SettingRow>
-        </div>
-      )}
-    </section>
+    <SettingsSection>
+      <SettingsFold label="Fleet (preview)" description="Rent hosts as a pool, with caps on how many and how much.">
+        {poolSummary && (
+          <SettingRow
+            label="Pool now"
+            description={`${poolSummary.hosts} host${poolSummary.hosts === 1 ? "" : "s"} · ${poolSummary.capacity.used} of ${poolSummary.capacity.total} devices · ${formatHourlyRate(poolSummary.hourlyUsd)}${poolSummary.queue > 0 ? ` · ${poolSummary.queue} waiting` : ""}`}
+          />
+        )}
+        <SettingRow label="Placement" description={PLACEMENT_HINTS[pool.placement]} save={placementSave.state} stacked>
+          <SegmentedControl<DevicePlacementMode>
+            ariaLabel="Placement"
+            value={pool.placement}
+            options={DEVICE_PLACEMENT_MODES.map((mode) => ({ value: mode, label: PLACEMENT_LABELS[mode] }))}
+            onChange={(mode) => placementSave.run(() => ctx.save("pool.placement", { pool: { placement: mode } }))}
+          />
+        </SettingRow>
+        <SettingRow label="Pool provider" description="The box provider pool hosts are rented from; blank: none.">
+          <TextField id="pool.provider" label="Pool provider" value={pool.provider} placeholder="none" ctx={ctx} patch={(value) => ({ pool: { provider: value } })} />
+        </SettingRow>
+        <SettingRow label="Android host size" description="Linux (KVM) size; blank: the provider's default.">
+          <TextField
+            id="pool.androidSize"
+            label="Android host size"
+            value={pool.androidSize}
+            placeholder="provider default"
+            ctx={ctx}
+            patch={(value) => ({ pool: { androidSize: value } })}
+          />
+        </SettingRow>
+        <SettingRow label="Android host lifetime" description="A rented Linux host is destroyed at this age, devices or not.">
+          <NumberField
+            id="pool.androidLifetimeMinutes"
+            label="Android host lifetime in minutes"
+            suffix="min"
+            value={pool.androidLifetimeMinutes}
+            limits={L.lifetimeMinutes}
+            ctx={ctx}
+            patch={(value) => ({ pool: { androidLifetimeMinutes: value } })}
+          />
+        </SettingRow>
+        <SettingRow label="iOS host size" description="macOS size; blank: the Mac host size above.">
+          <TextField id="pool.iosSize" label="iOS host size" value={pool.iosSize} placeholder="same as Mac hosts" ctx={ctx} patch={(value) => ({ pool: { iosSize: value } })} />
+        </SettingRow>
+        <SettingRow label="Most pool hosts">
+          <NumberField id="pool.maxHosts" label="Most pool hosts" value={pool.maxHosts} limits={L.maxHosts} ctx={ctx} patch={(value) => ({ pool: { maxHosts: value } })} />
+        </SettingRow>
+        <SettingRow label="Hourly cap" description="The pool's summed cost per hour.">
+          <NumberField
+            id="pool.maxHourlyUsd"
+            label="Hourly cap in US dollars"
+            prefix="$"
+            suffix="/h"
+            integer={false}
+            value={pool.maxHourlyUsd}
+            limits={L.maxHourlyUsd}
+            ctx={ctx}
+            patch={(value) => ({ pool: { maxHourlyUsd: value } })}
+          />
+        </SettingRow>
+        <SettingRow label="Warm Android hosts" description="Ready hosts kept running for fast opens.">
+          <NumberField
+            id="pool.minWarmHosts.android"
+            label="Warm Android hosts"
+            value={pool.minWarmHosts.android}
+            limits={L.minWarmHosts}
+            ctx={ctx}
+            patch={(value) => ({ pool: { minWarmHosts: { android: value } } })}
+          />
+        </SettingRow>
+        <SettingRow label="Warm iOS hosts">
+          <NumberField
+            id="pool.minWarmHosts.ios"
+            label="Warm iOS hosts"
+            value={pool.minWarmHosts.ios}
+            limits={L.minWarmHosts}
+            ctx={ctx}
+            patch={(value) => ({ pool: { minWarmHosts: { ios: value } } })}
+          />
+        </SettingRow>
+        <SettingRow label="Idle teardown" description="A rented host with no device for this long is destroyed, except warm ones. The same setting as under iPhone and iPad.">
+          <NumberField
+            id="pool.idleTeardownMinutes"
+            label="Idle teardown in minutes"
+            suffix="min"
+            value={pool.idleTeardownMinutes}
+            limits={L.idleTeardownMinutes}
+            ctx={ctx}
+            patch={(value) => ({ pool: { idleTeardownMinutes: value } })}
+          />
+        </SettingRow>
+        <SettingRow label="Wait for room" description="How long a request above the caps waits before failing.">
+          <NumberField
+            id="pool.capacityWaitSeconds"
+            label="Wait for room in seconds"
+            suffix="s"
+            value={pool.capacityWaitSeconds}
+            limits={L.capacityWaitSeconds}
+            ctx={ctx}
+            patch={(value) => ({ pool: { capacityWaitSeconds: value } })}
+          />
+        </SettingRow>
+        <DeviceToggle
+          id="pool.rentWithoutAsking"
+          label="Rent device hosts without asking"
+          description="Within the caps, for Mac and Linux hosts alike."
+          checked={pool.rentWithoutAsking}
+          ctx={ctx}
+          patch={(on) => ({ pool: { rentWithoutAsking: on } })}
+        />
+        <SettingRow label="Monthly cap" description="Counts this month's spend and all the time running and new hosts are booked for. Above it, renting asks again.">
+          <NumberField
+            id="pool.monthlyCapUsd"
+            label="Monthly cap in US dollars"
+            prefix="$"
+            integer={false}
+            value={pool.monthlyCapUsd}
+            limits={L.monthlyCapUsd}
+            disabled={!pool.rentWithoutAsking}
+            ctx={ctx}
+            patch={(value) => ({ pool: { monthlyCapUsd: value } })}
+          />
+        </SettingRow>
+      </SettingsFold>
+    </SettingsSection>
   );
 };
 
@@ -1097,12 +1119,9 @@ export const DevicesSettings: React.FC = () => {
     () => ({
       saving,
       save: (key, patch) => {
-        if (!api) return;
+        if (!api) return Promise.resolve();
         setSaving(key);
-        setError(null);
-        void updateDevicesSettings(api, patch)
-          .catch((err) => setError(boxesErrorText(err)))
-          .finally(() => setSaving((current) => (current === key ? null : current)));
+        return updateDevicesSettings(api, patch).finally(() => setSaving((current) => (current === key ? null : current)));
       }
     }),
     [api, saving]
@@ -1111,18 +1130,17 @@ export const DevicesSettings: React.FC = () => {
   if (!enabled) {
     return (
       <SettingsPage title="Devices" description="iOS simulators and Android emulators beside your chats.">
-        <Notice
-          tone="info"
+        <EmptyState
+          icon={<Smartphone size={22} />}
           title="Device simulators is off"
+          description="Turn the plugin on, and agents can open an iPhone or an Android phone beside your chat."
           action={
-            // The same affordance as Machines' "Open Plugins".
-            <Button size="sm" variant="outline" onClick={() => openSettings("plugins")}>
+            <Button size="sm" onClick={() => openSettings("plugins")}>
               Open Plugins
             </Button>
           }
-        >
-          Turn the plugin on in Settings → Plugins to run devices.
-        </Notice>
+          className="py-14"
+        />
       </SettingsPage>
     );
   }
@@ -1130,16 +1148,16 @@ export const DevicesSettings: React.FC = () => {
   const localHost = hosts.find((host) => host.kind === "local" && host.platforms.includes("android"));
 
   return (
-    <SettingsPage title="Devices" description="iOS simulators and Android emulators beside your chats; agents drive them and you watch live.">
+    <SettingsPage title="Devices" description="iOS simulators and Android emulators beside your chats.">
+      {error && <Notice tone="danger" title="Could not load the device settings">{error}</Notice>}
       <SimulatorMachinesSection onMachines={() => openSettings("machines")} />
-      {error && <Notice tone="danger">{error}</Notice>}
       {!settings ? (
-        <Notice tone="info">Loading…</Notice>
+        !error && <RowsSkeleton rows={6} icon label="Loading device settings" />
       ) : (
         <>
           <HostsSection hosts={hosts} settings={settings} />
-          <AndroidSection settings={settings} host={localHost} ctx={ctx} onError={setError} />
-          <IosSection settings={settings} hosts={hosts} ctx={ctx} onError={setError} />
+          <AndroidSection settings={settings} host={localHost} ctx={ctx} />
+          <IosSection settings={settings} hosts={hosts} ctx={ctx} />
           <AgentsSection settings={settings} ctx={ctx} />
           <ToolsSection hosts={hosts} />
           <FleetSection settings={settings} ctx={ctx} />

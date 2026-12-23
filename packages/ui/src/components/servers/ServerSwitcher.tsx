@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Check, Plus, Server, Trash2 } from "lucide-react";
+import { Check, ChevronsUpDown, Plus, Trash2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import {
   AdaptiveMenu,
@@ -18,9 +18,17 @@ import type { ConnectionStatus } from "../../types";
 
 const STATUS_COLOR: Record<ConnectionStatus, string> = {
   connected: "bg-ok",
-  connecting: "bg-neutral-500 animate-pulse",
-  disconnected: "bg-neutral-700",
+  connecting: "bg-warn animate-pulse motion-reduce:animate-none",
+  disconnected: "bg-neutral-600",
   error: "bg-danger-500"
+};
+
+/** Said beside the name whenever the dot alone would be a riddle. */
+const STATUS_TEXT: Record<ConnectionStatus, string | null> = {
+  connected: null,
+  connecting: "Connecting…",
+  disconnected: "Offline",
+  error: "No connection"
 };
 
 /**
@@ -41,7 +49,7 @@ const RemoveServerButton: React.FC<{ onRequest: () => void }> = ({ onRequest }) 
       // a landscape phone's desktop dropdown included.
       className={cn(
         "mx-1 flex h-8 w-8 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors",
-        "hover:bg-neutral-800 hover:text-danger focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:w-10",
+        "can-hover:hover:bg-neutral-800 can-hover:hover:text-danger focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:h-10 coarse:w-10",
         "md:can-hover:opacity-0 md:can-hover:group-hover:opacity-100 md:can-hover:group-focus-within:opacity-100"
       )}
       onClick={() => {
@@ -88,18 +96,29 @@ export const ServerSwitcher: React.FC = () => {
     void select(id);
   };
 
+  const statusText = STATUS_TEXT[status];
   const trigger = (
-    <span className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-left transition-colors can-hover:hover:bg-neutral-800/60 active:bg-neutral-800/60 coarse:py-2.5 short:coarse:py-2">
-      <span className={cn("h-2 w-2 shrink-0 rounded-full", STATUS_COLOR[status])} />
-      <span className="flex-1 truncate text-xs text-neutral-300" title={active?.name ?? "No server"}>
-        {active?.name ?? "No server"}
+    <span className="flex h-8 w-full min-w-0 items-center gap-2.5 rounded-md pl-2 pr-1 text-left text-neutral-200 transition-colors duration-150 can-hover:hover:bg-neutral-800/60 can-hover:hover:text-neutral-50 active:bg-neutral-800/60 coarse:h-11">
+      <span className="flex w-4 shrink-0 justify-center">
+        <span className={cn("h-2 w-2 rounded-full transition-colors duration-200", STATUS_COLOR[status])} />
       </span>
-      <Server size={13} className="shrink-0 text-neutral-600" />
+      {/* The name first: what does not fit beside it wraps out of the line. */}
+      <span className="flex h-5 min-w-0 flex-1 flex-wrap items-center gap-x-1.5 overflow-hidden">
+        <span className="max-w-full truncate text-ui font-medium" title={active?.name ?? "No server"}>
+          {active?.name ?? "No server"}
+        </span>
+        {statusText && (
+          <span className={cn("shrink-0 text-xs leading-5", status === "error" ? "text-danger" : "text-neutral-500")}>{statusText}</span>
+        )}
+        <span aria-hidden className="flex h-5 shrink-0 items-center text-neutral-500">
+          <ChevronsUpDown size={13} />
+        </span>
+      </span>
     </span>
   );
 
   return (
-    <div className="flex items-center gap-1 border-t border-neutral-800 p-2 short:py-1">
+    <div className="flex shrink-0 items-center gap-1 p-2 short:py-1">
       <div className="min-w-0 flex-1">
         <AdaptiveMenu trigger={trigger} width="w-64" title="Servers" triggerClassName="w-full">
           {/* The phone's bottom sheet already carries the "Servers" title. */}

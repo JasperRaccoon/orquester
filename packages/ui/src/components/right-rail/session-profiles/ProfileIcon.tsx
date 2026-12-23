@@ -13,7 +13,7 @@ export const PROFILE_ICON_PRESETS = ["🧰", "💻", "🎬", "🔬", "✍️", "
 
 export const ProfileIcon: React.FC<{
   icon?: string | undefined;
-  /** The Global card and menu row. */
+  /** The Global row and menu row. */
   global?: boolean;
   size?: "sm" | "md" | "lg";
   className?: string;
@@ -24,8 +24,8 @@ export const ProfileIcon: React.FC<{
     <span
       aria-hidden
       className={cn(
-        "flex shrink-0 items-center justify-center overflow-hidden rounded-lg leading-none",
-        size === "sm" ? "rounded-md" : "bg-neutral-800/80 ring-1 ring-neutral-700/60",
+        "flex shrink-0 items-center justify-center overflow-hidden rounded-md leading-none",
+        size !== "sm" && "bg-neutral-800",
         "text-neutral-300",
         box,
         className

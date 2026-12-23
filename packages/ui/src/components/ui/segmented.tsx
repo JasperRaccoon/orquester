@@ -1,6 +1,7 @@
 import React from "react";
 import { cn } from "../../lib/cn";
 import { Glide } from "./glide";
+import { useTooltip } from "./tooltip";
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -44,32 +45,53 @@ export function Segmented<T extends string>({
       )}
     >
       <Glide active={value} className="bg-neutral-700/80 shadow-sm [[data-mode=light]_&]:bg-neutral-950" />
-      {options.map((option) => {
-        const active = option.value === value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            aria-pressed={active}
-            aria-label={option.iconOnly ? option.label : undefined}
-            title={option.iconOnly ? option.label : undefined}
-            disabled={option.disabled}
-            data-glide={active ? "" : undefined}
-            onClick={() => onChange(option.value)}
-            className={cn(
-              "relative inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md font-medium transition-colors duration-150",
-              "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40",
-              size === "sm" ? "h-6 text-xs coarse:h-9" : "h-7 text-ui coarse:h-9",
-              option.iconOnly ? "aspect-square" : size === "sm" ? "px-2" : "px-3",
-              fill && "flex-1",
-              active ? "text-neutral-50" : "text-neutral-400 can-hover:hover:text-neutral-200"
-            )}
-          >
-            {option.icon}
-            {option.iconOnly ? null : <span className="truncate">{option.label}</span>}
-          </button>
-        );
-      })}
+      {options.map((option) => (
+        <SegmentedButton
+          key={option.value}
+          option={option}
+          active={option.value === value}
+          size={size}
+          fill={fill}
+          onSelect={() => onChange(option.value)}
+        />
+      ))}
     </div>
   );
 }
+
+const SegmentedButton: React.FC<{
+  option: SegmentedOption<string>;
+  active: boolean;
+  size: "sm" | "default";
+  fill: boolean;
+  onSelect: () => void;
+}> = ({ option, active, size, fill, onSelect }) => {
+  const name = option.iconOnly ? option.label : "";
+  const { hovered, handlers, tip } = useTooltip<HTMLButtonElement>({ label: name });
+  return (
+    <>
+      <button
+        type="button"
+        aria-pressed={active}
+        aria-label={name || undefined}
+        title={hovered ? undefined : name || undefined}
+        disabled={option.disabled}
+        data-glide={active ? "" : undefined}
+        onClick={onSelect}
+        {...handlers}
+        className={cn(
+          "relative inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md font-medium transition-colors duration-150",
+          "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40",
+          size === "sm" ? "h-6 text-xs coarse:h-9 coarse:text-ui" : "h-7 text-ui coarse:h-9",
+          option.iconOnly ? "aspect-square coarse:w-10" : size === "sm" ? "px-2 coarse:px-3" : "px-3",
+          fill && "flex-1",
+          active ? "text-neutral-50" : "text-neutral-400 can-hover:hover:text-neutral-200"
+        )}
+      >
+        {option.icon}
+        {option.iconOnly ? null : <span className="truncate">{option.label}</span>}
+      </button>
+      {tip}
+    </>
+  );
+};

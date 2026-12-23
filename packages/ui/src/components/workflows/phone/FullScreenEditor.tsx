@@ -14,6 +14,7 @@ import { Check } from "lucide-react";
 import { useOpenLayer } from "../../../hooks/use-open-layer";
 import { KEYBOARD_SURFACE_PROPS } from "../../../lib/keyboard-surfaces";
 import { pushBackClose } from "../../../lib/back-close";
+import { Button } from "../../ui/button";
 import { KeyBar } from "./KeyBar";
 import { PhoneLayoutContext } from "./phone-context";
 import { useVisualViewportBox } from "./use-visual-viewport";
@@ -82,19 +83,15 @@ const Frame: React.FC<FullScreenEditorProps> = ({ open, onClose, title, subtitle
             {title}
           </div>
           {subtitle ? (
-            <div className="truncate text-xs text-neutral-500" title={typeof subtitle === "string" ? subtitle : undefined}>
+            <div className="truncate text-xs text-neutral-400" title={typeof subtitle === "string" ? subtitle : undefined}>
               {subtitle}
             </div>
           ) : null}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="-mr-1 inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-neutral-100 px-4 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-50 active:bg-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950"
-        >
+        <Button type="button" onClick={onClose} className="-mr-1 h-10 shrink-0 px-4 text-sm">
           <Check size={15} aria-hidden />
           Done
-        </button>
+        </Button>
       </div>
       <PhoneLayoutContext.Provider value={true}>
         <div className="wf-fullscreen-editor min-h-0 flex-1 overflow-hidden" onKeyDown={(event) => event.stopPropagation()}>

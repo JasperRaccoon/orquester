@@ -6,16 +6,17 @@ import {
   KeyRound,
   ListTodo,
   Pencil,
+  Plus,
   RotateCcw,
   Trash2,
   Workflow as WorkflowIcon
 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
-import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "../ui";
+import { ConfirmDialog, ContextMenu, Skeleton, type ContextMenuItem } from "../ui";
 import { NewItemInput } from "./NewItemInput";
 import { ArchivedFooter } from "./ArchivedFooter";
-import { RowActionsButton } from "./parts";
+import { ROW, ROW_BUTTON, ROW_ICON, ROW_IDLE, ROW_ROOM, ROW_SELECTED, ROW_TRAILING, RowActions, RowActionsButton } from "./parts";
 import { RepoGroupSection } from "./RepoGroupSection";
 import type { NewProjectPreset } from "./NewProjectModal";
 import { useAppStore } from "../../store/app";
@@ -42,16 +43,17 @@ import { ApiError } from "../../lib/api-client";
 export type InlineCreate = "folder" | "todo" | null;
 
 /**
- * One project row inside a workspace. The open project reads as selected: a
- * raised row with an accent bar on its left edge.
+ * One project row inside a workspace; the open project is the filled one.
  */
 export const ProjectRow: React.FC<{
   project: ProjectSummary;
   active: boolean;
   tempMarker: boolean;
+  /** Under a repo group's heading. */
+  grouped?: boolean;
   onOpen: () => void;
   onMenu?: (at: { x: number; y: number }) => void;
-}> = ({ project, active, tempMarker, onOpen, onMenu }) => {
+}> = ({ project, active, tempMarker, grouped = false, onOpen, onMenu }) => {
   // Secret files (spec §7): a key badge only while one of its files needs attention.
   const secretsOn = useSecretFilesEnabled();
   const secrets = useProjectSecretFiles(secretsOn ? project.path : undefined);
@@ -63,27 +65,20 @@ export const ProjectRow: React.FC<{
   const press = useLongPress((point) => onMenu?.(point));
   return (
     <>
-    <div
-      {...(onMenu ? press : {})}
-      className={cn(
-        "group relative flex items-center rounded-lg transition-colors",
-        LONG_PRESS_SURFACE,
-        active
-          ? "bg-neutral-800 text-neutral-50"
-          : "text-neutral-300 hover:bg-neutral-800/60 hover:text-neutral-100"
-      )}
-    >
-      {active && (
-        <span aria-hidden className="absolute -left-1.5 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full bg-neutral-400" />
-      )}
+    <div {...(onMenu ? press : {})} className={cn(ROW, LONG_PRESS_SURFACE, active ? ROW_SELECTED : ROW_IDLE)}>
       <button
         type="button"
         onClick={onOpen}
         aria-current={active ? "page" : undefined}
         title={project.name}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-ui focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2.5"
+        className={cn(ROW_BUTTON, onMenu && ROW_ROOM, "h-8 coarse:h-11", active && "font-medium")}
       >
-        <Box size={15} className={cn("shrink-0", active ? "text-neutral-300" : "text-neutral-500")} />
+        {/* Inside a repo's group the guide line says it is one of its clones: the name gets the room. */}
+        {!grouped && (
+          <span className={cn(ROW_ICON, active ? "text-neutral-300" : "text-neutral-500")}>
+            <Box size={14} aria-hidden />
+          </span>
+        )}
         {/* boxes: the name keeps at least 40% of the row; the badge's detail truncates first. */}
         <span className={cn("min-w-0 flex-1 truncate", boxView && "min-w-[40%]", boxDestroyed && "text-neutral-500 line-through")}>
           {project.name}
@@ -93,18 +88,23 @@ export const ProjectRow: React.FC<{
           <span
             title="Temporary project of a workflow run"
             aria-label="Temporary project of a workflow run"
-            className="shrink-0 text-neutral-500"
+            role="img"
+            className={cn("shrink-0 text-neutral-500", ROW_TRAILING)}
           >
             <WorkflowIcon size={12} aria-hidden />
           </span>
         ) : null}
         {secretBadge ? (
-          <span title={secretBadge.title} aria-label={secretBadge.title} role="img" className="shrink-0 text-warn">
+          <span title={secretBadge.title} aria-label={secretBadge.title} role="img" className={cn("shrink-0 text-warn", ROW_TRAILING)}>
             <KeyRound size={12} aria-hidden />
           </span>
         ) : null}
       </button>
-      {onMenu && <RowActionsButton label={`Actions for ${project.name}`} onOpen={onMenu} />}
+      {onMenu && (
+        <RowActions>
+          <RowActionsButton label={`Actions for ${project.name}`} onOpen={onMenu} />
+        </RowActions>
+      )}
     </div>
     {boxView ? <ProjectConfigChanges view={boxView} projectName={project.name} /> : null}
     </>
@@ -122,8 +122,9 @@ export const WorkspaceProjects: React.FC<{
   workspace: string;
   creating: InlineCreate;
   onCreatingDone: () => void;
+  onNewProject: () => void;
   onCloneRepo?: (preset: NewProjectPreset) => void;
-}> = ({ workspace, creating, onCreatingDone, onCloneRepo }) => {
+}> = ({ workspace, creating, onCreatingDone, onNewProject, onCloneRepo }) => {
   const currentProject = useAppStore((s) => s.currentProject);
   const projects = useAppStore((s) => s.projects);
   const loading = useAppStore((s) => s.projectsLoading);
@@ -178,12 +179,13 @@ export const WorkspaceProjects: React.FC<{
     .filter((t) => t.scope === "workspace" && t.refKey === workspace)
     .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
 
-  const renderRow = (project: ProjectSummary) => (
+  const renderRow = (project: ProjectSummary, grouped: boolean) => (
     <ProjectRow
       key={project.path}
       project={project}
       active={project.path === currentProject?.path}
       tempMarker={isWorkflowTempProject(project, tempProjects)}
+      grouped={grouped}
       onOpen={() => openProject(project)}
       onMenu={(at) => setMenu({ ...at, project })}
     />
@@ -240,7 +242,8 @@ export const WorkspaceProjects: React.FC<{
   ];
 
   return (
-    <div className="space-y-px pl-6 pr-1.5">
+    // The guide drops from the middle of the workspace's chevron.
+    <div className="relative space-y-px pb-2 pl-[1.625rem] before:absolute before:bottom-2 before:left-4 before:top-0.5 before:w-px before:bg-neutral-800">
       {creating === "folder" && (
         <NewItemInput
           placeholder="folder-name"
@@ -253,18 +256,29 @@ export const WorkspaceProjects: React.FC<{
       )}
 
       {loading && visibleProjects.length === 0 && (
-        <div role="status" aria-label="Loading projects" className="space-y-1 py-1">
-          <div className="h-7 animate-pulse rounded-lg bg-neutral-800/50 motion-reduce:animate-none" />
-          <div className="h-7 w-3/4 animate-pulse rounded-lg bg-neutral-800/40 motion-reduce:animate-none" />
+        <div role="status" aria-label="Loading projects" className="animate-pulse space-y-px px-2 motion-reduce:animate-none">
+          {["w-3/5", "w-2/5"].map((width) => (
+            <div key={width} className="flex h-8 items-center gap-2.5 coarse:h-11">
+              <Skeleton className="h-4 w-4 shrink-0" />
+              <Skeleton className={width} />
+            </div>
+          ))}
         </div>
       )}
       {!loading && visibleProjects.length === 0 && creating !== "folder" && (
-        <p className="px-2 py-1.5 text-xs text-neutral-500">
-          No projects yet. Add one from the Workspaces + menu.
-        </p>
+        <button
+          type="button"
+          onClick={onNewProject}
+          className={cn(ROW, ROW_BUTTON, "h-8 w-full text-neutral-400 can-hover:hover:bg-neutral-800/50 can-hover:hover:text-neutral-100 active:bg-neutral-800/70 focus-visible:ring-2 focus-visible:ring-accent coarse:h-11")}
+        >
+          <span className={ROW_ICON}>
+            <Plus size={14} aria-hidden />
+          </span>
+          Add the first project
+        </button>
       )}
       {groups.length > 0 && (
-        <div className="divide-y divide-neutral-800/60">
+        <div className="space-y-px">
           {groups.map((group) => {
             const cloneUrl = group.cloneUrl;
             return (
@@ -278,7 +292,7 @@ export const WorkspaceProjects: React.FC<{
                     : undefined
                 }
               >
-                {group.projects.map(renderRow)}
+                {group.projects.map((project) => renderRow(project, true))}
               </RepoGroupSection>
             );
           })}
@@ -286,17 +300,12 @@ export const WorkspaceProjects: React.FC<{
       )}
 
       {other.length > 0 && (
-        <div className={cn(groups.length > 0 && "pt-1")}>
+        <div>
           {/* "Other" only reads right after the repo groups or above the to-do lists. */}
           {(groups.length > 0 || creating === "todo" || todoLists.length > 0) && (
-            <div className="flex items-center gap-2 px-2 pb-1 pt-1.5">
-              <span className="text-micro font-semibold text-neutral-500">
-                Other projects
-              </span>
-              <span aria-hidden className="h-px flex-1 bg-neutral-800/80" />
-            </div>
+            <p className="px-2 pb-1 pt-2 text-xs text-neutral-500">Other projects</p>
           )}
-          <div className="space-y-px">{other.map(renderRow)}</div>
+          <div className="space-y-px">{other.map((project) => renderRow(project, false))}</div>
         </div>
       )}
 
@@ -330,33 +339,32 @@ export const WorkspaceProjects: React.FC<{
                 key={todo.id}
                 data-todo-row={todo.id}
                 {...todoPress}
-                className={cn(
-                  "group flex items-center rounded-lg text-neutral-300 transition-colors hover:bg-neutral-800/60 hover:text-neutral-100",
-                  LONG_PRESS_SURFACE
-                )}
+                className={cn(ROW, LONG_PRESS_SURFACE, ROW_IDLE)}
               >
                 <button
                   type="button"
                   onClick={() => openTodo(todo)}
                   title={todo.name}
-                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-ui focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2.5"
+                  className={cn(ROW_BUTTON, ROW_ROOM, "h-8 coarse:h-11")}
                 >
-                  <ListTodo size={15} className="shrink-0 text-neutral-500" />
+                  <span className={cn(ROW_ICON, "text-neutral-500")}>
+                    <ListTodo size={14} aria-hidden />
+                  </span>
                   <span className="min-w-0 flex-1 truncate">{todo.name}</span>
                 </button>
-                <RowActionsButton
-                  label={`Actions for ${todo.name}`}
-                  onOpen={(at) => setTodoMenu({ ...at, todo })}
-                />
+                <RowActions>
+                  <RowActionsButton
+                    label={`Actions for ${todo.name}`}
+                    onOpen={(at) => setTodoMenu({ ...at, todo })}
+                  />
+                </RowActions>
               </div>
             )
           )}
         </div>
       )}
 
-      <div className="pt-1">
-        <ArchivedFooter scope="projects" />
-      </div>
+      <ArchivedFooter scope="projects" />
 
       {menu && (
         <ContextMenu

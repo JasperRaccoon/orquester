@@ -19,9 +19,9 @@ import { EditorEnvContext, useEditorEnv, type EditorEnv } from "./env";
 import { EditorFrame } from "./EditorFrame";
 import { EditorShell } from "./EditorShell";
 import { isAbort, profileError } from "./errors";
-import { Banner, SmallButton } from "./fields";
+import { Banner, DetailList, Hint, SmallButton } from "./fields";
 import { HookEditor } from "./HookEditor";
-import { Progress } from "./ImportSources";
+import { FormLoading } from "./ImportSources";
 import { InstructionsEditor } from "./InstructionsEditor";
 import { agentLabel, EDITOR_PHONE_QUERY, kindTitle, type EditorVariant } from "./layout.logic";
 import { MarkdownCreateEditor, MarkdownEditEditor } from "./MarkdownEditor";
@@ -156,7 +156,7 @@ const EditLoader: React.FC<{ itemId: string }> = ({ itemId }) => {
     return (
       <EditorShell title="Edit" primary={null} cancelLabel="Close">
         {load.status === "loading" ? (
-          <Progress label="Reading the item…" />
+          <FormLoading label="Reading the item" />
         ) : (
           <Banner
             tone="error"
@@ -221,15 +221,8 @@ const ReadOnlyDetail: React.FC<{ detail: ProfileItemDetail }> = ({ detail }) => 
         : "This item is not editable here.";
   return (
     <EditorShell title={detail.item.name} primary={null} cancelLabel="Close">
-      <Banner tone="info">{why}</Banner>
-      <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
-        {rows.map(([label, value]) => (
-          <React.Fragment key={label}>
-            <dt className="text-neutral-500">{label}</dt>
-            <dd className="min-w-0 text-neutral-200 [overflow-wrap:anywhere]">{value}</dd>
-          </React.Fragment>
-        ))}
-      </dl>
+      <DetailList rows={rows} />
+      <Hint>{why}</Hint>
     </EditorShell>
   );
 };

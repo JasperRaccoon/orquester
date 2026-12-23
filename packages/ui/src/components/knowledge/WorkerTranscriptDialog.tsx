@@ -24,9 +24,9 @@ export const WorkerTranscriptDialog: React.FC<{ sessionId: string | null; onClos
   <Modal open={sessionId !== null} onClose={onClose} className="h-[85dvh] flex-col">
     {sessionId !== null && (
       <>
-        <header className="flex shrink-0 items-center gap-2 border-b border-neutral-800 px-4 py-2.5">
+        <header className="flex shrink-0 items-center gap-2 border-b border-neutral-800/70 px-4 py-3">
           <div className="min-w-0 flex-1">
-            <h2 className="text-sm font-medium text-neutral-100">Worker transcript</h2>
+            <h2 className="text-read font-semibold text-neutral-50">Worker transcript</h2>
             <code className="block select-all break-all font-mono text-micro text-neutral-500">{sessionId}</code>
           </div>
           <ModalCloseButton onClose={onClose} />
@@ -42,7 +42,7 @@ const WorkerTranscript: React.FC<{ sessionId: string }> = ({ sessionId }) => {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col bg-neutral-950">
       {slice.connection === "gone" && (
-        <p className="shrink-0 border-b border-neutral-800 px-4 py-2 text-xs text-neutral-500">
+        <p className="shrink-0 border-b border-neutral-800/70 px-4 py-2 text-xs text-neutral-400">
           This worker chat has closed; only what was already loaded is shown.
         </p>
       )}

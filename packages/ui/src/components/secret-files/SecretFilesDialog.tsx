@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, GitCompare, KeyRound, Loader2, Plus, RotateCcw, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, GitCompare, Loader2, Plus, RotateCcw, Trash2, Upload } from "lucide-react";
 
 import {
   secretFilePathProblem,
@@ -25,7 +25,7 @@ import {
   vaultKey,
   type SecretFilesAdminApi
 } from "../../lib/secret-files/store";
-import { Button, ConfirmDialog, Input, Modal, ModalCloseButton } from "../ui";
+import { Badge, Button, ConfirmDialog, Input, Modal, ModalCloseButton, SkeletonRows } from "../ui";
 import { SecretFileCompareModal } from "./SecretFileCompareModal";
 import { expectedContent } from "./drift.logic";
 import {
@@ -135,20 +135,33 @@ const spinner = <Loader2 size={13} className="animate-spin motion-reduce:animate
 
 const ErrorLine: React.FC<{ error: string | null }> = ({ error }) =>
   error === null ? null : (
-    <p role="alert" className="flex items-start gap-1.5 text-xs text-danger-300">
-      <AlertTriangle size={13} className="mt-px shrink-0" aria-hidden />
+    <p role="alert" className="flex items-start gap-2 rounded-lg bg-danger-soft/40 px-3 py-2 text-xs leading-5 text-danger-300">
+      <AlertTriangle size={14} className="mt-[3px] shrink-0" aria-hidden />
       <span>{error}</span>
     </p>
   );
 
 const Section: React.FC<{ title: string; hint?: string; children: React.ReactNode }> = ({ title, hint, children }) => (
-  <section className="space-y-2">
+  <section className="space-y-2.5">
     <div>
-      <h3 className="text-xs font-semibold text-neutral-400">{title}</h3>
-      {hint && <p className="mt-0.5 text-xs text-neutral-500">{hint}</p>}
+      <h3 className="text-ui font-medium text-neutral-100">{title}</h3>
+      {hint && <p className="mt-0.5 text-xs text-neutral-400">{hint}</p>}
     </div>
     {children}
   </section>
+);
+
+/** A list whose rows are told apart by a hairline, never a box each. */
+/** A row's buttons: beside its text, or together on a line of their own where there is no room. */
+const ACTIONS = "flex flex-wrap items-center gap-1.5";
+const ROWS = "divide-y divide-neutral-800 border-y border-neutral-800";
+
+/** The shape of the dialog's rows, on their way. */
+const Loading: React.FC<{ children: string }> = ({ children }) => (
+  <div>
+    <p className="text-xs text-neutral-400">{children}</p>
+    <SkeletonRows rows={3} label={children} className="-mx-2 mt-2" />
+  </div>
 );
 
 const absoluteTime = (iso: string): string => {
@@ -189,20 +202,17 @@ const SecretFilesDialogBody: React.FC<{
 
   return (
     <div className="flex max-h-[90dvh] w-full flex-col">
-      <div className="flex items-center gap-3 border-b border-neutral-800 px-4 py-3 sm:px-5">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-neutral-800 text-neutral-300">
-          <KeyRound size={15} aria-hidden />
-        </span>
+      <div className="flex shrink-0 items-start gap-3 px-4 pb-3 pt-4 sm:px-6 sm:pt-5">
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-medium text-neutral-100" title={repoLabel}>
-            Secret files — {repoLabel}
-          </h2>
-          <p className="truncate text-xs text-neutral-500">Workspace {workspace}</p>
+          <h2 className="text-title font-semibold text-neutral-50">Secret files</h2>
+          <p className="truncate text-ui text-neutral-400" title={`${repoLabel} in ${workspace}`}>
+            {repoLabel} <span className="text-neutral-500">in {workspace}</span>
+          </p>
         </div>
         <ModalCloseButton onClose={onClose} />
       </div>
       {/* A finger gets taller buttons and option rows; the dense mouse layout is unchanged. */}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5 coarse:[&_button]:min-h-9">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-5 sm:px-6 coarse:[&_button]:min-h-9">
         {vault ? (
           <ManageView api={api} vault={vault} repoLabel={repoLabel} />
         ) : checked ? (
@@ -210,15 +220,12 @@ const SecretFilesDialogBody: React.FC<{
         ) : checkError !== null ? (
           <div className="space-y-3">
             <ErrorLine error={checkError} />
-            <Button variant="outline" size="sm" onClick={() => setAttempt((n) => n + 1)}>
+            <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>
               Try again
             </Button>
           </div>
         ) : (
-          <p role="status" className="flex items-center gap-2 text-xs text-neutral-400">
-            {spinner}
-            Loading…
-          </p>
+          <Loading>Loading…</Loading>
         )}
       </div>
     </div>
@@ -245,13 +252,13 @@ const SourcePicker: React.FC<{
   const rows = keyTable(candidate);
   const copyLabel = (index: number) => `Copy ${index + 1}`;
   return (
-    <div className="space-y-2 rounded-md border border-neutral-800 bg-neutral-950/40 p-2.5">
-      <p className="text-xs text-neutral-400">The clones hold different copies. Which one goes into the vault?</p>
+    <div className="space-y-2.5 rounded-lg bg-neutral-950/60 p-3">
+      <p className="text-xs text-neutral-300">The clones hold different copies. Which one goes into the vault?</p>
       <div role="radiogroup" aria-label={`Source for ${candidate.path}`} className="space-y-1">
         {candidate.variants.map((variant, index) => (
           <label
             key={variant.variantId}
-            className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 text-xs transition-colors hover:bg-neutral-800/60 coarse:py-2"
+            className="flex cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 text-xs transition-colors can-hover:hover:bg-neutral-800/60 coarse:py-2"
           >
             <input
               type="radio"
@@ -263,7 +270,7 @@ const SourcePicker: React.FC<{
             />
             <span className="min-w-0 flex-1">
               <span className="font-medium text-neutral-200">{copyLabel(index)}</span>
-              {variant === newest && <span className="ml-1.5 text-micro text-ok">newest</span>}
+              {variant === newest && <Badge className="ml-1.5">newest</Badge>}
               <span className="block text-neutral-400">
                 {listText(variant.projectPaths.map((path) => cloneName(clones, path)))}
               </span>
@@ -275,7 +282,7 @@ const SourcePicker: React.FC<{
           </label>
         ))}
         {mergeable && (
-          <div className="rounded px-1.5 py-1 text-xs transition-colors hover:bg-neutral-800/60 coarse:py-2">
+          <div className="rounded-md px-1.5 py-1.5 text-xs transition-colors can-hover:hover:bg-neutral-800/60 coarse:py-2">
             <label className="flex cursor-pointer items-start gap-2">
               <input
                 type="radio"
@@ -300,7 +307,7 @@ const SourcePicker: React.FC<{
                   disabled={disabled}
                   value={effective.primary}
                   onChange={(event) => onChange({ kind: "merge", primary: event.target.value })}
-                  className="h-7 rounded-md border border-neutral-700 bg-neutral-900 px-1.5 text-base text-neutral-100 sm:text-xs"
+                  className="h-7 rounded-md border border-neutral-700/80 bg-neutral-900 px-1.5 text-base text-neutral-100 focus:outline-none focus-visible:border-accent focus-visible:ring-[3px] focus-visible:ring-accent-solid/25 coarse:h-10 sm:text-xs"
                 >
                   {mergePrimaryOptions(candidate).map((path) => (
                     <option key={path} value={path}>
@@ -315,9 +322,9 @@ const SourcePicker: React.FC<{
       </div>
       {rows.length > 0 && (
         <div className="space-y-1">
-          <div className="overflow-x-auto rounded border border-neutral-800">
+          <div className="overflow-x-auto">
             <table className="w-full text-left text-micro">
-              <thead className="bg-neutral-900 text-neutral-400">
+              <thead className="text-neutral-400">
                 <tr>
                   <th scope="col" className="px-2 py-1 font-medium">
                     Variable
@@ -362,7 +369,7 @@ const SourcePicker: React.FC<{
 
 const RefusedLines: React.FC<{ candidate: SecretFileCandidate; clones: readonly CloneRef[] }> = ({ candidate, clones }) =>
   candidate.refused.length === 0 ? null : (
-    <ul className="space-y-0.5 text-xs text-warn-300/90">
+    <ul className="space-y-0.5 text-xs text-warn">
       {candidate.refused.map((entry) => (
         <li key={entry.projectPath}>
           Not synced in {cloneName(clones, entry.projectPath)}: {refusalText(entry.refusal)}
@@ -411,15 +418,15 @@ const AddPathField: React.FC<{
               if (!disabled) submit();
             }
           }}
-          className="flex-1 font-mono text-base sm:text-xs"
+          className="flex-1 font-mono text-base sm:text-xs coarse:text-base"
         />
-        <Button variant="outline" size="sm" className="h-8" disabled={disabled || value.trim().length === 0} onClick={submit}>
+        <Button variant="secondary" className="shrink-0" disabled={disabled || value.trim().length === 0} onClick={submit}>
           {busy ? spinner : <Plus size={13} aria-hidden />}
           Add
         </Button>
       </div>
       {problem !== null && (
-        <p role="alert" className="text-xs text-danger-300">
+        <p role="alert" className="text-xs text-danger">
           {problem}
         </p>
       )}
@@ -509,50 +516,47 @@ const SetupView: React.FC<{ api: SecretFilesAdminApi; workspace: string; repoKey
     return scanError !== null ? (
       <div className="space-y-3">
         <ErrorLine error={scanError} />
-        <Button variant="outline" size="sm" onClick={() => setAttempt((n) => n + 1)}>
+        <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>
           Try again
         </Button>
       </div>
     ) : (
-      <p role="status" className="flex items-center gap-2 text-xs text-neutral-400">
-        {spinner}
-        Looking for secret files in this repo's clones…
-      </p>
+      <Loading>Looking for secret files in this repo's clones…</Loading>
     );
   }
 
   const tickedCount = candidates.filter((candidate) => isTicked(candidate, selection)).length;
 
   return (
-    <div className="space-y-5">
-      <p className="text-xs text-neutral-400">
-        Keep this repo's secret files in one vault and synced to its {clones.length === 1 ? "clone" : `${clones.length} clones`} in
-        this workspace. Clones missing a file get a copy; clones whose copy differs are flagged, never overwritten.
+    <div className="space-y-6">
+      <p className="max-w-[60ch] text-ui text-neutral-300">
+        Keep one copy of this repo's secret files on this server and sync it to {clones.length === 1 ? "its clone" : `its ${clones.length} clones`} in
+        this workspace. A clone missing a file gets it; one whose copy differs is flagged, never overwritten.
       </p>
 
-      <Section title="Files" hint="Gitignored .env files are found automatically. Untick any you don't want synced.">
+      <Section title="Files" hint="Gitignored .env files, found for you. Untick any you don't want synced.">
         {candidates.length === 0 ? (
           <p className="text-xs text-neutral-500">No secret files found. Add one by its path below.</p>
         ) : (
-          <ul className="space-y-2">
+          <ul className={ROWS}>
             {candidates.map((candidate) => {
               const ticked = isTicked(candidate, selection);
               const holders = [...new Set(candidate.variants.flatMap((variant) => variant.projectPaths))];
               return (
-                <li key={candidate.path} className="space-y-1.5 rounded-md border border-neutral-800 p-2.5">
-                  <label className="flex cursor-pointer items-start gap-2">
+                <li key={candidate.path} className="space-y-2 py-2.5">
+                  <label className="flex cursor-pointer items-start gap-2.5">
                     <input
                       type="checkbox"
-                      className="mt-0.5"
+                      className="mt-1"
                       aria-label={candidate.path}
                       checked={ticked}
                       disabled={disabled || !isSelectable(candidate)}
                       onChange={(event) => setTicked(candidate.path, event.target.checked)}
                     />
                     <span className="min-w-0 flex-1">
-                      <span className="break-all font-mono text-xs text-neutral-100">{candidate.path}</span>
-                      {!candidate.conventional && <span className="ml-1.5 text-micro text-neutral-500">added</span>}
-                      {candidate.excluded && <span className="ml-1.5 text-micro text-neutral-500">excluded before</span>}
+                      <span className="break-all font-mono text-ui text-neutral-100">{candidate.path}</span>
+                      {!candidate.conventional && <Badge className="ml-1.5">added</Badge>}
+                      {candidate.excluded && <Badge className="ml-1.5">excluded before</Badge>}
                       <span className="block text-xs text-neutral-500">
                         {holders.length > 0
                           ? `In ${listText(holders.map((path) => cloneName(clones, path)))}`
@@ -561,7 +565,9 @@ const SetupView: React.FC<{ api: SecretFilesAdminApi; workspace: string; repoKey
                       </span>
                     </span>
                   </label>
-                  <RefusedLines candidate={candidate} clones={clones} />
+                  <div className="pl-6">
+                    <RefusedLines candidate={candidate} clones={clones} />
+                  </div>
                   {ticked && needsSourceChoice(candidate) && (
                     <SourcePicker
                       candidate={candidate}
@@ -581,8 +587,9 @@ const SetupView: React.FC<{ api: SecretFilesAdminApi; workspace: string; repoKey
 
       <ErrorLine error={error} />
 
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-neutral-800 pt-3">
-        <span className="mr-auto text-xs text-neutral-500">
+      {/* Stays in reach under a long list. */}
+      <div className="sticky -bottom-5 -mx-4 -mb-5 flex flex-wrap items-center justify-end gap-2 border-t border-neutral-800 bg-neutral-900 px-4 py-3 sm:-mx-6 sm:px-6">
+        <span className="mr-auto text-xs tabular-nums text-neutral-400">
           {tickedCount} {tickedCount === 1 ? "file" : "files"} selected
         </span>
         <Button onClick={submit} disabled={disabled || tickedCount === 0}>
@@ -623,9 +630,9 @@ interface PendingAdd {
 }
 
 const TONE_CLASS = {
-  ok: "text-ok",
+  ok: "text-neutral-400",
   pending: "text-neutral-400",
-  attention: "text-warn-300"
+  attention: "text-warn"
 } as const;
 
 function updatedByText(file: SecretVaultFile): string {
@@ -725,50 +732,134 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
   const compareClone = compare === null ? undefined : vault.clones.find((clone) => clone.projectPath === compare);
 
   return (
-    <div className="space-y-5">
-      <p className="text-xs text-neutral-400">
-        {vault.files.length} {vault.files.length === 1 ? "file" : "files"} in the vault ·{" "}
-        {vault.clones.length} {vault.clones.length === 1 ? "clone" : "clones"}
-        {vault.clonesNeedingAttention > 0 && (
-          <span className="text-warn-300"> · {vault.clonesNeedingAttention} need attention</span>
-        )}
-      </p>
+    <div className="space-y-7">
+      <div className="space-y-3">
+        <p className="flex items-center gap-2 text-ui text-neutral-200">
+          {vault.clonesNeedingAttention > 0 ? (
+            <AlertTriangle size={15} className="shrink-0 text-warn" aria-hidden />
+          ) : (
+            <CheckCircle2 size={15} className="shrink-0 text-ok" aria-hidden />
+          )}
+          <span>
+            {vault.clonesNeedingAttention > 0
+              ? `${vault.clonesNeedingAttention} of ${vault.clones.length} ${vault.clones.length === 1 ? "clone needs" : "clones need"} attention`
+              : vault.clones.length === 1
+                ? "This repo's one clone is up to date"
+                : `All ${vault.clones.length} clones are up to date`}
+            <span className="text-neutral-500">
+              {" "}
+              · {vault.files.length} {vault.files.length === 1 ? "file" : "files"} in the vault
+            </span>
+          </span>
+        </p>
+        <ErrorLine error={error} />
+      </div>
 
-      <ErrorLine error={error} />
+      <Section title="Clones">
+        {vault.clones.length === 0 ? (
+          <p className="text-xs text-neutral-500">No clones of this repo in this workspace.</p>
+        ) : (
+          <ul className={ROWS}>
+            {vault.clones.map((clone) => (
+              <li
+                key={clone.projectPath}
+                aria-label={clone.projectName}
+                className="space-y-1.5 py-3"
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="min-w-0 flex-1 basis-40 truncate text-sm font-medium text-neutral-100" title={clone.projectPath}>
+                    {clone.projectName}
+                  </span>
+                  <span className={cn(ACTIONS, "max-sm:w-full max-sm:[&_svg:not(.animate-spin)]:hidden")}>
+                    {canPush(clone) && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={disabled}
+                        onClick={() => setConfirm({ kind: "push", clone, files: pushableFiles(clone) })}
+                      >
+                        {busy === `push:${clone.projectPath}` ? spinner : <Upload size={13} aria-hidden />}
+                        Push to vault
+                      </Button>
+                    )}
+                    {canReset(clone) && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={disabled}
+                        onClick={() => setConfirm({ kind: "reset", clone, files: resettableFiles(clone) })}
+                      >
+                        {busy === `reset:${clone.projectPath}` ? spinner : <RotateCcw size={13} aria-hidden />}
+                        Reset to vault
+                      </Button>
+                    )}
+                    {canCompare(clone) && (
+                      <Button variant="ghost" size="sm" disabled={disabled} onClick={() => setCompare(clone.projectPath)}>
+                        <GitCompare size={13} aria-hidden />
+                        Compare
+                      </Button>
+                    )}
+                  </span>
+                </div>
+                <ul className="space-y-0.5">
+                  {clone.files.map((file) => {
+                    const tone = stateTone(file.state);
+                    return (
+                      <li key={file.path} className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs leading-5">
+                        <span className="min-w-0 break-all font-mono text-neutral-400">{file.path}</span>
+                        <span className={cn("flex items-center gap-1", TONE_CLASS[tone])}>
+                          {tone === "ok" ? (
+                            <CheckCircle2 size={12} className="text-ok" aria-hidden />
+                          ) : tone === "attention" ? (
+                            <AlertTriangle size={12} aria-hidden />
+                          ) : null}
+                          {stateLabel(file.state, file.refusal)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
 
       <Section title="Files in the vault">
         {vault.files.length === 0 ? (
           <p className="text-xs text-neutral-500">No files yet. Add one below.</p>
         ) : (
-          <ul className="divide-y divide-neutral-800 rounded-md border border-neutral-800">
+          <ul className={ROWS}>
             {vault.files.map((file) => (
-              <li key={file.path} className="flex flex-wrap items-center gap-2 px-2.5 py-2">
-                <span className="min-w-0 flex-1">
-                  <span className="block break-all font-mono text-xs text-neutral-100">{file.path}</span>
+              <li key={file.path} className="flex flex-wrap items-center gap-x-1 gap-y-1.5 py-2.5">
+                <span className="min-w-0 flex-1 basis-48">
+                  <span className="block break-all font-mono text-ui text-neutral-100">{file.path}</span>
                   <span className="block text-xs text-neutral-500" title={absoluteTime(file.updatedAt)}>
                     {updatedByText(file)}
                   </span>
                 </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={disabled}
-                  title="Clones keep their copy; the vault keeps its history."
-                  onClick={() => void update(`unmanage:${file.path}`, { unmanage: [file.path] })}
-                >
-                  {busy === `unmanage:${file.path}` && spinner}
-                  Stop syncing
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={disabled}
-                  title="Stop syncing it and never suggest it again."
-                  onClick={() => void update(`exclude:${file.path}`, { exclude: [file.path] })}
-                >
-                  {busy === `exclude:${file.path}` && spinner}
-                  Exclude
-                </Button>
+                <span className={cn(ACTIONS, "gap-0 max-sm:-ml-3.5 max-sm:w-full")}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={disabled}
+                    title="Clones keep their copy; the vault keeps its history."
+                    onClick={() => void update(`unmanage:${file.path}`, { unmanage: [file.path] })}
+                  >
+                    {busy === `unmanage:${file.path}` && spinner}
+                    Stop syncing
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={disabled}
+                    title="Stop syncing it and never suggest it again."
+                    onClick={() => void update(`exclude:${file.path}`, { exclude: [file.path] })}
+                  >
+                    {busy === `exclude:${file.path}` && spinner}
+                    Exclude
+                  </Button>
+                </span>
               </li>
             ))}
           </ul>
@@ -777,33 +868,35 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
 
       <Section title="Add files">
         {vault.candidates.length > 0 && (
-          <ul className="divide-y divide-neutral-800 rounded-md border border-warn-500/30">
+          <ul className={ROWS}>
             {vault.candidates.map((path) => (
-              <li key={path} className="flex flex-wrap items-center gap-2 px-2.5 py-2">
-                <span className="min-w-0 flex-1">
-                  <span className="block break-all font-mono text-xs text-neutral-100">{path}</span>
-                  <span className="block text-xs text-warn-300/90">New secret file found</span>
+              <li key={path} className="flex flex-wrap items-center gap-x-1 gap-y-1.5 py-2.5">
+                <span className="min-w-0 flex-1 basis-48">
+                  <span className="block break-all font-mono text-ui text-neutral-100">{path}</span>
+                  <span className="block text-xs text-warn">New secret file found</span>
                 </span>
-                <Button variant="outline" size="sm" disabled={disabled} onClick={() => startAdd(path)}>
-                  {busy === `scan:${path}` ? spinner : <Plus size={13} aria-hidden />}
-                  Add
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={disabled}
-                  onClick={() => void update(`exclude:${path}`, { exclude: [path] })}
-                >
-                  {busy === `exclude:${path}` && spinner}
-                  Ignore
-                </Button>
+                <span className={cn(ACTIONS, "max-sm:w-full")}>
+                  <Button variant="secondary" size="sm" disabled={disabled} onClick={() => startAdd(path)}>
+                    {busy === `scan:${path}` ? spinner : <Plus size={13} aria-hidden />}
+                    Add
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={disabled}
+                    onClick={() => void update(`exclude:${path}`, { exclude: [path] })}
+                  >
+                    {busy === `exclude:${path}` && spinner}
+                    Ignore
+                  </Button>
+                </span>
               </li>
             ))}
           </ul>
         )}
         {pending !== null && (
-          <div className="space-y-2 rounded-md border border-neutral-700 p-2.5">
-            <p className="text-xs text-neutral-200">
+          <div className="animate-rise space-y-3 rounded-lg bg-neutral-800/40 p-3 motion-reduce:animate-none">
+            <p className="text-ui text-neutral-100">
               Add <span className="break-all font-mono">{pending.candidate.path}</span>
               {!needsSourceChoice(pending.candidate) &&
                 ` from ${cloneName(pending.clones, pending.candidate.variants[0].projectPaths[0])}`}
@@ -838,9 +931,9 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
 
       {vault.excluded.length > 0 && (
         <Section title="Excluded" hint="Never suggested or synced.">
-          <ul className="divide-y divide-neutral-800 rounded-md border border-neutral-800">
+          <ul className={ROWS}>
             {vault.excluded.map((path) => (
-              <li key={path} className="flex flex-wrap items-center gap-2 px-2.5 py-1.5">
+              <li key={path} className="flex flex-wrap items-center gap-2 py-1.5">
                 <span className="min-w-0 flex-1 break-all font-mono text-xs text-neutral-400">{path}</span>
                 <Button
                   variant="ghost"
@@ -857,79 +950,13 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
         </Section>
       )}
 
-      <Section title="Clones">
-        {vault.clones.length === 0 ? (
-          <p className="text-xs text-neutral-500">No clones of this repo in this workspace.</p>
-        ) : (
-          <ul className="space-y-2">
-            {vault.clones.map((clone) => (
-              <li
-                key={clone.projectPath}
-                aria-label={clone.projectName}
-                className={cn(
-                  "space-y-1.5 rounded-md border p-2.5",
-                  clone.needsAttention ? "border-warn-500/30" : "border-neutral-800"
-                )}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-sm text-neutral-100" title={clone.projectPath}>
-                    {clone.projectName}
-                  </span>
-                  {canPush(clone) && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={disabled}
-                      onClick={() => setConfirm({ kind: "push", clone, files: pushableFiles(clone) })}
-                    >
-                      {busy === `push:${clone.projectPath}` ? spinner : <Upload size={13} aria-hidden />}
-                      Push to vault
-                    </Button>
-                  )}
-                  {canReset(clone) && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={disabled}
-                      onClick={() => setConfirm({ kind: "reset", clone, files: resettableFiles(clone) })}
-                    >
-                      {busy === `reset:${clone.projectPath}` ? spinner : <RotateCcw size={13} aria-hidden />}
-                      Reset to vault
-                    </Button>
-                  )}
-                  {canCompare(clone) && (
-                    <Button variant="ghost" size="sm" disabled={disabled} onClick={() => setCompare(clone.projectPath)}>
-                      <GitCompare size={13} aria-hidden />
-                      Compare
-                    </Button>
-                  )}
-                </div>
-                <ul className="space-y-0.5">
-                  {clone.files.map((file) => {
-                    const tone = stateTone(file.state);
-                    return (
-                      <li key={file.path} className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
-                        <span className="min-w-0 break-all font-mono text-neutral-300">{file.path}</span>
-                        <span className={cn("flex items-center gap-1", TONE_CLASS[tone])}>
-                          {tone === "ok" && <CheckCircle2 size={11} aria-hidden />}
-                          {stateLabel(file.state, file.refusal)}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
-
-      <div className="flex border-t border-neutral-800 pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-neutral-950/40 px-3 py-2.5">
+        <p className="min-w-0 flex-1 basis-56 text-xs text-neutral-400">Stop syncing this repo. The files in its clones stay as they are.</p>
         <Button
           variant="ghost"
           size="sm"
           disabled={disabled}
-          className="text-danger-300"
+          className="text-danger can-hover:hover:bg-danger-500/10 can-hover:hover:text-danger"
           onClick={() => setConfirm({ kind: "delete" })}
         >
           {busy === "delete" ? spinner : <Trash2 size={13} aria-hidden />}
@@ -948,6 +975,7 @@ const ManageView: React.FC<{ api: SecretFilesAdminApi; vault: SecretVaultDetail;
         }
         message={confirm === null ? null : confirmMessage(confirm)}
         confirmLabel={confirm?.kind === "push" ? "Push to vault" : confirm?.kind === "reset" ? "Reset" : "Delete vault"}
+        danger={confirm?.kind !== "push"}
         onConfirm={runConfirmed}
         onCancel={() => setConfirm(null)}
       />

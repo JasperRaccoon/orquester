@@ -1,15 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { Check, Copy, Loader2, PlugZap, Trash2, Wand2 } from "lucide-react";
+import { Loader2, PlugZap, Trash2, Wand2 } from "lucide-react";
 import type { BoxConnectionMode, BoxConnectionSettings } from "@orquester/api";
 
 import { useAppStore } from "../../../store/app";
-import { copyText } from "../../../lib/clipboard";
 import { boxesErrorText } from "../../../lib/boxes/errors";
 import { relativeTime } from "../../../lib/relative-time";
 import { saveBoxConnection, setupBoxTailscaleServe, testBoxConnection, useBoxConnection } from "../../../lib/boxes/store";
 import { cn } from "../../../lib/cn";
 import { Button, ConfirmDialog, Input } from "../../ui";
-import { Badge, FormField, Notice, SegmentedControl, SettingRow, SettingsSection } from "../../settings/primitives";
+import { Badge, FormField, Notice, RowsSkeleton, SegmentedControl, SettingRow, SettingsFold, SettingsSection } from "../../settings/primitives";
+import { CopyBlock } from "./bits";
 import {
   connectionDraft,
   connectionProblems,
@@ -45,6 +45,8 @@ export const ConnectionCard: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [setupFailure, setSetupFailure] = useState<{ message: string; commands: string[] } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  /** Saves refused by a field in the folded "macOS boxes": each opens it again. */
+  const [macosRefused, setMacosRefused] = useState(0);
 
   // The daemon's settings replace the draft until the user edits it.
   useEffect(() => {
@@ -54,9 +56,7 @@ export const ConnectionCard: React.FC = () => {
   if (!settings) {
     return (
       <SettingsSection title="Connection">
-        <div className="flex items-center gap-2 px-4 py-6 text-sm text-neutral-500">
-          <Loader2 size={14} className="animate-spin" /> Loading connection settings…
-        </div>
+        <RowsSkeleton rows={2} label="Loading connection settings" />
       </SettingsSection>
     );
   }
@@ -114,6 +114,10 @@ export const ConnectionCard: React.FC = () => {
 
   const save = () => {
     setAttempted(true);
+    const found = connectionProblems(draft, settings);
+    if (draft.mode === "tailscale" && (found.publicUrl || found.workloadClientId || found.workloadAudience)) {
+      setMacosRefused((count) => count + 1);
+    }
     if (!api || !request) return;
     void run("save", () => saveBoxConnection(api, request));
   };
@@ -129,7 +133,7 @@ export const ConnectionCard: React.FC = () => {
         ) : draft.mode === "public-url" ? (
           "This server's HTTPS address, e.g. https://orquester.example.com."
         ) : (
-          "Optional. macOS boxes run on GitHub Actions runners outside your tailnet and dial this address."
+          "Optional. macOS boxes run on GitHub Actions runners and dial this address."
         )
       }
     >
@@ -272,7 +276,7 @@ export const ConnectionCard: React.FC = () => {
                 </Button>
               )}
               {local.canSetUp && (
-                <Button size="sm" variant="outline" className="ml-auto" disabled={busy !== null} onClick={() => void setUp()}>
+                <Button size="sm" variant="secondary" className="ml-auto" disabled={busy !== null} onClick={() => void setUp()}>
                   {busy === "setup" ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
                   {busy === "setup" ? "Setting up…" : "Set up for me"}
                 </Button>
@@ -285,59 +289,73 @@ export const ConnectionCard: React.FC = () => {
               {setupFailure.commands.length > 0 && <CopyBlock label="Commands" ariaLabel="Copy the commands" text={setupFailure.commands.join("\n")} />}
             </Notice>
           )}
-          {publicUrlField}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <FormField
-              label="Federated identity client ID (macOS boxes)"
-              htmlFor="box-ts-workload-id"
-              hint={
-                problems.workloadClientId ? (
-                  <span className="text-danger">{problems.workloadClientId}</span>
-                ) : (
-                  "Optional, instead of a public URL: macOS runners join the tailnet with it."
-                )
-              }
-            >
-              <Input
-                id="box-ts-workload-id"
-                autoComplete="off"
-                value={draft.workloadClientId}
-                disabled={busy !== null}
-                aria-invalid={problems.workloadClientId ? true : undefined}
-                onChange={(e) => edit({ workloadClientId: e.target.value })}
-              />
-            </FormField>
-            <FormField
-              label="Federated identity audience"
-              htmlFor="box-ts-workload-audience"
-              hint={problems.workloadAudience ? <span className="text-danger">{problems.workloadAudience}</span> : undefined}
-            >
-              <Input
-                id="box-ts-workload-audience"
-                autoComplete="off"
-                value={draft.workloadAudience}
-                disabled={busy !== null}
-                aria-invalid={problems.workloadAudience ? true : undefined}
-                onChange={(e) => edit({ workloadAudience: e.target.value })}
-              />
-            </FormField>
-          </div>
-          {settings.tailscale.policySnippet && (
-            <div className="space-y-1.5">
-              <CopyBlock label="Tailnet policy" ariaLabel="Copy the policy snippet" text={settings.tailscale.policySnippet} />
-              <p className="text-micro leading-relaxed text-neutral-500">
-                Paste it into your tailnet policy (Access controls). It lets boxes tagged tag:orq-box reach only this server's port.
-              </p>
-            </div>
-          )}
         </div>
+      )}
+
+      {draft.mode === "tailscale" && (
+        <SettingsFold
+          key={macosRefused}
+          label="macOS boxes"
+          description="They run outside your tailnet: give them a public address, or a federated identity to join with."
+          defaultOpen={macosRefused > 0}
+        >
+          <div className="space-y-3 px-4 py-3.5">
+            {publicUrlField}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField
+                label="Federated identity client ID"
+                htmlFor="box-ts-workload-id"
+                hint={
+                  problems.workloadClientId ? (
+                    <span className="text-danger">{problems.workloadClientId}</span>
+                  ) : (
+                    "Optional, instead of a public URL."
+                  )
+                }
+              >
+                <Input
+                  id="box-ts-workload-id"
+                  autoComplete="off"
+                  value={draft.workloadClientId}
+                  disabled={busy !== null}
+                  aria-invalid={problems.workloadClientId ? true : undefined}
+                  onChange={(e) => edit({ workloadClientId: e.target.value })}
+                />
+              </FormField>
+              <FormField
+                label="Federated identity audience"
+                htmlFor="box-ts-workload-audience"
+                hint={problems.workloadAudience ? <span className="text-danger">{problems.workloadAudience}</span> : undefined}
+              >
+                <Input
+                  id="box-ts-workload-audience"
+                  autoComplete="off"
+                  value={draft.workloadAudience}
+                  disabled={busy !== null}
+                  aria-invalid={problems.workloadAudience ? true : undefined}
+                  onChange={(e) => edit({ workloadAudience: e.target.value })}
+                />
+              </FormField>
+            </div>
+          </div>
+        </SettingsFold>
+      )}
+      {draft.mode === "tailscale" && settings.tailscale.policySnippet && (
+        <SettingsFold
+          label="Tailnet policy"
+          description="Paste it into your tailnet policy (Access controls). It lets boxes tagged tag:orq-box reach only this server's port."
+        >
+          <div className="px-4 py-2.5">
+            <CopyBlock label="Policy snippet" ariaLabel="Copy the policy snippet" text={settings.tailscale.policySnippet} />
+          </div>
+        </SettingsFold>
       )}
 
       <div className="flex flex-wrap items-center gap-2 px-4 py-3">
         <Button size="sm" disabled={busy !== null || (!dirty && !request)} onClick={save}>
           {busy === "save" && <Loader2 size={12} className="animate-spin" />} Save
         </Button>
-        <Button size="sm" variant="outline" disabled={busy !== null || dirty} title={dirty ? "Save first." : undefined} onClick={() => api && void run("check", () => testBoxConnection(api))}>
+        <Button size="sm" variant="secondary" disabled={busy !== null || dirty} title={dirty ? "Save first." : undefined} onClick={() => api && void run("check", () => testBoxConnection(api))}>
           {busy === "check" ? <Loader2 size={12} className="animate-spin" /> : <PlugZap size={12} />} Check
         </Button>
         <Badge tone={reachability.tone} title={reachability.title ?? undefined}>
@@ -377,33 +395,5 @@ export const ConnectionCard: React.FC = () => {
         }}
       />
     </SettingsSection>
-  );
-};
-
-/** Text to copy: the tailnet policy snippet (Orquester never edits the policy itself), or shell commands. */
-const CopyBlock: React.FC<{ label: string; ariaLabel: string; text: string }> = ({ label, ariaLabel, text }) => {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 text-xs font-medium text-neutral-300">{label}</span>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={ariaLabel}
-          onClick={() => void copyText(text).then((ok) => setCopied(ok))}
-        >
-          {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "Copied" : "Copy"}
-        </Button>
-      </div>
-      <pre className="max-h-48 overflow-auto overscroll-contain rounded-md border border-neutral-800 bg-neutral-950 px-3 py-2 text-micro leading-relaxed text-neutral-300">
-        <code>{text}</code>
-      </pre>
-    </div>
   );
 };

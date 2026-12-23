@@ -10,8 +10,11 @@ import { forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulat
 
 export interface LayoutRequest {
   id: number;
-  nodes: { id: string; size: number }[];
+  /** `group`: nodes sharing one are drawn towards each other (the similarity map's regions). */
+  nodes: { id: string; size: number; group?: string }[];
   edges: { source: string; target: string }[];
+  /** The view's width over its height: the picture takes that shape, so a phone's is tall. 1 without it. */
+  aspect?: number;
   /** Where the concepts already shown are (`warmStart`): the layout starts from there. */
   initial?: Positions;
 }
@@ -24,14 +27,24 @@ interface Body extends SimulationNodeDatum {
   id: string;
   /** Radius. */
   r: number;
+  group?: string;
 }
 
 /** Clear space kept between two dots, beyond their radii. */
 const LAYOUT_GAP = 4;
 /** Rest length of a link, beyond the radii of its ends. */
 const LINK_GAP = 24;
+/** The same in a small graph, where there is room to read the names between the dots; it shrinks to `LINK_GAP` as the graph grows. */
+const ROOMY_LINK_GAP = 74;
+const ROOMY_UP_TO = 40;
+const CROWDED_FROM = 400;
+/** A link between two groups is longer by this, and a group pulls its own together this hard. */
+const GROUP_GAP = 60;
+const GROUP_PULL = 0.18;
 /** Pull towards the centre: what keeps unlinked concepts and small clusters near the rest. */
 const GRAVITY = 0.06;
+/** The longest shape a view's own shape gives the picture. */
+const MAX_ASPECT = 2;
 /**
  * Ticks of the simulation. Barnes–Hut with a coarse `THETA` keeps a tick
  * cheap; the simulation's collision force would cost more than the rest
@@ -57,8 +70,11 @@ export function computeLayout(request: Omit<LayoutRequest, "id">): Record<string
   const seeds = warm ? seedPositions(request.nodes, request.edges, request.initial!) : null;
   const bodies: Body[] = request.nodes.map((n) => {
     const at = seeds?.[n.id];
-    return at ? { id: n.id, r: n.size / 2, x: at.x, y: at.y } : { id: n.id, r: n.size / 2 };
+    const body: Body = { id: n.id, r: n.size / 2, ...(n.group !== undefined ? { group: n.group } : {}) };
+    return at ? { ...body, x: at.x, y: at.y } : body;
   });
+  const roomy = Math.min(1, Math.max(0, (CROWDED_FROM - bodies.length) / (CROWDED_FROM - ROOMY_UP_TO)));
+  const gap = LINK_GAP + (ROOMY_LINK_GAP - LINK_GAP) * roomy;
   const ids = new Set(bodies.map((b) => b.id));
   const seen = new Set<string>();
   const links: SimulationLinkDatum<Body>[] = [];
@@ -69,18 +85,23 @@ export function computeLayout(request: Omit<LayoutRequest, "id">): Record<string
     seen.add(key);
     links.push({ source, target });
   }
+  const shape = Math.pow(Math.min(MAX_ASPECT, Math.max(1 / MAX_ASPECT, request.aspect ?? 1)), 1.15);
   forceSimulation(bodies)
     .randomSource(lcg(1))
     .alphaDecay(1 - Math.pow(ALPHA_MIN, 1 / TICKS))
-    .force("charge", forceManyBody<Body>().strength((b) => -40 - b.r * 6).theta(THETA))
+    .force("charge", forceManyBody<Body>().strength((b) => -40 - b.r * 6 - roomy * 260).theta(THETA))
     .force(
       "link",
       forceLink<Body, SimulationLinkDatum<Body>>(links)
         .id((b) => b.id)
-        .distance((l) => (l.source as Body).r + (l.target as Body).r + LINK_GAP)
+        .distance((l) => {
+          const [a, b] = [l.source as Body, l.target as Body];
+          return a.r + b.r + gap + (a.group !== b.group ? GROUP_GAP : 0);
+        })
     )
-    .force("x", forceX<Body>(0).strength(GRAVITY))
-    .force("y", forceY<Body>(0).strength(GRAVITY))
+    .force("group", gather(bodies))
+    .force("x", forceX<Body>(0).strength(GRAVITY / shape))
+    .force("y", forceY<Body>(0).strength(GRAVITY * shape))
     .alpha(warm ? WARM_ALPHA : 1)
     .stop()
     .tick(warm ? Math.ceil((TICKS * Math.log(ALPHA_MIN / WARM_ALPHA)) / Math.log(ALPHA_MIN)) : TICKS);
@@ -88,6 +109,28 @@ export function computeLayout(request: Omit<LayoutRequest, "id">): Record<string
   const positions: Record<string, { x: number; y: number }> = Object.create(null);
   for (const b of bodies) positions[b.id] = { x: b.x ?? 0, y: b.y ?? 0 };
   return { ...positions };
+}
+
+/** A force that draws each group's nodes towards the middle of their group. Null without groups. */
+function gather(bodies: readonly Body[]): ((alpha: number) => void) | null {
+  const groups = new Map<string, Body[]>();
+  for (const body of bodies) {
+    if (body.group === undefined) continue;
+    const members = groups.get(body.group);
+    if (members) members.push(body);
+    else groups.set(body.group, [body]);
+  }
+  if (groups.size === 0) return null;
+  return (alpha) => {
+    for (const members of groups.values()) {
+      const x = members.reduce((sum, b) => sum + (b.x ?? 0), 0) / members.length;
+      const y = members.reduce((sum, b) => sum + (b.y ?? 0), 0) / members.length;
+      for (const b of members) {
+        b.vx = (b.vx ?? 0) + (x - (b.x ?? 0)) * alpha * GROUP_PULL;
+        b.vy = (b.vy ?? 0) + (y - (b.y ?? 0)) * alpha * GROUP_PULL;
+      }
+    }
+  };
 }
 
 /**

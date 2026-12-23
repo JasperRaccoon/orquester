@@ -11,7 +11,7 @@
  */
 
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, KeyRound, Pencil, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, KeyRound, Pencil, Plus, Trash2, X } from "lucide-react";
 
 import type { SecretAllowedCommand, SecretSummary } from "@orquester/api";
 
@@ -32,8 +32,17 @@ import {
 } from "../../../lib/secrets/store";
 import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
+import { IconButton } from "../../ui/icon-button";
 import { Input } from "../../ui/input";
-import { railCardClass, RailChip, RailEmptyState, RailSectionLabel, RailSegmented } from "../primitives";
+import {
+  railCardClass,
+  RailEmptyState,
+  RailLoading,
+  RailNotice,
+  RailSectionLabel,
+  RailSegmented,
+  RailUnfold
+} from "../primitives";
 import type { RightRailPanelProps } from "../types";
 import {
   allowedCommandDetails,
@@ -48,22 +57,18 @@ import {
   type MachineChoice
 } from "./secrets-panel.logic";
 
-const HOW_IT_WORKS =
-  "Agents use a secret through Orquester's run_with_secrets tool: the command gets it as an environment variable, and the agent sees its output with the value masked. Commands listed under a secret run without asking; any other one asks you first.";
-const STAR_HINT = "* matches any text, including other commands after ; — use it only at the end of a command you trust.";
-const MATCH_HINT =
-  "A run goes without asking only on this machine, in this directory (empty: the project folder or the machine's home) and setting no variables but these. In another clone of the repo, use Always allow on its card.";
+const HOW_IT_WORKS = "Kept on this server. Agents can use them, never read them.";
+const RUN_HINT = "These run without asking, with the secret as an environment variable and its value masked in the output. Any other command asks you first.";
+const STAR_HINT = "* matches any text, other commands after ; included. Use it only at the end of a command you trust.";
+const MATCH_HINT = "On another machine, in another directory or with other variables it still asks. In another clone of the repo, use “Always allow” on its card.";
 
 // Fields are 16px on a touch screen (iOS zooms the page into anything smaller)
-// and finger-tall; so are the forms' buttons.
-const TEXTAREA =
-  "w-full resize-y rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 font-mono text-xs text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:text-base";
-const SELECT =
-  "h-8 w-full rounded-md border border-neutral-700 bg-neutral-900 px-2 text-sm text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:text-base";
+// and finger-tall.
+const FIELD =
+  "w-full rounded-md border border-neutral-700/80 bg-neutral-900/60 text-neutral-100 transition-[border-color,box-shadow] duration-150 placeholder:text-neutral-500 can-hover:hover:border-neutral-600 focus:outline-none focus-visible:border-accent focus-visible:ring-[3px] focus-visible:ring-accent-solid/25 coarse:text-base";
+const TEXTAREA = cn(FIELD, "resize-y px-2.5 py-1.5 font-mono text-xs leading-5 coarse:resize-none");
+const SELECT = cn(FIELD, "h-8 px-2 text-ui coarse:h-10");
 const TOUCH_INPUT = "coarse:h-10 coarse:text-base";
-const TOUCH_BUTTON = "coarse:h-10 coarse:px-3.5";
-const ICON_BUTTON =
-  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-1 coarse:h-9 coarse:w-9";
 
 type Scope = "project" | "global";
 
@@ -77,6 +82,13 @@ const ErrorLine: React.FC<{ text: string | null }> = ({ text }) =>
       {text}
     </p>
   ) : null;
+
+const FieldLabel: React.FC<{ children: React.ReactNode; note?: string }> = ({ children, note }) => (
+  <span className="block text-xs font-medium text-neutral-300">
+    {children}
+    {note ? <span className="font-normal text-neutral-500"> {note}</span> : null}
+  </span>
+);
 
 export const SecretsPanel: React.FC<RightRailPanelProps> = ({ projectPath, variant }) => {
   const api = useApi();
@@ -97,11 +109,13 @@ export const SecretsPanel: React.FC<RightRailPanelProps> = ({ projectPath, varia
 
   const sections = secretSections(list?.secrets ?? []);
   const sheet = variant === "sheet";
+  const empty = list !== undefined && sections.project.length + sections.global.length === 0 && !creating;
 
   const renderCard = (secret: SecretSummary): React.ReactElement => (
     <SecretCard
       key={secret.id}
       secret={secret}
+      sheet={sheet}
       expanded={expandedId === secret.id}
       onToggle={() => setExpandedId((current) => (current === secret.id ? null : secret.id))}
       onDelete={() => {
@@ -114,58 +128,71 @@ export const SecretsPanel: React.FC<RightRailPanelProps> = ({ projectPath, varia
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 pb-3 pt-1" aria-label="Secrets">
-        <p className="px-0.5 pb-1 text-xs leading-5 text-neutral-500">{HOW_IT_WORKS}</p>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3 pt-0.5" aria-label="Secrets">
+        {empty ? null : (
+          <div className="flex items-start gap-3 pb-3">
+            <p className="min-w-0 flex-1 text-pretty text-xs leading-5 text-neutral-400">{HOW_IT_WORKS}</p>
+            {creating ? null : (
+              <Button type="button" variant="secondary" title="New secret" onClick={() => setCreating(true)} className="shrink-0 gap-1.5 px-2.5">
+                <Plus size={15} aria-hidden />
+                New<span className="sr-only"> secret</span>
+              </Button>
+            )}
+          </div>
+        )}
         {error !== null ? (
-          <div className="flex items-center gap-2 px-0.5 text-xs text-neutral-500">
-            <span className="min-w-0 flex-1 break-words">{error}</span>
-            <button
-              type="button"
-              onClick={invalidateSecrets}
-              className="-my-1 shrink-0 rounded px-1.5 py-1 text-neutral-300 underline-offset-2 hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-10"
-            >
-              Retry
-            </button>
+          <div className="pb-2">
+            <RailNotice tone="neutral" onRetry={invalidateSecrets}>
+              {error}
+            </RailNotice>
           </div>
         ) : null}
-        {deleteError !== null ? <ErrorLine text={deleteError} /> : null}
+        {deleteError !== null ? (
+          <div className="pb-2">
+            <RailNotice onDismiss={() => setDeleteError(null)}>{deleteError}</RailNotice>
+          </div>
+        ) : null}
         {creating ? (
-          <NewSecretForm
-            projectPath={project}
-            onDone={(created) => {
-              setCreating(false);
-              if (created) setExpandedId(created.id);
-            }}
-          />
+          <RailUnfold className="pb-3">
+            <NewSecretForm
+              projectPath={project}
+              onDone={(created) => {
+                setCreating(false);
+                if (created) setExpandedId(created.id);
+              }}
+            />
+          </RailUnfold>
         ) : null}
         {list === undefined ? (
-          error === null ? <RailEmptyState title="Loading secrets…" /> : null
-        ) : sections.project.length + sections.global.length === 0 && !creating ? (
+          error === null ? <RailLoading label="Loading secrets" className="-mx-1.5" /> : null
+        ) : empty ? (
           <RailEmptyState
+            icon={<KeyRound size={22} strokeWidth={1.5} />}
             title="No secrets yet"
-            hint="Add a password, token or key once; agents then use it without seeing it or asking you for it again."
+            hint="Add a password, token or key once. Agents then use it in commands without seeing it or asking you for it again."
+            action={
+              <Button type="button" onClick={() => setCreating(true)}>
+                <Plus size={14} aria-hidden />
+                New secret
+              </Button>
+            }
           />
         ) : (
           <>
             {project !== null ? (
-              <RailSectionLabel className="pt-1">This project · {projectLabel(project)}</RailSectionLabel>
+              <SecretSection
+                title={projectLabel(project)}
+                scope="This project and every clone of its Git repository"
+                empty="No secrets of its own yet."
+              >
+                {sections.project.map(renderCard)}
+              </SecretSection>
             ) : null}
-            {project !== null && sections.project.length === 0 ? (
-              <p className="px-0.5 text-xs text-neutral-500">None yet. A project secret is shared with every clone of its Git repository.</p>
-            ) : null}
-            {sections.project.map(renderCard)}
-            <RailSectionLabel className="pt-2">Global</RailSectionLabel>
-            {sections.global.length === 0 ? <p className="px-0.5 text-xs text-neutral-500">None yet. A global secret is available in every project.</p> : null}
-            {sections.global.map(renderCard)}
+            <SecretSection title="Global" scope="Every project" empty="No global secrets yet.">
+              {sections.global.map(renderCard)}
+            </SecretSection>
           </>
         )}
-      </div>
-
-      <div className="shrink-0 border-t border-neutral-800 px-3 py-3 short:py-2">
-        <Button type="button" onClick={() => setCreating(true)} disabled={creating} className={cn("w-full", sheet ? "h-10" : "coarse:h-10")}>
-          <Plus size={14} aria-hidden />
-          New secret
-        </Button>
       </div>
 
       <ConfirmDialog
@@ -183,6 +210,22 @@ export const SecretsPanel: React.FC<RightRailPanelProps> = ({ projectPath, varia
     </div>
   );
 };
+
+/** One reach of secrets, headed by its name and by who can use what is in it. */
+const SecretSection: React.FC<{ title: string; scope: string; empty: string; children: React.ReactElement[] }> = ({
+  title,
+  scope,
+  empty,
+  children
+}) => (
+  <section className="pb-4">
+    <RailSectionLabel count={children.length} className="px-1">
+      {title}
+    </RailSectionLabel>
+    <p className="px-1 pb-1.5 text-micro text-neutral-500">{scope}</p>
+    {children.length === 0 ? <p className="px-1 text-xs text-neutral-400">{empty}</p> : <div className="-mx-1.5 space-y-0.5">{children}</div>}
+  </section>
+);
 
 /* ── New secret ─────────────────────────────────────────────────────────── */
 
@@ -217,9 +260,10 @@ const NewSecretForm: React.FC<{ projectPath: string | null; onDone: (created: Se
   };
 
   return (
-    <form onSubmit={submit} className={cn(railCardClass(true), "space-y-2 p-2.5")} aria-label="New secret">
-      <label className="block space-y-1">
-        <span className="text-xs text-neutral-400">Name (the environment variable a command receives)</span>
+    <form onSubmit={submit} className={cn(railCardClass(true), "space-y-3 p-3")} aria-label="New secret">
+      <h3 className="text-ui font-medium text-neutral-50">New secret</h3>
+      <label className="block space-y-1.5">
+        <FieldLabel note="as commands receive it">Name</FieldLabel>
         <Input
           value={name}
           autoFocus
@@ -230,8 +274,8 @@ const NewSecretForm: React.FC<{ projectPath: string | null; onDone: (created: Se
           onChange={(event) => setName(normalizeSecretNameInput(event.target.value))}
         />
       </label>
-      <label className="block space-y-1">
-        <span className="text-xs text-neutral-400">Value</span>
+      <label className="block space-y-1.5">
+        <FieldLabel note="hidden once saved">Value</FieldLabel>
         <Input
           type="password"
           value={value}
@@ -241,7 +285,9 @@ const NewSecretForm: React.FC<{ projectPath: string | null; onDone: (created: Se
           onChange={(event) => setValue(event.target.value)}
         />
       </label>
-      <RailSegmented<Scope>
+      <div className="space-y-1.5">
+        <FieldLabel>Available in</FieldLabel>
+        <RailSegmented<Scope>
         label="Where the secret applies"
         value={scope}
         onChange={setScope}
@@ -252,16 +298,16 @@ const NewSecretForm: React.FC<{ projectPath: string | null; onDone: (created: Se
             disabled: projectPath === null,
             title: projectPath === null ? "Open a project to add a project secret" : "This project and every clone of its Git repository"
           },
-          { id: "global", label: "Global", title: "Every project" }
+          { id: "global", label: "Every project", title: "Every project" }
         ]}
-      />
+        />
+      </div>
       <ErrorLine text={error} />
       <div className="flex justify-end gap-2">
         <Button
           type="button"
           size="sm"
           variant="ghost"
-          className={TOUCH_BUTTON}
           onClick={() => {
             setValue("");
             onDone(null);
@@ -269,7 +315,7 @@ const NewSecretForm: React.FC<{ projectPath: string | null; onDone: (created: Se
         >
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={busy || problem !== null} className={TOUCH_BUTTON}>
+        <Button type="submit" size="sm" disabled={busy || problem !== null}>
           {busy ? "Saving…" : "Save secret"}
         </Button>
       </div>
@@ -279,77 +325,115 @@ const NewSecretForm: React.FC<{ projectPath: string | null; onDone: (created: Se
 
 /* ── One secret ─────────────────────────────────────────────────────────── */
 
+/** What the row says under the name: how often it would ask, and whether output can hide it. */
+function askLine(secret: SecretSummary): string {
+  const count = secret.allowed.length;
+  return count === 0 ? "Always asks first" : `${count} ${count === 1 ? "command runs" : "commands run"} without asking`;
+}
+
 const SecretCard: React.FC<{
   secret: SecretSummary;
+  sheet: boolean;
   expanded: boolean;
   onToggle: () => void;
   onDelete: () => void;
   machines: Parameters<typeof machineChoices>[0];
-}> = ({ secret, expanded, onToggle, onDelete, machines }) => {
+}> = ({ secret, sheet, expanded, onToggle, onDelete, machines }) => {
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
-  const Chevron = expanded ? ChevronDown : ChevronRight;
+  const updated = relativeTime(secret.updatedAt);
   return (
     <div className={railCardClass(expanded)} data-secret={secret.id}>
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="flex w-full min-w-0 items-center gap-2 rounded-xl px-2.5 py-2 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-11"
+        className={cn(
+          "flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+          sheet ? "py-2.5" : "py-2 coarse:py-2.5"
+        )}
       >
-        <Chevron size={13} aria-hidden className="shrink-0 text-neutral-500" />
-        <KeyRound size={13} aria-hidden className="shrink-0 text-neutral-400" />
-        <span title={secret.name} className="min-w-0 flex-1 truncate font-mono text-ui text-neutral-100">
-          {secret.name}
-        </span>
-        <span aria-hidden className="shrink-0 text-xs tracking-widest text-neutral-500">
-          ••••••
-        </span>
-        {secret.short ? (
-          <span title="Shorter than 4 characters: output can't mask it" className="shrink-0 text-warn">
-            <AlertTriangle size={13} aria-label="Short value" />
+        <KeyRound size={14} aria-hidden className="mt-[3px] shrink-0 text-neutral-500" />
+        <span className="min-w-0 flex-1">
+          <span
+            title={expanded ? undefined : secret.name}
+            className={cn("block font-mono text-ui text-neutral-100", expanded ? "[overflow-wrap:anywhere]" : "truncate")}
+          >
+            {secret.name}
           </span>
-        ) : null}
-        <RailChip title="Commands allowed to receive it without asking">{secret.allowed.length}</RailChip>
+          <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-neutral-400">
+            {askLine(secret)}
+            {secret.short ? (
+              <span title="Shorter than 4 characters: output can't mask it" className="inline-flex items-center gap-1 text-warn">
+                <AlertTriangle size={12} aria-hidden /> Short value
+              </span>
+            ) : null}
+          </span>
+        </span>
+        <ChevronRight
+          size={14}
+          aria-hidden
+          className={cn(
+            "mt-[3px] shrink-0 text-neutral-500 transition-transform duration-200 ease-out-expo motion-reduce:transition-none",
+            expanded && "rotate-90"
+          )}
+        />
       </button>
       {expanded ? (
-        <div className="space-y-2 border-t border-neutral-800 px-2.5 pb-2.5 pt-2">
+        <RailUnfold className="space-y-4 px-2.5 pb-2.5 pt-1.5">
           {secret.short ? (
-            <p className="text-xs text-warn">This value is shorter than 4 characters, so command output can't mask it. Use a longer value if you can.</p>
+            <p className="text-xs leading-5 text-warn">Under 4 characters, so command output can't mask it. Use a longer value if you can.</p>
           ) : null}
           {editing ? (
             <EditSecretForm secret={secret} onDone={() => setEditing(false)} />
           ) : (
-            <div className="flex flex-wrap gap-1.5">
-              <Button type="button" size="sm" variant="outline" onClick={() => setEditing(true)} className={TOUCH_BUTTON}>
-                <Pencil size={12} aria-hidden />
-                Rename or replace value
-              </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={onDelete} className={TOUCH_BUTTON}>
-                <Trash2 size={12} aria-hidden />
-                Delete
-              </Button>
+            <div className="space-y-2">
+              <p className="text-xs text-neutral-400">
+                <span aria-hidden className="mr-2 font-mono text-neutral-300">
+                  ••••••••
+                </span>
+                {updated ? `Hidden · updated ${updated}` : "Hidden"}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <Button type="button" size="sm" variant="secondary" onClick={() => setEditing(true)}>
+                  <Pencil size={13} aria-hidden />
+                  Rename or replace value
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={onDelete} className="text-danger can-hover:hover:bg-danger-500/10 can-hover:hover:text-danger">
+                  <Trash2 size={13} aria-hidden />
+                  Delete
+                </Button>
+              </div>
             </div>
           )}
-          <RailSectionLabel className="pt-1">Allowed commands</RailSectionLabel>
-          {secret.allowed.length === 0 ? (
-            <p className="px-0.5 text-xs text-neutral-500">None. Every command that uses it asks you first; choose "Always allow" on that card to list it here.</p>
-          ) : (
-            <ul className="space-y-1.5">
-              {secret.allowed.map((entry) => (
-                <AllowedCommandRow key={entry.id} secret={secret} entry={entry} machines={machines} />
-              ))}
-            </ul>
-          )}
-          {adding ? (
-            <AllowedCommandForm secret={secret} machines={machines} onDone={() => setAdding(false)} />
-          ) : (
-            <Button type="button" size="sm" variant="ghost" onClick={() => setAdding(true)} className={TOUCH_BUTTON}>
-              <Plus size={12} aria-hidden />
-              Allow a command
-            </Button>
-          )}
-        </div>
+          <div className="space-y-2">
+            <div>
+              <RailSectionLabel count={secret.allowed.length > 0 ? secret.allowed.length : undefined} className="px-0">
+                Allowed commands
+              </RailSectionLabel>
+              <p className="mt-0.5 text-xs leading-5 text-neutral-500">
+                {secret.allowed.length === 0
+                  ? "None: every command that uses it asks you first. “Always allow” on that card lists it here."
+                  : RUN_HINT}
+              </p>
+            </div>
+            {secret.allowed.length > 0 ? (
+              <ul className="space-y-2.5">
+                {secret.allowed.map((entry) => (
+                  <AllowedCommandRow key={entry.id} secret={secret} entry={entry} machines={machines} />
+                ))}
+              </ul>
+            ) : null}
+            {adding ? (
+              <AllowedCommandForm secret={secret} machines={machines} onDone={() => setAdding(false)} />
+            ) : (
+              <Button type="button" size="sm" variant="ghost" onClick={() => setAdding(true)} className="-ml-2.5 coarse:-ml-3.5">
+                <Plus size={13} aria-hidden />
+                Allow a command
+              </Button>
+            )}
+          </div>
+        </RailUnfold>
       ) : null}
     </div>
   );
@@ -381,13 +465,13 @@ const EditSecretForm: React.FC<{ secret: SecretSummary; onDone: () => void }> = 
   };
 
   return (
-    <form onSubmit={submit} className="space-y-2" aria-label={`Edit ${secret.name}`}>
-      <label className="block space-y-1">
-        <span className="text-xs text-neutral-400">Name</span>
+    <form onSubmit={submit} className="space-y-3" aria-label={`Edit ${secret.name}`}>
+      <label className="block space-y-1.5">
+        <FieldLabel>Name</FieldLabel>
         <Input value={name} spellCheck={false} autoComplete="off" className={cn("font-mono", TOUCH_INPUT)} onChange={(event) => setName(normalizeSecretNameInput(event.target.value))} />
       </label>
-      <label className="block space-y-1">
-        <span className="text-xs text-neutral-400">New value (leave empty to keep the current one)</span>
+      <label className="block space-y-1.5">
+        <FieldLabel note="empty keeps the current one">New value</FieldLabel>
         <Input
           type="password"
           value={value}
@@ -403,7 +487,6 @@ const EditSecretForm: React.FC<{ secret: SecretSummary; onDone: () => void }> = 
           type="button"
           size="sm"
           variant="ghost"
-          className={TOUCH_BUTTON}
           onClick={() => {
             setValue("");
             onDone();
@@ -411,7 +494,7 @@ const EditSecretForm: React.FC<{ secret: SecretSummary; onDone: () => void }> = 
         >
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={busy || problem === "" || problem !== null} className={TOUCH_BUTTON}>
+        <Button type="submit" size="sm" disabled={busy || problem === "" || problem !== null}>
           {busy ? "Saving…" : "Save"}
         </Button>
       </div>
@@ -443,35 +526,27 @@ const AllowedCommandRow: React.FC<{ secret: SecretSummary; entry: SecretAllowedC
     entry.lastUsedAt ? `used ${relativeTime(entry.lastUsedAt)}` : "never used"
   ].join(" · ");
   return (
-    <li className="rounded-lg border border-neutral-800 bg-neutral-950/40 px-2 py-1.5">
-      <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-micro leading-4 text-neutral-200">{entry.command}</pre>
-      {/* The meta wraps rather than cuts: a phone has no hover to read a tooltip with. */}
-      <div className="mt-1 flex items-start gap-1">
-        <span className="min-w-0 flex-1 break-words py-0.5 text-micro leading-4 text-neutral-500">
-          {meta}
-        </span>
-        <button
-          type="button"
-          title="Edit"
-          aria-label="Edit allowed command"
-          onClick={() => setEditing(true)}
-          className={ICON_BUTTON}
-        >
-          <Pencil size={11} aria-hidden />
-        </button>
-        <button
-          type="button"
+    <li>
+      <div className="flex items-start gap-0.5">
+        <pre className="max-h-32 min-w-0 flex-1 overflow-auto whitespace-pre-wrap break-all rounded-md bg-neutral-950/70 px-2 py-1.5 font-mono text-micro leading-4 text-neutral-200 coarse:py-3">
+          {entry.command}
+        </pre>
+        <IconButton label="Edit allowed command" title="Edit" onClick={() => setEditing(true)}>
+          <Pencil size={13} aria-hidden />
+        </IconButton>
+        <IconButton
+          label="Remove allowed command"
           title="Remove"
-          aria-label="Remove allowed command"
           onClick={() => {
             setError(null);
             deleteSecretAllowedCommand(api, secret.id, entry.id).catch((failure: unknown) => setError(secretsErrorText(failure)));
           }}
-          className={ICON_BUTTON}
         >
-          <X size={12} aria-hidden />
-        </button>
+          <X size={14} aria-hidden />
+        </IconButton>
       </div>
+      {/* The meta wraps rather than cuts: a phone has no hover to read a tooltip with. */}
+      <p className="mt-1 px-2 text-micro text-neutral-500 [overflow-wrap:anywhere]">{meta}</p>
       <ErrorLine text={error} />
     </li>
   );
@@ -511,9 +586,9 @@ const AllowedCommandForm: React.FC<{
   };
 
   return (
-    <form onSubmit={submit} className="space-y-2 rounded-lg border border-neutral-700 p-2" aria-label={entry ? "Edit allowed command" : "Allow a command"}>
-      <label className="block space-y-1">
-        <span className="text-xs text-neutral-400">Command</span>
+    <form onSubmit={submit} className="space-y-3 rounded-md bg-neutral-950/70 p-2.5" aria-label={entry ? "Edit allowed command" : "Allow a command"}>
+      <label className="block space-y-1.5">
+        <FieldLabel>Command</FieldLabel>
         <textarea
           value={command}
           rows={3}
@@ -524,8 +599,8 @@ const AllowedCommandForm: React.FC<{
         />
       </label>
       <p className="text-micro leading-4 text-neutral-500">{STAR_HINT}</p>
-      <label className="block space-y-1">
-        <span className="text-xs text-neutral-400">Runs on</span>
+      <label className="block space-y-1.5">
+        <FieldLabel>Runs on</FieldLabel>
         <select
           className={SELECT}
           value={machineId ?? ""}
@@ -538,21 +613,21 @@ const AllowedCommandForm: React.FC<{
           ))}
         </select>
       </label>
-      <label className="block space-y-1">
-        <span className="text-xs text-neutral-400">Directory (optional)</span>
-        <Input value={cwd} spellCheck={false} autoComplete="off" className={cn("font-mono", TOUCH_INPUT)} placeholder="Default directory" onChange={(event) => setCwd(event.target.value)} />
+      <label className="block space-y-1.5">
+        <FieldLabel note="(optional)">Directory</FieldLabel>
+        <Input value={cwd} spellCheck={false} autoComplete="off" className={cn("font-mono", TOUCH_INPUT)} placeholder="Project folder, or home" onChange={(event) => setCwd(event.target.value)} />
       </label>
-      <label className="block space-y-1">
-        <span className="text-xs text-neutral-400">Variables it may set (optional)</span>
+      <label className="block space-y-1.5">
+        <FieldLabel note="(optional)">Variables it may set</FieldLabel>
         <Input value={envNames} spellCheck={false} autoComplete="off" className={cn("font-mono", TOUCH_INPUT)} placeholder="W, PROTECTED" onChange={(event) => setEnvNames(event.target.value)} />
       </label>
       <p className="text-micro leading-4 text-neutral-500">{MATCH_HINT}</p>
       <ErrorLine text={error} />
       <div className="flex justify-end gap-2">
-        <Button type="button" size="sm" variant="ghost" onClick={onDone} className={TOUCH_BUTTON}>
+        <Button type="button" size="sm" variant="ghost" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={busy || problem !== null} className={TOUCH_BUTTON}>
+        <Button type="submit" size="sm" disabled={busy || problem !== null}>
           {busy ? "Saving…" : entry ? "Save" : "Allow"}
         </Button>
       </div>

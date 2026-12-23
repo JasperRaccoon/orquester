@@ -17,7 +17,7 @@
  */
 
 import React from "react";
-import { AlertTriangle, Info, Link2Off, X } from "lucide-react";
+import { AlertTriangle, Link2Off, Smartphone, X } from "lucide-react";
 
 import { DEVICE_PROFILES, deviceRoutes, isActiveDeviceLease, VPHONE_HOST_PREFIX, type DeviceLeaseSummary, type DeviceProfile } from "@orquester/api";
 
@@ -31,6 +31,7 @@ import { useLocalDeviceActions } from "../../lib/devices/local-actions";
 import { selectDeviceLease, useSelectedDeviceLease } from "../../lib/devices/panel-focus";
 import { loadDeviceActions, openDevice, releaseDevice } from "../../lib/devices/store";
 import { useAppStore } from "../../store/app";
+import { IconButton, SkeletonRows } from "../ui";
 import type { RightRailPanelProps } from "../right-rail/types";
 import { actionLogRows } from "./action-log.logic";
 import { activeLeaseOf, bootElapsed, bootSteps, devicePanelView, leaseName, pickerGroups, pickerRowKey } from "./device-panel.logic";
@@ -204,10 +205,14 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
   let body: React.ReactNode;
   switch (view.kind) {
     case "no-chat":
-      body = <PanelMessage title="Open an agent chat to see its devices" hint="Each chat has its own simulators and emulators; the agent drives them and you watch here." />;
+      body = <PanelMessage icon={<Smartphone size={24} strokeWidth={1.6} />} title="Open an agent chat to see its devices" hint="Each chat has its own simulators and emulators; the agent drives them and you watch here." />;
       break;
     case "loading":
-      body = <PanelMessage title="Loading devices…" />;
+      body = (
+        <div className="px-3 pt-4">
+          <SkeletonRows rows={5} label="Loading devices" />
+        </div>
+      );
       break;
     case "picker":
       body = (
@@ -276,9 +281,7 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
         />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
-          <PanelMessage title={view.stream.message} hint={STREAM_HINTS[view.stream.reason]}>
-            {view.stream.reason === "transport" || view.stream.reason === "daemon" ? <Link2Off size={18} aria-hidden className="mt-2 text-neutral-600" /> : null}
-          </PanelMessage>
+          <PanelMessage icon={<Link2Off size={24} strokeWidth={1.6} />} title={view.stream.message} hint={STREAM_HINTS[view.stream.reason]} />
           <div className="shrink-0">
             <DeviceActionLog rows={logRows} open={logOpen} onToggle={toggleLog} loading={logState.loading} error={logState.error} />
           </div>
@@ -307,20 +310,15 @@ export const DevicePanel: React.FC<RightRailPanelProps> = ({ sessionId, variant 
         <div
           role={notice.tone === "danger" ? "alert" : "status"}
           className={cn(
-            "absolute left-1/2 top-12 z-30 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1 text-micro shadow-lg ring-1",
-            notice.tone === "danger" ? "bg-danger-soft text-danger ring-danger/40" : "bg-neutral-900 text-neutral-200 ring-neutral-700"
+            "absolute left-1/2 top-12 z-30 flex w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-900 py-1 pl-3 pr-1 text-xs shadow-lg animate-toast-in motion-reduce:animate-none",
+            notice.tone === "danger" ? "text-danger" : "text-neutral-200"
           )}
         >
-          {notice.tone === "danger" ? <AlertTriangle size={12} aria-hidden className="shrink-0" /> : <Info size={12} aria-hidden className="shrink-0 text-neutral-400" />}
-          <span className="min-w-0 truncate" title={notice.text}>{notice.text}</span>
-          <button
-            type="button"
-            aria-label="Dismiss"
-            onClick={() => setNotice(null)}
-            className="-mr-1 inline-flex shrink-0 items-center justify-center rounded-full p-0.5 opacity-70 transition-opacity hover:opacity-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-my-1.5 coarse:h-8 coarse:w-8"
-          >
-            <X size={11} aria-hidden />
-          </button>
+          {notice.tone === "danger" ? <AlertTriangle size={14} aria-hidden className="shrink-0" /> : null}
+          <span className="min-w-0 [overflow-wrap:anywhere]">{notice.text}</span>
+          <IconButton label="Dismiss" onClick={() => setNotice(null)} className="fine:h-6 fine:w-6">
+            <X size={14} aria-hidden />
+          </IconButton>
         </div>
       ) : null}
       {body}

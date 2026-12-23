@@ -71,7 +71,7 @@ export const CopyAction: React.FC<{
       type="button"
       onClick={copy}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-md border border-neutral-700/80 px-2 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
+        "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-neutral-400 transition-colors duration-150 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 active:bg-neutral-800",
         FOCUS_RING,
         sheet ? "h-10 px-3" : "h-7 coarse:h-10",
         className
@@ -144,7 +144,7 @@ const Row: React.FC<RowProps> = (props) => {
           "flex w-full min-w-0 items-center gap-1.5 rounded-md pr-2 text-left font-mono text-xs leading-5 transition-colors",
           FOCUS_RING,
           sheet ? "min-h-10" : "min-h-[26px] coarse:min-h-10",
-          selected ? "bg-neutral-800 ring-1 ring-inset ring-neutral-700" : "hover:bg-neutral-800/50"
+          selected ? "bg-neutral-800" : "can-hover:hover:bg-neutral-800/50"
         )}
       >
         <ChevronRight
@@ -215,7 +215,7 @@ const LongString: React.FC<{ text: string; full: boolean; onFull: () => void; in
   return (
     <div
       style={{ marginLeft: `${indent}px` }}
-      className="my-1 mr-1 rounded-md border border-neutral-800 bg-neutral-950/60"
+      className="my-1 mr-1 rounded-md bg-neutral-950/60"
     >
       <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words px-2.5 py-2 font-mono text-xs leading-5 text-neutral-200">
         {clipped.text}
@@ -225,7 +225,7 @@ const LongString: React.FC<{ text: string; full: boolean; onFull: () => void; in
           type="button"
           onClick={onFull}
           className={cn(
-            "w-full border-t border-neutral-800 px-2.5 py-1.5 text-left text-xs text-neutral-400 hover:text-neutral-200",
+            "w-full rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-neutral-400 transition-colors duration-150 can-hover:hover:text-neutral-200 coarse:min-h-10",
             FOCUS_RING
           )}
         >
@@ -273,7 +273,7 @@ export const JsonTree: React.FC<JsonTreeProps> = ({
     return (
       <div
         className={cn(
-          "flex min-w-0 items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-950/40 px-3 py-2",
+          "flex min-w-0 items-center gap-2 rounded-lg bg-neutral-900 py-1.5 pl-3 pr-1.5",
           className
         )}
       >
@@ -286,7 +286,7 @@ export const JsonTree: React.FC<JsonTreeProps> = ({
   }
 
   return (
-    <div className={cn("flex min-h-0 flex-col rounded-lg border border-neutral-800 bg-neutral-950/40", className)}>
+    <div className={cn("flex min-h-0 flex-col rounded-lg bg-neutral-900", className)}>
       <ul role="tree" aria-label={rootLabel} className="min-h-0 flex-1 overflow-auto p-1">
         <Row
           entry={root}
@@ -303,12 +303,12 @@ export const JsonTree: React.FC<JsonTreeProps> = ({
           onFullString={onFullString}
         />
       </ul>
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-neutral-800 px-2 py-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-0.5 py-1 pl-2.5 pr-1">
         {selectedEntry ? (
           <>
             <code
               title={selectedEntry.path || rootLabel}
-              className="min-w-0 flex-1 truncate font-mono text-micro text-neutral-400"
+              className="min-w-0 flex-1 truncate font-mono text-xs text-neutral-400"
             >
               {selectedEntry.path || rootLabel}
             </code>
@@ -319,7 +319,7 @@ export const JsonTree: React.FC<JsonTreeProps> = ({
           </>
         ) : (
           <>
-            <span className="min-w-0 flex-1 text-micro text-neutral-500">Select a row to copy its value or path</span>
+            <span className="min-w-0 flex-1 text-xs text-neutral-500">Pick a row to copy its value or path</span>
             <CopyAction label="Copy all" value={() => jsonCopyText(value)} sheet={sheet} />
           </>
         )}

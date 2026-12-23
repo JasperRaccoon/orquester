@@ -2,6 +2,7 @@ import React from "react";
 
 import type { UsageTokenTotals } from "@orquester/api";
 
+import { cn } from "../../lib/cn";
 import { formatPercent, formatUsd } from "../../lib/usage-history-format";
 import type { UsageCostBySpeed, UsageCostByType } from "./usage-view.logic";
 
@@ -20,7 +21,7 @@ export interface ShareSegment {
  */
 const ink = (percent: number) => `color-mix(in oklab, rgb(var(--n-50)) ${percent}%, rgb(var(--n-950)))`;
 
-const TYPE_COLORS = { input: ink(62), cacheRead: ink(28), cacheWrite: ink(76), output: ink(100), other: ink(45) };
+export const TYPE_COLORS = { input: ink(62), cacheRead: ink(28), cacheWrite: ink(76), output: ink(100), other: ink(45) };
 
 export function tokenTypeSegments(t: UsageTokenTotals): ShareSegment[] {
   return [
@@ -59,7 +60,35 @@ export function speedPremiumAside(premiumUsd: number): React.ReactNode {
   );
 }
 
-/** A labelled, segmented proportion bar with a legend; nothing when every segment is zero. */
+/** One whole split into its parts, 8px tall: the figures are in the text beside it. Nothing when it is all zero. */
+export const ProportionBar: React.FC<{
+  label: string;
+  segments: readonly ShareSegment[];
+  format: (value: number) => string;
+  className?: string;
+}> = ({ label, segments, format, className }) => {
+  const visible = segments.filter((s) => s.value > 0);
+  const total = visible.reduce((sum, s) => sum + s.value, 0);
+  if (total <= 0) return null;
+  return (
+    <div
+      role="img"
+      aria-label={`${label}: ${visible.map((s) => `${s.label} ${format(s.value)}`).join(", ")}`}
+      className={cn("flex h-2 min-w-0 gap-0.5", className)}
+    >
+      {visible.map((s) => (
+        <div
+          key={s.label}
+          title={`${s.label} · ${format(s.value)} · ${formatPercent(s.value / total)}`}
+          className="h-full min-w-1 rounded-[2px] transition-[flex-grow] duration-300 ease-out-expo first:rounded-l-full last:rounded-r-full motion-reduce:transition-none"
+          style={{ flexGrow: s.value / total, flexShrink: 1, flexBasis: 0, backgroundColor: s.color }}
+        />
+      ))}
+    </div>
+  );
+};
+
+/** A labelled proportion bar with a legend; nothing when every segment is zero. */
 export const UsageShareBar: React.FC<{
   label: string;
   segments: readonly ShareSegment[];
@@ -75,20 +104,7 @@ export const UsageShareBar: React.FC<{
         <h3 className="text-sm font-medium text-neutral-100">{label}</h3>
         {aside}
       </div>
-      <div
-        role="img"
-        aria-label={`${label}: ${visible.map((s) => `${s.label} ${format(s.value)}`).join(", ")}`}
-        className="flex h-2 gap-0.5"
-      >
-        {visible.map((s) => (
-          <div
-            key={s.label}
-            title={`${s.label} · ${format(s.value)} · ${formatPercent(s.value / total)}`}
-            className="h-full min-w-1 rounded-[2px] first:rounded-l-full last:rounded-r-full"
-            style={{ flex: `${s.value} 1 0`, backgroundColor: s.color }}
-          />
-        ))}
-      </div>
+      <ProportionBar label={label} segments={visible} format={format} />
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
         {visible.map((s) => (
           <span key={s.label} className="inline-flex items-center gap-1.5">

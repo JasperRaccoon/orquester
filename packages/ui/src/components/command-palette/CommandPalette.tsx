@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Box, Search, X } from "lucide-react";
+import { Box, MessageSquareText, Search, X } from "lucide-react";
 import { useBackClose } from "../../hooks/use-back-close";
 import { useViewportHeight } from "../../hooks/use-viewport-height";
 import { useOpenLayer } from "../../hooks/use-open-layer";
 import { cn } from "../../lib/cn";
+import { Button, Glide, Kbd, SkeletonRows } from "../ui";
 import { LimitedMarker } from "../ui/limited-marker";
+import { leave } from "../ui/leave";
+import { SessionStatusDot } from "../ui/session-status-dot";
+import { shortcutKeys } from "../agent-chat/primitives/shortcut";
 import { cachedProjectIndex, refreshProjectIndex, type ProjectIndex } from "../../lib/project-index";
 import { jumpToProject } from "../../lib/session-nav";
 import { useApi } from "../../context/orquester-context";
@@ -108,7 +112,7 @@ const Highlighted: React.FC<{ text: string; query: string }> = ({ text, query })
   for (const [start, end] of ranges) {
     if (start > at) parts.push(text.slice(at, start));
     parts.push(
-      <span key={start} className="font-medium text-warn-300">
+      <span key={start} className="font-semibold text-neutral-50">
         {text.slice(start, end)}
       </span>
     );
@@ -160,6 +164,7 @@ export const CommandPalette: React.FC = () => {
 
   const inputRef = useRef<HTMLInputElement>(null);
   const highlightedRef = useRef<HTMLButtonElement>(null);
+  const layerRef = useRef<HTMLDivElement | null>(null);
   // `open` for the always-mounted controller, which must not re-bind per state.
   const openRef = useRef(false);
   // Where focus came from, so Esc/backdrop hands it back (and a jump that left
@@ -171,6 +176,12 @@ export const CommandPalette: React.FC = () => {
   // Recency as of this opening: live turn activity must not reorder the rows
   // under the highlight. Replaced on every open.
   const recencyRef = useRef(createRecencySnapshot());
+
+  /** The layer coming and going: it fades out as a picture of itself, so a pick acts at once. */
+  const attachLayer = useCallback((node: HTMLDivElement | null) => {
+    if (!node) leave(layerRef.current, 100, [[layerRef.current, { opacity: 0 }]]);
+    layerRef.current = node;
+  }, []);
 
   const close = useCallback((restoreFocus: boolean) => {
     openRef.current = false;
@@ -503,6 +514,9 @@ export const CommandPalette: React.FC = () => {
       const picked = flat[highlighted];
       if (picked) {
         select(picked);
+      } else if (index !== null && query.trim() !== "") {
+        // No name matches: what was typed goes on as a search of what was said.
+        toggleMode();
       }
     } else if (event.key === "Backspace" && mode === "search" && query === "") {
       // Backspace past the start of an empty search leaves the mode, as
@@ -552,43 +566,53 @@ export const CommandPalette: React.FC = () => {
           setHighlight(index);
         }}
         onClick={() => select(item)}
+        data-glide={selected ? "" : undefined}
         className={cn(
-          "flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors coarse:py-3",
-          selected ? "bg-neutral-800 text-neutral-100" : "text-neutral-300 hover:bg-neutral-800/60"
+          "relative flex h-9 w-full min-w-0 items-center gap-3 rounded-md px-2.5 text-left text-ui transition-colors duration-100 active:bg-neutral-800 coarse:h-12 coarse:text-read",
+          selected || trimmedQuery === "" ? "text-neutral-100" : "text-neutral-300"
         )}
       >
-        <span className="flex h-4 w-4 shrink-0 items-center justify-center text-neutral-500">
+        <span className="flex w-4 shrink-0 items-center justify-center text-neutral-400">
           {item.kind === "session" ? (
-            <RegistryIcon kind={item.session.kind} refId={item.session.refId} size={14} />
+            <RegistryIcon kind={item.session.kind} refId={item.session.refId} size={16} />
           ) : (
-            <Box size={14} />
+            <Box size={15} />
           )}
         </span>
-        {item.kind === "session" ? (
-          <>
-            <span className="min-w-0 flex-1 truncate">
-              <Highlighted text={item.session.title} query={trimmedQuery} />
-            </span>
-            <LimitedMarker session={item.session} />
-            <span className="min-w-0 shrink truncate text-xs text-neutral-500">
-              <Highlighted text={item.project.name} query={trimmedQuery} />
-            </span>
-          </>
-        ) : (
-          <span className="min-w-0 flex-1 truncate">
-            <span className="text-neutral-500">
-              <Highlighted text={item.project.workspace} query={trimmedQuery} />/
-            </span>
-            <Highlighted text={item.project.name} query={trimmedQuery} />
-          </span>
-        )}
+        <span className="min-w-0 flex-1 truncate">
+          <Highlighted text={item.kind === "session" ? item.session.title : item.project.name} query={trimmedQuery} />
+        </span>
+        {item.kind === "session" && <LimitedMarker session={item.session} />}
+        <span className="min-w-0 max-w-[45%] shrink-0 truncate text-xs text-neutral-400">
+          <Highlighted text={item.kind === "session" ? item.project.name : item.project.workspace} query={trimmedQuery} />
+        </span>
+        {/* The same place on every row, so the names before it end on one line. */}
+        <span className="flex w-4 shrink-0 items-center justify-center">
+          {item.kind === "session" && (
+            <SessionStatusDot
+              sessionId={item.session.id}
+              status={item.session.status}
+              backgroundLiveness={item.session.backgroundLiveness}
+            />
+          )}
+        </span>
       </button>
     );
   };
 
+  const group = (key: string, label: string, items: PaletteItem[], from: number) =>
+    items.length > 0 && (
+      <div key={key} role="group" aria-label={label} className="[&:not(:first-of-type)]:mt-3">
+        <p className="px-2.5 pb-1 pt-1.5 text-xs font-medium text-neutral-400">{label}</p>
+        {items.map((item, at) => renderRow(item, from + at))}
+      </div>
+    );
+  const enter = shortcutKeys("enter").join("");
+
   return createPortal(
     <div
-      className="app-no-drag fixed inset-x-0 top-0 z-[100] flex items-start justify-center bg-black/60 p-3 pt-[max(0.75rem,env(safe-area-inset-top),10vh)] sm:p-6 sm:pt-[14vh] short:!pt-3"
+      ref={attachLayer}
+      className="app-no-drag fixed inset-x-0 top-0 z-[100] flex animate-fade-in items-start justify-center bg-black/60 p-3 motion-reduce:animate-none [[data-mode=light]_&]:bg-black/30 pt-[max(0.75rem,env(safe-area-inset-top),10vh)] sm:p-6 sm:pt-[14vh] short:!pt-3"
       style={{ height: viewportHeight > 0 ? viewportHeight : "100dvh" }}
       onMouseDown={() => close(true)}
     >
@@ -598,16 +622,20 @@ export const CommandPalette: React.FC = () => {
         aria-label="Command palette"
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={onDialogKeyDown}
-        className="flex max-h-[min(70dvh,100%)] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900 shadow-2xl short:max-h-full"
+        className="flex max-h-[min(70dvh,100%)] w-full max-w-[38rem] animate-pop-in flex-col overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-900 shadow-2xl motion-reduce:animate-none short:max-h-full"
       >
-        <div className="flex items-center gap-2 border-b border-neutral-800 px-3 py-2.5 coarse:py-1.5">
-          <Search size={15} className="shrink-0 text-neutral-500" />
+        <div className="flex h-[3.25rem] shrink-0 items-center gap-3 border-b border-neutral-800 px-4">
+          {mode === "search" ? (
+            <MessageSquareText size={16} aria-hidden className="shrink-0 text-neutral-400" />
+          ) : (
+            <Search size={16} aria-hidden className="shrink-0 text-neutral-500" />
+          )}
           <input
             ref={inputRef}
             value={query}
             onChange={onInputChange}
             onKeyDown={onInputKeyDown}
-            placeholder={mode === "search" ? "Search conversations…" : "Go to session or project…"}
+            placeholder={mode === "search" ? "Search conversations…" : "Go to a session or project…"}
             aria-label={mode === "search" ? "Search conversations" : "Go to session or project"}
             role="combobox"
             aria-expanded
@@ -618,7 +646,7 @@ export const CommandPalette: React.FC = () => {
             autoCapitalize="off"
             spellCheck={false}
             // 16px on mobile (text-base) prevents iOS from zooming on focus.
-            className="min-w-0 flex-1 bg-transparent text-base text-neutral-100 placeholder:text-neutral-500 focus:outline-none md:text-sm"
+            className="min-w-0 flex-1 bg-transparent text-base text-neutral-100 placeholder:text-neutral-500 focus:outline-none md:text-read"
           />
           <ConversationSearchChip active={mode === "search"} onToggle={toggleMode} />
           {/* A touch screen has no Escape key: a visible way out. */}
@@ -628,7 +656,7 @@ export const CommandPalette: React.FC = () => {
             aria-label="Close"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => close(true)}
-            className="-mr-1.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:flex"
+            className="-mr-2.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors active:bg-neutral-800 active:text-neutral-100 coarse:flex"
           >
             <X size={17} aria-hidden />
           </button>
@@ -638,8 +666,13 @@ export const CommandPalette: React.FC = () => {
           id="command-palette-results"
           role="listbox"
           aria-label="Results"
-          className="min-h-0 flex-1 overflow-y-auto p-1.5"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2"
         >
+          <div className="relative">
+          <Glide
+            active={optionCount === 0 ? null : `${activeId} ${highlighted} ${optionCount}`}
+            className="duration-150"
+          />
           {mode === "search" ? (
             <ConversationSearchResults
               rows={searchRows}
@@ -656,43 +689,61 @@ export const CommandPalette: React.FC = () => {
             />
           ) : (
             <>
-              {flat.length === 0 && (
-                <p className="px-3 py-6 text-center text-xs text-neutral-500">
-                  {index === null ? "Loading…" : trimmedQuery ? "Nothing found. Type ? first to search inside conversations." : "Nothing found."}
-                </p>
-              )}
-              {(() => {
-                const sessionsBlock = results.sessions.length > 0 && (
-                  <React.Fragment key="sessions">
-                    <p className="px-2.5 pb-1 pt-1.5 text-micro font-medium text-neutral-600">
-                      Sessions
-                    </p>
-                    {results.sessions.map((item, at) =>
-                      renderRow(item, results.projectsFirst ? results.projects.length + at : at)
-                    )}
-                  </React.Fragment>
-                );
-                const projectsBlock = results.projects.length > 0 && (
-                  <React.Fragment key="projects">
-                    <p className="px-2.5 pb-1 pt-1.5 text-micro font-medium text-neutral-600">
-                      {results.projectsLabel}
-                    </p>
-                    {results.projects.map((item, at) =>
-                      renderRow(item, results.projectsFirst ? at : results.sessions.length + at)
-                    )}
-                  </React.Fragment>
-                );
-                return results.projectsFirst ? [projectsBlock, sessionsBlock] : [sessionsBlock, projectsBlock];
-              })()}
+              {flat.length === 0 &&
+                (index === null ? (
+                  <SkeletonRows rows={5} label="Loading sessions and projects" />
+                ) : trimmedQuery ? (
+                  <div className="flex animate-rise flex-col items-center gap-3 px-4 py-9 text-center motion-reduce:animate-none">
+                    <p className="text-ui text-neutral-300 [overflow-wrap:anywhere]">No session or project matches “{trimmedQuery}”.</p>
+                    {/* Enter does the same: what was typed goes on as a search. */}
+                    <Button size="sm" variant="secondary" tabIndex={-1} onMouseDown={(event) => event.preventDefault()} onClick={toggleMode}>
+                      <MessageSquareText size={13} aria-hidden />
+                      Search inside conversations
+                      <Kbd className="border-neutral-600">{enter}</Kbd>
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="px-3 py-9 text-center text-ui text-neutral-400">No projects yet. Create one from the sidebar.</p>
+                ))}
+              {results.projectsFirst
+                ? [
+                    group("projects", results.projectsLabel, results.projects, 0),
+                    group("sessions", "Sessions", results.sessions, results.projects.length)
+                  ]
+                : [
+                    group("sessions", "Sessions", results.sessions, 0),
+                    group("projects", results.projectsLabel, results.projects, results.sessions.length)
+                  ]}
               {/* One dead workspace shouldn't blank the palette, but silently
                   dropping its projects would look like they don't exist. */}
               {index?.incomplete && (
-                <p className="px-2.5 pb-1 pt-2 text-micro text-neutral-600">
-                  Some workspaces failed to load.
-                </p>
+                <p className="px-2.5 pb-1 pt-2 text-xs text-warn">Some workspaces failed to load.</p>
               )}
             </>
           )}
+          </div>
+        </div>
+        {/* What the keys do. A touch screen has none of them. */}
+        <div aria-hidden className="flex h-9 shrink-0 items-center gap-4 border-t border-neutral-800 px-4 text-xs text-neutral-400 coarse:hidden short:hidden">
+          <span className="flex items-center gap-1.5">
+            <Kbd>↑</Kbd>
+            <Kbd>↓</Kbd>
+            Move
+          </span>
+          <span className="flex items-center gap-1.5">
+            <Kbd>{enter}</Kbd>
+            Open
+          </span>
+          {mode === "search" && query === "" && (
+            <span className="flex items-center gap-1.5">
+              <Kbd>{shortcutKeys("backspace").join("")}</Kbd>
+              Back to sessions
+            </span>
+          )}
+          <span className="ml-auto flex items-center gap-1.5">
+            <Kbd>Esc</Kbd>
+            Close
+          </span>
         </div>
       </div>
     </div>,

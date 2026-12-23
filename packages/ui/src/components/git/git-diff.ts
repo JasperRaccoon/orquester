@@ -57,6 +57,29 @@ const DIFF_GIT = "diff --git ";
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 /**
+ * What a hunk header says, for a reader: the lines it covers (the new side's,
+ * or the old one's when nothing is left of it) and the function git names
+ * around them. `whole` for a file that is all added or all removed.
+ */
+export function hunkRange(header: string): { start: number; end: number; context: string; whole: boolean } | null {
+  const match = HUNK_HEADER.exec(header);
+  if (!match) return null;
+  const [oldStart, oldCount, newStart, newCount] = [match[1], match[2] ?? 1, match[3], match[4] ?? 1].map(Number) as [
+    number,
+    number,
+    number,
+    number
+  ];
+  const [start, count] = newCount > 0 ? [newStart, newCount] : [oldStart, oldCount];
+  return {
+    start,
+    end: start + Math.max(1, count) - 1,
+    context: header.slice(match[0].length).trim(),
+    whole: (oldStart === 0 && oldCount === 0) || (newStart === 0 && newCount === 0)
+  };
+}
+
+/**
  * git's two binary markers, matched as WHOLE LINES outside a hunk (the same
  * anchoring the daemon's `isBinaryDiff` uses). An unanchored substring test
  * renders any text file that merely CONTAINS the phrase — this very file, a
@@ -355,6 +378,11 @@ export function parseDiffFiles(diff: string): DiffFile[] {
   }
   flush();
   return files;
+}
+
+/** One file's own part of a patch of many files; "" when the patch does not touch it. */
+export function fileSection(diff: string, path: string): string {
+  return diff.split(/^(?=diff --git )/m).find((part) => parseDiffFiles(part)[0]?.path === path) ?? "";
 }
 
 /**

@@ -97,6 +97,12 @@ const button = (html: string, token: string): string => {
   assert.ok(match, `missing ${token} control`);
   return match[0];
 };
+/** The rewind picker lives in the composer's "+", which names it only while it could open. */
+const offersRewind = (html: string): boolean => {
+  const menu = html.match(/<button[^>]*data-composer-shortcut="(attach[^"]*)"[^>]*>/);
+  assert.ok(menu, "missing the composer's + control");
+  return menu[1]!.split(" ").includes("rewind") && !DISABLED_ATTR.test(menu[0]);
+};
 // The HTML attribute, not the `disabled:` Tailwind variants in the class list.
 const DISABLED_ATTR = /\sdisabled=""/;
 
@@ -109,17 +115,17 @@ const settle = beginComposerSend("A");
 try {
   const a = composer("A");
   assert.ok(DISABLED_ATTR.test(button(a, "send")), "and refuses a second click");
-  assert.ok(DISABLED_ATTR.test(button(a, "rewind")), "a rewind would race the turn being sent");
+  assert.ok(!offersRewind(a), "a rewind would race the turn being sent");
 
   const b = composer("B");
   assert.ok(!DISABLED_ATTR.test(button(b, "send")), "B can implement its plan");
-  assert.ok(!DISABLED_ATTR.test(button(b, "rewind")), "B's picker opens");
+  assert.ok(offersRewind(b), "B's picker opens");
 } finally {
   settle();
 }
 const settledA = composer("A");
 assert.ok(!DISABLED_ATTR.test(button(settledA, "send")), "settled: A can implement its plan");
-assert.ok(!DISABLED_ATTR.test(button(settledA, "rewind")), "settled: A may rewind again");
+assert.ok(offersRewind(settledA), "settled: A may rewind again");
 
 // ---------------------------------------------------------------------------
 // A docked request: the composer stays usable and says what Send will do

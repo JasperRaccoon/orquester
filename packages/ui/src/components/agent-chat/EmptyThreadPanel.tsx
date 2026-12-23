@@ -3,13 +3,14 @@ import { useRegistry } from "../../hooks";
 import { getRegistryIcon } from "../../icons";
 import { useAppStore } from "../../store/app";
 import { RecentConversationsList } from "../main/ProjectOverview";
+import { Mascot } from "../ui";
 
 /** Newest-first rows the empty-thread panel lists; the rest stay in the overview. */
 const EMPTY_PANEL_LIMIT = 10;
 
 /**
- * What an EMPTY thread shows instead of "No messages yet.": the provider's
- * name and icon, then this project's resumable conversations for that
+ * What an EMPTY thread shows instead of "No messages yet.": whom you are about
+ * to talk to and where, then this project's resumable conversations for that
  * provider, exactly as the project overview offers them when no tab is open.
  * Picking one opens the resumed tab and closes this empty one.
  *
@@ -29,33 +30,41 @@ export const EmptyThreadPanel: React.FC<{
   const entry = registry.agents.find((a) => a.id === agentRefId);
   const adapter = entry?.chat?.adapter;
   const agentName = entry?.name ?? agentRefId;
+  const projectName = projectPath.split("/").filter(Boolean).at(-1) ?? projectPath;
   return (
-    <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-1 flex-col px-1 pt-4 short:pt-1" style={{ minHeight: 0 }}>
+    // The greeting sits a fifth of the way down whatever comes after it, so
+    // it does not move when the scan answers; the list takes the rest and
+    // scrolls inside.
+    <div className="group/empty ac-column flex min-h-0 flex-1 flex-col pt-4 short:pt-1">
+      <div aria-hidden className="min-h-0 flex-[1_1_0] short:hidden" />
       {/* On a phone on its side the composer takes most of the height: the
-          header shrinks to one compact line so the list keeps some room. */}
-      <div className="mb-5 flex min-w-0 shrink-0 items-center justify-center gap-3 short:mb-2 short:gap-2">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-neutral-900 text-neutral-200 short:h-7 short:w-7 short:rounded-lg">
-          {getRegistryIcon("agent", agentRefId, 22)}
-        </span>
-        <h2 className="min-w-0 truncate text-xl font-semibold tracking-tight text-neutral-100 short:text-base" title={agentName}>
-          {agentName}
+          greeting shrinks to its two lines so the list keeps some room. */}
+      <div className="ac-text flex min-w-0 shrink-0 flex-col items-center text-center">
+        <Mascot size={72} className="mb-5 short:hidden" />
+        <h2 className="text-balance text-title font-semibold text-neutral-50 short:text-sm">
+          What should we work on?
         </h2>
+        <p className="mt-1.5 flex min-w-0 max-w-full items-center gap-1.5 text-ui text-neutral-400 short:mt-0.5">
+          <span aria-hidden className="flex shrink-0 text-neutral-300">
+            {getRegistryIcon("agent", agentRefId, 14)}
+          </span>
+          <span className="min-w-0 truncate" title={projectPath}>
+            {agentName} in {projectName}
+          </span>
+        </p>
       </div>
-      <p className="shrink-0 text-sm font-medium text-neutral-200">Recent conversations</p>
-      <p className="mb-2 mt-0.5 shrink-0 text-xs text-neutral-500 short:hidden">
-        This project&apos;s {agentName} conversations, newest first. Pick one up, or just start typing below.
+      {/* The heading goes with the list: with nothing to pick up there is
+          nothing to announce. */}
+      <p className="ac-text mb-1 mt-9 shrink-0 text-ui font-medium text-neutral-300 group-has-[[data-no-conversations]]/empty:hidden short:mt-2">
+        Pick up where you left off
       </p>
-      <div className="ac-scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
+      <div className="ac-card-edge ac-scroll-thin min-h-0 flex-[4_1_0] overflow-y-auto overscroll-contain">
         <RecentConversationsList
           projectPath={projectPath}
           adapter={adapter}
           limit={EMPTY_PANEL_LIMIT}
           onPicked={() => void closeTab(sessionId)}
-          empty={
-            <p className="py-6 text-center text-sm text-neutral-500 short:py-3">
-              No {agentName} conversations in this project yet. Your first message below starts one.
-            </p>
-          }
+          empty={<span data-no-conversations hidden />}
         />
       </div>
       <div aria-hidden className="shrink-0" style={{ height: bottomInset + 12 }} />

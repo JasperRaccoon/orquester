@@ -16,8 +16,10 @@
  */
 
 import React from "react";
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { ActivityPulse } from "./activity-pulse";
+import { Button } from "./button";
 
 /** A lazy view's chunk failed to load. */
 export class LazyLoadError extends Error {
@@ -46,27 +48,27 @@ export function lazyNamed<M, K extends keyof M>(
   return lazy as never;
 }
 
-/** A centred spinner filling its container: a lazy tab's fallback. */
+/** A lazy tab's fallback, filling its container. It waits a moment to appear: most chunks are there before it. */
 export const LoadingPane: React.FC<{ label?: string; className?: string }> = ({ label = "Loading…", className }) => (
   <div
     role="status"
     className={cn(
-      "flex h-full w-full items-center justify-center gap-2 p-4 text-center text-sm text-neutral-500 animate-fade-in motion-reduce:animate-none",
+      "flex h-full w-full items-center justify-center gap-2 p-4 text-center text-ui text-neutral-400 animate-fade-in [animation-delay:200ms] motion-reduce:animate-none",
       className
     )}
   >
-    <Loader2 size={16} className="shrink-0 motion-safe:animate-spin" /> <span className="min-w-0">{label}</span>
+    <ActivityPulse size={12} /> <span className="min-w-0">{label}</span>
   </div>
 );
 
-/** A spinner over the app: a lazy dialog's fallback while it first opens. */
+/** The app dimmed as it will be under the dialog: a lazy dialog's fallback while it first opens. */
 export const LoadingOverlay: React.FC = () => (
   <div
     role="status"
     aria-label="Loading"
-    className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 text-neutral-300"
+    className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 animate-fade-in [animation-delay:120ms] motion-reduce:animate-none [[data-mode=light]_&]:bg-black/35"
   >
-    <Loader2 size={20} className="motion-safe:animate-spin" />
+    <ActivityPulse size={20} className="text-white" />
   </div>
 );
 
@@ -89,23 +91,19 @@ class LazyErrorBoundary extends React.Component<
       <div
         role="alert"
         className={cn(
-          "flex flex-col items-center justify-center gap-2 p-4 text-center text-sm text-neutral-400",
+          "flex flex-col items-center justify-center gap-3 p-4 text-center text-ui text-neutral-300",
           this.props.inline
             ? "h-full w-full"
-            : "fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-md border border-neutral-800 bg-neutral-900 shadow-xl"
+            : "fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-lg border border-neutral-800 bg-neutral-900 shadow-xl"
         )}
       >
         <div className="flex items-start gap-2 text-left">
           <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden />
           <span>This part of the app could not be loaded. Check the connection, then reload.</span>
         </div>
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-          className="rounded-md border border-neutral-700 px-3 py-1 text-xs transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-4 coarse:py-2.5 coarse:text-sm"
-        >
+        <Button type="button" variant="secondary" size="sm" onClick={() => window.location.reload()}>
           Reload
-        </button>
+        </Button>
       </div>
     );
   }

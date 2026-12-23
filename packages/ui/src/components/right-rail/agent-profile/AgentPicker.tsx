@@ -16,9 +16,10 @@ import { getRegistryIcon } from "../../../icons";
 import { cn } from "../../../lib/cn";
 import { AdaptiveMenu } from "../../ui/adaptive-menu";
 import { DropdownItem } from "../../ui/dropdown";
+import { Glide } from "../../ui/glide";
 import type { AgentProfileAgentOption } from "./list.logic";
 
-const FOCUS_RING = "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent";
+const FOCUS_RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 export function agentIcon(agent: AgentProfileAgentId, size = 14): React.ReactNode {
   return getRegistryIcon("agent", agent, size);
@@ -50,7 +51,7 @@ export const AgentPicker: React.FC<AgentPickerProps> = ({ agents, value, onChang
         trigger={
           <span
             className={cn(
-              "flex w-full min-w-0 items-center gap-2 rounded-lg bg-neutral-900/60 px-2.5 text-left text-ui font-medium text-neutral-100 ring-1 ring-neutral-800 transition-colors hover:ring-neutral-700",
+              "flex w-full min-w-0 items-center gap-2 rounded-lg bg-neutral-800/60 px-2.5 text-left text-ui font-medium text-neutral-100 transition-colors can-hover:hover:bg-neutral-800",
               sheet ? "h-10" : "h-8 coarse:h-10"
             )}
           >
@@ -91,8 +92,9 @@ export const AgentPicker: React.FC<AgentPickerProps> = ({ agents, value, onChang
     <div
       role="group"
       aria-label="Agent"
-      className="flex items-center gap-0.5 rounded-lg bg-neutral-900/60 p-0.5 ring-1 ring-neutral-800"
+      className="relative flex items-center gap-0.5 rounded-lg bg-neutral-800/50 p-0.5"
     >
+      <Glide active={value} className="bg-neutral-700/80 shadow-sm [[data-mode=light]_&]:bg-neutral-950" />
       {agents.map((option) => {
         const active = option.id === value;
         return (
@@ -100,19 +102,20 @@ export const AgentPicker: React.FC<AgentPickerProps> = ({ agents, value, onChang
             key={option.id}
             type="button"
             aria-pressed={active}
+            data-glide={active ? "" : undefined}
             disabled={option.installed === false && !active}
             title={optionTitle(option)}
             onClick={() => onChange(option.id)}
             className={cn(
               // Content-sized, never clipped: the picker collapses to the
               // dropdown before the names stop fitting.
-              "inline-flex flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-xs font-medium transition-colors",
+              "relative inline-flex flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-xs font-medium transition-colors duration-150",
               FOCUS_RING,
               "disabled:cursor-not-allowed disabled:opacity-40",
               sheet ? "h-10" : "h-7 coarse:h-10",
               active
-                ? "bg-neutral-700/70 text-neutral-50"
-                : "text-neutral-400 hover:text-neutral-200 disabled:hover:text-neutral-400"
+                ? "text-neutral-50"
+                : "text-neutral-400 can-hover:enabled:hover:text-neutral-200"
             )}
           >
             <span aria-hidden className={cn("flex h-3.5 w-3.5 shrink-0 items-center justify-center", !active && "opacity-80")}>

@@ -5,7 +5,7 @@
  */
 
 import React from "react";
-import { KeyRound, Loader2, Wrench } from "lucide-react";
+import { KeyRound, Wrench } from "lucide-react";
 
 import { relativeTime } from "../../lib/relative-time";
 import { useAgentToolsSettings } from "../../lib/agent-tools/hooks";
@@ -13,7 +13,7 @@ import { failureMessage, revokeAgentToolGrant, revokeAgentToolGrants } from "../
 import { useAppStore } from "../../store/app";
 import { Button, ConfirmDialog } from "../ui";
 import { describeGrant } from "./agent-tools-settings.logic";
-import { EmptyState, Notice, SettingRow, SettingsPage, SettingsSection } from "./primitives";
+import { EmptyState, Notice, RowsSkeleton, SettingRow, SettingsPage, SettingsSection } from "./primitives";
 
 /** A refused change, in words — never the request. */
 function changeFailureText(error: unknown): string {
@@ -40,7 +40,7 @@ export const AgentToolsSettings: React.FC = () => {
   const page = (children: React.ReactNode): React.ReactElement => (
     <SettingsPage
       title="Agent tools"
-      description="Every Orquester tool is available in every agent chat. Admin tools ask for your approval with a card; grants let later calls of the same kind skip it."
+      description="Every chat has every Orquester tool. The ones that change things ask you first, unless you granted them."
     >
       {children}
     </SettingsPage>
@@ -63,9 +63,9 @@ export const AgentToolsSettings: React.FC = () => {
         </Notice>
       ) : (
         settingsLoading && (
-          <p role="status" className="flex items-center gap-2 text-sm text-neutral-500">
-            <Loader2 size={14} className="animate-spin" /> Loading…
-          </p>
+          <SettingsSection title="Grants">
+            <RowsSkeleton rows={2} label="Loading the grants" />
+          </SettingsSection>
         )
       )
     );
@@ -83,17 +83,17 @@ export const AgentToolsSettings: React.FC = () => {
 
       <SettingsSection
         title="Grants"
-        description="Approvals you extended to later calls of the same kind. A chat grant ends when its chat closes; a project grant lasts until you revoke it. Revoking takes effect at the agent's next call."
+        description="Kinds of call that no longer ask. A chat's grant ends when it closes; a project's lasts until you revoke it."
         actions={
           settings.grants.length > 0 ? (
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmRevokeAll(true)}>
+            <Button variant="ghost" size="sm" className="text-danger" disabled={busy} onClick={() => setConfirmRevokeAll(true)}>
               Revoke all
             </Button>
           ) : null
         }
       >
         {settings.grants.length === 0 ? (
-          <EmptyState icon={<KeyRound size={16} />} title="No grants" description="Every call that needs your approval asks with a card in its chat." />
+          <EmptyState icon={<KeyRound size={20} />} title="Nothing is granted" description="Each call that needs you asks with a card in its chat. “Approve and grant” there adds one here." />
         ) : (
           settings.grants.map((grant) => {
             const line = describeGrant(grant, titleOf);

@@ -120,7 +120,7 @@ export interface PaletteSession {
 export interface PaletteResults {
   sessions: PaletteSession[];
   projects: ProjectSummary[];
-  /** "Active" for the empty query's projects with an open tab, else "Projects". */
+  /** "Open projects" for the empty query's projects with an open tab, else "Projects". */
   projectsLabel: string;
   /** The best match is a project: its group leads. */
   projectsFirst: boolean;
@@ -169,7 +169,7 @@ export function paletteResults(input: {
     return {
       sessions: sessions.map((entry) => entry.item),
       projects: ranked(shown, projectFields, input.projectRecency, query).map((entry) => entry.item),
-      projectsLabel: activeProjects.length > 0 ? "Active" : "Projects",
+      projectsLabel: activeProjects.length > 0 ? "Open projects" : "Projects",
       projectsFirst: false
     };
   }

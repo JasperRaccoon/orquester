@@ -10,16 +10,16 @@ import {
   type PromptIndexState
 } from "../../../lib/prompt-history/index-cache";
 import type { HistoryPrompt } from "../../../lib/prompt-history/prompts.logic";
-import { formatRowTimestamp } from "../../agent-chat/timeline/timestamp-format";
 import { deliveredText, type ChatDelivery } from "../chat-target";
 
 export const NO_CHAT_TITLE = "Open a chat tab to see its prompts and checkpoints.";
 export const SEARCH_PLACEHOLDER = "Search this chat's prompts…";
+export const CHECKPOINT_SEARCH_PLACEHOLDER = "Search this chat's checkpoints…";
 export const FALLBACK_NOTE = "Showing the prompts this chat has loaded.";
 export const NO_PROMPTS_TITLE = "No prompts yet";
 export const NO_PROMPTS_HINT = "The prompts you send in this chat show up here.";
 export const NO_CHECKPOINTS_TITLE = "No checkpoints yet";
-export const CHECKPOINTS_HINT = "Checkpoints are captured per turn in git projects.";
+export const CHECKPOINTS_HINT = "In a Git project, every turn saves one: what it changed, and a point to go back to.";
 export const NOT_A_REPO_HINT =
   "This project isn't a git repository, so its turns have no checkpoints.";
 export const STARTED_BY_AGENT = "Started by the agent";
@@ -72,22 +72,57 @@ export function noMatchTitle(kind: "prompts" | "checkpoints", query: string): st
   return `No ${kind} match “${query.trim()}”`;
 }
 
+/** "14:05", or "" for a stamp that is no date. */
+function clockLabel(iso: string): string {
+  const then = new Date(iso);
+  if (!Number.isFinite(then.getTime())) return "";
+  return `${String(then.getHours()).padStart(2, "0")}:${String(then.getMinutes()).padStart(2, "0")}`;
+}
+
 /**
- * A prompt's meta line: "Turn 12 · 14:05" for a prompt that started a turn,
- * "Steer · 14:05" for one that joined a running turn, else just the time.
+ * The day a group of the timeline is headed by: "Today", "Yesterday",
+ * "Mon 21 Dec", with the year once it is another one; "" for a stamp that is
+ * no date (its row then stays under the group before it).
  */
-export function promptMetaLabel(
-  prompt: Pick<HistoryPrompt, "turnOrdinal" | "turnId" | "createdAt">,
-  now?: Date
-): string {
+export function dayLabel(iso: string, now: Date = new Date()): string {
+  const then = new Date(iso);
+  if (!Number.isFinite(then.getTime())) return "";
+  const midnight = (date: Date, back = 0): number =>
+    new Date(date.getFullYear(), date.getMonth(), date.getDate() - back).getTime();
+  const day = midnight(then);
+  if (day === midnight(now)) return "Today";
+  if (day === midnight(now, 1)) return "Yesterday";
+  const weekday = then.toLocaleDateString("en", { weekday: "short" });
+  const month = then.toLocaleDateString("en", { month: "short" });
+  const year = then.getFullYear() === now.getFullYear() ? "" : ` ${then.getFullYear()}`;
+  return `${weekday} ${then.getDate()} ${month}${year}`;
+}
+
+/** The full stamp, for a row's tooltip. */
+export function fullStamp(iso: string): string {
+  const then = new Date(iso);
+  return Number.isFinite(then.getTime()) ? then.toLocaleString() : "";
+}
+
+/**
+ * A prompt's meta line, under its day's heading: "Turn 12 · 14:05" for a
+ * prompt that started a turn, "Steer · 14:05" for one that joined a running
+ * turn, else just the time.
+ */
+export function promptMetaLabel(prompt: Pick<HistoryPrompt, "turnOrdinal" | "turnId" | "createdAt">): string {
   const what =
     prompt.turnOrdinal !== null ? `Turn ${prompt.turnOrdinal}` : prompt.turnId !== null ? "Steer" : "";
-  return joinMeta(what, formatRowTimestamp(prompt.createdAt, now));
+  return joinMeta(what, clockLabel(prompt.createdAt));
 }
 
 /** A checkpoint's meta line: "Turn 12 · 14:05" (when the turn ended). */
-export function checkpointMetaLabel(turnNumber: number, completedAt: string, now?: Date): string {
-  return joinMeta(`Turn ${turnNumber}`, formatRowTimestamp(completedAt, now));
+export function checkpointMetaLabel(turnNumber: number, completedAt: string): string {
+  return joinMeta(`Turn ${turnNumber}`, clockLabel(completedAt));
+}
+
+/** What a rewind costs, before it is asked for: "Removes 3 turns from this chat. Files stay as they are." */
+export function rewindCost(droppedTurnCount: number): string {
+  return `Removes ${plural(Math.max(1, droppedTurnCount), "turn")} from this chat. Files stay as they are.`;
 }
 
 function joinMeta(what: string, when: string): string {

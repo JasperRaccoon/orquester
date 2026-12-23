@@ -2,10 +2,9 @@ import React from "react";
 import { ChevronRight, Cpu, ExternalLink, Folder, MemoryStick } from "lucide-react";
 import { useIsDesktop } from "../../hooks";
 import { useAppStore } from "../../store/app";
-import { AdaptiveMenu, DropdownContext } from "../ui";
-import { gaugeClass } from "../topbar/usage-format";
+import { AdaptiveMenu, DropdownContext, IconButton } from "../ui";
 import { useResourceHistory } from "./sparkline";
-import { SystemResourcePanel } from "./SystemResources";
+import { levelTone, SystemResourcePanel } from "./SystemResources";
 import { formatPercent } from "./system-format";
 import { SYSTEM_POLL_MS, useSystemPollEnabled, useSystemResources } from "./use-system-status";
 
@@ -22,24 +21,18 @@ function useOpenHostStatus(): () => void {
 const PopoverHeader: React.FC = () => {
   const openHostStatus = useOpenHostStatus();
   return (
-    <div className="flex items-center gap-2 px-1">
-      <p className="text-micro font-medium text-neutral-400">Host resources</p>
+    <div className="flex items-center gap-2">
+      <p className="text-xs font-medium text-neutral-300">Host resources</p>
       <span
-        className="inline-flex items-center gap-1 rounded-full bg-ok-soft/40 px-2 py-0.5 text-micro font-medium text-ok"
+        className="inline-flex items-center gap-1.5 text-xs text-neutral-500"
         title={`Refreshed every ${Math.round(SYSTEM_POLL_MS / 1000)}s`}
       >
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ok motion-reduce:animate-none" />
+        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-ok" />
         Live
       </span>
-      <button
-        type="button"
-        onClick={openHostStatus}
-        aria-label="Open Host status in Settings"
-        title="Open Host status"
-        className="ml-auto rounded-md p-1 text-neutral-500 transition-colors coarse:p-2.5 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
-      >
+      <IconButton label="Open Host status in Settings" title="Open Host status" onClick={openHostStatus} className="-my-1 -mr-1 ml-auto">
         <ExternalLink size={14} />
-      </button>
+      </IconButton>
     </div>
   );
 };
@@ -47,18 +40,18 @@ const PopoverHeader: React.FC = () => {
 const PopoverFooter: React.FC<{ path: string }> = ({ path }) => {
   const openHostStatus = useOpenHostStatus();
   return (
-    <div className="space-y-1 border-t border-neutral-800 px-1 pt-2.5">
-      <p className="flex min-w-0 items-center gap-2 text-micro text-neutral-500" title={path}>
+    <div className="space-y-1 border-t border-neutral-800 pt-3">
+      <p className="flex min-w-0 items-center gap-2 text-xs text-neutral-500" title={path}>
         <Folder size={13} className="shrink-0" />
         <span className="truncate font-mono">{path}</span>
       </p>
       <button
         type="button"
         onClick={openHostStatus}
-        className="group flex w-full items-center gap-2 rounded-md py-1 text-left text-micro coarse:py-2.5 text-neutral-400 transition-colors hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+        className="group flex w-full items-center gap-2 rounded-md py-1 text-left text-xs text-neutral-300 transition-colors coarse:py-2.5 can-hover:hover:text-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
-        <span className="flex-1">Processes and listening ports in Settings → Host status</span>
-        <ChevronRight size={14} className="shrink-0 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
+        <span className="flex-1">Processes, ports and storage</span>
+        <ChevronRight size={14} className="shrink-0 transition-transform can-hover:group-hover:translate-x-0.5 motion-reduce:transition-none" />
       </button>
     </div>
   );
@@ -94,14 +87,14 @@ export const SystemStatusChip: React.FC = () => {
     <span
       title={label}
       aria-label={label}
-      className="flex h-6 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-1.5 text-xs font-medium text-neutral-300 transition-colors hover:bg-neutral-800 coarse:h-10 coarse:px-2"
+      className="flex h-6 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-1.5 text-xs font-medium text-neutral-300 transition-colors can-hover:hover:bg-neutral-800 coarse:h-10 coarse:px-2"
     >
       <span className="flex items-center gap-1 tabular-nums">
-        <Cpu size={13} className={gaugeClass(cpu)} />
+        <Cpu size={13} className={levelTone(cpu)} />
         {formatPercent(cpu)}
       </span>
       <span className="flex items-center gap-1 tabular-nums">
-        <MemoryStick size={13} className={gaugeClass(mem)} />
+        <MemoryStick size={13} className={levelTone(mem)} />
         {formatPercent(mem)}
       </span>
     </span>
@@ -112,7 +105,7 @@ export const SystemStatusChip: React.FC = () => {
     // rightward into the content area; Dropdown flips it upward from the footer
     // on its own.
     <AdaptiveMenu title="Host" trigger={trigger} align="left" width="w-[26rem] max-w-[calc(100vw-1rem)]">
-      <div className="space-y-2.5 p-2.5">
+      <div className="space-y-3.5 p-3">
         <PopoverHeader />
         <SystemResourcePanel resources={data} history={history} />
         <PopoverFooter path={data.workspacesDisk.path} />

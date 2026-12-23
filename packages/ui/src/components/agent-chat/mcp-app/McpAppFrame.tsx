@@ -52,6 +52,7 @@ import {
   openVisualLink,
   visualRequestAllowed
 } from "../../../lib/agent-chat/visual-frame";
+import { Skeleton } from "../../ui/skeleton";
 import { ChatIconButton } from "../primitives";
 import { visualPageUrl } from "../visual/VisualFrame";
 import { useVisualTheme } from "../visual/use-visual-theme";
@@ -444,11 +445,11 @@ export function McpAppFrame(props: {
   // and says how to bring it back.
   if (closed) {
     return (
-      <div className="flex items-center justify-between gap-2 rounded-lg border border-neutral-800 px-3 py-2 text-xs text-neutral-500">
+      <div className="flex items-center justify-between gap-2 rounded-lg bg-neutral-900 py-1.5 pl-4 pr-1.5 text-ui text-neutral-400">
         <span className="min-w-0 truncate" title={`The ${app.server} app was closed`}>The {app.server} app was closed</span>
         <button
           type="button"
-          className="ac-press shrink-0 rounded-md px-2 py-0.5 text-neutral-300 hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-3 coarse:py-2"
+          className="ac-press h-7 shrink-0 rounded-md px-2.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:px-3.5"
           onClick={() => {
             loads.current = { generation: documentGeneration + 1, count: 0 };
             setSrc(null);
@@ -465,7 +466,7 @@ export function McpAppFrame(props: {
 
   if (refused) {
     return (
-      <p className="rounded-lg border border-neutral-800 px-3 py-2 text-xs text-neutral-500">
+      <p className="rounded-lg bg-neutral-900 px-4 py-2.5 text-ui text-neutral-400">
         The {app.server} app asks to connect to Orquester itself, so it was not loaded.
       </p>
     );
@@ -492,7 +493,7 @@ export function McpAppFrame(props: {
         )}
       >
         {fullscreen ? (
-          <div className="box-content flex h-10 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 px-3 pt-[env(safe-area-inset-top)] text-sm text-neutral-200 coarse:h-12">
+          <div className="box-content flex h-12 shrink-0 items-center justify-between gap-2 pl-4 pr-2.5 pt-[env(safe-area-inset-top)] text-sm font-medium text-neutral-100">
             <span className="min-w-0 truncate" title={app.server}>{app.server}</span>
             <ChatIconButton label="Exit full screen" size="sm" onClick={() => setDisplayMode("inline")}>
               <Minimize2 size={14} aria-hidden />
@@ -500,7 +501,7 @@ export function McpAppFrame(props: {
           </div>
         ) : null}
         {navigatedAway ? (
-          <p className="flex size-full items-center justify-center px-4 text-center text-xs text-neutral-500">
+          <p className="flex size-full items-center justify-center rounded-lg bg-neutral-900 px-4 text-center text-ui text-neutral-400">
             The {app.server} app left its page and was stopped
           </p>
         ) : ready ? (
@@ -522,10 +523,12 @@ export function McpAppFrame(props: {
             style={{ colorScheme: theme.appearance }}
           />
         ) : mintFailed ? (
-          <p className="flex size-full items-center justify-center px-4 text-center text-xs text-neutral-500">
+          <p className="flex size-full items-center justify-center rounded-lg bg-neutral-900 px-4 text-center text-ui text-neutral-400">
             Unable to load the {app.server} app
           </p>
-        ) : null}
+        ) : (
+          <Skeleton className="ac-skeleton size-full rounded-lg bg-neutral-900" />
+        )}
       </div>
     </div>
   );

@@ -7,17 +7,16 @@
  */
 
 import React, { useEffect, useId, useState } from "react";
-import { Search } from "lucide-react";
 
 import type { AgentProfileSnapshot, MarketplacePluginEntry } from "@orquester/api";
 
 import { sanitizeAgentProfileSnapshot } from "../../../../lib/agent-profile/store";
-import { cn } from "../../../../lib/cn";
+import { Badge } from "../../../ui/badge";
 import { useEditorEnv, useReportDirty, useTouch } from "./env";
 import { EditorShell } from "./EditorShell";
 import { isAbort, profileError } from "./errors";
-import { Banner, Field, FOCUS_RING, SelectInput, SmallButton, TextInput, describedBy } from "./fields";
-import { Progress } from "./ImportSources";
+import { Banner, ChoiceList, ChoiceRow, Field, FilterInput, SelectInput, SmallButton, TextInput, describedBy } from "./fields";
+import { ListLoading } from "./ImportSources";
 import { agentLabel, kindTitle } from "./layout.logic";
 import {
   filterMarketplacePlugins,
@@ -70,7 +69,7 @@ const SpecInstall: React.FC = () => {
         label="npm package or file path"
         required
         error={message}
-        hint="OpenCode installs npm plugins itself at its next start; a .js/.ts file path is loaded as it is."
+        hint="OpenCode installs npm packages at its next start; a .js or .ts file loads as it is."
       >
         <TextInput
           id={`${ids}-spec`}
@@ -87,24 +86,13 @@ const SpecInstall: React.FC = () => {
           }}
         />
       </Field>
-      <div className="space-y-1.5">
-        <p className="text-xs text-neutral-400">For example</p>
-        <div className="flex flex-wrap gap-1.5">
-          {OPENCODE_PLUGIN_EXAMPLES.map((example) => (
-            <button
-              key={example}
-              type="button"
-              onClick={() => setSpec(example)}
-              className={cn(
-                "max-w-full truncate rounded-md border border-neutral-700/80 px-2 font-mono text-xs text-neutral-300 hover:border-neutral-500 hover:text-neutral-100",
-                FOCUS_RING,
-                touch ? "h-10" : "h-6"
-              )}
-            >
-              {example}
-            </button>
-          ))}
-        </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-neutral-500">
+        For example
+        {OPENCODE_PLUGIN_EXAMPLES.map((example) => (
+          <SmallButton key={example} onClick={() => setSpec(example)} className="min-w-0 max-w-full font-mono font-normal">
+            <span className="truncate">{example}</span>
+          </SmallButton>
+        ))}
       </div>
     </EditorShell>
   );
@@ -172,7 +160,7 @@ const MarketplaceInstall: React.FC = () => {
 
   let body: React.ReactNode;
   if (snapshot.status === "loading") {
-    body = <Progress label={`Reading ${agentLabel(agent)}'s marketplaces…`} />;
+    body = <ListLoading label={`Reading ${agentLabel(agent)}'s marketplaces…`} />;
   } else if (snapshot.status === "error") {
     body = (
       <Banner tone="error" title="Couldn't list the marketplaces" actions={<SmallButton onClick={retry}>Retry</SmallButton>}>
@@ -186,7 +174,7 @@ const MarketplaceInstall: React.FC = () => {
         title="No marketplaces yet"
         actions={<SmallButton tone="primary" onClick={() => env.switchKind("marketplace")}>Add a marketplace</SmallButton>}
       >
-        {agentLabel(agent)} installs plugins from a marketplace — a repository that lists them. Add one first.
+        {agentLabel(agent)} installs plugins from a marketplace: a repository that lists them. Add one first.
       </Banner>
     );
   } else {
@@ -224,7 +212,7 @@ const MarketplaceInstall: React.FC = () => {
     <EditorShell
       title={kindTitle("create", "plugin")}
       status={<SubmitStatus state={submit} onResolveConflict={submit.resolveConflict} onDismiss={submit.clear} keepBoth={false} />}
-      secondary={names.length > 0 ? <SmallButton onClick={() => env.switchKind("marketplace")}>Add a marketplace</SmallButton> : undefined}
+      secondary={names.length > 0 ? <SmallButton tone="ghost" onClick={() => env.switchKind("marketplace")}>Add a marketplace</SmallButton> : undefined}
       primary={
         snapshot.status === "loaded" && names.length === 0
           ? null
@@ -252,8 +240,7 @@ const PluginPicker: React.FC<{
   onSelect: (name: string) => void;
   onRetry: () => void;
 }> = ({ idPrefix, plugins, query, onQueryChange, selected, onSelect, onRetry }) => {
-  const touch = useTouch();
-  if (plugins.status === "loading") return <Progress label="Reading the catalogue…" />;
+  if (plugins.status === "loading") return <ListLoading label="Reading the catalogue…" />;
   if (plugins.status === "error") {
     return (
       <Banner tone="error" title="Couldn't read the catalogue" actions={<SmallButton onClick={onRetry}>Retry</SmallButton>}>
@@ -264,75 +251,43 @@ const PluginPicker: React.FC<{
   const shown = filterMarketplacePlugins(plugins.value, query);
   return (
     <div className="min-w-0 space-y-2">
-      <div className="relative">
-        <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500" />
-        <TextInput
-          id={`${idPrefix}-search`}
-          type="search"
-          aria-label="Search plugins"
-          placeholder={`Search ${plugins.value.length} plugins`}
-          value={query}
-          className="pl-8"
-          onChange={(event) => onQueryChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && query !== "") {
-              event.preventDefault();
-              onQueryChange("");
-            }
-          }}
-        />
-      </div>
+      <FilterInput
+        id={`${idPrefix}-search`}
+        label="Search plugins"
+        placeholder={`Search ${plugins.value.length} plugins`}
+        value={query}
+        onChange={onQueryChange}
+      />
       {plugins.value.length === 0 ? (
         <Banner tone="info">This marketplace lists no plugins.</Banner>
       ) : shown.length === 0 ? (
-        <p className="py-4 text-center text-xs text-neutral-500 [overflow-wrap:anywhere]">No plugin matches "{query}".</p>
+        <p className="py-8 text-center text-ui text-neutral-400 [overflow-wrap:anywhere]">No plugin matches “{query}”.</p>
       ) : (
-        <ul
-          role="radiogroup"
-          aria-label="Plugins"
-          className="divide-y divide-neutral-800 overflow-hidden rounded-md border border-neutral-800"
-        >
-          {shown.map((plugin, index) => {
-            const id = `${idPrefix}-${index}`;
-            return (
-              <li key={plugin.name}>
-                <label
-                  htmlFor={id}
-                  className={cn(
-                    "flex min-w-0 items-start gap-3 px-3",
-                    touch ? "min-h-12 py-2.5" : "py-2",
-                    plugin.installed ? "cursor-default opacity-60" : "cursor-pointer hover:bg-neutral-800/40",
-                    selected === plugin.name && "bg-neutral-800/60"
-                  )}
-                >
-                  <input
-                    id={id}
-                    type="radio"
-                    name={`${idPrefix}-choice`}
-                    disabled={plugin.installed}
-                    checked={selected === plugin.name}
-                    onChange={() => onSelect(plugin.name)}
-                    className={cn("mt-0.5 shrink-0 accent-neutral-300", touch ? "h-5 w-5" : "h-4 w-4", FOCUS_RING)}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-start gap-2">
-                      <span className="min-w-0 font-mono text-ui leading-5 text-neutral-100 [overflow-wrap:anywhere]" title={plugin.name}>
-                        {plugin.name}
-                      </span>
-                      {plugin.version ? <span className="shrink-0 pt-px text-micro text-neutral-500">{plugin.version}</span> : null}
-                      {plugin.installed ? (
-                        <span className="mt-0.5 shrink-0 rounded border border-neutral-700 px-1 text-micro text-neutral-400">Installed</span>
-                      ) : null}
-                    </span>
-                    {plugin.description ? (
-                      <span title={plugin.description} className="mt-0.5 line-clamp-2 text-xs text-neutral-400 [overflow-wrap:anywhere]">{plugin.description}</span>
-                    ) : null}
-                  </span>
-                </label>
-              </li>
-            );
-          })}
-        </ul>
+        <div role="radiogroup" aria-label="Plugins">
+          <ChoiceList>
+            {shown.map((plugin, index) => (
+              <ChoiceRow
+                key={plugin.name}
+                type="radio"
+                id={`${idPrefix}-${index}`}
+                group={`${idPrefix}-choice`}
+                name={plugin.name}
+                checked={selected === plugin.name}
+                disabled={plugin.installed ? "" : undefined}
+                onPick={() => onSelect(plugin.name)}
+                badge={
+                  plugin.version || plugin.installed ? (
+                    <>
+                      {plugin.version ? <span className="text-micro text-neutral-500">{plugin.version}</span> : null}
+                      {plugin.installed ? <Badge>Installed</Badge> : null}
+                    </>
+                  ) : undefined
+                }
+                description={plugin.description}
+              />
+            ))}
+          </ChoiceList>
+        </div>
       )}
     </div>
   );

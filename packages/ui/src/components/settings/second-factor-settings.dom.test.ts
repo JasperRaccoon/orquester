@@ -1,5 +1,5 @@
 /**
- * Settings → Server's two-step sign-in in a DOM, against a fake client over the remote transport:
+ * Settings → Security's two-step sign-in in a DOM, against a fake client over the remote transport:
  * turning it on goes password → setup → code → enable and shows the codes the daemon returned (which
  * Escape does not dismiss); an expired pending setup starts over at the password; an API token is
  * minted only with the owner's proof, a wrong code landing on the code field; and a just-issued
@@ -20,7 +20,7 @@ let OrquesterProvider: typeof import("../../context/orquester-context").Orqueste
 let ApiError: typeof import("../../lib/api-client").ApiError;
 let SecondFactorSettings: typeof import("./SecondFactorSettings").SecondFactorSettings;
 let AuthSessionsSettings: typeof import("./AuthSessionsSettings").AuthSessionsSettings;
-let ServerSettings: typeof import("./ServerSettings").ServerSettings;
+let SecuritySettings: typeof import("./SecuritySettings").SecuritySettings;
 
 let dom: JSDOM;
 const globals = [
@@ -55,7 +55,7 @@ before(async () => {
   ({ ApiError } = await import("../../lib/api-client"));
   ({ SecondFactorSettings } = await import("./SecondFactorSettings"));
   ({ AuthSessionsSettings } = await import("./AuthSessionsSettings"));
-  ({ ServerSettings } = await import("./ServerSettings"));
+  ({ SecuritySettings } = await import("./SecuritySettings"));
 });
 
 after(() => {
@@ -239,7 +239,7 @@ describe("two-step sign-in settings", () => {
   it("keeps a just-issued API token on screen when turning two-step sign-in on reloads the device list", async () => {
     let status = OFF;
     let listed = 0;
-    await render(ServerSettings, {}, {
+    await render(SecuritySettings, {}, {
       getDaemonConfig: async () => {
         throw new Error("not needed here");
       },

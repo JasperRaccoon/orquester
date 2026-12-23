@@ -35,6 +35,7 @@ import { cn } from "../../lib/cn";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { useCurrentContext } from "../../store/app";
 import { DropdownItem } from "../ui/dropdown";
+import { Glide } from "../ui/glide";
 import { BottomSheet } from "../ui/sheet";
 import { useActiveChatTarget } from "./chat-target";
 import { setMobileSection, useMobileSection } from "./mobile-section";
@@ -90,7 +91,7 @@ export const MobileSectionView: React.FC<MobileSectionViewProps> = ({
       role="region"
       aria-label={title}
       data-mobile-section={section}
-      className="absolute inset-0 z-10 flex min-h-0 flex-col bg-neutral-950 px-1 pt-2 text-sm"
+      className="absolute inset-0 z-10 flex min-h-0 animate-fade-in flex-col bg-neutral-950 px-1 pt-2 text-sm motion-reduce:animate-none"
     >
       <Component sessionId={sessionId} projectPath={projectPath} variant="sheet" onDelivered={onLeave} />
     </div>
@@ -116,7 +117,7 @@ export const MobileSectionOverlay: React.FC<{ projectPath: string | null }> = ({
   // returns to the tab content rather than walking through every section seen.
   useBackClose(available && section !== null, leaveSection);
   if (!available || section === null || projectPath === null) return null;
-  return <MobileSectionView section={section} projectPath={projectPath} onLeave={leaveSection} />;
+  return <MobileSectionView key={section} section={section} projectPath={projectPath} onLeave={leaveSection} />;
 };
 
 function leaveSection(): void {
@@ -158,7 +159,7 @@ function splitSectionItems<T>(items: readonly T[]): {
 
 const ITEM =
   "group flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-micro font-medium " +
-  "transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent";
+  "transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent";
 
 /** A section's dot: something in it wants the user (a gate waiting for them, a failed run). */
 export type MobileSectionBadge = "warn" | "danger";
@@ -181,22 +182,18 @@ const BarButton: React.FC<{
     aria-current={active ? "page" : undefined}
     aria-haspopup={haspopup ? "dialog" : undefined}
     onClick={onClick}
-    className={cn(ITEM, active ? "text-neutral-100" : "text-neutral-500 can-hover:hover:text-neutral-300")}
+    className={cn(ITEM, active ? "text-accent" : "text-neutral-400 can-hover:hover:text-neutral-200")}
   >
-    <span
-      className={cn(
-        "flex h-7 w-full max-w-14 items-center justify-center rounded-full transition-[background-color,transform] duration-200 ease-out",
-        "group-active:scale-95 motion-reduce:transition-none motion-reduce:group-active:scale-100",
-        active && "bg-neutral-800"
-      )}
-    >
-      <span className="relative inline-flex">
-        <Icon size={18} aria-hidden />
+    {/* What the bar's sliding wash is measured from: it must be this span, and
+        the button around it must stay unpositioned (`Glide`). */}
+    <span data-glide={active ? "" : undefined} className="relative flex h-7 w-full max-w-14 items-center justify-center rounded-full">
+      <span className="relative inline-flex transition-transform duration-150 ease-out group-active:scale-90 motion-reduce:group-active:scale-100">
+        <Icon size={19} strokeWidth={active ? 2 : 1.75} aria-hidden />
         {badge ? (
           <span
             aria-hidden
             className={cn(
-              "absolute -right-1 -top-0.5 h-2 w-2 rounded-full ring-2 ring-neutral-900",
+              "absolute -right-1.5 -top-1 h-2.5 w-2.5 rounded-full border-2 border-neutral-950",
               badge === "warn" ? "bg-warn" : "bg-danger"
             )}
           />
@@ -231,7 +228,8 @@ export const MobileSectionBar: React.FC<MobileSectionBarProps> = ({
     }))
   ];
   const { shown, more } = splitSectionItems(items);
-  const moreActive = more.some((item) => item.id === active);
+  // A section picked from "More" shows in its slot, by name: the bar always says where the user is.
+  const moreItem = more.find((item) => item.id === active) ?? null;
   const badgeOf = (id: RightRailPanelId | null): MobileSectionBadge | null =>
     id === null || id === active ? null : (badges[id] ?? null);
   const moreBadges = more.map((item) => badgeOf(item.id));
@@ -239,8 +237,9 @@ export const MobileSectionBar: React.FC<MobileSectionBarProps> = ({
   return (
     <nav
       aria-label="Sections"
-      className="flex h-14 shrink-0 items-stretch gap-0.5 border-t border-neutral-800 bg-neutral-900/60 px-1 py-1"
+      className="relative flex h-14 shrink-0 items-stretch gap-0.5 border-t border-neutral-800/70 bg-neutral-950 px-1 py-1 short:h-12 short:py-0"
     >
+      <Glide active={moreItem ? "more" : (active ?? "tab")} className="rounded-full bg-accent-solid/15" />
       {shown.map((item) => (
         <BarButton
           key={item.id ?? "tab"}
@@ -255,26 +254,30 @@ export const MobileSectionBar: React.FC<MobileSectionBarProps> = ({
       {more.length > 0 ? (
         <>
           <BarButton
-            label="More"
-            title="More sections"
-            Icon={MoreHorizontal}
-            active={moreActive}
+            label={moreItem?.label ?? "More"}
+            title={moreItem ? `${moreItem.title}: more sections` : "More sections"}
+            Icon={moreItem?.Icon ?? MoreHorizontal}
+            active={moreItem !== null}
             badge={moreBadge}
             haspopup
             onClick={() => setMoreOpen(true)}
           />
-          <BottomSheet open={moreOpen} onClose={closeMore} title="Sections">
-            {more.map((item) => (
-              <DropdownItem
-                key={item.id ?? "tab"}
-                icon={<item.Icon size={16} aria-hidden />}
-                aria-current={item.id === active ? "page" : undefined}
-                onClick={() => onSelect(item.id)}
-                className={cn("py-3", item.id === active && "bg-neutral-800 text-neutral-100")}
-              >
-                {item.title}
-              </DropdownItem>
-            ))}
+          <BottomSheet open={moreOpen} onClose={closeMore} title="More sections">
+            {more.map((item) => {
+              const badge = badgeOf(item.id);
+              return (
+                <DropdownItem
+                  key={item.id ?? "tab"}
+                  icon={<item.Icon size={18} aria-hidden className={item.id === active ? "text-accent" : undefined} />}
+                  aria-current={item.id === active ? "page" : undefined}
+                  onClick={() => onSelect(item.id)}
+                  className={cn("gap-3 px-3 py-3 text-read", item.id === active && "bg-neutral-800 text-neutral-50")}
+                >
+                  {item.title}
+                  {badge ? <span className="text-ui text-neutral-400"> {BADGE_WORDS[badge]}</span> : null}
+                </DropdownItem>
+              );
+            })}
           </BottomSheet>
         </>
       ) : null}

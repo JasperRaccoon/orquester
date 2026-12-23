@@ -35,8 +35,8 @@ export const LoopEdgeSheet: React.FC<{
       title={edge.loop ? "Loop" : "Connection"}
       subtitle={edge.loop ? `${source} goes back to ${target}` : `${source} leads to ${target}`}
       leading={
-        <span aria-hidden className="flex h-9 w-9 items-center justify-center rounded-xl bg-info/10 text-info ring-1 ring-inset ring-info/25">
-          <IterationCcw size={18} />
+        <span aria-hidden className="flex h-8 w-8 items-center justify-center rounded-md bg-neutral-800/80 text-neutral-200">
+          <IterationCcw size={16} />
         </span>
       }
       level={1}

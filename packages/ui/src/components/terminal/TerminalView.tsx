@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, ClipboardPaste, Copy, TextSelect } from "lucide-react";
+import { ArrowDownToLine, ClipboardPaste, Copy, Search, TextSelect } from "lucide-react";
 import { Terminal, type ILink, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -15,7 +15,7 @@ import { uploadFilesToSession, type UploadStatus } from "../../lib/session-uploa
 // chat tab has no PTY to apply them to.
 import { isLegacyAgentTerminal } from "../../lib/session-kind";
 import { UploadProgressBar } from "../ui/upload-progress";
-import { ContextMenu, type ContextMenuItem } from "../ui";
+import { ActivityPulse, Button, ContextMenu, type ContextMenuItem } from "../ui";
 import { isAppleLike } from "../agent-chat/primitives/shortcut";
 import { bracketPaste } from "../../lib/paste";
 import { applyLatchedModifiers } from "../../lib/terminal-keys";
@@ -29,10 +29,29 @@ import {
   type TerminalLinkKind
 } from "../../lib/terminal-links";
 import type { SessionSummary } from "../../types";
+import { TerminalFind, useTerminalFindRequests } from "./TerminalFind";
+import { isColourReport, isTerminalReport } from "./terminal-report";
 import type { ViewMode } from "../../lib/view-mode";
 
 const FONT_STACK =
   '"JetBrains Mono", "Cascadia Code", "Fira Code", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace';
+
+/** The app's own mono, the same letters on every device; {@link FONT_STACK} stands in until it has loaded. */
+const APP_FONT = '"Geist Mono Variable"';
+const FONT_WITH_APP = `${APP_FONT}, ${FONT_STACK}`;
+
+/**
+ * True once the app's mono can be measured. xterm sizes its grid from the font
+ * at that instant, so naming a font still on its way would fit the wrong grid.
+ */
+const appFontReady = (): boolean => document.fonts?.check(`13px ${APP_FONT}`) ?? false;
+
+/** Both weights the terminal draws with. Rejects when they cannot be had. */
+async function loadAppFont(): Promise<void> {
+  if (!document.fonts) throw new Error("no font loading API");
+  const faces = await Promise.all([document.fonts.load(`400 13px ${APP_FONT}`), document.fonts.load(`600 13px ${APP_FONT}`)]);
+  if (faces.some((face) => face.length === 0)) throw new Error("the terminal font is not available");
+}
 
 // Delay (ms) between the two halves of the post-replay "repaint nudge" (see the
 // terminal effect). Long enough that a running agent processes the first SIGWINCH
@@ -151,6 +170,12 @@ export const TerminalView: React.FC<{
   // Scrolled up into the history: a "jump to latest" pill offers the way back
   // (a touch user has no right-click menu or End key to do it).
   const [scrolledBack, setScrolledBack] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const online = useAppStore((s) => s.connectionStatus === "connected");
+  const exited = session.status === "exited";
+  // The effect below outlives a session's end: a PTY that is gone takes no resize.
+  const exitedRef = useRef(exited);
+  exitedRef.current = exited;
 
   // Upload dropped/pasted files, then inject all returned paths in one input.
   // Stored in a ref so the (effect-mounted) DOM listeners always see the latest
@@ -169,7 +194,7 @@ export const TerminalView: React.FC<{
     const term = new Terminal({
       cursorBlink: true,
       cursorStyle: "block",
-      fontFamily: FONT_STACK,
+      fontFamily: appFontReady() ? FONT_WITH_APP : FONT_STACK,
       fontSize: fontSizeRef.current,
       fontWeight: 400,
       fontWeightBold: 600,
@@ -289,7 +314,7 @@ export const TerminalView: React.FC<{
       } catch {
         /* container not measurable yet */
       }
-      if (term.cols === sentCols && term.rows === sentRows) {
+      if (exitedRef.current || (term.cols === sentCols && term.rows === sentRows)) {
         return;
       }
       sentCols = term.cols;
@@ -310,6 +335,21 @@ export const TerminalView: React.FC<{
     });
     term.focus();
 
+    // The app's mono, once it is in: xterm measures its cell again when the
+    // option changes, then the grid is fitted to it. A device that cannot load
+    // it keeps the stand-in.
+    let disposed = false;
+    if (term.options.fontFamily === FONT_STACK) {
+      loadAppFont().then(
+        () => {
+          if (disposed) return;
+          term.options.fontFamily = FONT_WITH_APP;
+          applyFit();
+        },
+        () => undefined
+      );
+    }
+
     // Clipboard: xterm forwards Ctrl-C to the PTY as SIGINT and has no built-in
     // copy, so selecting text then pressing Ctrl-C / right-clicking would just
     // clear the selection instead of copying. Wire copy from xterm's own
@@ -317,6 +357,14 @@ export const TerminalView: React.FC<{
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown") {
         return true;
+      }
+      // Find: ⌘F on Apple platforms, Ctrl+Shift+F elsewhere (plain Ctrl+F is the
+      // shell's "forward one character").
+      if (event.code === "KeyF" && !event.altKey && (isAppleLike() ? event.metaKey && !event.ctrlKey : event.ctrlKey && event.shiftKey)) {
+        event.preventDefault();
+        event.stopPropagation();
+        setFinding(true);
+        return false;
       }
       const mod = event.ctrlKey || event.metaKey;
       // Copy on Ctrl/Cmd+Shift+C, or Ctrl/Cmd+C when text is selected. With no
@@ -677,6 +725,15 @@ export const TerminalView: React.FC<{
       if (replayWrites > 0) {
         return;
       }
+      if (isTerminalReport(data)) {
+        // Every window showing this session is asked for its colours, and a
+        // program reads one answer: a second one, late, is typed at the prompt
+        // as "]10;rgb:…". Only the window in use answers.
+        if (!isColourReport(data) || document.hasFocus()) {
+          void api.sendSessionInput(session.id, data);
+        }
+        return;
+      }
       // The user is responding → clear any bell-driven attention pulse.
       useAppStore.getState().clearSessionAttention(session.id);
       // A Ctrl/Alt latched on the mobile key bar applies to this key. Only a
@@ -782,7 +839,8 @@ export const TerminalView: React.FC<{
         writeReplay(chunk);
         forceAgentRepaint();
       },
-      onEnd: () => term.write("\r\n\x1b[2m[session ended]\x1b[0m\r\n"),
+      // The bar below says so in words; here the cursor just stops asking for input.
+      onEnd: () => term.write("\x1b[?25l"),
       // Multiplexed socket reconnected, or the daemon is resyncing this
       // terminal → clear before the buffer replay so the existing content
       // isn't duplicated.
@@ -795,6 +853,7 @@ export const TerminalView: React.FC<{
     });
 
     return () => {
+      disposed = true;
       container.removeEventListener("mousedown", onRightMouseDown, true);
       container.removeEventListener("contextmenu", onContextMenu, true);
       container.removeEventListener("pointerdown", notePointer, true);
@@ -863,7 +922,7 @@ export const TerminalView: React.FC<{
     try {
       text = await navigator.clipboard.readText();
     } catch {
-      setStatus({ kind: "error", text: "Clipboard unavailable — allow paste access and try again." });
+      setStatus({ kind: "error", text: "Clipboard unavailable. Allow paste access and try again." });
       return;
     }
     if (!text) {
@@ -889,6 +948,7 @@ export const TerminalView: React.FC<{
         onClick: then(() => void copyText(open.selection))
       },
       { label: "Paste", icon: <ClipboardPaste size={14} />, onClick: then(() => void pasteFromClipboard()) },
+      { label: "Find", icon: <Search size={14} />, onClick: () => setFinding(true) },
       { label: "Select all", icon: <TextSelect size={14} />, onClick: then(() => termRef.current?.selectAll()) },
       {
         label: "Jump to latest",
@@ -922,54 +982,105 @@ export const TerminalView: React.FC<{
     }
   }, [active, viewMode, session.id]);
 
-  // Outer wrapper is the positioning context for the drag overlay + status
-  // line; the inner div is the dedicated xterm host the ResizeObserver watches,
-  // so the overlays never perturb xterm's fit/layout.
+  useTerminalFindRequests(session.id, () => setFinding(true));
+  const closeFind = () => {
+    setFinding(false);
+    termRef.current?.focus();
+  };
+
+  // The host's box is the positioning context for the overlays; the inner div
+  // is the dedicated xterm host the ResizeObserver watches, so the overlays
+  // never perturb xterm's fit/layout. From `md` up the pane has rounded
+  // corners and its own colour, so the terminal sits inside it as its own
+  // surface; a phone gives it every pixel.
   return (
-    <div className="relative h-full w-full">
-      <div ref={containerRef} className="h-full w-full overflow-hidden bg-[#0a0a0a] p-2" />
-      {dragging && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded bg-info-soft/30 ring-2 ring-inset ring-info/70">
-          <span className="rounded bg-neutral-900/90 px-3 py-1 text-xs text-neutral-100">
-            Drop to attach to this session
-          </span>
-        </div>
-      )}
-      {/* Always mounted so it can fade/slide in and out (150–200ms). */}
-      <button
-        type="button"
-        aria-label="Jump to latest output"
-        title="Jump to latest output"
-        aria-hidden={!scrolledBack}
-        tabIndex={scrolledBack ? 0 : -1}
-        // Keep the soft keyboard (and xterm's focus) where it is.
-        onPointerDown={(e) => e.preventDefault()}
-        onClick={() => {
-          termRef.current?.scrollToBottom();
-          termRef.current?.focus();
-        }}
-        className={cn(
-          "absolute bottom-3 right-4 z-10 inline-flex h-8 items-center gap-1.5 rounded-full border border-neutral-700 bg-neutral-900/95 px-3 text-xs text-neutral-200 shadow-lg",
-          "transition-[opacity,transform,background-color] duration-200 ease-out hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent motion-reduce:transition-none coarse:h-10 coarse:px-4",
-          scrolledBack && !dragging ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0"
-        )}
-      >
-        <ArrowDownToLine size={14} aria-hidden />
-        Latest
-      </button>
-      {status && status.kind === "uploading" ? (
-        <div className="pointer-events-none absolute bottom-2 left-2 w-80 max-w-[calc(100%-1rem)] rounded-md border border-neutral-700/80 bg-neutral-900/95 px-3 py-2 shadow-lg">
-          <UploadProgressBar progress={status.progress} label="Attaching" />
-        </div>
-      ) : status ? (
+    <div className="flex h-full w-full flex-col md:p-1.5">
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-[#0a0a0a] md:rounded-lg">
         <div
-          role="status"
-          className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-1rem)] rounded border border-danger-800 bg-danger-soft px-2 py-1 text-xs text-danger [overflow-wrap:anywhere]"
+          ref={containerRef}
+          className={cn(
+            // The padding is on xterm's own element: the only one its fit takes off
+            // the grid. On this box the last row would sit on the bottom edge.
+            "h-full w-full overflow-hidden transition-opacity duration-200 motion-reduce:transition-none [&_.xterm]:h-full [&_.xterm]:p-2 md:[&_.xterm]:px-3 md:[&_.xterm]:py-2.5 [&_.xterm-viewport]:!bg-transparent",
+            (!online || exited) && "opacity-60"
+          )}
+        />
+        {finding && <TerminalFind getTerminal={() => termRef.current} onClose={closeFind} />}
+        {dragging && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/60 ring-2 ring-inset ring-accent md:rounded-lg">
+            <span className="rounded-md bg-neutral-900 px-3 py-1.5 text-ui text-neutral-100 shadow-lg">Drop to attach to this session</span>
+          </div>
+        )}
+        {/* Always mounted so it can fade/slide in and out (150–200ms). */}
+        <button
+          type="button"
+          aria-label="Jump to latest output"
+          title="Jump to latest output"
+          aria-hidden={!scrolledBack}
+          tabIndex={scrolledBack ? 0 : -1}
+          // Keep the soft keyboard (and xterm's focus) where it is.
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={() => {
+            termRef.current?.scrollToBottom();
+            termRef.current?.focus();
+          }}
+          className={cn(
+            "absolute bottom-3 right-4 z-10 inline-flex h-8 items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-900 px-3 text-xs font-medium text-neutral-200 shadow-lg",
+            "transition-[opacity,transform,background-color] duration-200 ease-out-expo can-hover:hover:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent motion-reduce:transition-none coarse:h-10 coarse:px-4",
+            scrolledBack && !dragging ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0"
+          )}
         >
-          {status.text}
-        </div>
-      ) : null}
+          <ArrowDownToLine size={14} aria-hidden />
+          Latest
+        </button>
+        {status && status.kind === "uploading" ? (
+          <div className={cn(NOTE, "w-80")}>
+            <UploadProgressBar progress={status.progress} label="Attaching" />
+          </div>
+        ) : status ? (
+          <p role="status" className={cn(NOTE, status.kind === "error" ? "text-danger" : "text-neutral-300")}>
+            {status.text}
+          </p>
+        ) : !online && !exited ? (
+          <p role="status" className={cn(NOTE, "flex items-center gap-2 text-neutral-300")}>
+            <ActivityPulse size={10} className="text-warn" />
+            Reconnecting. What you type now may be lost.
+          </p>
+        ) : null}
+      </div>
+      {exited && <TerminalEnded session={session} />}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu)} onClose={() => setMenu(null)} />}
+    </div>
+  );
+};
+
+/** A short word from the terminal itself, over its bottom left corner. */
+const NOTE =
+  "pointer-events-none absolute bottom-3 left-3 z-10 max-w-[calc(100%-1.5rem)] animate-rise rounded-lg border border-neutral-700/80 bg-neutral-900 px-3 py-2 text-xs shadow-lg motion-reduce:animate-none [overflow-wrap:anywhere]";
+
+/** The program has ended: how, and the two ways on. What it printed stays above to read and copy. */
+const TerminalEnded: React.FC<{ session: SessionSummary }> = ({ session }) => {
+  const openTab = useAppStore((s) => s.openTab);
+  const closeTab = useAppStore((s) => s.closeTab);
+  return (
+    <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 pb-2 pt-2.5 md:pb-1">
+      <p className="min-w-0 flex-1 basis-24 text-ui text-neutral-300">
+        Session ended
+        {/* tmux reports its own 0 for whatever the shell left with, so only a failure is worth saying. */}
+        {!!session.exitCode && <span className="tabular-nums text-danger"> with exit code {session.exitCode}</span>}
+      </p>
+      <Button size="sm" variant="ghost" onClick={() => void closeTab(session.id)}>
+        Close tab
+      </Button>
+      {session.kind === "shell" && (
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => void openTab({ kind: "shell", refId: session.refId, ...(session.boxId ? { boxId: session.boxId } : {}) })}
+        >
+          New terminal
+        </Button>
+      )}
     </div>
   );
 };

@@ -1,6 +1,7 @@
 import React from "react";
 
 import { cn } from "../../../lib/cn";
+import { Skeleton } from "../../ui/skeleton";
 import { useChatImageUrl, type ChatImageItem } from "./chat-image";
 import { ChatImageActions } from "./ChatImageActions";
 
@@ -29,7 +30,7 @@ export function ChatImageView(props: {
     return (
       <span
         className={cn(
-          "inline-flex items-center justify-center rounded-md border border-dashed border-neutral-800 text-xs text-neutral-500",
+          "inline-flex items-center justify-center rounded-lg bg-neutral-900 text-xs text-neutral-400",
           layout === "inline" ? "px-2 py-1" : "h-24 w-full max-w-sm px-3"
         )}
       >
@@ -49,10 +50,10 @@ export function ChatImageView(props: {
   return (
     <span
       className={cn(
-        "group/image relative block max-w-full overflow-hidden rounded-md border border-neutral-800 bg-neutral-900/60",
+        "group/image relative block max-w-full overflow-hidden rounded-lg bg-neutral-900",
         layout === "single" && !known && "inline-block",
         layout === "grid" && "aspect-[4/3] w-full",
-        layout === "inline" && "my-[0.65rem] inline-block align-top first:mt-0"
+        layout === "inline" && "my-3 inline-block align-top first:mt-0"
       )}
       style={frame}
     >
@@ -60,7 +61,7 @@ export function ChatImageView(props: {
         type="button"
         onClick={props.onOpen}
         aria-label={`Enlarge image: ${label}`}
-        className="block size-full cursor-zoom-in focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+        className="block size-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
       >
         {url !== null ? (
           <img
@@ -77,11 +78,11 @@ export function ChatImageView(props: {
         ) : (
           <span
             className={cn(
-              "flex items-center justify-center text-xs text-neutral-600",
+              "block",
               layout === "inline" ? "h-16 w-32" : known || layout === "grid" ? "size-full" : "h-48 w-72 max-w-full"
             )}
           >
-            {loading ? "Loading image…" : null}
+            {loading ? <Skeleton className="ac-skeleton size-full rounded-none bg-neutral-800/50" /> : null}
           </span>
         )}
       </button>
@@ -89,7 +90,7 @@ export function ChatImageView(props: {
         item={item}
         url={url}
         className={cn(
-          "absolute right-1.5 top-1.5 rounded-md bg-neutral-950/85 p-0.5 opacity-0 transition-opacity",
+          "absolute right-1.5 top-1.5 rounded-md border border-neutral-800 bg-neutral-900 p-0.5 opacity-0 transition-opacity duration-150",
           "focus-within:opacity-100 group-hover/image:opacity-100 [@media(hover:none)]:hidden"
         )}
       />

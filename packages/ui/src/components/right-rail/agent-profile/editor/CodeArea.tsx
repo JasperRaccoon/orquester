@@ -40,8 +40,8 @@ export const CodeArea: React.FC<{
       data-code-area=""
       className={cn(
         "relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-md border bg-neutral-900",
-        "focus-within:ring-2 focus-within:ring-neutral-500",
-        invalid ? "border-danger-500/70" : "border-neutral-700",
+        "transition-[border-color,box-shadow] duration-150 focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent-solid/25",
+        invalid ? "border-danger-500/70" : "border-neutral-700/80",
         // 16 px on a phone: iOS zooms into anything smaller when it takes focus.
         touch && "[&_.cm-editor]:text-base [&_.cm-line]:leading-6",
         // A landscape phone: a lower floor, so the editor and its Save bar both fit.

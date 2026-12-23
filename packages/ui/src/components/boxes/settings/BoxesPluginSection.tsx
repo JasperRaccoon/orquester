@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { Bot, FolderCog, KeyRound, Receipt, RefreshCw } from "lucide-react";
 
 import { useAppStore } from "../../../store/app";
 import { boxesErrorText } from "../../../lib/boxes/errors";
-import { loadBlacksmithSetup, loadBoxConnection, loadBoxes, loadBoxesList, useActiveBoxes } from "../../../lib/boxes/store";
+import { loadBlacksmithSetup, loadBoxConnection, loadBoxes, loadBoxesList, useActiveBoxes, useBoxes } from "../../../lib/boxes/store";
+import { useNow } from "../../../lib/boxes/hooks";
 import { Button } from "../../ui";
-import { Notice, SettingsSection } from "../../settings/primitives";
+import { Notice, SettingRow, SettingsSection } from "../../settings/primitives";
 import { BoxesList } from "./BoxesList";
+import { listedBoxes } from "./boxes-list.logic";
 import { ByoMachinesCard } from "./ByoMachinesCard";
 import { ConnectionCard } from "./ConnectionCard";
 import { ProvidersCard } from "./ProvidersCard";
@@ -45,35 +47,20 @@ export const BoxesPluginSection: React.FC<{ enabled: boolean }> = ({ enabled }) 
     if (!enabled && connected && api) void loadBoxesList(api).catch(() => undefined);
   }, [enabled, connected, api]);
 
+  const now = useNow(60_000);
+  const hasBoxes = listedBoxes(useBoxes(), now, false).length > 0;
+
+  // What bills comes first; before the first box, connecting a provider does.
   return (
     <>
-      <SettingsSection title="How it works">
-        <div className="space-y-2 px-4 py-3 text-sm leading-relaxed text-neutral-400">
-          <p>
-            A project can run on a rented machine — Linux, Linux with a GPU, Windows or macOS — instead of this
-            server: choose it under Runs on when you create the project. Its files, terminals, builds and agents run
-            there, and the box is destroyed when you delete the project. Agents can also rent a box for a task; you
-            approve each one.
-          </p>
-          <p>
-            You can also pair a Mac or Linux machine of your own under Your machines: it costs nothing, and an agent
-            uses it only after you approve.
-          </p>
-          <p>
-            Provider keys and agent logins stay on this server. Prices are estimates from each provider; boxes bill
-            until they are destroyed.
-          </p>
-        </div>
-      </SettingsSection>
-
-      {enabled && (
+      {enabled ? (
         <>
           {loadError && (
             <Notice
               tone="danger"
               title="Could not load everything"
               action={
-                <Button size="sm" variant="outline" onClick={load}>
+                <Button size="sm" variant="secondary" onClick={load}>
                   <RefreshCw size={13} /> Retry
                 </Button>
               }
@@ -81,21 +68,31 @@ export const BoxesPluginSection: React.FC<{ enabled: boolean }> = ({ enabled }) 
               {loadError}
             </Notice>
           )}
+          {hasBoxes && <BoxesList />}
           <ProvidersCard />
           <ConnectionCard />
           <ByoMachinesCard />
-          <BoxesList />
+          {!hasBoxes && <BoxesList />}
         </>
+      ) : (
+        running.length > 0 && (
+          <>
+            <Notice tone="warn">Ephemeral AI VMs is off, but these boxes are still running and billing.</Notice>
+            <BoxesList runningOnly />
+          </>
+        )
       )}
 
-      {!enabled && running.length > 0 && (
-        <>
-          <Notice tone="warn">
-            Ephemeral AI VMs is off, but these boxes are still running and billing.
-          </Notice>
-          <BoxesList runningOnly />
-        </>
-      )}
+      <SettingsSection title="How it works">
+        <SettingRow
+          icon={<FolderCog size={16} />}
+          label="Projects on a box"
+          description="Choose Linux, Linux with a GPU, Windows or macOS under Runs on when you create a project. Its files, terminals and agents live there; deleting the project destroys the box."
+        />
+        <SettingRow icon={<Bot size={16} />} label="Boxes for agents" description="An agent can rent one for a task. You approve each." />
+        <SettingRow icon={<Receipt size={16} />} label="Cost" description="Prices are the providers' estimates. A box bills until it is destroyed." />
+        <SettingRow icon={<KeyRound size={16} />} label="Your keys" description="Provider keys and agent logins stay on this server." />
+      </SettingsSection>
     </>
   );
 };

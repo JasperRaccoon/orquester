@@ -6,11 +6,13 @@
  */
 
 import React from "react";
-import { Cable, Loader2, Plus, X } from "lucide-react";
+import { Loader2, Plus, X } from "lucide-react";
 
 import { DEVICE_METRO_PORT, type DeviceLeaseSummary, type DevicePortForward } from "@orquester/api";
 
 import { addDeviceForward, loadDeviceForwards, removeDeviceForward, type DeviceForwardsApi } from "../../lib/devices/store";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 
 /** A port typed in the form: a whole number in range, else null. */
 function parsePort(text: string, min: number): number | null {
@@ -81,67 +83,63 @@ export function DevicePortForwards(props: {
       .finally(() => setSaving(null));
   };
 
-  const inputClass =
-    "h-6 w-[4.5rem] rounded border border-neutral-700 bg-neutral-900 px-1.5 text-base text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none sm:text-micro coarse:h-9 coarse:w-20";
-
   return (
-    <section className="shrink-0 border-t border-neutral-800/80 px-3 py-1.5" aria-label="Port forwards">
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="inline-flex shrink-0 items-center gap-1 text-micro text-neutral-500" title="Ports of this chat's project the device reaches on its own localhost">
-          <Cable size={12} aria-hidden />
+    <section className="shrink-0 border-t border-neutral-800/70 px-3 py-1" aria-label="Port forwards">
+      <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-1.5 text-xs">
+        <span className="shrink-0 font-medium text-neutral-300" title="Ports of this chat's project the device reaches on its own localhost">
           Ports
         </span>
-        {forwards.length === 0 && !adding ? <span className="text-micro text-neutral-600">none</span> : null}
         {forwards.map((forward) => (
-          <span key={forward.devicePort} className="inline-flex items-center gap-1 rounded-full bg-neutral-800/80 py-0.5 pl-2 pr-0.5 text-micro text-neutral-300" title={`localhost:${forward.devicePort} on the device → the project's port ${forward.targetPort}${forward.auto ? " (added by Orquester)" : ""}`}>
+          <span
+            key={forward.devicePort}
+            className="inline-flex h-6 items-center rounded bg-neutral-800/70 pl-2 tabular-nums text-neutral-300 coarse:h-9"
+            title={`localhost:${forward.devicePort} on the device → the project's port ${forward.targetPort}${forward.auto ? " (added by Orquester)" : ""}`}
+          >
             {forwardLabel(forward)}
             <button
               type="button"
               onClick={() => remove(forward.devicePort)}
               disabled={saving !== null}
               aria-label={`Stop forwarding port ${forward.devicePort}`}
-              className="flex h-4 w-4 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-700 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 coarse:h-7 coarse:w-7"
+              className="ml-0.5 flex h-6 w-6 items-center justify-center rounded text-neutral-500 transition-colors can-hover:hover:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 coarse:h-9 coarse:w-9"
             >
-              {saving === forward.devicePort ? <Loader2 size={10} className="animate-spin" aria-hidden /> : <X size={10} aria-hidden />}
+              {saving === forward.devicePort ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden /> : <X size={12} aria-hidden />}
             </button>
           </span>
         ))}
         {!adding ? (
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            className="inline-flex items-center gap-0.5 rounded px-1 text-micro text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:min-h-8 coarse:px-2"
-          >
-            <Plus size={11} aria-hidden />
+          <Button size="sm" variant="ghost" onClick={() => setAdding(true)} className="fine:h-6 px-1.5 font-normal text-neutral-400">
+            <Plus size={13} aria-hidden />
             Add port
-          </button>
+          </Button>
         ) : null}
       </div>
       {adding ? (
-        <form onSubmit={add} className="mt-1.5 flex flex-wrap items-center gap-1.5">
-          <input aria-label="Port on the device" inputMode="numeric" placeholder="Device" value={devicePort} onChange={(event) => setDevicePort(event.target.value)} className={inputClass} autoFocus />
-          <span className="text-micro text-neutral-500">→ project</span>
-          <input aria-label="Port of the project (default: the same)" inputMode="numeric" placeholder="Same" value={targetPort} onChange={(event) => setTargetPort(event.target.value)} className={inputClass} />
-          <button
-            type="submit"
-            disabled={saving !== null}
-            className="inline-flex h-6 items-center gap-1 rounded bg-neutral-100 px-2 text-micro font-medium text-neutral-900 transition-colors hover:bg-neutral-50 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 coarse:h-9 coarse:px-3"
-          >
-            {saving === "add" ? <Loader2 size={11} className="animate-spin" aria-hidden /> : null}
-            Forward
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAdding(false);
-              setError(null);
-            }}
-            className="h-6 rounded px-1.5 text-micro text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-9 coarse:px-3"
-          >
-            Cancel
-          </button>
+        <form onSubmit={add} className="pb-2 pt-1 animate-fade-in motion-reduce:animate-none">
+          <p className="mb-2 text-xs text-neutral-500">The device opens the project's port at its own localhost.</p>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-400">
+            <Input aria-label="Port on the device" inputMode="numeric" placeholder="Device" value={devicePort} onChange={(event) => setDevicePort(event.target.value)} className="w-20 fine:h-7" autoFocus />
+            <span>to project port</span>
+            <Input aria-label="Port of the project (default: the same)" inputMode="numeric" placeholder="Same" value={targetPort} onChange={(event) => setTargetPort(event.target.value)} className="w-20 fine:h-7" />
+            <span className="flex-1" />
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setAdding(false);
+                setError(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" size="sm" variant="secondary" disabled={saving !== null}>
+              {saving === "add" ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden /> : null}
+              Forward
+            </Button>
+          </div>
           {error ? (
-            <p role="alert" className="w-full text-micro text-danger [overflow-wrap:anywhere]">
+            <p role="alert" className="mt-1.5 text-xs text-danger [overflow-wrap:anywhere]">
               {error}
             </p>
           ) : null}

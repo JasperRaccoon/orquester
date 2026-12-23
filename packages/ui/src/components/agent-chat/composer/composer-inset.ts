@@ -15,11 +15,11 @@
  */
 
 /**
- * How much taller the empty expanded composer is than its resting row, from
- * the layout classes in `ChatComposer`: the prompt clamps from its 70px
- * minimum to a single 32px row and the control footer leaves flow.
+ * How much taller the empty composer is once focused than its resting row, on a
+ * phone: the prompt's minimum grows from one line to two (`ChatComposer`'s
+ * `PROMPT_*` bounds). Elsewhere both are the same height and nothing is held.
  */
-const COMPOSER_RESTING_EXPANSION_MIN_PX = 94;
+const COMPOSER_RESTING_EXPANSION_MIN_PX = 20;
 
 export function resolveComposerTimelineInset(input: {
   currentInset: number;

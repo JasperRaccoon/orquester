@@ -30,7 +30,7 @@ export const LoadOlderRow = React.memo(function LoadOlderRow({
   return (
     <div
       data-timeline-load-older=""
-      className="mx-auto flex w-full min-w-0 max-w-3xl select-none flex-col items-center gap-1 pb-3"
+      className="ac-column flex select-none flex-col items-center gap-1 pb-3"
     >
       <button
         type="button"
@@ -38,7 +38,7 @@ export const LoadOlderRow = React.memo(function LoadOlderRow({
         onClick={onLoad}
         disabled={loading}
         aria-busy={loading ? true : undefined}
-        className="ac-press flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-neutral-500 transition-colors hover:bg-neutral-900 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-neutral-500 coarse:min-h-9 coarse:px-3"
+        className="ac-press flex min-h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-neutral-400 transition-colors can-hover:enabled:hover:bg-neutral-900 can-hover:enabled:hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-default coarse:min-h-10 coarse:px-4"
       >
         {loading ? (
           <LoaderCircle size={12} strokeWidth={1.8} aria-hidden className="animate-spin" />
@@ -48,7 +48,7 @@ export const LoadOlderRow = React.memo(function LoadOlderRow({
         {loading ? "Loading older turns…" : "Load older turns"}
       </button>
       {error !== null && !loading ? (
-        <p role="alert" className="max-w-full select-text px-2 text-center text-micro leading-relaxed text-danger [overflow-wrap:anywhere]">
+        <p role="alert" className="max-w-full select-text px-2 text-center text-xs text-danger [overflow-wrap:anywhere]">
           {error}
         </p>
       ) : null}

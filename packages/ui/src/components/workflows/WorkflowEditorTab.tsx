@@ -14,12 +14,13 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
-import { AlertTriangle, Loader2, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, RefreshCw, X } from "lucide-react";
 
 import {
   autoLayout,
   hasWorkflowErrors,
   isRunActive,
+  isTriggerType,
   outputHandles,
   placeNewNodes,
   withoutLoopEdges,
@@ -28,12 +29,12 @@ import {
 } from "@orquester/api";
 
 import { useApi } from "../../context/orquester-context";
+import { cn } from "../../lib/cn";
 import { KEYBOARD_SURFACE_PROPS } from "../../lib/keyboard-surfaces";
 import { useProviderSnapshots } from "../../lib/agent-chat/hooks";
 import { providerForRefId } from "../../lib/agent-chat/providers";
 import { useSavedPrompts } from "../../lib/saved-prompts/hooks";
 import { useSessionProfileList } from "../../lib/session-profiles/hooks";
-import { canvasFitOptions } from "../../lib/workflows/canvas-fit";
 import { defaultAgentLabel, defaultModelLabel, type NodeSummaryContext } from "../../lib/workflows/catalog-ui";
 import { triggerErrorsOf } from "../../lib/workflows/format";
 import {
@@ -53,16 +54,24 @@ import {
   saveEditorLayout,
   type WorkflowEditorLayout
 } from "../../lib/workflows/inspector-layout";
+import type { WorkflowTemplateId } from "../../lib/workflows/templates";
 import { subscribeWorkflowTabRun } from "../../lib/workflows/open-bridge";
 import { runWorkflowNow } from "../../lib/workflows/store";
 import { useAppStore } from "../../store/app";
 import { WorkflowSecretsDialog } from "../right-rail/workflows/WorkflowSecretsDialog";
+import { EmptyState } from "../main/EmptyState";
+import { Button } from "../ui/button";
+import { IconButton } from "../ui/icon-button";
 import { ResizeHandle } from "../ui/resize-handle";
+import { Skeleton } from "../ui/skeleton";
 import { AddBlockMenu } from "./AddBlockMenu";
 import { BlockPalette } from "./BlockPalette";
 import { CanvasHud } from "./CanvasHud";
+import { FIT_ALL } from "./canvas/CanvasControls";
 import type { AddMenuRequest } from "./canvas/canvas-context";
 import { addBlock, moveNodes, nudgeNodes, removeElements } from "./canvas/ops";
+import { openingViewport } from "./canvas/opening";
+import { applyStarter, StartHere } from "./canvas/StartHere";
 import { WorkflowCanvas, type WorkflowCanvasHandle } from "./canvas/WorkflowCanvas";
 import { EditorToolbar, type EditorMode } from "./EditorToolbar";
 import { EdgeInspector } from "./inspector/EdgeSettings";
@@ -124,6 +133,31 @@ export const WorkflowEditorTab: React.FC<WorkflowEditorTabProps> = (props) => (
   <ReactFlowProvider>
     <EditorTab {...props} />
   </ReactFlowProvider>
+);
+
+/** The editor's own shape while its workflow is on the way. */
+const OpeningEditor: React.FC<{ name: string; phone: boolean }> = ({ name, phone }) => (
+  <div {...KEYBOARD_SURFACE_PROPS} role="status" aria-label={`Opening ${name}`} className="flex h-full w-full flex-col bg-neutral-950">
+    <div className="flex h-12 shrink-0 items-center border-b border-neutral-800 px-4 text-sm font-semibold text-neutral-300 coarse:h-14">
+      <span className="min-w-0 truncate">{name}</span>
+    </div>
+    <div aria-hidden className="flex min-h-0 flex-1 animate-pulse items-center justify-center overflow-hidden motion-reduce:animate-none">
+      <div className={cn("flex shrink-0 items-center", phone && "flex-col")}>
+        {[0, 1, 2].map((index) => (
+          <React.Fragment key={index}>
+            {index > 0 ? <span className={cn("bg-neutral-800", phone ? "h-6 w-px" : "h-px w-16")} /> : null}
+            <span className="flex h-[60px] w-60 items-center gap-3 rounded-xl border border-neutral-800 px-3">
+              <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
+              <span className="flex-1 space-y-2">
+                <Skeleton className="w-3/5" />
+                <Skeleton className="h-2.5 w-4/5" />
+              </span>
+            </span>
+          </React.Fragment>
+        ))}
+      </div>
+    </div>
+  </div>
 );
 
 const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId = null, projectPath, active, show }) => {
@@ -309,6 +343,17 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
     [readOnly, draft, state.selection.nodeIds, insertBlock, viewportCenter]
   );
 
+  /** The empty workflow's first step, after its trigger when it has one. */
+  const insertFirst = useCallback(
+    (type: WorkflowNodeType) => {
+      const trigger = draft?.nodes.find((node) => isTriggerType(node.type));
+      const handle = trigger ? outputHandles(trigger)[0] : undefined;
+      if (trigger && handle) insertBlock(type, { from: { nodeId: trigger.id, handle } });
+      else addFromPalette(type);
+    },
+    [draft, insertBlock, addFromPalette]
+  );
+
   const deleteSelection = useCallback(() => {
     const { nodeIds, edgeIds } = editor.state.selection;
     if (nodeIds.length === 0 && edgeIds.length === 0) return;
@@ -366,13 +411,19 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
 
   const fit = useCallback(
     (duration = 300) => {
-      const current = editor.state.draft;
-      if (!current) return;
-      // Fit shows the whole graph; on a phone that may go smaller than its opening frame.
-      const options = canvasFitOptions(current);
-      void flow.fitView({ padding: options.padding, maxZoom: options.maxZoom, minZoom: phone ? 0.2 : options.minZoom, duration });
+      if (editor.state.draft) void flow.fitView({ ...FIT_ALL, duration });
     },
-    [editor, flow, phone]
+    [editor, flow]
+  );
+
+  const pickStarter = useCallback(
+    (id: WorkflowTemplateId) => {
+      if (readOnly) return;
+      editor.change((current) => applyStarter(current, id, editor.mintId), { select: EMPTY_SELECTION });
+      // Once the canvas has measured the new blocks.
+      requestAnimationFrame(() => requestAnimationFrame(() => fit()));
+    },
+    [editor, fit, readOnly]
   );
 
   const tidy = useCallback(() => {
@@ -484,11 +535,43 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
   useEffect(() => {
     // A phone's canvas mounts (and frames itself) only when it is picked.
     if (phone || !show || mode !== "editor" || !draft || fitted.current) return;
+    const rect = zoneRef.current?.getBoundingClientRect();
+    const opening = rect ? openingViewport(draft, rect) : null;
+    if (!opening) return;
     fitted.current = true;
-    const options = canvasFitOptions(draft);
-    const frame = requestAnimationFrame(() => void flow.fitView(options));
+    const frame = requestAnimationFrame(() => void flow.setViewport(opening));
     return () => cancelAnimationFrame(frame);
   }, [show, mode, draft, flow, phone]);
+
+  // The selected block stays in view: the inspector opening beside the canvas, or a pick from the problems
+  // list, brings it back from under the edge by the shortest way. Never while a button is held (a drag).
+  const selectedId = state.selection.nodeIds.length === 1 && state.selection.edgeIds.length === 0 ? state.selection.nodeIds[0]! : null;
+  const held = useRef(false);
+  useEffect(() => {
+    if (phone || !show || mode !== "editor" || !selectedId) return;
+    let frame = 0;
+    const reveal = (): void => {
+      window.removeEventListener("pointerup", reveal);
+      frame = requestAnimationFrame(() => {
+        const zone = zoneRef.current?.getBoundingClientRect();
+        const card = zoneRef.current?.querySelector(`.react-flow__node[data-id="${CSS.escape(selectedId)}"]`)?.getBoundingClientRect();
+        if (!zone || !card) return;
+        const over = (from: number, to: number, min: number, max: number): number =>
+          to - from > max - min || from < min ? min - from : to > max ? max - to : 0;
+        const dx = over(card.left, card.right, zone.left + 24, zone.right - 48);
+        const dy = over(card.top, card.bottom, zone.top + 24, zone.bottom - 24);
+        if (dx === 0 && dy === 0) return;
+        const at = flow.getViewport();
+        void flow.setViewport({ x: at.x + dx, y: at.y + dy, zoom: at.zoom }, { duration: 220 });
+      });
+    };
+    if (held.current) window.addEventListener("pointerup", reveal);
+    else reveal();
+    return () => {
+      window.removeEventListener("pointerup", reveal);
+      cancelAnimationFrame(frame);
+    };
+  }, [selectedId, phone, show, mode, flow]);
 
   // -------------------------------------------------------------------------
   // Run now / enable
@@ -571,27 +654,20 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
       ? "Insert on the connection"
       : null;
 
-  if (state.status === "loading" && !draft) {
-    return (
-      <div {...KEYBOARD_SURFACE_PROPS} className="flex h-full w-full items-center justify-center bg-neutral-950 text-sm text-neutral-500">
-        <Loader2 size={16} className="mr-2 motion-safe:animate-spin" />
-        Opening {summary?.name ?? title}…
-      </div>
-    );
-  }
+  if (state.status === "loading" && !draft) return <OpeningEditor name={summary?.name ?? title} phone={phone} />;
   if (!draft) {
     return (
-      <div {...KEYBOARD_SURFACE_PROPS} className="flex h-full w-full flex-col items-center justify-center gap-3 bg-neutral-950 px-6 text-center">
-        <AlertTriangle size={20} className="text-warn" />
-        <div className="max-w-full text-sm text-neutral-200 [overflow-wrap:anywhere]">{summary?.name ?? title}</div>
-        <p className="max-w-sm text-xs text-neutral-500 [overflow-wrap:anywhere]">{state.loadError ?? "The workflow could not be opened."}</p>
-        <button
-          type="button"
-          onClick={() => void editor.load()}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-neutral-800 px-3 text-xs text-neutral-200 transition-colors hover:bg-neutral-900 active:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:px-4 coarse:text-sm"
-        >
-          <RefreshCw size={12} aria-hidden /> Try again
-        </button>
+      <div {...KEYBOARD_SURFACE_PROPS} className="h-full w-full bg-neutral-950">
+        <EmptyState
+          mascot="alert"
+          title={`Couldn't open ${summary?.name ?? title}`}
+          description={state.loadError ?? "The workflow could not be opened."}
+          action={
+            <Button type="button" variant="secondary" onClick={() => void editor.load()}>
+              <RefreshCw size={14} aria-hidden /> Try again
+            </Button>
+          }
+        />
       </div>
     );
   }
@@ -599,44 +675,34 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
   const banners = (
     <>
       {state.conflict ? (
-        <div role="alert" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-warn/30 bg-warn-soft/25 px-4 py-2 text-xs text-warn">
-          <AlertTriangle size={14} className="shrink-0" />
-          <span className="min-w-0 flex-1">
-            Changed elsewhere (e.g. by an agent through MCP). Your edits are not saved.
+        <div role="alert" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-neutral-800 bg-warn-soft/20 py-1.5 pl-3.5 pr-2.5 text-ui text-neutral-200">
+          <AlertTriangle size={15} aria-hidden className="shrink-0 text-warn" />
+          <span className="min-w-[14rem] flex-1">
+            Changed elsewhere, perhaps by an agent. <span className="text-neutral-400">Your edits are not saved.</span>
           </span>
-          <button
-            type="button"
-            onClick={() => void editor.reload()}
-            className="h-7 shrink-0 rounded-md px-2.5 font-medium text-neutral-100 transition-colors hover:bg-neutral-800 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:px-3.5"
-          >
-            Reload
-          </button>
-          <button
-            type="button"
-            onClick={() => void editor.keepMine()}
-            className="h-7 shrink-0 rounded-md border border-warn/40 px-2.5 font-medium text-warn transition-colors hover:bg-warn-soft/30 focus:outline-none focus-visible:ring-1 focus-visible:ring-warn coarse:h-10 coarse:px-3.5"
-          >
+          <Button type="button" size="sm" variant="ghost" onClick={() => void editor.keepMine()}>
             Keep mine (overwrite)
-          </button>
+          </Button>
+          <Button type="button" size="sm" variant="secondary" onClick={() => void editor.reload()}>
+            Reload
+          </Button>
         </div>
       ) : null}
       {state.notice || message || (state.loadError && draft) ? (
-        <div role="status" className="flex shrink-0 items-center gap-3 border-b border-neutral-800 bg-neutral-900 px-4 py-2 text-xs text-neutral-300">
+        <div role="status" className="flex shrink-0 items-center gap-3 border-b border-neutral-800 bg-neutral-900 py-1.5 pl-3.5 pr-2.5 text-ui text-neutral-200">
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{message ?? state.notice ?? state.loadError}</span>
-          <button
+          <IconButton
             type="button"
-            aria-label="Dismiss"
+            label="Dismiss"
             onClick={() => {
               setMessage(null);
               editor.dismissNotice();
             }}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:h-10 coarse:w-10"
           >
-            <X size={13} aria-hidden />
-          </button>
+            <X size={14} aria-hidden />
+          </IconButton>
         </div>
       ) : null}
-
     </>
   );
 
@@ -821,6 +887,10 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
             data-wf-zone="canvas"
             tabIndex={-1}
             className="relative min-w-0 flex-1 outline-none"
+            onPointerDownCapture={() => {
+              held.current = true;
+              window.addEventListener("pointerup", () => (held.current = false), { once: true, capture: true });
+            }}
             onPointerDown={(event) => {
               if (!isEditable(event.target)) zoneRef.current?.focus({ preventScroll: true });
             }}
@@ -852,12 +922,8 @@ const EditorTab: React.FC<WorkflowEditorTabProps> = ({ workflowId, title, runId 
               onSelectNode={(nodeId) => editor.select({ nodeIds: [nodeId], edgeIds: [] })}
               onSelectEdge={(edgeId) => editor.select({ nodeIds: [], edgeIds: [edgeId] })}
             />
-            {emptyHint && !readOnly ? (
-              <div className="pointer-events-none absolute inset-x-3 top-14 flex justify-center">
-                <div className="max-w-full rounded-2xl border border-neutral-800 bg-neutral-900/90 px-3.5 py-1.5 text-center text-xs leading-5 text-neutral-400 shadow-lg backdrop-blur">
-                  Click <span className="font-medium text-neutral-200">+</span> after the trigger to add the first step — or drag one in from the left.
-                </div>
-              </div>
+            {emptyHint && !readOnly && addMenu === null ? (
+              <StartHere onPickStep={insertFirst} onPickStarter={pickStarter} />
             ) : null}
           </div>
           {selection.nodeIds.length > 0 || inspectedEdge ? (

@@ -17,7 +17,7 @@ import { useEditorEnv, useReportDirty } from "./env";
 import { EditorShell } from "./EditorShell";
 import { isAbort, profileError } from "./errors";
 import { Banner, SmallButton } from "./fields";
-import { Progress } from "./ImportSources";
+import { TextLoading } from "./ImportSources";
 import { instructionsFileName, instructionsSummary, legacyFileName, overwriteInstructions } from "./instructions.logic";
 import { agentLabel } from "./layout.logic";
 import { publishSaved } from "./saved";
@@ -131,7 +131,7 @@ export const InstructionsEditor: React.FC = () => {
       }
       cancelLabel={loaded ? "Cancel" : "Close"}
     >
-      {load.status === "loading" ? <Progress label={`Reading ${agentLabel(agent)}'s instructions…`} /> : null}
+      {load.status === "loading" ? <TextLoading label={`Reading ${agentLabel(agent)}'s instructions…`} /> : null}
       {load.status === "error" ? (
         <Banner tone="error" title="Couldn't read the file" actions={<SmallButton onClick={reload}>Retry</SmallButton>}>
           {load.message}
@@ -228,12 +228,12 @@ const InstructionsBody: React.FC<{
           ) : null}
         </div>
       ) : null}
-      <div className="flex shrink-0 items-start justify-between gap-2 text-micro leading-4 text-neutral-500">
+      <div className="flex shrink-0 items-start justify-between gap-3 text-xs leading-4 text-neutral-400">
         {/* Wraps on a phone rather than clipping the sentence. */}
         <span className="min-w-0">
-          Applies to every chat and terminal session of this agent, in every project.
+          This agent reads it in every project and session.
         </span>
-        <span className="shrink-0 tabular-nums">{instructionsSummary(text, info.exists)}</span>
+        <span className="shrink-0 tabular-nums text-neutral-500">{instructionsSummary(text, info.exists)}</span>
       </div>
       <CodeArea
         id="agent-profile-instructions"

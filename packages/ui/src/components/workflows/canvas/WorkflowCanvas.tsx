@@ -17,25 +17,25 @@
  * so its toolbar can zoom); `StandaloneWorkflowCanvas` brings its own.
  */
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
   ConnectionLineType,
-  Controls,
-  ControlButton,
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
   SelectionMode,
+  ViewportPortal,
   useReactFlow,
+  useStoreApi,
   type Connection,
   type EdgeChange,
   type FinalConnectionState,
   type NodeChange,
   type OnConnectEnd
 } from "@xyflow/react";
-import { Map as MapIcon } from "lucide-react";
+import { CircleSlash } from "lucide-react";
 
 import { outputHandles, workflowHandleLabel, type Workflow, type WorkflowNodeType, type WorkflowProblem } from "@orquester/api";
 
@@ -43,12 +43,15 @@ import { loopEdgeDescription, loopEdgeLabel } from "../../../lib/workflows/loops
 
 import { cn } from "../../../lib/cn";
 import { canvasFitOptions, phoneOpeningViewport } from "../../../lib/workflows/canvas-fit";
-import { blockAccent, nodeSummary, type NodeSummaryContext } from "../../../lib/workflows/catalog-ui";
+import { nodeSummary, type NodeSummaryContext } from "../../../lib/workflows/catalog-ui";
 import type { ChangeOptions, EditorSelection } from "../../../lib/workflows/editor-store";
 import type { RunOverlay } from "../../../lib/workflows/overlay";
 import { BlockNode, type BlockFlowNode } from "./BlockNode";
+import { CanvasControls } from "./CanvasControls";
 import {
+  blockAt,
   CanvasActionsContext,
+  HANDLE_TOP,
   type AddMenuRequest,
   type BlockNodeData,
   type CanvasActions,
@@ -56,7 +59,9 @@ import {
 } from "./canvas-context";
 import { classifyConnection, connectBlocks, connectionRefusal } from "./connection";
 import { loopLevels } from "./loop-path";
-import { NoteNode, noteSize, type NoteFlowNode } from "./NoteNode";
+import { NoteNode, type NoteFlowNode } from "./NoteNode";
+import { noteSize } from "./note-size";
+import { openingViewport } from "./opening";
 import { GRID, moveNodes, removeElements, updateNode } from "./ops";
 import { useLongPress } from "../../../hooks/use-long-press";
 import type { TapConnectEvent, TapConnectState } from "./tap-connect";
@@ -145,6 +150,44 @@ function problemsByEdge(problems: readonly WorkflowProblem[]): Map<string, { sev
   return map;
 }
 
+interface Guide {
+  axis: "x" | "y";
+  /** Where the shared line runs. */
+  at: number;
+  from: number;
+  to: number;
+}
+
+/** The lines the dragged blocks now share with ones that stay: a row (their ports level) or a column. */
+function alignmentGuides(
+  nodes: Workflow["nodes"],
+  dragged: Readonly<Record<string, { x: number; y: number }>>,
+  measured: Readonly<Record<string, { width: number; height: number }>>
+): Guide[] {
+  const guides = new Map<string, Guide>();
+  const still = nodes.filter((node) => node.type !== "note" && !dragged[node.id]);
+  for (const node of nodes) {
+    const at = dragged[node.id];
+    if (!at || node.type === "note") continue;
+    for (const other of still) {
+      const size = measured[other.id] ?? { width: 240, height: 60 };
+      const own = measured[node.id] ?? { width: 240, height: 60 };
+      const add = (guide: Guide): void => {
+        const key = `${guide.axis}${guide.at}`;
+        const held = guides.get(key);
+        guides.set(key, held ? { ...held, from: Math.min(held.from, guide.from), to: Math.max(held.to, guide.to) } : guide);
+      };
+      if (other.position.y === at.y) {
+        add({ axis: "y", at: at.y + HANDLE_TOP, from: Math.min(at.x, other.position.x), to: Math.max(at.x + own.width, other.position.x + size.width) });
+      }
+      if (other.position.x === at.x) {
+        add({ axis: "x", at: at.x, from: Math.min(at.y, other.position.y), to: Math.max(at.y + own.height, other.position.y + size.height) });
+      }
+    }
+  }
+  return [...guides.values()];
+}
+
 const isCoarsePointer = (): boolean =>
   typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 
@@ -184,6 +227,9 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
   ref
 ) {
   const flow = useReactFlow();
+  const store = useStoreApi();
+  // Every open canvas draws its own dots: with a shared id, a hidden tab's pattern answers for all of them.
+  const gridId = useId();
   const editable = !readOnly && onChange !== undefined;
   const [measured, setMeasured] = useState<Record<string, { width: number; height: number }>>({});
   const [dragPositions, setDragPositions] = useState<Record<string, { x: number; y: number }> | null>(null);
@@ -228,6 +274,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
     }
     return map;
   }, [workflow.edges]);
+  const fed = useMemo(() => new Set(workflow.edges.map((edge) => edge.target)), [workflow.edges]);
   const selectedNodes = useMemo(() => new Set(selection.nodeIds), [selection.nodeIds]);
   const selectedEdges = useMemo(() => new Set(selection.edgeIds), [selection.edgeIds]);
   const runView = overlay !== null;
@@ -270,6 +317,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
         position,
         size,
         connectedKey,
+        fed.has(node.id),
         selected,
         pinned,
         runView,
@@ -290,6 +338,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
         overlay: nodeOverlay,
         runView,
         connected: handlesConnected,
+        fed: fed.has(node.id),
         pinned,
         hint: lonelyTrigger,
         connectRole,
@@ -320,7 +369,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
     }
     for (const id of cache.current.keys()) if (!seen.has(id)) cache.current.delete(id);
     return next;
-  }, [workflow.nodes, workflow.pinned, byNode, overlay, dragPositions, resizing, measured, connected, selectedNodes, runView, lonelyTrigger, summaryContext, editable, connectRoles, triggerErrors]);
+  }, [workflow.nodes, workflow.pinned, byNode, overlay, dragPositions, resizing, measured, connected, fed, selectedNodes, runView, lonelyTrigger, summaryContext, editable, connectRoles, triggerErrors]);
 
   const edges = useMemo(() => {
     const byId = new Map(workflow.nodes.map((node) => [node.id, node]));
@@ -341,6 +390,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
         label: branch && source ? workflowHandleLabel(source, edge.sourceHandle) : null,
         overlay: overlay?.edges[edge.id] ?? null,
         runView,
+        parked: overlay?.nodes[edge.target]?.status === "waiting",
         problem: byEdge.get(edge.id) ?? null,
         loop: edge.loop
           ? {
@@ -491,20 +541,20 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
   const onConnectEnd: OnConnectEnd = useCallback(
     (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
       if (!editable || state.isValid || !state.fromNode || !state.fromHandle || state.fromHandle.type !== "source") return;
-      // Dropped on a block it may not feed: say why.
-      if (state.toNode && state.toNode.id !== state.fromNode.id) {
-        const verdict = classifyConnection(workflowRef.current, {
-          source: state.fromNode.id,
-          sourceHandle: state.fromHandle.id ?? null,
-          target: state.toNode.id
-        });
+      const point = "changedTouches" in event ? event.changedTouches[0] : (event as MouseEvent);
+      const at = point ? flow.screenToFlowPosition({ x: point.clientX, y: point.clientY }, { snapToGrid: false }) : null;
+      const over = state.toNode?.id ?? (at ? blockAt(store.getState().nodeLookup, at) : null);
+      // Dropped anywhere on a block: connected, or told why it may not feed it.
+      if (over) {
+        if (over === state.fromNode.id) return;
+        const connection = { source: state.fromNode.id, sourceHandle: state.fromHandle.id ?? null, target: over, targetHandle: null };
+        const verdict = classifyConnection(workflowRef.current, connection);
         if (verdict.kind === "refused") setRefusal(verdict.reason);
+        else onConnect(connection);
         return;
       }
       const target = event.target as Element | null;
-      if (!target?.classList?.contains("react-flow__pane")) return;
-      const point = "changedTouches" in event ? event.changedTouches[0] : (event as MouseEvent);
-      if (!point) return;
+      if (!point || !target?.classList?.contains("react-flow__pane")) return;
       const clientPoint = { x: point.clientX, y: point.clientY };
       onOpenAddMenu?.({
         clientPoint,
@@ -512,7 +562,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
         from: { nodeId: state.fromNode.id, handle: state.fromHandle.id ?? "success" }
       });
     },
-    [editable, flow, onOpenAddMenu]
+    [editable, flow, onConnect, onOpenAddMenu, store]
   );
 
   // -------------------------------------------------------------------------
@@ -657,6 +707,13 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
     }
   });
 
+  // `dragRef` holds a drag by hand; a Tidy up moves blocks too, without it.
+  const dragging = dragPositions !== null && dragRef.current !== null;
+  const guides = useMemo(
+    () => (dragging && dragPositions ? alignmentGuides(workflow.nodes, dragPositions, measured) : []),
+    [dragging, dragPositions, workflow.nodes, measured]
+  );
+
   return (
     <CanvasActionsContext.Provider value={actions}>
       <div
@@ -719,12 +776,12 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
           }}
           snapToGrid
           snapGrid={[GRID, GRID]}
-          fitView={!phone}
+          fitView={!phone && overlay !== null}
           fitViewOptions={fitOptions}
           onInit={(instance) => {
-            if (!phone) return;
+            if (!phone && overlay !== null) return;
             const rect = wrapperRef.current?.getBoundingClientRect();
-            const opening = rect ? phoneOpeningViewport(workflowRef.current, { width: rect.width, height: rect.height }) : null;
+            const opening = rect ? (phone ? phoneOpeningViewport : openingViewport)(workflowRef.current, { width: rect.width, height: rect.height }) : null;
             if (opening) void instance.setViewport(opening);
             else void instance.fitView(fitOptions);
           }}
@@ -748,53 +805,55 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
           elevateEdgesOnSelect
           attributionPosition="bottom-center"
         >
-          <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.4} />
-          <Controls
-            showInteractive={false}
-            position="bottom-left"
-            fitViewOptions={fitOptions}
-            className={cn(phone && "!hidden")}
-          >
-            {onToggleMinimap ? (
-              <ControlButton
-                onClick={onToggleMinimap}
-                title={minimap ? "Hide the minimap" : "Show the minimap"}
-                aria-label={minimap ? "Hide the minimap" : "Show the minimap"}
-                aria-pressed={minimap}
-              >
-                <MapIcon />
-              </ControlButton>
-            ) : null}
-          </Controls>
+          {/* Quiet at rest; while a block is dragged, the grid it snaps to. */}
+          <Background id={gridId} variant={BackgroundVariant.Dots} gap={dragging ? GRID : GRID * 2} size={1.4} />
+          {guides.length > 0 ? (
+            <ViewportPortal>
+              {guides.map((guide) => (
+                <div
+                  key={`${guide.axis}${guide.at}`}
+                  aria-hidden
+                  className="wf-guide"
+                  style={
+                    guide.axis === "y"
+                      ? { left: guide.from - 24, top: guide.at, width: guide.to - guide.from + 48, height: 1 }
+                      : { left: guide.at, top: guide.from - 24, height: guide.to - guide.from + 48, width: 1 }
+                  }
+                />
+              ))}
+            </ViewportPortal>
+          ) : null}
+          {phone ? null : <CanvasControls editable={editable} minimap={minimap} onToggleMinimap={onToggleMinimap} />}
           {minimap ? (
             <MiniMap
               position="bottom-right"
               pannable
               zoomable
-              nodeBorderRadius={6}
+              nodeBorderRadius={14}
               nodeColor={(node) => {
                 const data = node.data as BlockNodeData;
                 const state = overlay?.nodes[node.id]?.status;
                 if (state === "failed") return "rgb(var(--sem-danger-400))";
-                if (state === "succeeded") return "rgb(var(--sem-ok-400) / 0.8)";
-                if (state === "running" || state === "waiting") return "rgb(var(--sem-info-400))";
+                if (state === "succeeded") return "rgb(var(--sem-ok-400) / 0.75)";
+                if (state === "running") return "rgb(var(--accent))";
+                if (state === "waiting") return "rgb(var(--sem-warn-400))";
                 if (data.node.type === "note") return "rgb(var(--n-800))";
-                const accent = blockAccent(data.node.type);
-                return `rgb(var(--wf-${accent === "note" ? "flow" : accent}) / 0.75)`;
+                return node.selected ? "rgb(var(--accent))" : "rgb(var(--n-600))";
               }}
               maskColor="rgb(var(--n-950) / 0.6)"
               // A short window has no room for it above the zoom controls.
               className="short:!hidden"
-              style={{ width: 176, height: 116 }}
+              style={{ width: 148, height: 92 }}
             />
           ) : null}
         </ReactFlow>
         {refusal ? (
-          <div className="pointer-events-none absolute inset-x-0 bottom-14 z-20 flex justify-center px-4">
+          <div className="pointer-events-none absolute inset-x-0 bottom-16 z-20 flex justify-center px-4">
             <div
               role="status"
-              className="wf-toast max-w-md rounded-lg border border-danger/40 bg-neutral-900/95 px-3 py-1.5 text-xs text-danger shadow-lg [overflow-wrap:anywhere]"
+              className="wf-toast flex max-w-md items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-ui text-neutral-100 shadow-lg [overflow-wrap:anywhere]"
             >
+              <CircleSlash size={14} aria-hidden className="shrink-0 text-danger" />
               {refusal}
             </div>
           </div>

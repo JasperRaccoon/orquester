@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { CircleArrowUp, X } from "lucide-react";
+import { CircleArrowUp } from "lucide-react";
 import type { SelfUpdateStatusResponse } from "@orquester/api";
 import { useAppStore } from "../../store/app";
 import { readDismissedUpdate, updateToastKey, writeDismissedUpdate } from "../../lib/self-update.logic";
+import { Toast, useLingering } from "./Toast";
 import { ACTION_TOAST_AUTO_DISMISS_MS, useAutoDismiss } from "./use-auto-dismiss";
 
 /** The daemon checks GitHub hourly; re-reading its answer as often keeps a long-open tab current. */
@@ -64,40 +65,30 @@ export const UpdateAvailableToast: React.FC = () => {
     setHidden(visibleKey);
   }, [connectionId, latest, storage, visibleKey]);
   const shown = visibleKey !== null && visibleKey !== hidden;
-  useAutoDismiss(shown ? visibleKey : null, hide, ACTION_TOAST_AUTO_DISMISS_MS);
+  const hold = useAutoDismiss(shown ? visibleKey : null, hide, ACTION_TOAST_AUTO_DISMISS_MS);
 
-  if (!shown || !loaded) {
+  const { shown: update, leaving } = useLingering(shown && loaded ? loaded.status : null);
+
+  if (!update) {
     return null;
   }
-  const { behindBy, branch } = loaded.status;
+  const { behindBy, branch } = update;
 
   return (
-    <div role="status" className="pointer-events-auto flex max-w-lg items-start gap-2.5 rounded-lg border border-neutral-700 bg-neutral-900/95 py-2 pl-3 pr-2 text-sm shadow-xl backdrop-blur">
-      <CircleArrowUp size={16} className="mt-0.5 shrink-0 text-info" />
-      <div className="min-w-0 text-neutral-200">
-        <div className="font-medium">Orquester is out of date</div>
-        <div className="text-xs text-neutral-400">
-          {behindBy} commit{behindBy === 1 ? "" : "s"} behind {branch}. Update it from Settings.
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            dismiss();
-            openSettings("general");
-          }}
-          className="mt-1.5 rounded border border-neutral-700 px-2 py-1 text-xs text-neutral-300 transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-neutral-100 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:px-3 coarse:py-2"
-        >
-          Open settings
-        </button>
-      </div>
-      <button
-        type="button"
-        onClick={dismiss}
-        aria-label="Dismiss"
-        className="-my-0.5 shrink-0 rounded p-1 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:-mr-1 coarse:p-2.5"
-      >
-        <X size={14} />
-      </button>
-    </div>
+    <Toast
+      icon={<CircleArrowUp size={15} className="text-info" aria-hidden />}
+      title="An Orquester update is ready"
+      message={`${behindBy} commit${behindBy === 1 ? "" : "s"} behind ${branch}`}
+      action={{
+        label: "Open settings",
+        onClick: () => {
+          dismiss();
+          openSettings("general");
+        }
+      }}
+      onDismiss={dismiss}
+      leaving={leaving}
+      hold={hold}
+    />
   );
 };

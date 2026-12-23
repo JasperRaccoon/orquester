@@ -4,9 +4,10 @@
  */
 
 import React from "react";
-import { ChevronUp, ListTree } from "lucide-react";
+import { ChevronUp } from "lucide-react";
 
 import { cn } from "../../lib/cn";
+import { SkeletonRows } from "../ui/skeleton";
 import { actionLogHeadline, visibleRange, type ActionLogRow } from "./action-log.logic";
 
 const ROW_HEIGHT = 26;
@@ -17,22 +18,17 @@ function Row({ row, style }: { row: ActionLogRow; style?: React.CSSProperties })
   return (
     <li
       style={style}
-      className="flex h-[26px] items-center gap-2 px-3 text-xs leading-5"
+      className="flex h-[26px] items-center gap-3 px-3 text-xs leading-5"
       title={row.error ? `${row.text} — ${row.error}` : row.text}
       data-actor={row.actor}
       data-failed={row.failed || undefined}
     >
-      <span className="w-[52px] shrink-0 font-mono text-micro tabular-nums text-neutral-500">{row.time}</span>
-      <span
-        className={cn(
-          "w-12 shrink-0 truncate text-micro",
-          row.actor === "agent" ? "text-warn" : "text-info"
-        )}
-      >
-        {row.who}
+      <span className="shrink-0 text-micro tabular-nums text-neutral-500">{row.time}</span>
+      <span className={cn("min-w-0 flex-1 truncate", row.failed ? "text-danger" : "text-neutral-200")}>
+        {row.text}
+        {row.failed && row.error ? <span className="text-neutral-400"> · {row.error}</span> : null}
       </span>
-      <span className={cn("min-w-0 flex-1 truncate", row.failed ? "text-danger" : "text-neutral-300")}>{row.text}</span>
-      {row.failed ? <span className="max-w-[40%] shrink-0 truncate text-micro text-danger/80">{row.error}</span> : null}
+      <span className="max-w-[5rem] shrink-0 truncate text-neutral-500">{row.who}</span>
     </li>
   );
 }
@@ -65,20 +61,18 @@ export function DeviceActionLog(props: {
   const range = windowed ? visibleRange(scroll.top, scroll.height, ROW_HEIGHT, rows.length) : { start: 0, end: rows.length };
 
   return (
-    <section className="shrink-0 border-t border-neutral-800/80 bg-neutral-950/60" aria-label="Device actions">
+    <section className="shrink-0 border-t border-neutral-800/70" aria-label="Device actions">
       <button
         type="button"
         onClick={props.onToggle}
         aria-expanded={open}
-        className="flex h-9 w-full items-center gap-2 px-3 text-left text-xs text-neutral-400 transition-colors hover:bg-neutral-900/70 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+        className="flex h-9 w-full items-center gap-2 px-3 text-left text-xs text-neutral-400 transition-colors can-hover:hover:text-neutral-200 focus:outline-none coarse:h-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
       >
-        <ListTree size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-neutral-500" />
         <span className="shrink-0 font-medium text-neutral-300">Activity</span>
-        <span className="shrink-0 text-neutral-600">·</span>
         <span className="shrink-0 tabular-nums text-neutral-500">{count}</span>
         {last && !open ? (
           <span className={cn("min-w-0 flex-1 truncate", last.failed ? "text-danger" : "text-neutral-500")}>
-            — {last.who === "You" ? "You: " : ""}
+            {last.who === "You" ? "You: " : ""}
             {last.text}
           </span>
         ) : (
@@ -97,9 +91,11 @@ export function DeviceActionLog(props: {
             if (windowed) setScroll({ top: node.scrollTop, height: node.clientHeight });
           }}
         >
-          {rows.length === 0 ? (
-            <p className="px-3 py-3 text-xs text-neutral-500">
-              {props.loading ? "Loading…" : props.error ? props.error : "Nothing yet. The agent's taps, typing and screenshots show here, and so do yours."}
+          {rows.length === 0 && props.loading ? (
+            <SkeletonRows rows={2} icon={false} label="Loading the activity" className="px-1" />
+          ) : rows.length === 0 ? (
+            <p className="px-3 pb-3 text-xs text-neutral-500">
+              {props.error ? props.error : "Nothing yet. The agent's taps, typing and screenshots show here, and so do yours."}
             </p>
           ) : windowed ? (
             <ul className="relative" style={{ height: rows.length * ROW_HEIGHT }}>

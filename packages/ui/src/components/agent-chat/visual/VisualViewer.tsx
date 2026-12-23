@@ -35,8 +35,8 @@ export function VisualViewer(props: {
       className="h-[calc(100dvh-24px)] max-w-[min(96vw,1400px)] sm:h-[min(90dvh,calc(100dvh-48px))]"
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-800 px-3 coarse:h-12 coarse:gap-1">
-          <span className="min-w-0 flex-1 truncate text-sm text-neutral-200" title={props.title}>
+        <div className="flex h-12 shrink-0 items-center gap-2 pl-4 pr-2.5">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-100" title={props.title}>
             {props.title}
           </span>
           <ChatIconButton
@@ -64,7 +64,9 @@ export function VisualViewer(props: {
           >
             <Plus size={14} aria-hidden />
           </ChatIconButton>
-          <ModalCloseButton onClose={props.onClose} />
+          <div className="coarse:ml-1.5">
+            <ModalCloseButton onClose={props.onClose} />
+          </div>
         </div>
         {/* The page lays out at the box's own size and is scaled by `zoom`, so
             zooming in scrolls the box rather than reflowing the page. */}

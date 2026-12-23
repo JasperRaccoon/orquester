@@ -3,16 +3,10 @@ import { ArrowLeftRight, Gauge } from "lucide-react";
 import type { AgentAccount, SessionSummary } from "@orquester/api";
 
 import { ApiError, type ApiClient } from "../../../lib/api-client";
-import { cn } from "../../../lib/cn";
 import { limitFailoverText, usageLimitBannerModel } from "../../../lib/agent-chat/usage-limit.logic";
+import { Button } from "../../ui/button";
+import { CARD_DECISION } from "./card-parts";
 import type { DockNotice } from "./ChatBannerDock";
-
-const BUTTON =
-  "ac-press inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium coarse:h-10 coarse:px-3.5 " +
-  "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent " +
-  "disabled:pointer-events-none disabled:opacity-50";
-const PRIMARY = "bg-neutral-200 text-neutral-900 hover:bg-neutral-50";
-const SECONDARY = "border border-neutral-700 text-neutral-200 hover:bg-neutral-800";
 
 /** How often the countdown is redrawn: it shows minutes, so a few redraws a minute keep it exact. */
 const COUNTDOWN_TICK_MS = 10_000;
@@ -101,54 +95,61 @@ export function useUsageLimitNotices(input: {
         id: `usage-limit:${session.id}`,
         variant: "warning",
         priority: "urgent",
-        icon: <Gauge size={14} aria-hidden />,
+        icon: <Gauge size={15} aria-hidden />,
         title: <span title={model.tooltip}>{model.title}</span>,
         description: (
           <span className="ac-tabular" aria-live="polite">
-            {model.detail}
+            {/* The model joins it to the title with a dot; here it stands on its own. */}
+            {model.detail.replace(/^· /, "")}
           </span>
         ),
         body: (
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 flex-col gap-2">
+            {/* The way on is last and the only accent; the automatic resume, a setting more than an answer, stays apart. */}
+            <div className="flex flex-wrap items-center justify-end gap-2">
               {toggle ? (
-                <button
+                <Button
                   type="button"
+                  size="sm"
+                  variant="ghost"
                   disabled={disabled}
-                  className={cn(BUTTON, SECONDARY)}
+                  className="mr-auto shrink-0"
                   onClick={() => void run("toggle", () => api.setUsageLimitAutoResume(session.id, toggle.armed))}
                 >
                   {pending === "toggle" ? "Saving…" : toggle.label}
-                </button>
+                </Button>
               ) : null}
-              <button
+              {model.canSwitch ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={disabled}
+                  className={CARD_DECISION}
+                  onClick={() => {
+                    const commandId = (commandIds.current.switch ??= newCommandId());
+                    void run("switch", () => api.switchLimitedChat(session.id, { commandId }));
+                  }}
+                >
+                  <ArrowLeftRight size={13} aria-hidden className="shrink-0" />
+                  {pending === "switch" || (model.busy && state.action?.kind === "switch") ? "Switching…" : "Switch account & continue"}
+                </Button>
+              ) : null}
+              <Button
                 type="button"
+                size="sm"
                 disabled={disabled}
-                className={cn(BUTTON, PRIMARY)}
+                className={CARD_DECISION}
                 onClick={() => {
                   const commandId = (commandIds.current.resume ??= newCommandId());
                   void run("resume", () => api.resumeLimitedChat(session.id, commandId));
                 }}
               >
                 {pending === "resume" || (model.busy && state.action?.kind !== "switch") ? "Resuming…" : "Resume now"}
-              </button>
-              {model.canSwitch ? (
-                <button
-                  type="button"
-                  disabled={disabled}
-                  className={cn(BUTTON, SECONDARY)}
-                  onClick={() => {
-                    const commandId = (commandIds.current.switch ??= newCommandId());
-                    void run("switch", () => api.switchLimitedChat(session.id, { commandId }));
-                  }}
-                >
-                  <ArrowLeftRight size={12} aria-hidden />
-                  {pending === "switch" || (model.busy && state.action?.kind === "switch") ? "Switching…" : "Switch account & continue"}
-                </button>
-              ) : null}
+              </Button>
             </div>
             {error ? (
-              <p role="alert" className="text-micro text-danger [overflow-wrap:anywhere]">
+              <p role="alert" className="text-xs text-danger-300 [overflow-wrap:anywhere]">
                 {error}
               </p>
             ) : null}
@@ -161,7 +162,7 @@ export function useUsageLimitNotices(input: {
       notices.push({
         id: `limit-failover:${session.id}:${failover.at}`,
         variant: "info",
-        icon: <ArrowLeftRight size={14} aria-hidden />,
+        icon: <ArrowLeftRight size={15} aria-hidden />,
         title: text.title,
         description: text.detail,
         onDismiss: () => {

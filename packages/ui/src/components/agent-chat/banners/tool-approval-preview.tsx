@@ -16,14 +16,8 @@ import { FileWarning, Minus, Pencil, Plus, ShieldAlert, TriangleAlert } from "lu
 import type { ApprovalPreviewSection } from "@orquester/api/agent-chat";
 
 import { cn } from "../../../lib/cn";
-import { diffLineTone, type DiffLineTone } from "./approval-detail";
-
-const DIFF_TONE: Record<DiffLineTone, string> = {
-  added: "text-ok-300",
-  removed: "text-danger-300",
-  meta: "text-neutral-500",
-  context: "text-neutral-300"
-};
+import { Badge } from "../../ui/badge";
+import { CARD_WELL, DiffLines } from "./card-parts";
 
 /** Lines (or rows) a section shows before it is clamped behind "View all". */
 export const PREVIEW_INLINE_LINES = 10;
@@ -90,12 +84,11 @@ export interface ToolApprovalPreviewProps {
   expandAll?: boolean;
 }
 
-const BLOCK = "ac-scroll-thin w-full min-w-0 rounded-md bg-neutral-900/60 px-2 py-1.5 text-xs";
 const CLAMPED = "max-h-40 overflow-hidden";
 const OPEN = "max-h-[40dvh] overflow-auto overscroll-contain";
 
 const VIEW_ALL_BUTTON =
-  "ac-press mt-1 inline-flex h-6 items-center rounded-md px-1.5 text-micro text-info-300 hover:bg-neutral-800 coarse:h-9 coarse:px-2.5 " +
+  "ac-press mt-1 inline-flex h-7 items-center rounded-md px-2 text-xs font-medium text-accent can-hover:hover:bg-neutral-800 coarse:h-10 coarse:px-3 " +
   "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50";
 
 export function ToolApprovalPreview({
@@ -110,7 +103,7 @@ export function ToolApprovalPreview({
   React.useEffect(() => setExpanded(new Set()), [sections]);
 
   return (
-    <div className="flex min-w-0 flex-col gap-2" data-approval-preview="">
+    <div className="flex min-w-0 flex-col gap-3" data-approval-preview="">
       {sections.map((section, index) => {
         const long = previewSectionIsLong(section);
         const open = expandAll || !long || expanded.has(index);
@@ -152,7 +145,7 @@ export function previewBlockLabel(name: string, open: boolean): string {
 function SectionTitle({ children, extra }: { children: React.ReactNode; extra?: React.ReactNode }): React.ReactElement {
   return (
     <div className="mb-1 flex min-w-0 items-baseline gap-2 text-micro">
-      <span className="min-w-0 truncate font-medium text-neutral-300">{children}</span>
+      <span className="min-w-0 truncate text-xs font-medium text-neutral-300">{children}</span>
       {extra}
     </div>
   );
@@ -165,7 +158,7 @@ function PreviewSection({ section, open }: { section: ApprovalPreviewSection; op
         <div className="min-w-0">
           {section.title ? <SectionTitle>{section.title}</SectionTitle> : null}
           <div
-            className={cn(BLOCK, "whitespace-pre-wrap break-words text-neutral-200", open ? OPEN : CLAMPED)}
+            className={cn(CARD_WELL, "whitespace-pre-wrap break-words text-neutral-200", open ? OPEN : CLAMPED)}
             tabIndex={0}
             role="region"
             aria-label={previewBlockLabel(section.title ?? "Text", open)}
@@ -182,7 +175,7 @@ function PreviewSection({ section, open }: { section: ApprovalPreviewSection; op
               <>
                 {section.language ? <span className="shrink-0 text-neutral-500">{section.language}</span> : null}
                 {section.sha256 ? (
-                  <span className="min-w-0 truncate font-mono text-neutral-600" title={`SHA-256 ${section.sha256}`}>
+                  <span className="min-w-0 truncate font-mono text-neutral-500" title={`SHA-256 ${section.sha256}`}>
                     sha256 {section.sha256.slice(0, 12)}
                   </span>
                 ) : null}
@@ -192,7 +185,7 @@ function PreviewSection({ section, open }: { section: ApprovalPreviewSection; op
             {section.title}
           </SectionTitle>
           <pre
-            className={cn(BLOCK, "whitespace-pre font-mono text-neutral-200", open ? OPEN : CLAMPED)}
+            className={cn(CARD_WELL, "whitespace-pre font-mono text-neutral-200", open ? OPEN : CLAMPED)}
             tabIndex={0}
             role="region"
             aria-label={previewBlockLabel(section.title, open)}
@@ -206,16 +199,12 @@ function PreviewSection({ section, open }: { section: ApprovalPreviewSection; op
         <div className="min-w-0">
           <SectionTitle>{section.title}</SectionTitle>
           <pre
-            className={cn(BLOCK, "whitespace-pre font-mono", open ? OPEN : CLAMPED)}
+            className={cn(CARD_WELL, "whitespace-pre font-mono", open ? OPEN : CLAMPED)}
             tabIndex={0}
             role="region"
             aria-label={previewBlockLabel(`Changes to ${section.title}`, open)}
           >
-            {section.unifiedDiff.split("\n").map((line, index) => (
-              <span key={index} className={cn("block", DIFF_TONE[diffLineTone(line)])}>
-                {line === "" ? " " : line}
-              </span>
-            ))}
+            <DiffLines text={section.unifiedDiff} />
           </pre>
         </div>
       );
@@ -224,7 +213,7 @@ function PreviewSection({ section, open }: { section: ApprovalPreviewSection; op
         <div className="min-w-0">
           {section.title ? <SectionTitle>{section.title}</SectionTitle> : null}
           <dl
-            className={cn(BLOCK, "grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1", open ? OPEN : CLAMPED)}
+            className={cn(CARD_WELL, "grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1", open ? OPEN : CLAMPED)}
             aria-label={previewBlockLabel(section.title ?? "Settings", open)}
           >
             {section.rows.map((row, index) => (
@@ -251,7 +240,7 @@ function PreviewSection({ section, open }: { section: ApprovalPreviewSection; op
       return (
         <div className="min-w-0">
           <SectionTitle>{section.title}</SectionTitle>
-          <ul className={cn(BLOCK, "flex flex-col gap-1", open ? OPEN : CLAMPED)} aria-label={previewBlockLabel(section.title, open)}>
+          <ul className={cn(CARD_WELL, "flex flex-col gap-1", open ? OPEN : CLAMPED)} aria-label={previewBlockLabel(section.title, open)}>
             {section.items.map((item, index) => {
               const Icon = item.change === "added" ? Plus : item.change === "removed" ? Minus : Pencil;
               return (
@@ -277,7 +266,7 @@ function PreviewSection({ section, open }: { section: ApprovalPreviewSection; op
     case "file":
       return (
         <div
-          className={cn(BLOCK, "flex min-w-0 items-start gap-2", section.flag ? "border border-danger-800/60 bg-danger-soft/20" : "")}
+          className={cn(CARD_WELL, "flex min-w-0 items-start gap-2", section.flag && "bg-danger-soft/25")}
           data-file-flag={section.flag}
         >
           <FileWarning size={13} className={cn("mt-0.5 shrink-0", section.flag ? "text-danger-300" : "text-neutral-500")} aria-hidden />
@@ -288,9 +277,7 @@ function PreviewSection({ section, open }: { section: ApprovalPreviewSection; op
             </span>
           </span>
           {section.flag ? (
-            <span className="shrink-0 rounded-full bg-danger-soft/50 px-2 py-0.5 text-micro font-semibold text-danger-300">
-              {section.flag === "executable" ? "Executable" : "Binary"}
-            </span>
+            <Badge tone="danger">{section.flag === "executable" ? "Executable" : "Binary"}</Badge>
           ) : null}
         </div>
       );
@@ -301,8 +288,8 @@ function PreviewSection({ section, open }: { section: ApprovalPreviewSection; op
         <div
           role={danger ? "alert" : undefined}
           className={cn(
-            "flex min-w-0 items-start gap-1.5 rounded-md border px-2 py-1.5 text-xs",
-            danger ? "border-danger-800/60 bg-danger-soft/25 text-danger-200" : "border-warn-700/50 bg-warn-soft/20 text-neutral-200"
+            "flex min-w-0 items-start gap-2 rounded-lg px-3 py-2 text-xs",
+            danger ? "bg-danger-soft/30 text-danger-200" : "bg-warn-soft/25 text-neutral-100"
           )}
           data-warning={section.level}
         >

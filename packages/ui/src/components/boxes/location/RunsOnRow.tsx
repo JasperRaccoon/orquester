@@ -1,5 +1,5 @@
 import React, { useEffect, useReducer } from "react";
-import { AlertTriangle, Apple, Cpu, House, Info, Loader2, Monitor, Plus, RefreshCw, Server } from "lucide-react";
+import { Apple, Cpu, House, Monitor, Plus, RefreshCw, Server } from "lucide-react";
 import type { BoxKind, BoxLocationRequest, BoxProviderId } from "@orquester/api";
 
 import { cn } from "../../../lib/cn";
@@ -8,6 +8,7 @@ import { loadBoxKinds, loadBoxOffers, loadBoxProviders, useBoxKinds, useBoxProvi
 import { useBoxesEnabled } from "../../../lib/boxes/hooks";
 import { formatLifetime } from "../../../lib/boxes/format";
 import { boxesErrorText } from "../../../lib/boxes/errors";
+import { ActivityPulse, Button, Select } from "../../ui";
 import {
   RUNS_ON_INITIAL,
   imageOptions,
@@ -104,58 +105,80 @@ export function useRunsOn(open: boolean): RunsOn {
   };
 }
 
-const selectClass =
-  "h-10 w-full min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 text-base text-neutral-100 transition-colors " +
-  "hover:border-neutral-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 sm:h-8 sm:text-xs";
-
 const LocationCard: React.FC<{
   title: string;
   description: React.ReactNode;
   icon: React.ReactNode;
-  selected?: boolean;
+  selected: boolean;
   disabled?: boolean;
-  tooltip?: string;
-  dashed?: boolean;
-  role?: "radio";
-  onClick: () => void;
-}> = ({ title, description, icon, selected, disabled, tooltip, dashed, role, onClick }) => (
+  /** Why it cannot be chosen: read on the card, and its tooltip. */
+  reason?: string;
+  onSelect: () => void;
+}> = ({ title, description, icon, selected, disabled, reason, onSelect }) => (
   <button
     type="button"
-    role={role}
-    aria-checked={role === "radio" ? !!selected : undefined}
+    role="radio"
+    aria-checked={selected}
     // A disabled button shows no tooltip in most browsers: aria-disabled keeps it hoverable.
     aria-disabled={disabled || undefined}
-    title={tooltip}
+    title={reason}
     onClick={() => {
-      if (!disabled) onClick();
+      if (!disabled) onSelect();
     }}
     className={cn(
-      "flex min-w-0 flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors coarse:py-2.5",
-      "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-      dashed && "border-dashed",
+      "flex min-w-0 flex-col items-start gap-0.5 rounded-lg border px-3 py-2.5 text-left transition-[color,background-color,border-color] duration-150",
+      "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
       selected
-        ? "border-info/60 bg-info-soft/20"
+        ? "border-accent bg-accent-solid/10"
         : disabled
-          ? "cursor-not-allowed border-neutral-800 opacity-50"
-          : "border-neutral-800 bg-neutral-900 hover:border-neutral-600"
+          ? "cursor-not-allowed border-neutral-800"
+          : "border-neutral-800 can-hover:hover:border-neutral-600 can-hover:hover:bg-neutral-800/30"
     )}
   >
-    <span className="flex w-full min-w-0 items-center gap-1.5 text-xs font-medium text-neutral-100">
-      <span aria-hidden className="shrink-0 text-neutral-400">
+    <span
+      className={cn(
+        "flex w-full min-w-0 items-center gap-1.5 text-ui font-medium",
+        disabled ? "text-neutral-500" : "text-neutral-100"
+      )}
+    >
+      <span aria-hidden className={cn("shrink-0", selected ? "text-accent" : disabled ? "text-neutral-600" : "text-neutral-400")}>
         {icon}
       </span>
       <span className="truncate" title={title}>
         {title}
       </span>
     </span>
-    <span className="line-clamp-2 w-full min-w-0 text-micro leading-snug text-neutral-500">{description}</span>
+    <span className={cn("w-full min-w-0 text-xs tabular-nums text-neutral-500", reason && "line-clamp-2")}>{reason ?? description}</span>
   </button>
 );
 
+/** One of the box's choices: its name over the platform's own picker. */
+const Choice: React.FC<{ label: string; hint?: string; className?: string } & React.SelectHTMLAttributes<HTMLSelectElement>> = ({
+  label,
+  hint,
+  className,
+  children,
+  ...select
+}) => (
+  <label className={cn("block min-w-0 space-y-1.5", className)}>
+    <span className="block text-xs font-medium text-neutral-300">{label}</span>
+    <Select aria-label={label} {...select}>
+      {children}
+    </Select>
+    {hint ? <span className="block text-xs tabular-nums text-neutral-500">{hint}</span> : null}
+  </label>
+);
+
+/** The summary's first sentence is the price; the rest says how long it is paid. */
+function splitSummary(text: string): { price: string; rest: string } {
+  const at = text.indexOf(". ");
+  return at < 0 ? { price: text, rest: "" } : { price: text.slice(0, at + 1), rest: text.slice(at + 2) };
+}
+
 /**
  * The New project dialog's "Runs on" row: This host, one card per box kind,
- * "Set up more…"; a chosen kind reveals its provider, size and region (or OS
- * image) selects and a price note. Renders nothing while the plugin is off.
+ * "Set up more…"; a chosen kind reveals what it will cost, then its provider,
+ * region (or OS image), size and lifetime. Renders nothing while the plugin is off.
  */
 export const RunsOnRow: React.FC<{
   runsOn: RunsOn;
@@ -178,188 +201,168 @@ export const RunsOnRow: React.FC<{
   const lifetimes = lifetimeOptions(state.maxLifetimeMinutes);
   const offersLoading = state.offers.status === "loading";
 
+  const cost = summary ? splitSummary(summary.text) : null;
+  // An odd one out leaves the size, the longest label, a row of its own.
+  const fields = 2 + Number(placement.region) + Number(placement.image) + Number(lifetimes.length > 0);
+  const nothing = <option value="">{offersLoading ? "Loading…" : "None"}</option>;
+
   return (
-    <div className="space-y-2" aria-disabled={disabled || undefined}>
-      <span id="runs-on-label" className="text-xs text-neutral-400">
-        Runs on
-      </span>
-      {/* Two across on a phone, where a third of the width cannot hold a kind's name and price. */}
-      <div role="radiogroup" aria-labelledby="runs-on-label" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        <LocationCard
-          role="radio"
-          title="This host"
-          description="Default. Uses the Orquester server."
-          icon={<House size={14} />}
-          selected={state.choice === "host"}
-          disabled={disabled}
-          onClick={() => dispatch({ type: "host" })}
-        />
-        {cards.map((card) => (
+    <div className="space-y-3" aria-disabled={disabled || undefined}>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span id="runs-on-label" className="text-xs font-medium text-neutral-300">
+            Runs on
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="-my-1 -mr-2.5 text-neutral-400"
+            disabled={disabled}
+            title="Connect a provider or add a machine in the plugin's settings"
+            onClick={onSetUpMore}
+          >
+            <Plus size={12} aria-hidden />
+            Set up more…
+          </Button>
+        </div>
+        {/* Two across on a phone, where a third of the width cannot hold a kind's name and price. */}
+        <div role="radiogroup" aria-labelledby="runs-on-label" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           <LocationCard
-            key={card.kind}
-            role="radio"
-            title={card.label}
-            description={
-              <>
-                {card.providers && <span className="block truncate">{card.providers}</span>}
-                {card.price && <span className="block truncate">{card.price}</span>}
-              </>
-            }
-            icon={KIND_ICON[card.kind]}
-            selected={state.choice === card.kind}
-            disabled={disabled || card.disabled}
-            tooltip={card.reason ?? undefined}
-            onClick={() => {
-              const entry = kinds?.find((k) => k.kind === card.kind);
-              if (entry) dispatch({ type: "kind", availability: entry });
-            }}
+            title="This host"
+            description="The Orquester server"
+            icon={<House size={14} />}
+            selected={state.choice === "host"}
+            disabled={disabled}
+            onSelect={() => dispatch({ type: "host" })}
           />
-        ))}
-        <LocationCard
-          title="Set up more…"
-          description="Opens plugin settings"
-          icon={<Plus size={14} />}
-          dashed
-          disabled={disabled}
-          onClick={onSetUpMore}
-        />
+          {cards.map((card) => (
+            <LocationCard
+              key={card.kind}
+              title={card.label}
+              description={
+                <>
+                  {card.price && <span className="block truncate text-neutral-300">{card.price}</span>}
+                  {card.providers && (
+                    <span className="block truncate" title={card.providers}>
+                      {card.providers}
+                    </span>
+                  )}
+                </>
+              }
+              icon={KIND_ICON[card.kind]}
+              selected={state.choice === card.kind}
+              disabled={disabled || card.disabled}
+              reason={card.reason ?? undefined}
+              onSelect={() => {
+                const entry = kinds?.find((k) => k.kind === card.kind);
+                if (entry) dispatch({ type: "kind", availability: entry });
+              }}
+            />
+          ))}
+        </div>
       </div>
 
       {state.choice !== "host" && (
-        <div className="space-y-2">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <label className="min-w-0 space-y-1">
-              <span className="block text-micro text-neutral-500">Provider</span>
-              <select
-                aria-label="Provider"
-                className={selectClass}
-                disabled={disabled}
-                value={state.provider ?? ""}
-                onChange={(e) => dispatch({ type: "provider", provider: e.target.value as BoxProviderId })}
-              >
-                {(availability?.providers ?? (state.provider ? [state.provider] : [])).map((id) => (
-                  <option key={id} value={id}>
-                    {providerLabel(id)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="min-w-0 space-y-1">
-              <span className="block text-micro text-neutral-500">Size</span>
-              <select
-                aria-label="Size"
-                className={selectClass}
-                disabled={disabled || sizes.length === 0}
-                value={state.size ?? ""}
-                title={chosenSize ? sizeSpecs(chosenSize) : undefined}
-                onChange={(e) => dispatch({ type: "size", id: e.target.value })}
-              >
-                {sizes.length === 0 && <option value="">{offersLoading ? "Loading…" : "None"}</option>}
-                {sizes.map((size) => (
-                  <option key={size.id} value={size.id} title={sizeSpecs(size)}>
-                    {sizeOptionLabel(size)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {placement.region && (
-              <label className="min-w-0 space-y-1">
-                <span className="block text-micro text-neutral-500">Region</span>
-                <select
-                  aria-label="Region"
-                  className={selectClass}
-                  disabled={disabled || regions.length === 0}
-                  value={state.region ?? ""}
-                  onChange={(e) => dispatch({ type: "region", id: e.target.value })}
-                >
-                  {regions.length === 0 && <option value="">{offersLoading ? "Loading…" : "None"}</option>}
-                  {regions.map((region) => (
-                    <option key={region.id} value={region.id}>
-                      {region.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {placement.image && (
-              <label className="min-w-0 space-y-1">
-                <span className="block text-micro text-neutral-500">OS version</span>
-                <select
-                  aria-label="OS version"
-                  className={selectClass}
-                  disabled={disabled}
-                  value={state.image ?? ""}
-                  onChange={(e) => dispatch({ type: "image", id: e.target.value })}
-                >
-                  {images.map((image) => (
-                    <option key={image.id} value={image.id}>
-                      {image.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
-
+        <div className="space-y-3 animate-rise motion-reduce:animate-none">
           {offersLoading && (
-            <p className="flex items-center gap-1.5 text-micro text-neutral-500">
-              <Loader2 size={12} className="animate-spin motion-reduce:animate-none" /> Loading sizes and prices…
+            <p role="status" className="flex items-center gap-2 text-xs text-neutral-400">
+              <ActivityPulse size={10} /> Loading sizes and prices…
             </p>
           )}
           {state.offers.status === "error" && (
-            <div role="alert" className="flex items-center gap-2 text-micro text-danger">
+            <div role="alert" className="flex items-center gap-2 text-xs text-danger">
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{state.offers.message}</span>
-              <button
-                type="button"
-                onClick={() => dispatch({ type: "retry-offers" })}
-                className="-my-1 flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent coarse:py-2.5"
-              >
-                <RefreshCw size={11} /> Retry
-              </button>
+              <Button size="sm" variant="secondary" onClick={() => dispatch({ type: "retry-offers" })}>
+                <RefreshCw size={12} aria-hidden /> Retry
+              </Button>
             </div>
           )}
           {state.offers.status === "ready" && sizes.length === 0 && (
-            <p className="text-micro text-warn">This provider offers no sizes for this kind right now.</p>
+            <p className="text-xs text-warn">This provider offers no sizes for this kind right now.</p>
           )}
 
-          {summary && (
-            <div
-              role="note"
-              className={cn(
-                "flex gap-2 rounded-md border px-2.5 py-2 text-micro leading-relaxed",
-                summary.tone === "warn"
-                  ? "border-warn-900/60 bg-warn-soft/20 text-warn"
-                  : "border-neutral-800 bg-neutral-950 text-neutral-400"
-              )}
-            >
-              {summary.tone === "warn" ? (
-                <AlertTriangle size={13} className="mt-px shrink-0" />
-              ) : (
-                <Info size={13} className="mt-px shrink-0 text-neutral-500" />
-              )}
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <p>{summary.text}</p>
-                {lifetimes.length > 0 && (
-                  <label className="flex flex-wrap items-center gap-2 text-neutral-300">
-                    Lifetime
-                    <select
-                      aria-label="Lifetime"
-                      className={cn(selectClass, "w-auto sm:h-7")}
-                      disabled={disabled}
-                      value={state.lifetimeMinutes ?? ""}
-                      onChange={(e) => dispatch({ type: "lifetime", minutes: Number(e.target.value) })}
-                    >
-                      {lifetimes.map((minutes) => (
-                        <option key={minutes} value={minutes}>
-                          {formatLifetime(minutes)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-              </div>
+          {/* Above the choices, so what it costs is read (and seen moving) before Create, on a phone too. */}
+          {summary && cost && (
+            <div role="note" className="rounded-lg bg-neutral-800/50 px-3 py-2.5 text-xs">
+              <span className="block text-sm font-medium tabular-nums text-neutral-50">{cost.price}</span>{" "}
+              <span className="block text-pretty text-neutral-400">
+                {cost.rest}
+              </span>
             </div>
           )}
+
+          <div className="grid grid-cols-2 gap-x-2 gap-y-3">
+            <Choice
+              label="Provider"
+              disabled={disabled}
+              value={state.provider ?? ""}
+              onChange={(e) => dispatch({ type: "provider", provider: e.target.value as BoxProviderId })}
+            >
+              {(availability?.providers ?? (state.provider ? [state.provider] : [])).map((id) => (
+                <option key={id} value={id}>
+                  {providerLabel(id)}
+                </option>
+              ))}
+            </Choice>
+            {placement.region && (
+              <Choice
+                label="Region"
+                disabled={disabled || regions.length === 0}
+                value={state.region ?? ""}
+                onChange={(e) => dispatch({ type: "region", id: e.target.value })}
+              >
+                {regions.length === 0 && nothing}
+                {regions.map((region) => (
+                  <option key={region.id} value={region.id}>
+                    {region.label}
+                  </option>
+                ))}
+              </Choice>
+            )}
+            {placement.image && (
+              <Choice
+                label="OS version"
+                disabled={disabled}
+                value={state.image ?? ""}
+                onChange={(e) => dispatch({ type: "image", id: e.target.value })}
+              >
+                {images.map((image) => (
+                  <option key={image.id} value={image.id}>
+                    {image.label}
+                  </option>
+                ))}
+              </Choice>
+            )}
+            <Choice
+              label="Size"
+              className={fields % 2 === 1 ? "col-span-2" : undefined}
+              disabled={disabled || sizes.length === 0}
+              value={state.size ?? ""}
+              hint={chosenSize ? sizeSpecs(chosenSize) : undefined}
+              onChange={(e) => dispatch({ type: "size", id: e.target.value })}
+            >
+              {sizes.length === 0 && nothing}
+              {sizes.map((size) => (
+                <option key={size.id} value={size.id} title={sizeSpecs(size)}>
+                  {sizeOptionLabel(size)}
+                </option>
+              ))}
+            </Choice>
+            {lifetimes.length > 0 && (
+              <Choice
+                label="Lifetime"
+                disabled={disabled}
+                value={state.lifetimeMinutes ?? ""}
+                onChange={(e) => dispatch({ type: "lifetime", minutes: Number(e.target.value) })}
+              >
+                {lifetimes.map((minutes) => (
+                  <option key={minutes} value={minutes}>
+                    {formatLifetime(minutes)}
+                  </option>
+                ))}
+              </Choice>
+            )}
+          </div>
         </div>
       )}
     </div>

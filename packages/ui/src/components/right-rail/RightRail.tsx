@@ -1,6 +1,8 @@
 import React from "react";
 
 import { cn } from "../../lib/cn";
+import { Glide } from "../ui/glide";
+import { Tooltip } from "../ui/tooltip";
 import {
   RIGHT_RAIL_DOCK_ID,
   RIGHT_RAIL_PANEL_ORDER,
@@ -19,9 +21,8 @@ export interface RightRailProps {
 
 /**
  * The thin icon column at the right edge, below the top bar (desktop, with a
- * project open): one square toggle per panel. The active one reads as pressed
- * — a raised square with a ring — and the others stay muted until hovered.
- * Same surface as the left sidebar.
+ * project open): one square toggle per panel, on the shell's frame like the
+ * activity bar across from it. The open one's wash slides between them.
  */
 export const RightRail: React.FC<RightRailProps> = ({
   open,
@@ -31,30 +32,34 @@ export const RightRail: React.FC<RightRailProps> = ({
   <div
     role="group"
     aria-label="Side panels"
-    className="flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto pb-2"
+    className="relative flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto pb-2 pt-0.5 [scrollbar-width:none]"
   >
+    <Glide active={open} className="rounded-lg bg-accent-solid/15" />
     {panels.map((id) => {
       const { title, Icon } = RIGHT_RAIL_PANEL_REGISTRY[id];
       const active = open === id;
       return (
-        <button
-          key={id}
-          type="button"
-          aria-label={title}
-          title={title}
-          aria-pressed={active}
-          aria-controls={active ? RIGHT_RAIL_DOCK_ID : undefined}
-          onClick={() => onToggle(id)}
-          className={cn(
-            "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[color,background-color,transform] duration-150 coarse:h-10 coarse:w-10",
-            "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent active:scale-95 motion-reduce:active:scale-100",
-            active
-              ? "bg-accent-solid/15 text-accent"
-              : "text-neutral-500 can-hover:hover:bg-neutral-800/60 can-hover:hover:text-neutral-200"
-          )}
-        >
-          <Icon size={17} aria-hidden />
-        </button>
+        <Tooltip key={id} label={active ? `Close ${title}` : title} side="left">
+          <button
+            type="button"
+            aria-label={title}
+            aria-pressed={active}
+            aria-controls={active ? RIGHT_RAIL_DOCK_ID : undefined}
+            data-glide={active ? "" : undefined}
+            onClick={() => onToggle(id)}
+            className={cn(
+              "relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors duration-150 coarse:h-10 coarse:w-10",
+              "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+              // The icon gives under the press, not the button: the wash behind it is measured from it.
+              "[&>svg]:transition-transform [&>svg]:duration-150 active:[&>svg]:scale-90 motion-reduce:active:[&>svg]:scale-100",
+              active
+                ? "text-accent"
+                : "text-neutral-400 can-hover:hover:bg-neutral-800/60 can-hover:hover:text-neutral-100"
+            )}
+          >
+            <Icon size={18} strokeWidth={1.75} aria-hidden />
+          </button>
+        </Tooltip>
       );
     })}
   </div>

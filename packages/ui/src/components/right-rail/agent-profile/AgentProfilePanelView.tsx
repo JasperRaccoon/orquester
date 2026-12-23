@@ -1,9 +1,9 @@
 /**
  * The Agent config page's editor as drawn (agent profile spec §7.3): the agent picker, the
- * instructions card, the search and the kind tabs pinned at the top; the
- * notice, the unreadable-files banner and the shown tab's items — or, while
- * searching, the matches of every kind grouped by kind — scrolling between;
- * "+ Add" (the shown tab's kind first) and its hint pinned at the bottom.
+ * instructions row, the search, the kind tabs and — for the shown kind — how
+ * many are on and its Add button, pinned at the top; under them the notice,
+ * the files that could not be read and the shown tab's items, or, while
+ * searching, the matches of every kind grouped by kind.
  *
  * Presentational — `AgentProfilePanel` owns the store, the editor bridge and
  * the confirms. The layout follows the panel's own width (`useElementWidth`),
@@ -12,7 +12,7 @@
  */
 
 import React from "react";
-import { AlertTriangle, Check, Plus, X } from "lucide-react";
+import { Plus } from "lucide-react";
 
 import {
   AGENT_PROFILE_AGENT_LABELS,
@@ -28,15 +28,13 @@ import {
 import { useElementWidth } from "../../../hooks/use-element-width";
 import { cn } from "../../../lib/cn";
 import type { AgentProfileNotice } from "../../../lib/agent-profile/store";
-import { AdaptiveMenu } from "../../ui/adaptive-menu";
 import { Button } from "../../ui/button";
-import { DropdownItem } from "../../ui/dropdown";
-import { RailEmptyState, RailSearchInput, RailSectionLabel } from "../primitives";
+import { RailEmptyState, RailLoading, RailNotice, RailSearchInput, RailSectionLabel } from "../primitives";
+import { NoticeLine, UnreadableNote } from "../session-profiles/NoticeLine";
 import { AgentPicker } from "./AgentPicker";
 import { InstructionsCard } from "./InstructionsCard";
-import { KindTabs, kindTabId } from "./KindTabs";
+import { KindTabs, kindTabId, PROFILE_KIND_ICONS } from "./KindTabs";
 import {
-  addMenuKinds,
   agentPickerLayout,
   emptyKindTitle,
   isProfileSearchActive,
@@ -98,7 +96,7 @@ interface AgentProfilePanelViewProps {
   copyTargetsFor: (item: ProfileItem) => readonly AgentProfileAgentId[];
   actions: ProfileItemActions;
   onOpenInstructions: () => void;
-  /** The kinds "+ Add" offers for this agent. */
+  /** The kinds that can be added for this agent. */
   creatableKinds: readonly ProfileItemKind[];
   onAdd: (kind: ProfileItemKind) => void;
   /** The scrolling list (where a saved item is scrolled into view). */
@@ -116,13 +114,24 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
   const notInstalled = empty?.kind === "not-installed";
   const hasSnapshot = snapshot !== null && !notInstalled;
   const searching = isProfileSearchActive(props.query);
-  const canAdd = hasSnapshot && props.creatableKinds.length > 0;
+  const items = snapshot?.items ?? [];
+  const ofKind = items.filter((item) => item.kind === props.kind);
+  const wantsAttention = (item: ProfileItem) => item.warnings.length > 0 || (props.daemonPointingFor?.(item) ?? null) !== null;
+  const issues: Partial<Record<ProfileItemKind, number>> = {};
+  for (const item of items) if (wantsAttention(item)) issues[item.kind] = (issues[item.kind] ?? 0) + 1;
+  const wanting = issues[props.kind] ?? 0;
   const baseId = React.useId();
   const panelId = `${baseId}-list`;
+  // In a list of fifty the one with a problem is far down: its count is the way to it.
+  const showFirstIssue = () => {
+    const first = props.groups.flatMap((group) => group.items).find(wantsAttention);
+    const rows = document.getElementById(panelId)?.querySelectorAll<HTMLElement>("[data-profile-item]") ?? [];
+    [...rows].find((row) => row.getAttribute("data-profile-item") === first?.id)?.scrollIntoView({ block: "nearest" });
+  };
 
   return (
     <div ref={rootRef} className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 space-y-2 px-3 pb-2 pt-1">
+      <div className="shrink-0 space-y-2.5 px-3 pb-1.5 pt-1">
         <AgentPicker
           agents={props.agents}
           value={props.agent}
@@ -150,11 +159,38 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
               tabs={props.tabs}
               value={props.kind}
               onChange={props.onKindChange}
+              issues={issues}
               searching={searching}
               sheet={sheet}
               baseId={baseId}
               panelId={panelId}
             />
+            {/* An empty tab says so and offers its Add in the list itself. */}
+            {!searching && ofKind.length > 0 ? (
+              <div className="flex min-h-7 items-center gap-2 pl-1">
+                <span className="shrink-0 text-xs tabular-nums text-neutral-400">
+                  {ofKind.filter((item) => item.enabled).length} of {ofKind.length} on
+                </span>
+                {wanting > 0 ? (
+                  <button
+                    type="button"
+                    onClick={showFirstIssue}
+                    title="Show the first one"
+                    className={cn(
+                      "min-w-0 truncate rounded px-1 text-xs tabular-nums text-warn underline-offset-2 can-hover:hover:underline",
+                      "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                      sheet ? "min-h-10" : "coarse:min-h-10"
+                    )}
+                  >
+                    {wanting} {wanting === 1 ? "needs" : "need"} attention
+                  </button>
+                ) : null}
+                <span className="flex-1" />
+                {props.creatableKinds.includes(props.kind) ? (
+                  <AddButton kind={props.kind} sheet={sheet} onAdd={props.onAdd} />
+                ) : null}
+              </div>
+            ) : null}
           </>
         ) : null}
       </div>
@@ -170,28 +206,21 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
           !hasSnapshot ? `${label}'s config` : searching ? `Search results in ${label}'s config` : undefined
         }
         aria-busy={empty?.kind === "loading" ? true : undefined}
-        className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 pb-3 focus:outline-none"
+        className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-3 focus:outline-none"
       >
         {props.notice !== null ? (
-          <NoticeRow notice={props.notice} sheet={sheet} onDismiss={props.onDismissNotice} />
+          <NoticeLine notice={props.notice} sheet={sheet} onDismiss={props.onDismissNotice} announce={false} />
         ) : null}
         {props.loadError !== null && hasSnapshot ? (
-          <div className="flex items-center gap-2 px-0.5 text-xs text-neutral-500">
-            <span className="min-w-0 flex-1 break-words">{props.loadError}</span>
-            <button
-              type="button"
-              onClick={props.onRetry}
-              className={cn(
-                "shrink-0 rounded px-1 text-neutral-300 underline-offset-2 hover:underline",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-                sheet ? "min-h-10" : "coarse:min-h-10"
-              )}
-            >
-              Retry
-            </button>
-          </div>
+          <RailNotice onRetry={props.onRetry}>{props.loadError}</RailNotice>
         ) : null}
-        {hasSnapshot && snapshot.fileErrors.length > 0 ? <FileErrorsBanner snapshot={snapshot} /> : null}
+        {hasSnapshot && snapshot.fileErrors.length > 0 ? (
+          <UnreadableNote entries={snapshot.fileErrors.map((error) => ({ name: error.path, message: error.message }))}>
+            {snapshot.fileErrors.length === 1
+              ? "A file could not be read. This list is partial, and Orquester won't write to that file until it is fixed."
+              : "Some files could not be read. This list is partial, and Orquester won't write to them until they are fixed."}
+          </UnreadableNote>
+        ) : null}
 
         {empty !== null ? (
           <EmptyState
@@ -205,11 +234,10 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
         ) : (
           props.groups.map((group) => (
             // One section per kind; while searching (every kind), its label heads it.
-            <section key={group.kind} aria-label={group.label} className={cn("space-y-1.5", searching && "pt-2")}>
+            <section key={group.kind} aria-label={group.label} className={cn("space-y-0.5", searching && "pt-2")}>
               {searching ? (
-                <RailSectionLabel>
+                <RailSectionLabel count={group.items.length} className="px-2 pb-0.5">
                   {group.label}
-                  <span className="ml-1.5 tabular-nums text-neutral-600">{group.items.length}</span>
                 </RailSectionLabel>
               ) : null}
               {group.items.map((item) => (
@@ -244,48 +272,13 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
             </section>
           ))
         )}
-      </div>
-
-      <div className="shrink-0 space-y-2 border-t border-neutral-800 px-3 py-3 short:space-y-1 short:py-2">
-        {canAdd ? (
-          <AdaptiveMenu
-            align="left"
-            width="w-56"
-            title={`Add to ${label}`}
-            focusOnOpen
-            triggerClassName="flex w-full rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
-            trigger={
-              // A span dressed as the primary button: the menu wraps it in its own <button>.
-              <span
-                className={cn(
-                  "inline-flex w-full items-center justify-center gap-2 rounded-md bg-neutral-200 px-3 text-sm font-medium text-neutral-900 transition-colors hover:bg-neutral-50",
-                  sheet ? "h-10" : "h-8 coarse:h-10"
-                )}
-              >
-                <Plus size={14} aria-hidden />
-                Add
-                <span className="sr-only"> to {label}'s config</span>
-              </span>
-            }
-          >
-            {addMenuKinds(props.creatableKinds, props.kind).map((kind) => (
-              <DropdownItem key={kind} onClick={() => props.onAdd(kind)} className={cn(sheet && "py-3")}>
-                {PROFILE_ITEM_KIND_LABELS[kind].one}
-              </DropdownItem>
-            ))}
-          </AdaptiveMenu>
-        ) : (
-          <Button type="button" disabled className={cn("w-full", sheet && "h-10")}>
-            <Plus size={14} aria-hidden />
-            Add
-          </Button>
-        )}
-        {/* Wraps rather than clips: OpenCode's hint is two lines in a narrow dock. */}
-        <p className="text-balance text-center text-micro leading-4 text-neutral-500">
-          {props.agent === "opencode"
-            ? "Applies to new sessions · OpenCode servers restart when idle"
-            : "Changes apply to new sessions"}
-        </p>
+        {hasSnapshot ? (
+          <p className="text-pretty px-2 pt-2 text-xs leading-4 text-neutral-500">
+            {props.agent === "opencode"
+              ? "Changes apply to new sessions. OpenCode servers restart when idle."
+              : "Changes apply to new sessions."}
+          </p>
+        ) : null}
       </div>
 
       {/* The notice, read out: always mounted, so a new text is announced. */}
@@ -299,89 +292,42 @@ export const AgentProfilePanelView: React.FC<AgentProfilePanelViewProps> = (prop
   );
 };
 
-const NoticeRow: React.FC<{ notice: AgentProfileNotice; sheet: boolean; onDismiss: () => void }> = ({
-  notice,
-  sheet,
-  onDismiss
-}) => (
-  <div
-    data-profile-notice={notice.tone}
-    className="flex items-start gap-2 rounded-lg border border-neutral-800 bg-neutral-900/60 py-2 pl-2.5 pr-1.5 text-xs"
+/** "Add skill", "Install plugin": the kind as its button says it. */
+function addLabel(kind: ProfileItemKind): string {
+  if (kind === "plugin") return "Install plugin";
+  return `Add ${kindWords(PROFILE_ITEM_KIND_LABELS[kind].one)}`;
+}
+
+/** A kind's label inside a sentence: "MCP server", "skill". */
+const kindWords = (label: string): string => label.replace(/^(?!MCP)./, (first) => first.toLowerCase());
+
+const AddButton: React.FC<{
+  kind: ProfileItemKind;
+  sheet: boolean;
+  primary?: boolean;
+  onAdd: (kind: ProfileItemKind) => void;
+}> = ({ kind, sheet, primary = false, onAdd }) => (
+  <Button
+    type="button"
+    size="sm"
+    variant={primary ? "default" : "secondary"}
+    onClick={() => onAdd(kind)}
+    className={cn("shrink-0", sheet && "h-10")}
   >
-    {notice.tone === "ok" ? (
-      <Check size={13} aria-hidden className="mt-px shrink-0 text-neutral-400" />
-    ) : (
-      <AlertTriangle size={13} aria-hidden className="mt-px shrink-0 text-danger" />
-    )}
-    <span className={cn("min-w-0 flex-1 leading-5 [overflow-wrap:anywhere]", notice.tone === "ok" ? "text-neutral-300" : "text-danger")}>
-      {notice.text}
-    </span>
-    <button
-      type="button"
-      title="Dismiss"
-      onClick={onDismiss}
-      className={cn(
-        "-my-1 inline-flex shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-800 hover:text-neutral-200",
-        "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
-        sheet ? "h-10 w-10" : "h-6 w-6 coarse:h-10 coarse:w-10"
-      )}
-    >
-      <X size={12} aria-hidden />
-      <span className="sr-only">Dismiss</span>
-    </button>
-  </div>
+    <Plus size={13} aria-hidden />
+    {addLabel(kind)}
+  </Button>
 );
 
-/** A partial snapshot: the files the agent's adapter could not parse — writes to them are refused. */
-const FileErrorsBanner: React.FC<{ snapshot: AgentProfileSnapshot }> = ({ snapshot }) => (
-  <div
-    role="note"
-    data-profile-file-errors=""
-    className="space-y-1.5 rounded-lg border border-warn-500/40 bg-warn-500/10 px-2.5 py-2 text-xs"
-  >
-    <p className="flex items-start gap-1.5 leading-5 text-warn">
-      <AlertTriangle size={13} aria-hidden className="mt-[3px] shrink-0" />
-      <span className="min-w-0 break-words">
-        {snapshot.fileErrors.length === 1 ? "A file could not be read" : "Some files could not be read"} — this list
-        is partial, and changes to {snapshot.fileErrors.length === 1 ? "it" : "them"} are refused until fixed.
-      </span>
-    </p>
-    <ul className="space-y-1 pl-5">
-      {snapshot.fileErrors.map((error) => (
-        <li key={error.path} className="min-w-0">
-          <span title={error.path} className="block font-mono text-micro text-neutral-200 [overflow-wrap:anywhere]">
-            {error.path}
-          </span>
-          <span className="block break-words text-micro leading-4 text-neutral-400">{error.message}</span>
-        </li>
-      ))}
-    </ul>
-  </div>
-);
-
-const LoadingRows: React.FC = () => (
-  <div role="status" aria-label="Loading the config" className="space-y-1.5 pt-1">
-    <div className="h-2.5 w-20 rounded bg-neutral-800/70" />
-    <div className="flex items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-900/40 p-3">
-      <span className="h-8 w-8 shrink-0 rounded-lg bg-neutral-800/80 motion-safe:animate-pulse" />
-      <span className="flex-1 space-y-2">
-        <span className="block h-3 w-1/3 rounded bg-neutral-800/80 motion-safe:animate-pulse" />
-        <span className="block h-2.5 w-1/2 rounded bg-neutral-800/60 motion-safe:animate-pulse" />
-      </span>
-    </div>
-    <div className="h-2.5 w-24 rounded bg-neutral-800/70 pt-2" />
-    {[0, 1, 2, 3].map((index) => (
-      <div key={index} className="flex items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-900/40 px-3 py-3">
-        <span className="flex-1 space-y-2">
-          <span className="block h-3 w-2/5 rounded bg-neutral-800/80 motion-safe:animate-pulse" />
-          <span className="block h-2.5 w-3/5 rounded bg-neutral-800/60 motion-safe:animate-pulse" />
-        </span>
-        <span className="h-5 w-9 shrink-0 rounded-full bg-neutral-800/80" />
-        <span className="h-4 w-4 shrink-0 rounded bg-neutral-800/60" />
-      </div>
-    ))}
-  </div>
-);
+/** What each kind is, for an empty tab: one sentence. */
+const KIND_HINTS: Record<ProfileItemKind, string> = {
+  mcp: "A server that gives the agent tools of its own: a browser, a database, an issue tracker.",
+  skill: "Written know-how the agent reads when a task calls for it.",
+  plugin: "A bundle of skills, commands and servers from a marketplace.",
+  marketplace: "A Git repository that lists plugins to install.",
+  hook: "A command that runs by itself when something happens in a session.",
+  command: "A prompt you write once and run by typing / and its name."
+};
 
 const EmptyState: React.FC<{
   empty: AgentProfileEmptyState;
@@ -393,7 +339,7 @@ const EmptyState: React.FC<{
 }> = ({ empty, agentLabel, sheet, creatable, onAdd, onRetry }) => {
   switch (empty.kind) {
     case "loading":
-      return <LoadingRows />;
+      return <RailLoading label="Loading the config" className="pt-1" />;
     case "not-installed":
       return <RailEmptyState title={notInstalledTitle(empty.agent)} hint={NOT_INSTALLED_HINT} />;
     case "error":
@@ -408,27 +354,22 @@ const EmptyState: React.FC<{
           }
         />
       );
-    case "empty-kind":
+    case "empty-kind": {
+      const Icon = PROFILE_KIND_ICONS[empty.itemKind];
       return (
         <RailEmptyState
+          icon={<Icon size={22} strokeWidth={1.5} aria-hidden />}
           title={emptyKindTitle(empty.itemKind)}
+          hint={KIND_HINTS[empty.itemKind]}
           action={
             creatable.includes(empty.itemKind) ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => onAdd(empty.itemKind)}
-                className={cn(sheet && "h-10")}
-              >
-                <Plus size={13} aria-hidden />
-                Add {PROFILE_ITEM_KIND_LABELS[empty.itemKind].one.replace(/^(?!MCP)./, (c) => c.toLowerCase())}
-              </Button>
+              <AddButton kind={empty.itemKind} sheet={sheet} primary onAdd={onAdd} />
             ) : undefined
           }
         />
       );
+    }
     case "no-matches":
-      return <RailEmptyState title={`Nothing matches “${empty.query}”`} />;
+      return <RailEmptyState title={`Nothing matches “${empty.query}”`} hint="The search looks at names, descriptions and sources of every kind." />;
   }
 };

@@ -4,11 +4,12 @@
 // what arrived (or why not). It cannot be dismissed while the work is in flight.
 
 import React from "react";
-import { CheckCircle2, Loader2 } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 import type { ApplyKnowledgeGraphUpdateResponse, ImportKnowledgeGraphResponse } from "@orquester/api";
 
 import { Button, Modal, UploadProgressBar } from "../ui";
 import { formatBytes } from "../system/system-format";
+import { ActivityPulse } from "../ui/activity-pulse";
 import { ErrorLine } from "./parts";
 import { importedGraphText, updatedGraphText } from "./knowledge.logic";
 
@@ -35,7 +36,7 @@ export const KnowledgeGraphTransferDialog: React.FC<KnowledgeGraphTransferDialog
   return (
     <Modal open onClose={dismiss} className="max-w-md" ariaLabel={title}>
       <div className="w-full space-y-4 overflow-y-auto overscroll-contain p-5 short:space-y-3 short:p-4">
-        <h2 className="text-sm font-medium text-neutral-100 [overflow-wrap:anywhere]">{title}</h2>
+        <h2 className="text-read font-semibold text-neutral-50 [overflow-wrap:anywhere]">{title}</h2>
         {transfer.step === "working" && transfer.kind === "export" && (
           <div className="space-y-2">
             {transfer.total !== null && transfer.total > 0 ? (
@@ -62,50 +63,50 @@ export const KnowledgeGraphTransferDialog: React.FC<KnowledgeGraphTransferDialog
               />
             )}
             <Steps steps={["Upload the file", "Unpack and check it"]} at={transfer.total > 0 && transfer.sent >= transfer.total ? 1 : 0} />
-            <p role="status" className="text-micro leading-relaxed text-neutral-500">
+            <p role="status" className="text-xs leading-relaxed text-neutral-500">
               The graph arrives with its concepts and links: nothing is linked again.
             </p>
           </div>
         )}
         {transfer.step === "done" && transfer.kind === "export" && (
-          <div role="status" className="space-y-1.5 text-xs leading-relaxed">
+          <div role="status" className="space-y-1.5 text-ui leading-relaxed">
             <p className="flex items-start gap-2 text-neutral-200">
-              <CheckCircle2 size={13} aria-hidden className="mt-0.5 shrink-0 text-ok" />
+              <CheckCircle2 size={14} aria-hidden className="mt-[3px] shrink-0 text-ok" />
               <span className="min-w-0 break-words">
                 Exported “{transfer.graphName}” as {transfer.fileName} ({formatBytes(transfer.bytes)}).
               </span>
             </p>
-            <p className="text-neutral-500">
+            <p className="text-pretty text-neutral-400">
               Import it in another Orquester's Knowledge tab. The file holds this graph's documents as plain text: send it the way you would send them.
             </p>
           </div>
         )}
         {transfer.step === "done" && transfer.kind === "import" && (
-          <div role="status" className="space-y-1.5 text-xs leading-relaxed">
+          <div role="status" className="space-y-1.5 text-ui leading-relaxed">
             <p className="flex items-start gap-2 text-neutral-200">
-              <CheckCircle2 size={13} aria-hidden className="mt-0.5 shrink-0 text-ok" />
+              <CheckCircle2 size={14} aria-hidden className="mt-[3px] shrink-0 text-ok" />
               <span className="min-w-0 break-words">
                 Imported “{transfer.result.graph.name}”: {importedGraphText(transfer.result.imported)}.
               </span>
             </p>
-            <p className="text-neutral-500">
+            <p className="text-pretty text-neutral-400">
               No chat sees it yet. Open it to chats without a profile in “Edit”, or pick it in an Agent Profile.
             </p>
             {transfer.result.graph.error && <ErrorLine>It was imported but could not be opened: {transfer.result.graph.error}</ErrorLine>}
           </div>
         )}
         {transfer.step === "done" && transfer.kind === "update" && (
-          <div role="status" className="space-y-1.5 text-xs leading-relaxed">
+          <div role="status" className="space-y-1.5 text-ui leading-relaxed">
             <p className="flex items-start gap-2 text-neutral-200">
-              <CheckCircle2 size={13} aria-hidden className="mt-0.5 shrink-0 text-ok" />
+              <CheckCircle2 size={14} aria-hidden className="mt-[3px] shrink-0 text-ok" />
               <span className="min-w-0 break-words">{updatedGraphText(transfer.result.graph.name, transfer.result.applied)}.</span>
             </p>
             {transfer.result.graph.error && <ErrorLine>It was updated but could not be opened: {transfer.result.graph.error}</ErrorLine>}
           </div>
         )}
-        {transfer.step === "failed" && <ErrorLine>{transfer.message}</ErrorLine>}
+        {transfer.step === "failed" && <ErrorLine className="text-ui">{transfer.message}</ErrorLine>}
         <div className="flex justify-end pt-1">
-          <Button type="button" size="sm" variant={transfer.step === "failed" ? "ghost" : undefined} disabled={working} onClick={onClose}>
+          <Button type="button" variant={transfer.step === "done" ? undefined : "secondary"} disabled={working} onClick={onClose}>
             {transfer.step === "done" ? "Done" : "Close"}
           </Button>
         </div>
@@ -114,17 +115,17 @@ export const KnowledgeGraphTransferDialog: React.FC<KnowledgeGraphTransferDialog
   );
 };
 
-/** A step that shows no measure of its own: a spinner and what is happening. */
+/** A step that shows no measure of its own: that it runs, and what is happening. */
 const Working: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <p role="status" className="flex items-center gap-2 text-xs text-neutral-300">
-    <Loader2 size={13} aria-hidden className="shrink-0 motion-safe:animate-spin" />
+  <p role="status" className="flex items-center gap-2.5 text-ui text-neutral-200">
+    <ActivityPulse size={12} />
     <span className="min-w-0 break-words">{children}</span>
   </p>
 );
 
 /** The transfer's steps, the current one marked: "Step 2 of 2 · Download it". */
 const Steps: React.FC<{ steps: readonly string[]; at: number }> = ({ steps, at }) => (
-  <p className="text-micro tabular-nums text-neutral-500">
+  <p className="text-xs tabular-nums text-neutral-500">
     Step {at + 1} of {steps.length} · {steps[at]}
   </p>
 );

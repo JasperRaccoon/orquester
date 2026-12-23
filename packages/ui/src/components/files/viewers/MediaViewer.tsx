@@ -27,7 +27,7 @@ const BufferedMedia: React.FC<{
 }> = ({ kind, path, mime, fetchBytes }) => {
   const { url, loading, error } = useObjectUrl(fetchBytes, path, mime, true);
   if (loading) return <ViewerMessage>Loading…</ViewerMessage>;
-  if (error || !url) return <ViewerMessage tone="error">Could not load this file.</ViewerMessage>;
+  if (error || !url) return <ViewerMessage tone="error">Could not load this file. Download it to play it in another app.</ViewerMessage>;
   return <MediaElement kind={kind} src={url} />;
 };
 
@@ -39,9 +39,9 @@ const MediaElement: React.FC<{ kind: MediaKind; src: string }> = ({ kind, src })
   }
   const onError = () => setFailedSrc(src);
   return (
-    <div className="flex h-full min-h-0 items-center justify-center bg-neutral-900 p-2 sm:p-4">
+    <div className="flex h-full min-h-0 items-center justify-center p-3 sm:p-8 short:p-2">
       {kind === "video" ? (
-        <video src={src} controls playsInline preload="metadata" onError={onError} className="max-h-full max-w-full" />
+        <video src={src} controls playsInline preload="metadata" onError={onError} className="max-h-full max-w-full rounded-lg bg-black" />
       ) : (
         <audio src={src} controls preload="metadata" onError={onError} className="w-full max-w-md" />
       )}

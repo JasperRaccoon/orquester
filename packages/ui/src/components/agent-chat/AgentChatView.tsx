@@ -1769,11 +1769,11 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
           chat overlays by construction, so the ladder needs no new z-index. */}
       <Modal open={viewer !== null} onClose={closeViewer} className="max-h-[85dvh] max-w-4xl">
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex h-11 shrink-0 items-center justify-between border-b border-neutral-800 px-3">
-            <span className="min-w-0 truncate text-sm text-neutral-200" title={viewer?.title}>{viewer?.title}</span>
+          <div className="flex h-12 shrink-0 items-center justify-between gap-3 pl-4 pr-2.5">
+            <h2 className="min-w-0 truncate text-sm font-medium text-neutral-100" title={viewer?.title}>{viewer?.title}</h2>
             <ModalCloseButton onClose={closeViewer} />
           </div>
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="ac-scroll-thin min-h-0 flex-1 overflow-auto overscroll-contain">
             {viewer?.error ? (
               <p className="px-4 py-6 text-sm text-danger [overflow-wrap:anywhere]">{viewer.error}</p>
             ) : (

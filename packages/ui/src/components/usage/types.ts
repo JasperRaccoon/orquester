@@ -19,6 +19,8 @@ export interface UsageOverviewPanelProps {
   onBreakdownChange: (mode: UsageBreakdownMode) => void;
   /** The model dialog's "Set price": open the price editor with a new row for `model`. */
   onSetPrice: (model: string) => void;
+  /** The limits beside the figures: open the Limits tab. */
+  onOpenLimits?: () => void;
 }
 
 /** The Limits tab's content. */

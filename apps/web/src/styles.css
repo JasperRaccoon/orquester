@@ -8,6 +8,23 @@ body,
   height: 100%;
 }
 
+/* Before the app mounts, and wherever the page shows past it, the browser paints
+   the theme instead of its own grey. A phone's browser that reads the page
+   rather than `theme-color` tints its bar with <body>: the frame's tone, which
+   the phone's top bar has. */
+:root {
+  --frame: rgb(var(--n-900) / 0.6);
+}
+
+html {
+  background-color: rgb(var(--n-950));
+}
+
+body {
+  background-color: rgb(var(--n-950));
+  background-color: color-mix(in srgb, rgb(var(--n-900)) 60%, rgb(var(--n-950)));
+}
+
 /* Kill the mobile browser's pull-to-refresh / overscroll chaining: a downward
    swipe to scroll a terminal was otherwise reloading the whole SPA. The app
    shell is a fixed-height, overflow-hidden surface, so there is no legitimate
@@ -41,6 +58,28 @@ body {
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
   box-sizing: border-box;
+  /* The status bar's strip continues the top bar under it. */
+  background-image: linear-gradient(var(--frame), var(--frame));
+  background-repeat: no-repeat;
+  background-size: 100% env(safe-area-inset-top);
+}
+
+/* From `md` up (a phone on its side included) the frame is on every side. */
+@media (min-width: 768px) {
+  #root > * {
+    background-image: linear-gradient(var(--frame), var(--frame)), linear-gradient(var(--frame), var(--frame)),
+      linear-gradient(var(--frame), var(--frame)), linear-gradient(var(--frame), var(--frame));
+    background-position:
+      0 0,
+      0 100%,
+      0 env(safe-area-inset-top),
+      100% env(safe-area-inset-top);
+    background-size:
+      100% env(safe-area-inset-top),
+      100% env(safe-area-inset-bottom),
+      env(safe-area-inset-left) calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom)),
+      env(safe-area-inset-right) calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
 }
 
 body {

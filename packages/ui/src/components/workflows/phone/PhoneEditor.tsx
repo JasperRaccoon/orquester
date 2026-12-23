@@ -17,7 +17,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Cable, X } from "lucide-react";
+import { Cable } from "lucide-react";
 
 import {
   isLoopEdge,
@@ -33,8 +33,10 @@ import type { WorkflowEditor, WorkflowEditorState } from "../../../lib/workflows
 import type { AddMenuRequest } from "../canvas/canvas-context";
 import { classifyConnection, connectBlocks } from "../canvas/connection";
 import { addBlock } from "../canvas/ops";
+import { applyStarter } from "../canvas/StartHere";
 import { reduceTapConnect, TAP_CONNECT_IDLE, tapConnectPrompt, type TapConnectEvent, type TapConnectState } from "../canvas/tap-connect";
 import type { EditorMode } from "../EditorToolbar";
+import { Button } from "../../ui/button";
 import { Inspector } from "../inspector/Inspector";
 import { StepMenuSheet, ConnectSheet, MoveSheet, OutputPickSheet, RenameSheet } from "../steps/StepSheets";
 import {
@@ -109,6 +111,15 @@ type Picker =
   | { kind: "connect"; from: OutputRef }
   | { kind: "move"; nodeId: string; current: OutputRef | null };
 
+/** A plain block's free outputs, for its menu: a branching one names its own in its card (and on the canvas). */
+function plainOutputs(workflow: Workflow, node: Workflow["nodes"][number]): ("success" | "error")[] {
+  const handles = outputHandles(node);
+  if (handles.some((handle) => handle !== "success" && handle !== "error")) return [];
+  return (["success", "error"] as const).filter(
+    (handle) => handles.includes(handle) && !workflow.edges.some((edge) => edge.source === node.id && edge.sourceHandle === handle && isLoopEdge(edge))
+  );
+}
+
 const EMPTY = { nodeIds: [] as string[], edgeIds: [] as string[] };
 
 export const PhoneEditor: React.FC<PhoneEditorProps> = (props) => {
@@ -174,8 +185,7 @@ export const PhoneEditor: React.FC<PhoneEditorProps> = (props) => {
     return "Here on the canvas";
   };
 
-  const pick = (type: WorkflowNodeType): void => {
-    const target = addTarget;
+  const pick = (type: WorkflowNodeType, target: AddTarget | null = addTarget): void => {
     setAddTarget(null);
     if (!target || readOnly) return;
     let created: string | null = null;
@@ -345,6 +355,10 @@ export const PhoneEditor: React.FC<PhoneEditorProps> = (props) => {
             onOpenStep={openStep}
             onAddAfter={(from) => setAddTarget({ kind: "after", from })}
             onAddFirst={(kind) => setAddTarget({ kind: "first", triggers: kind === "trigger" })}
+            onPickFirst={(type) => pick(type, { kind: "first", triggers: false })}
+            onPickStarter={(id) => {
+              if (!readOnly) editor.change((current) => applyStarter(current, id, editor.mintId), { select: EMPTY });
+            }}
             onStepMenu={openMenu}
             onOpenLoop={setLoopFor}
             triggerErrors={props.triggerErrors}
@@ -357,22 +371,18 @@ export const PhoneEditor: React.FC<PhoneEditorProps> = (props) => {
             <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center">
               <div
                 role="status"
-                className="pointer-events-auto flex w-full max-w-md items-center gap-2.5 rounded-2xl border border-info/40 bg-neutral-900/95 py-2 pl-3.5 pr-1.5 shadow-xl backdrop-blur"
+                className="pointer-events-auto flex w-full max-w-md animate-rise items-center gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 py-1.5 pl-3.5 pr-1.5 shadow-xl motion-reduce:animate-none"
               >
-                <Cable size={17} aria-hidden className="shrink-0 text-info" />
+                <Cable size={17} aria-hidden className="shrink-0 text-accent" />
                 <div className="min-w-0 flex-1">
                   <div className="text-ui font-medium leading-5 text-neutral-50 [overflow-wrap:anywhere]">{prompt}</div>
-                  <div className={tapConnect.refusal ? "text-xs leading-4 text-warn" : "text-xs leading-4 text-neutral-400"}>
+                  <div className={tapConnect.refusal ? "text-xs text-warn" : "text-xs text-neutral-400"}>
                     {tapConnect.refusal ?? "Tap a highlighted block"}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onTapConnect({ type: "cancel" })}
-                  className="flex h-10 shrink-0 items-center gap-1 rounded-xl px-3 text-ui font-medium text-neutral-200 transition-colors hover:bg-neutral-800/60 active:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  <X size={15} aria-hidden /> Cancel
-                </button>
+                <Button type="button" variant="ghost" onClick={() => onTapConnect({ type: "cancel" })} className="h-10">
+                  Cancel
+                </Button>
               </div>
             </div>
           ) : null}
@@ -383,7 +393,7 @@ export const PhoneEditor: React.FC<PhoneEditorProps> = (props) => {
         <div className="pointer-events-none absolute inset-x-0 bottom-[84px] z-30 flex justify-center px-4 short:bottom-[64px]">
           <div
             role="status"
-            className="wf-toast max-w-full rounded-2xl border border-neutral-800 bg-neutral-900/95 px-4 py-2 text-center text-ui text-neutral-100 shadow-lg [overflow-wrap:anywhere]"
+            className="wf-toast max-w-full rounded-lg border border-neutral-700 bg-neutral-900 px-4 py-2 text-center text-ui text-neutral-100 shadow-lg [overflow-wrap:anywhere]"
           >
             {toast}
           </div>
@@ -456,7 +466,7 @@ export const PhoneEditor: React.FC<PhoneEditorProps> = (props) => {
         context={addContext()}
         allowTriggers={addTarget?.kind === "at" || (addTarget?.kind === "first" && addTarget.triggers)}
         triggersOnly={addTarget?.kind === "first" && addTarget.triggers}
-        onPick={pick}
+        onPick={(type) => pick(type)}
       />
 
       <StepMenuSheet
@@ -465,6 +475,8 @@ export const PhoneEditor: React.FC<PhoneEditorProps> = (props) => {
         node={menuNode}
         readOnly={readOnly}
         canMove={menuNode !== null && !isTriggerType(menuNode.type)}
+        addOn={menuNode ? plainOutputs(draft, menuNode) : []}
+        onAddAfter={(handle) => menu && setAddTarget({ kind: "after", from: { nodeId: menu.nodeId, handle } })}
         onOpenSettings={() => menu && openStep(menu.nodeId)}
         onRename={() => menu && setPicker({ kind: "rename", nodeId: menu.nodeId })}
         onDuplicate={() => {

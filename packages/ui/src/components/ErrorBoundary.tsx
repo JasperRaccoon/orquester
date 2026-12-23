@@ -1,6 +1,7 @@
 import React from "react";
-import { AlertTriangle, Check, Copy, RotateCw } from "lucide-react";
+import { Check, ChevronRight, Copy, RotateCw } from "lucide-react";
 import { copyText } from "../lib/clipboard";
+import { Mascot } from "./ui/mascot";
 
 interface ErrorBoundaryState {
   error: Error | null;
@@ -8,9 +9,10 @@ interface ErrorBoundaryState {
 }
 
 // Self-contained on purpose: this renders when the tree around it is broken,
-// so it leans on nothing beyond plain markup, an icon set and the clipboard.
+// so it leans on nothing beyond plain markup, an icon set, the mascot (a bare
+// drawing) and the clipboard.
 const BUTTON =
-  "inline-flex h-9 items-center justify-center gap-2 rounded-md border px-3.5 text-sm font-medium transition-colors duration-150 " +
+  "inline-flex h-8 items-center justify-center gap-2 rounded-md px-3 text-ui font-medium transition-colors duration-150 " +
   "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950 " +
   "coarse:h-11 motion-reduce:transition-none";
 
@@ -75,19 +77,21 @@ export class ErrorBoundary extends React.Component<React.PropsWithChildren, Erro
             "short:gap-3 short:pb-[max(1rem,env(safe-area-inset-bottom))] short:pt-[max(1rem,env(safe-area-inset-top))]"
           }
         >
-          <span
-            aria-hidden
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-danger-soft/60 text-danger short:hidden"
-          >
-            <AlertTriangle size={20} />
-          </span>
-          <h1 className="text-lg font-semibold text-neutral-100">Something broke</h1>
+          <div className="mb-1 short:hidden">
+            <Mascot mood="alert" size={80} />
+          </div>
+          <div className="space-y-1.5 text-center">
+            <h1 className="text-title font-semibold text-neutral-50">Something broke</h1>
+            <p className="text-ui text-neutral-400">
+              Your sessions and files are safe on the server. Reloading usually fixes this.
+            </p>
+          </div>
 
           <div className="relative w-full min-w-0">
             <pre
               className={
-                "max-h-[40dvh] w-full select-text overflow-auto whitespace-pre-wrap rounded-md border border-neutral-800 " +
-                "bg-neutral-900 p-3 pr-11 font-mono coarse:pr-12 text-xs leading-relaxed text-danger [overflow-wrap:anywhere] short:max-h-[30dvh]"
+                "max-h-[40dvh] min-h-11 w-full select-text overflow-auto whitespace-pre-wrap rounded-lg " +
+                "bg-neutral-900 p-3 pr-11 font-mono coarse:min-h-[3.25rem] coarse:pr-12 text-xs leading-5 text-neutral-200 [overflow-wrap:anywhere] short:max-h-[30dvh]"
               }
             >
               {message}
@@ -108,22 +112,27 @@ export class ErrorBoundary extends React.Component<React.PropsWithChildren, Erro
           </div>
 
           {stack && (
-            <details className="w-full min-w-0 text-xs text-neutral-500">
-              <summary className="cursor-pointer select-none rounded px-1 py-1 hover:text-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:py-2.5">
+            <details className="group -mt-2 w-full min-w-0 text-xs text-neutral-400">
+              <summary className="flex cursor-pointer list-none items-center gap-1.5 [&::-webkit-details-marker]:hidden select-none rounded px-1 py-1 hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent coarse:py-2.5">
+                <ChevronRight
+                  size={13}
+                  aria-hidden
+                  className="transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
+                />
                 Stack trace
               </summary>
-              <pre className="mt-2 max-h-[30dvh] select-text overflow-auto whitespace-pre rounded-md border border-neutral-800 bg-neutral-900 p-3 font-mono text-micro leading-relaxed text-neutral-400">
+              <pre className="mt-2 max-h-[30dvh] select-text overflow-auto whitespace-pre rounded-lg bg-neutral-900 p-3 font-mono text-micro leading-relaxed text-neutral-400">
                 {stack}
               </pre>
             </details>
           )}
 
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:justify-center sm:gap-3">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:justify-center">
             <button
               type="button"
               autoFocus
               onClick={() => window.location.reload()}
-              className={`${BUTTON} border-neutral-700 text-neutral-100 hover:bg-neutral-800 active:bg-neutral-700`}
+              className={`${BUTTON} bg-accent-solid text-accent-ink hover:bg-accent-solid-hover`}
             >
               <RotateCw size={14} aria-hidden />
               Reload
@@ -131,14 +140,13 @@ export class ErrorBoundary extends React.Component<React.PropsWithChildren, Erro
             <button
               type="button"
               onClick={this.resetAndReload}
-              className={`${BUTTON} border-danger-800 text-danger-300 hover:bg-danger-soft active:bg-danger-soft/80`}
+              className={`${BUTTON} border border-neutral-700 text-neutral-200 hover:border-neutral-600 hover:bg-neutral-800`}
             >
               Reset local data &amp; reload
             </button>
           </div>
-          <p className="max-w-md text-balance text-center text-xs leading-relaxed text-neutral-500">
-            "Reset local data" clears this browser's saved layout, preferences and login for this
-            app, then reloads — sessions and files live on the server and are unaffected.
+          <p className="max-w-md text-balance text-center text-xs text-neutral-500">
+            If it keeps happening, reset: this browser forgets its layout, preferences and sign-in, nothing else.
           </p>
         </div>
       </div>

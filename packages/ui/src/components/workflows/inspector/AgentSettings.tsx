@@ -1,13 +1,14 @@
 /**
  * The agent block's form (workflows spec §5.1, §7.2), five sections that
- * each say what they hold in one line when closed:
+ * each say what they hold in one line when closed — what to do and who does
+ * it come first and open, the rest is folded:
  *  - Prompt: written here with `{{ … }}` data and `{variables}`, or a saved
  *    prompt (previewed, variables marked) with an optional addition;
- *  - Result: named outcomes (one output each) and typed outputs the agent
- *    reports (AgentReportSettings);
+ *  - Who runs it: the choices, tried in order on usage limits (ChainEditor);
  *  - Chat: a new chat (optionally titled) or a follow-up in the chat an
  *    earlier agent block opened in the same run;
- *  - Who runs it: the choices, tried in order on usage limits (ChainEditor);
+ *  - Result: named outcomes (one output each) and typed outputs the agent
+ *    reports (AgentReportSettings);
  *  - When no one is watching: the autonomy note, leftover background
  *    processes, running out of quota, and when to stop.
  * Every field validation can point at has its anchor and shows its own
@@ -15,7 +16,6 @@
  */
 
 import React, { useMemo, useRef, useState } from "react";
-import { Braces, Maximize2 } from "lucide-react";
 
 import {
   isPromptVariableName,
@@ -27,7 +27,6 @@ import {
   type AgentChainEntry
 } from "@orquester/api";
 
-import { cn } from "../../../lib/cn";
 import { useProviderSnapshots } from "../../../lib/agent-chat/hooks";
 import { providerForRefId } from "../../../lib/agent-chat/providers";
 import { useSavedPrompts } from "../../../lib/saved-prompts/hooks";
@@ -40,12 +39,13 @@ import { useAppStore } from "../../../store/app";
 import { Modal, ModalCloseButton } from "../../ui/modal";
 import { FullScreenEditor } from "../phone/FullScreenEditor";
 import { usePhoneLayout } from "../phone/phone-context";
-import { Callout, DurationInput, Field, FOCUS_RING, RadioCards, Segmented, SelectInput, SmallButton, ToggleRow, useReadOnly, ViewButton } from "../ui/controls";
+import { Callout, DurationInput, Field, Segmented, SelectInput, SmallButton, ToggleRow, useReadOnly } from "../ui/controls";
 import { GuideText } from "../ui/GuideText";
 import { AgentReportSection } from "./AgentReportSettings";
 import { ChainEditor } from "./ChainEditor";
-import { ConfigField, FieldAnchor, InspectorSection, useConfigSetter, useFieldMessages, useInspector } from "./inspector-context";
-import { TemplateEditor, type TemplateEditorHandle } from "./TemplateEditor";
+import { Hint, InsertDataButton, Messages, OpenLargerButton } from "./form";
+import { ConfigField, FieldAnchor, InspectorSection, problemText, useConfigSetter, useFieldMessages, useInspector } from "./inspector-context";
+import { PromptVariable, TemplateEditor, type TemplateEditorHandle } from "./TemplateEditor";
 
 /** What a secret in an agent prompt costs (the shared guide). */
 const PROMPT_SECRET_GUIDE = guideItemText(WORKFLOW_SECRETS_GUIDE, "agent prompts");
@@ -81,8 +81,8 @@ const PromptEditorModal: React.FC<{
   }
   return (
     <Modal open={open} onClose={onClose} className="h-[80dvh] max-w-4xl flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 px-4">
-        <div className="min-w-0 truncate text-sm font-medium text-neutral-100" title={title}>
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-neutral-800/70 px-4">
+        <div className="min-w-0 truncate text-read font-semibold text-neutral-50" title={title}>
           {title}
         </div>
         <ModalCloseButton onClose={onClose} />
@@ -105,32 +105,6 @@ const PromptEditorModal: React.FC<{
   );
 };
 
-/** The small ghost buttons beside a field's label. */
-const ASIDE_BUTTON = "-mr-1 h-6 px-1.5 [.wf-touch_&]:h-9 [.wf-touch_&]:px-2.5";
-
-/** "Insert data": types `{{  }}` into the editor and opens its completion list. */
-const InsertDataButton: React.FC<{ editor: React.RefObject<TemplateEditorHandle | null> }> = ({ editor }) =>
-  useReadOnly() ? null : (
-  <SmallButton variant="ghost" icon={<Braces size={12} />} onClick={() => editor.current?.insertData()} className={ASIDE_BUTTON} title="Insert data from earlier blocks, the trigger or the run">
-    Insert data
-  </SmallButton>
-  );
-
-/** "Expand": the prompt in a large editor — a read-only form can still open it to read. */
-const ExpandButton: React.FC<{ onClick: () => void; label: string }> = ({ onClick, label }) => (
-  <ViewButton
-    onClick={onClick}
-    className={cn(
-      "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
-      FOCUS_RING,
-      ASIDE_BUTTON
-    )}
-  >
-    <Maximize2 size={12} aria-hidden />
-    {label}
-  </ViewButton>
-);
-
 /** A saved prompt's body with its `{variables}` marked the way the editor marks them. */
 const SavedPromptBody: React.FC<{ body: string }> = ({ body }) => {
   const parts: React.ReactNode[] = [];
@@ -141,7 +115,7 @@ const SavedPromptBody: React.FC<{ body: string }> = ({ body }) => {
     const at = match.index ?? 0;
     // `{{name}}` is the escape for a literal `{name}`; only known names are variables.
     if (text.startsWith("{{") || !isPromptVariableName(text.slice(1, -1))) continue;
-    parts.push(body.slice(last, at), <span key={at} className="cm-wf-var">{text}</span>);
+    parts.push(body.slice(last, at), <PromptVariable key={at} name={text.slice(1, -1)} />);
     last = at + text.length;
   }
   parts.push(body.slice(last));
@@ -191,19 +165,17 @@ function savedText(body: string, append: string | undefined): string {
   return append?.trim() ? `${body}\n\n${append}` : body;
 }
 
-/** Messages on exactly `field` (schema problems on a section's root), as lines. */
+/** Messages on exactly `field` (schema problems on a section's root). */
 const RootMessages: React.FC<{ field: string }> = ({ field }) => {
   const { problems } = useInspector();
   const own = problems.filter((problem) => problem.field === field && problem.severity !== "info");
-  if (own.length === 0) return null;
   return (
-    <div className="space-y-0.5">
-      {own.map((problem, index) => (
-        <p key={index} className={problem.severity === "error" ? "text-micro leading-4 text-danger" : "text-micro leading-4 text-warn"}>
-          {problem.message.replace(/^[A-Za-z][A-Za-z0-9_]*: /, "")}
-        </p>
-      ))}
-    </div>
+    <>
+      {own.map((problem, index) => {
+        const text = problemText(problem);
+        return <Messages key={index} {...(problem.severity === "error" ? { error: text } : { warning: text })} />;
+      })}
+    </>
   );
 };
 
@@ -234,7 +206,7 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
         ? unpicked
           ? "Pick a saved prompt."
           : "The saved prompt it used was deleted. Pick another one."
-        : problem.message.replace(/^[A-Za-z][A-Za-z0-9_]*: /, "");
+        : problemText(problem);
     if (problem.severity === "error") promptIdMessages.error ??= text;
     else if (problem.severity === "warning") promptIdMessages.warning ??= text;
   }
@@ -285,8 +257,8 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
             label="Instructions"
             hint={
               <>
-                Type <code className="text-neutral-400">{"{{"}</code> for data from earlier blocks, <code className="text-neutral-400">{"{"}</code> for a
-                variable like {"{branch}"}.
+                Type <code className="font-mono text-neutral-400">{"{{"}</code> for data from earlier blocks,{" "}
+                <code className="font-mono text-neutral-400">{"{"}</code> for a variable.
               </>
             }
             help={
@@ -306,9 +278,9 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
               </>
             }
             aside={
-              <span className="flex items-center">
+              <span className="flex items-center gap-2">
                 <InsertDataButton editor={textEditor} />
-                <ExpandButton onClick={() => setExpanded(true)} label={readOnly ? "View larger" : phoneLayout ? "Full screen" : "Expand"} />
+                <OpenLargerButton onClick={() => setExpanded(true)} label={readOnly ? "View larger" : phoneLayout ? "Full screen" : "Open larger"} />
               </span>
             }
           >
@@ -320,7 +292,7 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
               multiline
               minHeight={phoneLayout ? 120 : 140}
               maxHeight={phoneLayout ? 232 : 420}
-              placeholder="Describe the task. The agent works alone — say what done looks like."
+              placeholder="Describe the task, and what done looks like."
               ariaLabel="Agent prompt"
               invalid={textMessages.error !== null}
             />
@@ -332,12 +304,12 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
           {saved.status !== "loading" && sortedPrompts.length === 0 ? (
             <Callout
               tone="info"
-              title="You have no saved prompts yet"
+              title="No saved prompts yet"
               action={
                 <SmallButton onClick={() => setConfig({ prompt: { kind: "text", text: "" } }, "prompt-kind")}>Write it here instead</SmallButton>
               }
             >
-              Save one from the Saved prompts panel in the side panel, then pick it here.
+              Save one in the Saved prompts panel, then pick it here.
             </Callout>
           ) : null}
           <FieldAnchor field="config.prompt.promptId" className="space-y-2">
@@ -361,17 +333,15 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
               </SelectInput>
             </Field>
             {savedPrompt ? (
-              <div className="space-y-1">
-                {savedPrompt.description ? <p className="text-micro leading-4 text-neutral-500">{savedPrompt.description}</p> : null}
+              <div className="space-y-1.5">
+                {savedPrompt.description ? <Hint>{savedPrompt.description}</Hint> : null}
                 <div
-                  className="wf-cm max-h-44 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-neutral-800 bg-neutral-950/50 px-3 py-2 text-xs leading-5 text-neutral-400"
+                  className="max-h-44 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-neutral-900/60 px-2.5 py-2 text-xs leading-5 text-neutral-300"
                   aria-label={`What “${savedPrompt.title}” says`}
                 >
                   <SavedPromptBody body={savedPrompt.body} />
                 </div>
-                <p className="text-micro leading-4 text-neutral-500">
-                  Edit it in the Saved prompts panel. Variables like <span className="wf-cm"><span className="cm-wf-var">{"{branch}"}</span></span> are filled in when the block starts.
-                </p>
+                <Hint>Edit it in the Saved prompts panel.</Hint>
               </div>
             ) : null}
           </FieldAnchor>
@@ -379,7 +349,7 @@ const PromptSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
             path="config.prompt.append"
             label="Add to it"
             optional
-            hint="Sent after the saved prompt — a good place for data from earlier blocks."
+            hint="Sent after the saved prompt."
             aside={<InsertDataButton editor={appendEditor} />}
           >
             <TemplateEditor
@@ -418,6 +388,7 @@ const ChatSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
   const session = config.session;
   // The daemon's own default when no title is set (`sessionTitle`).
   const defaultTitle = `${workflow.name} · ${node.name}`;
+  const canContinue = upstreamAgents.length > 0 || session.kind === "continue";
   const fromKnown = session.kind === "continue" && upstreamAgents.some((agent) => agent.name === session.fromNode);
 
   const profiles = useSessionProfileList().profiles;
@@ -433,77 +404,69 @@ const ChatSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
   return (
     <InspectorSection title="Chat" anchors={["config.session", "config.profileId"]} summary={summary} sticky>
       <RootMessages field="config.session" />
-      <RadioCards<"new" | "continue">
-        ariaLabel="Chat"
+      <Segmented<"new" | "continue">
+        label="Chat"
         value={session.kind}
-        onValue={(kind) => {
-          if (kind === session.kind) return;
-          setConfig({ session: kind === "new" ? { kind: "new" } : { kind: "continue", fromNode: upstreamAgents[0]?.name ?? "" } }, "session-kind");
-        }}
+        onChange={(kind) =>
+          setConfig({ session: kind === "new" ? { kind: "new" } : { kind: "continue", fromNode: upstreamAgents[0]?.name ?? "" } }, "session-kind")
+        }
         options={[
+          { id: "new", label: "New chat" },
           {
-            value: "new",
-            label: "Start a new chat",
-            description: "Opens a fresh agent chat for this run.",
-            children: (
-              <>
-                <ConfigField
-                  path="config.session.title"
-                  label="Chat title"
-                  optional
-                  hint="Shown on the chat's tab. Data from earlier blocks works here; a secret shows as «secret:NAME», never its value."
-                  defaultNote={defaultTitle}
-                  aside={<InsertDataButton editor={titleEditor} />}
-                >
-                  <TemplateEditor
-                    ref={titleEditor}
-                    value={session.kind === "new" ? (session.title ?? "") : ""}
-                    onChange={(title) => setConfig((current) => withChatTitle(current, title), "session-title")}
-                    scope={promptScope}
-                    placeholder={defaultTitle}
-                    ariaLabel="Chat title"
-                  />
-                </ConfigField>
-                <ConfigField
-                  path="config.profileId"
-                  label="Agent Profile"
-                  optional
-                  hint="The instructions, skills, MCP servers and plugins the new chat loads (right rail → Agent Profiles). If the profile is deleted or can't be prepared, the block fails — it never falls back to Global."
-                  defaultNote="Global"
-                >
-                  <SelectInput value={config.profileId ?? ""} onValue={(profileId) => setConfig((current) => withProfile(current, profileId), "profile")}>
-                    {profileChoices.map((choice) => (
-                      <option key={choice.value} value={choice.value}>
-                        {choice.label}
-                      </option>
-                    ))}
-                  </SelectInput>
-                </ConfigField>
-              </>
-            )
-          },
-          {
-            value: "continue",
-            label: "Continue an earlier agent's chat",
-            description: "Sends this prompt as a follow-up in the chat an earlier agent block opened in this run, so the agent keeps what it already knows.",
-            disabled: upstreamAgents.length === 0 && session.kind !== "continue",
-            disabledReason: "No agent block runs before this one.",
-            children:
-              session.kind === "continue" ? (
-                <ConfigField path="config.session.fromNode" label="Whose chat" hint="If that block didn't succeed in this run, this one fails.">
-                  <SelectInput value={session.fromNode} onValue={(fromNode) => setConfig((current) => withContinueFrom(current, fromNode), "session-from")}>
-                    {!fromKnown ? <option value={session.fromNode}>{session.fromNode ? `${session.fromNode} (not an earlier agent block)` : "Pick a block"}</option> : null}
-                    {upstreamAgents.map((agent) => (
-                      <option key={agent.id} value={agent.name}>
-                        {agent.name}
-                      </option>
-                    ))}
-                  </SelectInput>
-                </ConfigField>
-              ) : null
+            id: "continue",
+            label: "Continue a chat",
+            title: canContinue ? "Continue an earlier agent's chat" : "No agent block runs before this one",
+            disabled: !canContinue,
+            description: "This prompt is a follow-up in an earlier agent's chat, so it keeps what it already knows."
           }
         ]}
       />
+      {session.kind === "new" ? (
+        <>
+          {canContinue ? null : <Hint className="-mt-2">Continuing a chat needs an agent block before this one.</Hint>}
+          <ConfigField
+            path="config.session.title"
+            label="Chat title"
+            optional
+            help={<p>It can hold data from earlier blocks. A secret shows as «secret:NAME», never its value.</p>}
+            aside={<InsertDataButton editor={titleEditor} />}
+          >
+            <TemplateEditor
+              ref={titleEditor}
+              value={session.title ?? ""}
+              onChange={(title) => setConfig((current) => withChatTitle(current, title), "session-title")}
+              scope={promptScope}
+              placeholder={defaultTitle}
+              ariaLabel="Chat title"
+            />
+          </ConfigField>
+          <ConfigField
+            path="config.profileId"
+            label="Agent Profile"
+            hint="The instructions, skills, MCP servers and plugins the chat loads."
+            help={<p>If the profile is deleted or can't be prepared, the block fails: it never falls back to Global.</p>}
+          >
+            <SelectInput value={config.profileId ?? ""} onValue={(profileId) => setConfig((current) => withProfile(current, profileId), "profile")}>
+              {profileChoices.map((choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {choice.label}
+                </option>
+              ))}
+            </SelectInput>
+          </ConfigField>
+        </>
+      ) : (
+        <ConfigField path="config.session.fromNode" label="Whose chat" hint="If that block didn't succeed in this run, this one fails.">
+          <SelectInput value={session.fromNode} onValue={(fromNode) => setConfig((current) => withContinueFrom(current, fromNode), "session-from")}>
+            {!fromKnown ? <option value={session.fromNode}>{session.fromNode ? `${session.fromNode} (not an earlier agent block)` : "Pick a block"}</option> : null}
+            {upstreamAgents.map((agent) => (
+              <option key={agent.id} value={agent.name}>
+                {agent.name}
+              </option>
+            ))}
+          </SelectInput>
+        </ConfigField>
+      )}
     </InspectorSection>
   );
 };
@@ -528,14 +491,18 @@ const WhoRunsSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) => {
       title="Who runs it"
       anchors={["config.chain"]}
       summary={summary}
-      description="It runs on the first choice with an account that can run now. If that account hits a usage limit mid-task, it moves to another account of the same choice in the same chat; when none is left, the next choice takes over in a new chat."
+      help={
+        <>
+          <p>It runs on the first choice that has an account able to run now.</p>
+          <p>At a usage limit it moves to another account of the same choice, in the same chat. When none is left, the next choice takes over in a new chat.</p>
+        </>
+      }
       defaultOpen
       sticky
     >
       {config.session.kind === "continue" ? (
         <Callout tone="info">
-          While it continues {config.session.fromNode ? `${config.session.fromNode}'s` : "an earlier"} chat, it runs on that chat's agent, model and account, and
-          on a usage limit it falls back along {config.session.fromNode ? `${config.session.fromNode}'s` : "that block's"} choices — not these.
+          It continues {config.session.fromNode ? `${config.session.fromNode}'s` : "an earlier"} chat, so it runs on that chat's agent and account, not on these.
         </Callout>
       ) : null}
       <FieldAnchor field="config.chain">
@@ -569,23 +536,21 @@ const UnattendedSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) =
           checked={config.autonomyNote}
           onChange={(autonomyNote) => setConfig({ autonomyNote }, "autonomy")}
           label="Tell the agent no one will reply"
-          description="Adds a line to the prompt: no one will answer, so it should decide on its own and finish the task. Questions it asks anyway get an automatic answer: the recommended (or first) option, or “choose yourself”."
+          description="Adds a line to the prompt: decide on your own and finish. A question it asks anyway gets the recommended answer."
         />
         <RootMessages field="config.autonomyNote" />
       </FieldAnchor>
 
-      <ConfigField path="config.whenOnlyWatchLoopsRemain" label="If it finishes but leaves a process running">
+      <ConfigField path="config.whenOnlyWatchLoopsRemain" label="If it leaves a process running">
         <Segmented
-          label="If it finishes but leaves a process running"
-          size="sm"
-          wrap
+          label="If it leaves a process running"
           value={config.whenOnlyWatchLoopsRemain}
           onChange={(whenOnlyWatchLoopsRemain) => setConfig({ whenOnlyWatchLoopsRemain }, "watch")}
           options={[
             {
               id: "finish",
               label: "Treat it as done",
-              description: "When only background processes are left — a dev server, a --watch build — it counts as done after a minute."
+              description: "When only a dev server or a --watch build is left, it counts as done after a minute."
             },
             { id: "wait", label: "Keep waiting", description: "It waits until they end, or until “Stop after” runs out." }
           ]}
@@ -593,51 +558,38 @@ const UnattendedSection: React.FC<{ config: AgentBlockConfig }> = ({ config }) =
       </ConfigField>
 
       <ConfigField path="config.whenAllBurnt" label="If every account is out of quota">
-        <RadioCards<"fail" | "wait-for-reset">
-          ariaLabel="If every account is out of quota"
+        <Segmented<"fail" | "wait-for-reset">
+          label="If every account is out of quota"
           value={burnt.kind}
-          onValue={(kind) => {
-            if (kind === burnt.kind) return;
-            setConfig({ whenAllBurnt: kind === "fail" ? { kind: "fail" } : { kind: "wait-for-reset", maxWaitHours: 6 } }, "burnt");
-          }}
+          onChange={(kind) => setConfig({ whenAllBurnt: kind === "fail" ? { kind: "fail" } : { kind: "wait-for-reset", maxWaitHours: 6 } }, "burnt")}
           options={[
-            { value: "fail", label: "Fail this block", description: "It fails at once, listing every account it tried and why each was passed over." },
-            {
-              value: "wait-for-reset",
-              label: "Wait for quota to refill",
-              description: "It waits for the first account to free up, then carries on. Waiting doesn't count toward “Stop after”.",
-              children:
-                burnt.kind === "wait-for-reset" ? (
-                  <FieldAnchor field="config.whenAllBurnt.maxWaitHours">
-                    <Field label="Wait at most" hint="Counted from its first wait. It fails if no account frees up by then, or when no reset time is known.">
-                      <DurationInput
-                        value={burnt.maxWaitHours}
-                        unit="hours"
-                        units={["hours", "days"]}
-                        min={1}
-                        max={168}
-                        ariaLabel="Wait at most"
-                        onValue={(hours) => {
-                          if (hours !== undefined) setConfig((current) => withMaxWaitHours(current, hours), "burnt-hours");
-                        }}
-                      />
-                    </Field>
-                  </FieldAnchor>
-                ) : null
-            }
+            { id: "fail", label: "Fail the block", description: "It fails at once and lists why each account was passed over." },
+            { id: "wait-for-reset", label: "Wait for quota", description: "It carries on when the first account frees up. The wait doesn't count toward “Stop after”." }
           ]}
         />
+        {burnt.kind === "wait-for-reset" ? (
+          <FieldAnchor field="config.whenAllBurnt.maxWaitHours" className="pt-2">
+            <Field label="Wait at most" hint="It fails if no account frees up by then, or when no reset time is known.">
+              <DurationInput
+                value={burnt.maxWaitHours}
+                unit="hours"
+                units={["hours", "days"]}
+                min={1}
+                max={168}
+                ariaLabel="Wait at most"
+                onValue={(hours) => {
+                  if (hours !== undefined) setConfig((current) => withMaxWaitHours(current, hours), "burnt-hours");
+                }}
+              />
+            </Field>
+          </FieldAnchor>
+        ) : null}
       </ConfigField>
 
       <ConfigField
         path="config.maxMinutes"
         label="Stop after"
-        help={
-          <>
-            <p>Counted from when the block starts; time spent waiting for quota to refill doesn't count.</p>
-            <p>When it runs out, the agent is stopped and the block fails.</p>
-          </>
-        }
+        hint="Then the agent is stopped and the block fails."
         defaultNote={formatMinutes(WORKFLOW_LIMITS.agentMaxMinutes.default)}
       >
         <DurationInput
@@ -663,9 +615,9 @@ export const AgentSettings: React.FC = () => {
   return (
     <>
       <PromptSection config={config} />
-      <AgentReportSection config={config} />
-      <ChatSection config={config} />
       <WhoRunsSection config={config} />
+      <ChatSection config={config} />
+      <AgentReportSection config={config} />
       <UnattendedSection config={config} />
     </>
   );

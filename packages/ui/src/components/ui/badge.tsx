@@ -14,10 +14,12 @@ const TONES: Record<BadgeTone, string> = {
 
 export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   tone?: BadgeTone;
+  /** A small glyph before the text (10–11px). */
+  icon?: React.ReactNode;
 }
 
 /** A short state or count beside a name. One or two words in sentence case, never a sentence. */
-export const Badge: React.FC<BadgeProps> = ({ tone = "neutral", className, ...props }) => (
+export const Badge: React.FC<BadgeProps> = ({ tone = "neutral", icon, className, children, ...props }) => (
   <span
     className={cn(
       "inline-flex h-[1.125rem] min-w-[1.125rem] shrink-0 items-center justify-center gap-1 rounded px-1.5 text-micro font-medium tabular-nums",
@@ -25,5 +27,8 @@ export const Badge: React.FC<BadgeProps> = ({ tone = "neutral", className, ...pr
       className
     )}
     {...props}
-  />
+  >
+    {icon}
+    {children}
+  </span>
 );

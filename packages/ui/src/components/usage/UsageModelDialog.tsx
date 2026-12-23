@@ -1,7 +1,6 @@
 import React from "react";
 
 import { getRegistryIcon } from "../../icons/registry-icons";
-import { cn } from "../../lib/cn";
 import { formatCount, formatPercent, formatTokens, formatUsd, formatUsdTick } from "../../lib/usage-history-format";
 import { Button } from "../ui/button";
 import { Modal, ModalCloseButton } from "../ui/modal";
@@ -41,12 +40,15 @@ const ModelDialogBody: React.FC<{
   onClose: () => void;
   onSetPrice: (model: string) => void;
 }> = ({ detail, periods, resolution, timeZone, onClose, onSetPrice }) => {
-  const stats = [
-    { label: "Cost", value: detail.costUnknown ? "Unpriced" : formatUsd(detail.costUsd), muted: detail.costUnknown },
-    { label: "Tokens", value: formatTokens(detail.processed) },
+  // The cost leads (or the tokens, when no price is known); the rest is its small print.
+  const lead = detail.costUnknown
+    ? { value: formatTokens(detail.processed), unit: "tokens, no known price" }
+    : { value: formatUsd(detail.costUsd), unit: "estimated cost" };
+  const facts = [
+    detail.costUnknown ? null : { label: "Tokens", value: formatTokens(detail.processed) },
     detail.perMillionUsd === null ? null : { label: "Per 1M tokens", value: formatUsd(detail.perMillionUsd) },
     detail.cacheHitRate === null ? null : { label: "Cache hit", value: formatPercent(detail.cacheHitRate) }
-  ].filter((s): s is { label: string; value: string; muted?: boolean } => s !== null);
+  ].filter((fact): fact is { label: string; value: string } => fact !== null);
   const share =
     detail.costShare !== null ? `${formatPercent(detail.costShare)} of cost` : `${formatPercent(detail.tokenShare)} of tokens`;
   const hasSpeed = detail.costBySpeed.fast + detail.costBySpeed.ultrafast > 0;
@@ -57,7 +59,7 @@ const ModelDialogBody: React.FC<{
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="shrink-0">{getRegistryIcon("agent", detail.agent, 18)}</span>
-            <h2 className="min-w-0 text-base font-semibold text-neutral-100 [overflow-wrap:anywhere]">
+            <h2 className="min-w-0 text-read font-medium text-neutral-50 [overflow-wrap:anywhere]">
               {detail.model}
             </h2>
           </div>
@@ -69,24 +71,25 @@ const ModelDialogBody: React.FC<{
         <ModalCloseButton onClose={onClose} />
       </header>
       <div className="flex min-h-0 flex-col gap-7 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5 sm:py-5">
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
-          {stats.map((s) => (
-            <div key={s.label} className="flex min-w-0 flex-col gap-0.5">
-              <dt className="text-xs text-neutral-500">{s.label}</dt>
-              <dd
-                className={cn(
-                  "text-xl font-semibold tabular-nums [overflow-wrap:anywhere] sm:text-2xl",
-                  s.muted ? "text-neutral-500" : "text-neutral-100"
-                )}
-              >
-                {s.value}
-              </dd>
-            </div>
-          ))}
-        </dl>
+        <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+          <p className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+            <span className="text-display font-medium tabular-nums text-neutral-50 [overflow-wrap:anywhere]">{lead.value}</span>
+            <span className="text-ui text-neutral-400">{lead.unit}</span>
+          </p>
+          {facts.length > 0 ? (
+            <dl className="flex flex-wrap gap-x-6 gap-y-2 pb-1">
+              {facts.map((fact) => (
+                <div key={fact.label} className="flex items-baseline gap-1.5 text-ui">
+                  <dt className="text-neutral-500">{fact.label}</dt>
+                  <dd className="tabular-nums text-neutral-200">{fact.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+        </div>
         {/* An unpriced model's cost is unknown, not zero: its trend shows tokens. */}
         <div className="flex flex-col gap-2">
-          <h3 className="text-xs text-neutral-500">
+          <h3 className="text-xs font-medium text-neutral-300">
             {resolution === "hour" ? "Hourly" : "Daily"} {chartNoun}
           </h3>
           <UsageChart
@@ -114,7 +117,7 @@ const ModelDialogBody: React.FC<{
         </div>
       </div>
       {detail.unpricedTokens > 0 ? (
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-neutral-800 bg-neutral-900/60 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-neutral-800 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
           <span className="text-xs text-neutral-400">
             <span className="tabular-nums text-neutral-200">{formatTokens(detail.unpricedTokens)}</span> tokens have no known price
           </span>

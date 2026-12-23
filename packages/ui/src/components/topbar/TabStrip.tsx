@@ -1,10 +1,9 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowRightLeft, ChevronDown, Dot, FolderTree, GitBranch, Globe, ListTodo, MessageCircleQuestion, Monitor, Pencil, PenTool, Trash2, Workflow, X } from "lucide-react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, MessageCircleQuestion, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "../../lib/cn";
 import { shortAccountLabel } from "../../lib/account-label";
-import { getRegistryIcon } from "../../icons";
-import { AdaptiveMenu, ConfirmDialog, DropdownItem, DropdownLabel } from "../ui";
+import { AdaptiveMenu, Badge, ConfirmDialog, DropdownItem, Glide } from "../ui";
 import { LONG_PRESS_SURFACE, useLongPress } from "../../hooks/use-long-press";
 import { ContextMenu, type ContextMenuItem } from "../ui/context-menu";
 import { SessionStatusDot } from "../ui/session-status-dot";
@@ -12,17 +11,18 @@ import { LimitedMarker } from "../ui/limited-marker";
 import { isLegacyAgentTerminal } from "../../lib/session-kind";
 import { WorkflowChip } from "../workflows/WorkflowChip";
 import { LineageMark } from "../agent-chat/LineageMark";
-import { desktopTabTitle } from "../../lib/desktop-state";
 import { delegatesNeedingInput } from "../../lib/agent-chat/delegates.logic";
 import {
   isSessionTab,
   tabSession,
   useActiveTabId,
   useAppStore,
+  useCurrentContext,
   useProjectTabs,
-  useThreadUnread,
   type ProjectTab
 } from "../../store/app";
+import { canRenameTab, tabIcon, tabTitle, TabUnreadMark, useTabActions } from "./tab-parts";
+import { useTabMotion } from "./use-tab-motion";
 
 /**
  * A forked or delegated chat's mark (thread lineage, spec 2026-10-14 §6),
@@ -58,28 +58,6 @@ const TabDelegateAttentionMark: React.FC<{ sessionId: string }> = ({ sessionId }
   );
 };
 
-/**
- * The unread mark: this client has not looked at the tab since its latest turn
- * finished (§7.7). Deliberately separate from the status dot — needs-attention
- * is the daemon's ladder and is spent on three colours; unread is a private
- * reading mark and gets none of them.
- *
- * Its own component so only this tab re-renders when the mark flips.
- */
-const TabUnreadMark: React.FC<{ sessionId: string }> = ({ sessionId }) => {
-  const unread = useThreadUnread(sessionId);
-  if (!unread) {
-    return null;
-  }
-  return (
-    <span
-      aria-label="Unread"
-      title="Finished since you last looked"
-      className="h-1.5 w-1.5 shrink-0 rounded-full bg-neutral-300"
-    />
-  );
-};
-
 /** Small inline editor shown in place of a tab label while renaming. */
 const TabRenameInput: React.FC<{
   initial: string;
@@ -105,43 +83,10 @@ const TabRenameInput: React.FC<{
         }
       }}
       aria-label="Tab name"
-      className="h-5 w-[120px] rounded bg-neutral-900 px-1 text-xs text-neutral-100 outline-none ring-1 ring-neutral-600 focus:ring-neutral-400 coarse:h-7 max-sm:text-base"
+      className="h-6 w-36 rounded bg-neutral-900 px-1.5 text-ui text-neutral-50 outline-none ring-1 ring-accent coarse:h-8 max-sm:text-base"
     />
   );
 };
-
-/** A tab's label as the strip shows it. */
-function tabTitle(tab: ProjectTab): string {
-  return isSessionTab(tab)
-    ? tab.session.title
-    : tab.type === "browser"
-      ? tab.browser.title || "Browser"
-      : tab.type === "desktop"
-        ? desktopTabTitle(tab.desktop)
-        : tab.title;
-}
-
-/** A tab's icon at `size` px. */
-function tabIcon(tab: ProjectTab, size: number): React.ReactNode {
-  const session = tabSession(tab);
-  return session ? (
-    getRegistryIcon(session.kind, session.refId, size)
-  ) : tab.type === "git" ? (
-    <GitBranch size={size} />
-  ) : tab.type === "todo" ? (
-    <ListTodo size={size} />
-  ) : tab.type === "workflow" ? (
-    <Workflow size={size} />
-  ) : tab.type === "whiteboard" ? (
-    <PenTool size={size} />
-  ) : tab.type === "browser" ? (
-    <Globe size={size} />
-  ) : tab.type === "desktop" ? (
-    <Monitor size={size} />
-  ) : (
-    <FolderTree size={size} />
-  );
-}
 
 /** Px of fade at a scrolled edge: there are more tabs that way. */
 const EDGE_FADE = 20;
@@ -155,7 +100,11 @@ function useScrollEdges(node: HTMLDivElement | null, count: number): { start: bo
   const update = useCallback(() => {
     if (!node) return;
     const start = node.scrollLeft > 1;
-    const end = node.scrollLeft + node.clientWidth < node.scrollWidth - 1;
+    // The list's own box, not `scrollWidth`: a tab or selection still travelling
+    // to its place reaches past the end without anything being hidden there.
+    const list = node.firstElementChild as HTMLElement | null;
+    const width = list ? list.offsetLeft - node.offsetLeft + list.offsetWidth : 0;
+    const end = node.scrollLeft + node.clientWidth < width - 1;
     setEdges((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
   }, [node]);
   useLayoutEffect(() => {
@@ -191,23 +140,23 @@ const AllTabsMenu: React.FC<{ tabs: readonly ProjectTab[]; activeTabId: string |
       <span
         aria-label={`All tabs (${tabs.length})`}
         title={`All tabs (${tabs.length})`}
-        className="flex h-7 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-micro font-medium tabular-nums text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-9 coarse:px-2"
+        className="flex h-7 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium tabular-nums text-neutral-400 transition-colors duration-150 can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-100 coarse:h-10 coarse:px-2.5"
       >
         {tabs.length}
         <ChevronDown size={13} aria-hidden />
       </span>
     }
   >
-    <DropdownLabel>Tabs</DropdownLabel>
     {tabs.map((tab) => {
       const session = tabSession(tab);
       const title = tabTitle(tab);
       return (
         <DropdownItem
           key={tab.id}
-          icon={<span className="flex h-4 w-4 items-center justify-center text-neutral-500">{tabIcon(tab, 14)}</span>}
+          icon={tabIcon(tab, 14)}
           title={title}
-          className={cn(tab.id === activeTabId && "bg-neutral-800/60 text-neutral-50")}
+          aria-current={tab.id === activeTabId ? "page" : undefined}
+          className={cn(tab.id === activeTabId && "bg-neutral-800 text-neutral-50")}
           onClick={() => onPick(tab.id)}
         >
           <span className="flex min-w-0 items-center gap-2">
@@ -228,27 +177,43 @@ const AllTabsMenu: React.FC<{ tabs: readonly ProjectTab[]; activeTabId: string |
 );
 
 /**
+ * The chosen tab's shape, gliding along the pane's top edge: the pane's own
+ * colour and hairline, open at the foot and flared into it, so the tab and
+ * what it shows are one surface. It covers the pane's 1px border (the strip
+ * hangs that much over it).
+ */
+const TAB_SHAPE = cn(
+  "rounded-b-none rounded-t-lg border border-b-0 border-neutral-800 bg-neutral-950",
+  "before:absolute before:-left-2 before:bottom-0 before:h-2 before:w-2 before:rounded-br-lg before:border-b before:border-r before:border-neutral-800 before:shadow-[3px_3px_0_2px_rgb(var(--n-950))]",
+  "after:absolute after:-right-2 after:bottom-0 after:h-2 after:w-2 after:rounded-bl-lg after:border-b after:border-l after:border-neutral-800 after:shadow-[-3px_3px_0_2px_rgb(var(--n-950))]"
+);
+
+/** The narrowest a title gets before the strip scrolls instead, in characters. */
+const MIN_TITLE_CHARS = 7;
+
+/**
  * Tabs for the current project — daemon sessions (drag/rename) plus file tabs.
  *
- * However many tabs there are, the strip keeps to the room it is given: it
- * scrolls sideways (a vertical wheel scrolls it too), fades the edge where
- * tabs hide, keeps the active tab in view, and offers every tab in one menu
- * while any is out of sight. Tabs are a keyboard tablist (←/→, Home/End,
- * Enter; F2 renames, Delete closes); a long press opens a tab's menu on touch,
- * and the active tab's close button stays visible where nothing can hover.
+ * The active tab opens into the pane below; the shape glides to whichever is
+ * chosen. However many tabs there are, the strip keeps to the room it is
+ * given: tabs give up width first, then it scrolls sideways (a vertical wheel
+ * scrolls it too), fades the edge where tabs hide, keeps the active tab in
+ * view, and offers every tab in one menu while any is out of sight. Tabs are a
+ * keyboard tablist (←/→, Home/End, Enter; F2 renames, Delete closes); a middle
+ * click closes one; a long press opens a tab's menu on touch. Status and close
+ * share one place at the tab's end, so pointing at a tab never moves another;
+ * where nothing can hover, the active tab shows both.
  */
 export const TabStrip: React.FC = () => {
   const tabs = useProjectTabs();
   const activeTabId = useActiveTabId();
+  const contextKey = useCurrentContext()?.key;
   const activateTab = useAppStore((s) => s.activateTab);
   const requestCloseTab = useAppStore((s) => s.requestCloseTab);
-  const revealInFileBrowser = useAppStore((s) => s.revealInFileBrowser);
   const renameTab = useAppStore((s) => s.renameTab);
   const renameTodo = useAppStore((s) => s.renameTodo);
   const deleteTodo = useAppStore((s) => s.deleteTodo);
   const reorderTabs = useAppStore((s) => s.reorderTabs);
-  const markTabUnread = useAppStore((s) => s.markTabUnread);
-  const requestContinueIn = useAppStore((s) => s.requestContinueIn);
   const agentAccounts = useAppStore((s) => s.agentAccounts);
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -258,7 +223,12 @@ export const TabStrip: React.FC = () => {
   const [confirmDelete, setConfirmDelete] = useState<{ todoId: string; name: string } | null>(null);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const edges = useScrollEdges(scroller, tabs.length);
-  const tabRefs = useRef(new Map<string, HTMLDivElement>());
+  const tabRefs = useRef(new Map<string, HTMLElement>());
+  const ids = useMemo(() => tabs.map((tab) => tab.id), [tabs]);
+  useTabMotion(ids, tabRefs);
+
+  const startRename = useCallback((tab: ProjectTab) => setEditingId(tab.id), []);
+  const tabActions = useTabActions({ onRename: startRename, onDeleteTodo: setConfirmDelete });
 
   // A long press opens the pressed tab's menu, as a right click does.
   const press = useLongPress((point, target) => {
@@ -269,10 +239,16 @@ export const TabStrip: React.FC = () => {
 
   // The active tab is always on screen: a tab opened at the end of a long
   // strip, or picked from the overflow menu, scrolls into view.
+  // So does the one a narrower strip (a resized window, an opened panel) would hide.
   useEffect(() => {
-    if (!activeTabId) return;
-    tabRefs.current.get(activeTabId)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeTabId, tabs.length]);
+    if (!activeTabId || !scroller) return undefined;
+    const show = () => tabRefs.current.get(activeTabId)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    show();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(show);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [activeTabId, tabs.length, scroller]);
 
   if (tabs.length === 0) {
     return null;
@@ -302,249 +278,235 @@ export const TabStrip: React.FC = () => {
     next.splice(to, 0, sessionIds[from]);
     void reorderTabs(next);
   };
+  // A dragged tab lands past the one it is dropped on when it comes from its left.
+  const dropsAfter = dragId !== null && overId !== null && sessionIds.indexOf(dragId) < sessionIds.indexOf(overId);
 
-  const menuItems = (tab: ProjectTab): ContextMenuItem[] => {
-    if (isSessionTab(tab)) {
-      return [
-        { label: "Rename", icon: <Pencil size={13} />, onClick: () => setEditingId(tab.id) },
-        // Unread is a per-device reading mark, not the daemon's attention state
-        // (§7.7), so it is offered only where there is a turn to have missed.
-        ...(tab.type === "agent-chat" && tab.session.latestTurn?.completedAt
-          ? [
-              {
-                label: "Mark unread",
-                icon: <Dot size={13} />,
-                onClick: () => markTabUnread(tab.id)
-              }
-            ]
-          : []),
-        // Thread lineage §6: the whole conversation forked onto another agent, model or account;
-        // the chat's own view opens the picker. Offered once there is a conversation to carry.
-        ...(tab.type === "agent-chat" && tab.session.latestTurn
-          ? [
-              {
-                label: "Continue in another agent…",
-                icon: <ArrowRightLeft size={13} />,
-                onClick: () => requestContinueIn(tab.id)
-              }
-            ]
-          : []),
-        { label: "Close", icon: <X size={13} />, danger: true, onClick: () => void requestCloseTab(tab.id) }
-      ];
-    }
-    if (tab.type === "todo") {
-      return [
-        { label: "Rename", icon: <Pencil size={13} />, onClick: () => setEditingId(tab.id) },
-        {
-          label: "Delete list",
-          icon: <Trash2 size={13} />,
-          danger: true,
-          onClick: () => setConfirmDelete({ todoId: tab.todoId, name: tab.title })
-        },
-        { label: "Close", icon: <X size={13} />, onClick: () => void requestCloseTab(tab.id) }
-      ];
-    }
-    if (tab.type === "whiteboard") {
-      return [
-        { label: "Show in Files", icon: <FolderTree size={13} />, onClick: () => revealInFileBrowser(tab.path) },
-        { label: "Close", icon: <X size={13} />, danger: true, onClick: () => void requestCloseTab(tab.id) }
-      ];
-    }
-    return [{ label: "Close", icon: <X size={13} />, danger: true, onClick: () => void requestCloseTab(tab.id) }];
-  };
+  const menuItems = (tab: ProjectTab): ContextMenuItem[] => [
+    ...tabActions(tab),
+    { label: "Close", icon: <X size={14} />, danger: tab.type !== "todo", onClick: () => void requestCloseTab(tab.id) }
+  ];
 
   const fade = edges.start || edges.end
     ? `linear-gradient(to right, ${edges.start ? "transparent" : "black"} 0, black ${EDGE_FADE}px, black calc(100% - ${EDGE_FADE}px), ${edges.end ? "transparent" : "black"} 100%)`
     : undefined;
 
   return (
-    <div className="app-no-drag flex min-w-0 items-center gap-1">
-    <div
-      ref={setScroller}
-      role="tablist"
-      aria-label="Tabs"
-      {...press}
-      onWheel={(event) => {
-        // A mouse wheel has no sideways axis: let it scroll the strip.
-        if (scroller && Math.abs(event.deltaY) > Math.abs(event.deltaX)) scroller.scrollLeft += event.deltaY;
-      }}
-      style={fade ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
-      className={cn(
-        "flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain py-1",
-        "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-        LONG_PRESS_SURFACE
-      )}
-    >
-      {tabs.map((tab) => {
-        const active = tab.id === activeTabId;
-        const session = tabSession(tab);
-        const isSession = session !== null;
-        const canRename = isSession || tab.type === "todo";
-        const accountId = session?.accountId;
-        const accountLabel = accountId
-          ? shortAccountLabel(agentAccounts?.accounts.find((a) => a.id === accountId)?.label)
-          : undefined;
-        // A pre-chat agent terminal still reattaches until its tab is closed
-        // (§5.2 migration), so it says so rather than being mistaken for a chat
-        // tab that failed to render. Nothing creates one any more.
-        const legacy = session !== null && isLegacyAgentTerminal(session);
-        const editing = editingId === tab.id;
-        const title = tabTitle(tab);
-        const icon = tabIcon(tab, 13);
-        return (
-          <div
-            key={tab.id}
-            ref={(node) => {
-              if (node) tabRefs.current.set(tab.id, node);
-              else tabRefs.current.delete(tab.id);
-            }}
-            data-tab-id={tab.id}
-            role="tab"
-            aria-selected={active}
-            tabIndex={tab.id === focusableId ? 0 : -1}
-            title={title}
-            draggable={isSession && !editing}
-            onClick={() => activateTab(tab.id)}
-            onDoubleClick={() => canRename && setEditingId(tab.id)}
-            onKeyDown={(event) => {
-              if (editing || event.target !== event.currentTarget) return;
-              const at = tabs.indexOf(tab);
-              if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-                event.preventDefault();
-                focusTab(at + (event.key === "ArrowRight" ? 1 : -1));
-              } else if (event.key === "Home" || event.key === "End") {
-                event.preventDefault();
-                focusTab(event.key === "Home" ? 0 : tabs.length - 1);
-              } else if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                activateTab(tab.id);
-              } else if (event.key === "F2" && canRename) {
-                event.preventDefault();
-                setEditingId(tab.id);
-              } else if (event.key === "Delete") {
-                event.preventDefault();
-                void requestCloseTab(tab.id);
-              } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-                event.preventDefault();
-                const r = event.currentTarget.getBoundingClientRect();
-                setMenu({ x: r.left, y: r.bottom + 4, tab });
-              }
-            }}
-            onDragStart={() => isSession && setDragId(tab.id)}
-            onDragEnd={() => {
-              setDragId(null);
-              setOverId(null);
-            }}
-            onDragOver={(event) => {
-              if (isSession && dragId) {
-                event.preventDefault();
-                if (overId !== tab.id) setOverId(tab.id);
-              }
-            }}
-            onDrop={(event) => {
-              if (isSession && dragId) {
-                event.preventDefault();
-                drop(tab.id);
-              }
-            }}
-            className={cn(
-              "group flex h-7 max-w-[15rem] shrink-0 items-center gap-1.5 rounded-md pl-2 pr-1 text-xs coarse:h-9",
-              "transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent",
-              editing ? "cursor-text" : "cursor-pointer",
-              dragId === tab.id && "opacity-50",
-              overId === tab.id && dragId !== tab.id && "ring-1 ring-neutral-500",
-              active
-                ? "bg-neutral-800 text-neutral-100"
-                : "text-neutral-400 hover:bg-neutral-800/60 hover:text-neutral-200"
-            )}
-          >
-            <span className="shrink-0 text-neutral-500">{icon}</span>
-            {tab.type === "desktop" && tab.desktop.box ? (
-              // boxes: this desktop runs in the project's VM.
-              <span
-                title={tab.desktop.box.connected ? "Runs in the project's VM" : "Runs in the project's VM — not connected right now"}
-                className={cn(
-                  "rounded px-1 text-micro font-medium leading-4",
-                  tab.desktop.box.connected ? "bg-neutral-700/70 text-neutral-300" : "bg-warn-soft/40 text-warn"
-                )}
-              >
-                VM
-              </span>
-            ) : null}
-            {tab.type === "agent-chat" ? <TabLineageMark session={session} /> : null}
-            {tab.type === "agent-chat" ? <TabUnreadMark sessionId={tab.id} /> : null}
-            {editing ? (
-              <TabRenameInput
-                initial={title}
-                onSubmit={(value) => {
-                  setEditingId(null);
-                  if (value.trim() !== title) {
-                    if (tab.type === "todo") {
-                      void renameTodo(tab.todoId, value);
-                    } else if (isSession) {
-                      void renameTab(tab.id, value);
-                    }
+    <div className="app-no-drag relative z-[1] -mb-px flex min-w-0 items-center gap-0.5 self-stretch">
+      <div
+        ref={setScroller}
+        {...press}
+        onWheel={(event) => {
+          // A mouse wheel has no sideways axis: let it scroll the strip.
+          if (scroller && Math.abs(event.deltaY) > Math.abs(event.deltaX)) scroller.scrollLeft += event.deltaY;
+        }}
+        style={fade ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
+        className={cn(
+          "flex h-full min-w-0 overflow-x-auto overflow-y-hidden overscroll-x-contain px-2 pt-[5px]",
+          "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          LONG_PRESS_SURFACE
+        )}
+      >
+        {/* Remounted per project: another project's tabs are not these ones moved. */}
+        <div key={contextKey} role="tablist" aria-label="Tabs" className="relative flex h-full items-stretch gap-0.5">
+          <Glide
+            active={tabs.some((tab) => tab.id === activeTabId) ? `${activeTabId} ${ids.join(" ")}` : null}
+            className={TAB_SHAPE}
+          />
+          {tabs.map((tab, index) => {
+            const active = tab.id === activeTabId;
+            const session = tabSession(tab);
+            const isSession = session !== null;
+            const canRename = canRenameTab(tab);
+            const accountId = session?.accountId;
+            const accountLabel = accountId
+              ? shortAccountLabel(agentAccounts?.accounts.find((a) => a.id === accountId)?.label)
+              : undefined;
+            // A pre-chat agent terminal still reattaches until its tab is closed
+            // (§5.2 migration), so it says so rather than being mistaken for a chat
+            // tab that failed to render. Nothing creates one any more.
+            const legacy = session !== null && isLegacyAgentTerminal(session);
+            const editing = editingId === tab.id;
+            const title = tabTitle(tab);
+            return (
+              <div
+                key={tab.id}
+                ref={(node) => {
+                  if (node) tabRefs.current.set(tab.id, node);
+                  else tabRefs.current.delete(tab.id);
+                }}
+                data-tab-id={tab.id}
+                data-glide={active ? "" : undefined}
+                role="tab"
+                aria-selected={active}
+                tabIndex={tab.id === focusableId ? 0 : -1}
+                title={title}
+                draggable={isSession && !editing}
+                onClick={() => activateTab(tab.id)}
+                onDoubleClick={() => canRename && setEditingId(tab.id)}
+                onMouseDown={(event) => {
+                  // No autoscroll cursor: a middle click closes the tab.
+                  if (event.button === 1) event.preventDefault();
+                }}
+                onAuxClick={(event) => {
+                  if (event.button !== 1) return;
+                  event.preventDefault();
+                  void requestCloseTab(tab.id);
+                }}
+                onKeyDown={(event) => {
+                  if (editing || event.target !== event.currentTarget) return;
+                  if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+                    event.preventDefault();
+                    focusTab(index + (event.key === "ArrowRight" ? 1 : -1));
+                  } else if (event.key === "Home" || event.key === "End") {
+                    event.preventDefault();
+                    focusTab(event.key === "Home" ? 0 : tabs.length - 1);
+                  } else if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    activateTab(tab.id);
+                  } else if (event.key === "F2" && canRename) {
+                    event.preventDefault();
+                    setEditingId(tab.id);
+                  } else if (event.key === "Delete") {
+                    event.preventDefault();
+                    void requestCloseTab(tab.id);
+                  } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                    event.preventDefault();
+                    const r = event.currentTarget.getBoundingClientRect();
+                    setMenu({ x: r.left, y: r.bottom + 4, tab });
                   }
                 }}
-                onCancel={() => setEditingId(null)}
-              />
-            ) : (
-              <span className="min-w-0 max-w-[140px] truncate">{title}</span>
-            )}
-            {legacy ? (
-              <span
-                className="ml-1 shrink-0 rounded bg-neutral-800 px-1 text-micro text-neutral-500"
-                title="A pre-chat agent terminal. It keeps running until you close it; new agent tabs open as chat."
+                onDragStart={() => isSession && setDragId(tab.id)}
+                onDragEnd={() => {
+                  setDragId(null);
+                  setOverId(null);
+                }}
+                onDragOver={(event) => {
+                  if (isSession && dragId) {
+                    event.preventDefault();
+                    if (overId !== tab.id) setOverId(tab.id);
+                  }
+                }}
+                onDrop={(event) => {
+                  if (isSession && dragId) {
+                    event.preventDefault();
+                    drop(tab.id);
+                  }
+                }}
+                className={cn(
+                  // The foot's 6px keep the label on the bar's centre line while the shape reaches the pane.
+                  "group relative isolate flex max-w-[16rem] shrink scroll-mx-6 items-center gap-1.5 pb-1.5 pl-2.5 pr-1.5 text-ui",
+                  "transition-[color,opacity] duration-150 focus:outline-none",
+                  // What hover and focus light up: a pill around the label, never the tab's own shape.
+                  "before:absolute before:inset-x-0.5 before:bottom-[9px] before:top-[3px] before:-z-10 before:rounded-md before:transition-colors before:duration-150",
+                  "focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-accent",
+                  editing ? "shrink-0 cursor-text" : "cursor-pointer",
+                  dragId === tab.id && "opacity-40",
+                  active
+                    ? "text-neutral-50"
+                    : "text-neutral-400 can-hover:hover:text-neutral-100 can-hover:hover:before:bg-neutral-800/70"
+                )}
               >
-                legacy terminal
-              </span>
-            ) : null}
-            <WorkflowChip session={session} className="ml-1" />
-            {accountLabel ? (
-              <span className="ml-1 max-w-[6rem] shrink-0 truncate rounded bg-neutral-800 px-1 text-micro text-neutral-400" title={accountLabel}>
-                {accountLabel}
-              </span>
-            ) : null}
-            <LimitedMarker session={session} className="ml-1" />
-            {tab.type === "agent-chat" ? <TabDelegateAttentionMark sessionId={tab.id} /> : null}
-            {session ? (
-              <SessionStatusDot
-                sessionId={tab.id}
-                status={session.status}
-                backgroundLiveness={session.backgroundLiveness}
-                goal={session.goal}
-                className="ml-0.5"
-              />
-            ) : null}
-            <button
-              type="button"
-              aria-label={`Close ${title}`}
-              title="Close tab"
-              tabIndex={-1}
-              onClick={(event) => {
-                event.stopPropagation();
-                void requestCloseTab(tab.id);
-              }}
-              className={cn(
-                "flex h-4 w-4 shrink-0 items-center justify-center rounded text-neutral-500 transition-[opacity,background-color,color] duration-150 hover:bg-neutral-700 hover:text-neutral-100 coarse:-mr-0.5 coarse:h-8 coarse:w-8",
-                // Hover reveals it where a pointer can hover; the active tab always
-                // shows its own, and nothing hides it where nothing can hover.
-                active
-                  ? "opacity-100"
-                  : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 no-hover:hidden"
-              )}
-            >
-              <X size={12} />
-            </button>
-          </div>
-        );
-      })}
-    </div>
+                {overId === tab.id && dragId !== tab.id && (
+                  <span
+                    aria-hidden
+                    className={cn("absolute bottom-[9px] top-[3px] w-0.5 rounded-full bg-accent", dropsAfter ? "-right-0.5" : "-left-0.5")}
+                  />
+                )}
+                <span className={cn("shrink-0 transition-opacity duration-150", !active && "opacity-80 group-hover:opacity-100")}>
+                  {tabIcon(tab, 14)}
+                </span>
+                {tab.type === "desktop" && tab.desktop.box ? (
+                  // boxes: this desktop runs in the project's VM.
+                  <Badge
+                    tone={tab.desktop.box.connected ? "neutral" : "warn"}
+                    title={tab.desktop.box.connected ? "Runs in the project's VM" : "Runs in the project's VM — not connected right now"}
+                  >
+                    VM
+                  </Badge>
+                ) : null}
+                {tab.type === "agent-chat" ? <TabLineageMark session={session} /> : null}
+                {tab.type === "agent-chat" ? <TabUnreadMark sessionId={tab.id} /> : null}
+                {editing ? (
+                  <TabRenameInput
+                    initial={title}
+                    onSubmit={(value) => {
+                      setEditingId(null);
+                      if (value.trim() !== title) {
+                        if (tab.type === "todo") {
+                          void renameTodo(tab.todoId, value);
+                        } else if (isSession) {
+                          void renameTab(tab.id, value);
+                        }
+                      }
+                    }}
+                    onCancel={() => setEditingId(null)}
+                  />
+                ) : (
+                  // A grid, for its two natural widths: the whole title while there is
+                  // room, a few characters of it when the strip must squeeze.
+                  <span
+                    className="grid shrink"
+                    style={{ gridTemplateColumns: `minmax(${Math.min(title.length, MIN_TITLE_CHARS)}ch, max-content)` }}
+                  >
+                    <span className="truncate">{title}</span>
+                  </span>
+                )}
+                {legacy ? (
+                  <Badge title="A pre-chat agent terminal. It keeps running until you close it; new agent tabs open as chat.">
+                    Legacy terminal
+                  </Badge>
+                ) : null}
+                <WorkflowChip session={session} />
+                {accountLabel ? (
+                  <span className="max-w-[6rem] shrink-0 truncate text-xs text-neutral-500" title={`Account: ${accountLabel}`}>
+                    {accountLabel}
+                  </span>
+                ) : null}
+                <LimitedMarker session={session} />
+                {tab.type === "agent-chat" ? <TabDelegateAttentionMark sessionId={tab.id} /> : null}
+                <span className="relative flex h-5 min-w-5 shrink-0 items-center justify-center">
+                  {session ? (
+                    <span className="inline-flex transition-opacity duration-150 can-hover:group-hover:opacity-0 can-hover:group-focus-visible:opacity-0">
+                      <SessionStatusDot
+                        sessionId={tab.id}
+                        status={session.status}
+                        backgroundLiveness={session.backgroundLiveness}
+                        goal={session.goal}
+                      />
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    aria-label={`Close ${title}`}
+                    title="Close tab"
+                    tabIndex={-1}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void requestCloseTab(tab.id);
+                    }}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    className={cn(
+                      "flex h-5 w-5 shrink-0 items-center justify-center rounded text-neutral-400 transition-[opacity,background-color,color] duration-150",
+                      "can-hover:absolute can-hover:right-0 can-hover:top-0 can-hover:hover:bg-neutral-700 can-hover:hover:text-neutral-50 active:bg-neutral-700",
+                      "coarse:h-8 coarse:w-8",
+                      // Nothing else is shown there: an active tab without a status keeps its close in view.
+                      active && !session ? "opacity-100" : "can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-visible:opacity-100",
+                      !active && "no-hover:hidden"
+                    )}
+                  >
+                    <X size={13} />
+                  </button>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
       {(edges.start || edges.end) && (
         <AllTabsMenu tabs={tabs} activeTabId={activeTabId} onPick={(id) => activateTab(id)} />
       )}
       {menu && (
-        <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.tab)} onClose={() => setMenu(null)} />
+        <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.tab)} title={tabTitle(menu.tab)} onClose={() => setMenu(null)} />
       )}
       <ConfirmDialog
         open={confirmDelete !== null}

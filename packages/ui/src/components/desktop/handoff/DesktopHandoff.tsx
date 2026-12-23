@@ -36,7 +36,10 @@ import {
   type DesktopActionRing
 } from "../../../lib/desktops/handoff.logic";
 import { useAppStore } from "../../../store/app";
+import { Button } from "../../ui/button";
 import { Dropdown } from "../../ui/dropdown";
+import { ControlPill } from "../ControlPill";
+import { ToolbarTrigger } from "../DesktopToolbar";
 import { DesktopActionLogPanel } from "./DesktopActionLog";
 import { DesktopAgentOverlay } from "./DesktopAgentOverlay";
 import { canvasShowsWholeDisplay, clientToBox, mapDisplayPoint, unionRect, type Rect, type ViewPoint } from "./overlay.logic";
@@ -193,44 +196,20 @@ export function useDesktopHandoff(targets: DesktopHandoffTargets, desktop: Deskt
 // Toolbar
 // ---------------------------------------------------------------------------
 
-function ControlPill({ handoff, narrow }: { handoff: DesktopHandoff; narrow: boolean }) {
+function HandoffPill({ handoff, fill = false }: { handoff: DesktopHandoff; fill?: boolean }) {
   const pill = desktopControlPill(handoff.control);
   if (!pill) return null;
-  const agent = pill.tone === "agent";
-  const short = agent ? (handoff.control?.actor?.label ?? "Agent") : "You";
   return (
-    <div
-      className={cn(
-        "inline-flex h-7 min-w-0 max-w-[18rem] shrink items-center gap-1.5 rounded-full py-0.5 pl-2 pr-0.5 text-micro ring-1 coarse:h-9",
-        agent ? "bg-warn-500/10 text-warn ring-warn-500/35" : "bg-neutral-800/70 text-neutral-200 ring-neutral-700/70"
-      )}
-      role="status"
-      data-controller={pill.tone}
-      title={pill.text}
-    >
-      <span aria-hidden className="relative flex h-2 w-2 shrink-0">
-        {agent ? <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-warn opacity-60 motion-reduce:animate-none" /> : null}
-        <span className={cn("relative inline-flex h-2 w-2 rounded-full", agent ? "bg-warn" : "bg-info")} />
-      </span>
-      <span className="min-w-0 truncate font-medium">{narrow ? short : pill.text}</span>
-      <button
-        type="button"
-        disabled={handoff.busy}
-        aria-label={pill.action.ariaLabel}
-        onClick={() => handoff.changeControl(pill.action.controller)}
-        className={cn(
-          "shrink-0 rounded-full px-2 py-0.5 text-micro font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 coarse:px-3 coarse:py-1.5",
-          agent ? "bg-warn/90 text-neutral-950 hover:bg-warn" : "bg-neutral-700 text-neutral-100 hover:bg-neutral-600"
-        )}
-      >
-        {pill.action.label}
-      </button>
-    </div>
+    <ControlPill
+      tone={pill.tone}
+      text={pill.text}
+      action={pill.action}
+      busy={handoff.busy}
+      fill={fill}
+      onAction={() => handoff.changeControl(pill.action.controller)}
+    />
   );
 }
-
-const TRIGGER_CLASS =
-  "relative inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 coarse:h-10 coarse:w-10";
 
 function ActivityButton({ handoff }: { handoff: DesktopHandoff }) {
   const badge = unseenBadge(handoff.ring.unseen);
@@ -242,16 +221,16 @@ function ActivityButton({ handoff }: { handoff: DesktopHandoff }) {
       align="right"
       width="w-[22rem]"
       focusOnOpen
-      triggerClassName="shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+      triggerClassName="shrink-0 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       trigger={
-        <span className={TRIGGER_CLASS} title={label} aria-label={label}>
-          <ListTree size={14} />
+        <ToolbarTrigger label={label}>
+          <ListTree size={15} />
           {badge ? (
-            <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-warn px-[3px] text-micro font-semibold leading-none text-neutral-950 tabular-nums">
+            <span className="absolute right-0 top-0 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-neutral-200 px-[3px] text-micro font-medium leading-none text-neutral-950 tabular-nums">
               {badge}
             </span>
           ) : null}
-        </span>
+        </ToolbarTrigger>
       }
     >
       <DesktopActionLogPanel desktopId={handoff.desktop.id} entries={handoff.ring.entries} loaded={handoff.ring.loaded} />
@@ -259,47 +238,56 @@ function ActivityButton({ handoff }: { handoff: DesktopHandoff }) {
   );
 }
 
-function SizeLock({ handoff, narrow }: { handoff: DesktopHandoff; narrow: boolean }) {
+/** The agent set the display's size and keeps it: a lock beside the View menu, its reason a click (or a hover) away. */
+function SizeLock({ handoff }: { handoff: DesktopHandoff }) {
   const notice = sizeLockNotice(handoff.control);
   if (!notice) return null;
-  if (narrow) {
-    // Only the icon fits: a tap opens the notice (a touch has no hover title).
-    return (
-      <Dropdown
-        role="dialog"
-        ariaLabel="Display size locked"
-        align="right"
-        width="w-64"
-        triggerClassName="shrink-0 rounded-md focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
-        trigger={
-          <span role="note" aria-label={notice} title={notice} className="inline-flex h-7 w-7 shrink-0 items-center justify-center text-neutral-500 coarse:h-10 coarse:w-10">
-            <Lock size={13} aria-hidden />
-          </span>
-        }
-      >
-        <p className="flex items-start gap-2 p-2 text-xs text-neutral-300">
-          <Lock size={12} aria-hidden className="mt-0.5 shrink-0 text-neutral-500" />
-          <span className="min-w-0">{notice}</span>
-        </p>
-      </Dropdown>
-    );
-  }
   return (
-    <span role="note" title={notice} className="inline-flex h-7 min-w-0 shrink items-center gap-1 truncate px-1 text-micro text-neutral-500">
-      <Lock size={12} aria-hidden className="shrink-0" />
-      <span className="truncate">{notice}</span>
-    </span>
+    <Dropdown
+      role="dialog"
+      ariaLabel="Display size locked"
+      align="right"
+      width="w-64"
+      triggerClassName="shrink-0 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      trigger={
+        <ToolbarTrigger label={notice} className="text-neutral-500">
+          <Lock size={14} aria-hidden />
+        </ToolbarTrigger>
+      }
+    >
+      <div className="p-2 text-xs">
+        <p className="font-medium text-neutral-200">{notice}</p>
+        <p className="mt-1 text-neutral-400">The display keeps the size the agent works in. Take over to fit it to this tab again.</p>
+      </div>
+    </Dropdown>
   );
 }
 
 /** The toolbar's handoff controls, shown only once someone controls the desktop or agents acted on it. */
 export function DesktopHandoffControls({ handoff, narrow }: { handoff: DesktopHandoff; narrow: boolean }): React.ReactElement | null {
   if (!desktopHasHandoff(handoff.control, handoff.ring)) return null;
+  if (narrow) {
+    // A phone's bar is full: who controls the desktop gets a row of its own under it.
+    return (
+      <div
+        className={cn(
+          "flex shrink-0 items-center gap-0.5 border-b border-neutral-800/70 px-1.5 py-1",
+          !handoff.control && "justify-end"
+        )}
+        data-desktop-toolbar=""
+        data-desktop-handoff=""
+      >
+        <HandoffPill handoff={handoff} fill />
+        <SizeLock handoff={handoff} />
+        <ActivityButton handoff={handoff} />
+      </div>
+    );
+  }
   return (
-    <div className="flex min-w-0 shrink items-center gap-1" data-desktop-handoff="">
-      <ControlPill handoff={handoff} narrow={narrow} />
+    <div className="mx-0.5 flex min-w-0 shrink items-center gap-0.5" data-desktop-handoff="">
+      <HandoffPill handoff={handoff} />
       <ActivityButton handoff={handoff} />
-      <SizeLock handoff={handoff} narrow={narrow} />
+      <SizeLock handoff={handoff} />
     </div>
   );
 }
@@ -338,29 +326,20 @@ function TakeoverToast({ handoff }: { handoff: DesktopHandoff }) {
   if (!toast) return null;
   return (
     <div
-      className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full bg-neutral-900/95 py-1 pl-2.5 pr-1 text-micro text-neutral-200 shadow-lg ring-1 ring-neutral-700"
+      className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-900 py-1 pl-3 pr-1 text-xs text-neutral-200 shadow-lg animate-fade-in motion-reduce:animate-none"
       role="status"
       data-desktop-handoff=""
     >
-      <Hand size={12} aria-hidden className={cn("shrink-0", toast.tone === "danger" ? "text-danger" : "text-info")} />
-      <span className={cn("truncate", toast.tone === "danger" && "text-danger")}>{toast.text}</span>
+      <Hand size={14} aria-hidden className={cn("shrink-0", toast.tone === "danger" ? "text-danger" : "text-neutral-400")} />
+      <span className={cn("min-w-0 [overflow-wrap:anywhere]", toast.tone === "danger" && "text-danger")}>{toast.text}</span>
       {toast.giveBack ? (
-        <button
-          type="button"
-          disabled={handoff.busy}
-          onClick={() => handoff.changeControl("agent")}
-          className="shrink-0 rounded-full bg-neutral-800 px-2 py-0.5 text-micro font-medium text-neutral-200 hover:bg-neutral-700 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-50 coarse:px-3 coarse:py-1.5"
-        >
+        <Button size="sm" variant="secondary" disabled={handoff.busy} onClick={() => handoff.changeControl("agent")}>
           Give back
-        </button>
+        </Button>
       ) : (
-        <button
-          type="button"
-          onClick={handoff.dismissToast}
-          className="shrink-0 rounded-full px-2 py-0.5 text-micro text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
-        >
+        <Button size="sm" variant="ghost" onClick={handoff.dismissToast}>
           Dismiss
-        </button>
+        </Button>
       )}
     </div>
   );

@@ -51,15 +51,14 @@ export function ScrollToBottomButton({
         // control, not a focus target.
         onPointerDown={(event) => event.preventDefault()}
         className={cn(
-          "ac-banner-enter ac-press pointer-events-auto inline-flex h-6 items-center gap-1.5 coarse:h-9 coarse:px-4",
-          "rounded-full border border-neutral-700 bg-neutral-900/90 px-3 text-xs",
-          "text-neutral-400 shadow-lg backdrop-blur",
-          "hover:border-neutral-600 hover:text-neutral-100",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-accent",
+          "ac-banner-enter ac-press pointer-events-auto inline-flex h-7 items-center gap-1.5 coarse:h-10 coarse:px-4",
+          "rounded-full border border-neutral-700/70 bg-neutral-900 pl-2 pr-3 text-xs font-medium",
+          "text-neutral-300 shadow-md can-hover:hover:bg-neutral-800 can-hover:hover:text-neutral-50",
+          "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
           className
         )}
       >
-        <ChevronDown size={13} aria-hidden />
+        <ChevronDown size={14} aria-hidden />
         {label}
       </button>
     </div>

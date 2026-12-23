@@ -1,4 +1,4 @@
-/** Small pieces the fleet view's cards share: tones, a meter, a status pill, a stat, the device glyph. */
+/** Small pieces the fleet view shares: tones, a meter, the device glyph. */
 
 import React from "react";
 
@@ -7,31 +7,24 @@ import type { DeviceFormFactor, DevicePlatform } from "@orquester/api";
 import { cn } from "../../lib/cn";
 import type { FleetTone } from "./fleet.logic";
 
+/** `info` is what is under way now, so it wears the accent; "ok" needs no colour of its own. */
 export const TONE_TEXT: Readonly<Record<FleetTone, string>> = {
-  ok: "text-ok",
-  info: "text-info",
+  ok: "text-neutral-300",
+  info: "text-accent",
   warn: "text-warn",
   danger: "text-danger",
   muted: "text-neutral-500"
 };
 
-export const TONE_DOT: Readonly<Record<FleetTone, string>> = {
-  ok: "bg-ok",
-  info: "bg-info",
+const TONE_FILL: Readonly<Record<FleetTone, string>> = {
+  ok: "bg-neutral-400",
+  info: "bg-neutral-400",
   warn: "bg-warn",
   danger: "bg-danger",
   muted: "bg-neutral-500"
 };
 
-const TONE_PILL: Readonly<Record<FleetTone, string>> = {
-  ok: "bg-ok-soft/40 text-ok ring-ok/25",
-  info: "bg-info-soft/40 text-info ring-info/25",
-  warn: "bg-warn-soft/50 text-warn ring-warn/25",
-  danger: "bg-danger-soft/50 text-danger ring-danger/25",
-  muted: "bg-neutral-800/60 text-neutral-400 ring-neutral-700/60"
-};
-
-/** A filled bar: `fill` 0–1 in the tone's colour. */
+/** A filled bar: `fill` 0–1, neutral until it is worth noticing. */
 export const Meter: React.FC<{ fill: number; tone: FleetTone; label: string; className?: string }> = ({ fill, tone, label, className }) => (
   <div
     role="meter"
@@ -39,25 +32,12 @@ export const Meter: React.FC<{ fill: number; tone: FleetTone; label: string; cla
     aria-valuemin={0}
     aria-valuemax={100}
     aria-valuenow={Math.round(fill * 100)}
-    className={cn("h-1.5 w-full overflow-hidden rounded-full bg-neutral-800", className)}
+    className={cn("h-1 w-full overflow-hidden rounded-full bg-neutral-800", className)}
   >
-    <div className={cn("h-full rounded-full transition-[width] duration-500", TONE_DOT[tone])} style={{ width: `${Math.max(0, Math.min(1, fill)) * 100}%` }} />
-  </div>
-);
-
-/** A status in a soft pill with a dot (pulsing while something is under way). */
-export const StatusPill: React.FC<{ tone: FleetTone; label: string; pulse?: boolean; className?: string }> = ({ tone, label, pulse = false, className }) => (
-  <span className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-micro font-medium ring-1 ring-inset", TONE_PILL[tone], className)}>
-    <span aria-hidden className={cn("h-1.5 w-1.5 rounded-full", TONE_DOT[tone], pulse && "animate-pulse")} />
-    {label}
-  </span>
-);
-
-/** A label over a value, the header and host cards' unit. */
-export const Stat: React.FC<{ label: string; children: React.ReactNode; className?: string }> = ({ label, children, className }) => (
-  <div className={cn("min-w-0", className)}>
-    <div className="text-micro font-medium text-neutral-500">{label}</div>
-    <div className="mt-0.5 truncate text-ui tabular-nums text-neutral-200">{children}</div>
+    <div
+      className={cn("h-full rounded-full transition-[width] duration-500 ease-out-expo motion-reduce:transition-none", TONE_FILL[tone])}
+      style={{ width: `${Math.max(0, Math.min(1, fill)) * 100}%` }}
+    />
   </div>
 );
 
