@@ -6,8 +6,8 @@
 import { agentAdapterLabel, type ProviderModel, type ProviderSnapshot } from "@orquester/api/agent-chat";
 import { AUTO_COMPACT_MIN_TOKENS } from "@orquester/config";
 
-/** Where the catalogue does not say how much a model has; its CLI still holds it to that. */
-const UNKNOWN_MAX_TOKENS = 2_000_000;
+/** The most a limit can be where the catalogue does not say how much the model has. */
+const UNKNOWN_MAX_TOKENS = 1_000_000;
 
 export interface AutoCompactModel {
   /** What the limit is stored under. */

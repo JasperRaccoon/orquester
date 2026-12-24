@@ -121,8 +121,8 @@ export class AntigravitySession {
   ) {
     this.createdAt = context.clock.nowIso();
     this.selection = input.modelSelection;
-    this.events = new AntigravityEvents(context, input.threadId, push);
     const autoCompactAt = input.autoCompactLimits?.[input.modelSelection.model];
+    this.events = new AntigravityEvents(context, input.threadId, push, autoCompactAt);
     this.connection = AcpConnection.spawn({
       command, args: ANTIGRAVITY_ACP_ARGS, clientInfo, cwd: input.cwd,
       env: {
