@@ -135,11 +135,12 @@ const SECTIONS: SectionDef[] = [
     group: "personal",
     label: "Agent chat",
     icon: MessageSquare,
-    desc: "Sending, resuming, usage limits",
+    desc: "Sending, context, resuming, usage limits",
     keywords: ["composer"],
     settings: [
       ["Enter while the agent is working", "steer queue send follow up"],
       ["List skills in the / menu", "slash commands"],
+      ["Autocompact", "compaction context window limit tokens 1m threshold model"],
       ["Continue interrupted turns", "restart resume crash update"],
       ["Resume when the limit resets", "usage limit auto continue"],
       ["Switch account at the limit", "usage limit failover"],
@@ -567,6 +568,7 @@ export const SettingsModal: React.FC = () => {
   const loadAgentAccounts = useAppStore((s) => s.loadAgentAccounts);
   const isDesktop = useIsDesktop();
   const requestedSection = useAppStore((s) => s.settingsSection);
+  const requestedSetting = useAppStore((s) => s.settingsSetting);
   const [section, setSection] = useState<SectionId | null>(null);
   const [query, setQuery] = useState("");
   /** The setting search was asked to show; a new object each time, so asking twice works. */
@@ -603,10 +605,10 @@ export const SettingsModal: React.FC = () => {
     const requested = findSection(requestedSection);
     if (requested) {
       setSection(requested.id);
-      setTarget(null);
+      setTarget(requestedSetting !== null ? { setting: requestedSetting } : null);
     }
-    useAppStore.setState({ settingsSection: null });
-  }, [open, requestedSection]);
+    useAppStore.setState({ settingsSection: null, settingsSetting: null });
+  }, [open, requestedSection, requestedSetting]);
 
   // A new page (or a view a page opened) starts at its top, not wherever the
   // previous one was scrolled.

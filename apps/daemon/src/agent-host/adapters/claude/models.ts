@@ -154,8 +154,13 @@ function optionDescriptorsFor(info: ClaudeModelInfo): ProviderOptionDescriptor[]
   return descriptors;
 }
 
-/** The largest context window Claude Code runs; it holds a model with less to what it has. */
-const CLAUDE_MAX_CONTEXT_TOKENS = 1_000_000;
+/**
+ * The largest context window Claude Code runs the model with. The CLI does not say it; it holds a
+ * model with less to what it has, so an unknown one is offered the most there is.
+ */
+function claudeMaxContextTokens(model: string): number {
+  return /haiku-4/.test(model) ? 200_000 : 1_000_000;
+}
 
 function toProviderModel(info: ClaudeModelInfo): ProviderModel | undefined {
   const slug = typeof info.value === "string" ? info.value.trim() : "";
@@ -179,7 +184,7 @@ function toProviderModel(info: ClaudeModelInfo): ProviderModel | undefined {
     ...(resolved.length > 0
       ? {
           subProvider: resolved,
-          autoCompact: { key: resolved.replace(/\[1m\]$/i, ""), maxTokens: CLAUDE_MAX_CONTEXT_TOKENS }
+          autoCompact: { key: resolved.replace(/\[1m\]$/i, ""), maxTokens: claudeMaxContextTokens(resolved) }
         }
       : {})
   };

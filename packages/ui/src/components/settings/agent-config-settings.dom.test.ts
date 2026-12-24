@@ -78,7 +78,8 @@ const fakeApi = {
     agents: (["claude", "codex", "grok", "opencode"] as const).map((agent) => ({ agent, installed: agent === "claude", counts: {} }))
   }),
   getAgentProfile: async (agent: AgentProfileAgentId) => snapshot(agent),
-  getDaemonMcpServers: async () => ({ servers: [] })
+  getDaemonMcpServers: async () => ({ servers: [] }),
+  agentChat: { providers: async () => ({ hostInstanceId: "h", providers: [] }) }
 } as unknown as ApiClient;
 
 describe("Settings → Agent config", () => {
@@ -143,6 +144,13 @@ describe("Settings → Agent config", () => {
     assert.notEqual(document.querySelector("h2")?.textContent, "Agent config");
     await act(async () => useAppStore.getState().openSettings("agent-config"));
     assert.equal(document.querySelector("h2")?.textContent, "Agent config");
+  });
+
+  it("goes to one setting of a section, when the opener names it", async () => {
+    await open("agent-config");
+    await act(async () => useAppStore.getState().openSettings("chat", "Usage limits"));
+    assert.equal(document.querySelector("h2")?.textContent, "Agent chat");
+    assert.equal(document.querySelector("[data-found]")?.textContent, "Usage limits");
   });
 
   it("is listed under Agents and found by a search for skills or MCP", async () => {

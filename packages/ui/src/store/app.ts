@@ -1183,6 +1183,8 @@ export interface AppState {
    * Set by the surfaces that deep-link into Settings (the agent-auth toast).
    */
   settingsSection: string | null;
+  /** The setting of that section to bring into view, by its label. */
+  settingsSetting: string | null;
   /**
    * Transient after-the-fact notice with no action of its own (e.g. "the
    * project was created, but its setup command could not be started"). Rendered
@@ -1408,8 +1410,8 @@ export interface AppState {
    * **by window id** (§7.7): windows the update does not name stay as they were.
    */
   applyProviderRateLimits: (agentRefId: string, update: ProviderUsageLimitsUpdate) => void;
-  /** Open Settings, optionally on a named section (the auth toast's action). */
-  openSettings: (section?: string) => void;
+  /** Open Settings, optionally on a named section (the auth toast's action) and at one of its settings. */
+  openSettings: (section?: string, setting?: string) => void;
   /**
    * Act on `resumeError`: start a FRESH session with the same agent, account and
    * model, in the project the refused resume targeted (navigating there first
@@ -1629,6 +1631,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   dismissedAgentAuthErrors: [],
   providerRateLimits: {},
   settingsSection: null,
+  settingsSetting: null,
   notice: null,
   fileTabsByProject: {},
   gitTabsByProject: {},
@@ -2212,7 +2215,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   // A plain open drops any earlier deep link, so it lands on the last page.
-  setSettingsOpen: (open) => set(open ? { settingsOpen: true, settingsSection: null } : { settingsOpen: false }),
+  setSettingsOpen: (open) =>
+    set(open ? { settingsOpen: true, settingsSection: null, settingsSetting: null } : { settingsOpen: false }),
 
 
   setSidebarDrawer: (open) => set({ sidebarDrawerOpen: open }),
@@ -3342,7 +3346,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     })),
 
-  openSettings: (section) => set({ settingsOpen: true, settingsSection: section ?? null }),
+  openSettings: (section, setting) =>
+    set({ settingsOpen: true, settingsSection: section ?? null, settingsSetting: setting ?? null }),
 
   setNotice: (notice) => set({ notice }),
 
