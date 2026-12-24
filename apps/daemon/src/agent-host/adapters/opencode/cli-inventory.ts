@@ -26,7 +26,7 @@
 
 import type { AdapterLogger } from "../../adapter.ts";
 import { withDeadline } from "../../support/deadline.ts";
-import { spawnProviderChild } from "../../support/spawn.ts";
+import { spawnProviderChild, type ProviderChild } from "../../support/spawn.ts";
 import type {
   OpenCodeAgentRow,
   OpenCodeModelRow,
@@ -44,6 +44,8 @@ const SKILLS_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const AGENTS_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 /** One CLI probe. Longer than an HTTP call: it is a cold Bun start. */
 const CLI_PROBE_TIMEOUT_MS = 30_000;
+/** The same read in front of a server start, where a chat is waiting for it. */
+const PRESTART_MODELS_TIMEOUT_MS = 10_000;
 /** The SQLite-lock retry pause. */
 const CLI_RETRY_DELAY_MS = 1_000;
 
@@ -55,11 +57,11 @@ interface CliCommandResult {
 }
 
 interface RunOpenCodeCliInput {
-  bin: string;
   args: readonly string[];
-  cwd: string;
-  env: Record<string, string>;
+  /** Runs `opencode <args>`: here, or in the project's box. */
+  spawn: (args: readonly string[]) => ProviderChild;
   maxOutputBytes: number;
+  timeoutMs?: number;
   signal?: AbortSignal;
 }
 
@@ -67,12 +69,7 @@ interface RunOpenCodeCliInput {
 async function runOpenCodeCli(input: RunOpenCodeCliInput): Promise<CliCommandResult> {
   let child;
   try {
-    child = spawnProviderChild({
-      command: input.bin,
-      args: input.args,
-      env: input.env,
-      cwd: input.cwd
-    });
+    child = input.spawn(input.args);
   } catch (error) {
     return { stdout: "", code: -1, failure: describe(error) };
   }
@@ -99,7 +96,7 @@ async function runOpenCodeCli(input: RunOpenCodeCliInput): Promise<CliCommandRes
   try {
     const reason = await withDeadline(child.exited, {
       label: `opencode ${input.args.join(" ")}`,
-      timeoutMs: CLI_PROBE_TIMEOUT_MS,
+      timeoutMs: input.timeoutMs ?? CLI_PROBE_TIMEOUT_MS,
       onTimeout: () => void child.kill().catch(() => undefined),
       ...(input.signal !== undefined ? { signal: input.signal } : {})
     });
@@ -357,6 +354,32 @@ interface LoadInventoryFromCliInput {
 }
 
 /**
+ * The connected models with their limits, before a server starts (`context-limits.ts`). One retry,
+ * as below; rejects when they cannot be read.
+ */
+export async function loadModelsFromCli(input: {
+  spawn: (args: readonly string[]) => ProviderChild;
+  signal?: AbortSignal;
+}): Promise<ProviderListResponse> {
+  const run = (): Promise<CliCommandResult> =>
+    runOpenCodeCli({
+      ...input,
+      args: ["models", "--verbose"],
+      maxOutputBytes: MODELS_MAX_OUTPUT_BYTES,
+      timeoutMs: PRESTART_MODELS_TIMEOUT_MS
+    });
+  let models = await run();
+  if (models.code !== 0) {
+    await delay(CLI_RETRY_DELAY_MS, input.signal);
+    models = await run();
+  }
+  if (models.code !== 0) {
+    throw new Error(`OpenCode \`models --verbose\` ${models.failure ?? `exited with code ${models.code}`}.`);
+  }
+  return parseModelsCliOutput(models.stdout);
+}
+
+/**
  * The three probes, in order, with one retry apiece on a non-zero exit.
  * Rejects only when `models` — the authoritative one — cannot be read.
  */
@@ -364,9 +387,8 @@ export async function loadInventoryFromCli(
   input: LoadInventoryFromCliInput
 ): Promise<OpenCodeInventory> {
   const base = {
-    bin: input.bin,
-    cwd: input.cwd,
-    env: input.env,
+    spawn: (args: readonly string[]) =>
+      spawnProviderChild({ command: input.bin, args, env: input.env, cwd: input.cwd }),
     ...(input.signal !== undefined ? { signal: input.signal } : {})
   };
 

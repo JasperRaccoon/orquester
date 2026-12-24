@@ -308,6 +308,7 @@ export async function createClaudeAdapterWith(
       ...(box !== undefined ? { box } : {}),
       ...(cursor !== undefined ? { resumeCursor: cursor } : {}),
       ...(input.knownGoal !== undefined ? { knownGoal: input.knownGoal } : {}),
+      ...(input.autoCompactLimits !== undefined ? { autoCompactLimits: input.autoCompactLimits } : {}),
       ...(input.prefetchHistory === true ? { prefetchHistory: true } : {}),
       ...(profileLaunch !== null ? { profileLaunch } : {}),
       scopedLimitNames,

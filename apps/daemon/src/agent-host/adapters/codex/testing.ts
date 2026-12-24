@@ -174,6 +174,8 @@ interface MockGoal {
 }
 
 export interface MockConfig {
+  /** `codex debug models`' rows. */
+  debugModels?: unknown[];
   emptyCatalog?: boolean;
   skillName?: string;
   /** `skills/list`'s skills (`SkillMetadata`), instead of the one demo skill. */
@@ -396,6 +398,11 @@ const MOCK_SERVER_SOURCE = `#!/usr/bin/env node
 import { appendFileSync, readFileSync } from "node:fs";
 
 const config = JSON.parse(readFileSync("__CONFIG_PATH__", "utf8"));
+// \`codex debug models\`: the catalogue with its context windows, and no server.
+if (process.argv[2] === "debug") {
+  process.stdout.write(JSON.stringify({ models: config.debugModels ?? [] }));
+  process.exit(0);
+}
 const log = (record) => {
   try { appendFileSync(config.logPath, JSON.stringify(record) + "\\n"); } catch {}
 };

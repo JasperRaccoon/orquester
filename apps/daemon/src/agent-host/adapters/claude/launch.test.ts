@@ -507,6 +507,37 @@ describe("claude launch — NODE_OPTIONS (the plugins' tsc preload)", () => {
   });
 });
 
+describe("claude launch — autocompact limits", () => {
+  const settingsWith = (carriedSettings?: Record<string, unknown>) => {
+    const built = buildClaudeQueryOptions({
+      cwd: "/work/project",
+      executablePath: "/usr/local/bin/claude",
+      env: { PATH: "/usr/bin", HOME: "/home/orq" },
+      autoCompactLimits: { "claude-opus-4-8": 800_000 },
+      runtimeMode: "approval-required",
+      models: MODELS,
+      attachmentsDir: "/appdir/threads/t1/attachments",
+      canUseTool: noopCanUseTool,
+      sessionId: "11111111-2222-3333-4444-555555555555",
+      ...(carriedSettings !== undefined ? { profile: { launch: profileLaunch({ carriedSettings }), files: FILES } } : {})
+    });
+    return built.profileFiles?.settings ?? (built.options.settings as Record<string, unknown>);
+  };
+
+  it("is a window per model in the flag settings, under the id the catalogue names", () => {
+    assert.deepEqual(settingsWith().modelSettings, { "claude-opus-4-8": { autoCompactWindow: 800_000 } });
+    assert.equal(MODELS.find((model) => model.slug === "default")?.autoCompact?.key, "claude-opus-4-8", "without the [1m] mark");
+  });
+
+  it("a profile chat keeps what the carried settings say about models", () => {
+    const carried = { modelSettings: { "claude-opus-4-8": { autoCompactWindow: 300_000, other: 1 }, "claude-sonnet-5": { other: 2 } } };
+    assert.deepEqual(settingsWith(carried).modelSettings, {
+      "claude-opus-4-8": { autoCompactWindow: 800_000, other: 1 },
+      "claude-sonnet-5": { other: 2 }
+    });
+  });
+});
+
 describe("claude launch — ENABLE_TOOL_SEARCH auto modes", () => {
   function withToolSearch(toolSearchSetting: string | undefined, profile?: ClaudeProfileLaunch, nodeOptions?: string) {
     return buildClaudeQueryOptions({

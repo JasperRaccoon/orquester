@@ -12,6 +12,7 @@ import {
   ToggleRow,
   useSave
 } from "./primitives";
+import { AutoCompactSettings } from "./AutoCompactSettings";
 import { useAgentPrefs } from "./use-agent-prefs";
 
 type AccountIdleCompaction = "default" | IdleCompactionMode;
@@ -123,6 +124,8 @@ export const ChatSettings: React.FC = () => {
           onChange={(checked) => setChatPrefs({ showSkillsInSlashMenu: checked })}
         />
       </SettingsSection>
+
+      <AutoCompactSettings />
 
       <SettingsSection title="After a restart" scope="server">
         <ToggleRow

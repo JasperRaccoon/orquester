@@ -40,6 +40,7 @@ import {
   GROK_EFFORT_OPTION_ID,
   GROK_EXTRA_ENV,
   VALIDATED_GROK_VERSION,
+  grokAutoCompactRange,
   parseGrokVersion
 } from "./launch.ts";
 import { modelStateOf } from "./xai-meta.ts";
@@ -264,7 +265,10 @@ export function modelsFromInitialize(initialize: InitializeResponse): ProviderMo
       name,
       ...(slug === currentModelId ? { isDefault: true } : {}),
       ...(typeof context === "number" && Number.isFinite(context) && context > 0
-        ? { contextWindow: Math.round(context) }
+        ? {
+            contextWindow: Math.round(context),
+            autoCompact: { key: slug, ...grokAutoCompactRange(Math.round(context)) }
+          }
         : {}),
       capabilities: descriptors === null ? null : { optionDescriptors: [descriptors] }
     });

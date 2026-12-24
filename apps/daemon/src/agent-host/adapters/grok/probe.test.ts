@@ -23,12 +23,12 @@ test("each model carries its `totalContextTokens` as its context window, when it
   } as unknown as InitializeResponse;
   const models = modelsFromInitialize(initialize);
   assert.deepEqual(
-    models.map((model) => [model.slug, model.contextWindow, model.isDefault === true]),
+    models.map((model) => [model.slug, model.contextWindow, model.isDefault === true, model.autoCompact]),
     [
-      ["grok-code", 500_000, true],
-      ["grok-mini", undefined, false],
-      ["grok-old", undefined, false],
-      ["grok-bare", undefined, false]
+      ["grok-code", 500_000, true, { key: "grok-code", maxTokens: 475_000, defaultTokens: 425_000 }],
+      ["grok-mini", undefined, false, undefined],
+      ["grok-old", undefined, false, undefined],
+      ["grok-bare", undefined, false, undefined]
     ]
   );
 });

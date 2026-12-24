@@ -44,6 +44,8 @@ import { MINIMUM_OPENCODE_VERSION } from "../semver.ts";
  * `MOCK_COMMANDS` / `MOCK_SKILLS` (JSON arrays) replace the `/command` / `/skill` answers — a
  * keyed server started with them in its pool env serves another catalogue than the global one.
  *
+ * `MOCK_CLI_MODELS` replaces what `opencode models --verbose` prints; `fail` makes it exit 1.
+ *
  * `MOCK_REPORT_ENV` (comma-separated names) makes `GET /__peer/env` answer
  * those variables as the peer process sees them (`null` when unset), and adds
  * them as `env` to the `MOCK_UPSTREAM` announcement — so a test can tell which
@@ -238,6 +240,8 @@ export function makePeer(): Peer {
       // subcommands instead of starting a server, so the peer answers them in
       // the real shapes the parsers were written against.
       'if [ "$1" = "models" ]; then',
+      '  if [ "$MOCK_CLI_MODELS" = "fail" ]; then exit 1; fi',
+      '  if [ -n "$MOCK_CLI_MODELS" ]; then printf "%s\\n" "$MOCK_CLI_MODELS"; exit 0; fi',
       `  cat <<'MODELS'`,
       CLI_MODELS_OUTPUT,
       "MODELS",

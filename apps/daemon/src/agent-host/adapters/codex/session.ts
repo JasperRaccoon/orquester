@@ -254,6 +254,8 @@ export interface CodexSessionOptions {
   env: Record<string, string>;
   runtimeMode: RuntimeMode;
   modelSelection: ModelSelection;
+  /** The context the user gave the chat's model (`context-windows.ts`), as thread config keys. */
+  autoCompact?: { model_context_window: number; model_auto_compact_token_limit: number };
   resumeCursor?: unknown;
   requireResume?: boolean;
   /**
@@ -1877,8 +1879,8 @@ export class CodexSession {
   }
 
   /**
-   * `{config}` for `thread/start`/`thread/resume`: the `orquester` server (or the denials), plus a
-   * profile thread's skill switch-offs — or nothing.
+   * `{config}` for `thread/start`/`thread/resume`: the `orquester` server (or the denials), a
+   * profile thread's skill switch-offs and the model's context limit — or nothing.
    */
   private sessionToolsThreadConfig(): { config?: NonNullable<CodexProtocol.v2.ThreadStartParams["config"]> } {
     const tools = this.sessionToolsLaunch();
@@ -1889,7 +1891,8 @@ export class CodexSession {
         ? codexSessionToolsConfig(tools, this.boxMcpOverrides)
         : codexDenyConfig(this.options.deniedMcpServers ?? [], "", this.effectiveMcpServers, this.boxMcpOverrides)),
       // Its own top-level key (`skills`), never one of the `mcp_servers` ones above.
-      ...this.profileSkillsConfig
+      ...this.profileSkillsConfig,
+      ...this.options.autoCompact
     };
     return Object.keys(config).length > 0 ? { config } : {};
   }

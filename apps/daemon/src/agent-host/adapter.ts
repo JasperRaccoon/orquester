@@ -94,6 +94,13 @@ export interface StartSessionInput {
   modelSelection: ModelSelection;
   runtimeMode: RuntimeMode;
   /**
+   * The user's autocompact limits for this adapter's models, in tokens by
+   * `ProviderModel.autoCompact.key` (`AgentPrefs.autoCompactLimits`). A model that is not in it
+   * keeps the CLI's own limit. OpenCode reads `AdapterContext.autoCompactLimits` instead: its
+   * limits belong to the shared server, not to one thread.
+   */
+  autoCompactLimits?: Readonly<Record<string, number>>;
+  /**
    * The adapter's own cursor from `meta.json`. `unknown` by contract — each
    * adapter owns its shape and it is the only thing persisted for resume. A
    * cursor that fails its own shape check means "no resume".
@@ -790,6 +797,12 @@ export interface AdapterContext {
    * (T3 Code's "Never"). Optional: without it the question is always asked.
    */
   idleCompactionMode?(home: AccountHome): Promise<IdleCompactionMode>;
+  /**
+   * The autocompact limits set for this adapter's models, read from `app.json` at each call —
+   * what `StartSessionInput.autoCompactLimits` carries, for a provider process that is not one
+   * thread's (OpenCode's server).
+   */
+  autoCompactLimits?(): Promise<Readonly<Record<string, number>>>;
 }
 
 /**

@@ -50,6 +50,7 @@ export function ChatStatusLine({
   compactsAutomatically = null,
   activePlan,
   onCompact,
+  onChangeLimit = null,
   latestCheckpoint,
   modelLabel = null,
   goal = null,
@@ -144,7 +145,13 @@ export function ChatStatusLine({
         <ToolsChip sessionId={sessionId} />
 
         {meter ? (
-          <ContextMeter sessionId={sessionId} model={meter} modelLabel={modelLabel} onCompact={onCompact} />
+          <ContextMeter
+            sessionId={sessionId}
+            model={meter}
+            modelLabel={modelLabel}
+            onCompact={onCompact}
+            onChangeLimit={onChangeLimit}
+          />
         ) : null}
       </div>
     </div>

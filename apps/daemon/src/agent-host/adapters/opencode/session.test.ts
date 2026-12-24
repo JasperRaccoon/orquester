@@ -333,6 +333,7 @@ function makeHarness(): Harness {
     projectDir: "/repo",
     poolKey: "global",
     pid: 1234,
+    contextMaximums: new Map(),
     client: (directory: string) =>
       new OpenCodeClient({ baseUrl: "http://127.0.0.1:1", directory, fetchImpl: fake.fetchImpl }),
     exited: exit.promise,

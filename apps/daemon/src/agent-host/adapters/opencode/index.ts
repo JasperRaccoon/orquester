@@ -34,7 +34,8 @@
  * | `session.ts` | The three completion machines, turns, interrupt, compaction, rollback |
  * | `server.ts` | The ref-counted per-project server pool, and its recycle (agent profile §4.8, `recycleIdleServers` here) |
  * | `snapshot.ts` | `GET /provider` → models + auth + commands + skills |
- * | `cli-inventory.ts` | The machine-level CLI catalogue, for a cwd-less probe |
+ * | `cli-inventory.ts` | The machine-level CLI catalogue, for a cwd-less probe, and the models read ahead of a server start |
+ * | `context-limits.ts` | The user's autocompact limits, as the server's `limit` overrides |
  * | `history.ts` | A `readThread` snapshot replayed as runtime events (E6) |
  *
  * **`StartSessionInput.home` is deliberately not honoured.** The server is
@@ -234,6 +235,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
           threadId: `project:${projectDir}`,
           home: { kind: "system", path: process.env.HOME ?? "/" }
         }),
+      ...(ctx.autoCompactLimits !== undefined ? { autoCompactLimits: ctx.autoCompactLimits } : {}),
       signal: ctx.signal,
       onStderr: (projectDir, line, poolKey) => {
         // A shared server's stderr belongs to no single thread, so it is
@@ -649,6 +651,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
           version: server.version,
           checkedAt,
           inventory,
+          contextMaximums: server.contextMaximums,
           workspaceSnapshots: retainWorkspaceSnapshots(this.workspaceSnapshots)
         });
         snapshot.slashCommands = merged.slashCommands;

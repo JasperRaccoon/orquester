@@ -47,6 +47,7 @@ import {
   parseSessionsConfig,
   resolveDaemonPaths,
   resolveIdleCompaction,
+  autoCompactLimitsFor,
   sessionsIndexPath,
   type IdleCompactionMode
 } from "@orquester/config";
@@ -453,6 +454,8 @@ export async function startAgentHost(
   // ---- adapters (acquired BEFORE the gate opens, §3.1) -------------------
   const adapters = new Map<AgentAdapterId, AgentAdapter>();
 
+  const autoCompactLimits = autoCompactLimitsReader(appdir, logger);
+
   const adapterContext = (adapter: AgentAdapterId): AdapterContext => ({
     logger,
     clock,
@@ -489,6 +492,7 @@ export async function startAgentHost(
     },
     leftoverWorkPath: (threadId) => agentChatThreadLeftoverWorkPath(appdir, threadId),
     idleCompactionMode: (home) => idleCompactionModeFor(appdir, home),
+    autoCompactLimits: () => autoCompactLimits(adapter),
     logRawFrame: (threadId, frame) => store.logRawFrame(threadId, secretRedactor.redactFrame(threadId, frame)),
     buildEnv: ({ threadId, home, projectPath, extraEnv }) => {
       // The §6.1 launcher env the daemon composed for this thread: the registry
@@ -689,6 +693,7 @@ export async function startAgentHost(
     // A pushed manifest the live session could not take in-session (unified MCP §9.3): restart it
     // with resume at its next idle point.
     sessionToolsStale: (threadId: string) => sessionTools.needsRestart(threadId),
+    autoCompactLimits,
     // boxes: a box thread's turn end mirrors its transcript back, closes its config-change set and
     // renews a login file that runs short.
     onTurnEnded: ({ threadId, adapter, cwd, launch, resumeCursor }) => {
@@ -1206,6 +1211,28 @@ async function idleCompactionModeFor(appdir: string, home: AccountHome): Promise
   } catch {
     return resolveIdleCompaction(createDefaultAppConfig().agents, accountKey);
   }
+}
+
+/**
+ * `AgentPrefs.autoCompactLimits`, read off `app.json` at each call. A file that cannot be read (a
+ * write under way) answers what the last read did: an unreadable file is not a changed limit, and
+ * must not restart a chat.
+ */
+function autoCompactLimitsReader(
+  appdir: string,
+  logger: AdapterLogger
+): (adapter: AgentAdapterId) => Promise<Readonly<Record<string, number>>> {
+  let last = createDefaultAppConfig().agents;
+  return async (adapter) => {
+    try {
+      last = parseAppConfig(JSON.parse(await readFile(appConfigPath(appdir), "utf8")) as unknown).agents;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        logger.warn("agent-host: could not read the autocompact limits; keeping the last ones", error);
+      }
+    }
+    return autoCompactLimitsFor(last, adapter);
+  };
 }
 
 // ---------------------------------------------------------------------------

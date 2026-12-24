@@ -17,7 +17,7 @@ const send = frame => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
 const sessionId = "google-session";
 const update = data => send({ method: "session/update", params: { sessionId, update: data } });
 const select = (id, currentValue, values) => ({ id, currentValue, type: "select", options: values.map(value => ({ value, name: value })) });
-let model = "first", mode = "default", effort = "low", pending, resumed = false;
+let model = "first", mode = "default", effort = process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE ?? "low", pending, resumed = false;
 const options = () => [
   select("model", model, ["first", "second"]),
   select("thought_level", effort, model === "first" ? ["low"] : ["low", "high"]),
@@ -63,6 +63,7 @@ lines.on("line", line => {
     if (params.prompt[0]?.text === "expired") {
       return send({ id, error: { code: -32000, message: "private token data" } });
     }
+    if (process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE) update({ sessionUpdate: "usage_update", used: 5, size: 500000 });
     const image = params.prompt.find(part => part.type === "image");
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: [model, mode, effort, resumed, image?.data].join("/") } });
     update({ sessionUpdate: "tool_call", toolCallId: "cmd", kind: "execute", title: "Test", status: "pending", rawInput: { CommandLine: "git status --short" } });
@@ -161,6 +162,22 @@ test("ACP catalog, live model and plan, attachments, one-time approval, resume a
   await next("request.opened");
   await adapter.interruptTurn("t");
   assert.equal((await next("turn.completed")).payload.state, "interrupted");
+});
+
+test("the selected model's autocompact limit is the CLI process's, in tokens", async t => {
+  const { adapter, start, next } = await setup(t);
+  const turn = { threadId: "t", input: "test", interactionMode: "default" as const, attachments: [] };
+  await adapter.startSession({ ...start, autoCompactLimits: { first: 300_000, second: 200_000 } });
+  await adapter.sendTurn(turn);
+  assert.deepEqual((await next("thread.token-usage.updated")).payload.usage, { usedTokens: 5, maxTokens: 500_000, autoCompactAtTokens: 300_000 });
+  assert.equal((await next("content.delta")).payload.delta, "first/default/300000/false/");
+});
+
+test("a limit over what the model has is said in the chat", async t => {
+  const { adapter, start, next } = await setup(t);
+  await adapter.startSession({ ...start, autoCompactLimits: { first: 700_000 } });
+  await adapter.sendTurn({ threadId: "t", input: "test", interactionMode: "default", attachments: [] });
+  assert.match((await next("runtime.warning")).payload.message, /500,000 tokens.*700,000/);
 });
 
 test("full access grants only one use and leaves interactions to the user", async t => {

@@ -16,7 +16,7 @@ const select = z.object({
 type Picker = { id: string; current: string; choices: z.infer<typeof choice>[] };
 
 export const DEFAULT_MODEL: ProviderModel = {
-  slug: "default", name: "Antigravity default", isDefault: true, capabilities: null
+  slug: "default", name: "Antigravity default", isDefault: true, capabilities: null, autoCompact: { key: "default" }
 };
 
 /** agy returns the thinking levels of the selected model only. Keep the choices per model. */
@@ -70,7 +70,7 @@ export class AntigravityConfig {
     for (const { value, name } of model.choices) {
       const existing = this.catalog.get(value);
       this.catalog.set(value, {
-        slug: value, name, isDefault: defaults ? value === model.current : existing?.isDefault,
+        slug: value, name, autoCompact: { key: value }, isDefault: defaults ? value === model.current : existing?.isDefault,
         capabilities: value !== model.current ? existing?.capabilities ?? null : !effort ? null : {
           optionDescriptors: [{
             type: "select", id: "thought_level", label: "Thinking level", currentValue: effort.current,

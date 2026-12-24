@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import type { AdapterCapabilities, ProviderSession } from "@orquester/api/agent-chat";
 
 import {
+  autoCompactKeyOf,
   decideSessionRestart,
   profileKeyOf,
   type BoundSessionShape,
@@ -32,6 +33,7 @@ const shape = (overrides: Partial<DesiredSessionShape> = {}): DesiredSessionShap
   accountKey: "account:acc1",
   modelSelection: { model: "m1" },
   profileKey: "",
+  autoCompactKey: "",
   ...overrides
 });
 
@@ -59,6 +61,25 @@ describe("session restart policy (§3.4)", () => {
       assert.equal(decision.carryResumeCursor, true);
     }
     assert.equal(profileKeyOf(undefined), "", "Global");
+  });
+
+  it("a changed autocompact limit restarts with the cursor, but only for the models the session's CLI was told about", () => {
+    const restarts = (adapter: "codex" | "claude" | "opencode", from: Record<string, number>, to: Record<string, number>, model = "m1") => {
+      const decision = decideSessionRestart({
+        desired: shape({ adapter, modelSelection: { model }, autoCompactKey: autoCompactKeyOf(adapter, model, to) }),
+        bound: bound({ adapter, modelSelection: { model }, autoCompactKey: autoCompactKeyOf(adapter, "m1", from) }),
+        capabilities
+      });
+      assert.equal(decision.carryResumeCursor, true, "never at the conversation's cost");
+      return decision.restart;
+    };
+    assert.equal(restarts("codex", {}, { m1: 500_000 }), true);
+    assert.equal(restarts("codex", { m1: 500_000 }, {}), true, "back to automatic");
+    assert.equal(restarts("codex", {}, { m2: 500_000 }), false, "another model's limit");
+    assert.equal(restarts("codex", { m2: 500_000 }, { m2: 500_000 }, "m2"), true, "a switch to a model with its own limit");
+    assert.equal(restarts("claude", {}, { m2: 500_000 }), true, "Claude's subagents may run any model");
+    assert.equal(restarts("claude", { m1: 1, m2: 2 }, { m2: 2, m1: 1 }), false, "the order means nothing");
+    assert.equal(restarts("opencode", {}, { m1: 500_000 }), false, "its shared server is recycled instead");
   });
 
   it("a cwd change restarts with the resume cursor", () => {

@@ -518,6 +518,8 @@ export interface ChatStatusLineProps {
   activePlan: ActivePlanState | null;
   /** Always present: §4.6.3 synthesises `/compact` on all four adapters. */
   onCompact: () => void;
+  /** Opens the setting for where this model compacts; absent or `null` where none can be set. */
+  onChangeLimit?: (() => void) | null;
   latestCheckpoint: Checkpoint | null;
   /**
    * The thread's model, for the meter's auto-compaction sentence (§7.6): with

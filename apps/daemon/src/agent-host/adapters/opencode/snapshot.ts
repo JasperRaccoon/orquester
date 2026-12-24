@@ -279,7 +279,10 @@ function openCodeCapabilitiesForModel(input: {
 }
 
 /** Providers not in `connected` are skipped: they cannot serve a turn. */
-function flattenOpenCodeModels(inventory: OpenCodeInventory): ProviderModel[] {
+function flattenOpenCodeModels(
+  inventory: OpenCodeInventory,
+  contextMaximums: ReadonlyMap<string, number> = new Map()
+): ProviderModel[] {
   const connected = new Set(inventory.providers.connected);
   const defaults = inventory.providers.default ?? {};
   const models: ProviderModel[] = [];
@@ -297,15 +300,19 @@ function flattenOpenCodeModels(inventory: OpenCodeInventory): ProviderModel[] {
       }
       const subProvider = provider.name?.trim();
       const context = model.limit?.context;
+      const slug = `${provider.id}/${model.id}`;
       models.push({
-        slug: `${provider.id}/${model.id}`,
+        slug,
         name,
         ...(subProvider !== undefined && subProvider.length > 0 ? { subProvider } : {}),
         ...(defaults[provider.id] === model.id ? { isDefault: true } : {}),
         // The same `limit.context` the meter divides by ({@link modelContextLimits}): a handoff
         // into the model is sized by it.
         ...(typeof context === "number" && Number.isFinite(context) && context > 0
-          ? { contextWindow: Math.round(context) }
+          ? {
+              contextWindow: Math.round(context),
+              autoCompact: { key: slug, maxTokens: contextMaximums.get(slug) ?? Math.round(context) }
+            }
           : {}),
         capabilities: openCodeCapabilitiesForModel({
           providerID: provider.id,
@@ -449,6 +456,8 @@ export function buildSnapshot(input: {
   version: string;
   checkedAt: string;
   inventory: OpenCodeInventory;
+  /** `OpenCodeServerHandle.contextMaximums` of the server the inventory was read from. */
+  contextMaximums?: ReadonlyMap<string, number>;
   workspaceSnapshots?: WorkspaceSnapshot[];
 }): ProviderSnapshot {
   const connected = input.inventory.providers.connected.length;
@@ -461,7 +470,7 @@ export function buildSnapshot(input: {
     message: describeInventory(input.inventory),
     auth: inferAuth(input.inventory),
     checkedAt: input.checkedAt,
-    models: flattenOpenCodeModels(input.inventory),
+    models: flattenOpenCodeModels(input.inventory, input.contextMaximums),
     slashCommands: toSlashCommands(input.inventory.commands),
     skills: toSkills(input.inventory.skills),
     ...(input.workspaceSnapshots !== undefined && input.workspaceSnapshots.length > 0

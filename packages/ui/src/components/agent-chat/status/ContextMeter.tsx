@@ -27,7 +27,7 @@ import { Minimize2 } from "lucide-react";
 import { cn } from "../../../lib/cn";
 import { dismissWhenChatTabLeaves } from "../../../lib/agent-chat-active-tab";
 import { Button } from "../../ui/button";
-import { Dropdown } from "../../ui/dropdown";
+import { Dropdown, DropdownContext } from "../../ui/dropdown";
 import { MeterRing } from "../primitives";
 import { formatMeterPercent, isMeterOverloaded } from "../primitives/meter";
 import {
@@ -47,6 +47,8 @@ export interface ContextMeterProps {
   /** Names the model in the auto-compaction sentence when no threshold is reported. */
   modelLabel?: string | null;
   onCompact: () => void;
+  /** Opens the setting for where this model compacts; absent where none can be set. */
+  onChangeLimit?: (() => void) | null;
   compactDisabled?: boolean;
   compactDisabledReason?: string | null;
 }
@@ -56,6 +58,7 @@ export function ContextMeter({
   model,
   modelLabel = null,
   onCompact,
+  onChangeLimit = null,
   compactDisabled = false,
   compactDisabledReason = null
 }: ContextMeterProps): React.ReactElement {
@@ -109,6 +112,7 @@ export function ContextMeter({
         model={model}
         modelLabel={modelLabel}
         onCompact={onCompact}
+        onChangeLimit={onChangeLimit}
         compactDisabled={compactDisabled}
         compactDisabledReason={compactDisabledReason}
       />
@@ -125,11 +129,13 @@ function ContextMeterPanel({
   model,
   modelLabel = null,
   onCompact,
+  onChangeLimit = null,
   compactDisabled = false,
   compactDisabledReason = null
 }: ContextMeterProps): React.ReactElement {
   const percent = formatMeterPercent(model.usedPercentage);
   const overloaded = isMeterOverloaded(model.usedPercentage);
+  const { close } = React.useContext(DropdownContext);
   return (
     <div className="flex flex-col gap-2 p-3">
       <div className="flex items-center justify-between gap-3">
@@ -205,6 +211,19 @@ function ContextMeterPanel({
         <Minimize2 size={13} aria-hidden />
         Compact context
       </Button>
+      {onChangeLimit ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="w-full justify-center"
+          onClick={() => {
+            close();
+            onChangeLimit();
+          }}
+        >
+          Change when it compacts
+        </Button>
+      ) : null}
       {compactDisabled && compactDisabledReason ? (
         <p className="text-xs text-neutral-400">{compactDisabledReason}</p>
       ) : null}

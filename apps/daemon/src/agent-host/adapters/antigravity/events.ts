@@ -29,13 +29,16 @@ interface Pending {
 export class AntigravityEvents {
   turnId?: string;
   private assistantId?: string;
+  private limitWarned = false;
   private readonly calls = new Map<string, ToolCallUpdate>();
   private readonly pending = new Map<string, Pending>();
 
   constructor(
     private readonly context: AdapterContext,
     private readonly threadId: string,
-    private readonly push: (event: RuntimeEvent) => void
+    private readonly push: (event: RuntimeEvent) => void,
+    /** The user's limit this process compacts at, in tokens. */
+    private readonly autoCompactAt?: number
   ) {}
 
   emit(event: Body) {
@@ -115,7 +118,15 @@ export class AntigravityEvents {
         return;
       case "usage_update":
         if (Number.isSafeInteger(update.used) && update.used >= 0 && Number.isSafeInteger(update.size) && update.size > 0) {
-          this.emit({ type: "thread.token-usage.updated", payload: { usage: { usedTokens: update.used, maxTokens: update.size } } });
+          const at = this.autoCompactAt;
+          this.emit({ type: "thread.token-usage.updated", payload: { usage: {
+            usedTokens: update.used, maxTokens: update.size, ...(at !== undefined && at <= update.size ? { autoCompactAtTokens: at } : {})
+          } } });
+          // Only a running session says how much its model has, and before the first turn it is the default model's.
+          if (at !== undefined && at > update.size && update.used > 0 && !this.limitWarned) {
+            this.limitWarned = true;
+            this.warn(`This model has ${update.size.toLocaleString("en-US")} tokens of context, less than its autocompact limit (${at.toLocaleString("en-US")}). Lower the limit in Settings → Agent chat, or the chat may fill up before it is compacted.`);
+          }
         }
         return;
       case "user_message_chunk":

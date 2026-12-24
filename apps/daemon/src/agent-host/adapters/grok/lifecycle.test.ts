@@ -222,6 +222,7 @@ async function start(
     resumeCursor?: unknown;
     threadId?: string;
     knownGoal?: AgentGoal | null;
+    autoCompactLimits?: Record<string, number>;
   } = {}
 ): Promise<void> {
   await r.adapter.startSession({
@@ -231,7 +232,8 @@ async function start(
     modelSelection: { model: "grok-4.6" },
     runtimeMode: overrides.runtimeMode ?? "approval-required",
     ...(overrides.resumeCursor === undefined ? {} : { resumeCursor: overrides.resumeCursor }),
-    ...(overrides.knownGoal === undefined ? {} : { knownGoal: overrides.knownGoal })
+    ...(overrides.knownGoal === undefined ? {} : { knownGoal: overrides.knownGoal }),
+    ...(overrides.autoCompactLimits === undefined ? {} : { autoCompactLimits: overrides.autoCompactLimits })
   });
 }
 
@@ -420,6 +422,30 @@ test("the happy path: session, turn, usage, and a settled turn", async () => {
     .join("");
   assert.equal(text, "echo:hello");
 
+});
+
+test("an autocompact limit is the process's threshold, in percent of the model's window, and the meter shows it", { skip: process.platform !== "linux" }, async (t) => {
+  // A `grok` that answers the probe's one-shot commands and hands the rest to the mock ACP peer.
+  const dir = await mkdtemp(join(tmpdir(), "grok-limit-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bin = join(dir, "grok");
+  await writeFile(
+    bin,
+    `#!/bin/sh\ncase "$*" in\n  --version) echo "grok 1.0.77 (abc) [stable]"; exit 0 ;;\n  models*|*inspect*) exit 1 ;;\nesac\nexec "${MOCK}" "$@"\n`,
+    { mode: 0o755 }
+  );
+  const r = await rig({ bin });
+  await start(r, { autoCompactLimits: { "grok-4.6": 300_000 } });
+  const own = new Set(processesWith("GROK_RIG_MARK", r.mark));
+  assert.ok(
+    processesWith("GROK_AUTO_COMPACT_THRESHOLD_PERCENT", "60").some((pid) => own.has(pid)),
+    "300k of the catalogue's 500k, before any probe ran"
+  );
+  await r.adapter.sendTurn({ threadId: "t1", input: "hi", attachments: [], interactionMode: "default" });
+  const metered = await r.waitFor((event) => event.type === "thread.token-usage.updated", "the meter");
+  assert.ok(metered.type === "thread.token-usage.updated");
+  assert.equal(metered.payload.usage.maxTokens, 500_000);
+  assert.equal(metered.payload.usage.autoCompactAtTokens, 300_000);
 });
 
 test("the session's own catalog: its live commands and the skills `grok inspect` lists under its env (Agent Profiles composer)", async () => {

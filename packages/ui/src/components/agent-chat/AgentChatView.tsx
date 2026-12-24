@@ -1,7 +1,7 @@
 import React from "react";
 import { flushSync } from "react-dom";
 
-import { DEFAULT_RUNTIME_MODE, SETTLED_TURN_STATES, messageStreamingContext, startedTurns } from "@orquester/api/agent-chat";
+import { agentAdapterLabel, DEFAULT_RUNTIME_MODE, SETTLED_TURN_STATES, messageStreamingContext, startedTurns } from "@orquester/api/agent-chat";
 import type { ThreadItem } from "@orquester/api/agent-chat";
 import type { GoalAction } from "@orquester/api/agent-chat";
 import type { ScheduledPrompt, ScheduledPromptTurn } from "@orquester/api/agent-chat";
@@ -19,6 +19,7 @@ import {
   chatAccountSwitchSupported,
   isGoalContinuing
 } from "../../lib/agent-chat/account-switch";
+import { autoCompactOf } from "../../lib/agent-chat/auto-compact";
 import { isGoalHeldForUpdate } from "../../lib/agent-chat/goal.logic";
 import { ApiError } from "../../lib/api-client";
 import { useApi } from "../../context/orquester-context";
@@ -373,6 +374,12 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
   // composer offers for this thread's cwd — in the thread and in a drill-in.
   const skills = React.useMemo(() => timelineSkillNames(catalogProvider, session.cwd), [catalogProvider, session.cwd]);
   const agentAccounts = useAppStore((s) => s.agentAccounts);
+  // The context meter's way to this agent's autocompact limits, where its model takes one.
+  const threadModel = slice.head?.modelSelection.model;
+  const changeAutoCompact = React.useMemo(() => {
+    if (provider === null || autoCompactOf(provider.models.find((model) => model.slug === threadModel)) === null) return null;
+    return () => useAppStore.getState().openSettings("chat", agentAdapterLabel(provider.id));
+  }, [provider, threadModel]);
   const setPreferredModelSelection = useAppStore((s) => s.setPreferredModelSelection);
   const setPreferredRuntimeMode = useAppStore((s) => s.setPreferredRuntimeMode);
   const setPreferredAccount = useAppStore((s) => s.setPreferredAccount);
@@ -1620,6 +1627,7 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
                 compactsAutomatically={slice.contextWindow?.compactsAutomatically ?? null}
                 activePlan={paintOnly ? null : activePlan}
                 onCompact={paintOnly ? noop : () => dispatch(() => actions.compact())}
+                onChangeLimit={paintOnly ? null : changeAutoCompact}
                 latestCheckpoint={latestCheckpoint}
                 modelLabel={slice.head?.modelSelection.model ?? null}
                 goal={threadGoal}

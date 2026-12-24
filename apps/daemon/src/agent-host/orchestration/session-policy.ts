@@ -7,8 +7,8 @@
  * `shouldRestartForModelChange` / `shouldRestartForModelSelectionChange`).
  *
  * This lives in orchestration, not in an adapter: a thread's session restarts,
- * carrying its resume cursor, when any of runtime mode, cwd, account or (Claude
- * only) the whole model-selection object changed. A model change on an adapter
+ * carrying its resume cursor, when any of runtime mode, cwd, account, autocompact
+ * limit or (Claude only) the whole model-selection object changed. A model change on an adapter
  * declaring `sessionModelSwitch: "in-session"` is applied live, and plan mode
  * is a per-turn field that never restarts anything.
  */
@@ -36,6 +36,8 @@ export interface DesiredSessionShape {
    * and session stores are shared across profiles, spec 2026-10-18 §7 "Resume identity").
    */
   profileKey: string;
+  /** The autocompact limits the session's CLI starts with, as {@link autoCompactKeyOf} spells them. */
+  autoCompactKey: string;
 }
 
 /** What the live session was started with. */
@@ -46,6 +48,7 @@ export interface BoundSessionShape {
   accountKey: string;
   modelSelection: ModelSelection;
   profileKey: string;
+  autoCompactKey: string;
   session: ProviderSession;
   /**
    * The prepared profile dir the live provider session STARTED on (absent = Global). It outlives
@@ -65,6 +68,26 @@ export function profileKeyOf(
   return profile === undefined
     ? ""
     : JSON.stringify([profile.profileId, profile.revision, profile.preparedDir]);
+}
+
+/**
+ * The autocompact limits a session depends on, as one comparable string, so a changed limit — or
+ * a switch to a model with another one — restarts it: every CLI reads its limit at launch. Claude
+ * takes a limit per model, its subagents' included, so all of them count; the others take one for
+ * the process, the selected model's. OpenCode's are its shared server's, which a change recycles
+ * (`recycleIdleServers`), so they never restart a thread.
+ */
+export function autoCompactKeyOf(
+  adapter: AgentAdapterId,
+  model: string,
+  limits: Readonly<Record<string, number>>
+): string {
+  if (adapter === "opencode") return "";
+  if (adapter === "claude") {
+    const entries = Object.entries(limits).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return entries.length === 0 ? "" : JSON.stringify(entries);
+  }
+  return Object.hasOwn(limits, model) ? String(limits[model]) : "";
 }
 
 interface RestartDecision {
@@ -116,6 +139,7 @@ export function decideSessionRestart(input: {
   if (desired.cwd !== bound.cwd) reasons.push("cwd");
   if (desired.accountKey !== bound.accountKey) reasons.push("account");
   if (desired.profileKey !== bound.profileKey) reasons.push("profile");
+  if (desired.autoCompactKey !== bound.autoCompactKey) reasons.push("autoCompact");
 
   const modelChanged = desired.modelSelection.model !== bound.modelSelection.model;
   const modelRestart = modelChanged && capabilities.sessionModelSwitch === "unsupported";

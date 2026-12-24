@@ -295,6 +295,8 @@ interface ClaudeSessionOptions {
   onClosed: (session: ClaudeSession) => void;
   /** Marks the cached provider snapshot stale (§4.1). */
   onUsageLimitsStale?: () => void;
+  /** `StartSessionInput.autoCompactLimits`: every model's, since a chat can switch models in-session. */
+  autoCompactLimits?: Readonly<Record<string, number>>;
   /** The fold's goal (goals §5.3); the session reports only what changes from it. */
   knownGoal?: AgentGoal | null;
   /** Begin the resumed transcript's read during `start` (`StartSessionInput.prefetchHistory`). */
@@ -553,6 +555,7 @@ export class ClaudeSession {
     // A local CLI runs through the host-death lifeline (`local-process.ts`); a box's has its own spawner.
     const localSpawner = box === undefined ? claudeLifelineSpawner((data) => this.onStderr(data)) : undefined;
     const built = buildClaudeQueryOptions({
+      ...(this.options.autoCompactLimits !== undefined ? { autoCompactLimits: this.options.autoCompactLimits } : {}),
       ...(toolsLaunch !== undefined ? { sessionTools: toolsLaunch } : {}),
       ...(settingsNodeOptions !== undefined ? { settingsNodeOptions } : {}),
       ...(toolSearchSetting !== undefined ? { toolSearchSetting } : {}),

@@ -1408,6 +1408,26 @@ export const idleCompactionModeSchema = z.enum(["onReturn", "beforeCacheExpires"
 export type IdleCompactionMode = z.infer<typeof idleCompactionModeSchema>;
 export const DEFAULT_IDLE_COMPACTION_MODE: IdleCompactionMode = "onReturn";
 
+/** The smallest autocompact limit that can be set: Claude Code ignores a smaller one. */
+export const AUTO_COMPACT_MIN_TOKENS = 100_000;
+
+/** `adapter → model key → tokens`. An entry of the wrong shape, or under the minimum, is dropped. */
+const autoCompactLimitsSchema = z
+  .record(z.string(), z.unknown())
+  .catch({})
+  .default({})
+  .transform((adapters) => {
+    const out: Record<string, Record<string, number>> = {};
+    for (const [adapter, models] of Object.entries(adapters)) {
+      if (typeof models !== "object" || models === null || Array.isArray(models)) continue;
+      const limits = Object.entries(models as Record<string, unknown>).filter(
+        (entry): entry is [string, number] => Number.isSafeInteger(entry[1]) && (entry[1] as number) >= AUTO_COMPACT_MIN_TOKENS
+      );
+      if (limits.length > 0) out[adapter] = Object.fromEntries(limits);
+    }
+    return out;
+  });
+
 /**
  * Agent-harness runtime preferences. Daemon-side and per-VPS: the daemon reads
  * them at session launch, so every client that launches a session gets the same
@@ -1470,6 +1490,13 @@ export const agentPrefsSchema = z.object({
    */
   claudeIdleCompaction: idleCompactionModeSchema.catch(DEFAULT_IDLE_COMPACTION_MODE).default(DEFAULT_IDLE_COMPACTION_MODE),
   /**
+   * How much context each model fills before its CLI compacts, in tokens (Settings → Agent chat):
+   * `adapter → model key → tokens`, the key being the catalogue's `ProviderModel.autoCompact.key`.
+   * An absent model keeps its CLI's own limit. Each adapter spells it its CLI's way and the CLI
+   * holds it to what the model really has.
+   */
+  autoCompactLimits: autoCompactLimitsSchema,
+  /**
    * Per-account override of the mode above, keyed by managed account id (`"system"` for the
    * system login): T3 Code's per-instance override, since an account is a separate Claude home
    * with its own cache lifetime (an API key's 5 minutes, a subscription's hour). An absent entry
@@ -1508,6 +1535,11 @@ export function resolveIdleCompaction(
 ): IdleCompactionMode {
   const byAccount = prefs.claudeIdleCompactionByAccount;
   return Object.hasOwn(byAccount, accountKey) ? byAccount[accountKey]! : prefs.claudeIdleCompaction;
+}
+
+/** The limits set for one adapter's models (`autoCompactLimits`), by model key. */
+export function autoCompactLimitsFor(prefs: Pick<AgentPrefs, "autoCompactLimits">, adapter: string): Record<string, number> {
+  return Object.hasOwn(prefs.autoCompactLimits, adapter) ? prefs.autoCompactLimits[adapter]! : {};
 }
 
 /**
