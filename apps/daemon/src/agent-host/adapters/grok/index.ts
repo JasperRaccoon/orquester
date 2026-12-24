@@ -62,7 +62,7 @@ import { join } from "node:path";
 
 import { MAX_TURN_INPUT_CHARS } from "@orquester/api/agent-chat";
 import { projectGrokHistory } from "./history.ts";
-import { GROK_EXTRA_ENV } from "./launch.ts";
+import { GROK_EXTRA_ENV, grokAutoCompactPercent } from "./launch.ts";
 import { prepareGrokProfileSpawn, type GrokProfileSpawn } from "./profile-launch.ts";
 import { planAttachments } from "../attachment-lines.ts";
 import { pendingStatusMessage } from "../pending.ts";
@@ -364,7 +364,9 @@ class GrokAdapter implements AgentAdapter {
       }
     }
 
+    const autoCompactPercent = await this.autoCompactPercentFor(input);
     const session: GrokSession = new GrokSession({
+      ...(autoCompactPercent !== undefined ? { autoCompactPercent } : {}),
       ...(box !== undefined ? { box } : {}),
       ...(grant !== undefined
         ? {
@@ -774,6 +776,27 @@ class GrokAdapter implements AgentAdapter {
     if (result.found > 0) {
       this.context.logger.debug("grok: stopped the work earlier launches left running", { threadId, ...result });
     }
+  }
+
+  /**
+   * The user's limit for the chat's model as the CLI takes it, a percentage of the window — which
+   * only the catalogue knows before the CLI runs, so a start ahead of the first probe waits for it.
+   */
+  private async autoCompactPercentFor(input: StartSessionInput): Promise<number | undefined> {
+    const slug = input.modelSelection.model;
+    const tokens = input.autoCompactLimits?.[slug];
+    if (tokens === undefined) return undefined;
+    const windowOf = (snapshot: ProviderSnapshot | null): number | undefined =>
+      snapshot?.models.find((model) => model.slug === slug)?.contextWindow;
+    const window = windowOf(this.lastSnapshot) ?? windowOf(await this.refreshSnapshot().catch(() => null));
+    if (window === undefined) {
+      this.context.logger.warn("grok: the model's context window is unknown; its autocompact limit is not applied", {
+        threadId: input.threadId,
+        model: slug
+      });
+      return undefined;
+    }
+    return grokAutoCompactPercent(tokens, window);
   }
 
   // ------------------------------------------------------------- snapshot

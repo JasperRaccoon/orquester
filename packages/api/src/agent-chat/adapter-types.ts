@@ -456,6 +456,12 @@ export interface ProviderModel {
    * then assumes `HANDOFF_FALLBACK_CONTEXT_WINDOW` (`handoff.ts`).
    */
   contextWindow?: number;
+  /**
+   * Set when this model's autocompact limit can be chosen (`AgentPrefs.autoCompactLimits`). `key`
+   * is the id the limit is stored under: two rows that run the same model share it. The most
+   * tokens the CLI lets the model fill and what it uses by itself, when the catalogue says.
+   */
+  autoCompact?: { key: string; maxTokens?: number; defaultTokens?: number };
 }
 
 /** `input.hint` is the only argument metadata that exists (§4.6.1). */

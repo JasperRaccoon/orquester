@@ -55,6 +55,8 @@ import { meetsMinimumOpenCodeVersion, tooOldMessage } from "./semver.ts";
 // boxes:
 import type { BoxHostForward } from "../../../boxes/contracts.ts";
 import { mergeOpenCodeConfigContent, type OpenCodeBoxServer } from "./box-launch.ts";
+import { loadModelsFromCli } from "./cli-inventory.ts";
+import { openCodeContextLimits } from "./context-limits.ts";
 
 /**
  * The pool key of the server every thread without a pool spec shares: the
@@ -209,6 +211,8 @@ export interface OpenCodeServerHandle {
   /** {@link OPENCODE_GLOBAL_POOL_KEY} or the spec's key this server was acquired under. */
   readonly poolKey: string;
   readonly pid: number | undefined;
+  /** The real `limit.context` of the models this server started with a smaller one, by `provider/model`. */
+  readonly contextMaximums: ReadonlyMap<string, number>;
   /** A client for this server scoped to `directory`. */
   client(directory: string, signal?: AbortSignal): OpenCodeClient;
   /** Resolves when the child exits, whatever the reason. */
@@ -228,6 +232,8 @@ interface OpenCodeServerPoolOptions {
    * pool, so this never needs to know about keys.
    */
   buildEnv: (input: { projectDir: string; poolKey: string }) => Record<string, string>;
+  /** The user's autocompact limits by `provider/model`, read at each server start (`context-limits.ts`). */
+  autoCompactLimits?: () => Promise<Readonly<Record<string, number>>>;
   /** Host shutdown. */
   signal: AbortSignal;
   /** Surfaced as `runtime.warning` / `runtime.error` on the owning thread. */
@@ -258,6 +264,7 @@ interface Started {
   url: string;
   version: string;
   serverPassword: string;
+  contextMaximums: ReadonlyMap<string, number>;
   child: ProviderChild;
 }
 
@@ -478,6 +485,7 @@ export class OpenCodeServerPool {
       projectDir: entry.projectDir,
       poolKey: entry.spec.key,
       pid: started.child.pid,
+      contextMaximums: started.contextMaximums,
       exited: started.child.exited,
       hasExited: () => started.child.hasExited(),
       client(directory: string, signal?: AbortSignal): OpenCodeClient {
@@ -541,8 +549,12 @@ export class OpenCodeServerPool {
     // `process.env` — so both variables are set explicitly. `{}` is only a
     // fallback: setting `OPENCODE_CONFIG_CONTENT` unconditionally clobbers the
     // user's own config and hides their providers (§4.5).
-    const configContent =
-      env.OPENCODE_CONFIG_CONTENT ?? process.env.OPENCODE_CONFIG_CONTENT ?? "{}";
+    const { configContent, contextMaximums } = await this.withContextLimits(
+      projectDir,
+      env.OPENCODE_CONFIG_CONTENT ?? process.env.OPENCODE_CONFIG_CONTENT ?? "{}",
+      (args, content) =>
+        spawnProviderChild({ command: bin, args, env: { ...env, OPENCODE_CONFIG_CONTENT: content }, cwd: projectDir })
+    );
     const childEnv: Record<string, string> = {
       ...env,
       OPENCODE_CONFIG_CONTENT: configContent,
@@ -563,7 +575,7 @@ export class OpenCodeServerPool {
     const leftovers = new ProviderLeftovers({ env: childEnv, label: "opencode", logger: this.options.logger });
     void leftovers.watchGroup(child.pid);
     void child.exited.then(() => leftovers.sweep());
-    return await this.awaitReady(entry, child, { homeDir: childEnv.HOME ?? "", password });
+    return await this.awaitReady(entry, child, { homeDir: childEnv.HOME ?? "", password, contextMaximums });
   }
 
   /**
@@ -585,18 +597,32 @@ export class OpenCodeServerPool {
     }
     // The bridged MCP servers belong to THIS server: registered now, released when it is gone.
     const config = await box.configContent();
-    const childEnv: Record<string, string> = {
-      ...env,
-      OPENCODE_CONFIG_CONTENT: mergeOpenCodeConfigContent(env.OPENCODE_CONFIG_CONTENT ?? "{}", config.content),
-      OPENCODE_SERVER_PASSWORD: password
-    };
+    let configContent: string;
+    let contextMaximums: ReadonlyMap<string, number>;
     let port: number;
     try {
+      ({ configContent, contextMaximums } = await this.withContextLimits(
+        projectDir,
+        mergeOpenCodeConfigContent(env.OPENCODE_CONFIG_CONTENT ?? "{}", config.content),
+        (args, content) =>
+          box.launch.spawn({
+            command: box.launch.bin,
+            args,
+            env: { ...env, OPENCODE_CONFIG_CONTENT: content },
+            envUnset: box.envUnset,
+            cwd: box.launch.toBox(projectDir)
+          })
+      ));
       port = await freeBoxPort(box.launch);
     } catch (error) {
       await config.release();
       throw error;
     }
+    const childEnv: Record<string, string> = {
+      ...env,
+      OPENCODE_CONFIG_CONTENT: configContent,
+      OPENCODE_SERVER_PASSWORD: password
+    };
     const child = box.launch.spawn({
       command: box.launch.bin,
       args: ["serve", `--hostname=${this.hostname}`, `--port=${port}`],
@@ -614,6 +640,7 @@ export class OpenCodeServerPool {
     return await this.awaitReady(entry, child, {
       homeDir: box.launch.sys.home,
       password,
+      contextMaximums,
       toHostUrl: async (scraped) => {
         const boxPort = Number(new URL(scraped).port) || port;
         const opened = await box.launch.connection.forwardToHost(boxPort);
@@ -625,13 +652,40 @@ export class OpenCodeServerPool {
   }
 
   /**
+   * `base` with the user's autocompact limits in it. They need the models' real figures, which
+   * `spawn` reads with the CLI before the server exists. Failing that, the server starts without
+   * them: a chat that compacts late is better than one that does not open.
+   */
+  private async withContextLimits(
+    projectDir: string,
+    base: string,
+    spawn: (args: readonly string[], configContent: string) => ProviderChild
+  ): Promise<{ configContent: string; contextMaximums: ReadonlyMap<string, number> }> {
+    const none = { configContent: base, contextMaximums: new Map<string, number>() };
+    const limits = (await this.options.autoCompactLimits?.()) ?? {};
+    if (Object.keys(limits).length === 0) return none;
+    try {
+      const catalogue = await loadModelsFromCli({ spawn: (args) => spawn(args, base), signal: this.options.signal });
+      const override = openCodeContextLimits(limits, catalogue);
+      if (override === null) return none;
+      return { configContent: mergeOpenCodeConfigContent(base, override.config), contextMaximums: override.originals };
+    } catch (error) {
+      this.options.logger.warn("opencode autocompact limits not applied: the models could not be read", {
+        projectDir,
+        error: error instanceof Error ? error.message : String(error)
+      });
+      return none;
+    }
+  }
+
+  /**
    * The readiness scrape, then the version check against the server — a local one's or, through
    * `toHostUrl`, a box one's forwarded port. Kills the child on any failure.
    */
   private async awaitReady(
     entry: PoolEntry,
     child: ProviderChild,
-    input: { homeDir: string; password: string; toHostUrl?: (scraped: string) => Promise<string> }
+    input: { homeDir: string; password: string; contextMaximums: ReadonlyMap<string, number>; toHostUrl?: (scraped: string) => Promise<string> }
   ): Promise<Started> {
     const { projectDir, spec } = entry;
     const password = input.password;
@@ -734,7 +788,7 @@ export class OpenCodeServerPool {
       pid: child.pid
     });
 
-    return { url, version, serverPassword: password, child };
+    return { url, version, serverPassword: password, contextMaximums: input.contextMaximums, child };
   }
 }
 

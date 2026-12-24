@@ -69,6 +69,8 @@ export interface TestHostOptions<S extends HostThreadStore = FakeThreadStore> {
   onTurnInterrupt?: (threadId: string) => void;
   /** Unified MCP §9.3: the session-tool list moved and needs a restart at the next idle point. */
   sessionToolsStale?: (threadId: string) => boolean;
+  /** The user's autocompact limits, read at every ensure. */
+  autoCompactLimits?: OrchestratorOptions["autoCompactLimits"];
   /** boxes: told of every live turn start (a box thread's config-change mark). */
   onTurnStarted?: OrchestratorOptions["onTurnStarted"];
   /** The orchestrator's `secrets` option (fork links, MCP App answers). */
@@ -200,6 +202,7 @@ export function createTestHost<S extends HostThreadStore = FakeThreadStore>(
     ...(options.index ? { index: options.index } : {}),
     ...(options.onTurnInterrupt ? { onTurnInterrupt: options.onTurnInterrupt } : {}),
     ...(options.sessionToolsStale ? { sessionToolsStale: options.sessionToolsStale } : {}),
+    ...(options.autoCompactLimits ? { autoCompactLimits: options.autoCompactLimits } : {}),
     ...(options.onTurnStarted ? { onTurnStarted: options.onTurnStarted } : {}),
     ...(options.secrets ? { secrets: options.secrets } : {}),
     ...(options.forkHandoffs ? { forkHandoffs: options.forkHandoffs } : {}),

@@ -98,6 +98,30 @@ export const GROK_EXTRA_ENV: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Where the CLI compacts, as a percentage of the model's window (Settings → Agent chat). Measured
+ * on 1.0.77: the variable is honoured, while `[session] auto_compact_threshold_percent` in a
+ * `GROK_CONFIG_PATH` overlay is dropped like every other table the overlay does not keep.
+ */
+export const GROK_AUTO_COMPACT_ENV = "GROK_AUTO_COMPACT_THRESHOLD_PERCENT";
+/** The CLI's own threshold (its config reference). */
+const GROK_DEFAULT_AUTO_COMPACT_PERCENT = 85;
+/** Kept short of the whole window, so there is room left for the compaction itself. */
+const GROK_MAX_AUTO_COMPACT_PERCENT = 95;
+
+/** `tokens` of a `contextWindow` as the CLI's whole percentage. */
+export function grokAutoCompactPercent(tokens: number, contextWindow: number): number {
+  return Math.min(GROK_MAX_AUTO_COMPACT_PERCENT, Math.max(1, Math.round((tokens * 100) / contextWindow)));
+}
+
+/** What Settings offers for a model of this window. */
+export function grokAutoCompactRange(contextWindow: number): { maxTokens: number; defaultTokens: number } {
+  return {
+    maxTokens: Math.floor((contextWindow * GROK_MAX_AUTO_COMPACT_PERCENT) / 100),
+    defaultTokens: Math.floor((contextWindow * GROK_DEFAULT_AUTO_COMPACT_PERCENT) / 100)
+  };
+}
+
+/**
  * The lowest CLI this adapter will start a session against (§3.2, §10). A CLI
  * below it is **refused with the required version in the message** rather than
  * started and allowed to fail on the first unrecognised frame.

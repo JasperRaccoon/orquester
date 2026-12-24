@@ -207,6 +207,8 @@ export class GrokNormalizer {
    * for the whole turn.
    */
   private contextWindow: number | undefined;
+  /** The user's threshold for this process; unset, the CLI's own applies and it never says which. */
+  autoCompactPercent: number | undefined;
   private lastTurnUsage: XaiUsage | undefined;
   private lastResponseUsage: XaiUsage | undefined;
   /** Set when a `pending_interaction` was resolved with no request of ours. */
@@ -314,11 +316,14 @@ export class GrokNormalizer {
   }
 
   /** The meter payload every emission must carry — window included when known. */
-  private tokenUsagePayload(usedTokens: number, maxTokens?: number): ThreadTokenUsage {
+  tokenUsagePayload(usedTokens: number, maxTokens?: number): ThreadTokenUsage {
     const window = maxTokens ?? this.contextWindow;
     return {
       usedTokens,
       ...(window === undefined ? {} : { maxTokens: window }),
+      ...(window === undefined || this.autoCompactPercent === undefined
+        ? {}
+        : { autoCompactAtTokens: Math.round((window * this.autoCompactPercent) / 100) }),
       compactsAutomatically: true
     };
   }

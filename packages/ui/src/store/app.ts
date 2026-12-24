@@ -274,6 +274,8 @@ const DEFAULT_AGENT_PREFS: AgentPrefs = {
   // Idle Claude compaction: offered when you return, T3 Code's default.
   claudeIdleCompaction: "onReturn",
   claudeIdleCompactionByAccount: {},
+  // Autocompact: every model keeps its CLI's own limit until one is set.
+  autoCompactLimits: {},
   // Agent SSH: the `Include` line in ~/.ssh/config is opt-in (that file is the owner's).
   sshConfigInclude: false
 };

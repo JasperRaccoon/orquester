@@ -75,6 +75,7 @@ import {
   autoApprovesEdits,
   autoApprovesEverything,
   expectsApprovalCards,
+  GROK_AUTO_COMPACT_ENV,
   GROK_CONFIG_PATH_ENV,
   grokConfigAdvisory,
   grokSpawnArgs,
@@ -172,6 +173,8 @@ interface GrokSessionOptions {
    */
   profileSpawn?: GrokProfileSpawn;
   modelSelection: ModelSelection;
+  /** Where this process compacts, when the user set it (`launch.ts` {@link GROK_AUTO_COMPACT_ENV}). */
+  autoCompactPercent?: number;
   resumeCursor?: unknown;
   /**
    * The goal the thread shows (goals §5.3). The load's replayed goal is
@@ -663,6 +666,9 @@ export class GrokSession {
         ...(box !== undefined
           ? Object.fromEntries(Object.entries(profileEnv).map(([key, value]) => [key, box.launch.toBox(value)]))
           : profileEnv),
+        ...(this.options.autoCompactPercent !== undefined
+          ? { [GROK_AUTO_COMPACT_ENV]: String(this.options.autoCompactPercent) }
+          : {}),
         ...(overlay === null ? {} : { [GROK_CONFIG_PATH_ENV]: overlay }),
         ...(box !== undefined ? { [GROK_AUTH_PROVIDER_COMMAND_ENV]: box.launch.grokAuthCommand() } : {}),
         [AGENT_LAUNCH_ENV_VAR]: this.launchId
@@ -727,6 +733,7 @@ export class GrokSession {
     // rows included — without it the client's last-writer-wins read of
     // `context-window.updated` alternated between a ringed row and a bare one.
     this.normalizer.setContextWindow(this.contextWindow);
+    this.normalizer.autoCompactPercent = this.options.autoCompactPercent;
 
     await this.applyModelSelection(this.options.modelSelection);
 
@@ -750,11 +757,7 @@ export class GrokSession {
     if (this.contextWindow !== undefined) {
       this.emitEvent(
         this.normalizer.event("thread.token-usage.updated", {
-          usage: {
-            usedTokens: this.normalizer.contextSize ?? 0,
-            maxTokens: this.contextWindow,
-            compactsAutomatically: true
-          }
+          usage: this.normalizer.tokenUsagePayload(this.normalizer.contextSize ?? 0, this.contextWindow)
         })
       );
     }
@@ -1700,11 +1703,7 @@ export class GrokSession {
     if (merged.contextTokens !== undefined) {
       this.emitEvent(
         this.normalizer.event("thread.token-usage.updated", {
-          usage: {
-            usedTokens: merged.contextTokens,
-            ...(this.contextWindow === undefined ? {} : { maxTokens: this.contextWindow }),
-            compactsAutomatically: true
-          }
+          usage: this.normalizer.tokenUsagePayload(merged.contextTokens, this.contextWindow)
         })
       );
     }

@@ -269,6 +269,7 @@ import {
   type SerialQueue
 } from "./runtime-seams.ts";
 import {
+  autoCompactKeyOf,
   decideSessionRestart,
   identitySwitchRefusal,
   modelSelectionEquals,
@@ -445,6 +446,11 @@ export interface OrchestratorOptions {
    * thread's next idle point. Optional; must not throw.
    */
   sessionToolsStale?: (threadId: string) => boolean;
+  /**
+   * The user's autocompact limits for one adapter's models (`AgentPrefs.autoCompactLimits`), read
+   * at every ensure so a change reaches a live chat at its next idle send.
+   */
+  autoCompactLimits?: (adapter: AgentAdapterId) => Promise<Readonly<Record<string, number>>>;
   /**
    * boxes (spec 2026-10-19 §8.3, §8.5): a live (not replayed) turn of a thread ended. A box
    * thread mirrors its provider transcript back and closes the turn's config-change set. Called
@@ -1971,7 +1977,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   // Session lifecycle (§3.4 + §4.1 lazy recovery)
   // -------------------------------------------------------------------------
 
-  const desiredShapeFor = (runtime: ThreadRuntime, head: ThreadHead): DesiredSessionShape => ({
+  const desiredShapeFor = (
+    runtime: ThreadRuntime,
+    head: ThreadHead,
+    autoCompactLimits: Readonly<Record<string, number>>
+  ): DesiredSessionShape => ({
     adapter: head.adapter,
     runtimeMode: head.runtimeMode,
     cwd: head.cwd,
@@ -1979,7 +1989,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     modelSelection: head.modelSelection,
     // The profile comes off `launch.json`, the daemon's resolved answer, as the
     // launch env and home do.
-    profileKey: profileKeyOf(runtime.launch?.profile)
+    profileKey: profileKeyOf(runtime.launch?.profile),
+    autoCompactKey: autoCompactKeyOf(head.adapter, head.modelSelection.model, autoCompactLimits)
   });
 
   const mapSessionStatus = (
@@ -2034,9 +2045,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     runtime: ThreadRuntime,
     opts: { pendingTurnStart?: boolean; rewind?: RollbackTarget } = {}
   ): Promise<ProviderSession> => {
+    // Read before the head: nothing may move between the checks below and the start or the send.
+    const autoCompactLimits = (await options.autoCompactLimits?.(requireHead(runtime).adapter)) ?? {};
     const head = requireHead(runtime);
     const adapter = adapterFor(head.adapter);
-    const desired = desiredShapeFor(runtime, head);
+    const desired = desiredShapeFor(runtime, head, autoCompactLimits);
     const pendingTurnStart = opts.pendingTurnStart === true;
 
     // A session the thread reads as `error` is never reused: a message sent
@@ -2105,7 +2118,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         // goals §5.3: the goal may live in the OLD account's home (Codex's
         // `goals_1.sqlite`), which the new session cannot see.
         carryGoal: decision.reasons.includes("account"),
-        rewind: opts.rewind
+        rewind: opts.rewind,
+        autoCompactLimits
       });
     }
 
@@ -2120,7 +2134,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       desired,
       persistedResumeCursor(runtime, head),
       pendingTurnStart,
-      { carryGoal: accountMovedSinceLastSession(runtime, desired), rewind: opts.rewind }
+      { carryGoal: accountMovedSinceLastSession(runtime, desired), rewind: opts.rewind, autoCompactLimits }
     );
   };
 
@@ -2179,6 +2193,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   interface SessionRecovery {
     carryGoal: boolean;
     rewind?: RollbackTarget;
+    /** The limits `desired.autoCompactKey` was made from, so the session starts with those very ones. */
+    autoCompactLimits: Readonly<Record<string, number>>;
   }
 
   const startSession = async (
@@ -2407,6 +2423,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       title: head.title,
       modelSelection: head.modelSelection,
       runtimeMode: head.runtimeMode,
+      ...(Object.keys(recovery.autoCompactLimits).length > 0 ? { autoCompactLimits: recovery.autoCompactLimits } : {}),
       ...(resumeCursor !== undefined ? { resumeCursor } : {}),
       // goals §5.3: on EVERY start, so an adapter emits only real changes — a
       // resumed provider repeating the goal the thread already shows is not one.

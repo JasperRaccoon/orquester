@@ -54,6 +54,12 @@ import {
   probeCodex,
   uninstalledCodexSnapshot
 } from "./probe.ts";
+import {
+  codexAutoCompactConfig,
+  readCodexContextWindows,
+  withCodexAutoCompact,
+  type CodexContextWindow
+} from "./context-windows.ts";
 import { issueSessionToolsGrant, launchHomeKey } from "../../session-tools/index.ts";
 import { CODEX_SESSION_TOOLS_TOKEN_ENV } from "./session-tools.ts";
 import { CodexSession } from "./session.ts";
@@ -156,6 +162,9 @@ export const createCodexAdapter: AdapterFactory = async (
     }
   };
 
+  /** Each model's context windows, off the last catalogue that could be read (`context-windows.ts`). */
+  let contextWindows: ReadonlyMap<string, CodexContextWindow> = new Map();
+
   /**
    * Run one short-lived `codex app-server` for a probe.
    *
@@ -177,6 +186,7 @@ export const createCodexAdapter: AdapterFactory = async (
       cwd: cwd ?? context.tmpDir()
     });
     let peer: CodexPeer | null = null;
+    const ended = new AbortController();
     try {
       peer = new CodexPeer({
         stdin: child.stdin,
@@ -200,6 +210,19 @@ export const createCodexAdapter: AdapterFactory = async (
       void child.exited.then((reason) => {
         activePeer.close(`probe child ${describeExit(reason)}`);
       });
+      // Read beside the probe: a failure keeps the last catalogue and costs the probe nothing.
+      const readingWindows = readCodexContextWindows({ bin, env, cwd: context.tmpDir(), signal: ended.signal }).then(
+        (windows) => {
+          if (windows.size > 0) contextWindows = windows;
+        },
+        (error: unknown) => {
+          if (ended.signal.aborted) return;
+          context.logger.warn(
+            "codex probe: context windows unavailable",
+            error instanceof Error ? error.message : String(error)
+          );
+        }
+      );
       const initialize = await withDeadline(
         () =>
           activePeer.request("initialize", {
@@ -210,7 +233,7 @@ export const createCodexAdapter: AdapterFactory = async (
       );
       activePeer.notify("initialized");
 
-      return await probeCodex({
+      const snapshot = await probeCodex({
         peer: activePeer,
         initialize,
         ...(cwd !== undefined ? { cwd } : {}),
@@ -219,6 +242,8 @@ export const createCodexAdapter: AdapterFactory = async (
           context.logger.warn(message, detail);
         }
       });
+      await readingWindows;
+      return { ...snapshot, models: withCodexAutoCompact(snapshot.models, contextWindows) };
     } catch (error) {
       const version = null;
       void version;
@@ -229,6 +254,7 @@ export const createCodexAdapter: AdapterFactory = async (
         message: error instanceof Error ? error.message : String(error)
       };
     } finally {
+      ended.abort();
       peer?.close("probe finished");
       await child.kill();
     }
@@ -420,6 +446,7 @@ export const createCodexAdapter: AdapterFactory = async (
         throw error;
       }
     }
+    const autoCompactAt = input.autoCompactLimits?.[input.modelSelection.model];
     const session = new CodexSession({
       // boxes: attachments are copied into the box and named by their box path.
       context: boxLaunch !== undefined ? boxLaunch.adapterContext(context) : context,
@@ -453,6 +480,9 @@ export const createCodexAdapter: AdapterFactory = async (
           { deniedMcpServers: tools.prepared?.deny ?? [] }),
       runtimeMode: input.runtimeMode,
       modelSelection: input.modelSelection,
+      ...(autoCompactAt !== undefined
+        ? { autoCompact: codexAutoCompactConfig(autoCompactAt, contextWindows.get(input.modelSelection.model)) }
+        : {}),
       ...(input.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
       ...(input.requireResume ? { requireResume: true } : {}),
       // Goals §4.6, §6.2.2: the fold's goal, so only a real change is a row,

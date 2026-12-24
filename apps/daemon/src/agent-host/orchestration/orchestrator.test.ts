@@ -1150,6 +1150,33 @@ describe("orchestrator — session restart policy (§3.4)", () => {
     await host.stop();
   });
 
+  it("an autocompact limit set on a live chat reaches it at its next idle send, cursor carried", async () => {
+    let limits: Record<string, number> = {};
+    const host = createTestHost({ autoCompactLimits: async () => limits });
+    const threadId = await host.createThread();
+    const starts = () => host.adapter.calls.filter((call) => call.kind === "startSession").length;
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
+    await host.settle();
+    assert.equal(host.adapter.lastStart?.autoCompactLimits, undefined);
+    const model = host.adapter.lastStart!.modelSelection.model;
+
+    limits = { [model]: 800_000 };
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "steer" });
+    await host.settle();
+    assert.equal(starts(), 1, "a running turn is left alone");
+
+    await host.orchestrator.ingestionSink(threadId, [
+      sinkEvent(host, threadId, "turn-end", "thread.session-set", { session: { status: "ready", activeTurnId: null } })
+    ]);
+    await host.settle();
+    await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "next" });
+    await host.settle();
+    assert.equal(starts(), 2);
+    assert.deepEqual(host.adapter.lastStart?.autoCompactLimits, { [model]: 800_000 });
+    assert.ok(host.adapter.lastStart?.resumeCursor, "the conversation goes on");
+    await host.stop();
+  });
+
   it("…but not while the turn's background subagents still run: a restart would kill them", async () => {
     let stale = false;
     const host = createTestHost({ sessionToolsStale: () => stale });

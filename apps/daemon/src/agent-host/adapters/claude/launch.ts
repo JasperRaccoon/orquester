@@ -72,6 +72,8 @@ interface BuildClaudeQueryOptionsInput {
   toolSearchSetting?: string;
   runtimeMode: RuntimeMode;
   modelSelection?: ModelSelection;
+  /** The user's autocompact windows, in tokens by canonical model id (`StartSessionInput.autoCompactLimits`). */
+  autoCompactLimits?: Readonly<Record<string, number>>;
   /** The catalogue the snapshot published, for per-model option gating. */
   models: readonly ProviderModel[];
   /**
@@ -221,6 +223,7 @@ export function buildClaudeQueryOptions(
     ...(toolSearch !== undefined ? { ENABLE_TOOL_SEARCH: toolSearch } : {})
   };
 
+  const autoCompactLimits = Object.entries(input.autoCompactLimits ?? {});
   const settings: Record<string, unknown> = {
     ...(Object.keys(settingsEnv).length > 0 ? { env: settingsEnv } : {}),
     ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
@@ -229,6 +232,11 @@ export function buildClaudeQueryOptions(
     // Ultracode is xhigh effort PLUS the setting, exactly as T3's manifest
     // paired them; the SDK requires an xhigh-capable model for it.
     ...(ultracode === true ? { ultracode: true } : {}),
+    // Per model, so a model switched to in-session and the subagents' models each get their own.
+    // The flag tier merges with the settings files model by model and key by key.
+    ...(autoCompactLimits.length > 0
+      ? { modelSettings: Object.fromEntries(autoCompactLimits.map(([model, tokens]) => [model, { autoCompactWindow: tokens }])) }
+      : {}),
     // Unified MCP §12.1: the daemon-pointing servers never connect in this chat, and a user server
     // named `orquester` never races ours (`session-tools.ts`). `deniedMcpServers` merges from every
     // settings source, so the user's own denials stay.
@@ -384,9 +392,16 @@ function buildProfileFiles(
     ...(isPlainObject(carried.env) ? carried.env : {}),
     ...(isPlainObject(chatSettings.env) ? chatSettings.env : {})
   };
+  // One file here, so the CLI's own per-model merge of the two never happens: done by hand.
+  const modelSettings: Record<string, unknown> = { ...(isPlainObject(carried.modelSettings) ? carried.modelSettings : {}) };
+  for (const [model, own] of Object.entries(isPlainObject(chatSettings.modelSettings) ? chatSettings.modelSettings : {})) {
+    const before = modelSettings[model];
+    modelSettings[model] = isPlainObject(before) && isPlainObject(own) ? { ...before, ...own } : own;
+  }
   const settings: Record<string, unknown> = {
     ...carried,
     ...chatSettings,
+    ...(Object.keys(modelSettings).length > 0 ? { modelSettings } : {}),
     ...(Object.keys(env).length > 0 ? { env } : {}),
     ...(denied.length > 0 ? { deniedMcpServers: denied } : {}),
     ...(launch.disabledPluginIds.length > 0

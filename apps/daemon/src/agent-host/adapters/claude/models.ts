@@ -154,6 +154,9 @@ function optionDescriptorsFor(info: ClaudeModelInfo): ProviderOptionDescriptor[]
   return descriptors;
 }
 
+/** The largest context window Claude Code runs; it holds a model with less to what it has. */
+const CLAUDE_MAX_CONTEXT_TOKENS = 1_000_000;
+
 function toProviderModel(info: ClaudeModelInfo): ProviderModel | undefined {
   const slug = typeof info.value === "string" ? info.value.trim() : "";
   if (slug.length === 0) {
@@ -163,6 +166,7 @@ function toProviderModel(info: ClaudeModelInfo): ProviderModel | undefined {
   const descriptors = optionDescriptorsFor(info);
   const capabilities: ModelCapabilities | null =
     descriptors.length > 0 ? { optionDescriptors: descriptors } : null;
+  const resolved = typeof info.resolvedModel === "string" ? info.resolvedModel.trim() : "";
   return {
     slug,
     name: displayName.length > 0 ? displayName : slug,
@@ -171,8 +175,12 @@ function toProviderModel(info: ClaudeModelInfo): ProviderModel | undefined {
     capabilities,
     // `description` has no home on ProviderModel; the resolved id does, as the
     // sub-provider line the picker shows under the name.
-    ...(typeof info.resolvedModel === "string" && info.resolvedModel.trim().length > 0
-      ? { subProvider: info.resolvedModel.trim() }
+    // `modelSettings` is keyed by that same id, whatever alias the chat names the model by.
+    ...(resolved.length > 0
+      ? {
+          subProvider: resolved,
+          autoCompact: { key: resolved.replace(/\[1m\]$/i, ""), maxTokens: CLAUDE_MAX_CONTEXT_TOKENS }
+        }
       : {})
   };
 }

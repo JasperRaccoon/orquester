@@ -234,6 +234,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
           threadId: `project:${projectDir}`,
           home: { kind: "system", path: process.env.HOME ?? "/" }
         }),
+      ...(ctx.autoCompactLimits !== undefined ? { autoCompactLimits: ctx.autoCompactLimits } : {}),
       signal: ctx.signal,
       onStderr: (projectDir, line, poolKey) => {
         // A shared server's stderr belongs to no single thread, so it is
@@ -649,6 +650,7 @@ class OpenCodeAdapterImpl implements AgentAdapter {
           version: server.version,
           checkedAt,
           inventory,
+          contextMaximums: server.contextMaximums,
           workspaceSnapshots: retainWorkspaceSnapshots(this.workspaceSnapshots)
         });
         snapshot.slashCommands = merged.slashCommands;

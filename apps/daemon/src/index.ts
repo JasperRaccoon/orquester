@@ -355,7 +355,8 @@ import {
   usagePricingFile,
   workspacesMetaPath,
   isValidName,
-  agentChatMergeOutboxFile
+  agentChatMergeOutboxFile,
+  autoCompactLimitsFor
 } from "@orquester/config";
 import { CHROMIUM_FAMILY_IDS, TEMPLATES } from "@orquester/registry";
 import { assertInsideFsRoot, FsSandboxError } from "@orquester/config/fs";
@@ -3405,6 +3406,14 @@ export function createServer(
           JSON.stringify(current.agents.claudeIdleCompactionByAccount)
       ) {
         services.idleCompaction?.prefsChanged();
+      }
+      // OpenCode takes its autocompact limits when its server starts: idle servers restart now, busy
+      // ones once idle. The other agents' chats pick theirs up at their next message.
+      if (
+        JSON.stringify(autoCompactLimitsFor(merged.agents, "opencode")) !==
+        JSON.stringify(autoCompactLimitsFor(current.agents, "opencode"))
+      ) {
+        void services.agentChat?.recycleIdleOpenCodeServers();
       }
       // Agent SSH: the Include line goes into (or out of) ~/.ssh/config at once.
       if (merged.agents.sshConfigInclude !== current.agents.sshConfigInclude) {

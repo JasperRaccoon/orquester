@@ -17,7 +17,7 @@ const send = frame => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
 const sessionId = "google-session";
 const update = data => send({ method: "session/update", params: { sessionId, update: data } });
 const select = (id, currentValue, values) => ({ id, currentValue, type: "select", options: values.map(value => ({ value, name: value })) });
-let model = "first", mode = "default", effort = "low", pending, resumed = false;
+let model = "first", mode = "default", effort = process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE ?? "low", pending, resumed = false;
 const options = () => [
   select("model", model, ["first", "second"]),
   select("thought_level", effort, model === "first" ? ["low"] : ["low", "high"]),
@@ -161,6 +161,13 @@ test("ACP catalog, live model and plan, attachments, one-time approval, resume a
   await next("request.opened");
   await adapter.interruptTurn("t");
   assert.equal((await next("turn.completed")).payload.state, "interrupted");
+});
+
+test("the selected model's autocompact limit is the CLI process's, in tokens", async t => {
+  const { adapter, start, next } = await setup(t);
+  await adapter.startSession({ ...start, autoCompactLimits: { first: 700_000, second: 200_000 } });
+  await adapter.sendTurn({ threadId: "t", input: "test", interactionMode: "default", attachments: [] });
+  assert.equal((await next("content.delta")).payload.delta, "first/default/700000/false/");
 });
 
 test("full access grants only one use and leaves interactions to the user", async t => {
