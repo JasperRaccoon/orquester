@@ -6,6 +6,7 @@ the TS daemon must be able to read what it wrote. This is a literal port, not a 
 the TypeScript source is the spec: read it, never guess from a name. An odd behaviour is kept.
 
 ## Where things are
+- Time zones: `rt::date`/`rt::intl` (or `node-tz` under them, Node 24's own tzdata). Never chrono-tz.
 - `plan/PORTMAP.tsv`: every TS file → its crate and Rust module. One TS module = one Rust module, path mirrored
   (`src/boxes/hub/hub.ts` → `crates/orq-…/src/boxes/hub/hub.rs`; `index.ts` → `mod.rs`; `-`/`.` → `_`;
   packages live under `api_pkg/`, `config_pkg/`, `registry_pkg/`). First line of each module: `//! Port of <ts path>`.
