@@ -562,20 +562,14 @@ pub fn rm(path: &str, o: RmOptions) -> Result<()> {
 }
 /// `std::filesystem::remove_all`, or `remove`.
 fn remove_all(path: &OsStr, recursive: bool) -> Sys<()> {
-    match sys::lstat(path) {
-        Ok(s) if s.is_directory() => {}
-        Ok(_) | Err(libc::ELOOP) => return sys::unlink(path),
-        Err(e) => return Err(e),
-    }
     if recursive {
-        for (name, _) in sys::entries(path)?.collect::<Sys<Vec<_>>>()? {
-            match remove_all(&child(path, &name), true) {
-                Err(libc::ENOENT) | Ok(()) => {}
-                Err(e) => return Err(e),
-            }
-        }
+        return sys::remove_tree(path);
     }
-    sys::rmdir(path)
+    match sys::lstat(path) {
+        Ok(s) if s.is_directory() => sys::rmdir(path),
+        Ok(_) | Err(libc::ELOOP) => sys::unlink(path),
+        Err(e) => Err(e),
+    }
 }
 fn child(dir: &OsStr, name: &OsStr) -> OsString {
     let mut full = dir.to_owned();

@@ -1,6 +1,6 @@
 //! The system calls as libuv makes them. Err is the errno; callers add the call's name and paths.
 use super::types::{FileTime, Kind, StatFs, Stats};
-use std::ffi::{CString, OsStr, OsString};
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::mem::MaybeUninit;
 use std::os::fd::RawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -116,6 +116,7 @@ pub fn statfs(path: &OsStr) -> Sys<StatFs> {
     Ok(StatFs {
         type_: s.f_type as i64,
         bsize: s.f_bsize as i64,
+        frsize: s.f_frsize as i64,
         blocks: s.f_blocks as i64,
         bfree: s.f_bfree as i64,
         bavail: s.f_bavail as i64,
@@ -206,6 +207,70 @@ pub fn entries(path: &OsStr) -> Sys<impl Iterator<Item = Sys<(OsString, Kind)>> 
         let kind = e.file_type().map_or(Kind::Unknown, Kind::from);
         Ok((e.file_name(), kind))
     }))
+}
+/// An open directory.
+struct OpenDir(*mut libc::DIR);
+impl Drop for OpenDir {
+    fn drop(&mut self) {
+        unsafe { libc::closedir(self.0) };
+    }
+}
+impl OpenDir {
+    /// `ENOTDIR` or `ELOOP`: `name` is something else, maybe a link.
+    fn at(parent: RawFd, name: &CStr) -> Sys<Self> {
+        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC;
+        let fd = retry(|| unsafe { libc::openat(parent, name.as_ptr(), flags) as isize })? as RawFd;
+        let dir = unsafe { libc::fdopendir(fd) };
+        if dir.is_null() {
+            let e = errno();
+            let _ = close(fd);
+            return Err(e);
+        }
+        Ok(Self(dir))
+    }
+    fn next(&mut self) -> Sys<Option<CString>> {
+        loop {
+            unsafe { *libc::__errno_location() = 0 };
+            let entry = unsafe { libc::readdir(self.0) };
+            if entry.is_null() {
+                return if errno() == 0 { Ok(None) } else { Err(errno()) };
+            }
+            let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+            if !matches!(name.to_bytes(), b"." | b"..") {
+                return Ok(Some(name.to_owned()));
+            }
+        }
+    }
+    fn empty(&mut self) -> Sys<()> {
+        let fd = unsafe { libc::dirfd(self.0) };
+        while let Some(name) = self.next()? {
+            let (inside, how) = match Self::at(fd, &name) {
+                Ok(mut inside) => {
+                    inside.empty()?;
+                    (Some(inside), libc::AT_REMOVEDIR)
+                }
+                Err(libc::ENOTDIR | libc::ELOOP) => (None, 0),
+                Err(libc::ENOENT) => continue,
+                Err(e) => return Err(e),
+            };
+            match check(unsafe { libc::unlinkat(fd, name.as_ptr(), how) }) {
+                Ok(_) | Err(libc::ENOENT) => {}
+                Err(e) => return Err(e),
+            }
+            // Open until here: a watcher hears of it from its parent first.
+            drop(inside);
+        }
+        Ok(())
+    }
+}
+/// `std::filesystem::remove_all`: goes by descriptors, so no link put in its way leads it out of the tree.
+pub fn remove_tree(path: &OsStr) -> Sys<()> {
+    match OpenDir::at(libc::AT_FDCWD, c(path)?.as_c_str()) {
+        Ok(mut dir) => dir.empty()?,
+        Err(libc::ENOTDIR | libc::ELOOP) => return unlink(path),
+        Err(e) => return Err(e),
+    }
+    rmdir(path)
 }
 /// `uv_fs_scandir`: sorted by byte.
 pub fn scandir(path: &OsStr) -> Sys<Vec<(OsString, Kind)>> {

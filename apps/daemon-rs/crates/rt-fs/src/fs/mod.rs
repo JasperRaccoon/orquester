@@ -5,6 +5,8 @@
 mod fs_test;
 #[cfg(test)]
 mod streams_test;
+#[cfg(test)]
+mod watch_test;
 pub mod constants;
 mod cp;
 mod handle;

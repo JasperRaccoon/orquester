@@ -98,6 +98,7 @@ kinds! {
 pub struct StatFs {
     pub type_: i64,
     pub bsize: i64,
+    pub frsize: i64,
     pub blocks: i64,
     pub bfree: i64,
     pub bavail: i64,

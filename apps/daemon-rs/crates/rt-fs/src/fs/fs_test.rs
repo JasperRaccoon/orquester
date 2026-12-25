@@ -320,3 +320,98 @@ fn programs_answer_and_leave_what_node_does() {
         .collect();
     assert!(wrong.is_empty(), "{} of {total} differ\n{}", wrong.len(), lines.join("\n"));
 }
+
+fn told(e: &Error) -> String {
+    format!("{:?} {} {:?} {:?}", e.code(), e.message(), e.prop("errno"), e.prop("syscall").and_then(Value::as_str))
+}
+
+#[test]
+fn a_handle_closes_when_nothing_uses_it_and_is_then_refused() {
+    let base = root("handle");
+    let file = format!("{base}/f");
+    sync::write_file(&file, "0123456789").unwrap();
+    run_test(false, async {
+        let h = open(&file, "r+").await.unwrap();
+        let order = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let say = |what: &'static str| {
+            let order = order.clone();
+            move || order.borrow_mut().push(what)
+        };
+        h.on_close(say("event"));
+        let read = async {
+            assert_eq!(h.read_up_to(4, Some(0)).await.unwrap(), b"0123");
+            say("read")();
+        };
+        let close = async {
+            let (one, other) = (h.close(), h.close());
+            say("asked")();
+            assert!(h.fd() >= 0, "the read is still on it");
+            one.await.unwrap();
+            other.await.unwrap();
+            say("closed")();
+        };
+        tokio::join!(read, close);
+        assert_eq!(*order.borrow(), ["event", "asked", "read", "closed"]);
+        assert_eq!(h.fd(), -1);
+        let refused = |syscall: &str| format!("Some(\"EBADF\") file closed None Some({syscall:?})");
+        assert_eq!(told(&h.read(&mut [0], Some(0)).await.unwrap_err()), refused("read"));
+        assert_eq!(told(&h.stat().await.unwrap_err()), refused("fstat"));
+        assert_eq!(told(&h.write_file("x").await.unwrap_err()), refused("writeFile"));
+        h.close().await.unwrap();
+        // An operation nobody waits for any more keeps the descriptor its own to the end.
+        let h = open(&file, "r+").await.unwrap();
+        drop(tokio::time::timeout(std::time::Duration::ZERO, h.write("abc", Some(0))).await);
+        h.close().await.unwrap();
+        let dir = open(&base, "r").await.unwrap();
+        let e = dir.read_file().await.unwrap_err();
+        assert_eq!(told(&e), "Some(\"EISDIR\") EISDIR: illegal operation on a directory, read Some(Number(-21)) Some(\"read\")");
+        dir.close().await.unwrap();
+    });
+    sync::rm(&base, RmOptions::RECURSIVE_FORCE).unwrap();
+}
+
+#[test]
+fn an_abort_stops_reading_and_writing_a_file() {
+    let base = root("abort");
+    let file = format!("{base}/f");
+    let big = vec![7; 40 << 20];
+    run_test(false, async {
+        let abort = rt_core::abort::AbortController::new();
+        let options = || WriteFileOptions { signal: Some(abort.signal()), ..WriteFileOptions::new() };
+        let write = write_file_with(&file, &big, options());
+        let (wrote, ()) = tokio::join!(write, async { abort.abort() });
+        let e = wrote.unwrap_err();
+        assert_eq!((e.name(), e.code(), e.message()), ("AbortError", Some("ABORT_ERR"), "The operation was aborted"));
+        assert_eq!(e.cause().unwrap().message(), "This operation was aborted");
+        assert!(sync::stat_opt(&file).unwrap().is_none_or(|s| s.size < big.len() as i64));
+        let read = read_file_with(&file, ReadFileOptions { signal: Some(abort.signal()), ..ReadFileOptions::new() });
+        assert_eq!(read.await.unwrap_err().name(), "AbortError");
+        sync::rm(&file, RmOptions::FORCE).unwrap();
+        assert_eq!(write_file_with(&file, "x", options()).await.unwrap_err().name(), "AbortError");
+        assert!(!sync::exists(&file), "nothing is opened for a signal that has gone off");
+    });
+    sync::rm(&base, RmOptions::RECURSIVE_FORCE).unwrap();
+}
+
+#[test]
+fn cp_refuses_sockets_and_pipes_and_statfs_names_what_is_missing() {
+    let base = root("special");
+    let at = |name: &str| format!("{base}/{name}");
+    let _listener = std::os::unix::net::UnixListener::bind(at("s")).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(at("p")).status().unwrap().success());
+    run_test(false, async {
+        for (from, code, what) in [("s", "ERR_FS_CP_SOCKET", "socket file"), ("p", "ERR_FS_CP_FIFO_PIPE", "FIFO pipe")] {
+            let e = cp(&at(from), &at("to"), CpOptions::default()).await.unwrap_err();
+            let to = at("to");
+            assert_eq!(e.message(), format!("Cannot copy a {what}: cp returned EINVAL (cannot copy a {what}: {to}) {to}"));
+            assert_eq!((e.code(), e.name()), (Some(code), "SystemError"));
+        }
+        cp("/dev/null", &at("to"), CpOptions::default()).await.unwrap();
+        assert_eq!(sync::stat(&at("to")).unwrap().size, 0);
+        let e = statfs(&at("none")).await.unwrap_err();
+        assert_eq!(e.message(), format!("ENOENT: no such file or directory, statfs '{}'", at("none")));
+        let s = statfs(&base).await.unwrap();
+        assert!(s.blocks >= s.bfree && s.bfree >= s.bavail && s.bsize >= 512 && s.type_ != 0);
+    });
+    sync::rm(&base, RmOptions::RECURSIVE_FORCE).unwrap();
+}
