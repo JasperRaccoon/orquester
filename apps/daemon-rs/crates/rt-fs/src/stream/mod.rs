@@ -453,7 +453,11 @@ impl Readable {
     }
     /// `setEncoding("utf8").on("data", (text: string) => …)`.
     pub fn on_text(&self, f: impl Fn(&str) + 'static) -> Subscription {
-        self.set_encoding_utf8().on_data(move |c| f(&text(c)))
+        // A second `setEncoding` would drop the bytes of a character the first one still holds.
+        if self.0.r.as_ref().is_some_and(|r| r.decoder.borrow().is_none()) {
+            self.set_encoding_utf8();
+        }
+        self.on_data(move |c| f(&text(c)))
     }
     /// `events.once(stream, "data")`.
     pub fn once_data(&self) -> Promise<Result<Bytes>> {
@@ -661,13 +665,17 @@ impl Duplex {
     }
     /// `duplexPair()`: what is written to one is read from the other.
     pub fn pair() -> (Duplex, Duplex) {
+        Self::pair_with(DuplexOptions::new())
+    }
+    /// `duplexPair(options)`: only the plain fields count, not the methods.
+    pub fn pair_with(options: DuplexOptions) -> (Duplex, Duplex) {
         type Slot = Rc<RefCell<(Option<Callback>, Option<WeakStream<Duplex>>)>>;
         // Each side: the write of the other side it still has to acknowledge, and the other side.
-        fn side(mine: &Slot, theirs: &Slot) -> Duplex {
+        fn side(options: DuplexOptions, mine: &Slot, theirs: &Slot) -> Duplex {
             let (m, t, m2, m3) = (mine.clone(), theirs.clone(), mine.clone(), mine.clone());
             let other = |slot: &Slot| slot.borrow().1.as_ref().and_then(WeakStream::upgrade);
             Duplex::new(
-                DuplexOptions::new()
+                options
                     .read(move |_, _| {
                         let waiting = m.borrow_mut().0.take();
                         if let Some(cb) = waiting {
@@ -696,7 +704,7 @@ impl Duplex {
             )
         }
         let (a, b): (Slot, Slot) = Default::default();
-        let (left, right) = (side(&a, &b), side(&b, &a));
+        let (left, right) = (side(options.clone(), &a, &b), side(options, &b, &a));
         a.borrow_mut().1 = Some(right.downgrade());
         b.borrow_mut().1 = Some(left.downgrade());
         // The two keep each other alive until they close, as objects that refer to each other do.

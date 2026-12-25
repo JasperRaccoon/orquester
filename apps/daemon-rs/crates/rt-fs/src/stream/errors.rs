@@ -28,6 +28,15 @@ pub(crate) fn not_implemented(method: &str) -> Error {
 pub(crate) fn missing_streams() -> Error {
     Error::node("TypeError", "ERR_MISSING_ARGS", "The \"streams\" argument must be specified")
 }
+pub(crate) fn not_a_source(class: &str) -> Error {
+    Error::node(
+        "TypeError",
+        "ERR_INVALID_ARG_TYPE",
+        format!(
+            "The \"val\" argument must be an instance of Readable, Iterable, AsyncIterable, ReadableStream, or TransformStream. Received an instance of {class}"
+        ),
+    )
+}
 
 /// Node's `aggregateTwoErrors`: both, or whichever there is.
 pub(crate) fn aggregate(inner: Option<Error>, outer: Option<Error>) -> Option<Error> {

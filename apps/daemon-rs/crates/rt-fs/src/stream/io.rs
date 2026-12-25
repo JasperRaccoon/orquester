@@ -248,6 +248,10 @@ impl AsyncRead for AsyncIo {
 }
 impl AsyncWrite for AsyncIo {
     fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, data: &[u8]) -> Poll<io::Result<usize>> {
+        if self.stream.destroyed() {
+            let why = self.stream.errored().unwrap_or_else(|| super::errors::destroyed("write"));
+            return Poll::Ready(Err(to_io(why)));
+        }
         let full = self.stream.writable_length() >= self.stream.writable_high_water_mark();
         std::task::ready!(self.poll_writes(cx, |s| !full || s.pending == 0))?;
         self.state.borrow_mut().pending += 1;

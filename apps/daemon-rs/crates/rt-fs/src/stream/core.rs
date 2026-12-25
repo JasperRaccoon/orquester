@@ -362,7 +362,7 @@ impl Core {
             let mut l = self.listeners[ev as usize].borrow_mut();
             l.iter().position(|x| x.id == id).map(|at| l.remove(at))
         };
-        if gone.is_some() {
+        if gone.is_some() || self.any(CLOSE_EMITTED) {
             self.after_off(ev);
         }
     }
@@ -459,6 +459,13 @@ impl Core {
         if self.any(DESTROYED) {
             return;
         }
+        // The callbacks of what is still pending run before 'error'.
+        if let Some(w) = &self.w
+            && (w.f.has(BUFFER_PROCESSING) || !w.buffered.borrow().is_empty() || !w.on_finished.borrow().is_empty())
+        {
+            let c = self.clone();
+            next_tick(move || c.error_buffer());
+        }
         self.check_error(err.as_ref());
         self.set_both(DESTROYED);
         if !self.main_has(CONSTRUCTED) {
@@ -494,10 +501,16 @@ impl Core {
         if self.any(EMIT_CLOSE) {
             self.emit0(Ev::Close);
         }
-        // Nothing is emitted or called after this, so let go of the closures: they often own the stream.
-        let methods = std::mem::take(&mut *self.methods.borrow_mut());
-        let listeners: Vec<_> = self.listeners.iter().map(|l| std::mem::take(&mut *l.borrow_mut())).collect();
-        drop((methods, listeners));
+        // Once this tick's queue is through only 'pause', 'resume' and 'pipe' can still come, so let go of the other
+        // closures: they often own the stream.
+        let c = self.clone();
+        tokio::task::spawn_local(async move {
+            let methods = std::mem::take(&mut *c.methods.borrow_mut());
+            let kept = [Ev::Pause as usize, Ev::Resume as usize, Ev::Pipe as usize];
+            let gone = c.listeners.iter().enumerate().filter(|(i, _)| !kept.contains(i));
+            let listeners: Vec<_> = gone.map(|(_, l)| std::mem::take(&mut *l.borrow_mut())).collect();
+            drop((methods, listeners));
+        });
     }
     fn emit_error(self: &Rc<Self>, err: &Error) {
         if self.any(ERROR_EMITTED) {

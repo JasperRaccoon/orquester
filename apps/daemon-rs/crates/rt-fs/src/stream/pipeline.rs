@@ -187,11 +187,32 @@ pub(crate) fn eos(s: &Rc<Core>, options: &FinishedOptions, callback: Cb) -> Rc<d
     let wait_close = Rc::new(Cell::new(will_emit_close));
     let (r_done, w_done) = (Rc::new(Cell::new(readable_finished)), Rc::new(Cell::new(writable_finished)));
     let mut l = Vec::new();
-    {
+    let on_finish: Rc<dyn Fn()> = {
         let (c, wait, r_done, w_done, settle) = (s.clone(), wait_close.clone(), r_done.clone(), w_done.clone(), settle.clone());
+        Rc::new(move || {
+            w_done.set(true);
+            // Destroyed already: the close may not come.
+            if c.destroyed() {
+                wait.set(false);
+            }
+            if wait.get() && (c.readable() != Some(true) || readable) {
+                return;
+            }
+            if !readable || r_done.get() {
+                settle(None);
+            }
+        })
+    };
+    if writable && s.w.is_none() {
+        for ev in [Ev::End, Ev::Close] {
+            let on_finish = on_finish.clone();
+            l.push(s.on(ev, move |_| on_finish()));
+        }
+    }
+    {
+        let (c, wait, r_done, w_done, settle) = (s.clone(), wait_close, r_done.clone(), w_done.clone(), settle.clone());
         l.push(s.on(Ev::End, move |_| {
             r_done.set(true);
-            // Destroyed already: the close may not come.
             if c.destroyed() {
                 wait.set(false);
             }
@@ -203,21 +224,7 @@ pub(crate) fn eos(s: &Rc<Core>, options: &FinishedOptions, callback: Cb) -> Rc<d
             }
         }));
     }
-    {
-        let (c, wait, r_done, w_done, settle) = (s.clone(), wait_close, r_done.clone(), w_done.clone(), settle.clone());
-        l.push(s.on(Ev::Finish, move |_| {
-            w_done.set(true);
-            if c.destroyed() {
-                wait.set(false);
-            }
-            if wait.get() && (c.readable() != Some(true) || readable) {
-                return;
-            }
-            if !readable || r_done.get() {
-                settle(None);
-            }
-        }));
-    }
+    l.push(s.on(Ev::Finish, move |_| on_finish()));
     if !options.ignore_error {
         let settle = settle.clone();
         l.push(s.on(Ev::Error, move |p| {
@@ -252,15 +259,27 @@ pub fn pipeline(streams: &[&dyn AnyStream]) -> Promise<Result<()>> {
 /// `pipeline(a, b, c, { signal, end })`.
 pub fn pipeline_with(streams: &[&dyn AnyStream], options: PipelineOptions) -> Promise<Result<()>> {
     let d = Deferred::new();
-    let streams: Vec<Rc<Core>> = streams.iter().map(|s| s.stream().0).collect();
-    if let Err(e) = Pipeline::start(&streams, &options, d.clone()) {
+    let done = d.clone();
+    let result = start(
+        streams,
+        &options,
+        Box::new(move |err| {
+            done.resolve(err.map_or(Ok(()), Err));
+        }),
+    );
+    if let Err(e) = result {
         d.resolve(Err(e));
     }
     d.promise()
 }
+/// `pipeline(…streams, callback)`; Err is what it throws.
+pub(crate) fn start(streams: &[&dyn AnyStream], options: &PipelineOptions, callback: Cb) -> Result<()> {
+    let streams: Vec<Rc<Core>> = streams.iter().map(|s| s.stream().0).collect();
+    Pipeline::start(&streams, options, callback)
+}
 
 struct Pipeline {
-    result: Deferred<Result<()>>,
+    callback: RefCell<Option<Cb>>,
     error: RefCell<Option<Error>>,
     pending: Cell<i32>,
     destroys: RefCell<Vec<Box<dyn FnOnce(Option<Error>)>>>,
@@ -268,12 +287,12 @@ struct Pipeline {
     abort: RefCell<Option<(AbortSignal, u64)>>,
 }
 impl Pipeline {
-    fn start(streams: &[Rc<Core>], options: &PipelineOptions, result: Deferred<Result<()>>) -> Result<()> {
+    fn start(streams: &[Rc<Core>], options: &PipelineOptions, callback: Cb) -> Result<()> {
         if streams.len() < 2 {
             return Err(missing_streams());
         }
         let p = Rc::new(Self {
-            result,
+            callback: RefCell::new(Some(callback)),
             error: RefCell::default(),
             pending: Cell::new(0),
             destroys: RefCell::default(),
@@ -317,6 +336,9 @@ impl Pipeline {
                 p.last_cleanup.borrow_mut().push(Box::new(move || on_error.off()));
             }
             if i > 0 {
+                if streams[i - 1].r.is_none() {
+                    return Err(not_a_source(if i == 1 { "Duplexify" } else { "Writable" }));
+                }
                 p.pending.set(p.pending.get() + 2);
                 let cleanup = p.pipe(&streams[i - 1], s, end);
                 if open_end {
@@ -370,10 +392,9 @@ impl Pipeline {
             if error.is_none() {
                 cleanups.into_iter().for_each(|f| f());
             }
-            let result = self.result.clone();
-            next_tick(move || {
-                result.resolve(error.map_or(Ok(()), Err));
-            });
+            if let Some(callback) = self.callback.borrow_mut().take() {
+                next_tick(move || callback(error));
+            }
         }
     }
     fn pipe(self: &Rc<Self>, src: &Rc<Core>, dst: &Rc<Core>, end: bool) -> Rc<dyn Fn()> {
