@@ -35,3 +35,7 @@ pub mod https {
 }
 #[cfg(test)]
 mod http_test;
+#[cfg(test)]
+mod net_test;
+#[cfg(test)]
+mod tls_test;

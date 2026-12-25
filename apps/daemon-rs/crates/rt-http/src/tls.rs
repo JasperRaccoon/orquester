@@ -6,7 +6,7 @@ use rt_process::net;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, SignatureVerificationAlgorithm, UnixTime};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, RootCertStore, SignatureScheme};
 use std::cell::{Cell, RefCell};
 use std::io::{Read, Write};
@@ -152,7 +152,8 @@ impl TlsSocket {
             raw.on_end(move || e.raw_ended()),
             raw.on_error(move |error| x.fail(error.clone())),
             raw.on_close(move || {
-                if let Some(d) = c.stream() {
+                // After its end it closes by itself, once what was read is read.
+                if let Some(d) = c.stream().filter(|_| !c.ended.get()) {
                     d.destroy();
                 }
             }),
@@ -537,8 +538,17 @@ impl Verifier {
             return Err(r);
         }
         if trusted_from != Some(0) {
-            let parsed = rustls::server::ParsedCertificate::try_from(leaf).map_err(|_| bad)?;
             let algorithms = self.provider.signature_verification_algorithms.all;
+            let Ok(parsed) = rustls::server::ParsedCertificate::try_from(leaf) else {
+                // webpki reads no version 1 certificate, which is what `openssl x509 -req` makes unless told
+                // otherwise. OpenSSL takes one; here its issuer has to be a trusted one.
+                let anchors = self.trust.store.roots.iter().filter(|r| r.subject.as_ref() == own.issuer);
+                let mut keys = anchors.map(|r| r.subject_public_key_info.as_ref());
+                if trusted_from != Some(1) || !own.version1 || !keys.any(|key| own.signed_by(key, algorithms)) {
+                    return Err(bad);
+                }
+                return self.identity(&own);
+            };
             rustls::client::verify_server_cert_signed_by_trust_anchor(&parsed, &self.trust.store, sent, now, algorithms).map_err(|e| {
                 use rustls::CertificateError as C;
                 match e {
@@ -552,7 +562,10 @@ impl Verifier {
                 }
             })?;
         }
-        check_server_identity(&self.name, &own).map_err(|reason| Refusal::Name(reason, self.name.trim_end_matches('.').into()))
+        self.identity(&own)
+    }
+    fn identity(&self, own: &Cert) -> std::result::Result<(), Refusal> {
+        check_server_identity(&self.name, own).map_err(|reason| Refusal::Name(reason, self.name.trim_end_matches('.').into()))
     }
 }
 impl ServerCertVerifier for Verifier {
@@ -580,7 +593,13 @@ impl ServerCertVerifier for Verifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+        let known = &self.provider.signature_verification_algorithms;
+        if let Some(own) = Cert::parse(cert).filter(|c| c.version1) {
+            let algorithms = known.mapping.iter().find(|m| m.0 == dss.scheme).map_or(&[][..], |m| m.1);
+            let good = algorithms.iter().any(|a| verifies(*a, own.key_info(), message, dss.signature()));
+            return if good { Ok(HandshakeSignatureValid::assertion()) } else { Err(rustls::CertificateError::BadSignature.into()) };
+        }
+        rustls::crypto::verify_tls12_signature(message, cert, dss, known)
     }
     fn verify_tls13_signature(
         &self,
@@ -588,7 +607,11 @@ impl ServerCertVerifier for Verifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+        let known = &self.provider.signature_verification_algorithms;
+        match Cert::parse(cert).filter(|c| c.version1) {
+            Some(own) => rustls::crypto::verify_tls13_signature_with_raw_key(message, &own.key.into(), dss, known),
+            None => rustls::crypto::verify_tls13_signature(message, cert, dss, known),
+        }
     }
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.provider.signature_verification_algorithms.supported_schemes()
@@ -604,6 +627,18 @@ struct Cert<'a> {
     not_before: i64,
     not_after: i64,
     extensions: Option<&'a [u8]>,
+    version1: bool,
+    /// The SubjectPublicKeyInfo, whole.
+    key: &'a [u8],
+    /// The part that is signed, whole; the algorithm it is signed with; and the signature.
+    signed: &'a [u8],
+    algorithm: &'a [u8],
+    signature: &'a [u8],
+}
+/// Whether `signature` over `message` is of the key in the SubjectPublicKeyInfo with that content.
+fn verifies(algorithm: &dyn SignatureVerificationAlgorithm, mut key_info: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    let (Some((_, kind)), Some((_, [0, key @ ..]))) = (der(&mut key_info), der(&mut key_info)) else { return false };
+    algorithm.public_key_alg_id().as_ref() == kind && algorithm.verify_signature(key, message, signature).is_ok()
 }
 /// One DER value: its tag and content; `input` moves past it.
 fn der<'a>(input: &mut &'a [u8]) -> Option<(u8, &'a [u8])> {
@@ -645,8 +680,13 @@ fn der_time((tag, text): (u8, &[u8])) -> Option<i64> {
 impl<'a> Cert<'a> {
     fn parse(cert: &'a [u8]) -> Option<Self> {
         let (_, mut outer) = der(&mut &cert[..])?;
+        let whole = outer;
         let (_, mut tbs) = der(&mut outer)?;
-        if tbs.first() == Some(&0xa0) {
+        let signed = &whole[..whole.len() - outer.len()];
+        let (_, algorithm) = der(&mut outer)?;
+        let (_, [0, signature @ ..]) = der(&mut outer)? else { return None };
+        let version1 = tbs.first() != Some(&0xa0);
+        if !version1 {
             der(&mut tbs)?;
         }
         der(&mut tbs)?;
@@ -656,14 +696,25 @@ impl<'a> Cert<'a> {
         let not_before = der_time(der(&mut validity)?)?;
         let not_after = der_time(der(&mut validity)?)?;
         let (_, subject) = der(&mut tbs)?;
+        let whole = tbs;
         der(&mut tbs)?;
+        let key = &whole[..whole.len() - tbs.len()];
         let mut extensions = None;
         while let Some((tag, content)) = der(&mut tbs) {
             if tag == 0xa3 {
                 extensions = der(&mut &content[..]).map(|e| e.1);
             }
         }
-        Some(Self { der: cert, issuer, subject, not_before, not_after, extensions })
+        Some(Self { der: cert, issuer, subject, not_before, not_after, extensions, version1, key, signed, algorithm, signature })
+    }
+    /// The content of its SubjectPublicKeyInfo.
+    fn key_info(&self) -> &'a [u8] {
+        der(&mut &self.key[..]).map_or(&[], |k| k.1)
+    }
+    /// Whether the key with this SubjectPublicKeyInfo signed it.
+    fn signed_by(&self, key_info: &[u8], algorithms: &[&dyn SignatureVerificationAlgorithm]) -> bool {
+        let mut fitting = algorithms.iter().filter(|a| a.signature_alg_id().as_ref() == self.algorithm);
+        fitting.any(|a| verifies(*a, key_info, self.signed, self.signature))
     }
     /// `subject.CN`.
     fn common_names(&self) -> Vec<String> {
