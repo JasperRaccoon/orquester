@@ -401,6 +401,8 @@ impl Refusal {
 #[derive(Debug)]
 struct Trust {
     store: RootCertStore,
+    /// How many of them came without their certificate: the bundled ones.
+    bundled: usize,
     /// The ones given in PEM.
     certs: Vec<CertificateDer<'static>>,
 }
@@ -420,7 +422,7 @@ fn bundled() -> Arc<Trust> {
     static ROOTS: OnceLock<Arc<Trust>> = OnceLock::new();
     ROOTS
         .get_or_init(|| {
-            let mut t = Trust { store: RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() }, certs: vec![] };
+            let mut t = Trust { store: RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() }, bundled: webpki_roots::TLS_SERVER_ROOTS.len(), certs: vec![] };
             if let Some(pem) = std::env::var_os("NODE_EXTRA_CA_CERTS").and_then(|p| std::fs::read(p).ok()) {
                 t.add_pem(&String::from_utf8_lossy(&pem));
             }
@@ -436,7 +438,7 @@ fn session(options: &TlsOptions, name: &str, verdict: Arc<Mutex<Option<Refusal>>
     let trust = if options.ca.is_empty() {
         bundled()
     } else {
-        let mut t = Trust { store: RootCertStore::empty(), certs: vec![] };
+        let mut t = Trust { store: RootCertStore::empty(), bundled: 0, certs: vec![] };
         for pem in &options.ca {
             if !t.add_pem(pem) && !pem.trim().is_empty() {
                 return Err(Error::node("Error", "ERR_OSSL_PEM_NO_START_LINE", "error:0480006C:PEM routines::no start line"));
@@ -504,13 +506,13 @@ impl Verifier {
                 }
                 break;
             }
-            if let Some(t) = trusted.iter().find(|t| t.subject == last.issuer) {
+            if let Some(t) = trusted.iter().find(|t| last.issued_by(t)) {
                 trusted_from.get_or_insert(chain.len());
                 chain.push(*t);
-            } else if self.trust.store.roots.iter().any(|r| r.subject.as_ref() == last.issuer) {
+            } else if self.trust.store.roots.iter().take(self.trust.bundled).any(|r| r.subject.as_ref() == last.issuer) {
                 trusted_from.get_or_insert(chain.len());
                 break;
-            } else if let Some(c) = sent_parsed.iter().find(|c| c.subject == last.issuer && trusted_from.is_none() && !chain.iter().any(|h| h.der == c.der)) {
+            } else if let Some(c) = sent_parsed.iter().find(|c| last.issued_by(c) && trusted_from.is_none() && !chain.iter().any(|h| h.der == c.der)) {
                 chain.push(*c);
             } else {
                 refusal = Some(if trusted_from.is_some() {
@@ -544,8 +546,11 @@ impl Verifier {
                 // otherwise. OpenSSL takes one; here its issuer has to be a trusted one.
                 let anchors = self.trust.store.roots.iter().filter(|r| r.subject.as_ref() == own.issuer);
                 let mut keys = anchors.map(|r| r.subject_public_key_info.as_ref());
-                if trusted_from != Some(1) || !own.version1 || !keys.any(|key| own.signed_by(key, algorithms)) {
+                if trusted_from != Some(1) || !own.version1 {
                     return Err(bad);
+                }
+                if !keys.any(|key| own.signed_by(key, algorithms)) {
+                    return Err(Refusal::Chain("CERT_SIGNATURE_FAILURE", "certificate signature failure"));
                 }
                 return self.identity(&own);
             };
@@ -728,22 +733,33 @@ impl<'a> Cert<'a> {
         }
         names
     }
+    /// The value of the extension 2.5.29.`id`.
+    fn extension(&self, id: u8) -> Option<&'a [u8]> {
+        let mut rest = self.extensions?;
+        while let Some((_, mut ext)) = der(&mut rest) {
+            if der(&mut ext).is_some_and(|(_, oid)| oid == [0x55, 0x1d, id]) {
+                let mut value = der(&mut ext)?;
+                if value.0 == 0x01 {
+                    value = der(&mut ext)?;
+                }
+                return Some(value.1);
+            }
+        }
+        None
+    }
+    /// `X509_check_issued`: by name, and by the key identifiers when both tell them.
+    fn issued_by(&self, issuer: &Cert) -> bool {
+        // authorityKeyIdentifier holds `[0] keyIdentifier`.
+        let wanted = self.extension(0x23).and_then(|mut v| der(&mut v)).and_then(|(_, mut list)| der(&mut list)).filter(|id| id.0 == 0x80);
+        let has = issuer.extension(0x0e).and_then(|mut v| der(&mut v));
+        issuer.subject == self.issuer && wanted.zip(has).is_none_or(|(a, b)| a.1 == b.1)
+    }
     /// `subjectAltName`: tag and content of each.
     fn alt_names(&self) -> Vec<(u8, &'a [u8])> {
-        let (mut names, mut rest) = (vec![], self.extensions.unwrap_or_default());
-        while let Some((_, mut ext)) = der(&mut rest) {
-            if der(&mut ext).is_none_or(|(_, id)| id != [0x55, 0x1d, 0x11]) {
-                continue;
-            }
-            let mut value = der(&mut ext);
-            if value.is_some_and(|v| v.0 == 0x01) {
-                value = der(&mut ext);
-            }
-            let list = value.and_then(|(_, mut v)| der(&mut v));
-            if let Some((_, mut list)) = list {
-                while let Some(name) = der(&mut list) {
-                    names.push(name);
-                }
+        let mut names = vec![];
+        if let Some((_, mut list)) = self.extension(0x11).and_then(|mut v| der(&mut v)) {
+            while let Some(name) = der(&mut list) {
+                names.push(name);
             }
         }
         names
