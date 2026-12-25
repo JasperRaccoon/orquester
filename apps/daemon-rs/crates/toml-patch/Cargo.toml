@@ -2,11 +2,15 @@
 name = "toml-patch"
 version.workspace = true
 edition.workspace = true
+license = "MIT"
 
 [dependencies]
 rt-core.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
+regress.workspace = true
+ryu-js.workspace = true
 
 [dev-dependencies]
 

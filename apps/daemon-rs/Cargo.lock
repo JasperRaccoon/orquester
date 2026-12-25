@@ -5176,9 +5176,12 @@ checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 name = "transcribe"
 version = "0.0.0"
 dependencies = [
- "indexmap",
+ "flate2",
+ "libc",
+ "libloading",
  "rt-core",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
