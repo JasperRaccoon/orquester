@@ -9,6 +9,7 @@ use rt_core::promise::{Deferred, Promise};
 use rt_core::time::{Timer, set_timeout};
 use rt_core::{Error, Result, next_tick};
 use rt_fs::stream::{AnyStream, Bytes, Callback, Duplex, DuplexOptions, IntoChunk};
+use std::collections::VecDeque;
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
 use std::io;
@@ -119,7 +120,7 @@ struct Inner {
     bytes_written: Cell<u64>,
 }
 enum Waiting {
-    Write(Bytes, Callback),
+    Write(Vec<Bytes>, Callback),
     Final(Callback),
 }
 
@@ -235,10 +236,11 @@ impl Socket {
     fn build(stream: Option<Stream>, options: SocketOptions) -> Socket {
         let inner = Rc::new(Inner::default());
         *inner.gone.borrow_mut() = Some(Deferred::new());
-        let (r, w, f, d) = (inner.clone(), inner.clone(), inner.clone(), inner.clone());
+        let (r, w, v, f, d) = (inner.clone(), inner.clone(), inner.clone(), inner.clone(), inner.clone());
         let mut o = DuplexOptions::new()
             .read(move |this, _| r.read(this))
-            .write(move |_, chunk, cb| w.write(chunk, cb))
+            .write(move |_, chunk, cb| w.write(vec![chunk], cb))
+            .writev(move |_, chunks, cb| v.write(chunks, cb))
             .final_(move |_, cb| f.finish(cb))
             .destroy(move |_, error, cb| d.destroy(error, cb));
         o.no_half_open = !options.allow_half_open;
@@ -527,9 +529,24 @@ impl Inner {
             }
         }
     }
-    fn write(self: &Rc<Self>, chunk: Bytes, cb: Callback) {
+    /// Sends what fits of the first pieces of `rest` and takes that off it.
+    fn send(&self, stream: &Stream, rest: &mut VecDeque<Bytes>) -> io::Result<()> {
+        let slices: Vec<_> = rest.iter().map(|c| io::IoSlice::new(c)).collect();
+        let mut n = stream.try_write_vectored(&slices)?;
+        self.bytes_written.set(self.bytes_written.get() + n as u64);
+        while let Some(first) = rest.front_mut() {
+            if n < first.len() {
+                *first = first.slice(n..);
+                break;
+            }
+            n -= first.len();
+            rest.pop_front();
+        }
+        Ok(())
+    }
+    fn write(self: &Rc<Self>, chunks: Vec<Bytes>, cb: Callback) {
         if self.connecting.get() {
-            self.waiting.borrow_mut().push(Waiting::Write(chunk, cb));
+            self.waiting.borrow_mut().push(Waiting::Write(chunks, cb));
             return;
         }
         let Some(stream) = self.stream.borrow().clone() else {
@@ -537,13 +554,10 @@ impl Inner {
             return;
         };
         self.touch();
-        let mut sent = 0;
-        while sent < chunk.len() {
-            match stream.try_write(&chunk[sent..]) {
-                Ok(n) => {
-                    sent += n;
-                    self.bytes_written.set(self.bytes_written.get() + n as u64);
-                }
+        let mut rest: VecDeque<Bytes> = chunks.into_iter().filter(|c| !c.is_empty()).collect();
+        while !rest.is_empty() {
+            match self.send(&stream, &mut rest) {
+                Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) => {
                     cb.err(io_exception(&e, "write"));
@@ -551,14 +565,14 @@ impl Inner {
                 }
             }
         }
-        if sent == chunk.len() {
+        if rest.is_empty() {
             cb.ok();
             return;
         }
         let (inner, stream) = (self.clone(), Rc::downgrade(&stream));
-        tokio::task::spawn_local(async move { cb.done(inner.write_rest(stream, chunk.slice(sent..)).await) });
+        tokio::task::spawn_local(async move { cb.done(inner.write_rest(stream, rest).await) });
     }
-    async fn write_rest(&self, stream: Weak<Stream>, mut rest: Bytes) -> Result<()> {
+    async fn write_rest(&self, stream: Weak<Stream>, mut rest: VecDeque<Bytes>) -> Result<()> {
         let gone = self.gone();
         while !rest.is_empty() {
             let ready = poll_fn(|cx| stream.upgrade().map_or(Poll::Ready(None), |s| s.poll_writable(cx).map(Some)));
@@ -569,12 +583,8 @@ impl Inner {
                 r = ready => if r.is_none() { return Ok(()) },
             }
             let Some(s) = stream.upgrade() else { return Ok(()) };
-            match s.try_write(&rest) {
-                Ok(n) => {
-                    rest = rest.slice(n..);
-                    self.bytes_written.set(self.bytes_written.get() + n as u64);
-                    self.touch();
-                }
+            match self.send(&s, &mut rest) {
+                Ok(()) => self.touch(),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
                 Err(e) => return Err(io_exception(&e, "write")),
             }

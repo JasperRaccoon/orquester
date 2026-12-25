@@ -10,6 +10,7 @@ pub mod parser;
 pub mod server;
 mod socket;
 pub mod tls;
+pub mod undici;
 
 /// `node:http`.
 pub mod http {
@@ -39,3 +40,5 @@ mod http_test;
 mod net_test;
 #[cfg(test)]
 mod tls_test;
+#[cfg(test)]
+mod web_test;

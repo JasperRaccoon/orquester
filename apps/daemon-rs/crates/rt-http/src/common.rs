@@ -128,6 +128,11 @@ pub(crate) fn latin1(text: &str) -> Vec<u8> {
     text.chars().map(|c| c as u8).collect()
 }
 
+/// Latin-1 text that was UTF-8 all along: what `buffer.toString()` makes of the same bytes.
+pub(crate) fn as_utf8(text: &str) -> String {
+    String::from_utf8_lossy(&latin1(text)).into_owned()
+}
+
 /// A header's value: a string, or a list where it was given (or received, for `set-cookie`) several times.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HeaderValue {

@@ -273,6 +273,8 @@ fn clock() -> f64 {
     START.with(|s| tokio::time::Instant::now().saturating_duration_since(*s).as_secs_f64() * 1000.0)
 }
 
+/// `shouldUpgradeCallback`.
+type ShouldUpgrade = Rc<dyn Fn(&IncomingMessage) -> bool>;
 type Exchange = (IncomingMessage, ServerResponse);
 type Upgrade = (IncomingMessage, Socket, Bytes);
 struct Inner {
@@ -299,7 +301,7 @@ struct Inner {
     client_error: Emitter<(Error, Socket)>,
     timed_out: Emitter<Socket>,
     drop_request: Emitter<(IncomingMessage, Socket)>,
-    should_upgrade: RefCell<Option<Rc<dyn Fn(&IncomingMessage) -> bool>>>,
+    should_upgrade: RefCell<Option<ShouldUpgrade>>,
 }
 
 /// `http.Server`. Dropping every handle does not close it.

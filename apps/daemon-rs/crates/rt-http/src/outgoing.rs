@@ -21,6 +21,8 @@ pub(crate) enum Text {
 }
 type Done = Option<Callback>;
 
+/// `kOutHeaders`: by lower-case name, the name as given and its value.
+type OutHeaders = IndexMap<String, (String, HeaderValue)>;
 pub(crate) struct Out {
     this: RefCell<Option<WeakStream<Writable>>>,
     output: RefCell<Vec<(Bytes, Done)>>,
@@ -50,7 +52,7 @@ pub(crate) struct Out {
     pub closed: Cell<bool>,
     socket: RefCell<Option<Socket>>,
     header: RefCell<Option<Rc<str>>>,
-    pub out_headers: RefCell<Option<IndexMap<String, (String, HeaderValue)>>>,
+    pub out_headers: RefCell<Option<OutHeaders>>,
     pub keep_alive_timeout: Cell<i64>,
     pub max_requests_per_socket: Cell<i64>,
     pub on_pending_data: RefCell<Option<Rc<dyn Fn(i64)>>>,

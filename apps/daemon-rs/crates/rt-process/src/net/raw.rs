@@ -185,9 +185,16 @@ impl Stream {
     }
     /// Writes what fits now or fails with `WouldBlock`.
     pub fn try_write(&self, data: &[u8]) -> io::Result<usize> {
+        self.try_write_vectored(&[io::IoSlice::new(data)])
+    }
+    /// [`Self::try_write`] of several pieces at once.
+    pub fn try_write_vectored(&self, data: &[io::IoSlice<'_>]) -> io::Result<usize> {
         // Straight to the kernel: tokio's cached readiness starts out empty on a new socket.
         let send = || {
-            let n = unsafe { libc::send(self.as_raw_fd(), data.as_ptr().cast(), data.len(), SEND_FLAGS) };
+            let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+            message.msg_iov = data.as_ptr().cast_mut().cast();
+            message.msg_iovlen = data.len().min(1024) as _;
+            let n = unsafe { libc::sendmsg(self.as_raw_fd(), &raw const message, SEND_FLAGS) };
             if n < 0 { Err(io::Error::last_os_error()) } else { Ok(n as usize) }
         };
         loop {

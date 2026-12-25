@@ -230,6 +230,8 @@ pub struct Parser {
     header_nread: usize,
     extensions_nread: usize,
     protocol: &'static [u8],
+    /// Header values keep the spaces after them: llhttp gives them, Node's own parser cuts them, undici's does not.
+    keep_spaces: bool,
 }
 
 fn latin1(b: &[u8]) -> String {
@@ -279,11 +281,20 @@ impl Parser {
             header_nread: 0,
             extensions_nread: 0,
             protocol: b"",
+            keep_spaces: false,
         }
+    }
+    /// Header values keep the spaces after them, as undici has them.
+    pub fn keep_trailing_spaces(&mut self) {
+        self.keep_spaces = true;
     }
     /// `parser.maxHeaderPairs`: twice `maxHeadersCount`; 0 keeps every header.
     pub fn set_max_header_pairs(&mut self, n: usize) {
         self.max_header_pairs = n;
+    }
+    /// The headers read so far of a message whose head is not whole yet.
+    pub fn partial_headers(&self) -> &[String] {
+        &self.headers
     }
     fn has(&self, f: u16) -> bool {
         self.flags & f != 0
@@ -345,6 +356,7 @@ impl Parser {
             Span::Url => self.url = latin1(&text),
             Span::Status => self.status_message = latin1(&text),
             Span::Field => self.push(latin1(&text)),
+            Span::Value if self.keep_spaces => self.push(latin1(&text)),
             Span::Value => {
                 let end = text.iter().rposition(|c| !matches!(c, b' ' | b'\t')).map_or(0, |i| i + 1);
                 self.push(latin1(&text[..end]));
