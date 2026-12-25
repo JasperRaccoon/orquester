@@ -26,6 +26,15 @@ pub fn abort_error() -> Error {
     Error::named("AbortError", "This operation was aborted").with_code("ABORT_ERR")
 }
 
+/// The `AbortError` Node's own APIs (streams, fs, timers, child processes) reject with when `signal` aborts.
+pub fn node_abort_error(cause: Option<Error>) -> Error {
+    let e = Error::named("AbortError", "The operation was aborted").with_code("ABORT_ERR");
+    match cause {
+        Some(c) => e.with_cause(c),
+        None => e,
+    }
+}
+
 impl AbortController {
     pub fn new() -> Self {
         Self::default()

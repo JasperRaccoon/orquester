@@ -36,6 +36,8 @@ struct Inner {
     name: Cow<'static, str>,
     message: String,
     code: Option<String>,
+    /// A `NodeError` (`ERR_…`): `String(error)` shows the code.
+    node: bool,
     cause: Option<Error>,
     props: Map<String, Value>,
     payload: Option<Arc<dyn Any + Send + Sync>>,
@@ -48,7 +50,7 @@ impl Error {
     }
     /// `new TypeError(..)`, `new RangeError(..)`, or any error known only by its name.
     pub fn named(name: impl Into<Cow<'static, str>>, message: impl Into<String>) -> Self {
-        Self(Arc::new(Inner { name: name.into(), message: message.into(), code: None, cause: None, props: Map::new(), payload: None }))
+        Self(Arc::new(Inner { name: name.into(), message: message.into(), code: None, node: false, cause: None, props: Map::new(), payload: None }))
     }
     pub fn type_error(message: impl Into<String>) -> Self {
         Self::named("TypeError", message)
@@ -59,6 +61,10 @@ impl Error {
     /// `Object.assign(new Error(message), { code })`, and every Node system error.
     pub fn with_code(self, code: impl Into<String>) -> Self {
         self.edit(|i| i.code = Some(code.into()))
+    }
+    /// One of Node's own `ERR_…` errors: `String(error)` is `Name [CODE]: message`.
+    pub fn node(name: impl Into<Cow<'static, str>>, code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::named(name, message).with_code(code).edit(|i| i.node = true)
     }
     pub fn with_cause(self, cause: Error) -> Self {
         self.edit(|i| i.cause = Some(cause))
@@ -112,6 +118,7 @@ impl<T: ErrorClass> From<T> for Error {
             name: class.name(),
             message: class.message(),
             code: class.code(),
+            node: false,
             cause: class.cause(),
             props: class.props(),
             payload: Some(Arc::new(class)),
@@ -122,6 +129,9 @@ impl<T: ErrorClass> From<T> for Error {
 /// `String(error)`: `Name: message`, or the name alone.
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let (true, Some(code)) = (self.0.node, &self.0.code) {
+            return write!(f, "{} [{code}]: {}", self.0.name, self.0.message);
+        }
         match (self.0.name.as_ref(), self.0.message.as_str()) {
             ("", m) => f.write_str(m),
             (n, "") => f.write_str(n),
@@ -133,7 +143,7 @@ impl fmt::Display for Error {
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{self}")?;
-        if let Some(c) = &self.0.code {
+        if let Some(c) = self.0.code.as_ref().filter(|_| !self.0.node) {
             write!(f, " [code {c}]")?;
         }
         if let Some(c) = &self.0.cause {
