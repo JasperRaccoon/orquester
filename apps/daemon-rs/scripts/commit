@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$root"
 crate="${1:?crate}"; msg="${2:?message}"; shift 2; [ "${1:-}" = "--" ] && shift
 paths=("crates/$crate"); for c in "$@"; do paths+=("crates/$c"); done
-[ -e assets ] && paths+=(assets); [ -e Cargo.lock ] && paths+=(Cargo.lock)
+for f in assets Cargo.lock Cargo.toml plan/external-deps.toml; do [ -e "$f" ] && paths+=("$f"); done
 exec 8>"$(git rev-parse --git-dir)/daemon-rs-commit.lock"; flock 8
 [ "$(git branch --show-current)" = "feat/daemon-rust" ] || { echo "not on feat/daemon-rust" >&2; exit 1; }
 git add -- "${paths[@]}"
