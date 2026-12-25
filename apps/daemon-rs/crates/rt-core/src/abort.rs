@@ -59,6 +59,13 @@ impl AbortController {
     }
 }
 
+/// As Node inspects it.
+impl std::fmt::Debug for AbortSignal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AbortSignal").field("aborted", &self.aborted()).finish()
+    }
+}
+
 impl AbortSignal {
     /// A signal nothing aborts.
     pub fn never() -> Self {
