@@ -41,7 +41,11 @@ function program() {
     else if (at < 65) ops.push([api, "access", path(), pick([0, C.R_OK, C.W_OK, C.X_OK])]);
     else if (at < 66) ops.push(["s", "exists", path()]);
     else if (at < 71) ops.push([api, "readdir", pick(["", "", path()]), !!rnd(2), !!rnd(2)]);
-    else if (at < 74) ops.push([api, "realpath", path()]);
+    else if (at < 74) {
+      const p = path();
+      // The empty path is the working directory, which is not the same for the test.
+      ops.push([api, "realpath", p === "!" ? "a" : p]);
+    }
     else if (at < 76) ops.push([api, "readlink", path()]);
     else if (at < 82) ops.push([api, "symlink", pick(["a", "b", "c", "d/e", "missing", "é ü"]), path()]);
     else if (at < 84) ops.push([api, "link", path(), path()]);

@@ -114,9 +114,9 @@ pub fn statfs(path: &OsStr) -> Sys<StatFs> {
     check(unsafe { libc::statfs(c(path)?.as_ptr(), out.as_mut_ptr()) })?;
     let s = unsafe { out.assume_init() };
     Ok(StatFs {
-        type_: s.f_type as i64,
-        bsize: s.f_bsize as i64,
-        frsize: s.f_frsize as i64,
+        type_: s.f_type,
+        bsize: s.f_bsize,
+        frsize: s.f_frsize,
         blocks: s.f_blocks as i64,
         bfree: s.f_bfree as i64,
         bavail: s.f_bavail as i64,

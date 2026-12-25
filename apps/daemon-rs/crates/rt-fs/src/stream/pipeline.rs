@@ -36,7 +36,8 @@ pub fn finished(stream: &dyn AnyStream) -> Promise<Result<()>> {
 pub fn finished_with(stream: &dyn AnyStream, options: FinishedOptions) -> Promise<Result<()>> {
     let d = Deferred::new();
     let done = d.clone();
-    let cleanup: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+    type Cleanup = Rc<dyn Fn()>;
+    let cleanup: Rc<RefCell<Option<Cleanup>>> = Rc::default();
     let on_done = cleanup.clone();
     let clean = eos(
         &stream.stream().0,
@@ -278,11 +279,12 @@ pub(crate) fn start(streams: &[&dyn AnyStream], options: &PipelineOptions, callb
     Pipeline::start(&streams, options, callback)
 }
 
+type Destroy = Box<dyn FnOnce(Option<Error>)>;
 struct Pipeline {
     callback: RefCell<Option<Cb>>,
     error: RefCell<Option<Error>>,
     pending: Cell<i32>,
-    destroys: RefCell<Vec<Box<dyn FnOnce(Option<Error>)>>>,
+    destroys: RefCell<Vec<Destroy>>,
     last_cleanup: RefCell<Vec<Box<dyn FnOnce()>>>,
     abort: RefCell<Option<(AbortSignal, u64)>>,
 }

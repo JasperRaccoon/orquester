@@ -1,0 +1,109 @@
+//! For ported tests: the fixtures of `apps/daemon`, read where they are, and temporary directories.
+use crate::fs::{MkdirOptions, RmOptions, sync};
+use crate::{os, path};
+use std::ops::Deref;
+
+const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../..");
+
+/// The absolute path of a fixture, named from `apps/daemon/src` (`devices/fixtures/win32/probe-minipc.txt`), from
+/// `apps/daemon/test/fixtures` (`claude/01-init-plain-text.ndjson`), from `apps/daemon` or from the repository.
+#[track_caller]
+pub fn fixture_path(relative: &str) -> String {
+    let places = ["apps/daemon/src", "apps/daemon/test/fixtures", "apps/daemon", "."];
+    let found = places.iter().map(|p| path::join(&[REPO, p, relative])).find(|p| sync::exists(p));
+    found.unwrap_or_else(|| panic!("no fixture {relative} under {}", path::normalize(REPO)))
+}
+/// `readFileSync(fixture, "utf8")`.
+#[track_caller]
+pub fn fixture(relative: &str) -> String {
+    sync::read_file_to_string(&fixture_path(relative)).unwrap_or_else(|e| panic!("{e}"))
+}
+/// `readFileSync(fixture)`.
+#[track_caller]
+pub fn fixture_bytes(relative: &str) -> Vec<u8> {
+    sync::read_file(&fixture_path(relative)).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A directory of the test's own, removed with everything in it when dropped. It derefs to its path.
+#[derive(Debug)]
+pub struct TempDir(String);
+/// `mkdtempSync(join(tmpdir(), prefix))`, and its `rmSync` after the test.
+#[track_caller]
+pub fn temp_dir(prefix: &str) -> TempDir {
+    TempDir(sync::mkdtemp(&path::join(&[&os::tmpdir(), prefix])).unwrap_or_else(|e| panic!("{e}")))
+}
+impl TempDir {
+    /// Its path.
+    pub fn path(&self) -> &str {
+        &self.0
+    }
+    /// `join(dir, relative)`.
+    pub fn join(&self, relative: &str) -> String {
+        path::join(&[&self.0, relative])
+    }
+    /// Writes a file in it, making the directories on the way; its path.
+    #[track_caller]
+    pub fn write(&self, relative: &str, data: impl AsRef<[u8]>) -> String {
+        let file = self.join(relative);
+        let made = sync::mkdir(&path::dirname(&file), MkdirOptions::RECURSIVE).and_then(|_| sync::write_file(&file, data));
+        made.unwrap_or_else(|e| panic!("{e}"));
+        file
+    }
+}
+impl Deref for TempDir {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+impl AsRef<std::path::Path> for TempDir {
+    fn as_ref(&self) -> &std::path::Path {
+        self.0.as_ref()
+    }
+}
+impl std::fmt::Display for TempDir {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        if sync::rm(&self.0, RmOptions::RECURSIVE_FORCE).is_err() {
+            // A test took away its own access to something in it.
+            open_up(&self.0);
+            let _ = sync::rm(&self.0, RmOptions::RECURSIVE_FORCE);
+        }
+    }
+}
+pub(crate) fn open_up(dir: &str) {
+    let _ = sync::chmod(dir, 0o700);
+    for entry in sync::readdir_types(dir).unwrap_or_default() {
+        if entry.is_directory() {
+            open_up(&path::join(&[dir, &entry.name]));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixtures_are_found_from_each_place() {
+        assert!(fixture("claude/01-init-plain-text.ndjson").starts_with('{'));
+        assert!(fixture_bytes("desktops/__fixtures__/tone-440hz-200ms.opus.ogg").starts_with(b"OggS"));
+        assert!(fixture("packages/config/package.json").contains("@orquester/config"));
+    }
+    #[test]
+    fn a_temp_dir_goes_with_its_guard() {
+        let dir = temp_dir("rt-fs-guard-");
+        let file = dir.write("a/b/c", "x");
+        assert_eq!(file, format!("{dir}/a/b/c"));
+        sync::symlink(&fixture_path("claude"), &dir.join("link")).unwrap();
+        sync::chmod(&dir.join("a/b"), 0).unwrap();
+        let path = dir.path().to_owned();
+        drop(dir);
+        assert!(!sync::exists(&path));
+        assert!(sync::exists(&fixture_path("claude")), "a link in it is not followed");
+    }
+}

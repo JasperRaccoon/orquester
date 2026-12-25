@@ -60,7 +60,7 @@ fn normalize_string(path: &str, above_root: bool, sep: char, is_sep: IsSep) -> S
         }
         if start == i || dots == Some(1) {
         } else if dots == Some(2) {
-            if !(last_len == 2 && res.ends_with("..")) && !res.is_empty() {
+            if !(res.is_empty() || last_len == 2 && res.ends_with("..")) {
                 match res.rfind(sep) {
                     Some(at) => {
                         res.truncate(at);

@@ -303,7 +303,8 @@ fn programs_answer_and_leave_what_node_does() {
                 let at = got.as_array().unwrap().iter().zip(want.as_array().unwrap()).position(|(a, b)| a != b).unwrap_or(0);
                 wrong.push((at, n, ops, want[at].to_string(), got[at].to_string()));
             }
-            std::process::Command::new("chmod").args(["-R", "u+rwx", &dir]).status().unwrap();
+            // Not with `chmod`: a fork holds the descriptors of the other tests for a while, and with them their events.
+            crate::testing::open_up(&dir);
             sync::rm(&dir, RmOptions::RECURSIVE_FORCE).unwrap();
         }
     });
@@ -398,7 +399,8 @@ fn cp_refuses_sockets_and_pipes_and_statfs_names_what_is_missing() {
     let base = root("special");
     let at = |name: &str| format!("{base}/{name}");
     let _listener = std::os::unix::net::UnixListener::bind(at("s")).unwrap();
-    assert!(std::process::Command::new("mkfifo").arg(at("p")).status().unwrap().success());
+    let pipe = std::ffi::CString::new(at("p")).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
     run_test(false, async {
         for (from, code, what) in [("s", "ERR_FS_CP_SOCKET", "socket file"), ("p", "ERR_FS_CP_FIFO_PIPE", "FIFO pipe")] {
             let e = cp(&at(from), &at("to"), CpOptions::default()).await.unwrap_err();
