@@ -53,7 +53,7 @@ pub struct NetworkInterfaceInfo {
 }
 
 fn system_error(syscall: &str, errno: i32) -> Error {
-    let context = Context { errno, message: None, syscall, path: None, dest: None };
+    let context = Context { errno: -errno, message: None, syscall, path: None, dest: None };
     node_system_error("ERR_SYSTEM_ERROR", "A system error occurred", context)
 }
 fn text(c: &[c_char]) -> String {

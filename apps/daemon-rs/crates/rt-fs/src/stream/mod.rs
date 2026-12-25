@@ -8,8 +8,8 @@
 //!   listener (dropping it does not). An `error` nobody listens to goes to `rt::tick::uncaught`.
 //! - `for await (const chunk of stream)` is `let mut it = stream.iter(); while let Some(chunk) = it.next().await { let chunk = chunk?; … }`.
 //! - `pipeline`, `finished` and `once` start at once, as in JS: hold the returned `Promise` and await it later if you like.
-mod core;
-mod errors;
+pub(crate) mod core;
+pub(crate) mod errors;
 mod from;
 mod generator;
 mod io;
@@ -565,6 +565,10 @@ macro_rules! writable_methods {
 }
 writable_methods!(Writable);
 impl Writable {
+    /// Whether it destroys itself after `finish`.
+    pub(crate) fn auto_destroy(&self) -> bool {
+        self.0.main_has(self::core::AUTO_DESTROY)
+    }
     /// `new Writable({ write, … })`.
     pub fn new(options: WritableOptions) -> Self {
         let methods = Methods {
