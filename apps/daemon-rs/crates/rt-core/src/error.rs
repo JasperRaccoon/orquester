@@ -209,6 +209,21 @@ pub fn errno_code(errno: i32) -> Option<&'static str> {
         libc::EALREADY => "EALREADY",
         libc::EDQUOT => "EDQUOT",
         libc::ENOTSUP => "ENOTSUP",
+        libc::EAFNOSUPPORT => "EAFNOSUPPORT",
+        libc::ECANCELED => "ECANCELED",
+        libc::ENONET => "ENONET",
+        libc::ENOPROTOOPT => "ENOPROTOOPT",
+        libc::EOVERFLOW => "EOVERFLOW",
+        libc::EPROTONOSUPPORT => "EPROTONOSUPPORT",
+        libc::EPROTOTYPE => "EPROTOTYPE",
+        libc::ERANGE => "ERANGE",
+        libc::ESHUTDOWN => "ESHUTDOWN",
+        libc::EREMOTEIO => "EREMOTEIO",
+        libc::EILSEQ => "EILSEQ",
+        libc::ESOCKTNOSUPPORT => "ESOCKTNOSUPPORT",
+        libc::ENODATA => "ENODATA",
+        libc::EUNATCH => "EUNATCH",
+        libc::ENOEXEC => "ENOEXEC",
         _ => return None,
     })
 }
@@ -269,14 +284,47 @@ pub fn uv_message(code: &str) -> &'static str {
         "EALREADY" => "connection already in progress",
         "EDQUOT" => "disk quota exceeded",
         "ENOTSUP" => "operation not supported on socket",
+        "EAFNOSUPPORT" => "address family not supported",
+        "EAI_ADDRFAMILY" => "address family not supported",
+        "EAI_AGAIN" => "temporary failure",
+        "EAI_BADFLAGS" => "bad ai_flags value",
+        "EAI_BADHINTS" => "invalid value for hints",
+        "EAI_CANCELED" => "request canceled",
+        "EAI_FAIL" => "permanent failure",
+        "EAI_FAMILY" => "ai_family not supported",
+        "EAI_MEMORY" => "out of memory",
+        "EAI_NODATA" => "no address",
+        "EAI_NONAME" => "unknown node or service",
+        "EAI_OVERFLOW" => "argument buffer overflow",
+        "EAI_PROTOCOL" => "resolved protocol is unknown",
+        "EAI_SERVICE" => "service not available for socket type",
+        "EAI_SOCKTYPE" => "socket type not supported",
+        "ECANCELED" => "operation canceled",
+        "ECHARSET" => "invalid Unicode character",
+        "ENONET" => "machine is not on the network",
+        "ENOPROTOOPT" => "protocol not available",
+        "EOVERFLOW" => "value too large for defined data type",
+        "EPROTONOSUPPORT" => "protocol not supported",
+        "EPROTOTYPE" => "protocol wrong type for socket",
+        "ERANGE" => "result too large",
+        "ESHUTDOWN" => "cannot send after transport endpoint shutdown",
+        "EOF" => "end of file",
+        "EREMOTEIO" => "remote I/O error",
+        "EFTYPE" => "inappropriate file type or format",
+        "EILSEQ" => "illegal byte sequence",
+        "ESOCKTNOSUPPORT" => "socket type not supported",
+        "ENODATA" => "no data available",
+        "EUNATCH" => "protocol driver not attached",
+        "ENOEXEC" => "exec format error",
         _ => "unknown error",
     }
 }
 
 /// A Node system error: `ENOENT: no such file or directory, open '/x'` (`-> '/y'` with `dest`).
 pub fn system_error(errno: i32, syscall: &str, path: Option<&str>, dest: Option<&str>) -> Error {
-    let code = errno_code(errno).unwrap_or("UNKNOWN");
-    let mut message = format!("{code}: {}, {syscall}", uv_message(code));
+    let unnamed = format!("Unknown system error {}", -errno);
+    let (code, text) = errno_code(errno).map_or((unnamed.as_str(), unnamed.as_str()), |code| (code, uv_message(code)));
+    let mut message = format!("{code}: {text}, {syscall}");
     if let Some(p) = path {
         message.push_str(&format!(" '{p}'"));
     }
