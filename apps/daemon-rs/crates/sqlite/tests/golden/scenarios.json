@@ -1,0 +1,5684 @@
+{
+ "numbers bind as reals, bigints as integers": [
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? AS v, typeof(?) AS t",
+    "params": [
+     5,
+     5
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "v",
+       5
+      ],
+      [
+       "t",
+       "real"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? AS v, typeof(?) AS t",
+    "params": [
+     {
+      "$bigint": "5"
+     },
+     {
+      "$bigint": "5"
+     }
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "v",
+       5
+      ],
+      [
+       "t",
+       "integer"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? AS v, typeof(?) AS t",
+    "params": [
+     1.5,
+     1.5
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "v",
+       1.5
+      ],
+      [
+       "t",
+       "real"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? AS v, typeof(?) AS t",
+    "params": [
+     0,
+     0
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "v",
+       0
+      ],
+      [
+       "t",
+       "real"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? AS v, typeof(?) AS t",
+    "params": [
+     1e+300,
+     1e+300
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "v",
+       1e+300
+      ],
+      [
+       "t",
+       "real"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? AS v, typeof(?) AS t",
+    "params": [
+     null,
+     null
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "v",
+       null
+      ],
+      [
+       "t",
+       "null"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? AS v, typeof(?) AS t",
+    "params": [
+     "x",
+     "x"
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "v",
+       "x"
+      ],
+      [
+       "t",
+       "text"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? AS v, typeof(?) AS t",
+    "params": [
+     {
+      "$blob": [
+       0,
+       255
+      ]
+     },
+     {
+      "$blob": [
+       0,
+       255
+      ]
+     }
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "v",
+       {
+        "$blob": [
+         0,
+         255
+        ]
+       }
+      ],
+      [
+       "t",
+       "blob"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? AS v, typeof(?) AS t",
+    "params": [
+     {
+      "$blob": []
+     },
+     {
+      "$blob": []
+     }
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "v",
+       {
+        "$blob": []
+       }
+      ],
+      [
+       "t",
+       "blob"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? AS v, typeof(?) AS t",
+    "params": [
+     "",
+     ""
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "v",
+       ""
+      ],
+      [
+       "t",
+       "text"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? || '' AS s",
+    "params": [
+     5
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "s",
+       "5.0"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? || '' AS s",
+    "params": [
+     {
+      "$bigint": "5"
+     }
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "s",
+       "5"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT json_array(?, ?) AS j",
+    "params": [
+     1,
+     {
+      "$bigint": "1"
+     }
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "j",
+       "[1.0,1]"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE TABLE a (i INTEGER, r REAL, t TEXT, n NUMERIC, b BLOB, x)"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO a VALUES (?, ?, ?, ?, ?, ?)",
+    "params": [
+     7,
+     7,
+     7,
+     7,
+     7,
+     7
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO a VALUES (?, ?, ?, ?, ?, ?)",
+    "params": [
+     7.5,
+     7.5,
+     7.5,
+     7.5,
+     7.5,
+     7.5
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      2
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO a VALUES (?, ?, ?, ?, ?, ?)",
+    "params": [
+     "12",
+     "12",
+     "12",
+     "12",
+     "12",
+     "12"
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      3
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT *, typeof(i) ti, typeof(r) tr, typeof(t) tt, typeof(n) tn, typeof(b) tb, typeof(x) tx FROM a",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "i",
+       7
+      ],
+      [
+       "r",
+       7
+      ],
+      [
+       "t",
+       "7.0"
+      ],
+      [
+       "n",
+       7
+      ],
+      [
+       "b",
+       7
+      ],
+      [
+       "x",
+       7
+      ],
+      [
+       "ti",
+       "integer"
+      ],
+      [
+       "tr",
+       "real"
+      ],
+      [
+       "tt",
+       "text"
+      ],
+      [
+       "tn",
+       "integer"
+      ],
+      [
+       "tb",
+       "real"
+      ],
+      [
+       "tx",
+       "real"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "i",
+       7.5
+      ],
+      [
+       "r",
+       7.5
+      ],
+      [
+       "t",
+       "7.5"
+      ],
+      [
+       "n",
+       7.5
+      ],
+      [
+       "b",
+       7.5
+      ],
+      [
+       "x",
+       7.5
+      ],
+      [
+       "ti",
+       "real"
+      ],
+      [
+       "tr",
+       "real"
+      ],
+      [
+       "tt",
+       "text"
+      ],
+      [
+       "tn",
+       "real"
+      ],
+      [
+       "tb",
+       "real"
+      ],
+      [
+       "tx",
+       "real"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "i",
+       12
+      ],
+      [
+       "r",
+       12
+      ],
+      [
+       "t",
+       "12"
+      ],
+      [
+       "n",
+       12
+      ],
+      [
+       "b",
+       "12"
+      ],
+      [
+       "x",
+       "12"
+      ],
+      [
+       "ti",
+       "integer"
+      ],
+      [
+       "tr",
+       "real"
+      ],
+      [
+       "tt",
+       "text"
+      ],
+      [
+       "tn",
+       "integer"
+      ],
+      [
+       "tb",
+       "text"
+      ],
+      [
+       "tx",
+       "text"
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "integers beyond 2^53": [
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 9007199254740992 a, 9007199254740993 b, -9007199254740993 c, 9223372036854775807 d, -9223372036854775808 e",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       9007199254740992
+      ],
+      [
+       "b",
+       9007199254740992
+      ],
+      [
+       "c",
+       -9007199254740992
+      ],
+      [
+       "d",
+       9223372036854776000
+      ],
+      [
+       "e",
+       -9223372036854776000
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 9007199254740993 b, 1 c, 1.5 d, 'x' e, NULL f",
+    "params": [],
+    "modes": [
+     [
+      "safeIntegers",
+      true
+     ]
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "b",
+       {
+        "$bigint": "9007199254740993"
+       }
+      ],
+      [
+       "c",
+       {
+        "$bigint": "1"
+       }
+      ],
+      [
+       "d",
+       1.5
+      ],
+      [
+       "e",
+       "x"
+      ],
+      [
+       "f",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "CREATE TABLE t (id INTEGER PRIMARY KEY)",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      0
+     ],
+     [
+      "lastInsertRowid",
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO t VALUES (?)",
+    "params": [
+     {
+      "$bigint": "4611686018427387905"
+     }
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      4611686018427388000
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT id, typeof(id) t FROM t",
+    "params": [],
+    "modes": [
+     [
+      "safeIntegers",
+      true
+     ]
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "id",
+       {
+        "$bigint": "4611686018427387905"
+       }
+      ],
+      [
+       "t",
+       "integer"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT id FROM t",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "id",
+       4611686018427388000
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 9e999 AS inf, -9e999 AS ninf, 0.0 AS zero, 1e21 AS big, 0.1 + 0.2 AS sum",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "inf",
+       {
+        "$number": "Infinity"
+       }
+      ],
+      [
+       "ninf",
+       {
+        "$number": "-Infinity"
+       }
+      ],
+      [
+       "zero",
+       0
+      ],
+      [
+       "big",
+       1e+21
+      ],
+      [
+       "sum",
+       0.30000000000000004
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "text": [
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? AS s, length(?) AS n",
+    "params": [
+     "héllo 🙂 日本",
+     "héllo 🙂 日本"
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "s",
+       "héllo 🙂 日本"
+      ],
+      [
+       "n",
+       10
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? AS s",
+    "params": [
+     "a\u0000b"
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "s",
+       "a\u0000b"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT CAST(x'ff41c3' AS TEXT) AS s, CAST(x'f09f98' AS TEXT) AS cut, CAST(x'eda080' AS TEXT) AS surrogate",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "s",
+       "�A�"
+      ],
+      [
+       "cut",
+       "�"
+      ],
+      [
+       "surrogate",
+       "���"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT char(0, 65) AS s",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "s",
+       "\u0000A"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT x'' AS b, x'00ff' AS c",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "b",
+       {
+        "$blob": []
+       }
+      ],
+      [
+       "c",
+       {
+        "$blob": [
+         0,
+         255
+        ]
+       }
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 'ñ' AS \"columna ñ\"",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "columna ñ",
+       "ñ"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 1 -- a comment\n",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "1 -- a comment",
+       1
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 1; /* one */ -- two\n ;; \t",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "1",
+       1
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 'a;b' AS s;",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "s",
+       "a;b"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "  \n SELECT 2 AS two",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "two",
+       2
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "row shapes": [
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE TABLE a (id INTEGER, name TEXT); CREATE TABLE b (id INTEGER, a_id INTEGER); INSERT INTO a VALUES (1, 'x'); INSERT INTO b VALUES (9, 1), (10, 1)"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT * FROM a JOIN b ON a.id = b.a_id ORDER BY b.id",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "id",
+       9
+      ],
+      [
+       "name",
+       "x"
+      ],
+      [
+       "a_id",
+       1
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "id",
+       10
+      ],
+      [
+       "name",
+       "x"
+      ],
+      [
+       "a_id",
+       1
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 1, 2, 'z' AS z, 3 AS \"0\", 4 AS \"01\"",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "0",
+       3
+      ],
+      [
+       "1",
+       1
+      ],
+      [
+       "2",
+       2
+      ],
+      [
+       "z",
+       "z"
+      ],
+      [
+       "01",
+       4
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT *, 1 + 1 AS two FROM a JOIN b ON a.id = b.a_id ORDER BY b.id",
+    "params": [],
+    "modes": [
+     [
+      "pluck",
+      true
+     ]
+    ]
+   },
+   "value": [
+    1,
+    1
+   ]
+  },
+  {
+   "step": {
+    "op": "get",
+    "sql": "SELECT *, 1 + 1 AS two FROM a JOIN b ON a.id = b.a_id ORDER BY b.id",
+    "params": [],
+    "modes": [
+     [
+      "pluck",
+      true
+     ]
+    ]
+   },
+   "value": 1
+  },
+  {
+   "step": {
+    "op": "iterate",
+    "sql": "SELECT *, 1 + 1 AS two FROM a JOIN b ON a.id = b.a_id ORDER BY b.id",
+    "params": [],
+    "modes": [
+     [
+      "pluck",
+      true
+     ]
+    ]
+   },
+   "value": [
+    1,
+    1
+   ]
+  },
+  {
+   "step": {
+    "op": "get",
+    "sql": "SELECT * FROM a WHERE 0",
+    "params": [],
+    "modes": [
+     [
+      "pluck",
+      true
+     ]
+    ]
+   },
+   "value": {
+    "$undefined": true
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "DELETE FROM a WHERE 0",
+    "params": [],
+    "modes": [
+     [
+      "pluck",
+      true
+     ]
+    ]
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "The pluck() method is only for statements that return data"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT *, 1 + 1 AS two FROM a JOIN b ON a.id = b.a_id ORDER BY b.id",
+    "params": [],
+    "modes": [
+     [
+      "raw",
+      true
+     ]
+    ]
+   },
+   "value": [
+    [
+     1,
+     "x",
+     9,
+     1,
+     2
+    ],
+    [
+     1,
+     "x",
+     10,
+     1,
+     2
+    ]
+   ]
+  },
+  {
+   "step": {
+    "op": "get",
+    "sql": "SELECT *, 1 + 1 AS two FROM a JOIN b ON a.id = b.a_id ORDER BY b.id",
+    "params": [],
+    "modes": [
+     [
+      "raw",
+      true
+     ]
+    ]
+   },
+   "value": [
+    1,
+    "x",
+    9,
+    1,
+    2
+   ]
+  },
+  {
+   "step": {
+    "op": "iterate",
+    "sql": "SELECT *, 1 + 1 AS two FROM a JOIN b ON a.id = b.a_id ORDER BY b.id",
+    "params": [],
+    "modes": [
+     [
+      "raw",
+      true
+     ]
+    ]
+   },
+   "value": [
+    [
+     1,
+     "x",
+     9,
+     1,
+     2
+    ],
+    [
+     1,
+     "x",
+     10,
+     1,
+     2
+    ]
+   ]
+  },
+  {
+   "step": {
+    "op": "get",
+    "sql": "SELECT * FROM a WHERE 0",
+    "params": [],
+    "modes": [
+     [
+      "raw",
+      true
+     ]
+    ]
+   },
+   "value": {
+    "$undefined": true
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "DELETE FROM a WHERE 0",
+    "params": [],
+    "modes": [
+     [
+      "raw",
+      true
+     ]
+    ]
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "The raw() method is only for statements that return data"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT *, 1 + 1 AS two FROM a JOIN b ON a.id = b.a_id ORDER BY b.id",
+    "params": [],
+    "modes": [
+     [
+      "expand",
+      true
+     ]
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       {
+        "$entries": [
+         [
+          "id",
+          1
+         ],
+         [
+          "name",
+          "x"
+         ]
+        ]
+       }
+      ],
+      [
+       "b",
+       {
+        "$entries": [
+         [
+          "id",
+          9
+         ],
+         [
+          "a_id",
+          1
+         ]
+        ]
+       }
+      ],
+      [
+       "$",
+       {
+        "$entries": [
+         [
+          "two",
+          2
+         ]
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "a",
+       {
+        "$entries": [
+         [
+          "id",
+          1
+         ],
+         [
+          "name",
+          "x"
+         ]
+        ]
+       }
+      ],
+      [
+       "b",
+       {
+        "$entries": [
+         [
+          "id",
+          10
+         ],
+         [
+          "a_id",
+          1
+         ]
+        ]
+       }
+      ],
+      [
+       "$",
+       {
+        "$entries": [
+         [
+          "two",
+          2
+         ]
+        ]
+       }
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "get",
+    "sql": "SELECT *, 1 + 1 AS two FROM a JOIN b ON a.id = b.a_id ORDER BY b.id",
+    "params": [],
+    "modes": [
+     [
+      "expand",
+      true
+     ]
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "a",
+      {
+       "$entries": [
+        [
+         "id",
+         1
+        ],
+        [
+         "name",
+         "x"
+        ]
+       ]
+      }
+     ],
+     [
+      "b",
+      {
+       "$entries": [
+        [
+         "id",
+         9
+        ],
+        [
+         "a_id",
+         1
+        ]
+       ]
+      }
+     ],
+     [
+      "$",
+      {
+       "$entries": [
+        [
+         "two",
+         2
+        ]
+       ]
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "iterate",
+    "sql": "SELECT *, 1 + 1 AS two FROM a JOIN b ON a.id = b.a_id ORDER BY b.id",
+    "params": [],
+    "modes": [
+     [
+      "expand",
+      true
+     ]
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       {
+        "$entries": [
+         [
+          "id",
+          1
+         ],
+         [
+          "name",
+          "x"
+         ]
+        ]
+       }
+      ],
+      [
+       "b",
+       {
+        "$entries": [
+         [
+          "id",
+          9
+         ],
+         [
+          "a_id",
+          1
+         ]
+        ]
+       }
+      ],
+      [
+       "$",
+       {
+        "$entries": [
+         [
+          "two",
+          2
+         ]
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "a",
+       {
+        "$entries": [
+         [
+          "id",
+          1
+         ],
+         [
+          "name",
+          "x"
+         ]
+        ]
+       }
+      ],
+      [
+       "b",
+       {
+        "$entries": [
+         [
+          "id",
+          10
+         ],
+         [
+          "a_id",
+          1
+         ]
+        ]
+       }
+      ],
+      [
+       "$",
+       {
+        "$entries": [
+         [
+          "two",
+          2
+         ]
+        ]
+       }
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "get",
+    "sql": "SELECT * FROM a WHERE 0",
+    "params": [],
+    "modes": [
+     [
+      "expand",
+      true
+     ]
+    ]
+   },
+   "value": {
+    "$undefined": true
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "DELETE FROM a WHERE 0",
+    "params": [],
+    "modes": [
+     [
+      "expand",
+      true
+     ]
+    ]
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "The expand() method is only for statements that return data"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT id, name FROM a",
+    "params": [],
+    "modes": [
+     [
+      "raw",
+      true
+     ],
+     [
+      "raw",
+      false
+     ]
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "id",
+       1
+      ],
+      [
+       "name",
+       "x"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT id, name FROM a",
+    "params": [],
+    "modes": [
+     [
+      "raw",
+      true
+     ],
+     [
+      "pluck",
+      false
+     ]
+    ]
+   },
+   "value": [
+    [
+     1,
+     "x"
+    ]
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT id, name FROM a",
+    "params": [],
+    "modes": [
+     [
+      "raw",
+      true
+     ],
+     [
+      "pluck",
+      true
+     ]
+    ]
+   },
+   "value": [
+    1
+   ]
+  },
+  {
+   "step": {
+    "op": "get",
+    "sql": "SELECT * FROM a WHERE id = ?",
+    "params": [
+     2
+    ]
+   },
+   "value": {
+    "$undefined": true
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT * FROM a WHERE id = ?",
+    "params": [
+     2
+    ]
+   },
+   "value": []
+  },
+  {
+   "step": {
+    "op": "iterate",
+    "sql": "SELECT * FROM a WHERE id = ?",
+    "params": [
+     2
+    ]
+   },
+   "value": []
+  },
+  {
+   "step": {
+    "op": "columns",
+    "sql": "SELECT a.id, name AS n, id + 1, count(*) c FROM a"
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "name",
+       "id"
+      ],
+      [
+       "column",
+       "id"
+      ],
+      [
+       "table",
+       "a"
+      ],
+      [
+       "database",
+       "main"
+      ],
+      [
+       "type",
+       "INTEGER"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "n"
+      ],
+      [
+       "column",
+       "name"
+      ],
+      [
+       "table",
+       "a"
+      ],
+      [
+       "database",
+       "main"
+      ],
+      [
+       "type",
+       "TEXT"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "id + 1"
+      ],
+      [
+       "column",
+       null
+      ],
+      [
+       "table",
+       null
+      ],
+      [
+       "database",
+       null
+      ],
+      [
+       "type",
+       null
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "c"
+      ],
+      [
+       "column",
+       null
+      ],
+      [
+       "table",
+       null
+      ],
+      [
+       "database",
+       null
+      ],
+      [
+       "type",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "columns",
+    "sql": "DELETE FROM a"
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "The columns() method is only for statements that return data"
+   }
+  },
+  {
+   "step": {
+    "op": "info",
+    "sql": "SELECT 1"
+   },
+   "value": {
+    "$entries": [
+     [
+      "reader",
+      true
+     ],
+     [
+      "readonly",
+      true
+     ],
+     [
+      "source",
+      "SELECT 1"
+     ],
+     [
+      "busy",
+      false
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "info",
+    "sql": "DELETE FROM a"
+   },
+   "value": {
+    "$entries": [
+     [
+      "reader",
+      false
+     ],
+     [
+      "readonly",
+      false
+     ],
+     [
+      "source",
+      "DELETE FROM a"
+     ],
+     [
+      "busy",
+      false
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "info",
+    "sql": "INSERT INTO a VALUES (1, 2) RETURNING id"
+   },
+   "value": {
+    "$entries": [
+     [
+      "reader",
+      true
+     ],
+     [
+      "readonly",
+      false
+     ],
+     [
+      "source",
+      "INSERT INTO a VALUES (1, 2) RETURNING id"
+     ],
+     [
+      "busy",
+      false
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "info",
+    "sql": "BEGIN"
+   },
+   "value": {
+    "$entries": [
+     [
+      "reader",
+      false
+     ],
+     [
+      "readonly",
+      true
+     ],
+     [
+      "source",
+      "BEGIN"
+     ],
+     [
+      "busy",
+      false
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "info",
+    "sql": "PRAGMA journal_mode"
+   },
+   "value": {
+    "$entries": [
+     [
+      "reader",
+      true
+     ],
+     [
+      "readonly",
+      false
+     ],
+     [
+      "source",
+      "PRAGMA journal_mode"
+     ],
+     [
+      "busy",
+      false
+     ]
+    ]
+   }
+  }
+ ],
+ "parameters": [
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a, ? b",
+    "params": [
+     1,
+     2
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       1
+      ],
+      [
+       "b",
+       2
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a, ? b",
+    "params": [
+     [
+      1,
+      2
+     ]
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       1
+      ],
+      [
+       "b",
+       2
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a, ? b, ? c",
+    "params": [
+     1,
+     [
+      2
+     ],
+     [
+      3
+     ]
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       1
+      ],
+      [
+       "b",
+       2
+      ],
+      [
+       "c",
+       3
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a, ? b",
+    "params": [
+     [
+      1
+     ],
+     2,
+     []
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       1
+      ],
+      [
+       "b",
+       2
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a, ? b",
+    "params": [
+     1
+    ]
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "Too few parameter values were provided"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a",
+    "params": [
+     1,
+     2
+    ]
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "Too many parameter values were provided"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a",
+    "params": []
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "Too few parameter values were provided"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 1 a",
+    "params": [
+     1
+    ]
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "Too many parameter values were provided"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 1 a",
+    "params": [
+     []
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       1
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 1 a",
+    "params": [
+     {}
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       1
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT :a a, @b b, $c c",
+    "params": [
+     {
+      "a": 1,
+      "b": 2,
+      "c": 3
+     }
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       1
+      ],
+      [
+       "b",
+       2
+      ],
+      [
+       "c",
+       3
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT :a a, :a again",
+    "params": [
+     {
+      "a": 1,
+      "extra": true
+     }
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       1
+      ],
+      [
+       "again",
+       1
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT :a a",
+    "params": [
+     {}
+    ]
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "Missing named parameter \"a\""
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT :a a",
+    "params": []
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "Missing named parameters"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT :a a",
+    "params": [
+     1
+    ]
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "Too many parameter values were provided"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a",
+    "params": [
+     {
+      "a": 1
+     }
+    ]
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "Too few parameter values were provided"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a, :b b",
+    "params": [
+     {
+      "b": 2
+     },
+     1
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       1
+      ],
+      [
+       "b",
+       2
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a, :b b",
+    "params": [
+     1
+    ]
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "Missing named parameters"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a, :b b",
+    "params": [
+     1,
+     {
+      "b": 2
+     }
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       1
+      ],
+      [
+       "b",
+       2
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a, :b b",
+    "params": [
+     {
+      "b": 2
+     }
+    ]
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "Too few parameter values were provided"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT :a a",
+    "params": [
+     {
+      "a": 1
+     },
+     {
+      "a": 2
+     }
+    ]
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "You cannot specify named parameters in two different objects"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ?2 a, ?1 b",
+    "params": [
+     {
+      "1": "one",
+      "2": "two"
+     }
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       "two"
+      ],
+      [
+       "b",
+       "one"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ?2 a, ?1 b",
+    "params": [
+     1,
+     2
+    ]
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "Too many parameter values were provided"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ?1 a, ?1 b",
+    "params": [
+     {
+      "1": 5
+     }
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       5
+      ],
+      [
+       "b",
+       5
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a",
+    "params": [
+     true
+    ]
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "SQLite3 can only bind numbers, strings, bigints, buffers, and null"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a",
+    "params": [
+     [
+      [
+       1
+      ]
+     ]
+    ]
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "SQLite3 can only bind numbers, strings, bigints, buffers, and null"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a",
+    "params": [
+     [
+      {
+       "b": 1
+      }
+     ]
+    ]
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "SQLite3 can only bind numbers, strings, bigints, buffers, and null"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT :a a",
+    "params": [
+     {
+      "a": false
+     }
+    ]
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "SQLite3 can only bind numbers, strings, bigints, buffers, and null"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT :a a",
+    "params": [
+     {
+      "a": [
+       1
+      ]
+     }
+    ]
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "SQLite3 can only bind numbers, strings, bigints, buffers, and null"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT :ñ v",
+    "params": [
+     {
+      "ñ": 1
+     }
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "v",
+       1
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT :a v, :b w",
+    "params": [
+     {
+      "a": 1
+     }
+    ]
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "Missing named parameter \"b\""
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT ? a",
+    "params": [
+     null
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       null
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "SELECT ?",
+    "params": [
+     1
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      0
+     ],
+     [
+      "lastInsertRowid",
+      0
+     ]
+    ]
+   }
+  }
+ ],
+ "bind for good": [
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE TABLE t (a, b)"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "bound",
+    "sql": "SELECT ? a, ? b",
+    "bind": [
+     1,
+     "x"
+    ],
+    "then": [
+     [
+      "all"
+     ],
+     [
+      "get"
+     ],
+     [
+      "iterate"
+     ],
+     [
+      "all",
+      1
+     ],
+     [
+      "bind",
+      1,
+      2
+     ]
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "value",
+       [
+        {
+         "$entries": [
+          [
+           "$entries",
+           [
+            [
+             "a",
+             1
+            ],
+            [
+             "b",
+             "x"
+            ]
+           ]
+          ]
+         ]
+        }
+       ]
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "value",
+       {
+        "$entries": [
+         [
+          "$entries",
+          [
+           [
+            "a",
+            1
+           ],
+           [
+            "b",
+            "x"
+           ]
+          ]
+         ]
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "value",
+       [
+        {
+         "$entries": [
+          [
+           "$entries",
+           [
+            [
+             "a",
+             1
+            ],
+            [
+             "b",
+             "x"
+            ]
+           ]
+          ]
+         ]
+        }
+       ]
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "error",
+       {
+        "$entries": [
+         [
+          "name",
+          "TypeError"
+         ],
+         [
+          "message",
+          "This statement already has bound parameters"
+         ]
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "error",
+       {
+        "$entries": [
+         [
+          "name",
+          "TypeError"
+         ],
+         [
+          "message",
+          "The bind() method can only be invoked once per statement object"
+         ]
+        ]
+       }
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "bound",
+    "sql": "INSERT INTO t VALUES (:a, :b)",
+    "bind": [
+     {
+      "a": 1,
+      "b": 2
+     }
+    ],
+    "then": [
+     [
+      "run"
+     ],
+     [
+      "run"
+     ],
+     [
+      "get"
+     ],
+     [
+      "run",
+      {
+       "a": 1,
+       "b": 2
+      }
+     ]
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "value",
+       {
+        "$entries": [
+         [
+          "$entries",
+          [
+           [
+            "changes",
+            1
+           ],
+           [
+            "lastInsertRowid",
+            1
+           ]
+          ]
+         ]
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "value",
+       {
+        "$entries": [
+         [
+          "$entries",
+          [
+           [
+            "changes",
+            1
+           ],
+           [
+            "lastInsertRowid",
+            2
+           ]
+          ]
+         ]
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "error",
+       {
+        "$entries": [
+         [
+          "name",
+          "TypeError"
+         ],
+         [
+          "message",
+          "This statement does not return data. Use run() instead"
+         ]
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "error",
+       {
+        "$entries": [
+         [
+          "name",
+          "TypeError"
+         ],
+         [
+          "message",
+          "This statement already has bound parameters"
+         ]
+        ]
+       }
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "bound",
+    "sql": "SELECT ? a",
+    "bind": [],
+    "then": [
+     [
+      "all",
+      1
+     ]
+    ]
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "Too few parameter values were provided"
+   }
+  },
+  {
+   "step": {
+    "op": "bound",
+    "sql": "SELECT 1 a",
+    "bind": [],
+    "then": [
+     [
+      "all"
+     ],
+     [
+      "bind"
+     ]
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "value",
+       [
+        {
+         "$entries": [
+          [
+           "$entries",
+           [
+            [
+             "a",
+             1
+            ]
+           ]
+          ]
+         ]
+        }
+       ]
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "error",
+       {
+        "$entries": [
+         [
+          "name",
+          "TypeError"
+         ],
+         [
+          "message",
+          "The bind() method can only be invoked once per statement object"
+         ]
+        ]
+       }
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT * FROM t",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "a",
+       1
+      ],
+      [
+       "b",
+       2
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "a",
+       1
+      ],
+      [
+       "b",
+       2
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "statement and script errors": [
+  {
+   "step": {
+    "op": "all",
+    "sql": "",
+    "params": []
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "The supplied SQL string contains no statements"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "  -- nothing\n",
+    "params": []
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "The supplied SQL string contains no statements"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": ";;",
+    "params": []
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "The supplied SQL string contains no statements"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 1; SELECT 2",
+    "params": []
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "The supplied SQL string contains more than one statement"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 1; x",
+    "params": []
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "The supplied SQL string contains more than one statement"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELEC 1",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "near \"SELEC\": syntax error",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT * FROM missing",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "no such table: missing",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT missing",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "no such column: missing",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT \"dqs\"",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "no such column: \"dqs\" - should this be a string literal in single-quotes?",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT nofunc(1)",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "no such function: nofunc",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT (1",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "incomplete input",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 'open",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "unrecognized token: \"'open\"",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 1 /* open",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "1 /* open",
+       1
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 1 - ",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "incomplete input",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 'x\u0000y'",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "unrecognized token: \"'x\"",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 1 FROM (SELECT 1) LIMIT 'x'",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "datatype mismatch",
+    "code": "SQLITE_MISMATCH"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT json('{bad')",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "malformed JSON",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT abs(-9223372036854775808)",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "integer overflow",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "CREATE TABLE t (id INTEGER PRIMARY KEY)",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      0
+     ],
+     [
+      "lastInsertRowid",
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "CREATE TABLE t (id)",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "table t already exists",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "INSERT INTO t VALUES (1)",
+    "params": []
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "This statement does not return data. Use run() instead"
+   }
+  },
+  {
+   "step": {
+    "op": "get",
+    "sql": "INSERT INTO t VALUES (1)",
+    "params": []
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "This statement does not return data. Use run() instead"
+   }
+  },
+  {
+   "step": {
+    "op": "iterate",
+    "sql": "INSERT INTO t VALUES (1)",
+    "params": []
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "This statement does not return data. Use run() instead"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO t VALUES (1)",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "SELECT * FROM t",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      0
+     ],
+     [
+      "lastInsertRowid",
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "INSERT INTO t VALUES (5) RETURNING id",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "id",
+       5
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO t VALUES ('text')",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "datatype mismatch",
+    "code": "SQLITE_MISMATCH"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO t VALUES (?)",
+    "params": [
+     1.5
+    ]
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "datatype mismatch",
+    "code": "SQLITE_MISMATCH"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO t VALUES (?)",
+    "params": [
+     2
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      2
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": ""
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "  ;; -- nothing"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "INSERT INTO t VALUES (10); INSERT INTO t VALUES (11); INSERT INTO t VALUES (10); INSERT INTO t VALUES (12)"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "UNIQUE constraint failed: t.id",
+    "code": "SQLITE_CONSTRAINT_PRIMARYKEY"
+   }
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "SELECT 1; bad"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "near \"bad\": syntax error",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "SELECT ?"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "SELECT * FROM t;"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT id FROM t",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "id",
+       1
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "id",
+       2
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "id",
+       5
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "id",
+       10
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "id",
+       11
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "COMMIT",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "cannot commit - no transaction is active",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "ROLLBACK",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "cannot rollback - no transaction is active",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "RELEASE x",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "no such savepoint: x",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "PRAGMA journal_mode",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      0
+     ],
+     [
+      "lastInsertRowid",
+      11
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "DETACH nope",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "no such database: nope",
+    "code": "SQLITE_ERROR"
+   }
+  }
+ ],
+ "constraints": [
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT UNIQUE, n TEXT NOT NULL, c INTEGER CHECK (c > 0), CONSTRAINT named CHECK (c < 100));\n      CREATE TABLE k (a, b, PRIMARY KEY (a, b)) WITHOUT ROWID; CREATE TABLE f (p_id INTEGER REFERENCES p (id));\n      CREATE TABLE s (i INTEGER) STRICT; CREATE TRIGGER tr BEFORE DELETE ON p BEGIN SELECT RAISE(ABORT, 'no deletes'); END;\n      INSERT INTO p VALUES (1, 'a', 'n', 1); INSERT INTO k VALUES (1, 1)"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO p VALUES (1, 'b', 'n', 1)",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "UNIQUE constraint failed: p.id",
+    "code": "SQLITE_CONSTRAINT_PRIMARYKEY"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO p VALUES (2, 'a', 'n', 1)",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "UNIQUE constraint failed: p.u",
+    "code": "SQLITE_CONSTRAINT_UNIQUE"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO p VALUES (2, 'b', NULL, 1)",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "NOT NULL constraint failed: p.n",
+    "code": "SQLITE_CONSTRAINT_NOTNULL"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO p VALUES (2, 'b', 'n', 0)",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "CHECK constraint failed: c > 0",
+    "code": "SQLITE_CONSTRAINT_CHECK"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO p VALUES (2, 'b', 'n', 100)",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "CHECK constraint failed: named",
+    "code": "SQLITE_CONSTRAINT_CHECK"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO k VALUES (1, 1)",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "UNIQUE constraint failed: k.a, k.b",
+    "code": "SQLITE_CONSTRAINT_PRIMARYKEY"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO f VALUES (?)",
+    "params": [
+     77
+    ]
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "FOREIGN KEY constraint failed",
+    "code": "SQLITE_CONSTRAINT_FOREIGNKEY"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO s VALUES ('x')",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "cannot store TEXT value in INTEGER column s.i",
+    "code": "SQLITE_CONSTRAINT_DATATYPE"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "DELETE FROM p",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "no deletes",
+    "code": "SQLITE_CONSTRAINT_TRIGGER"
+   }
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "INSERT INTO p VALUES (1, 'b', 'n', 1)"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "UNIQUE constraint failed: p.id",
+    "code": "SQLITE_CONSTRAINT_PRIMARYKEY"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT OR IGNORE INTO p VALUES (1, 'b', 'n', 1)",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      0
+     ],
+     [
+      "lastInsertRowid",
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO p VALUES (3, 'c', 'n', 1)",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      3
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "UPDATE p SET n = 'm'",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      2
+     ],
+     [
+      "lastInsertRowid",
+      3
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "UPDATE p SET n = 'm' WHERE 0",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      0
+     ],
+     [
+      "lastInsertRowid",
+      3
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "CREATE TABLE after (x)",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      0
+     ],
+     [
+      "lastInsertRowid",
+      3
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO p (n) VALUES ('x') ON CONFLICT DO NOTHING RETURNING id",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      4
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "foreign_keys",
+    "simple": true
+   },
+   "value": 1
+  }
+ ],
+ "pragmas and build options": [
+  {
+   "step": {
+    "op": "pragma",
+    "source": "user_version",
+    "simple": false
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "user_version",
+       0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "user_version",
+    "simple": true
+   },
+   "value": 0
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "user_version = 7",
+    "simple": false
+   },
+   "value": []
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "user_version",
+    "simple": true
+   },
+   "value": 7
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "nonexistent",
+    "simple": false
+   },
+   "value": []
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "nonexistent",
+    "simple": true
+   },
+   "value": {
+    "$undefined": true
+   }
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "user_version; SELECT 1",
+    "simple": false
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "The supplied SQL string contains more than one statement"
+   }
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "quick_check",
+    "simple": true
+   },
+   "value": "ok"
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "quick_check",
+    "simple": false
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "quick_check",
+       "ok"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "table_info(sqlite_master)",
+    "simple": false
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "cid",
+       0
+      ],
+      [
+       "name",
+       "type"
+      ],
+      [
+       "type",
+       "TEXT"
+      ],
+      [
+       "notnull",
+       0
+      ],
+      [
+       "dflt_value",
+       null
+      ],
+      [
+       "pk",
+       0
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "cid",
+       1
+      ],
+      [
+       "name",
+       "name"
+      ],
+      [
+       "type",
+       "TEXT"
+      ],
+      [
+       "notnull",
+       0
+      ],
+      [
+       "dflt_value",
+       null
+      ],
+      [
+       "pk",
+       0
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "cid",
+       2
+      ],
+      [
+       "name",
+       "tbl_name"
+      ],
+      [
+       "type",
+       "TEXT"
+      ],
+      [
+       "notnull",
+       0
+      ],
+      [
+       "dflt_value",
+       null
+      ],
+      [
+       "pk",
+       0
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "cid",
+       3
+      ],
+      [
+       "name",
+       "rootpage"
+      ],
+      [
+       "type",
+       "INT"
+      ],
+      [
+       "notnull",
+       0
+      ],
+      [
+       "dflt_value",
+       null
+      ],
+      [
+       "pk",
+       0
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "cid",
+       4
+      ],
+      [
+       "name",
+       "sql"
+      ],
+      [
+       "type",
+       "TEXT"
+      ],
+      [
+       "notnull",
+       0
+      ],
+      [
+       "dflt_value",
+       null
+      ],
+      [
+       "pk",
+       0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "cache_size",
+    "simple": true
+   },
+   "value": -16000
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "synchronous",
+    "simple": true
+   },
+   "value": 2
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "bad syntax here",
+    "simple": false
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "near \"syntax\": syntax error",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "",
+    "simple": false
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "incomplete input",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "journal_mode = WAL",
+    "simple": true
+   },
+   "value": "memory"
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "busy_timeout",
+    "simple": true
+   },
+   "value": 5000
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT sqlite_version() v",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "v",
+       "3.53.2"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 'ab' LIKE x'6162' AS l",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "l",
+       0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT sqrt(16) s, soundex('robert') x, percentile(1, 50) p",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "s",
+       4
+      ],
+      [
+       "x",
+       "R163"
+      ],
+      [
+       "p",
+       1
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "CREATE VIRTUAL TABLE r USING rtree (id, a, b)",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "CREATE VIRTUAL TABLE f4 USING fts4 (x)",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      0
+     ],
+     [
+      "lastInsertRowid",
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "CREATE VIRTUAL TABLE nope USING nope (x)",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "no such module: nope",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT name FROM pragma_compile_options LIMIT 0",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "no such column: name",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "UPDATE sqlite_master SET name = 'x'",
+    "params": []
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "table sqlite_master may not be modified",
+    "code": "SQLITE_ERROR"
+   }
+  }
+ ],
+ "files": [
+  {
+   "step": {
+    "op": "open",
+    "file": "{dir}/none/x.sqlite",
+    "options": {},
+    "db": "main"
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "Cannot open database because the directory does not exist"
+   }
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "{dir}/x.sqlite",
+    "options": {
+     "fileMustExist": true
+    },
+    "db": "main"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "unable to open database file",
+    "code": "SQLITE_CANTOPEN"
+   }
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "{dir}/x.sqlite",
+    "options": {
+     "readonly": true
+    },
+    "db": "main"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "unable to open database file",
+    "code": "SQLITE_CANTOPEN"
+   }
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "{dir}",
+    "options": {},
+    "db": "main"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "unable to open database file",
+    "code": "SQLITE_CANTOPEN"
+   }
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": ":memory:",
+    "options": {
+     "readonly": true
+    },
+    "db": "main"
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "In-memory/temporary databases cannot be readonly"
+   }
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "",
+    "options": {
+     "readonly": true
+    },
+    "db": "main"
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "In-memory/temporary databases cannot be readonly"
+   }
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "{dir}/x.sqlite",
+    "options": {
+     "timeout": -1
+    },
+    "db": "main"
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "Expected the \"timeout\" option to be a positive integer"
+   }
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "{dir}/x.sqlite",
+    "options": {
+     "timeout": 2147483648
+    },
+    "db": "main"
+   },
+   "error": {
+    "name": "RangeError",
+    "message": "Option \"timeout\" cannot be greater than 2147483647"
+   }
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "",
+    "options": {},
+    "db": "temp"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "db",
+    "db": "temp"
+   },
+   "value": {
+    "$entries": [
+     [
+      "name",
+      ""
+     ],
+     [
+      "open",
+      true
+     ],
+     [
+      "inTransaction",
+      false
+     ],
+     [
+      "readonly",
+      false
+     ],
+     [
+      "memory",
+      true
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": " :memory: ",
+    "options": {},
+    "db": "trimmed"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "db",
+    "db": "trimmed"
+   },
+   "value": {
+    "$entries": [
+     [
+      "name",
+      " :memory: "
+     ],
+     [
+      "open",
+      true
+     ],
+     [
+      "inTransaction",
+      false
+     ],
+     [
+      "readonly",
+      false
+     ],
+     [
+      "memory",
+      true
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "{dir}/x.sqlite",
+    "options": {},
+    "db": "main"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "db"
+   },
+   "value": {
+    "$entries": [
+     [
+      "name",
+      "{dir}/x.sqlite"
+     ],
+     [
+      "open",
+      true
+     ],
+     [
+      "inTransaction",
+      false
+     ],
+     [
+      "readonly",
+      false
+     ],
+     [
+      "memory",
+      false
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "journal_mode = WAL",
+    "simple": true
+   },
+   "value": "wal"
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "synchronous",
+    "simple": true
+   },
+   "value": 2
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "synchronous = NORMAL",
+    "simple": false
+   },
+   "value": []
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "synchronous",
+    "simple": true
+   },
+   "value": 1
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE TABLE t (x)"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO t VALUES (1)",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "{dir}/x.sqlite",
+    "options": {
+     "readonly": true
+    },
+    "db": "ro"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "db",
+    "db": "ro"
+   },
+   "value": {
+    "$entries": [
+     [
+      "name",
+      "{dir}/x.sqlite"
+     ],
+     [
+      "open",
+      true
+     ],
+     [
+      "inTransaction",
+      false
+     ],
+     [
+      "readonly",
+      true
+     ],
+     [
+      "memory",
+      false
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT * FROM t",
+    "params": [],
+    "db": "ro"
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "x",
+       1
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO t VALUES (2)",
+    "params": [],
+    "db": "ro"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "attempt to write a readonly database",
+    "code": "SQLITE_READONLY"
+   }
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "journal_mode",
+    "simple": true,
+    "db": "ro"
+   },
+   "value": "wal"
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE TABLE u (x)",
+    "db": "ro"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "attempt to write a readonly database",
+    "code": "SQLITE_READONLY"
+   }
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "{dir}/x.sqlite",
+    "options": {
+     "timeout": 0
+    },
+    "db": "other"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "BEGIN IMMEDIATE"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "db"
+   },
+   "value": {
+    "$entries": [
+     [
+      "name",
+      "{dir}/x.sqlite"
+     ],
+     [
+      "open",
+      true
+     ],
+     [
+      "inTransaction",
+      true
+     ],
+     [
+      "readonly",
+      false
+     ],
+     [
+      "memory",
+      false
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "BEGIN IMMEDIATE",
+    "db": "other"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "database is locked",
+    "code": "SQLITE_BUSY"
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO t VALUES (3)",
+    "params": [],
+    "db": "other"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "database is locked",
+    "code": "SQLITE_BUSY"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT count(*) c FROM t",
+    "params": [],
+    "db": "other"
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "c",
+       1
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "ROLLBACK"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO t VALUES (3)",
+    "params": [],
+    "db": "other"
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      2
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "BEGIN",
+    "db": "other"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT count(*) c FROM t",
+    "params": [],
+    "db": "other"
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "c",
+       2
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO t VALUES (4)",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      3
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO t VALUES (5)",
+    "params": [],
+    "db": "other"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "database is locked",
+    "code": "SQLITE_BUSY_SNAPSHOT"
+   }
+  },
+  {
+   "step": {
+    "op": "close"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "close"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "db"
+   },
+   "value": {
+    "$entries": [
+     [
+      "name",
+      "{dir}/x.sqlite"
+     ],
+     [
+      "open",
+      false
+     ],
+     [
+      "inTransaction",
+      false
+     ],
+     [
+      "readonly",
+      false
+     ],
+     [
+      "memory",
+      false
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT 1",
+    "params": []
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "The database connection is not open"
+   }
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "SELECT 1"
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "The database connection is not open"
+   }
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "user_version",
+    "simple": false
+   },
+   "error": {
+    "name": "TypeError",
+    "message": "The database connection is not open"
+   }
+  },
+  {
+   "step": {
+    "op": "garbage",
+    "file": "{dir}/bad.sqlite",
+    "text": "this is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\nthis is not a database, at all; it is only some text that is long enough\n"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "{dir}/bad.sqlite",
+    "options": {},
+    "db": "bad"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "journal_mode = WAL",
+    "simple": false,
+    "db": "bad"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "file is not a database",
+    "code": "SQLITE_NOTADB"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT * FROM sqlite_master",
+    "params": [],
+    "db": "bad"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "file is not a database",
+    "code": "SQLITE_NOTADB"
+   }
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "quick_check",
+    "simple": true,
+    "db": "bad"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "file is not a database",
+    "code": "SQLITE_NOTADB"
+   }
+  },
+  {
+   "step": {
+    "op": "garbage",
+    "file": "{dir}/empty.sqlite",
+    "text": ""
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "{dir}/empty.sqlite",
+    "options": {},
+    "db": "empty"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "pragma",
+    "source": "quick_check",
+    "simple": true,
+    "db": "empty"
+   },
+   "value": "ok"
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "file:{dir}/uri.sqlite?mode=memory",
+    "options": {},
+    "db": "uri"
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "unable to open database file",
+    "code": "SQLITE_CANTOPEN"
+   }
+  },
+  {
+   "step": {
+    "op": "open",
+    "file": "{dir}/ñandú 日本.sqlite",
+    "options": {},
+    "db": "unicode"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "db",
+    "db": "unicode"
+   },
+   "value": {
+    "$entries": [
+     [
+      "name",
+      "{dir}/ñandú 日本.sqlite"
+     ],
+     [
+      "open",
+      true
+     ],
+     [
+      "inTransaction",
+      false
+     ],
+     [
+      "readonly",
+      false
+     ],
+     [
+      "memory",
+      false
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE TABLE t (x)",
+    "db": "unicode"
+   },
+   "value": null
+  }
+ ],
+ "the thread index's schema and its kinds of query": [
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE TABLE meta (\n     key TEXT PRIMARY KEY,\n     value TEXT\n   )"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE TABLE threads (\n     thread_id TEXT PRIMARY KEY,\n     project_path TEXT NOT NULL,\n     title TEXT NOT NULL,\n     last_seq INTEGER NOT NULL,\n     last_byte INTEGER NOT NULL,\n     updated_at TEXT NOT NULL,\n     open_turn_id TEXT,\n     revert_seq INTEGER NOT NULL DEFAULT 0,\n     inflight TEXT NOT NULL DEFAULT ''\n   )"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE TABLE turns (\n     thread_id TEXT NOT NULL,\n     turn_id TEXT NOT NULL,\n     ordinal INTEGER NOT NULL,\n     user_message_id TEXT,\n     requested_at TEXT NOT NULL,\n     started_at TEXT,\n     completed_at TEXT,\n     first_seq INTEGER NOT NULL,\n     last_seq INTEGER NOT NULL,\n     first_byte INTEGER NOT NULL,\n     end_byte INTEGER NOT NULL,\n     PRIMARY KEY (thread_id, turn_id)\n   )"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE INDEX turns_by_ordinal ON turns (thread_id, ordinal)"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE INDEX turns_by_first_seq ON turns (thread_id, first_seq)"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE INDEX turns_by_prompt ON turns (thread_id, user_message_id)"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE TABLE items (\n     thread_id TEXT NOT NULL,\n     item_id TEXT NOT NULL,\n     seq INTEGER NOT NULL,\n     byte_offset INTEGER NOT NULL,\n     byte_length INTEGER NOT NULL,\n     PRIMARY KEY (thread_id, item_id)\n   )"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE INDEX items_by_seq ON items (thread_id, seq)"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE TABLE message_docs (\n     thread_id TEXT NOT NULL,\n     message_id TEXT NOT NULL,\n     seq INTEGER NOT NULL,\n     first_seq INTEGER NOT NULL,\n     first_byte INTEGER NOT NULL,\n     first_length INTEGER NOT NULL,\n     role TEXT NOT NULL,\n     agent_id TEXT,\n     turn_id TEXT,\n     created_at TEXT NOT NULL,\n     PRIMARY KEY (thread_id, message_id)\n   )"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE INDEX message_docs_by_seq ON message_docs (thread_id, seq)"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE INDEX message_docs_by_first_seq ON message_docs (thread_id, first_seq)"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE INDEX message_docs_prompts ON message_docs (thread_id, first_seq)\n     WHERE role = 'user' AND agent_id IS NULL"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE TABLE markers (\n     thread_id TEXT NOT NULL,\n     seq INTEGER NOT NULL,\n     kind TEXT NOT NULL,\n     PRIMARY KEY (thread_id, seq)\n   )"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE VIRTUAL TABLE messages_fts USING fts5 (\n     text,\n     thread_id UNINDEXED,\n     message_id UNINDEXED,\n     turn_id UNINDEXED,\n     role UNINDEXED,\n     seq UNINDEXED,\n     at UNINDEXED,\n     tokenize = 'unicode61 remove_diacritics 2'\n   )"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "exec",
+    "sql": "CREATE VIRTUAL TABLE activities_fts USING fts5 (\n     text,\n     thread_id UNINDEXED,\n     activity_id UNINDEXED,\n     turn_id UNINDEXED,\n     kind UNINDEXED,\n     seq UNINDEXED,\n     at UNINDEXED,\n     tokenize = 'unicode61 remove_diacritics 2'\n   )"
+   },
+   "value": null
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO meta (key, value) VALUES (?, ?)",
+    "params": [
+     "schema_version",
+     "5"
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "get",
+    "sql": "SELECT value FROM meta WHERE key = ?",
+    "params": [
+     "schema_version"
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "value",
+      "5"
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT name FROM sqlite_master WHERE type = 'table'",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "name",
+       "meta"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "threads"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "turns"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "items"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "message_docs"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "markers"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "messages_fts"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "messages_fts_data"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "messages_fts_idx"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "messages_fts_content"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "messages_fts_docsize"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "messages_fts_config"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "activities_fts"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "activities_fts_data"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "activities_fts_idx"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "activities_fts_content"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "activities_fts_docsize"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "name",
+       "activities_fts_config"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO threads (thread_id, project_path, title, last_seq, last_byte, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+    "params": [
+     "t1",
+     "/p",
+     "Título",
+     12,
+     3456,
+     "2026-01-01T00:00:00.000Z"
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT * FROM threads",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "thread_id",
+       "t1"
+      ],
+      [
+       "project_path",
+       "/p"
+      ],
+      [
+       "title",
+       "Título"
+      ],
+      [
+       "last_seq",
+       12
+      ],
+      [
+       "last_byte",
+       3456
+      ],
+      [
+       "updated_at",
+       "2026-01-01T00:00:00.000Z"
+      ],
+      [
+       "open_turn_id",
+       null
+      ],
+      [
+       "revert_seq",
+       0
+      ],
+      [
+       "inflight",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO message_docs (thread_id, message_id, seq, first_seq, first_byte, first_length, role, agent_id, turn_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "params": [
+     "t1",
+     "m1",
+     3,
+     3,
+     0,
+     10,
+     "user",
+     null,
+     null,
+     "x"
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO messages_fts (rowid, text, thread_id, message_id, turn_id, role, seq, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "params": [
+     1,
+     "Un café con leche, por favor",
+     "t1",
+     "m1",
+     null,
+     "user",
+     3,
+     "x"
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO messages_fts (rowid, text, thread_id, message_id, turn_id, role, seq, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "params": [
+     2,
+     "The quick brown fox",
+     "t1",
+     "m2",
+     "turn",
+     "assistant",
+     4,
+     "y"
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      2
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT rowid, *, typeof(seq) ts FROM messages_fts ORDER BY rowid",
+    "params": []
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "rowid",
+       1
+      ],
+      [
+       "text",
+       "Un café con leche, por favor"
+      ],
+      [
+       "thread_id",
+       "t1"
+      ],
+      [
+       "message_id",
+       "m1"
+      ],
+      [
+       "turn_id",
+       null
+      ],
+      [
+       "role",
+       "user"
+      ],
+      [
+       "seq",
+       3
+      ],
+      [
+       "at",
+       "x"
+      ],
+      [
+       "ts",
+       "real"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "rowid",
+       2
+      ],
+      [
+       "text",
+       "The quick brown fox"
+      ],
+      [
+       "thread_id",
+       "t1"
+      ],
+      [
+       "message_id",
+       "m2"
+      ],
+      [
+       "turn_id",
+       "turn"
+      ],
+      [
+       "role",
+       "assistant"
+      ],
+      [
+       "seq",
+       4
+      ],
+      [
+       "at",
+       "y"
+      ],
+      [
+       "ts",
+       "real"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT message_id, snippet(messages_fts, 0, '«', '»', '…', 3) AS s, bm25(messages_fts) < 0 AS ranked FROM messages_fts WHERE messages_fts MATCH ? ORDER BY rank LIMIT ?",
+    "params": [
+     "\"cafe\"",
+     50
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "message_id",
+       "m1"
+      ],
+      [
+       "s",
+       "Un «café» con…"
+      ],
+      [
+       "ranked",
+       1
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT message_id FROM messages_fts WHERE messages_fts MATCH ?",
+    "params": [
+     "\"unbalanced"
+    ]
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "unterminated string",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT message_id FROM messages_fts WHERE messages_fts MATCH ?",
+    "params": [
+     ""
+    ]
+   },
+   "error": {
+    "name": "SqliteError",
+    "message": "fts5: syntax error near \"\"",
+    "code": "SQLITE_ERROR"
+   }
+  },
+  {
+   "step": {
+    "op": "all",
+    "sql": "SELECT value FROM json_each(?)",
+    "params": [
+     "[\"a\",\"b\",3]"
+    ]
+   },
+   "value": [
+    {
+     "$entries": [
+      [
+       "value",
+       "a"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "value",
+       "b"
+      ]
+     ]
+    },
+    {
+     "$entries": [
+      [
+       "value",
+       3
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "DELETE FROM messages_fts WHERE rowid = ?",
+    "params": [
+     1
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      2
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM messages_fts WHERE seq >= ?)",
+    "params": [
+     4
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      2
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO turns VALUES ('t1', 'a', 1, NULL, 'x', NULL, NULL, 1, 2, 3, 4) ON CONFLICT (thread_id, turn_id) DO UPDATE SET ordinal = excluded.ordinal",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "run",
+    "sql": "INSERT INTO turns VALUES ('t1', 'a', 9, NULL, 'x', NULL, NULL, 1, 2, 3, 4) ON CONFLICT (thread_id, turn_id) DO UPDATE SET ordinal = excluded.ordinal",
+    "params": []
+   },
+   "value": {
+    "$entries": [
+     [
+      "changes",
+      1
+     ],
+     [
+      "lastInsertRowid",
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "get",
+    "sql": "SELECT COUNT(*) AS total, max(ordinal) o FROM turns WHERE thread_id = ?",
+    "params": [
+     "t1"
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "total",
+      1
+     ],
+     [
+      "o",
+      9
+     ]
+    ]
+   }
+  },
+  {
+   "step": {
+    "op": "get",
+    "sql": "SELECT max(ordinal) o FROM turns WHERE thread_id = ?",
+    "params": [
+     "none"
+    ]
+   },
+   "value": {
+    "$entries": [
+     [
+      "o",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -5,10 +5,12 @@ edition.workspace = true
 
 [dependencies]
 rt-core.workspace = true
-serde_json.workspace = true
-indexmap.workspace = true
+rt-fs.workspace = true
+libc.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true
