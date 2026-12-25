@@ -131,9 +131,13 @@ fn has_e(raw: &str) -> bool {
     raw.contains(['e', 'E'])
 }
 
-/// `Number(text)` of what can reach it here: a decimal literal or NaN.
+/// `Number(text)` of what can reach it here: a number literal or NaN.
 pub(crate) fn js_number(text: &str) -> f64 {
     let text = trim(text);
+    if text.len() > 1 && text.starts_with('0') && (is_hex(text) || is_octal(text) || is_binary(text)) {
+        // `0_xe` gets here: the package only sees a prefix once the underscores are gone.
+        return BigInt::parse(text).map_or(f64::NAN, |value| value.to_f64());
+    }
     if re!(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$").find(text).is_none() {
         return f64::NAN;
     }
@@ -336,17 +340,17 @@ impl<'a> Parser<'a> {
         key.set_item(Node::key_node(loc, &raw, parts));
         self.cursor.next()?;
 
-        if let Some(token) = &self.cursor.value {
-            if token.loc.start.line != opening.loc.start.line {
-                return self.fail(
-                    token.loc.start,
-                    if is_table {
-                        "Table header must be single-line"
-                    } else {
-                        "Array of Tables header must be single-line"
-                    },
-                );
-            }
+        if let Some(token) = &self.cursor.value
+            && token.loc.start.line != opening.loc.start.line
+        {
+            return self.fail(
+                token.loc.start,
+                if is_table {
+                    "Table header must be single-line"
+                } else {
+                    "Array of Tables header must be single-line"
+                },
+            );
         }
         let closing = self.cursor.value.clone();
         let end = if is_table {
@@ -363,7 +367,8 @@ impl<'a> Parser<'a> {
                 return self.fail(loc.end, "Expected \"]]\" closing, found end of file");
             };
             if token.raw != "]" || second.raw != "]" {
-                return self.fail(token.loc.start, format!("Expected \"]]\" closing, found {}{}", token.raw, second.raw));
+                return self
+                    .fail(token.loc.start, format!("Expected \"]]\" closing, found {}{}", token.raw, second.raw));
             }
             if token.loc.end != second.loc.start {
                 return self.fail(token.loc.start, "\"]]\" brackets must be adjacent (no whitespace)");
@@ -374,12 +379,13 @@ impl<'a> Parser<'a> {
         key.set_end(end);
 
         // Only a comment may follow the header on its line.
-        if let Some(next) = self.cursor.peek()? {
-            if next.loc.start.line == end.line && next.ty != TokenType::Comment {
-                let at = next.loc.start;
-                let kind = if is_table { "table" } else { "Array of Tables" };
-                return self.fail(at, format!("Extra content after {kind} header"));
-            }
+        if let Some(next) = self.cursor.peek()?
+            && next.loc.start.line == end.line
+            && next.ty != TokenType::Comment
+        {
+            let at = next.loc.start;
+            let kind = if is_table { "table" } else { "Array of Tables" };
+            return self.fail(at, format!("Extra content after {kind} header"));
         }
 
         let mut items = Vec::new();
@@ -512,7 +518,11 @@ impl<'a> Parser<'a> {
                     return Err(too_deep());
                 }
                 self.depth += 1;
-                let node = if token.ty == TokenType::Curly { self.inline_table(comments) } else { self.inline_array(comments) };
+                let node = if token.ty == TokenType::Curly {
+                    self.inline_table(comments)
+                } else {
+                    self.inline_array(comments)
+                };
                 self.depth -= 1;
                 node
             }
@@ -570,34 +580,33 @@ impl<'a> Parser<'a> {
             return self.fail(at, format!("\"{raw}\": offset needs HH:MM"));
         }
         // Date hyphens must not pass for an offset: a time has to come first.
-        if re!(r"\d{2}:\d{2}").find(raw).is_some() {
-            if let Some(m) = re!(r"([+-])(\d+)(:?)(\d*)$").find(raw) {
-                let group = |i: usize| m.group(i).map_or("", |r| &raw[r]);
-                let (full, hours, minutes) = (&raw[m.range()], group(2), group(4));
-                let problem = if group(3) != ":" {
-                    Some("missing colon separator")
-                } else if hours.len() != 2 {
-                    Some("hour must be 2 digits")
-                } else if minutes.is_empty() {
-                    Some("minute required")
-                } else if minutes.len() != 2 {
-                    Some("minute must be 2 digits")
-                } else if hours > "23" {
-                    Some("hour must be 00-23")
-                } else if minutes > "59" {
-                    Some("minute must be 00-59")
-                } else {
-                    None
-                };
-                if let Some(problem) = problem {
-                    return self.fail(at, format!("Offset \"{full}\": {problem}"));
-                }
+        if re!(r"\d{2}:\d{2}").find(raw).is_some()
+            && let Some(m) = re!(r"([+-])(\d+)(:?)(\d*)$").find(raw)
+        {
+            let group = |i: usize| m.group(i).map_or("", |r| &raw[r]);
+            let (full, hours, minutes) = (&raw[m.range()], group(2), group(4));
+            let problem = if group(3) != ":" {
+                Some("missing colon separator")
+            } else if hours.len() != 2 {
+                Some("hour must be 2 digits")
+            } else if minutes.is_empty() {
+                Some("minute required")
+            } else if minutes.len() != 2 {
+                Some("minute must be 2 digits")
+            } else if hours > "23" {
+                Some("hour must be 00-23")
+            } else if minutes > "59" {
+                Some("minute must be 00-59")
+            } else {
+                None
+            };
+            if let Some(problem) = problem {
+                return self.fail(at, format!("Offset \"{full}\": {problem}"));
             }
         }
-        let full = re!(
-            r"^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})?)?$"
-        )
-        .find(raw);
+        let full =
+            re!(r"^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})?)?$")
+                .find(raw);
         let time = re!(r"^(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?$").find(raw);
         if full.is_none() && time.is_none() {
             if re!(r"^\d{4}-\d{2}-\d{2}T$").find(raw).is_some() {

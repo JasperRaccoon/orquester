@@ -108,21 +108,63 @@ fn format_json(f: &TomlFormat) -> Value {
 }
 
 /// Runs a recorded call as `Ok(result)` or `Err([name, message])`.
-fn run(call: &Value) -> rt_core::Result<Value> {
+pub fn run(call: &Value) -> rt_core::Result<Value> {
     let text = |i: usize| call[i].as_str().unwrap();
     match text(0) {
         "parse" => Ok(encode_table(&parse_with(text(1), options(&call[2]))?)),
         "stringify" => Ok(json!(stringify_with(&decode(&call[1]), format(&call[2])?)?)),
+        "patch" => Ok(json!(patch_with(text(1), &decode(&call[2]), format(&call[3])?)?)),
+        "document" => document(call),
         "detect" => Ok(format_json(&TomlFormat::auto_detect(text(1)))),
         other => unreachable!("{other}"),
     }
 }
 
+/// The state after each step, up to the first that fails.
+fn document(call: &Value) -> rt_core::Result<Value> {
+    let state =
+        |doc: &TomlDocument| Ok(json!([doc.to_toml_string(), encode_table(&doc.to_js_object()?), dump(doc.cst())]));
+    let mut doc = TomlDocument::with_options(call[1].as_str().unwrap(), options(&call[2]))?;
+    let mut states = vec![state(&doc)?];
+    for step in call[3].as_array().unwrap() {
+        let result = match step[0].as_str().unwrap() {
+            "patch" => format(&step[2]).and_then(|format| doc.patch_with(&decode(&step[1]), format)),
+            "update" => doc.update(step[1].as_str().unwrap()),
+            _ => doc.overwrite(step[1].as_str().unwrap()),
+        };
+        match result.and_then(|()| state(&doc)) {
+            Ok(state) => states.push(json!({"ok": state})),
+            Err(e) => {
+                states.push(json!({"err": [e.name(), e.message()]}));
+                break;
+            }
+        }
+    }
+    Ok(json!(states))
+}
+fn dump(nodes: &[Node]) -> Value {
+    let dump_one = |node: &Node| {
+        let Location { start, end } = node.loc();
+        let at = format!("{} {}:{}-{}:{}", node.node_type().as_str(), start.line, start.column, end.line, end.column);
+        let children: Vec<Node> =
+            node.key().into_iter().chain(node.value()).chain(node.item()).chain(node.items()).collect();
+        let mut all = vec![json!(at), json!(&*node.raw())];
+        if let Value::Array(children) = dump(&children) {
+            all.extend(children);
+        }
+        Value::Array(all)
+    };
+    nodes.iter().map(dump_one).collect()
+}
+
+pub fn vectors(path: &str) -> Vec<Value> {
+    let vectors: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert!(!vectors.is_empty());
+    vectors
+}
 /// Checks every vector of a golden file, reporting the first few that differ.
 pub fn check(path: &str) {
-    let text = std::fs::read_to_string(path).unwrap();
-    let vectors: Vec<Value> = serde_json::from_str(&text).unwrap();
-    assert!(!vectors.is_empty());
+    let vectors = vectors(path);
     let mut failures = Vec::new();
     for (i, vector) in vectors.iter().enumerate() {
         let call = &vector["call"];
@@ -137,13 +179,23 @@ pub fn check(path: &str) {
         };
         // Strings, so that key order counts.
         if (result.0, result.1.to_string()) != (kind, want.to_string()) {
-            failures.push((i, call.to_string().len(), format!("--- {call}\nwant {kind} {}\n got {} {}", pretty(&want), result.0, pretty(&result.1))));
+            failures.push((
+                i,
+                call.to_string().len(),
+                difference(call, &format!("{kind} {}", pretty(&want)), &format!("{} {}", result.0, pretty(&result.1))),
+            ));
         }
     }
     let count = failures.len();
     failures.sort_by_key(|(_, size, _)| *size);
     let shown: Vec<String> = failures.into_iter().take(6).map(|(i, _, text)| format!("#{i} {text}")).collect();
     assert!(count == 0, "{path}: {count} of {} differ\n{}", vectors.len(), shown.join("\n"));
+}
+/// Both texts from shortly before the first character that differs.
+fn difference(call: &Value, want: &str, got: &str) -> String {
+    let same = want.chars().zip(got.chars()).take_while(|(want, got)| want == got).count().saturating_sub(200);
+    let tail = |text: &str| text.chars().skip(same).take(600).collect::<String>();
+    format!("--- {call}\nwant {}\n got {}", tail(want), tail(got))
 }
 fn pretty(value: &Value) -> String {
     value.as_str().map_or_else(|| value.to_string(), |s| format!("\n{s}<EOF>"))

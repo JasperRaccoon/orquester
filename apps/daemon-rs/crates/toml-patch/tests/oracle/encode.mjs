@@ -91,6 +91,25 @@ export function outcome(fn, warnings) {
   }
 }
 
+/**
+ * A table below a date (`x = 1979-05-27` and `[x.y]`) is accepted once and becomes a member of the node's own Date, where
+ * reading the same document again finds it. See NOT_PORTED.md.
+ */
+function readTwice(text) {
+  let doc;
+  try {
+    doc = new lib.TomlDocument(text);
+    void doc.toJsObject;
+  } catch {
+    return;
+  }
+  try {
+    void doc.toJsObject;
+  } catch {
+    throw new Unsupported('table below a date');
+  }
+}
+
 /** Fills in the expected results of a recorded input. */
 export function evaluate(vector) {
   const [kind, ...args] = vector.call;
@@ -109,6 +128,7 @@ export function evaluate(vector) {
       case 'detect':
         return { ...TomlFormat.autoDetectFormat(args[0]) };
       case 'document': {
+        [args[0], ...args[2].flatMap(([method, text]) => (method === 'patch' ? [] : [text]))].forEach(readTwice);
         const doc = new TomlDocument(args[0], args[1] ?? undefined);
         const state = () => [doc.toTomlString, encode(doc.toJsObject), dump(doc.cst)];
         const states = [state()];

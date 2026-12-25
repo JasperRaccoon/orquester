@@ -2,7 +2,12 @@
 use crate::cst::Node;
 use crate::toml_format::{MultilineContainerMode, TomlFormat};
 
-pub(crate) fn resolve_inline_container_layout(is_array: bool, depth: i64, parent_is_multiline: bool, format: &TomlFormat) -> bool {
+pub(crate) fn resolve_inline_container_layout(
+    is_array: bool,
+    depth: i64,
+    parent_is_multiline: bool,
+    format: &TomlFormat,
+) -> bool {
     match if is_array { format.multiline_array } else { format.multiline_table } {
         MultilineContainerMode::Always(multiline) => multiline,
         MultilineContainerMode::FromDepth(from) => depth >= i64::from(from),

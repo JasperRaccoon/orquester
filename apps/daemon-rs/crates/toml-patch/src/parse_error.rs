@@ -7,6 +7,7 @@ use std::borrow::Cow;
 /// The thrown syntax error: the message quotes the line and points at the column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseError {
+    /// With the position, the line and a caret below the column.
     pub message: String,
     /// 1-based.
     pub line: i64,

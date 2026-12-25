@@ -51,7 +51,11 @@ impl BigInt {
         Some(Self::normal(sign == Some(true), body.trim_start_matches('0')))
     }
     fn normal(negative: bool, digits: &str) -> Self {
-        if digits.is_empty() { Self { negative: false, digits: "0".into() } } else { Self { negative, digits: digits.into() } }
+        if digits.is_empty() {
+            Self { negative: false, digits: "0".into() }
+        } else {
+            Self { negative, digits: digits.into() }
+        }
     }
     fn from_radix(digits: &str, radix: u32) -> Option<Self> {
         if digits.is_empty() {
@@ -73,6 +77,7 @@ impl BigInt {
         let text: String = limbs.iter().rev().map(|l| format!("{l:09}")).collect();
         Some(Self::normal(false, text.trim_start_matches('0')))
     }
+    /// Below zero.
     pub fn is_negative(&self) -> bool {
         self.negative
     }
@@ -144,6 +149,7 @@ fn array_index(key: &str) -> Option<u32> {
 }
 
 impl TomlTable {
+    /// `{}`.
     pub fn new() -> Self {
         Self::default()
     }
@@ -165,12 +171,15 @@ impl TomlTable {
     pub fn remove(&mut self, key: &str) -> Option<TomlValue> {
         self.0.shift_remove(key)
     }
+    /// The value of `key`, to change in place.
     pub fn get_mut(&mut self, key: &str) -> Option<&mut TomlValue> {
         self.0.get_mut(key)
     }
+    /// `Object.entries(table)`, with values to change in place.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&String, &mut TomlValue)> {
         self.0.iter_mut()
     }
+    /// Deletes the entries `keep` answers false for.
     pub fn retain(&mut self, keep: impl FnMut(&String, &mut TomlValue) -> bool) {
         self.0.retain(keep);
     }
@@ -258,30 +267,39 @@ impl TomlValue {
     pub fn from_serialize<T: serde::Serialize + ?Sized>(value: &T) -> Result<Self> {
         Ok(serde_json::to_value(value)?.into())
     }
+    /// A plain object: no array, date or scalar.
     pub fn is_table(&self) -> bool {
         matches!(self, Self::Table(_))
     }
+    /// The table, if it is one.
     pub fn as_table(&self) -> Option<&TomlTable> {
         if let Self::Table(t) = self { Some(t) } else { None }
     }
+    /// The table to change, if it is one.
     pub fn as_table_mut(&mut self) -> Option<&mut TomlTable> {
         if let Self::Table(t) = self { Some(t) } else { None }
     }
+    /// The table itself, if it is one.
     pub fn into_table(self) -> Option<TomlTable> {
         if let Self::Table(t) = self { Some(t) } else { None }
     }
+    /// The array, if it is one.
     pub fn as_array(&self) -> Option<&Vec<TomlValue>> {
         if let Self::Array(a) = self { Some(a) } else { None }
     }
+    /// The array to change, if it is one.
     pub fn as_array_mut(&mut self) -> Option<&mut Vec<TomlValue>> {
         if let Self::Array(a) = self { Some(a) } else { None }
     }
+    /// The text, if it is a string.
     pub fn as_str(&self) -> Option<&str> {
         if let Self::String(s) = self { Some(s) } else { None }
     }
+    /// The boolean, if it is one.
     pub fn as_bool(&self) -> Option<bool> {
         if let Self::Bool(b) = self { Some(*b) } else { None }
     }
+    /// The number, if it is one; not a [`BigInt`].
     pub fn as_f64(&self) -> Option<f64> {
         if let Self::Number(n) = self { Some(*n) } else { None }
     }
@@ -289,6 +307,7 @@ impl TomlValue {
     pub fn as_i64(&self) -> Option<i64> {
         self.as_f64().filter(|n| n.fract() == 0.0 && n.abs() <= MAX_SAFE_INTEGER).map(|n| n as i64)
     }
+    /// The date, if it is one.
     pub fn as_date(&self) -> Option<&TomlDate> {
         if let Self::Date(d) = self { Some(d) } else { None }
     }
@@ -322,10 +341,11 @@ fn number_to_json(n: f64) -> Value {
         return Value::Null;
     }
     // Keeps every integral double an integer where the type allows (`1e18`).
-    if n.fract() == 0.0 && n.abs() < 9.2e18 {
-        if let Ok(v) = number_to_string(n).parse::<i64>() {
-            return Value::from(v);
-        }
+    if n.fract() == 0.0
+        && n.abs() < 9.2e18
+        && let Ok(v) = number_to_string(n).parse::<i64>()
+    {
+        return Value::from(v);
     }
     Number::from_f64(n).map_or(Value::Null, Value::Number)
 }
@@ -430,8 +450,10 @@ impl<T: Clone + Into<TomlValue>> From<&[T]> for TomlValue {
 }
 
 /// What `stringify` and `patch` take: a table, or JSON-like data that holds one. As with `Object.keys`, an array
-/// counts as a table of its indices, a scalar as an empty one, and `null` is a `TypeError`.
+/// counts as a table of its indices, a string as one of its characters, any other scalar as an empty one, and `null` is a
+/// `TypeError`.
 pub trait ToTomlTable {
+    /// The table to write.
     fn to_toml_table(&self) -> Result<std::borrow::Cow<'_, TomlTable>>;
 }
 impl ToTomlTable for TomlTable {
@@ -449,8 +471,17 @@ impl ToTomlTable for TomlValue {
                 Cow::Owned(items.iter().enumerate().map(|(i, v)| (i.to_string(), v.clone())).collect())
             }
             Self::String(text) => {
+                // Spread into UTF-16 units: half a pair cannot be written.
+                if let Some(c) = text.chars().find(|c| c.len_utf16() == 2) {
+                    let unit = c.encode_utf16(&mut [0; 2])[0];
+                    return Err(Error::new(format!(
+                        "String value contains a lone surrogate (U+{unit:04X}) at index 0. Unpaired surrogates are not \
+                         Unicode scalar values and cannot be encoded as TOML."
+                    )));
+                }
                 Cow::Owned(text.chars().enumerate().map(|(i, c)| (i.to_string(), c.to_string())).collect())
             }
+            Self::Date(date) => Cow::Owned(date.own_properties()),
             _ => Cow::Owned(TomlTable::new()),
         })
     }

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
+/// `node.type`; `as_str` answers the package's name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NodeType {
     Document,
@@ -64,6 +65,8 @@ pub(crate) enum Leaf {
 }
 
 pub(crate) type Offsets = HashMap<u64, Span>;
+/// Nodes by id.
+pub(crate) type NodeSet = std::collections::HashSet<u64>;
 
 /// The source text nodes were parsed from; compared by identity.
 pub(crate) type Source = Rc<Vec<u16>>;

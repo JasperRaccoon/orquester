@@ -6,7 +6,9 @@ use crate::js::{is_bare_key, len16, number_to_string, split_lines};
 use crate::line_ending_backslash::rebuild_line_continuation;
 use crate::literal_string::{can_use_literal_string, can_use_multiline_literal};
 use crate::location::{Location, Position, pos, span, zero};
-use crate::utils::{is_basic_string, is_literal_string, is_multiline_basic_string, is_multiline_literal_string, is_negative_nan};
+use crate::utils::{
+    is_basic_string, is_literal_string, is_multiline_basic_string, is_multiline_literal_string, is_negative_nan,
+};
 use crate::value::BigInt;
 use crate::writer::shift_node_with;
 use rt_core::{Error, Result};
@@ -37,7 +39,12 @@ pub(crate) fn generate_table_array(key: &[String], upper_case: bool) -> Node {
     generate_section(NodeType::TableArray, NodeType::TableArrayKey, 2, key, upper_case)
 }
 
-pub(crate) fn generate_key_value(key: &[String], value: Node, shift_multiline_end: bool, upper_case: bool) -> Result<Node> {
+pub(crate) fn generate_key_value(
+    key: &[String],
+    value: Node,
+    shift_multiline_end: bool,
+    upper_case: bool,
+) -> Result<Node> {
     let key = generate_key(key, upper_case);
     let column = key.end().column;
     // The value may come from its own round trip and sit on a later line than the key.
@@ -132,8 +139,7 @@ fn multiline_basic(value: &str, existing_raw: &str, upper_case: bool) -> Node {
     let existing = existing_raw.get(3..existing_raw.len().saturating_sub(3)).unwrap_or("");
     let rebuilt =
         if has_line_continuation(existing) { rebuild_line_continuation(existing_raw, &escaped) } else { None };
-    let raw =
-        rebuilt.unwrap_or_else(|| format!("\"\"\"{}{escaped}\"\"\"", leading_new_line(existing_raw, &escaped)));
+    let raw = rebuilt.unwrap_or_else(|| format!("\"\"\"{}{escaped}\"\"\"", leading_new_line(existing_raw, &escaped)));
     string_node(value, &raw)
 }
 
@@ -181,7 +187,11 @@ pub(crate) fn generate_boolean(value: bool) -> Node {
     Node::leaf_node(NodeType::Boolean, first_line(if value { 4 } else { 5 }), "", Leaf::Bool(value))
 }
 
-pub(crate) fn generate_date_time(value: &TomlDate, truncate_zero_time: bool, minimum_time_decimals: i64) -> Result<Node> {
+pub(crate) fn generate_date_time(
+    value: &TomlDate,
+    truncate_zero_time: bool,
+    minimum_time_decimals: i64,
+) -> Result<Node> {
     // A local time has no date to fall back to.
     let midnight = value.get_time().rem_euclid(86_400_000.0) == 0.0;
     let value = if truncate_zero_time && value.kind() != DateKind::LocalTime && midnight {

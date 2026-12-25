@@ -109,3 +109,13 @@ pub(crate) fn split_lines(text: &str) -> Vec<&str> {
     }
     pieces
 }
+
+/// `console.warn(text)`.
+pub(crate) fn warn(text: &str) {
+    #[cfg(test)]
+    WARNINGS.with_borrow_mut(|w| w.push(text.to_owned()));
+    #[cfg(not(test))]
+    eprintln!("{text}");
+}
+#[cfg(test)]
+thread_local!(pub(crate) static WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) });

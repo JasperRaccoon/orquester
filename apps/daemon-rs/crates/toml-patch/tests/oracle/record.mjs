@@ -1,14 +1,14 @@
 // Records every parse/stringify/patch/TomlDocument call of the package's own test suite and of its fuzzers, and writes
 // what the published package answers.
 //   node --import <tsx> record.mjs <checkout of DecimalTurn/toml-patch at v3.3.0> <directory of the dedent package>
-//        <output directory> [fuzz seeds per fuzzer] [first seed]
+//        <output directory> [fuzz seeds per fuzzer] [first seed] [most characters per fuzzed input]
 import { registerHooks } from 'node:module';
 import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { encode, evaluate } from './encode.mjs';
 
-const [repo, dedent, out, seeds = '0', first = '1'] = process.argv.slice(2);
+const [repo, dedent, out, seeds = '0', first = '1', most = 'Infinity'] = process.argv.slice(2);
 const src = join(repo, 'src');
 Object.defineProperty(globalThis, '__dirname', { get: () => join(src, /__(?:tests|fixtures)__/.exec(new Error().stack.split('\n')[2])[0]) });
 const calls = (globalThis.__calls = []);
@@ -150,6 +150,6 @@ if (seeds === '0') {
     for (const fuzz of fuzzers) try { fuzz(seed, 1 + (seed % 4)); } catch {}
   }
   console.warn = warn;
-  write('fuzz-patch.json', calls.filter((c) => c[0] === 'patch'));
+  write('fuzz-patch.json', calls.filter((c) => c[0] === 'patch' && JSON.stringify(c).length <= +most));
 }
 console.log('skipped', skipped);

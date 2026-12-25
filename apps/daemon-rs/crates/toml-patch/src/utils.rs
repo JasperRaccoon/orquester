@@ -72,12 +72,8 @@ fn date_kind(iso: &str) -> RenderedKind {
 /// The digits a rendered date spells out beyond its millisecond part, trailing zeros removed; `None` when it only
 /// carries what a `Date` holds, which is compatible with whatever fraction the document spelled.
 fn sub_millisecond_digits(value: &TomlDate, iso: &str) -> Option<String> {
-    let digits = re!(r"\.(\d+)")
-        .find(iso)
-        .and_then(|m| m.group(1))
-        .map_or("", |r| &iso[r])
-        .trim_end_matches('0')
-        .to_owned();
+    let digits =
+        re!(r"\.(\d+)").find(iso).and_then(|m| m.group(1)).map_or("", |r| &iso[r]).trim_end_matches('0').to_owned();
     let ms = value.get_time().rem_euclid(1000.0) as i64;
     let exact = if ms == 0 { 0 } else { format!("{ms:03}").trim_end_matches('0').len() };
     (digits.len() > exact).then_some(digits)

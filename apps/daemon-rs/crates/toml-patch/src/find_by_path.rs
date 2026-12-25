@@ -136,10 +136,10 @@ fn find_by_path_in_aot_scope(
             key.push(PathPart::Index(*next));
             *next += 1;
         }
-        if starts_with(remaining, &key) {
-            if let Some(found) = try_find_by_path(item, &remaining[key.len()..]) {
-                return Some(found);
-            }
+        if starts_with(remaining, &key)
+            && let Some(found) = try_find_by_path(item, &remaining[key.len()..])
+        {
+            return Some(found);
         }
     }
     None

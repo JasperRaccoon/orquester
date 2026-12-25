@@ -305,10 +305,8 @@ fn source_subtree_reusable(node: &Node) -> bool {
 }
 
 fn can_copy_whole_node(node: &Node) -> bool {
-    !matches!(
-        node.ty(),
-        NodeType::Document | NodeType::InlineItem | NodeType::TableKey | NodeType::TableArrayKey
-    ) && (leaf_text(node).is_some() || source_structure_unchanged(node))
+    !matches!(node.ty(), NodeType::Document | NodeType::InlineItem | NodeType::TableKey | NodeType::TableArrayKey)
+        && (leaf_text(node).is_some() || source_structure_unchanged(node))
 }
 
 /// The original text between two items when it is only whitespace.
@@ -340,10 +338,7 @@ fn source_gap(container: &Node, previous: Option<&Node>, current: Option<&Node>)
 fn comment_belongs_to(comment: &Node, container: &Node) -> bool {
     match (comment.range.get(), container.range.get()) {
         (Some(c), Some(r)) => {
-            container.source.borrow().is_some()
-                && same_node_source(comment, container)
-                && c.0 >= r.0
-                && c.1 <= r.1
+            container.source.borrow().is_some() && same_node_source(comment, container) && c.0 >= r.0 && c.1 <= r.1
         }
         _ => false,
     }
@@ -446,8 +441,7 @@ impl CursorEmitter<'_> {
         }
 
         let from = previous.as_ref().map_or_else(|| after_opener(container), after_item);
-        let trailing =
-            self.comments_of(container, |c| c.start.line >= from.line && c.end.line <= outer.end.line);
+        let trailing = self.comments_of(container, |c| c.start.line >= from.line && c.end.line <= outer.end.line);
         if !trailing.is_empty() {
             let from = self.write_comments(&trailing, from);
             self.w.relative_gap(from, before_closer(container), false);
@@ -534,12 +528,12 @@ impl CursorEmitter<'_> {
                 let inner = node.it();
                 self.emit(&inner, false)?;
                 if node.comma.get() {
-                    if let (Some((source, (_, end))), Some((_, inner_end))) = (&origin, inner.range.get()) {
-                        if same_node_source(&inner, node) {
-                            let before = slice(source, inner_end, *end);
-                            if before.iter().all(|u| matches!(u, 0x09 | 0x20)) {
-                                self.w.append(&String::from_utf16_lossy(before));
-                            }
+                    if let (Some((source, (_, end))), Some((_, inner_end))) = (&origin, inner.range.get())
+                        && same_node_source(&inner, node)
+                    {
+                        let before = slice(source, inner_end, *end);
+                        if before.iter().all(|u| matches!(u, 0x09 | 0x20)) {
+                            self.w.append(&String::from_utf16_lossy(before));
                         }
                     }
                     self.w.append(",");

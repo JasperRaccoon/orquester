@@ -1,11 +1,12 @@
 //! Port of `toml-format.ts`: the output options, their detection from a document and the validation of partial ones.
 use crate::cst::{Node, NodeType};
 use crate::decode_utf8::{has_leading_bom, strip_leading_bom};
-use crate::js::{split_lines, trim, trim_start};
+use crate::js::{split_lines, trim, trim_start, warn};
 use crate::parse_toml::parse_all;
 use rt_core::{Error, Result};
 use serde_json::{Map, Value};
 
+/// The line break of the output.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NewLine {
     #[default]
@@ -13,6 +14,7 @@ pub enum NewLine {
     CrLf,
 }
 impl NewLine {
+    /// The characters.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Lf => "\n",
@@ -47,6 +49,7 @@ pub enum MultilineContainerMode {
 /// Every output option; `TomlFormat::default()` holds the package's defaults.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TomlFormat {
+    /// `\n` or `\r\n` (`\n`).
     pub new_line: NewLine,
     /// How many newlines end the output (1).
     pub trailing_newline: i64,
@@ -60,6 +63,7 @@ pub struct TomlFormat {
     pub inline_table_start: u32,
     /// Writes a midnight date-time as a date (false).
     pub truncate_zero_time_in_dates: bool,
+    /// Indents the rows of multi-line inline containers with tabs (false).
     pub use_tabs_for_indentation: bool,
     /// Columns per indentation level (2; 1 with tabs).
     pub indent_width: i64,
@@ -69,7 +73,9 @@ pub struct TomlFormat {
     pub minimum_time_decimals: i64,
     /// Reorders the existing document to the new value's key order (false).
     pub update_order: bool,
+    /// When inline tables go one member per line (`Auto`).
     pub multiline_table: MultilineContainerMode,
+    /// When inline arrays go one element per line (`Auto`).
     pub multiline_array: MultilineContainerMode,
     /// `\u00FF` rather than `\u00ff` (true).
     pub escape_sequence_upper_case: bool,
@@ -129,7 +135,7 @@ impl TomlFormat {
 }
 
 /// Some of the options (`Partial<TomlFormat>`): the rest come from the defaults (`stringify`) or from the document
-/// (`patch`).
+/// (`patch`). The fields are those of [`TomlFormat`]; `..Default::default()` leaves the others out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PartialTomlFormat {
     pub new_line: Option<NewLine>,
@@ -171,14 +177,13 @@ impl PartialTomlFormat {
     /// `validateFormatObject`: the options as a JS object holds them. Unknown ones are ignored with a warning,
     /// mistyped ones are a `TypeError` naming each.
     pub fn from_json(format: &Map<String, Value>) -> Result<Self> {
-        let unsupported: Vec<&str> =
-            format.keys().map(String::as_str).filter(|k| !PROPERTIES.contains(k)).collect();
+        let unsupported: Vec<&str> = format.keys().map(String::as_str).filter(|k| !PROPERTIES.contains(k)).collect();
         if !unsupported.is_empty() {
-            eprintln!(
+            warn(&format!(
                 "toml-patch: Ignoring unsupported format properties: {}. Supported properties are: {}",
                 unsupported.join(", "),
                 PROPERTIES.join(", ")
-            );
+            ));
         }
         let invalid: Vec<String> = format
             .iter()
@@ -276,7 +281,9 @@ fn expected(property: &str, value: &Value) -> Option<&'static str> {
 /// The `format` argument: a full format is taken as is, a partial one is completed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormatArg {
+    /// All options.
     Full(TomlFormat),
+    /// Some options.
     Partial(PartialTomlFormat),
 }
 impl From<TomlFormat> for FormatArg {
@@ -377,10 +384,11 @@ fn escape_case_of_raw(raw: &str) -> Option<bool> {
                 b'U' => 8,
                 _ => 0,
             };
-            if let Some(digits) = b.get(i + 2..i + 2 + count) {
-                if count > 0 && digits.iter().all(u8::is_ascii_hexdigit) {
-                    return Some(digits.iter().any(u8::is_ascii_uppercase));
-                }
+            if let Some(digits) = b.get(i + 2..i + 2 + count)
+                && count > 0
+                && digits.iter().all(u8::is_ascii_hexdigit)
+            {
+                return Some(digits.iter().any(u8::is_ascii_uppercase));
             }
         }
         i += 1;

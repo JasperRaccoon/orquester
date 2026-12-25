@@ -8,13 +8,19 @@ use std::collections::HashMap;
 
 pub(crate) const DEFAULT_INDENT_WIDTH: i64 = 2;
 
-fn exit_offset(root: &Node, node: &Node) -> Option<Span> {
+pub(crate) fn exit_offset(root: &Node, node: &Node) -> Option<Span> {
     root.exit_offsets.borrow().get(&node.id).copied()
 }
-fn set_exit(root: &Node, node: &Node, offset: Span) {
+pub(crate) fn set_exit(root: &Node, node: &Node, offset: Span) {
     root.exit_offsets.borrow_mut().insert(node.id, offset);
 }
-fn enter_offset(root: &Node, node: &Node) -> Option<Span> {
+/// Cancels what `node` carries, if anything.
+pub(crate) fn zero_exit_offset(root: &Node, node: &Node) {
+    if let Some(offset) = root.exit_offsets.borrow_mut().get_mut(&node.id) {
+        *offset = span(0, 0);
+    }
+}
+pub(crate) fn enter_offset(root: &Node, node: &Node) -> Option<Span> {
     root.enter_offsets.borrow().get(&node.id).copied()
 }
 /// Adds to what `node` already carries.
@@ -123,15 +129,17 @@ pub(crate) fn insert_with(root: &Node, parent: &Node, child: &Node, options: Ins
 
     // Comments inside a multi-line inline container live in the enclosing host, where the child's exit offset would
     // also shift the ones above the insertion: pre-compensate those.
-    if parent.is_inline() && offset.lines != 0 && root != parent {
-        if let Some(host) = options.host.or(root.has_items().then_some(root)) {
-            let line = child.start().line;
-            let container = enclosing_inline_value(parent, host).loc();
-            for item in host.items() {
-                let at = item.start().line;
-                if item.is_comment() && at >= container.start.line && at <= container.end.line && at < line {
-                    shift_lines(&item, -offset.lines);
-                }
+    if parent.is_inline()
+        && offset.lines != 0
+        && root != parent
+        && let Some(host) = options.host.or(root.has_items().then_some(root))
+    {
+        let line = child.start().line;
+        let container = enclosing_inline_value(parent, host).loc();
+        for item in host.items() {
+            let at = item.start().line;
+            if item.is_comment() && at >= container.start.line && at <= container.end.line && at < line {
+                shift_lines(&item, -offset.lines);
             }
         }
     }
@@ -396,8 +404,7 @@ pub(crate) fn remove(root: &Node, parent: &Node, node: &Node, host: Option<&Node
         previous.as_ref().is_some_and(Node::is_inline_item) || next.as_ref().is_some_and(Node::is_inline_item);
     // A pending offset on the previous item will still move this one, whose own position is stale until then.
     let previous_exit = previous.as_ref().and_then(|p| exit_offset(root, p)).unwrap_or(span(0, 0));
-    let previous_on_same_line =
-        previous.as_ref().is_some_and(|p| p.end().line == loc.start.line + previous_exit.lines);
+    let previous_on_same_line = previous.as_ref().is_some_and(|p| p.end().line == loc.start.line + previous_exit.lines);
     let next_on_same_line = next.as_ref().is_some_and(|n| n.start().line == loc.end.line);
     let keep_line = is_inline && (previous_on_same_line || next_on_same_line);
     let mut offset = span(
@@ -487,25 +494,26 @@ pub(crate) fn remove(root: &Node, parent: &Node, node: &Node, host: Option<&Node
 
     // Comments inside a multi-line inline container live in the host: the one on the removed line goes, the ones above
     // it are pre-compensated for the offset that will shift them.
-    if multiline_inline && root != parent {
-        if let Some(host) = host.or(root.has_items().then_some(root)) {
-            let container = enclosing_inline_value(parent, host).loc();
-            let outer = parent.loc();
-            let removed_line = node.start().line;
-            host.items_mut().retain(|item| {
-                let at = item.start();
-                if !item.is_comment() || at.line < container.start.line || at.line > container.end.line {
-                    return true;
-                }
-                if at.line == removed_line && (at.line < outer.end.line || at.column < outer.end.column) {
-                    return false;
-                }
-                if offset.lines != 0 && at.line < removed_line {
-                    shift_lines(item, -offset.lines);
-                }
-                true
-            });
-        }
+    if multiline_inline
+        && root != parent
+        && let Some(host) = host.or(root.has_items().then_some(root))
+    {
+        let container = enclosing_inline_value(parent, host).loc();
+        let outer = parent.loc();
+        let removed_line = node.start().line;
+        host.items_mut().retain(|item| {
+            let at = item.start();
+            if !item.is_comment() || at.line < container.start.line || at.line > container.end.line {
+                return true;
+            }
+            if at.line == removed_line && (at.line < outer.end.line || at.column < outer.end.column) {
+                return false;
+            }
+            if offset.lines != 0 && at.line < removed_line {
+                shift_lines(item, -offset.lines);
+            }
+            true
+        });
     }
     Ok(())
 }
@@ -514,7 +522,8 @@ pub(crate) fn remove(root: &Node, parent: &Node, node: &Node, host: Option<&Node
 /// leave it short of what remains.
 pub(crate) fn recalc_container_end(container: &Node) {
     let mut end = container.start();
-    let ends = container.key().map(|k| k.end()).into_iter().chain(container.items().iter().map(Node::end)).collect::<Vec<_>>();
+    let ends =
+        container.key().map(|k| k.end()).into_iter().chain(container.items().iter().map(Node::end)).collect::<Vec<_>>();
     for e in ends {
         if (e.line, e.column) > (end.line, end.column) {
             end = e;

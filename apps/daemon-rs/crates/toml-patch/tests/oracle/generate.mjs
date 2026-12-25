@@ -1,6 +1,7 @@
 // Writes the generated vectors: config-shaped documents with comments and random changes (corpus-patch.json), documents
 // edited step by step (corpus-document.json), malformed and unusual texts (corpus-parse.json), random values and
-// formats (corpus-stringify.json) and detected formats (corpus-detect.json).
+// formats (corpus-stringify.json), detected formats (corpus-detect.json) and the daemon's own edits
+// (daemon-edits.json).
 //   node generate.mjs [output directory] [seeds] [first seed]
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -345,3 +346,66 @@ collect('corpus-parse.json', DOCS.length + 2 * LITERALS.length + 500 * scale, (i
 });
 collect('corpus-stringify.json', 400 * scale, () => ['stringify', encode(table(3)), format()]);
 collect('corpus-detect.json', 150 * scale, () => ['detect', chance(0.9) ? validDocument() : document()]);
+
+// What apps/daemon/src/agent-profile/adapters/grok/toml-patch.ts does with Grok's and Codex's config files: a patch with
+// the edited value, and a look at the tree of `parseDocument`.
+const CRLF_CONFIG = HOST_CONFIG.replaceAll('\n', '\r\n');
+const DISABLED = 'disabled_mcp_servers = [\n    "own-srv",\n    "claude-srv",\n]\n\n[cli]\nauto_update = false\n';
+const CODEX = `model = "gpt-5" # default
+approval_policy = "never"
+
+[projects."/home/me/my project"]
+trust_level = "trusted"
+
+[mcp_servers.docs]
+command = "npx"
+args = ["-y", "docs-mcp"]
+startup_timeout_sec = 20.0
+
+  [mcp_servers.docs.env]
+  DOCS_TOKEN = "redacted"
+
+[[hooks.PreToolUse]]
+matcher = "Bash"
+hooks = [{ type = "command", command = "check.sh" }]
+`;
+const EDITS = [
+  [HOST_CONFIG, (c) => delete c.mcp_servers.jira],
+  [HOST_CONFIG, (c) => delete c.mcp_servers],
+  [HOST_CONFIG, (c) => delete c.mcp_servers.serena.env],
+  [HOST_CONFIG, (c) => (c.cli.auto_update = false)],
+  [HOST_CONFIG, (c) => (c.cli.channel = 'beta')],
+  [HOST_CONFIG, (c) => (c.compat.claude.hooks = true)],
+  [HOST_CONFIG, (c) => delete c.compat.claude],
+  [HOST_CONFIG, (c) => c.plugins.enabled.push('new-one')],
+  [HOST_CONFIG, (c) => (c.plugins.enabled = c.plugins.enabled.filter((p) => p !== 'hookify'))],
+  [HOST_CONFIG, (c) => (c.plugins.enabled = [])],
+  [HOST_CONFIG, (c) => (c.plugins.disabled = ['lua-lsp'])],
+  [HOST_CONFIG, (c) => (c.marketplace.sources = [])],
+  [HOST_CONFIG, (c) => c.marketplace.sources.push({ name: 'Mine', git: 'https://example.com/mine.git' })],
+  [HOST_CONFIG, (c) => (c.mcp_servers.remote = { url: 'https://example.com/mcp', headers: { Authorization: 'Bearer redacted' } })],
+  [HOST_CONFIG, (c) => (c.mcp_servers.serena = { command: 'uvx', args: ['serena', 'start'], enabled: false })],
+  [HOST_CONFIG, (c) => (c.disabled_mcp_servers = ['jira'])],
+  [CRLF_CONFIG, (c) => delete c.mcp_servers.jira],
+  [CRLF_CONFIG, (c) => (c.ui.max_thoughts_width = 80)],
+  ['mcp_servers = { a = { command = "x" } }\n', (c) => (c.mcp_servers.b = { command: 'y' })],
+  ['mcp_servers = { a = { command = "x" } }\n', (c) => delete c.mcp_servers.a],
+  [DISABLED, (c) => (c.disabled_mcp_servers = ['own-srv'])],
+  [DISABLED, (c) => delete c.disabled_mcp_servers],
+  [DISABLED, (c) => delete c.cli],
+  [CODEX, (c) => (c.model = 'gpt-5.1')],
+  [CODEX, (c) => (c.projects['/home/me/other'] = { trust_level: 'trusted' })],
+  [CODEX, (c) => (c.mcp_servers.docs.env.DOCS_TOKEN = 'changed')],
+  [CODEX, (c) => (c.mcp_servers.docs.startup_timeout_sec = 30)],
+  [CODEX, (c) => (c.hooks.PreToolUse[0].hooks[0].command = 'other.sh')],
+  [CODEX, (c) => delete c.hooks],
+  ['', (c) => (c.cli = { auto_update: false })],
+  ['# only a comment\n', (c) => (c.a = 1)],
+];
+collect('daemon-edits.json', 2 * EDITS.length, (i) => {
+  const [text, edit] = EDITS[i >> 1];
+  if (i % 2) return ['document', text, null, []];
+  const config = parse(text, { integersAsBigInt: false });
+  edit(config);
+  return ['patch', text, encode(config), null];
+});

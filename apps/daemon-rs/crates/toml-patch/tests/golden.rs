@@ -26,6 +26,30 @@ fn generated_stringify() {
 fn detected_formats() {
     golden("corpus-detect");
 }
+#[test]
+fn package_suite_patch() {
+    golden("suite-patch");
+}
+#[test]
+fn package_suite_document() {
+    golden("suite-document");
+}
+#[test]
+fn generated_patch() {
+    golden("corpus-patch");
+}
+#[test]
+fn generated_document() {
+    golden("corpus-document");
+}
+#[test]
+fn package_fuzzers() {
+    golden("fuzz-patch");
+}
+#[test]
+fn daemon_edits() {
+    golden("daemon-edits");
+}
 /// Any other vectors: `TOML_PATCH_VECTORS=<files, comma separated>` with what generate.mjs or record.mjs wrote for
 /// more seeds.
 #[test]

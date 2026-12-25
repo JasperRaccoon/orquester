@@ -25,6 +25,7 @@ pub enum IntegersAsBigInt {
 /// `ParseOptions`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ParseOptions {
+    /// `integersAsBigInt`.
     pub integers_as_big_int: IntegersAsBigInt,
     /// Asks for Temporal values, which Node 24 does not have: any date then fails with the package's error.
     pub temporal: bool,
@@ -59,7 +60,11 @@ pub(crate) struct ToJs<'a> {
     inline_tables: HashSet<Vec<String>>,
 }
 
-pub(crate) fn to_js(blocks: impl IntoIterator<Item = Result<Node>>, input: &[u16], options: ParseOptions) -> Result<TomlTable> {
+pub(crate) fn to_js(
+    blocks: impl IntoIterator<Item = Result<Node>>,
+    input: &[u16],
+    options: ParseOptions,
+) -> Result<TomlTable> {
     let mut state = ToJs::new(input, options);
     for block in blocks {
         state.add(&block?)?;

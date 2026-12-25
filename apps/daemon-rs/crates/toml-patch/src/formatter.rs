@@ -165,10 +165,8 @@ pub(crate) fn normalize_inline_container_rows(
     }
     if let Some(last) = container.last_item().filter(|_| end_changed && !multiline) {
         let end = last.end();
-        container.set_end(pos(
-            end.line,
-            end.column + i64::from(last.comma.get()) + if bracket_spacing { 2 } else { 1 },
-        ));
+        container
+            .set_end(pos(end.line, end.column + i64::from(last.comma.get()) + if bracket_spacing { 2 } else { 1 }));
     }
     Ok(end_changed)
 }
@@ -258,7 +256,11 @@ pub(crate) fn format_nested_tables_multiline(document: &Node, format: &TomlForma
     Ok(())
 }
 
-fn process_table_for_nested_inlines(table: &Node, additional: &mut Vec<(Node, Node)>, format: &TomlFormat) -> Result<()> {
+fn process_table_for_nested_inlines(
+    table: &Node,
+    additional: &mut Vec<(Node, Node)>,
+    format: &TomlFormat,
+) -> Result<()> {
     let mut to_extract: Vec<(Node, Vec<String>)> = Vec::new();
     for item in table.items() {
         if item.is_kv() && item.v().is_inline_table() {

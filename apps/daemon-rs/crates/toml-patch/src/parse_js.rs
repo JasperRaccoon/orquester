@@ -1,6 +1,8 @@
 //! Port of `parse-js.ts`: plain data to a syntax tree.
 use crate::cst::Node;
-use crate::formatter::{format_empty_lines, format_nested_tables_multiline, format_top_level, normalize_generated_inline_rows};
+use crate::formatter::{
+    format_empty_lines, format_nested_tables_multiline, format_top_level, normalize_generated_inline_rows,
+};
 use crate::generate::{
     generate_big_integer, generate_boolean, generate_date_time, generate_document, generate_float,
     generate_inline_array, generate_inline_item, generate_inline_table, generate_integer, generate_key_value,
@@ -21,7 +23,12 @@ pub(crate) fn parse_js(value: &TomlTable, format: &TomlFormat) -> Result<Node> {
 }
 
 /// `depth` and `parent_is_multiline` place the value inside an existing document.
-pub(crate) fn parse_js_at(value: &TomlTable, format: &TomlFormat, depth: i64, parent_is_multiline: bool) -> Result<Node> {
+pub(crate) fn parse_js_at(
+    value: &TomlTable,
+    format: &TomlFormat,
+    depth: i64,
+    parent_is_multiline: bool,
+) -> Result<Node> {
     let document = generate_document();
     // No comments and no removals: the writer can skip its bookkeeping for edits.
     document.stringify_root.set(true);
@@ -35,7 +42,8 @@ pub(crate) fn parse_js_at(value: &TomlTable, format: &TomlFormat, depth: i64, pa
     if format.inline_table_start > 1 {
         format_nested_tables_multiline(&document, format)?;
     }
-    if format.multiline_table != MultilineContainerMode::Auto || format.multiline_array != MultilineContainerMode::Auto {
+    if format.multiline_table != MultilineContainerMode::Auto || format.multiline_array != MultilineContainerMode::Auto
+    {
         for item in document.items() {
             if item.is_section() || item.is_kv() && item.v().is_inline() {
                 normalize_generated_inline_rows(&item, format.indent_width, format.bracket_spacing)?;
@@ -46,7 +54,13 @@ pub(crate) fn parse_js_at(value: &TomlTable, format: &TomlFormat, depth: i64, pa
     Ok(document)
 }
 
-fn walk_entry(key: &str, value: &TomlValue, format: &TomlFormat, depth: i64, parent_is_multiline: bool) -> Result<Node> {
+fn walk_entry(
+    key: &str,
+    value: &TomlValue,
+    format: &TomlFormat,
+    depth: i64,
+    parent_is_multiline: bool,
+) -> Result<Node> {
     let value = walk_value(value, format, depth, parent_is_multiline)?;
     generate_key_value(&[key.to_owned()], value, depth > 0 && !parent_is_multiline, format.escape_sequence_upper_case)
 }

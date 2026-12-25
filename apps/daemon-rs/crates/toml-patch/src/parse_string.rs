@@ -84,7 +84,8 @@ fn unescape_basic_string(value: &str, multiline: bool) -> Result<String> {
                 let count = if esc == b'u' { 4 } else { 8 };
                 let digits = || text(i + 1, i + 1 + count);
                 let letter = char::from(esc);
-                let cp = hex(&units, i, count, || Error::new(format!("Invalid Unicode escape: \\{letter}{}", digits())))?;
+                let cp =
+                    hex(&units, i, count, || Error::new(format!("Invalid Unicode escape: \\{letter}{}", digits())))?;
                 if (0xd800..=0xdfff).contains(&cp) {
                     return Err(Error::new(format!("Invalid \\{letter}{}: surrogates not allowed", digits())));
                 }

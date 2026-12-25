@@ -1,5 +1,6 @@
 //! Port of `location.ts`: positions (line 1-based, column 0-based, both in UTF-16 units).
 
+/// A place in the source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Position {
     /// 1-based.
@@ -8,6 +9,7 @@ pub struct Position {
     pub column: i64,
 }
 
+/// `node.loc`: `end` is exclusive, on the line the node ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Location {
     pub start: Position,

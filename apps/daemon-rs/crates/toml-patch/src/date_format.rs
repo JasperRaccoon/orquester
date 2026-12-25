@@ -1,6 +1,7 @@
 //! Port of `date-format.ts`: the four TOML date kinds, held as a JS time value plus how the source spelled them.
 use crate::js::is_ws;
 use crate::utils::re;
+use crate::value::TomlTable;
 use rt_core::{Error, Result};
 use std::fmt;
 
@@ -59,6 +60,7 @@ impl TomlDate {
             ..Self::of(DateKind::OffsetDateTime, parse_iso(&with_seconds(value).replacen(' ', "T", 1)))
         }
     }
+    /// Which class it is.
     pub fn kind(&self) -> DateKind {
         self.kind
     }
@@ -69,6 +71,20 @@ impl TomlDate {
     /// `new Date(date.getTime())`: the plain `Date` that `parse` of the package's older API returned.
     pub fn to_plain(&self) -> Self {
         Self::of(DateKind::Date, self.time)
+    }
+    /// `Object.entries(date)`: what a date asked for as a table shows.
+    pub(crate) fn own_properties(&self) -> TomlTable {
+        let mut fields = TomlTable::new();
+        if matches!(self.kind, DateKind::LocalDateTime | DateKind::OffsetDateTime) {
+            fields.insert("useSpaceSeparator", self.use_space_separator);
+        }
+        if let Some(offset) = &self.original_offset {
+            fields.insert("originalOffset", offset.as_str());
+        }
+        if !matches!(self.kind, DateKind::Date | DateKind::LocalDate) {
+            fields.insert("originalFormat", self.original_format.as_str());
+        }
+        fields
     }
     /// `date.toISOString()`: the TOML spelling for the subclasses, the ISO instant for a plain date (which throws
     /// JS's `RangeError` when invalid).
