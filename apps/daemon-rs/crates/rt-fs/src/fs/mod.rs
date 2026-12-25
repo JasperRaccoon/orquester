@@ -3,6 +3,8 @@
 //! An operation that was started completes even if its future is dropped, as a Node promise would.
 #[cfg(test)]
 mod fs_test;
+#[cfg(test)]
+mod streams_test;
 pub mod constants;
 mod cp;
 mod handle;

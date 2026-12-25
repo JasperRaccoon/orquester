@@ -3,7 +3,7 @@ use super::*;
 use rt_core::runtime::run_test;
 use serde_json::{Value, json};
 
-fn root(name: &str) -> String {
+pub(super) fn root(name: &str) -> String {
     // A directory of its own for each test; three levels, as links and `..` may leave the innermost.
     let base = sync::mkdtemp(&path::join(&[&std::env::temp_dir().to_string_lossy(), &format!("rt-fs-{name}-")])).unwrap();
     sync::realpath(&base).unwrap()

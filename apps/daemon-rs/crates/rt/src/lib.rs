@@ -2,6 +2,6 @@
 pub use rt_core::*;
 pub use rt_macros::test;
 pub use rt_zlib as zlib;
-pub use rt_fs::{os, path, stream, string_decoder};
+pub use rt_fs::{fs, os, path, stream, string_decoder};
 pub use rt_js::{Regex, base64, buffer, crypto, date, intl, json, num, re, regex, serde_ext, sort, str16, uri, url};
 pub use rt_process::{dgram, dns, net, process};

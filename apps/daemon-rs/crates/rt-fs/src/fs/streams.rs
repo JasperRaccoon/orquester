@@ -129,24 +129,30 @@ impl State {
             }
         });
     }
-    fn close(self: &Rc<Self>, mut error: Option<Error>, done: Callback) {
+    fn close(self: &Rc<Self>, error: Option<Error>, done: Callback) {
         // Node leaves descriptor 0 open, as it does a stream that never opened.
         let Some(fd) = self.fd.get().filter(|fd| *fd != 0) else { return done.call(error) };
+        if !self.flush {
+            return self.close_file(fd, error, done);
+        }
         let state = self.clone();
         tokio::task::spawn_local(async move {
-            if state.flush {
-                let flushed = match &state.handle {
-                    Some(h) => h.sync().await,
-                    None => blocking(move || sync::fsync(fd)).await,
-                };
-                error = error.or(flushed.err());
-            }
-            state.fd.set(None);
-            let closed = match &state.handle {
-                Some(h) => {
-                    h.unref();
-                    h.close().await
-                }
+            let flushed = match &state.handle {
+                Some(h) => h.sync().await,
+                None => blocking(move || sync::fsync(fd)).await,
+            };
+            state.close_file(fd, error.or(flushed.err()), done);
+        });
+    }
+    fn close_file(&self, fd: RawFd, error: Option<Error>, done: Callback) {
+        self.fd.set(None);
+        let closing = self.handle.as_ref().map(|h| {
+            h.unref();
+            h.close()
+        });
+        tokio::task::spawn_local(async move {
+            let closed = match closing {
+                Some(closing) => closing.await,
                 None => blocking(move || sync::close(fd)).await,
             };
             done.call(closed.err().or(error));
@@ -221,7 +227,7 @@ pub struct ReadStream {
     state: Rc<State>,
 }
 file_stream!(ReadStream over Readable);
-/// `createReadStream(path, options)`: failing to open the file is an `error` event.
+/// `createReadStream(path, options)`: failing to open the file is an `error` event, as is `start` after `end`.
 pub fn create_read_stream(path: &str, options: ReadStreamOptions) -> ReadStream {
     ReadStream::new(path, None, options)
 }
