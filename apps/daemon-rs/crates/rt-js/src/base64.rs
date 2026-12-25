@@ -60,11 +60,10 @@ pub fn btoa(bytes: impl AsRef<[u8]>) -> String {
 pub fn atob(s: &str) -> Result<Vec<u8>> {
     let mut t: Vec<u8> = s.bytes().filter(|b| !matches!(b, b' ' | b'\t' | b'\n' | 0x0C | b'\r')).collect();
     let bad = |m: &str| Err(Error::named("InvalidCharacterError", m).with_code("5"));
-    if t.len() % 4 == 0 {
-        for _ in 0..2 {
-            if t.last() == Some(&b'=') {
-                t.pop();
-            }
+    let given = t.len();
+    for _ in 0..2 {
+        if t.last() == Some(&b'=') {
+            t.pop();
         }
     }
     if t.iter().any(|b| TABLE[*b as usize] == SKIP || matches!(b, b'-' | b'_')) {
@@ -72,6 +71,9 @@ pub fn atob(s: &str) -> Result<Vec<u8>> {
     }
     if t.len() % 4 == 1 {
         return bad("The string to be decoded is not correctly encoded.");
+    }
+    if t.len() < given && !given.is_multiple_of(4) {
+        return bad("Invalid character");
     }
     Ok(decode(t))
 }

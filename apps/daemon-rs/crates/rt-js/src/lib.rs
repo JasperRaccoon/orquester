@@ -8,7 +8,6 @@ pub mod buffer;
 pub mod crypto;
 pub mod date;
 pub mod intl;
-mod intl_zones;
 pub mod json;
 pub mod num;
 pub mod regex;

@@ -6,12 +6,15 @@
 //! `index()`/`last_index()` count UTF-16 units as JS's `m.index` and `re.lastIndex` do.
 use crate::regex_syntax;
 use crate::str16;
+use regex_automata::{Anchored, Input, meta};
 use regress::Match as Raw;
 use rt_core::{Error, Result};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::atomic::{self, AtomicUsize};
+use std::sync::{Arc, OnceLock};
 
 /// `/pattern/flags` as a `&'static Regex`, compiled at the first use of this call site. A pattern JS would
 /// refuse panics there, as the literal would not load in JS.
@@ -45,6 +48,30 @@ pub struct Regex {
     unicode: bool,
     /// Can match half of a surrogate pair, so text with astral characters is matched as UTF-16.
     halves: bool,
+    finder: Arc<Finder>,
+}
+
+/// Skips to where a match may begin, or tells there is none, which the backtracking engine is slow at. Built once the
+/// regex has read enough text to pay for it.
+struct Finder {
+    pattern: String,
+    exact: bool,
+    read: AtomicUsize,
+    built: OnceLock<Option<meta::Regex>>,
+}
+impl Finder {
+    const WORTH_IT: usize = 4096;
+    /// The finder, when `len` more bytes make it worth having.
+    fn get(&self, len: usize) -> Option<&meta::Regex> {
+        if let Some(built) = self.built.get() {
+            return built.as_ref();
+        }
+        if self.read.fetch_add(len + 16, atomic::Ordering::Relaxed) < Self::WORTH_IT {
+            return None;
+        }
+        let limits = meta::Config::new().nfa_size_limit(Some(1 << 20)).onepass(false).backtrack(false);
+        self.built.get_or_init(|| meta::Regex::builder().configure(limits).build(&self.pattern).ok()).as_ref()
+    }
 }
 
 impl fmt::Debug for Regex {
@@ -68,22 +95,9 @@ impl Regex {
             return Err(syntax(format!("Invalid flags supplied to RegExp constructor '{flags}'")));
         }
         let unicode = flags.contains(['u', 'v']);
-        let info = regex_syntax::check(pattern, unicode, flags.contains('v')).map_err(|m| syntax(format!("Invalid regular expression: /{pattern}/{flags}: {m}")))?;
-        let engine: String = flags.chars().filter(|c| "imsuv".contains(*c)).collect();
-        // Without `u` an astral character is two units to JS, each its own atom.
-        let source: std::borrow::Cow<str> = if unicode || !pattern.contains(|c| c as u32 > 0xFFFF) {
-            pattern.into()
-        } else {
-            let mut out = String::new();
-            for c in pattern.chars() {
-                match c.len_utf16() {
-                    1 => out.push(c),
-                    _ => c.encode_utf16(&mut [0; 2]).iter().for_each(|u| out.push_str(&format!("\\u{u:04x}"))),
-                }
-            }
-            out.into()
-        };
-        let compiled = regress::Regex::with_flags(&source, engine.as_str()).map_err(|e| syntax(format!("Invalid regular expression: /{pattern}/{flags}: {e}")))?;
+        let info = regex_syntax::check(pattern, flags).map_err(|m| syntax(format!("Invalid regular expression: /{pattern}/{flags}: {m}")))?;
+        let engine: String = flags.chars().filter(|c| "msuv".contains(*c) || (*c == 'i' && unicode)).collect();
+        let compiled = regress::Regex::with_flags(&info.source, engine.as_str()).map_err(|e| syntax(format!("Invalid regular expression: /{pattern}/{flags}: {e}")))?;
         let mut sorted: Vec<char> = flags.chars().collect();
         sorted.sort_unstable();
         Ok(Regex {
@@ -97,6 +111,7 @@ impl Regex {
             ignore_case: flags.contains('i'),
             unicode,
             halves: !unicode && info.halves,
+            finder: Arc::new(Finder { pattern: info.finder, exact: info.exact, read: AtomicUsize::new(0), built: OnceLock::new() }),
         })
     }
     /// `re.source`.
@@ -110,7 +125,13 @@ impl Regex {
 
     /// `re.test(s)`.
     pub fn test(&self, s: &str) -> bool {
-        self.scan(s, 0).hit(0).0.is_some()
+        let scan = self.scan(s, 0);
+        if let (true, Mode::Ascii | Mode::Utf8) = (self.finder.exact, &scan.mode) {
+            if let Some(finder) = self.finder.get(s.len()) {
+                return finder.is_match(Input::new(s).anchored(self.anchored()));
+            }
+        }
+        scan.hit(0).0.is_some()
     }
     /// `re.exec(s)` on a fresh regex, and `s.match(re)` without `g`: the first match.
     pub fn exec<'t>(&self, s: &'t str) -> Option<Match<'t>> {
@@ -195,7 +216,7 @@ impl Regex {
         out
     }
 
-    /// `s.split(re)`: captured groups are spliced in, an unset one as `""`.
+    /// `s.split(re)`: captured groups are spliced in, an unset one as `""`. Pieces are cut as `Match::get`'s texts are.
     pub fn split<'t>(&self, s: &'t str) -> Vec<&'t str> {
         self.split_limit(s, usize::MAX)
     }
@@ -239,6 +260,9 @@ impl Regex {
         out
     }
 
+    fn anchored(&self) -> Anchored {
+        if self.sticky { Anchored::Yes } else { Anchored::No }
+    }
     fn scan<'r, 't>(&'r self, s: &'t str, byte: usize) -> Scan<'r, 't> {
         let mode = if s.is_ascii() && !(self.ignore_case && self.unicode) {
             Mode::Ascii
@@ -277,7 +301,10 @@ struct Span {
     end_half: bool,
 }
 impl Span {
-    /// The text, borrowed. A lone half is U+FFFD; at the edge of anything longer it is left out (`between` keeps it).
+    fn whole<'t>(&self, s: &'t str) -> Cow<'t, str> {
+        between(s, (self.start, self.start_half), (self.end, self.end_half))
+    }
+    /// The text, borrowed. A lone half is U+FFFD; at the edge of anything longer it is left out (`whole` keeps it).
     fn text<'t>(&self, s: &'t str) -> &'t str {
         let from = if self.start_half { self.start + 4 } else { self.start };
         if from < self.end || (!self.start_half && !self.end_half) {
@@ -286,7 +313,8 @@ impl Span {
         if self.start == self.end && self.start_half == self.end_half { "" } else { "\u{FFFD}" }
     }
 }
-fn between(s: &str, from: (usize, bool), to: (usize, bool)) -> std::borrow::Cow<'_, str> {
+/// `from..to` with every half as U+FFFD.
+fn between(s: &str, from: (usize, bool), to: (usize, bool)) -> Cow<'_, str> {
     if !from.1 && !to.1 {
         return s.get(from.0..to.0).unwrap_or("").into();
     }
@@ -331,10 +359,19 @@ impl<'r, 't> Scan<'r, 't> {
     /// The engine's match at or after `at`, and the length of the text in the same unit.
     fn hit(&self, at: usize) -> (Option<Raw>, usize) {
         let re = &self.re.compiled;
+        let mut from = at;
+        if let (Mode::Ascii | Mode::Utf8, true) = (&self.mode, at <= self.s.len()) {
+            if let Some(finder) = self.re.finder.get(self.s.len() - at) {
+                match finder.find(Input::new(self.s).range(at..).anchored(self.re.anchored())).map(|m| m.start()) {
+                    Some(start) => from = start,
+                    None => return (None, self.s.len()),
+                }
+            }
+        }
         let (raw, len) = match &self.mode {
             Mode::Ascii | Mode::Utf8 if at > self.s.len() => return (None, 0),
-            Mode::Ascii => (re.find_from_ascii(self.s, at).next(), self.s.len()),
-            Mode::Utf8 => (re.find_from(self.s, at).next(), self.s.len()),
+            Mode::Ascii => (re.find_from_ascii(self.s, from).next(), self.s.len()),
+            Mode::Utf8 => (re.find_from(self.s, from).next(), self.s.len()),
             Mode::Units(u, _) if at > u.len() => return (None, 0),
             Mode::Units(u, _) => (re.find_from_ucs2(u, at).next(), u.len()),
         };
@@ -380,7 +417,8 @@ impl<'t> Iterator for Matches<'_, 't> {
     }
 }
 
-/// A match: `m[0]`, `m[1]`, `m.groups.name`, `m.index`. Its texts borrow from the string searched.
+/// A match: `m[0]`, `m[1]`, `m.groups.name`, `m.index`. Its texts borrow from the string searched, so one that JS
+/// ends in the middle of a surrogate pair (`/^.{0,80}/` over an emoji) stops before it; `whole` has the U+FFFD.
 #[derive(Clone)]
 pub struct Match<'t> {
     s: &'t str,
@@ -396,6 +434,10 @@ impl<'t> Match<'t> {
     /// `m[i]`; `None` when the group did not take part or does not exist.
     pub fn get(&self, i: usize) -> Option<&'t str> {
         self.spans.get(i)?.as_ref().map(|r| r.text(self.s))
+    }
+    /// `get`, with a U+FFFD for a half character at either end: what a TS string cut there turns into when written out.
+    pub fn whole(&self, i: usize) -> Option<Cow<'t, str>> {
+        self.spans.get(i)?.as_ref().map(|r| r.whole(self.s))
     }
     /// `m[i]!` / `m[i] ?? ""`: the group's text, `""` when it did not take part.
     pub fn str(&self, i: usize) -> &'t str {
@@ -459,6 +501,8 @@ impl<'t> Match<'t> {
     }
 
     fn expand(&self, template: &str, out: &mut String) {
+        let group = |i: usize| self.whole(i).unwrap_or_default();
+        let at = self.spans[0].clone().unwrap_or_default();
         let b = template.as_bytes();
         let mut rest = 0;
         while let Some(i) = template[rest..].find('$').map(|i| i + rest) {
@@ -467,12 +511,14 @@ impl<'t> Match<'t> {
             let digit = |at: usize| b.get(at).filter(|c| c.is_ascii_digit()).map(|c| (c - b'0') as usize);
             match b.get(i + 1) {
                 Some(b'$') => out.push('$'),
-                Some(b'&') => out.push_str(self.text()),
-                Some(b'`') => out.push_str(self.before()),
-                Some(b'\'') => out.push_str(self.after()),
+                Some(b'&') => out.push_str(&group(0)),
+                Some(b'`') => out.push_str(&between(self.s, (0, false), (at.start, at.start_half))),
+                Some(b'\'') => out.push_str(&between(self.s, (at.end, at.end_half), (self.s.len(), false))),
                 Some(b'<') if self.names.is_some() => match template[i..].find('>') {
                     Some(close) => {
-                        out.push_str(self.name(&template[i + 2..i + close]).unwrap_or(""));
+                        let name = &template[i + 2..i + close];
+                        let named = self.names.iter().flat_map(|n| n.iter()).filter(|(n, _)| n == name);
+                        out.push_str(&named.filter_map(|(_, i)| self.whole(*i)).next().unwrap_or_default());
                         rest = i + close + 1;
                     }
                     None => out.push_str("$<"),
@@ -481,10 +527,10 @@ impl<'t> Match<'t> {
                     let one = digit(i + 1).unwrap_or(0);
                     let two = digit(i + 2).map(|d| one * 10 + d).filter(|n| (1..self.len()).contains(n));
                     if let Some(n) = two {
-                        out.push_str(self.str(n));
+                        out.push_str(&group(n));
                         rest = i + 3;
                     } else if (1..self.len()).contains(&one) {
-                        out.push_str(self.str(one));
+                        out.push_str(&group(one));
                     } else {
                         out.push('$');
                         rest = i + 1;

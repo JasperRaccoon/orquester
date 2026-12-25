@@ -303,6 +303,26 @@ fn rsa_public(n: BigUint, e: BigUint) -> Key {
     let usable = RsaPublicKey::new_with_max_size(n.clone(), e.clone(), 16384).ok();
     Key::RsaPublic(n, e, usable)
 }
+/// `ECPrivateKey` as OpenSSL writes it, curve named (RustCrypto leaves the name out).
+fn sec1_der(secret: &[u8], point: &[u8]) -> Vec<u8> {
+    let item = |tag: u8, body: &[u8]| {
+        let mut out = vec![tag];
+        match body.len() {
+            n @ 0..0x80 => out.push(n as u8),
+            n @ 0x80..0x100 => out.extend([0x81, n as u8]),
+            n => out.extend([0x82, (n >> 8) as u8, n as u8]),
+        }
+        out.extend(body);
+        out
+    };
+    let curve: &[u8] = match secret.len() {
+        32 => &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 3, 1, 7],
+        48 => &[0x2B, 0x81, 4, 0, 0x22],
+        _ => &[0x2B, 0x81, 4, 0, 0x23],
+    };
+    let bits = [&[0], point].concat();
+    item(0x30, &[item(2, &[1]), item(4, secret), item(0xA0, &item(6, curve)), item(0xA1, &item(3, &bits))].concat())
+}
 fn unsupported() -> Error {
     Error::new("error:1E08010C:DECODER routines::unsupported").with_code("ERR_OSSL_UNSUPPORTED")
 }
@@ -411,7 +431,7 @@ impl KeyObject {
             }
             (Key::EdPublic(k), KeyFormat::Spki) => k.to_public_key_der().map_err(|e| failed(e.to_string()))?.into_vec(),
             (key, KeyFormat::Pkcs8) => on_curve!(key, private, _p, c => private.as_ref().ok_or_else(wrong)?.to_pkcs8_der().map_err(|e| failed(e.to_string()))?.as_bytes().to_vec(), _ => return Err(wrong())),
-            (key, KeyFormat::Sec1) => on_curve!(key, private, _p, c => private.as_ref().ok_or_else(wrong)?.to_sec1_der().map_err(|e| failed(e.to_string()))?.to_vec(), _ => return Err(wrong())),
+            (key, KeyFormat::Sec1) => on_curve!(key, private, public, _c => sec1_der(&private.as_ref().ok_or_else(wrong)?.to_bytes(), &public.to_sec1_bytes()), _ => return Err(wrong())),
             (key, KeyFormat::Spki) if !self.is_private() => on_curve!(key, _p, public, c => public.to_public_key_der().map_err(|e| failed(e.to_string()))?.into_vec(), _ => return Err(wrong())),
             _ => return Err(wrong()),
         })
@@ -635,6 +655,10 @@ fn hash_for(algorithm: Option<&str>, data: &[u8], key: &KeyObject) -> Result<(Al
     h.push(data);
     Ok((a, h.digest()))
 }
+/// A digest shorter than the curve's field is the same number with zeros in front; the curves refuse a much shorter one.
+fn field_wide(digest: Vec<u8>, size: usize) -> Vec<u8> {
+    [vec![0; size.saturating_sub(digest.len())], digest].concat()
+}
 fn pkcs1(a: Algorithm, digest: &[u8]) -> Pkcs1v15Sign {
     Pkcs1v15Sign { hash_len: Some(digest.len()), prefix: a.der_prefix().into() }
 }
@@ -656,7 +680,7 @@ pub fn sign_with(algorithm: Option<&str>, data: &[u8], key: &KeyObject, encoding
             use c::ecdsa::signature::hazmat::PrehashSigner;
             let Some(k) = private else { return Err(failed("no private key".into())) };
             let signer = c::ecdsa::SigningKey::from_slice(&k.to_bytes()).map_err(|e| failed(e.to_string()))?;
-            let s: c::ecdsa::Signature = signer.sign_prehash(&digest).map_err(|e| failed(e.to_string()))?;
+            let s: c::ecdsa::Signature = signer.sign_prehash(&field_wide(digest, k.to_bytes().len())).map_err(|e| failed(e.to_string()))?;
             Ok(if encoding == DsaEncoding::Der { s.to_der().as_bytes().to_vec() } else { s.to_bytes().to_vec() })
         }, _ => Err(failed("no private key".into()))),
     }
@@ -676,7 +700,7 @@ pub fn verify_with(algorithm: Option<&str>, data: &[u8], key: &KeyObject, signat
             use c::ecdsa::signature::hazmat::PrehashVerifier;
             let parsed = if encoding == DsaEncoding::Der { c::ecdsa::Signature::from_der(signature) } else { c::ecdsa::Signature::from_slice(signature) };
             match (parsed, c::ecdsa::VerifyingKey::from_sec1_bytes(&public.to_sec1_bytes())) {
-                (Ok(s), Ok(k)) => k.verify_prehash(&digest, &s).is_ok(),
+                (Ok(s), Ok(k)) => k.verify_prehash(&field_wide(digest, s.to_bytes().len() / 2), &s).is_ok(),
                 _ => false,
             }
         }, _ => false),

@@ -181,6 +181,9 @@ pub fn last_index_of(s: &str, needle: &str) -> Option<usize> {
 }
 /// `s.lastIndexOf(needle, from)`: the last match starting at or before `from`.
 pub fn last_index_of_from(s: &str, needle: &str, from: usize) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(from.min(len(s)));
+    }
     let mut end = byte_index(s, from).saturating_add(needle.len()).min(s.len());
     while !s.is_char_boundary(end) {
         end -= 1;
@@ -282,7 +285,7 @@ pub fn replace(s: &str, search: &str, replacement: &str) -> String {
         Some(at) => {
             let mut out = String::with_capacity(s.len() + replacement.len());
             out.push_str(&s[..at]);
-            expand(&mut out, replacement, s, at, at + search.len());
+            expand_into(&mut out, replacement, s, at, at + search.len());
             out.push_str(&s[at + search.len()..]);
             out
         }
@@ -294,31 +297,63 @@ pub fn replace_all(s: &str, search: &str, replacement: &str) -> String {
     if !replacement.contains('$') && !search.is_empty() {
         return s.replace(search, replacement);
     }
+    if search.is_empty() {
+        // Between every two units, the halves of a pair included.
+        let u = units(s);
+        let mut out = Vec::with_capacity(u.len() * 2);
+        for i in 0..=u.len() {
+            expand(replacement, |part| match part {
+                Part::Text(t) => out.extend(t.encode_utf16()),
+                Part::Match => {}
+                Part::Before => out.extend(&u[..i]),
+                Part::After => out.extend(&u[i..]),
+            });
+            out.extend(u.get(i));
+        }
+        return from_units(&out);
+    }
     let mut out = String::with_capacity(s.len());
     let mut last = 0;
     for (at, found) in s.match_indices(search) {
         out.push_str(&s[last..at]);
-        expand(&mut out, replacement, s, at, at + found.len());
+        expand_into(&mut out, replacement, s, at, at + found.len());
         last = at + found.len();
     }
     out.push_str(&s[last..]);
     out
 }
-fn expand(out: &mut String, replacement: &str, s: &str, start: usize, end: usize) {
+enum Part<'a> {
+    Text(&'a str),
+    Match,
+    Before,
+    After,
+}
+/// The pieces `$` stands for in a replacement, in order.
+fn expand(replacement: &str, mut put: impl FnMut(Part<'_>)) {
     let mut rest = replacement;
     while let Some(i) = rest.find('$') {
-        out.push_str(&rest[..i]);
-        let (text, used) = match rest.as_bytes().get(i + 1) {
-            Some(b'$') => ("$", 2),
-            Some(b'&') => (&s[start..end], 2),
-            Some(b'`') => (&s[..start], 2),
-            Some(b'\'') => (&s[end..], 2),
-            _ => ("$", 1),
+        put(Part::Text(&rest[..i]));
+        let (part, used) = match rest.as_bytes().get(i + 1) {
+            Some(b'$') => (Part::Text("$"), 2),
+            Some(b'&') => (Part::Match, 2),
+            Some(b'`') => (Part::Before, 2),
+            Some(b'\'') => (Part::After, 2),
+            _ => (Part::Text("$"), 1),
         };
-        out.push_str(text);
+        put(part);
         rest = &rest[i + used..];
     }
-    out.push_str(rest);
+    put(Part::Text(rest));
+}
+fn expand_into(out: &mut String, replacement: &str, s: &str, start: usize, end: usize) {
+    expand(replacement, |part| {
+        out.push_str(match part {
+            Part::Text(t) => t,
+            Part::Match => &s[start..end],
+            Part::Before => &s[..start],
+            Part::After => &s[end..],
+        });
+    });
 }
 
 /// `s.normalize("NFC")` and `s.normalize()`.

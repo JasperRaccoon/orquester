@@ -1,9 +1,8 @@
 //! `Date`. A `Date` is its millisecond value, `NaN` when invalid. The local zone is `TZ`, else the host's.
 //! Shortcuts for what the daemon does most: `iso(ms)` = `new Date(ms).toISOString()`, `now_iso()`, `parse(s)`.
-use chrono::{DateTime, Offset, TimeZone};
-use chrono_tz::Tz;
+/// A time zone; `Zone::find(name)` finds one, `offset_seconds(ms)` is how far ahead of UTC it is.
+pub use node_tz::Zone;
 use rt_core::{Error, Result, time};
-use std::cell::RefCell;
 use std::fmt;
 
 const DAY: f64 = 86_400_000.0;
@@ -11,56 +10,13 @@ const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
 const MONTHS: [&str; 12] =
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-/// A time zone: an IANA one, or a fixed offset in minutes (`"+02:00"`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Zone {
-    Named(Tz),
-    Fixed(i32),
+/// The local zone (`.name()` is its IANA name). Follows changes to `TZ`.
+pub fn local_zone() -> Zone {
+    Zone::system()
 }
-impl Zone {
-    pub const UTC: Zone = Zone::Named(Tz::UTC);
-    /// Milliseconds this zone is ahead of UTC at instant `ms`.
-    pub fn offset_at(self, ms: f64) -> f64 {
-        match self {
-            Zone::Fixed(minutes) => minutes as f64 * 60_000.0,
-            Zone::Named(tz) => match DateTime::from_timestamp(ms.div_euclid(1000.0) as i64, 0) {
-                Some(at) => tz.offset_from_utc_datetime(&at.naive_utc()).fix().local_minus_utc() as f64 * 1000.0,
-                None => 0.0,
-            },
-        }
-    }
-    /// The instant at which clocks there show `local` (wall time as if UTC): the first of two, and past a gap.
-    pub fn to_utc(self, local: f64) -> f64 {
-        let before = self.offset_at(local - DAY);
-        let after = self.offset_at(local + DAY);
-        let first = local - before;
-        if before == after || self.offset_at(first) == before {
-            return first;
-        }
-        let second = local - after;
-        if self.offset_at(second) == after { second } else { first }
-    }
-}
-/// The local zone and its IANA name (`Intl.DateTimeFormat().resolvedOptions().timeZone`). Follows changes to `TZ`.
-pub fn local_zone() -> (Zone, String) {
-    thread_local!(static CACHE: RefCell<Option<(Option<String>, Zone, String)>> = const { RefCell::new(None) });
-    let env = std::env::var("TZ").ok();
-    CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some((key, zone, name)) = &*cache {
-            if *key == env {
-                return (*zone, name.clone());
-            }
-        }
-        let wanted = match env.as_deref().map(|z| z.trim_start_matches(':')) {
-            Some(z) if !z.is_empty() => Some(z.to_owned()),
-            Some(_) => Some("UTC".into()),
-            None => iana_time_zone::get_timezone().ok(),
-        };
-        let (zone, name) = wanted.and_then(|z| crate::intl::zone(&z)).unwrap_or((Zone::UTC, "UTC".into()));
-        *cache = Some((env, zone, name.clone()));
-        (zone, name)
-    })
+/// The instant at which clocks in `zone` show `wall` (local time as if UTC); `NaN` outside `Date`'s range.
+fn to_utc(zone: &Zone, wall: f64) -> f64 {
+    if wall.abs() <= 8.64e15 + DAY { zone.from_local_ms(wall as i64) as f64 } else { f64::NAN }
 }
 
 fn days_from_civil(year: f64, month: f64) -> f64 {
@@ -187,7 +143,7 @@ impl Date {
     /// `new Date(year, month, day, hours, minutes, seconds, ms)` in the local zone; `month` from 0.
     pub fn local(year: i64, month: i64, day: i64, hours: i64, minutes: i64, seconds: i64, ms: i64) -> Date {
         let wall = make(full_year(year as f64), month as f64, day as f64, hours as f64, minutes as f64, seconds as f64, ms as f64);
-        Date::new(local_zone().0.to_utc(wall))
+        Date::new(to_utc(&local_zone(), wall))
     }
     /// `date.getTime()` / `Number(date)`; `NaN` when invalid.
     pub fn get_time(&self) -> f64 {
@@ -230,42 +186,42 @@ impl Date {
     }
     /// The local zone's fields, `None` when invalid.
     pub fn local_fields(&self) -> Option<Fields> {
-        self.fields_in(local_zone().0)
+        self.fields_in(&local_zone())
     }
     /// The fields clocks in `zone` show.
-    pub fn fields_in(&self, zone: Zone) -> Option<Fields> {
-        self.is_valid().then(|| fields(self.0 + zone.offset_at(self.0)))
+    pub fn fields_in(&self, zone: &Zone) -> Option<Fields> {
+        self.is_valid().then(|| fields(self.0 + f64::from(zone.offset_seconds(self.0 as i64)) * 1000.0))
     }
     getters! {
         get_full_year get_utc_full_year year "FullYear"; get_month get_utc_month month "Month"; get_date get_utc_date day "Date";
         get_day get_utc_day weekday "Day"; get_hours get_utc_hours hours "Hours"; get_minutes get_utc_minutes minutes "Minutes";
         get_seconds get_utc_seconds seconds "Seconds"; get_milliseconds get_utc_milliseconds ms "Milliseconds";
     }
-    /// `date.getTimezoneOffset()`: minutes, positive west of UTC.
-    pub fn get_timezone_offset(&self) -> f64 {
-        -local_zone().0.offset_at(self.0) / 60_000.0 + 0.0
+    /// `date.getTimezoneOffset()`: minutes, positive west of UTC (0 for an invalid date).
+    pub fn get_timezone_offset(&self) -> i64 {
+        if self.is_valid() { i64::from(-local_zone().offset_seconds(self.0 as i64) / 60) } else { 0 }
     }
-    fn edit(&self, zone: Zone, f: impl FnOnce(&mut Fields)) -> Date {
+    fn edit(&self, zone: &Zone, f: impl FnOnce(&mut Fields)) -> Date {
         let Some(mut x) = self.fields_in(zone) else { return *self };
         f(&mut x);
         let wall = make(x.year as f64, x.month as f64, x.day as f64, x.hours as f64, x.minutes as f64, x.seconds as f64, x.ms as f64);
-        Date::new(zone.to_utc(wall))
+        Date::new(to_utc(zone, wall))
     }
     /// `date.setHours(hours, minutes, seconds, ms)` in the local zone.
     pub fn set_hours(&self, hours: i64, minutes: i64, seconds: i64, ms: i64) -> Date {
-        self.edit(local_zone().0, |f| (f.hours, f.minutes, f.seconds, f.ms) = (hours, minutes, seconds, ms))
+        self.edit(&local_zone(), |f| (f.hours, f.minutes, f.seconds, f.ms) = (hours, minutes, seconds, ms))
     }
     /// `date.setDate(day)` in the local zone; overflow moves the month.
     pub fn set_date(&self, day: i64) -> Date {
-        self.edit(local_zone().0, |f| f.day = day)
+        self.edit(&local_zone(), |f| f.day = day)
     }
     /// `date.setUTCHours(hours, minutes, seconds, ms)`.
     pub fn set_utc_hours(&self, hours: i64, minutes: i64, seconds: i64, ms: i64) -> Date {
-        self.edit(Zone::UTC, |f| (f.hours, f.minutes, f.seconds, f.ms) = (hours, minutes, seconds, ms))
+        self.edit(&Zone::utc(), |f| (f.hours, f.minutes, f.seconds, f.ms) = (hours, minutes, seconds, ms))
     }
     /// `date.setUTCDate(day)`.
     pub fn set_utc_date(&self, day: i64) -> Date {
-        self.edit(Zone::UTC, |f| f.day = day)
+        self.edit(&Zone::utc(), |f| f.day = day)
     }
 }
 fn signed_year(y: i64) -> String {
@@ -624,14 +580,12 @@ impl Parser {
         if self.day.is_empty() {
             return None;
         }
-        let given = self.day.len();
         self.day.resize(3, 1);
         let is_day = |n: i64| (1..=31).contains(&n);
         let [a, b, c] = [self.day[0], self.day[1], self.day[2]];
         let (mut year, month, day) = match self.month {
             None if self.iso || !is_day(a) => (a, b, c),
             None => (c, a, b),
-            Some(m) if given == 1 => (1, m, a),
             Some(m) if !is_day(a) => (a, m, b),
             Some(m) => (b, m, a),
         };
@@ -659,7 +613,7 @@ impl Parser {
         let wall = make(year as f64, (month - 1) as f64, day as f64, hour as f64, minute as f64, second as f64, ms as f64);
         let at = match self.sign {
             Some(sign) => wall - (sign * (self.tz_hour.unwrap_or(0) * 60 + self.tz_minute.unwrap_or(0))) as f64 * 60_000.0,
-            None => local_zone().0.to_utc(wall),
+            None => to_utc(&local_zone(), wall),
         };
         Some(clip(at)).filter(|t| !t.is_nan())
     }

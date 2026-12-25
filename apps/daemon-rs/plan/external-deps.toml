@@ -7,6 +7,7 @@ serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 indexmap = { version = "2", features = ["serde"] }
 regress = { version = "0.10", features = ["utf16"] }
+regex-automata = "0.4"
 libc = "0.2"
 nix = { version = "0.30", features = ["fs","process","signal","term","user","poll","socket","uio","mount","sched","resource","net","ioctl","event","inotify","mman","time","hostname","feature","dir","personality"] }
 syn = { version = "2", features = ["full"] }

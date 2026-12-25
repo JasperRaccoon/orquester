@@ -149,7 +149,31 @@ pub fn parse_int(s: &str, radix: u32) -> f64 {
             return sign * n as f64;
         }
     }
-    sign * digits.bytes().fold(0.0, |n, b| n * radix as f64 + (b as char).to_digit(radix).unwrap_or(0) as f64)
+    let digits = digits.bytes().map(|b| (b as char).to_digit(radix).unwrap_or(0));
+    if radix.is_power_of_two() {
+        // The leading 64 bits, their last one set when anything after them is: rounds as the whole number does.
+        let (mut lead, mut dropped, mut sticky) = (0u64, 0, false);
+        for bit in digits.flat_map(|d| (0..radix.trailing_zeros()).rev().map(move |i| u64::from(d >> i & 1))) {
+            if lead >> 63 == 0 {
+                lead = lead << 1 | bit;
+            } else {
+                dropped += 1;
+                sticky |= bit == 1;
+            }
+        }
+        return sign * (lead | sticky as u64) as f64 * 2f64.powi(dropped);
+    }
+    // V8 adds up runs of digits that fit 32 bits, and rounds after each.
+    let (mut n, mut part, mut scale) = (0.0, 0u32, 1u32);
+    for d in digits {
+        if scale * radix > u32::MAX / 36 {
+            n = n * f64::from(scale) + f64::from(part);
+            (part, scale) = (0, 1);
+        }
+        part = part * radix + d;
+        scale *= radix;
+    }
+    sign * (n * f64::from(scale) + f64::from(part))
 }
 /// `parseFloat(s)`.
 pub fn parse_float(s: &str) -> f64 {

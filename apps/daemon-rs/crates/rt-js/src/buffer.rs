@@ -1,4 +1,4 @@
-//! `Buffer` text conversions, `StringDecoder`, `TextDecoder`. A `Buffer` is `Vec<u8>`, `&[u8]` or `bytes::Bytes`.
+//! `Buffer` text conversions and `TextDecoder` (`StringDecoder` is `rt::string_decoder`). A `Buffer` is `Vec<u8>`, `&[u8]` or `bytes::Bytes`.
 use rt_core::{Error, Result};
 
 /// `buffer.toString("utf8")`, `Buffer.concat(..).toString()`: each malformed sequence is one U+FFFD; a BOM stays.
@@ -75,33 +75,6 @@ fn incomplete(bytes: &[u8]) -> usize {
     }
     0
 }
-/// `new StringDecoder("utf8")`, and a stream after `setEncoding("utf8")`: holds back a character split between chunks.
-#[derive(Clone, Debug, Default)]
-pub struct StringDecoder {
-    held: Vec<u8>,
-}
-impl StringDecoder {
-    pub fn new() -> Self {
-        Self::default()
-    }
-    /// `decoder.write(chunk)`.
-    pub fn write(&mut self, chunk: &[u8]) -> String {
-        if self.held.is_empty() {
-            let keep = chunk.len() - incomplete(chunk);
-            self.held.extend_from_slice(&chunk[keep..]);
-            return to_utf8(&chunk[..keep]);
-        }
-        let mut all = std::mem::take(&mut self.held);
-        all.extend_from_slice(chunk);
-        self.held = all.split_off(all.len() - incomplete(&all));
-        into_utf8(all)
-    }
-    /// `decoder.end()`: what is held, as U+FFFD.
-    pub fn end(&mut self) -> String {
-        into_utf8(std::mem::take(&mut self.held))
-    }
-}
-
 /// `new TextDecoder("utf-8", { fatal, ignoreBOM })`.
 #[derive(Clone, Debug, Default)]
 pub struct TextDecoder {

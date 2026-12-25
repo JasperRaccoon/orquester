@@ -7,6 +7,8 @@ use icu_locale::Locale;
 use rt_core::{Error, Result};
 use std::cell::OnceCell;
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 // ---------------------------------------------------------------- collation
 
@@ -139,10 +141,11 @@ pub fn format_number(n: f64, min_fraction: usize, max_fraction: usize) -> String
         return format!("{sign}∞");
     }
     // ICU rounds the shortest decimal form, not the exact binary value.
-    let text = format!("{:e}", n.abs());
+    let text = crate::num::to_string(n.abs());
     let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+    let whole = mantissa.find('.').unwrap_or(mantissa.len());
     let mut digits: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).map(|b| b - b'0').collect();
-    let mut point = exponent.parse::<i64>().unwrap_or(0) + 1;
+    let mut point = exponent.parse::<i64>().unwrap_or(0) + whole as i64;
     while point < 1 {
         digits.insert(0, 0);
         point += 1;
@@ -177,7 +180,7 @@ pub fn format_number(n: f64, min_fraction: usize, max_fraction: usize) -> String
     for (i, d) in digits.iter().enumerate() {
         if i == point {
             out.push('.');
-        } else if i > 0 && i < point && (point - i) % 3 == 0 {
+        } else if i > 0 && i < point && (point - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push((b'0' + d) as char);
@@ -187,40 +190,13 @@ pub fn format_number(n: f64, min_fraction: usize, max_fraction: usize) -> String
 
 // ---------------------------------------------------------------- dates
 
-/// The zone called `name` (any case, or an offset such as `+02:00`) and the name ICU resolves it to; `None` for an unknown one.
-pub fn zone(name: &str) -> Option<(Zone, String)> {
-    if let Some(sign) = name.chars().next().filter(|c| matches!(c, '+' | '-')) {
-        let b = &name.as_bytes()[1..];
-        let digits: Vec<i32> = match (b.len(), b.get(2)) {
-            (2 | 4, _) => b.to_vec(),
-            (5, Some(b':')) => [&b[..2], &b[3..]].concat(),
-            _ => return None,
-        }
-        .iter()
-        .map(|c| (*c as char).to_digit(10).map(|d| d as i32))
-        .collect::<Option<_>>()?;
-        let (h, m) = (digits[0] * 10 + digits[1], if digits.len() == 4 { digits[2] * 10 + digits[3] } else { 0 });
-        if h > 23 || m > 59 {
-            return None;
-        }
-        let minutes = (h * 60 + m) * if sign == '-' { -1 } else { 1 };
-        let shown = if minutes < 0 { '-' } else { '+' };
-        return Some((Zone::Fixed(minutes), format!("{shown}{h:02}:{m:02}")));
-    }
-    let tz = match name.parse::<chrono_tz::Tz>() {
-        Ok(tz) => tz,
-        Err(_) => *chrono_tz::TZ_VARIANTS.iter().find(|t| t.name().eq_ignore_ascii_case(name))?,
-    };
-    let canonical = crate::intl_zones::CANONICAL.iter().find(|(n, _)| *n == tz.name()).map_or(tz.name(), |(_, to)| to);
-    Some((Zone::Named(tz), canonical.to_owned()))
-}
 /// Whether `new Intl.DateTimeFormat("en-US", { timeZone })` accepts `name`.
 pub fn is_valid_time_zone(name: &str) -> bool {
-    zone(name).is_some()
+    Zone::find(name).is_some()
 }
 /// `Intl.DateTimeFormat().resolvedOptions().timeZone`: the local zone's name.
 pub fn local_time_zone() -> String {
-    local_zone().1
+    local_zone().name().to_owned()
 }
 
 /// `Intl.DateTimeFormat`'s options with their JS values; `""` is a field left out. With no field at all it is `M/D/YYYY`.
@@ -256,28 +232,27 @@ pub struct DateTimeFormatPart {
 pub struct DateTimeFormat {
     options: DateTimeFormatOptions,
     zone: Zone,
-    zone_name: String,
 }
 impl DateTimeFormat {
     /// `new Intl.DateTimeFormat("en-US", options)`; `RangeError: Invalid time zone specified: …` for an unknown zone.
     pub fn new(options: DateTimeFormatOptions) -> Result<Self> {
-        let (zone, zone_name) = match &options.time_zone {
+        let zone = match &options.time_zone {
             None => local_zone(),
-            Some(name) => zone(name).ok_or_else(|| Error::range_error(format!("Invalid time zone specified: {name}")))?,
+            Some(name) => Zone::find(name).ok_or_else(|| Error::range_error(format!("Invalid time zone specified: {name}")))?,
         };
-        Ok(Self { options, zone, zone_name })
+        Ok(Self { options, zone })
     }
     /// `format.resolvedOptions().timeZone`.
     pub fn time_zone(&self) -> &str {
-        &self.zone_name
+        self.zone.name()
     }
-    /// The zone, for arithmetic with `Zone::offset_at`.
-    pub fn zone(&self) -> Zone {
-        self.zone
+    /// The zone, for arithmetic with `Zone::offset_seconds`.
+    pub fn zone(&self) -> &Zone {
+        &self.zone
     }
     /// `format.formatToParts(ms)`; `RangeError: Invalid time value` for `NaN`.
     pub fn format_to_parts(&self, ms: f64) -> Result<Vec<DateTimeFormatPart>> {
-        let f = Date::new(ms).fields_in(self.zone).ok_or_else(|| Error::range_error("Invalid time value"))?;
+        let f = Date::new(ms).fields_in(&self.zone).ok_or_else(|| Error::range_error("Invalid time value"))?;
         let mut o = self.options.clone();
         if [o.weekday, o.year, o.month, o.day, o.hour, o.minute, o.second].iter().all(|s| s.is_empty()) {
             (o.year, o.month, o.day) = ("numeric", "numeric", "numeric");
@@ -340,13 +315,14 @@ impl DateTimeFormat {
             add(&mut out, separator, "second", two(f.seconds, !o.minute.is_empty()));
         }
         if !o.hour.is_empty() && !h23 {
-            add(&mut out, " ", "dayPeriod", if f.hours < 12 { "AM" } else { "PM" }.into());
+            add(&mut out, "\u{202F}", "dayPeriod", if f.hours < 12 { "AM" } else { "PM" }.into());
         }
         Ok(out)
     }
-    /// `format.format(ms)`, and `date.toLocaleDateString("en-US", options)`.
+    /// `format.format(ms)`, and `date.toLocaleDateString("en-US", options)`. V8 puts a plain space before AM and PM
+    /// here, a narrow no-break one in `formatToParts`.
     pub fn format(&self, ms: f64) -> Result<String> {
-        Ok(self.format_to_parts(ms)?.into_iter().map(|p| p.value).collect())
+        Ok(self.format_to_parts(ms)?.into_iter().map(|p| p.value.replace('\u{202F}', " ")).collect())
     }
 }
 /// `parts.find((p) => p.type === kind)?.value ?? ""`.

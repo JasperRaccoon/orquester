@@ -1,4 +1,6 @@
 //! WHATWG `URL` and `URLSearchParams`, and `node:url`'s file helpers.
+//! One difference from Node: a host with an `xn--` label that is no valid punycode is `Invalid URL` here, as the
+//! standard says; Node lets it through (to a name that cannot resolve).
 use rt_core::{Error, Result};
 use serde::{Serialize, Serializer};
 use std::fmt;
@@ -282,7 +284,8 @@ pub fn path_to_file_url(path: &str) -> Url {
         out.push('/');
         for c in p.chars() {
             match c {
-                '%' | '\\' | '\n' | '\r' | '\t' | '?' | '#' => out.push_str(&crate::uri::encode_uri_component(c.encode_utf8(&mut [0; 4]))),
+                '%' | '\\' | '\n' | '\r' | '\t' | '?' | '#' | '|' | '^' | '[' | ']' => out.push_str(&crate::uri::encode_uri_component(c.encode_utf8(&mut [0; 4]))),
+                '~' => out.push_str("%7E"),
                 _ => out.push(c),
             }
         }

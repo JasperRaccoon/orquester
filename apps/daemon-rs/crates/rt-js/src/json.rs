@@ -6,13 +6,14 @@ use rt_core::{Error, Result};
 use serde::Serialize;
 use serde::de::{self, DeserializeOwned, DeserializeSeed, IntoDeserializer, Visitor};
 use serde::ser;
-use serde_json::{Map, Number, Value};
+pub use serde_json::{Map, Number, Value};
 use std::fmt;
 
 pub use serde_json::value::RawValue;
 
-/// Deeper nesting than this is refused with JS's stack overflow error.
-const MAX_DEPTH: u32 = 2000;
+/// Deeper nesting than this is refused with JS's stack overflow error: a thread's 2 MB have to hold the recursion here,
+/// in `serde` and in dropping the value. Node goes deeper; no data the daemon reads does.
+const MAX_DEPTH: u32 = 512;
 const RAW_TOKEN: &str = "$serde_json::private::RawValue";
 const TOO_DEEP: &str = "Maximum call stack size exceeded";
 
@@ -581,13 +582,15 @@ fn v8_message(text: &str) -> String {
         Ok(()) => "Unexpected end of JSON input".into(),
     }
 }
+const NOT_LATIN1: u8 = 0xFF;
 struct Scan {
     u: Vec<u16>,
     at: usize,
 }
 impl Scan {
+    /// The unit at the cursor; `NOT_LATIN1` for any past U+00FF.
     fn cur(&self) -> Option<u8> {
-        self.u.get(self.at).map(|c| if *c < 0x80 { *c as u8 } else { 0xFF })
+        self.u.get(self.at).map(|c| u8::try_from(*c).unwrap_or(NOT_LATIN1))
     }
     fn next(&mut self) -> Option<u8> {
         self.at += 1;
@@ -760,7 +763,9 @@ impl Scan {
                     return Ok(());
                 }
                 Some(b'\\') => match self.next() {
-                    None => return self.fail("Unterminated string"),
+                    None => return self.unexpected(),
+                    // V8 looks these up in a table that ends there; U+00FF is no letter of JSON either way.
+                    Some(NOT_LATIN1) if self.u[self.at] > 0xFF => return self.unexpected(),
                     Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => {}
                     Some(b'u') => {
                         for _ in 0..4 {
