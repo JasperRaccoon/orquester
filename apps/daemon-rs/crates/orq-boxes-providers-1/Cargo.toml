@@ -1,0 +1,18 @@
+[package]
+name = "orq-boxes-providers-1"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+orq-agent-chat-2.workspace = true
+orq-api-5.workspace = true
+orq-boxes-1.workspace = true
+orq-boxes-temporary-1.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

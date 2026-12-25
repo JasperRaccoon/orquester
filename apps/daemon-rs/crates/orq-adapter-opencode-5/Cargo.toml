@@ -1,0 +1,28 @@
+[package]
+name = "orq-adapter-opencode-5"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+orq-adapter-opencode-1.workspace = true
+orq-adapter-opencode-2.workspace = true
+orq-adapter-opencode-3.workspace = true
+orq-adapter-opencode-4.workspace = true
+orq-adapters-1.workspace = true
+orq-agent-host-boxes-1.workspace = true
+orq-agent-host-orchestration-1.workspace = true
+orq-agent-host-session-tools-1.workspace = true
+orq-agent-host-session-tools-2.workspace = true
+orq-agent-host-support-1.workspace = true
+orq-agent-host-support-2.workspace = true
+orq-api-agent-chat-13.workspace = true
+orq-github-links-1.workspace = true
+orq-session-profiles-1.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

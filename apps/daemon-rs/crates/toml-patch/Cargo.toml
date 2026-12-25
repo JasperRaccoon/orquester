@@ -1,0 +1,14 @@
+[package]
+name = "toml-patch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt-core.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

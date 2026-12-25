@@ -1,0 +1,34 @@
+[package]
+name = "orq-mcp-7"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+orq-agent-profile-infra-1.workspace = true
+orq-api-5.workspace = true
+orq-api-agent-chat-13.workspace = true
+orq-chat-client-1.workspace = true
+orq-config-3.workspace = true
+orq-contracts-1.workspace = true
+orq-mcp-1.workspace = true
+orq-mcp-2.workspace = true
+orq-mcp-4.workspace = true
+orq-mcp-6.workspace = true
+orq-mcp-catalog-1.workspace = true
+orq-mcp-catalog-2.workspace = true
+orq-mcp-gate-1.workspace = true
+orq-providers-1.workspace = true
+orq-root-3.workspace = true
+orq-root-5.workspace = true
+orq-session-profiles-3.workspace = true
+orq-session-tools-1.workspace = true
+orq-workflows-1.workspace = true
+orq-workflows-agent-1.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

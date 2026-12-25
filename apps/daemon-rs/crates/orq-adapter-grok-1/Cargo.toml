@@ -1,0 +1,16 @@
+[package]
+name = "orq-adapter-grok-1"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+orq-agent-host-support-2.workspace = true
+orq-api-agent-chat-13.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "orq-boxes-client-1"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+orq-api-5.workspace = true
+orq-boxes-1.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,88 @@
+use rt_core::{abort::AbortController, events::Emitter, promise, runtime::run_test, spawn, time};
+use std::{cell::{Cell, RefCell}, rc::Rc};
+
+#[test]
+fn spawn_runs_to_its_first_await_before_returning_and_outlives_its_handle() {
+    run_test(true, async {
+        let log = Rc::new(RefCell::new(vec![]));
+        let l = log.clone();
+        spawn(async move {
+            l.borrow_mut().push("start");
+            time::sleep(5).await;
+            l.borrow_mut().push("end");
+        })
+        .detach();
+        log.borrow_mut().push("after");
+        time::advance(5).await;
+        assert_eq!(*log.borrow(), ["start", "after", "end"]);
+    });
+}
+
+#[test]
+fn race_leaves_the_loser_running() {
+    run_test(true, async {
+        let done = Rc::new(Cell::new(false));
+        let d = done.clone();
+        let slow = spawn(async move {
+            time::sleep(50).await;
+            d.set(true);
+            2
+        });
+        let fast = spawn(async { 1 });
+        assert_eq!(promise::race([slow, fast]).await, 1);
+        time::advance(50).await;
+        assert!(done.get());
+    });
+}
+
+#[test]
+fn an_interval_can_clear_itself_and_a_cleared_timeout_never_fires() {
+    run_test(true, async {
+        let n = Rc::new(Cell::new(0));
+        let slot: Rc<RefCell<Option<time::Timer>>> = Rc::default();
+        let (c, s) = (n.clone(), slot.clone());
+        *slot.borrow_mut() = Some(time::set_interval(10, move || {
+            c.set(c.get() + 1);
+            if c.get() == 3 {
+                s.borrow().as_ref().unwrap().clear();
+            }
+        }));
+        let never = n.clone();
+        time::set_timeout(15, move || never.set(100)).clear();
+        time::advance(100).await;
+        assert_eq!(n.get(), 3);
+    });
+}
+
+#[test]
+fn mocked_now_moves_with_the_clock() {
+    run_test(true, async {
+        time::mock_now(1_000);
+        time::advance(250).await;
+        assert_eq!(time::now_ms(), 1_250);
+    });
+}
+
+#[test]
+fn abort_listeners_run_once_and_a_listener_may_emit_again() {
+    run_test(false, async {
+        let c = AbortController::new();
+        let n = Rc::new(Cell::new(0));
+        let m = n.clone();
+        c.signal().on_abort(move |_| m.set(m.get() + 1));
+        c.abort();
+        c.abort();
+        assert_eq!((n.get(), c.signal().wait().await.name().to_string()), (1, "AbortError".to_string()));
+        let e: Emitter<u32> = Emitter::new();
+        let (again, sum) = (e.clone(), Rc::new(Cell::new(0)));
+        let s = sum.clone();
+        e.on(move |v| {
+            s.set(s.get() + v);
+            if *v == 1 {
+                again.emit(&2);
+            }
+        });
+        e.emit(&1);
+        assert_eq!(sum.get(), 3);
+    });
+}

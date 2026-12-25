@@ -1,0 +1,148 @@
+//! Eager promises. A JS async call runs synchronously to its first pending `await`, keeps running
+//! whether or not anyone awaits it, and can be awaited any number of times.
+use crate::error::{Error, Result};
+use std::cell::RefCell;
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::{Context, Poll, Waker};
+
+enum State<T> {
+    Pending(Vec<Waker>),
+    Settled(T),
+}
+
+/// A settled-once value any number of readers can await (`T: Clone`). `T` is usually `Result<X>`.
+pub struct Promise<T>(Rc<RefCell<State<T>>>);
+
+impl<T> Clone for Promise<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T: Clone> Promise<T> {
+    pub fn resolved(value: T) -> Self {
+        Self(Rc::new(RefCell::new(State::Settled(value))))
+    }
+    /// The value, once settled.
+    pub fn peek(&self) -> Option<T> {
+        match &*self.0.borrow() {
+            State::Settled(v) => Some(v.clone()),
+            State::Pending(_) => None,
+        }
+    }
+    pub fn is_settled(&self) -> bool {
+        matches!(&*self.0.borrow(), State::Settled(_))
+    }
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl<T> Promise<T> {
+    /// `void promise`: nothing awaits it; it still runs to its end.
+    pub fn detach(self) {}
+}
+
+impl<T: Clone> Future for Promise<T> {
+    type Output = T;
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
+        match &mut *self.0.borrow_mut() {
+            State::Settled(v) => Poll::Ready(v.clone()),
+            State::Pending(wakers) => {
+                if !wakers.iter().any(|w| w.will_wake(cx.waker())) {
+                    wakers.push(cx.waker().clone());
+                }
+                Poll::Pending
+            }
+        }
+    }
+}
+
+/// `new Promise(resolve => …)` with the resolver outside. The first settle wins.
+pub struct Deferred<T>(Promise<T>);
+impl<T> Clone for Deferred<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+impl<T: Clone> Default for Deferred<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl<T: Clone> Deferred<T> {
+    pub fn new() -> Self {
+        Self(Promise(Rc::new(RefCell::new(State::Pending(Vec::new())))))
+    }
+    pub fn promise(&self) -> Promise<T> {
+        self.0.clone()
+    }
+    /// Settles it; false when it already was.
+    pub fn resolve(&self, value: T) -> bool {
+        let wakers = {
+            let mut state = self.0.0.borrow_mut();
+            match &mut *state {
+                State::Settled(_) => return false,
+                State::Pending(w) => {
+                    let w = std::mem::take(w);
+                    *state = State::Settled(value);
+                    w
+                }
+            }
+        };
+        wakers.into_iter().for_each(Waker::wake);
+        true
+    }
+    pub fn is_settled(&self) -> bool {
+        self.0.is_settled()
+    }
+}
+impl<T: Clone> Deferred<Result<T>> {
+    pub fn reject(&self, error: Error) -> bool {
+        self.resolve(Err(error))
+    }
+}
+
+/// Starts `fut` NOW: polled once on the caller's stack, the rest on the event loop.
+pub fn spawn<T: Clone + 'static>(fut: impl Future<Output = T> + 'static) -> Promise<T> {
+    let deferred = Deferred::new();
+    let promise = deferred.promise();
+    let mut fut: Pin<Box<dyn Future<Output = T>>> = Box::pin(fut);
+    // The first poll's waker is a no-op on purpose: the spawned task polls again at once.
+    match fut.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(v) => {
+            deferred.resolve(v);
+        }
+        Poll::Pending => {
+            tokio::task::spawn_local(async move {
+                deferred.resolve(fut.await);
+            });
+        }
+    }
+    promise
+}
+
+/// `Promise.all`: every future runs at once; the first rejection is returned, the others keep running.
+pub async fn all<T: Clone + 'static>(futs: impl IntoIterator<Item = impl Future<Output = Result<T>> + 'static>) -> Result<Vec<T>> {
+    let running: Vec<_> = futs.into_iter().map(spawn).collect();
+    futures::future::try_join_all(running).await
+}
+/// `Promise.allSettled`, and `Promise.all` over futures that cannot fail.
+pub async fn all_settled<T: Clone + 'static>(futs: impl IntoIterator<Item = impl Future<Output = T> + 'static>) -> Vec<T> {
+    let running: Vec<_> = futs.into_iter().map(spawn).collect();
+    futures::future::join_all(running).await
+}
+/// `Promise.race`: the losers keep running. Never settles for an empty list.
+pub async fn race<T: Clone + 'static>(futs: impl IntoIterator<Item = impl Future<Output = T> + 'static>) -> T {
+    let running: Vec<_> = futs.into_iter().map(spawn).collect();
+    if running.is_empty() {
+        return futures::future::pending().await;
+    }
+    futures::future::select_all(running).await.0
+}
+
+/// Lets every already-queued task run once (`await Promise.resolve()` / `setImmediate` in tests).
+pub async fn tick() {
+    tokio::task::yield_now().await;
+}

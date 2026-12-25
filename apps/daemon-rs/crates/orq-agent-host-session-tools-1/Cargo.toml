@@ -1,0 +1,17 @@
+[package]
+name = "orq-agent-host-session-tools-1"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+orq-adapter-claude-1.workspace = true
+orq-agent-host-support-1.workspace = true
+orq-api-agent-chat-13.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

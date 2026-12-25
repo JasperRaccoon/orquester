@@ -1,0 +1,21 @@
+[package]
+name = "orq-workflows-testing-1"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+orq-api-5.workspace = true
+orq-config-3.workspace = true
+orq-contracts-1.workspace = true
+orq-workflows-1.workspace = true
+orq-workflows-2.workspace = true
+orq-workflows-3.workspace = true
+orq-workflows-nodes-1.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

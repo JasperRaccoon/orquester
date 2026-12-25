@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Runs cargo in one of N shared target dirs, so parallel workers do not serialise on cargo's build lock.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+lanes="${ORQ_RS_LANES:-7}"; base="${ORQ_RS_TARGET:-/var/lib/orquester/tmp/daemon-rs-target}"
+mkdir -p "$base"; cd "$root"
+export CARGO_TERM_COLOR=never CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" RUST_BACKTRACE="${RUST_BACKTRACE:-1}"
+export CARGO_INCREMENTAL=1
+sub="${1:?usage: scripts/x <check|test|build|clippy|…> …}"; shift
+# Prefer the lane this crate used last: its incremental state is warm.
+key="$(printf '%s' "$*" | grep -oE -- '-p [^ ]+' | head -1 | cksum | cut -d' ' -f1 || true)"
+start=$(( ${key:-0} % lanes ))
+while :; do
+  for ((k=0;k<lanes;k++)); do
+    i=$(( (start+k) % lanes )); exec 9>"$base/lane-$i.lock"
+    if flock -n 9; then
+      export CARGO_TARGET_DIR="$base/lane-$i"
+      extra=(); case "$sub" in check|clippy|build|test) extra=(--message-format short);; esac
+      set +e; nice -n 12 cargo "$sub" "${extra[@]}" "$@" 9>&-; exit $?
+    fi
+  done
+  sleep 1
+done

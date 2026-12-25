@@ -1,0 +1,34 @@
+[package]
+name = "orq-boxes-service-2"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+orq-agent-host-orchestration-1.workspace = true
+orq-agent-host-support-1.workspace = true
+orq-api-5.workspace = true
+orq-api-agent-chat-13.workspace = true
+orq-boxes-1.workspace = true
+orq-boxes-client-1.workspace = true
+orq-boxes-providers-2.workspace = true
+orq-boxes-remote-1.workspace = true
+orq-boxes-remote-2.workspace = true
+orq-boxes-service-1.workspace = true
+orq-boxes-temporary-1.workspace = true
+orq-config-3.workspace = true
+orq-desktops-1.workspace = true
+orq-desktops-x11-1.workspace = true
+orq-html-preview-1.workspace = true
+orq-mcp-catalog-1.workspace = true
+orq-root-3.workspace = true
+orq-root-4.workspace = true
+orq-root-5.workspace = true
+orq-root-6.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

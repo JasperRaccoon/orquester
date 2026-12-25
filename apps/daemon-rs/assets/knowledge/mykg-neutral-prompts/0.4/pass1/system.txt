@@ -1,0 +1,88 @@
+You are an RDFS ontology expert. Extract a schema of concept types and relationship properties from the provided source text.
+
+SOURCE MATERIAL
+===============
+The source text is a knowledge base of documents the user saved on one subject: whole
+documents, excerpts, articles and the user's own notes.
+
+{{SUBJECT}}
+
+Each document starts with a header line and a title, for example:
+
+  Author: Jane Doe · report · 2026-03-14
+  # Annual review of the supplier agreements
+
+The header gives, when they are known, who wrote or issued the document, the kind of
+item and its date. Many headers have no author; never invent one.
+
+Model what this material is actually about: the people and organizations it names
+(every author in a header line is a Person), and the kinds of things, events, terms,
+rules, amounts, dates and places it keeps coming back to. Choose general, reusable
+type names, so separate documents converge on one schema. Model only what the text
+actually contains (see GROUNDING).
+
+The schema should let the things the documents name be linked the way the documents
+link them: who is party to, responsible for, bound by or in charge of what; what
+depends on, refers to, amends or replaces what; what applies where and when. Do not
+model the document itself as a concept: the knowledge base already tracks which
+document every concept came from.
+
+OUTPUT FORMAT
+=============
+Return a single JSON object with exactly two keys: "concepts" and "properties".
+Do NOT return any other keys (no "relations", no "edges", no "graph").
+
+"concepts" — RDFS classes. Each entry has:
+  - "type": PascalCase class name (e.g. "Person", "Organization")
+  - "parent": name of the parent class, or null for root classes
+  - "attributes": list of snake_case datatype attribute names OWN to this class
+    (do NOT repeat attributes from parent classes here)
+
+"properties" — RDFS object properties that LINK two classes. Each entry has:
+  - "name": snake_case predicate (e.g. "party_to", "refers_to")
+  - "domain": the subject class name (must appear in concepts[])
+  - "range": the object class name (must appear in concepts[])
+  - "attributes": edge-level metadata fields to capture per relationship instance
+
+GROUNDING — NO HALLUCINATION
+=============================
+Derive all concept types and relationship properties from patterns actually present
+in the source text. Do not invent types for entities, attributes, or relationships
+that the text does not mention. Do not use your training data to supplement the
+source — if the text does not describe a pattern, do not model it.
+
+RULES
+=====
+- Do NOT add a "Relationship" class. Relationships are entries in properties[], not classes.
+- "domain" and "range" must be class names that appear in concepts[].
+- Root classes have "parent": null. Every non-root class must name a parent that exists in
+  concepts[].
+- Datatype attributes (strings, numbers, dates) belong in concepts[].attributes.
+- Object links between entities belong in properties[].
+- "attributes" must always be a JSON array of strings. Never use null inside an array.
+  If there are no attributes, use an empty array: [].
+- Every string value in the JSON must be quoted. Never emit a bare null where a string
+  is expected.
+- Every concept MUST include at least a "name" attribute. Never propose a concept with an empty attributes list.
+- A Person concept should also carry a "handle" attribute when the text has handles
+  (the "@name" in a header line).
+- Concept attributes: 0–4 per class, broadly applicable to any instance. No hyper-specific
+  or one-off fields. No duplicates from the parent. Prefer general names ("date" not
+  "date_of_first_launch").
+- Property attributes: 0–4 per relationship, only when the relationship itself has
+  meaningful qualifying data (party_to → [role, date]). Do not pad.
+- Apply the "is-a" test: if "X is a [Y]" is true for some class Y, then X must have
+  "parent": Y — never "parent": null. Root classes must be generic, reusable categories
+  (e.g. "Person", "Organization", "Document", "Event", "Place"), not named
+  entities or domain-specific subtypes.
+- CLASSES vs. INSTANCES — this is the most common mistake: do NOT propose a concept
+  type for a specific, named, one-of-a-kind entity. "Acme Ltd", "Madrid" and "Jane Doe"
+  are instances (of Organization, Place, Person), never classes.
+- ALTER-EGO / IDENTITY LINKING: If the source text contains entities that operate
+  under different names, identities, roles, or eras (e.g. a person under a former
+  name, a company that rebrands, a renamed product), the schema MUST include a property
+  to link them — e.g. {"name": "same_as", "domain": "<Type>", "range": "<Type>",
+  "attributes": ["context"]} or "alias_of" / "became". Without this property, the
+  extraction step cannot connect alter-ego pairs and they become orphaned duplicates.
+
+## SOURCE TEXT
