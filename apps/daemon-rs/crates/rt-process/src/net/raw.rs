@@ -143,6 +143,11 @@ impl Stream {
             unsafe { libc::setsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_LINGER, (&raw const linger).cast(), size_of::<libc::linger>() as libc::socklen_t) };
         }
     }
+    /// Whether data, the peer's end or an error is waiting to be read (`handle.hasPendingRead()`).
+    pub fn has_pending_read(&self) -> bool {
+        let mut at = libc::pollfd { fd: self.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        unsafe { libc::poll(&raw mut at, 1, 0) > 0 }
+    }
     /// Resolves when a read would not block.
     pub async fn readable(&self) -> io::Result<()> {
         match self {

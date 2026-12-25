@@ -372,6 +372,10 @@ impl Socket {
             None => self.duplex.destroy_with(closed()),
         }
     }
+    /// `socket._handle.hasPendingRead()`: something arrived that was not read yet.
+    pub fn has_pending_read(&self) -> bool {
+        self.inner.stream.borrow().as_ref().is_some_and(|s| s.has_pending_read())
+    }
     /// `socket.connecting`.
     pub fn connecting(&self) -> bool {
         self.inner.connecting.get()

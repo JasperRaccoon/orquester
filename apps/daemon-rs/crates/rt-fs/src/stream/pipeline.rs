@@ -36,31 +36,41 @@ pub fn finished(stream: &dyn AnyStream) -> Promise<Result<()>> {
 pub fn finished_with(stream: &dyn AnyStream, options: FinishedOptions) -> Promise<Result<()>> {
     let d = Deferred::new();
     let done = d.clone();
+    finished_cb(stream, options, move |r| {
+        done.resolve(r);
+    });
+    d.promise()
+}
+/// `finished(stream, options, callback)`: called within the event that ends it. `off()` is the cleanup it returns.
+pub fn finished_cb(stream: &dyn AnyStream, options: FinishedOptions, f: impl FnOnce(Result<()>) + 'static) -> Subscription {
     type Cleanup = Rc<dyn Fn()>;
-    let cleanup: Rc<RefCell<Option<Cleanup>>> = Rc::default();
-    let on_done = cleanup.clone();
+    let (called, cleanup): (Rc<Cell<bool>>, Rc<RefCell<Option<Cleanup>>>) = Default::default();
+    let (over, on_done) = (called.clone(), cleanup.clone());
     let clean = eos(
         &stream.stream().0,
         &options,
         Box::new(move |err| {
-            if let Some(clean) = on_done.borrow_mut().take() {
+            over.set(true);
+            let clean = on_done.borrow_mut().take();
+            if let Some(clean) = clean {
                 clean();
             }
-            done.resolve(err.map_or(Ok(()), Err));
+            f(err.map_or(Ok(()), Err));
         }),
     );
-    if options.cleanup && !d.is_settled() {
-        *cleanup.borrow_mut() = Some(clean);
+    if options.cleanup && !called.get() {
+        *cleanup.borrow_mut() = Some(clean.clone());
     }
-    d.promise()
+    Subscription::new(move || clean())
 }
 
 impl Core {
     fn is_readable_stream(&self) -> bool {
-        self.r.as_ref().is_some_and(|r| !r.f.has(SIDE_OFF))
+        // A legacy message has `pipe` too, and nothing that says it is not readable.
+        self.legacy.is_some() || self.r.as_ref().is_some_and(|r| !r.f.has(SIDE_OFF))
     }
     fn is_writable_stream(&self) -> bool {
-        self.w.as_ref().is_some_and(|w| !w.f.has(SIDE_OFF))
+        self.legacy.is_some() || self.w.as_ref().is_some_and(|w| !w.f.has(SIDE_OFF))
     }
     /// `isReadableFinished(stream, false)`.
     fn is_readable_finished(&self, strict: bool) -> bool {
@@ -71,6 +81,9 @@ impl Core {
     }
     /// `isWritableFinished(stream, false)`.
     fn is_writable_finished(&self) -> bool {
+        if let Some(m) = &self.legacy {
+            return m.writable_finished();
+        }
         self.is_writable_stream()
             && self
                 .w
@@ -85,7 +98,8 @@ impl Core {
     /// `isWritable(stream)`; `None` where the stream has no such side.
     fn is_writable(&self) -> Option<bool> {
         let writable = self.writable()?;
-        Some(!self.destroyed() && self.is_writable_stream() && writable)
+        let ended = self.legacy.as_ref().is_some_and(|m| m.writable_ended());
+        Some(!self.destroyed() && self.is_writable_stream() && writable && !ended)
     }
     /// `isFinished(stream)`.
     fn is_finished(&self) -> bool {
@@ -97,6 +111,13 @@ impl Core {
             return;
         }
         let err = err.or_else(|| (!self.is_finished()).then(|| node_abort_error(None)));
+        if let Some(m) = &self.legacy {
+            return m.abort(err);
+        }
+        let before = self.before_destroyer.borrow().clone();
+        if before.is_some_and(|f| f()) {
+            return;
+        }
         self.destroy(err);
     }
 }
@@ -105,7 +126,7 @@ fn close_error(s: &Core, readable: bool, readable_finished: bool, writable: bool
     if let Some(e) = s.errored() {
         return Some(e);
     }
-    if readable && !readable_finished && s.is_readable_stream() && !s.is_readable_finished(false) {
+    if readable && !readable_finished && s.legacy.is_none() && s.is_readable_stream() && !s.is_readable_finished(false) {
         return Some(premature_close());
     }
     if writable && !writable_finished && !s.is_writable_finished() {
@@ -118,16 +139,14 @@ fn close_error(s: &Core, readable: bool, readable_finished: bool, writable: bool
 pub(crate) fn eos(s: &Rc<Core>, options: &FinishedOptions, callback: Cb) -> Rc<dyn Fn()> {
     let readable = options.readable.unwrap_or_else(|| s.is_readable_stream());
     let writable = options.writable.unwrap_or_else(|| s.is_writable_stream());
-    let will_emit_close = s.main_has(AUTO_DESTROY)
-        && s.main_has(EMIT_CLOSE)
-        && !s.main_has(CLOSED)
+    let will_emit_close = s.legacy.as_ref().map_or_else(|| s.main_has(AUTO_DESTROY) && s.main_has(EMIT_CLOSE) && !s.main_has(CLOSED), |m| m.will_emit_close())
         && s.is_readable_stream() == readable
         && s.is_writable_stream() == writable;
     let writable_finished = s.is_writable_finished();
     let readable_finished = s.is_readable_finished(false);
 
     // `Some(result)`: it is already over.
-    let immediate = if s.any(CLOSED) {
+    let immediate = if s.closed() {
         Some(close_error(s, readable, readable_finished, writable, writable_finished))
     } else if s.any(ERROR_EMITTED) {
         (!will_emit_close).then(|| s.errored())
@@ -204,10 +223,14 @@ pub(crate) fn eos(s: &Rc<Core>, options: &FinishedOptions, callback: Cb) -> Rc<d
             }
         })
     };
-    if writable && s.w.is_none() {
+    if writable && s.w.is_none() && s.legacy.as_ref().is_none_or(|m| m.will_emit_close()) {
         for ev in [Ev::End, Ev::Close] {
-            let on_finish = on_finish.clone();
-            l.push(s.on(ev, move |_| on_finish()));
+            let (c, on_finish) = (s.clone(), on_finish.clone());
+            l.push(s.on(ev, move |_| {
+                if c.writable() != Some(true) {
+                    on_finish();
+                }
+            }));
         }
     }
     {
@@ -313,7 +336,7 @@ impl Pipeline {
             let (reading, writing) = (i < last, i > 0);
             let end = reading || !options.no_end;
             if let Some(next) = streams.get(i + 1)
-                && next.any(CLOSED | DESTROYED)
+                && (next.closed() || next.destroyed())
             {
                 return Err(unable_to_pipe());
             }

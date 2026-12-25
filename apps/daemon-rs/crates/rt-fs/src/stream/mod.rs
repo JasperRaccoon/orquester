@@ -19,12 +19,13 @@ mod pipeline;
 mod stream_test;
 
 use self::core::{Cb, Core, Ev, Methods, Payload, SideOptions};
+pub use self::core::LegacyWritable;
 pub use bytes::Bytes;
 pub use from::FromOptions;
 pub use generator::{Generator, Yielder, generator};
 pub use io::{AsyncIo, AsyncReader, io_error};
 pub use iter::ReadableIterator;
-pub use pipeline::{FinishedOptions, PipelineOptions, finished, finished_with, pipeline, pipeline_with};
+pub use pipeline::{FinishedOptions, PipelineOptions, finished, finished_cb, finished_with, pipeline, pipeline_with};
 use rt_core::abort::{AbortSignal, node_abort_error};
 use rt_core::events::Subscription;
 use rt_core::{Deferred, Error, Promise, Result, next_tick};
@@ -46,20 +47,27 @@ pub fn default_high_water_mark(object_mode: bool) -> usize {
 /// Anything `write`, `push` and `end` take: bytes or text, owned or borrowed.
 pub trait IntoChunk {
     fn into_chunk(self) -> Bytes;
+    /// It was a string, not bytes.
+    fn is_text(&self) -> bool {
+        false
+    }
 }
 macro_rules! chunk_from {
-    ($($t:ty => |$x:ident| $e:expr;)*) => { $(impl IntoChunk for $t { fn into_chunk(self) -> Bytes { let $x = self; $e } })* };
+    ($($t:ty => |$x:ident| $e:expr, $text:literal;)*) => { $(impl IntoChunk for $t {
+        fn into_chunk(self) -> Bytes { let $x = self; $e }
+        fn is_text(&self) -> bool { $text }
+    })* };
 }
 chunk_from! {
-    Bytes => |x| x;
-    &Bytes => |x| x.clone();
-    Vec<u8> => |x| x.into();
-    &Vec<u8> => |x| Bytes::copy_from_slice(x);
-    &[u8] => |x| Bytes::copy_from_slice(x);
-    &str => |x| Bytes::copy_from_slice(x.as_bytes());
-    String => |x| x.into();
-    &String => |x| Bytes::copy_from_slice(x.as_bytes());
-    Cow<'_, str> => |x| x.into_owned().into();
+    Bytes => |x| x, false;
+    &Bytes => |x| x.clone(), false;
+    Vec<u8> => |x| x.into(), false;
+    &Vec<u8> => |x| Bytes::copy_from_slice(x), false;
+    &[u8] => |x| Bytes::copy_from_slice(x), false;
+    &str => |x| Bytes::copy_from_slice(x.as_bytes()), true;
+    String => |x| x.into(), true;
+    &String => |x| Bytes::copy_from_slice(x.as_bytes()), true;
+    Cow<'_, str> => |x| x.into_owned().into(), true;
 }
 impl<const N: usize> IntoChunk for &[u8; N] {
     fn into_chunk(self) -> Bytes {
@@ -68,9 +76,10 @@ impl<const N: usize> IntoChunk for &[u8; N] {
 }
 
 /// The `callback` a method receives: call it exactly once when the work is done.
-pub struct Callback(Cb);
+pub struct Callback(pub(crate) Cb);
 impl Callback {
-    pub(crate) fn new(f: impl FnOnce(Option<Error>) + 'static) -> Self {
+    /// Makes one: `f` receives the error, if any.
+    pub fn new(f: impl FnOnce(Option<Error>) + 'static) -> Self {
         Self(Box::new(f))
     }
     /// `callback()`.
@@ -214,7 +223,7 @@ macro_rules! common_methods {
             }
             /// `stream.closed`.
             pub fn closed(&self) -> bool {
-                self.core().any(self::core::CLOSED)
+                self.core().closed()
             }
             /// `stream.errored`.
             pub fn errored(&self) -> Option<Error> {
@@ -311,6 +320,30 @@ impl From<Stream> for Writable {
 }
 
 impl Readable {
+    /// `_readableState.readingMore`: while set, a push does not ask `read` for more.
+    #[doc(hidden)]
+    pub fn set_reading_more(&self, on: bool) {
+        if let Some(r) = &self.0.r {
+            if on { r.f.set(self::core::READING_MORE) } else { r.f.clear(self::core::READING_MORE) }
+        }
+    }
+    /// `_readableState.resumeScheduled`.
+    #[doc(hidden)]
+    pub fn resume_scheduled(&self) -> bool {
+        self.0.r.as_ref().is_some_and(|r| r.f.has(self::core::RESUME_SCHEDULED))
+    }
+    /// `readableFlowing = null`: a stream handed over, buffering until its next owner reads it.
+    #[doc(hidden)]
+    pub fn reset_flowing(&self) {
+        if let Some(r) = &self.0.r {
+            r.f.clear(self::core::HAS_FLOWING | self::core::FLOWING);
+        }
+    }
+    /// What a stream does before `pipeline` or a loop left early destroys it (a server's request lets go of its
+    /// connection), or instead of that when it answers true (a client's response aborts the request).
+    pub fn set_before_destroyer(&self, f: impl Fn() -> bool + 'static) {
+        *self.0.before_destroyer.borrow_mut() = Some(Rc::new(f));
+    }
     /// `new Readable({ read, … })`.
     pub fn new(options: ReadableOptions) -> Self {
         let methods = Methods {
@@ -514,6 +547,10 @@ macro_rules! writable_methods {
             pub fn end_with_cb(&self, chunk: impl IntoChunk, f: impl FnOnce(Result<()>) + 'static) {
                 self.core().end(Some(chunk.into_chunk()), Some(Box::new(move |e| f(e.map_or(Ok(()), Err)))));
             }
+            #[doc(hidden)]
+            pub fn on_prefinish(&self, f: impl Fn() + 'static) -> Subscription {
+                self.core().on(Ev::Prefinish, move |_| f())
+            }
             /// `cork()`: buffer every write until `uncork()`.
             pub fn cork(&self) {
                 self.core().cork();
@@ -528,19 +565,31 @@ macro_rules! writable_methods {
             }
             /// `writableEnded`: `end()` was called.
             pub fn writable_ended(&self) -> bool {
-                self.core().w.as_ref().is_some_and(|w| w.f.has(self::core::ENDING))
+                let c = self.core();
+                c.legacy.as_ref().map_or_else(|| c.w.as_ref().is_some_and(|w| w.f.has(self::core::ENDING)), |m| m.writable_ended())
             }
             /// `writableFinished`: everything was flushed.
             pub fn writable_finished(&self) -> bool {
-                self.core().w.as_ref().is_some_and(|w| w.f.has(self::core::FINISHED))
+                let c = self.core();
+                c.legacy.as_ref().map_or_else(|| c.w.as_ref().is_some_and(|w| w.f.has(self::core::FINISHED)), |m| m.writable_finished())
             }
             /// `writableLength`: bytes waiting to be written.
             pub fn writable_length(&self) -> usize {
-                self.core().w.as_ref().map_or(0, |w| w.length.get())
+                let c = self.core();
+                c.legacy.as_ref().map_or_else(|| c.w.as_ref().map_or(0, |w| w.length.get()), |m| m.writable_length())
             }
             /// `writableHighWaterMark`.
             pub fn writable_high_water_mark(&self) -> usize {
-                self.core().w.as_ref().map_or(0, |w| w.hwm.get())
+                let c = self.core();
+                c.legacy.as_ref().map_or_else(|| c.w.as_ref().map_or(0, |w| w.hwm.get()), |m| m.writable_high_water_mark())
+            }
+            /// `writableCorked`: how many `cork()` calls wait for their `uncork()`.
+            pub fn writable_corked(&self) -> u32 {
+                self.core().corked()
+            }
+            /// Undoes every `cork()` at once.
+            pub fn uncork_all(&self) {
+                self.core().uncork_all();
             }
             /// `writableNeedDrain`.
             pub fn writable_need_drain(&self) -> bool {
@@ -565,6 +614,22 @@ macro_rules! writable_methods {
 }
 writable_methods!(Writable);
 impl Writable {
+    /// A `Writable` handle over a message that is not one (`http.OutgoingMessage`), so `pipe`, `pipeline` and
+    /// `finished` take it.
+    pub fn legacy(message: Rc<dyn LegacyWritable>) -> Self {
+        Self(Core::new_legacy(message))
+    }
+    /// `emit(event)` by the message itself. After `close` its listeners go.
+    pub fn emit_legacy(&self, event: Event) {
+        self.0.emit0(event.ev());
+        if event == Event::Close {
+            self.0.let_go();
+        }
+    }
+    /// `emit("error", error)` by the message itself.
+    pub fn emit_legacy_error(&self, error: &Error) {
+        self.0.emit(Ev::Error, &Payload::Error(error));
+    }
     /// Whether it destroys itself after `finish`.
     pub(crate) fn auto_destroy(&self) -> bool {
         self.0.main_has(self::core::AUTO_DESTROY)

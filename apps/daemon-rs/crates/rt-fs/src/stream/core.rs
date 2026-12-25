@@ -1,5 +1,6 @@
 //! Node's stream state machine (`lib/internal/streams/{readable,writable,destroy}.js`), one object
 //! for both sides. Flag names are Node's.
+use super::Callback;
 use super::errors::*;
 use crate::string_decoder::StringDecoder;
 use bytes::Bytes;
@@ -51,12 +52,12 @@ const READING: u64 = 1 << 14;
 const NEED_READABLE: u64 = 1 << 15;
 const EMITTED_READABLE: u64 = 1 << 16;
 const READABLE_LISTENING: u64 = 1 << 17;
-const RESUME_SCHEDULED: u64 = 1 << 18;
+pub(crate) const RESUME_SCHEDULED: u64 = 1 << 18;
 const MULTI_AWAIT_DRAIN: u64 = 1 << 19;
-const READING_MORE: u64 = 1 << 20;
+pub(crate) const READING_MORE: u64 = 1 << 20;
 pub(crate) const DATA_EMITTED: u64 = 1 << 21;
-const HAS_FLOWING: u64 = 1 << 22;
-const FLOWING: u64 = 1 << 23;
+pub(crate) const HAS_FLOWING: u64 = 1 << 22;
+pub(crate) const FLOWING: u64 = 1 << 23;
 const HAS_PAUSED: u64 = 1 << 24;
 const PAUSED: u64 = 1 << 25;
 const DATA_LISTENING: u64 = 1 << 26;
@@ -180,9 +181,37 @@ impl SideOptions {
     }
 }
 
+/// The write side of a stream that is not built on `Writable`: Node's `http.OutgoingMessage`. Each method is the
+/// property or call of the same name; the message says `drain`, `finish`, `close` and `error` itself.
+pub trait LegacyWritable {
+    fn write(&self, chunk: Bytes, done: Option<Callback>) -> bool;
+    fn end(&self, chunk: Option<Bytes>, done: Option<Callback>);
+    fn destroy(&self, error: Option<Error>);
+    /// What `pipeline` calls instead of `destroy`: `abort()` for a client request.
+    fn abort(&self, error: Option<Error>) {
+        self.destroy(error);
+    }
+    /// It says `close` after `finish` (a server response); a client request need not.
+    fn will_emit_close(&self) -> bool;
+    fn cork(&self);
+    fn uncork(&self);
+    fn destroyed(&self) -> bool;
+    fn closed(&self) -> bool;
+    fn errored(&self) -> Option<Error>;
+    fn writable(&self) -> bool;
+    fn writable_ended(&self) -> bool;
+    fn writable_finished(&self) -> bool;
+    fn writable_need_drain(&self) -> bool;
+    fn writable_length(&self) -> usize;
+    fn writable_high_water_mark(&self) -> usize;
+}
+
 pub(crate) struct Core {
     pub r: Option<RState>,
     pub w: Option<WState>,
+    pub legacy: Option<Rc<dyn LegacyWritable>>,
+    /// Runs before `pipeline` or a loop left early destroys the stream; true when it did that itself.
+    pub before_destroyer: RefCell<Option<Rc<dyn Fn() -> bool>>>,
     pub allow_half_open: Cell<bool>,
     methods: RefCell<Methods>,
     listeners: [RefCell<Vec<Listener>>; EVENTS],
@@ -224,6 +253,8 @@ impl Core {
         let core = Rc::new(Self {
             r,
             w,
+            legacy: None,
+            before_destroyer: RefCell::default(),
             allow_half_open: Cell::new(true),
             methods: RefCell::new(methods),
             listeners: std::array::from_fn(|_| RefCell::default()),
@@ -233,6 +264,18 @@ impl Core {
             core.construct();
         }
         core
+    }
+    pub fn new_legacy(message: Rc<dyn LegacyWritable>) -> Rc<Self> {
+        Rc::new(Self {
+            r: None,
+            w: None,
+            legacy: Some(message),
+            before_destroyer: RefCell::default(),
+            allow_half_open: Cell::new(true),
+            methods: RefCell::default(),
+            listeners: std::array::from_fn(|_| RefCell::default()),
+            next_id: Cell::new(0),
+        })
     }
     /// Sets `_destroy` on a stream already built.
     pub fn set_destroy(&self, f: DestroyFn) {
@@ -274,9 +317,15 @@ impl Core {
         }
     }
     pub fn destroyed(&self) -> bool {
-        self.any(DESTROYED)
+        self.legacy.as_ref().map_or_else(|| self.any(DESTROYED), |m| m.destroyed())
+    }
+    pub fn closed(&self) -> bool {
+        self.legacy.as_ref().map_or_else(|| self.any(CLOSED), |m| m.closed())
     }
     pub fn errored(&self) -> Option<Error> {
+        if let Some(m) = &self.legacy {
+            return m.errored();
+        }
         let of = |e: &RefCell<Option<Error>>| e.borrow().clone();
         self.w.as_ref().and_then(|w| of(&w.errored)).or_else(|| self.r.as_ref().and_then(|r| of(&r.errored)))
     }
@@ -286,6 +335,9 @@ impl Core {
     }
     /// `stream.writable`; `None` where the property does not exist.
     pub fn writable(&self) -> Option<bool> {
+        if let Some(m) = &self.legacy {
+            return Some(m.writable());
+        }
         self.w.as_ref().map(|w| !w.f.has(SIDE_OFF | ENDING | ENDED | DESTROYED | ERRORED))
     }
 
@@ -456,6 +508,9 @@ impl Core {
         }
     }
     pub fn destroy(self: &Rc<Self>, err: Option<Error>) {
+        if let Some(m) = &self.legacy {
+            return m.destroy(err);
+        }
         if self.any(DESTROYED) {
             return;
         }
@@ -501,6 +556,10 @@ impl Core {
         if self.any(EMIT_CLOSE) {
             self.emit0(Ev::Close);
         }
+        self.let_go();
+    }
+    /// After 'close'.
+    pub fn let_go(self: &Rc<Self>) {
         // Once this tick's queue is through only 'pause', 'resume' and 'pipe' can still come, so let go of the other
         // closures: they often own the stream.
         let c = self.clone();
@@ -968,7 +1027,7 @@ impl Core {
                 s.off();
             }
             if p.dest.listener_count(Ev::Error) == 0 {
-                if p.dest.main_has(ERROR_EMITTED) {
+                if p.dest.legacy.is_some() || p.dest.main_has(ERROR_EMITTED) {
                     p.dest.emit(Ev::Error, payload);
                 } else {
                     p.dest.error_or_destroy((*e).clone(), false);
@@ -1022,9 +1081,15 @@ impl Core {
     // --- writable --------------------------------------------------------------------------------
     /// `writableNeedDrain`.
     pub fn need_drain(&self) -> bool {
+        if let Some(m) = &self.legacy {
+            return m.writable_need_drain();
+        }
         self.w.as_ref().is_some_and(|w| !w.f.has(DESTROYED | ENDING) && w.f.has(NEED_DRAIN))
     }
     pub fn write(self: &Rc<Self>, chunk: Bytes, cb: Option<Cb>) -> bool {
+        if let Some(m) = &self.legacy {
+            return m.write(chunk, cb.map(Callback));
+        }
         self.try_write(chunk, cb).unwrap_or(false)
     }
     /// Err: the write was refused (after `end()`, or destroyed).
@@ -1060,13 +1125,30 @@ impl Core {
         }
         Ok(ret && !w.f.has(DESTROYED | ERRORED))
     }
+    /// `writableCorked`.
+    pub fn corked(&self) -> u32 {
+        self.w.as_ref().map_or(0, |w| w.corked.get())
+    }
+    /// `_writableState.corked = 1; uncork()`.
+    pub fn uncork_all(self: &Rc<Self>) {
+        if let Some(w) = &self.w {
+            w.corked.set(1);
+        }
+        self.uncork();
+    }
     pub fn cork(&self) {
+        if let Some(m) = &self.legacy {
+            return m.cork();
+        }
         if let Some(w) = &self.w {
             w.f.set(CORKED);
             w.corked.set(w.corked.get() + 1);
         }
     }
     pub fn uncork(self: &Rc<Self>) {
+        if let Some(m) = &self.legacy {
+            return m.uncork();
+        }
         let Some(w) = &self.w else { return };
         if w.corked.get() > 0 {
             w.corked.set(w.corked.get() - 1);
@@ -1213,6 +1295,9 @@ impl Core {
         w.f.clear(BUFFER_PROCESSING);
     }
     pub fn end(self: &Rc<Self>, chunk: Option<Bytes>, cb: Option<Cb>) {
+        if let Some(m) = &self.legacy {
+            return m.end(chunk, cb.map(Callback));
+        }
         let Some(w) = &self.w else { return };
         let mut err = chunk.and_then(|c| self.try_write(c, None).err());
         if w.f.has(CORKED) {
@@ -1387,6 +1472,6 @@ impl Pipe {
 }
 impl Core {
     fn need_drain_flag(&self) -> bool {
-        self.w.as_ref().is_none_or(|w| w.f.has(NEED_DRAIN))
+        self.legacy.is_some() || self.w.as_ref().is_none_or(|w| w.f.has(NEED_DRAIN))
     }
 }
