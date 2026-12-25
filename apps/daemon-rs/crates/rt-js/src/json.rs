@@ -1286,11 +1286,15 @@ pub fn normalize(value: &mut Value) {
         Value::Array(list) => list.iter_mut().for_each(normalize),
         Value::Object(map) => {
             map.values_mut().for_each(normalize);
-            if map.keys().any(|k| array_index(k).is_some()) {
-                *map = js_order(std::mem::take(map));
-            }
+            order_keys(map);
         }
         _ => {}
+    }
+}
+/// Puts integer-like keys first, as `Object.keys` has them, after keys were inserted in another order.
+pub fn order_keys(map: &mut Map<String, Value>) {
+    if map.keys().any(|k| array_index(k).is_some()) {
+        *map = js_order(std::mem::take(map));
     }
 }
 fn js_order(map: Map<String, Value>) -> Map<String, Value> {

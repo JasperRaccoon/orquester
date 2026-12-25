@@ -5646,6 +5646,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "stacker",
 ]
 
 [[package]]
