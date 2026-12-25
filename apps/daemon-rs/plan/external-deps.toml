@@ -63,7 +63,6 @@ unicode-normalization = "0.1"
 unicode-segmentation = "1"
 notify = "8"
 tempfile = "3"
-tokenizers = { version = "0.22", default-features = false, features = ["onig"] }
 libloading = "0.8"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 png = "0.18"

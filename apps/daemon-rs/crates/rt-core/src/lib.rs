@@ -4,6 +4,7 @@ pub mod assets;
 pub mod env;
 pub mod error;
 pub mod events;
+pub mod npm;
 pub mod promise;
 pub mod runtime;
 pub mod tick;

@@ -370,6 +370,8 @@ version = "0.0.0"
 dependencies = [
  "indexmap",
  "rt-core",
+ "ryu-js",
+ "serde",
  "serde_json",
 ]
 
@@ -4155,9 +4157,18 @@ dependencies = [
 name = "parquet-js"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
+ "futures",
+ "hex",
  "indexmap",
+ "libc",
  "rt-core",
+ "rt-js",
  "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
