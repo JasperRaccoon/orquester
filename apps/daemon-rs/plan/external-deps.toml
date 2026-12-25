@@ -6,7 +6,7 @@ bytes = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 indexmap = { version = "2", features = ["serde"] }
-regress = "0.10"
+regress = { version = "0.10", features = ["utf16"] }
 libc = "0.2"
 nix = { version = "0.30", features = ["fs","process","signal","term","user","poll","socket","uio","mount","sched","resource","net","ioctl","event","inotify","mman","time","hostname","feature","dir","personality"] }
 syn = { version = "2", features = ["full"] }
@@ -41,6 +41,8 @@ chacha20poly1305 = "0.10"
 scrypt = "0.11"
 pbkdf2 = "0.12"
 p256 = { version = "0.13", features = ["ecdsa", "ecdh", "pem"] }
+p384 = { version = "0.13", features = ["ecdsa", "ecdh", "pem"] }
+p521 = { version = "0.13", features = ["ecdsa", "ecdh", "pem"] }
 ed25519-dalek = { version = "2", features = ["pkcs8", "pem", "rand_core"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 rsa = { version = "0.9", features = ["sha2", "pem"] }
@@ -51,7 +53,7 @@ flate2 = "1"
 brotli = "8"
 zstd = "0.13"
 snap = "1"
-rusqlite = { version = "0.37", features = ["bundled-full"] }
+rusqlite = { version = "0.40", features = ["bundled", "column_metadata"] }
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 iana-time-zone = "0.1"
@@ -68,3 +70,7 @@ png = "0.18"
 memchr = "1"
 ryu-js = "1"
 similar = "2"
+libz-sys = { version = "1.1", default-features = false, features = ["libc", "stock-zlib", "static"] }
+brotli-decompressor = "5"
+zstd-sys = { version = "=2.0.16", default-features = false } # zstd 1.5.7, the version Node 24 bundles
+stacker = "0.1"

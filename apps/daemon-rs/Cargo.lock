@@ -4963,6 +4963,7 @@ dependencies = [
  "indexmap",
  "md-5",
  "memchr 1.0.2",
+ "node-tz",
  "p256",
  "p384",
  "p521",
@@ -6260,9 +6261,16 @@ dependencies = [
 name = "zip-js"
 version = "0.0.0"
 dependencies = [
- "indexmap",
+ "async-trait",
+ "bytes",
+ "futures",
+ "hex",
+ "libc",
  "rt-core",
+ "rt-zlib",
+ "ryu-js",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
