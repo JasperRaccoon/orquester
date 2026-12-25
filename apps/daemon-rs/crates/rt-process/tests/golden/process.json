@@ -1,0 +1,2155 @@
+{
+ "plain": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "printf out; printf err >&2; exit 3"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    3,
+    null
+   ],
+   [
+    "close",
+    3,
+    null
+   ]
+  ],
+  "output": {
+   "1": "out",
+   "2": "err"
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 3,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "found on PATH": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "sh",
+   "spawnargs": [
+    "sh",
+    "-c",
+    "exit 0"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "child's own PATH": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "sh",
+   "spawnargs": [
+    "sh",
+    "-c",
+    "echo $PATH-$A-$HOME"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "/bin:/usr/bin-ünï-\n",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "missing": {
+  "atOnce": {
+   "pid": false,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/nope/x",
+   "spawnargs": [
+    "/nope/x",
+    "a",
+    "b"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "error",
+    {
+     "name": "Error",
+     "message": "spawn /nope/x ENOENT",
+     "code": "ENOENT",
+     "errno": -2,
+     "syscall": "spawn /nope/x",
+     "path": "/nope/x",
+     "spawnargs": [
+      "a",
+      "b"
+     ]
+    }
+   ],
+   [
+    "close",
+    -2,
+    null
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": -2,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "missing on PATH": {
+  "atOnce": {
+   "pid": false,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "nope-x",
+   "spawnargs": [
+    "nope-x",
+    "a"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "error",
+    {
+     "name": "Error",
+     "message": "spawn nope-x ENOENT",
+     "code": "ENOENT",
+     "errno": -2,
+     "syscall": "spawn nope-x",
+     "path": "nope-x",
+     "spawnargs": [
+      "a"
+     ]
+    }
+   ],
+   [
+    "close",
+    -2,
+    null
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": -2,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "missing in an empty env": {
+  "atOnce": {
+   "pid": false,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "nope-x",
+   "spawnargs": [
+    "nope-x"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "error",
+    {
+     "name": "Error",
+     "message": "spawn nope-x ENOENT",
+     "code": "ENOENT",
+     "errno": -2,
+     "syscall": "spawn nope-x",
+     "path": "nope-x",
+     "spawnargs": []
+    }
+   ],
+   [
+    "close",
+    -2,
+    null
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": -2,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "not executable": {
+  "atOnce": {
+   "pid": false,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/etc/passwd",
+   "spawnargs": [
+    "/etc/passwd"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "error",
+    {
+     "name": "Error",
+     "message": "spawn /etc/passwd EACCES",
+     "code": "EACCES",
+     "errno": -13,
+     "syscall": "spawn /etc/passwd",
+     "path": "/etc/passwd",
+     "spawnargs": []
+    }
+   ],
+   [
+    "close",
+    -13,
+    null
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": -13,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "a directory": {
+  "atOnce": {
+   "pid": false,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/etc",
+   "spawnargs": [
+    "/etc"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "error",
+    {
+     "name": "Error",
+     "message": "spawn /etc EACCES",
+     "code": "EACCES",
+     "errno": -13,
+     "syscall": "spawn /etc",
+     "path": "/etc",
+     "spawnargs": []
+    }
+   ],
+   [
+    "close",
+    -13,
+    null
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": -13,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "missing cwd": {
+  "atOnce": {
+   "pid": false,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/true",
+   "spawnargs": [
+    "/bin/true"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "error",
+    {
+     "name": "Error",
+     "message": "spawn /bin/true ENOENT",
+     "code": "ENOENT",
+     "errno": -2,
+     "syscall": "spawn /bin/true",
+     "path": "/bin/true",
+     "spawnargs": []
+    }
+   ],
+   [
+    "close",
+    -2,
+    null
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": -2,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "cwd a file": {
+  "throws": {
+   "name": "Error",
+   "message": "spawn ENOTDIR",
+   "code": "ENOTDIR",
+   "errno": -20,
+   "syscall": "spawn"
+  }
+ },
+ "cwd": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/pwd",
+   "spawnargs": [
+    "/bin/pwd"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "/usr\n",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "too long": {
+  "throws": {
+   "name": "Error",
+   "message": "spawn E2BIG",
+   "code": "E2BIG",
+   "errno": -7,
+   "syscall": "spawn"
+  }
+ },
+ "nul in file": {
+  "throws": {
+   "name": "TypeError",
+   "message": "The argument 'file' must be a string without null bytes. Received 'a\\x00b'",
+   "code": "ERR_INVALID_ARG_VALUE"
+  }
+ },
+ "nul in args": {
+  "throws": {
+   "name": "TypeError",
+   "message": "The argument 'args[1]' must be a string without null bytes. Received 'a\\x00b'",
+   "code": "ERR_INVALID_ARG_VALUE"
+  }
+ },
+ "nul in env": {
+  "throws": {
+   "name": "TypeError",
+   "message": "The property 'options.env['A']' must be a string without null bytes. Received \"it's\\x00\\n\"",
+   "code": "ERR_INVALID_ARG_VALUE"
+  }
+ },
+ "nul in cwd": {
+  "throws": {
+   "name": "TypeError",
+   "message": "The property 'options.cwd' must be a string, Uint8Array, or URL without null bytes. Received '/x\\x00'",
+   "code": "ERR_INVALID_ARG_VALUE"
+  }
+ },
+ "empty file": {
+  "throws": {
+   "name": "TypeError",
+   "message": "The argument 'file' cannot be empty. Received ''",
+   "code": "ERR_INVALID_ARG_VALUE"
+  }
+ },
+ "bad timeout": {
+  "throws": {
+   "name": "RangeError",
+   "message": "The value of \"timeout\" is out of range. It must be an unsigned integer. Received -1",
+   "code": "ERR_OUT_OF_RANGE"
+  }
+ },
+ "killed": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sleep",
+   "spawnargs": [
+    "/bin/sleep",
+    "60"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    null,
+    "SIGTERM"
+   ],
+   [
+    "close",
+    null,
+    "SIGTERM"
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   true,
+   false
+  ],
+  "exitCode": null,
+  "signalCode": "SIGTERM",
+  "killed": true,
+  "stdinDestroyed": true
+ },
+ "killed hard on output": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "printf ready; exec sleep 60"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    null,
+    "SIGKILL"
+   ],
+   [
+    "close",
+    null,
+    "SIGKILL"
+   ]
+  ],
+  "output": {
+   "1": "ready",
+   "2": ""
+  },
+  "kills": [
+   true,
+   false
+  ],
+  "exitCode": null,
+  "signalCode": "SIGKILL",
+  "killed": true,
+  "stdinDestroyed": true
+ },
+ "signal trapped": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "trap 'echo got; exit 7' TERM; echo ready; while :; do sleep 0.02; done"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    7,
+    null
+   ],
+   [
+    "close",
+    7,
+    null
+   ]
+  ],
+  "output": {
+   "1": "ready\ngot\n",
+   "2": ""
+  },
+  "kills": [
+   true,
+   false
+  ],
+  "exitCode": 7,
+  "signalCode": null,
+  "killed": true,
+  "stdinDestroyed": true
+ },
+ "probe": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "exit 0"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   true,
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": true,
+  "stdinDestroyed": true
+ },
+ "timeout": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sleep",
+   "spawnargs": [
+    "/bin/sleep",
+    "60"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    null,
+    "SIGTERM"
+   ],
+   [
+    "close",
+    null,
+    "SIGTERM"
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": null,
+  "signalCode": "SIGTERM",
+  "killed": true,
+  "stdinDestroyed": true
+ },
+ "timeout signal": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sleep",
+   "spawnargs": [
+    "/bin/sleep",
+    "60"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    null,
+    "SIGINT"
+   ],
+   [
+    "close",
+    null,
+    "SIGINT"
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": null,
+  "signalCode": "SIGINT",
+  "killed": true,
+  "stdinDestroyed": true
+ },
+ "abort before": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sleep",
+   "spawnargs": [
+    "/bin/sleep",
+    "60"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "error",
+    {
+     "name": "AbortError",
+     "message": "The operation was aborted",
+     "code": "ABORT_ERR",
+     "cause": "Error: why"
+    }
+   ],
+   [
+    "exit",
+    null,
+    "SIGTERM"
+   ],
+   [
+    "close",
+    null,
+    "SIGTERM"
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": null,
+  "signalCode": "SIGTERM",
+  "killed": true,
+  "stdinDestroyed": true
+ },
+ "abort later": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sleep",
+   "spawnargs": [
+    "/bin/sleep",
+    "60"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "error",
+    {
+     "name": "AbortError",
+     "message": "The operation was aborted",
+     "code": "ABORT_ERR",
+     "cause": "Error: why"
+    }
+   ],
+   [
+    "exit",
+    null,
+    "SIGKILL"
+   ],
+   [
+    "close",
+    null,
+    "SIGKILL"
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": null,
+  "signalCode": "SIGKILL",
+  "killed": true,
+  "stdinDestroyed": true
+ },
+ "stdin": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/cat",
+   "spawnargs": [
+    "/bin/cat"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "héllo",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "much stdin": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/usr/bin/wc",
+   "spawnargs": [
+    "/usr/bin/wc",
+    "-c"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "2000000\n",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "stdin not read": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "exec 0<&-; echo x; sleep 0.2"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "stdin error",
+    {
+     "name": "Error",
+     "message": "write EPIPE",
+     "code": "EPIPE",
+     "errno": -32,
+     "syscall": "write"
+    }
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "x\n",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "much output": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "head -c 300000 /dev/zero | tr '\\0' z"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "300000:zzzzzzzzzzzzzzzzzzzz",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "stdio ignore": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "echo x; exit 4"
+   ],
+   "stdio": [
+    false,
+    false,
+    false
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    4,
+    null
+   ],
+   [
+    "close",
+    4,
+    null
+   ]
+  ],
+  "output": {},
+  "kills": [
+   false
+  ],
+  "exitCode": 4,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": null
+ },
+ "stdio mixed": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "cat; echo e >&2"
+   ],
+   "stdio": [
+    false,
+    true,
+    false
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": null
+ },
+ "stdio short": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "cat; echo e >&2"
+   ],
+   "stdio": [
+    false,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": "e\n"
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": null
+ },
+ "fd 3 read and written": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "read line <&3; echo \"got $line\" >&3; echo done"
+   ],
+   "stdio": [
+    false,
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "done\n",
+   "2": "",
+   "3": "got question\n"
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": null
+ },
+ "fd 4 with 3 ignored": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "echo four >&4; (echo three >&3) 2>/dev/null || echo closed"
+   ],
+   "stdio": [
+    false,
+    true,
+    true,
+    false,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "closed\n",
+   "2": "",
+   "4": "four\n"
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": null
+ },
+ "output left unread": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "echo unread"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {},
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "grandchild keeps the pipe": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "(sleep 0.2; echo late) & echo early"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "early\nlate\n",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "shell": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "echo $0; echo a b 'c d'"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "/bin/sh\na b c d\n",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "shell path": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/bash",
+   "spawnargs": [
+    "/bin/bash",
+    "-c",
+    "echo hi"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "hi\n",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "argv0": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "-login",
+    "-c",
+    "echo $0"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "-login\n",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "own process group": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "test \"$(ps -o pgid= -p $$ | tr -d ' ')\" = $$ && echo leader"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "leader\n",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "our process group": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "test \"$(ps -o pgid= -p $$ | tr -d ' ')\" = $$ && echo leader"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    1,
+    null
+   ],
+   [
+    "close",
+    1,
+    null
+   ]
+  ],
+  "output": {
+   "1": "",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 1,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "root": {
+  "throws": {
+   "name": "Error",
+   "message": "spawn EPERM",
+   "code": "EPERM",
+   "errno": -1,
+   "syscall": "spawn"
+  }
+ },
+ "default signals": {
+  "atOnce": {
+   "pid": true,
+   "exitCode": null,
+   "signalCode": null,
+   "killed": false,
+   "spawnfile": "/bin/sh",
+   "spawnargs": [
+    "/bin/sh",
+    "-c",
+    "grep -E 'Sig(Blk|Ign)' /proc/self/status"
+   ],
+   "stdio": [
+    true,
+    true,
+    true
+   ]
+  },
+  "events": [
+   [
+    "spawn"
+   ],
+   [
+    "exit",
+    0,
+    null
+   ],
+   [
+    "close",
+    0,
+    null
+   ]
+  ],
+  "output": {
+   "1": "SigBlk:\t0000000000000000\nSigIgn:\t0000000000000000\n",
+   "2": ""
+  },
+  "kills": [
+   false
+  ],
+  "exitCode": 0,
+  "signalCode": null,
+  "killed": false,
+  "stdinDestroyed": true
+ },
+ "execFile": {
+  "ok": {
+   "stdout": "ünï b\n",
+   "stderr": ""
+  }
+ },
+ "execFile fails": {
+  "error": {
+   "name": "Error",
+   "message": "Command failed: /bin/sh -c echo o; echo e >&2; exit 5\ne\n",
+   "code": 5,
+   "killed": false,
+   "signal": null,
+   "cmd": "/bin/sh -c echo o; echo e >&2; exit 5",
+   "stdout": "o\n",
+   "stderr": "e\n"
+  }
+ },
+ "execFile fails silently": {
+  "error": {
+   "name": "Error",
+   "message": "Command failed: /bin/false\n",
+   "code": 1,
+   "killed": false,
+   "signal": null,
+   "cmd": "/bin/false",
+   "stdout": "",
+   "stderr": ""
+  }
+ },
+ "execFile missing": {
+  "error": {
+   "name": "Error",
+   "message": "spawn nope-x ENOENT",
+   "code": "ENOENT",
+   "errno": -2,
+   "syscall": "spawn nope-x",
+   "path": "nope-x",
+   "spawnargs": [
+    "a",
+    "b"
+   ],
+   "cmd": "nope-x a b",
+   "stdout": "",
+   "stderr": ""
+  }
+ },
+ "execFile missing without args": {
+  "error": {
+   "name": "Error",
+   "message": "spawn nope-x ENOENT",
+   "code": "ENOENT",
+   "errno": -2,
+   "syscall": "spawn nope-x",
+   "path": "nope-x",
+   "spawnargs": [],
+   "cmd": "nope-x",
+   "stdout": "",
+   "stderr": ""
+  }
+ },
+ "execFile not executable": {
+  "error": {
+   "name": "Error",
+   "message": "spawn /etc/passwd EACCES",
+   "code": "EACCES",
+   "errno": -13,
+   "syscall": "spawn /etc/passwd",
+   "path": "/etc/passwd",
+   "spawnargs": [],
+   "cmd": "/etc/passwd",
+   "stdout": "",
+   "stderr": ""
+  }
+ },
+ "execFile throws": {
+  "error": {
+   "name": "Error",
+   "message": "spawn ENOTDIR",
+   "code": "ENOTDIR",
+   "errno": -20,
+   "syscall": "spawn"
+  }
+ },
+ "execFile timeout": {
+  "error": {
+   "name": "Error",
+   "message": "Command failed: /bin/sh -c echo o; echo e >&2; exec sleep 60\ne\n",
+   "code": null,
+   "killed": true,
+   "signal": "SIGTERM",
+   "cmd": "/bin/sh -c echo o; echo e >&2; exec sleep 60",
+   "stdout": "o\n",
+   "stderr": "e\n"
+  }
+ },
+ "execFile timeout signal": {
+  "error": {
+   "name": "Error",
+   "message": "Command failed: /bin/sleep 60\n",
+   "code": null,
+   "killed": true,
+   "signal": "SIGKILL",
+   "cmd": "/bin/sleep 60",
+   "stdout": "",
+   "stderr": ""
+  }
+ },
+ "execFile timeout trapped": {
+  "ok": {
+   "stdout": "",
+   "stderr": ""
+  }
+ },
+ "execFile signalled": {
+  "error": {
+   "name": "Error",
+   "message": "Command failed: /bin/sh -c kill -9 $$\n",
+   "code": null,
+   "killed": false,
+   "signal": "SIGKILL",
+   "cmd": "/bin/sh -c kill -9 $$",
+   "stdout": "",
+   "stderr": ""
+  }
+ },
+ "execFile maxBuffer": {
+  "error": {
+   "name": "RangeError",
+   "message": "stdout maxBuffer length exceeded",
+   "code": "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+   "cmd": "/bin/sh -c printf 1234567890; exec sleep 60",
+   "stdout": "1234",
+   "stderr": ""
+  }
+ },
+ "execFile maxBuffer units": {
+  "error": {
+   "name": "RangeError",
+   "message": "stdout maxBuffer length exceeded",
+   "code": "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+   "cmd": "/bin/sh -c printf éééééé; exec sleep 60",
+   "stdout": "éééé",
+   "stderr": ""
+  }
+ },
+ "execFile maxBuffer exact": {
+  "ok": {
+   "stdout": "1234",
+   "stderr": ""
+  }
+ },
+ "execFile maxBuffer stderr": {
+  "error": {
+   "name": "RangeError",
+   "message": "stderr maxBuffer length exceeded",
+   "code": "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+   "cmd": "/bin/sh -c printf 12345 >&2; exec sleep 60",
+   "stdout": "",
+   "stderr": "1234"
+  }
+ },
+ "execFile default maxBuffer": {
+  "error": {
+   "name": "RangeError",
+   "message": "stderr maxBuffer length exceeded",
+   "code": "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+   "cmd": "/bin/sh -c head -c 1048577 /dev/zero | tr '\\0' z >&2",
+   "stdout": "",
+   "stderr": "1048576:zzzzzzzzzzzzzzzzzzzz"
+  }
+ },
+ "execFile bad bytes": {
+  "ok": {
+   "stdout": "a�b�",
+   "stderr": ""
+  }
+ },
+ "execFile abort before": {
+  "error": {
+   "name": "AbortError",
+   "message": "The operation was aborted",
+   "code": "ABORT_ERR",
+   "cmd": "/bin/sleep 60",
+   "stdout": "",
+   "stderr": "",
+   "cause": "Error: why"
+  }
+ },
+ "execFile abort later": {
+  "error": {
+   "name": "AbortError",
+   "message": "The operation was aborted",
+   "code": "ABORT_ERR",
+   "cmd": "/bin/sleep 60",
+   "stdout": "",
+   "stderr": "",
+   "cause": "Error: why"
+  }
+ },
+ "execFile stdin": {
+  "ok": {
+   "stdout": "in",
+   "stderr": ""
+  }
+ },
+ "execFile shell": {
+  "error": {
+   "name": "Error",
+   "message": "Command failed: exit 6\n",
+   "code": 6,
+   "killed": false,
+   "signal": null,
+   "cmd": "exit 6",
+   "stdout": "",
+   "stderr": ""
+  }
+ },
+ "execFile bad timeout": {
+  "error": {
+   "name": "RangeError",
+   "message": "The value of \"timeout\" is out of range. It must be an unsigned integer. Received -5",
+   "code": "ERR_OUT_OF_RANGE"
+  }
+ },
+ "exec": {
+  "ok": {
+   "stdout": "b\n",
+   "stderr": ""
+  }
+ },
+ "exec fails": {
+  "error": {
+   "name": "Error",
+   "message": "Command failed: echo e >&2; exit 2\ne\n",
+   "code": 2,
+   "killed": false,
+   "signal": null,
+   "cmd": "echo e >&2; exit 2",
+   "stdout": "",
+   "stderr": "e\n"
+  }
+ },
+ "exec missing": {
+  "error": {
+   "name": "Error",
+   "message": "Command failed: nope-x 2>/dev/null\n",
+   "code": 127,
+   "killed": false,
+   "signal": null,
+   "cmd": "nope-x 2>/dev/null",
+   "stdout": "",
+   "stderr": ""
+  }
+ },
+ "spawnSync": {
+  "pid": true,
+  "status": 2,
+  "signal": null,
+  "stdout": "ünput",
+  "stderr": "e\n",
+  "error": null
+ },
+ "spawnSync much input": {
+  "pid": true,
+  "status": 0,
+  "signal": null,
+  "stdout": "3000000\n",
+  "stderr": "",
+  "error": null
+ },
+ "spawnSync input unread": {
+  "pid": true,
+  "status": 0,
+  "signal": null,
+  "stdout": "",
+  "stderr": "",
+  "error": {
+   "name": "Error",
+   "message": "spawnSync /bin/true EPIPE",
+   "code": "EPIPE",
+   "errno": -32,
+   "syscall": "spawnSync /bin/true",
+   "path": "/bin/true",
+   "spawnargs": []
+  }
+ },
+ "spawnSync missing": {
+  "pid": false,
+  "status": null,
+  "signal": null,
+  "stdout": "",
+  "stderr": "",
+  "error": {
+   "name": "Error",
+   "message": "spawnSync nope-x ENOENT",
+   "code": "ENOENT",
+   "errno": -2,
+   "syscall": "spawnSync nope-x",
+   "path": "nope-x",
+   "spawnargs": [
+    "a"
+   ]
+  }
+ },
+ "spawnSync cwd a file": {
+  "pid": false,
+  "status": null,
+  "signal": null,
+  "stdout": "",
+  "stderr": "",
+  "error": {
+   "name": "Error",
+   "message": "spawnSync /bin/true ENOTDIR",
+   "code": "ENOTDIR",
+   "errno": -20,
+   "syscall": "spawnSync /bin/true",
+   "path": "/bin/true",
+   "spawnargs": []
+  }
+ },
+ "spawnSync timeout": {
+  "pid": true,
+  "status": null,
+  "signal": "SIGTERM",
+  "stdout": "o\n",
+  "stderr": "",
+  "error": {
+   "name": "Error",
+   "message": "spawnSync /bin/sh ETIMEDOUT",
+   "code": "ETIMEDOUT",
+   "errno": -110,
+   "syscall": "spawnSync /bin/sh",
+   "path": "/bin/sh",
+   "spawnargs": [
+    "-c",
+    "echo o; exec sleep 60"
+   ]
+  }
+ },
+ "spawnSync signalled": {
+  "pid": true,
+  "status": null,
+  "signal": "SIGINT",
+  "stdout": "",
+  "stderr": "",
+  "error": null
+ },
+ "spawnSync maxBuffer": {
+  "pid": true,
+  "status": null,
+  "signal": "SIGTERM",
+  "stdout": "123456",
+  "stderr": "",
+  "error": {
+   "name": "Error",
+   "message": "spawnSync /bin/sh ENOBUFS",
+   "code": "ENOBUFS",
+   "errno": -105,
+   "syscall": "spawnSync /bin/sh",
+   "path": "/bin/sh",
+   "spawnargs": [
+    "-c",
+    "printf 123456; exec sleep 60"
+   ]
+  }
+ },
+ "spawnSync maxBuffer infinite": {
+  "pid": true,
+  "status": 0,
+  "signal": null,
+  "stdout": "123456",
+  "stderr": "",
+  "error": null
+ },
+ "spawnSync ignore": {
+  "pid": true,
+  "status": 1,
+  "signal": null,
+  "stdout": "",
+  "stderr": "",
+  "error": null
+ },
+ "spawnSync shell": {
+  "pid": true,
+  "status": 3,
+  "signal": null,
+  "stdout": "a\n",
+  "stderr": "",
+  "error": null
+ },
+ "spawnSync nul": {
+  "error": {
+   "name": "TypeError",
+   "message": "The argument 'args[0]' must be a string without null bytes. Received '\\x00'",
+   "code": "ERR_INVALID_ARG_VALUE"
+  }
+ },
+ "execFileSync": {
+  "ok": "x\n"
+ },
+ "execFileSync fails": {
+  "error": {
+   "name": "Error",
+   "message": "Command failed: /bin/sh -c echo o; echo e >&2; exit 5\ne\n",
+   "code": null,
+   "signal": null,
+   "stdout": "o\n",
+   "stderr": "e\n",
+   "status": 5
+  }
+ },
+ "execFileSync missing": {
+  "error": {
+   "name": "Error",
+   "message": "spawnSync nope-x ENOENT",
+   "code": "ENOENT",
+   "errno": -2,
+   "syscall": "spawnSync nope-x",
+   "path": "nope-x",
+   "spawnargs": [
+    "a"
+   ],
+   "signal": null,
+   "status": null
+  }
+ },
+ "execFileSync signalled": {
+  "error": {
+   "name": "Error",
+   "message": "Command failed: /bin/sh -c kill -9 $$",
+   "code": null,
+   "signal": "SIGKILL",
+   "stdout": "",
+   "stderr": "",
+   "status": null
+  }
+ },
+ "execFileSync timeout": {
+  "error": {
+   "name": "Error",
+   "message": "spawnSync /bin/sleep ETIMEDOUT",
+   "code": "ETIMEDOUT",
+   "errno": -110,
+   "syscall": "spawnSync /bin/sleep",
+   "path": "/bin/sleep",
+   "spawnargs": [
+    "60"
+   ],
+   "signal": "SIGTERM",
+   "stdout": "",
+   "stderr": "",
+   "status": null
+  }
+ },
+ "execSync": {
+  "ok": "b\n"
+ },
+ "execSync fails": {
+  "error": {
+   "name": "Error",
+   "message": "Command failed: echo e >&2; exit 2\ne\n",
+   "code": null,
+   "signal": null,
+   "stdout": "",
+   "stderr": "e\n",
+   "status": 2
+  }
+ }
+}
