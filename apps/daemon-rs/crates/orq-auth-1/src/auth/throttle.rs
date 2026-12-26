@@ -126,3 +126,7 @@ pub fn client_ip(request: &Request) -> String {
     let raw = headers.value("x-forwarded-for").and_then(|xff| xff.values().last()).unwrap_or_default();
     raw.rsplit(',').next().map_or("", str16::trim).to_owned()
 }
+
+#[cfg(test)]
+#[path = "throttle_test.rs"]
+mod throttle_test;

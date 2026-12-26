@@ -307,3 +307,37 @@ async fn writes_are_serialized() {
     }
     assert_eq!(h.disk().await["grants"].as_array().unwrap().len(), 20);
 }
+
+/// The log says what became of a file the store cannot use, in the words of `service.ts`.
+#[rt::test]
+async fn an_unusable_file_is_logged() {
+    let dir = temp_dir("orq-agent-tools-log-");
+    let file = dir.join("agent-tools.json");
+    let lines = Rc::new(Warnings::default());
+    let at = |file: String| {
+        AgentToolsService::new(AgentToolsServiceOptions { file, now: Some(Rc::new(now)), logger: Some(lines.clone()), ..Default::default() })
+    };
+    fs::mkdir(&file, fs::MkdirOptions::default()).await.unwrap();
+    at(file.clone()).load().await;
+    fs::rmdir(&file).await.unwrap();
+    for text in ["{ not json", "[]", r#"{"version":2}"#, r#"{"version":1,"grants":["x"]}"#] {
+        fs::write_file(&file, text).await.unwrap();
+        at(file.clone()).load().await;
+    }
+    // A regular file where the file's directory should be: the write fails, the grant stands for this run.
+    let blocked = at(format!("{file}/agent-tools.json"));
+    blocked.add_grant(&grant("desktops", GrantScope::Chat, "t1"), None).unwrap();
+    blocked.flush().await;
+    let corrupt = |detail: &str| {
+        format!("agent-tools.json is corrupt ({detail}); moved it to {file}.corrupt-2026-10-15T10-00-00-000Z. Defaults apply and no grant is honoured.")
+    };
+    let expected = [
+        "agent-tools.json could not be read (EISDIR). Agent tool settings are read-only and no grant is honoured until it is fixed and the daemon restarts.".to_owned(),
+        corrupt("Expected property name or '}' in JSON at position 2 (line 1 column 3)"),
+        corrupt("Not an agent-tools file (not an object)"),
+        corrupt("Not a version-1 agent-tools file (version 2)"),
+        "agent-tools.json: 1 grant(s) this build cannot read are never honoured; they stay in the file.".to_owned(),
+        "Failed to persist agent-tools.json Error".to_owned(),
+    ];
+    assert_eq!(*lines.0.borrow(), expected);
+}

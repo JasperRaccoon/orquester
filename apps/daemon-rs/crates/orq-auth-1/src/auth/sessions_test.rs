@@ -274,3 +274,66 @@ async fn a_stale_login_mints_nothing() {
     assert!(error.is::<StalePasswordError>());
     assert!(store.list(None).is_empty(), "the old-hash sessions were revoked and nothing new was minted");
 }
+
+/// What becomes of odd labels and user agents (the values `sessions.ts` answers).
+#[test]
+fn labels_are_cleaned() {
+    assert_eq!(clean_label(Some("  a\n\t b \u{a0}c "), "x"), "a b c");
+    assert_eq!(clean_label(Some("   "), "x"), "x");
+    assert_eq!(clean_label(None, "x"), "x");
+    assert_eq!(clean_label(Some(&"\u{1f600}".repeat(70)), "x"), "\u{1f600}".repeat(60), "120 UTF-16 units");
+    for (ua, label) in [
+        (None, "Unknown device"),
+        (Some("   "), "Unknown device"),
+        (Some("curl/8.5.0"), "curl/8.5.0"),
+        (Some("Foo (Windows NT 10.0)"), "Windows"),
+        (Some("X Edg/1 Chrome/2 Safari/3"), "Edge"),
+        (Some("CriOS/1 iPad"), "Chrome on iPad"),
+    ] {
+        assert_eq!(device_label_from_user_agent(ua), label);
+    }
+}
+
+/// Every line logged, with its level.
+#[derive(Default)]
+struct Lines(RefCell<Vec<String>>);
+impl Logger for Lines {
+    fn warn(&self, line: &str) {
+        self.0.borrow_mut().push(format!("warn {line}"));
+    }
+    fn error(&self, line: &str) {
+        self.0.borrow_mut().push(format!("error {line}"));
+    }
+}
+
+/// The log says what became of a file the store cannot use, in the words of `sessions.ts`.
+#[rt::test]
+async fn an_unusable_file_is_logged() {
+    let (dir, file) = temp_file();
+    let lines = Rc::new(Lines::default());
+    let at = |file: String| {
+        let now = Clock::new().now();
+        AuthSessionStore::new(AuthSessionStoreOptions { file: Some(file), now, logger: Some(lines.clone()) })
+    };
+    fs::mkdir(&file, fs::MkdirOptions::default()).await.unwrap();
+    at(file.clone()).load().await;
+    fs::rmdir(&file).await.unwrap();
+    for text in ["{ not json", "[]", r#"{"version":2}"#, r#"{"version":1,"sessions":["x"]}"#] {
+        fs::write_file(&file, text).await.unwrap();
+        at(file.clone()).load().await;
+    }
+    // A regular file where the file's directory should be: the write fails, the session stands.
+    api(&at(format!("{file}/auth-sessions.json")), "x").await;
+    let corrupt = |detail: &str| {
+        format!("warn auth-sessions.json is corrupt ({detail}); moved it to {}/auth-sessions.json.corrupt-2026-10-22T10-00-00-000Z. Every remote client signs in again.", dir.path())
+    };
+    let expected = [
+        "error auth-sessions.json could not be read (EISDIR); no remote session is honoured and sign-in is refused until it is fixed and the daemon restarts.".to_owned(),
+        corrupt("Expected property name or '}' in JSON at position 2 (line 1 column 3)"),
+        corrupt("Not an auth-sessions file (not an object)"),
+        corrupt("Not a version-1 auth-sessions file (version 2)"),
+        "warn auth-sessions.json: 1 record(s) this build cannot read are never honoured; they stay in the file.".to_owned(),
+        "error Failed to persist auth-sessions.json Error".to_owned(),
+    ];
+    assert_eq!(*lines.0.borrow(), expected);
+}

@@ -250,3 +250,45 @@ async fn an_unparsable_file_fails_closed() {
     store.flush().await;
     assert_eq!(fs::read_file_to_string(&file).await.unwrap(), garbage);
 }
+
+/// Every line logged, with its level.
+#[derive(Default)]
+struct Lines(RefCell<Vec<String>>);
+impl Logger for Lines {
+    fn warn(&self, line: &str) {
+        self.0.borrow_mut().push(format!("warn {line}"));
+    }
+    fn error(&self, line: &str) {
+        self.0.borrow_mut().push(format!("error {line}"));
+    }
+}
+
+/// The log says why the factor is unusable, in the words of `second-factor.ts`.
+#[rt::test]
+async fn an_unusable_file_is_logged() {
+    let (_dir, file) = temp_file();
+    let lines = Rc::new(Lines::default());
+    let at = |file: String| SecondFactorStore::new(SecondFactorStoreOptions { file: Some(file), now: None, logger: Some(lines.clone()) });
+    fs::mkdir(&file, fs::MkdirOptions::default()).await.unwrap();
+    at(file.clone()).load().await;
+    fs::rmdir(&file).await.unwrap();
+    for text in ["{ not json", "[]", r#"{"version":2}"#, r#"{"version":1,"recoveryCodes":["x"]}"#] {
+        fs::write_file(&file, text).await.unwrap();
+        at(file.clone()).load().await;
+    }
+    // A regular file where the file's directory should be.
+    let error = at(format!("{file}/auth-second-factor.json")).record_failed_challenge("203.0.113.9").await.unwrap_err();
+    assert_eq!(error.message(), format!("EEXIST: file already exists, mkdir '{file}'"));
+    let unusable = |why: &str| {
+        format!("error auth-second-factor.json {why}; two-step sign-in counts as on and no password login can finish until it is fixed (or reset with `deploy.sh reset-2fa`) and the daemon restarts.")
+    };
+    let expected = [
+        unusable("could not be read (EISDIR)"),
+        unusable("does not parse (Expected property name or '}' in JSON at position 2 (line 1 column 3))"),
+        unusable("does not parse (Not a second-factor file (not an object))"),
+        unusable("does not parse (Not a version-1 second-factor file (version 2))"),
+        "warn auth-second-factor.json: 1 recovery code record(s) this build cannot read are never accepted; they stay in the file.".to_owned(),
+        "error Failed to persist auth-second-factor.json Error".to_owned(),
+    ];
+    assert_eq!(*lines.0.borrow(), expected);
+}
