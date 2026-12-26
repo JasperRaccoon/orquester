@@ -33,3 +33,7 @@ pub fn resemblance(a: &IndexSet<String>, b: &IndexSet<String>) -> f64 {
     let shared = small.iter().filter(|shingle| large.contains(*shingle)).count();
     shared as f64 / (a.len() + b.len() - shared) as f64
 }
+
+#[cfg(test)]
+#[path = "near_copy_test.rs"]
+mod near_copy_test;

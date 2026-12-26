@@ -480,3 +480,7 @@ impl KnowledgeRoundTaskSource for KnowledgeClusterLabels {
         Some(self.work.on(move |()| listener()))
     }
 }
+
+#[cfg(test)]
+#[path = "cluster_labels_test.rs"]
+mod cluster_labels_test;
