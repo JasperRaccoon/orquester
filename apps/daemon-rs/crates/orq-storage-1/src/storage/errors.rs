@@ -77,5 +77,12 @@ pub mod storage_errors {
 
 /// Decimal units, one decimal place: "401.2 GB".
 pub fn format_bytes(bytes: i64) -> String {
-    todo!()
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    format!("{} {}", rt::num::to_fixed(value, usize::from(unit != 0)), UNITS[unit])
 }

@@ -20,6 +20,7 @@ orq-root-2.workspace = true
 orq-root-5.workspace = true
 
 [dev-dependencies]
+zip-js.workspace = true
 
 [lints]
 workspace = true
