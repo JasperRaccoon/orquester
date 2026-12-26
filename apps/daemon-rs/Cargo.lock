@@ -1314,6 +1314,7 @@ version = "0.0.0"
 dependencies = [
  "claude-sdk",
  "indexmap",
+ "mcp-sdk",
  "orq-adapter-codex-3",
  "orq-adapters-1",
  "orq-agent-host-boxes-1",
@@ -1392,6 +1393,7 @@ dependencies = [
 name = "orq-adapter-claude-6"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-adapter-claude-1",
  "orq-adapter-claude-2",
  "orq-adapter-claude-3",
@@ -1688,6 +1690,8 @@ dependencies = [
 name = "orq-adapter-opencode-5"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-adapter-opencode-1",
  "orq-adapter-opencode-2",
  "orq-adapter-opencode-3",
