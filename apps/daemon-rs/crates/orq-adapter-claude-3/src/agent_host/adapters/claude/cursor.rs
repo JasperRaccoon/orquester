@@ -14,8 +14,26 @@
 //! fork rewrites every uuid, so only the pair still says which turn a fork uuid starts, and a rewind names its cut by turn id (fixtures
 //! README observation 21). `turnStartMessageIds` is the legacy positional list of the same uuids; it is still written, because an older
 //! host reads nothing else.
-use rt::json::Value;
+use rt::json::{self, Value};
 use serde::{Deserialize, Serialize};
+
+/// The same shape rule the host's §6.1 create-time resume (`orchestration/resume.ts`) and the terminal launch path (`resumeLaunchArgs`)
+/// apply: the leading character excludes `-`, so an id can never arrive as a flag, and no `..` segment survives.
+///
+/// It is deliberately **not** a uuid check: the cursor also arrives in the minimal `{threadId, resume}` form the resume picker builds, and a
+/// uuid-only rule would silently degrade a perfectly good resume into a fresh session, the one outcome §6.1 exists to prevent.
+fn resume_id(value: Option<&Value>) -> Option<&str> {
+    let id = value?.as_str().filter(|id| !id.is_empty() && rt::str16::len(id) <= 256)?;
+    if !rt::re!(r"^[\w.][\w.\-/]*$").test(id) {
+        return None;
+    }
+    (!id.split('/').any(|segment| segment == "..")).then_some(id)
+}
+
+/// A string that is not empty.
+fn non_empty(value: Option<&Value>) -> Option<&str> {
+    json::non_empty(value?.as_str())
+}
 
 /// One turn boundary: OUR turn id (the fold's, the one a `RollbackTarget` names) and the native transcript uuid that turn starts at.
 /// `uuid: None` (written as `null`): the turn is known but where it starts is not.
@@ -59,13 +77,48 @@ pub struct ClaudeResumeCursor {
 /// `expected_thread_id` is the thread the cursor is about to be used for: a cursor that names a DIFFERENT thread is rejected ("one live
 /// session per thread, a resume cursor must never be advanced by two processes", §3.1). `None` when the caller only validates a shape.
 pub fn read_claude_resume_cursor(value: Option<&Value>, expected_thread_id: Option<&str>) -> Option<ClaudeResumeCursor> {
-    todo!()
+    let record = json::record(value)?;
+    let resume = resume_id(record.get("resume"))?;
+    let thread_id = record.get("threadId").and_then(Value::as_str);
+    if let (Some(expected), Some(thread_id)) = (expected_thread_id, thread_id)
+        && thread_id != expected
+    {
+        return None;
+    }
+    let ids = record.get("turnStartMessageIds").and_then(Value::as_array);
+    Some(ClaudeResumeCursor {
+        thread_id: thread_id.map(str::to_owned),
+        resume: resume.to_owned(),
+        resume_session_at: resume_id(record.get("resumeSessionAt")).map(str::to_owned),
+        turn_count: record.get("turnCount").and_then(json::int).filter(|count| *count >= 0),
+        turn_start_message_ids: ids.map(|ids| ids.iter().map(|id| non_empty(Some(id)).map(str::to_owned)).collect()),
+        turn_boundaries: read_turn_boundaries(record.get("turnBoundaries")),
+    })
+}
+
+/// `turnBoundaries`, validated field-wise. An entry without a non-empty string `turnId` names no turn and is dropped; a `uuid` that is not a
+/// non-empty string becomes `null`, as the legacy list treats its own entries. A field that is not an array is absent, so the session falls
+/// back to the legacy list.
+fn read_turn_boundaries(value: Option<&Value>) -> Option<Vec<ClaudeTurnBoundary>> {
+    let boundary = |entry: &Value| {
+        let entry = entry.as_object()?;
+        let turn_id = non_empty(entry.get("turnId"))?.to_owned();
+        Some(ClaudeTurnBoundary { turn_id, uuid: non_empty(entry.get("uuid")).map(str::to_owned) })
+    };
+    Some(value?.as_array()?.iter().filter_map(boundary).collect())
 }
 
 /// The pairs a session starts from: the cursor's own `turnBoundaries` when it carries them, else identity pairs over the legacy
 /// `turnStartMessageIds`: for a turn this adapter started the uuid IS the turn id. A `null` there pairs with nothing and is skipped.
 pub fn claude_turn_boundaries_from_cursor(cursor: Option<&ClaudeResumeCursor>) -> Vec<ClaudeTurnBoundary> {
-    todo!()
+    let Some(cursor) = cursor else {
+        return Vec::new();
+    };
+    if let Some(boundaries) = &cursor.turn_boundaries {
+        return boundaries.clone();
+    }
+    let ids = cursor.turn_start_message_ids.iter().flatten().flatten();
+    ids.map(|uuid| ClaudeTurnBoundary { turn_id: uuid.clone(), uuid: Some(uuid.clone()) }).collect()
 }
 
 /// What [`build_claude_resume_cursor`] builds from.
@@ -80,5 +133,12 @@ pub struct BuildClaudeResumeCursorInput<'a> {
 
 /// The full cursor of a session; `turnCount` is the number of start ids.
 pub fn build_claude_resume_cursor(input: BuildClaudeResumeCursorInput<'_>) -> ClaudeResumeCursor {
-    todo!()
+    ClaudeResumeCursor {
+        thread_id: Some(input.thread_id.to_owned()),
+        resume: input.session_id.to_owned(),
+        resume_session_at: input.resume_session_at.map(str::to_owned),
+        turn_count: Some(input.turn_start_message_ids.len() as i64),
+        turn_start_message_ids: Some(input.turn_start_message_ids.to_vec()),
+        turn_boundaries: input.turn_boundaries.map(<[_]>::to_vec),
+    }
 }

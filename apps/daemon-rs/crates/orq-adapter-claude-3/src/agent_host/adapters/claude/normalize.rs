@@ -36,11 +36,12 @@ mod workflows;
 use super::cursor::ClaudeTurnBoundary;
 use claude_sdk::SDKMessage;
 use indexmap::{IndexMap, IndexSet};
+use orq_adapter_claude_1::agent_host::adapters::claude::classify::trimmed_string;
 use orq_adapter_claude_1::agent_host::adapters::claude::usage::{ClaudeScopedLimitNames, ClaudeTokenUsageSnapshot};
 use orq_adapter_claude_2::agent_host::adapters::claude::goal::{ClaudeGoalTracker, ClaudeGoalTrackerOptions};
 use orq_agent_host_boxes_1::agent_host::adapter::{Clock, IdGen};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentGoal, ProviderThreadTurnSnapshot, RuntimeSessionState};
-use rt::json::Value;
+use rt::json::{self, Value};
 use state::{
     PendingCompaction, PreTurnStream, PromptCacheRequest, RateLimitState, StepListEntry, StreamedBlock, TaskAgentState, ToolInFlight,
     WorkflowRunState,
@@ -139,7 +140,9 @@ pub fn background_shell_item_id(task_id: &str) -> String {
 /// The code of `Background command "…" completed (exit code 2)`, the only exit code the CLI reports; `None` for a summary without one, or
 /// that is no string.
 pub fn parse_background_shell_exit_code(summary: Option<&Value>) -> Option<i64> {
-    todo!()
+    let found = rt::re!(r"\(exit code\s+(-?\d+)\)").exec(summary?.as_str()?)?;
+    let code = rt::num::parse_int(found.get(1).unwrap_or(""), 10);
+    code.is_finite().then_some(code as i64)
 }
 
 /// `ExitPlanMode`'s input.
@@ -152,7 +155,11 @@ pub struct ExitPlanModePlan {
 
 /// Read `ExitPlanMode`'s input; `None` when it holds no plan.
 pub fn extract_exit_plan_mode_plan(value: Option<&Value>) -> Option<ExitPlanModePlan> {
-    todo!()
+    let record = json::record(value)?;
+    Some(ExitPlanModePlan {
+        plan_markdown: trimmed_string(record.get("plan"))?,
+        plan_file_path: trimmed_string(record.get("planFilePath")),
+    })
 }
 
 /// One session's normaliser. No event it returns was emitted yet: the caller emits them, in order.
@@ -382,3 +389,10 @@ impl ClaudeNormalizer {
         self.live_task_ids.borrow().clone()
     }
 }
+
+#[cfg(test)]
+#[path = "normalize_test.rs"]
+mod normalize_test;
+#[cfg(test)]
+#[path = "prompt_cache_test.rs"]
+mod prompt_cache_test;

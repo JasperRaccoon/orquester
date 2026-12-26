@@ -5,11 +5,12 @@
 //! `apps/daemon/test/fixtures/claude/*.ndjson` is real traffic captured from the CLI. This module replays one of those files through
 //! [`ClaudeNormalizer`] exactly as the live session would drive it, so a replay test asserts the normalised `RuntimeEvent` sequence
 //! against reality rather than against the design's guesses. Shared by the adapter replay and lifecycle tests; it panics on a bad fixture.
-use super::normalize::ClaudeNormalizer;
+use super::normalize::{ClaudeNormalizer, ClaudeTurnStart, NormalizerOptions};
+use claude_sdk::SDKMessage;
 use orq_agent_host_boxes_1::agent_host::adapter::{Clock, IdGen};
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeEvent;
 use rt::date::Date;
-use rt::json::Value;
+use rt::json::{self, Value};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -47,7 +48,10 @@ pub struct FixtureLine {
 /// The lines of one capture (`01-init-plain-text.ndjson`), blank ones skipped.
 #[track_caller]
 pub fn read_claude_fixture(name: &str) -> Vec<FixtureLine> {
-    todo!()
+    let path = format!("{CLAUDE_FIXTURES_DIR}/{name}");
+    let raw = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
+    let lines = raw.split('\n').filter(|line| !rt::str16::trim(line).is_empty());
+    lines.map(|line| json::parse_as(line).unwrap_or_else(|error| panic!("{path}: {}", error.message()))).collect()
 }
 
 struct FixedClock {
@@ -104,7 +108,21 @@ pub struct ReplayResult {
 /// exactly as `send_turn` does). SDK callbacks are exercised through the real session in the lifecycle tests.
 #[track_caller]
 pub fn replay_claude_fixture(name: &str) -> ReplayResult {
-    todo!()
+    let normalizer = ClaudeNormalizer::new(NormalizerOptions::new("thread-fixture", fixed_clock(None), counting_ids()));
+    let mut events: Vec<RuntimeEvent> = Vec::new();
+    for line in read_claude_fixture(name) {
+        match line.kind {
+            FixtureLineKind::Input => {
+                let uuid = json::get_str(&line.data, &["uuid"]);
+                let turn_id = uuid.map_or_else(|| format!("turn-{}", events.len()), str::to_owned);
+                let anchor_uuid = Some(turn_id.clone());
+                events.extend(normalizer.begin_turn(ClaudeTurnStart { turn_id, anchor_uuid, ..Default::default() }));
+            }
+            FixtureLineKind::SdkMessage => events.extend(normalizer.handle_message(&SDKMessage::new(line.data))),
+            FixtureLineKind::CanUseTool | FixtureLineKind::CanUseToolResult | FixtureLineKind::Control | FixtureLineKind::Note => {}
+        }
+    }
+    ReplayResult { events, normalizer }
 }
 
 /// Each event's `type`.
