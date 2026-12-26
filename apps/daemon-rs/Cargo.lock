@@ -1360,6 +1360,8 @@ dependencies = [
 name = "orq-adapter-codex-3"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-adapter-codex-1",
  "orq-adapter-codex-2",
  "orq-agent-host-session-tools-1",

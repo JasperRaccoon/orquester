@@ -6,6 +6,7 @@
 use super::contracts::{PromptRenderInput, PromptRendered, PromptRenderer, SavedPromptBody};
 use super::projects::GitStatusReader;
 use async_trait::async_trait;
+use orq_api_5::api_pkg::prompt_variables::{PromptVariableSource, PromptVariablesResult, resolve_prompt_variables};
 use orq_api_5::api_pkg::GitWorkingDiffResponse;
 use rt::Result;
 use rt::date::Date;
@@ -37,7 +38,31 @@ struct GitPromptRenderer {
 #[async_trait(?Send)]
 impl PromptRenderer for GitPromptRenderer {
     async fn render(&self, input: PromptRenderInput) -> Result<PromptRendered> {
-        todo!("{}", input.body)
+        let (status_git, diff_git) = (self.deps.git.clone(), self.deps.git.clone());
+        let source = PromptVariableSource {
+            time_zone: Some(input.time_zone),
+            agent_label: input.agent_label,
+            model_label: input.model_label,
+            ..PromptVariableSource::new(
+                input.project_path,
+                Rc::new(move |path, _signal| {
+                    let git = status_git.clone();
+                    Box::pin(async move { git.status(&path).await })
+                }),
+                Rc::new(move |path, max_bytes, _signal| {
+                    let git = diff_git.clone();
+                    Box::pin(async move { git.working_diff(&path, max_bytes).await })
+                }),
+                self.deps.now.clone().unwrap_or_else(|| Rc::new(Date::now)),
+            )
+        };
+        Ok(match resolve_prompt_variables(&input.body, source).await {
+            PromptVariablesResult::Ok { text } => Ok(text),
+            PromptVariablesResult::Failed { reason, variables, .. } => {
+                let names = variables.iter().map(|name| format!("{{{name}}}")).collect::<Vec<_>>().join(", ");
+                Err(if names.is_empty() { reason } else { format!("{reason} (needed by {names})") })
+            }
+        })
     }
     fn saved_prompt_body(&self, prompt_id: &str) -> Option<SavedPromptBody> {
         (self.deps.saved_prompts)(prompt_id)
@@ -48,3 +73,7 @@ impl PromptRenderer for GitPromptRenderer {
 pub fn create_prompt_renderer(deps: PromptRendererDeps) -> Rc<dyn PromptRenderer> {
     Rc::new(GitPromptRenderer { deps })
 }
+
+#[cfg(test)]
+#[path = "prompt_renderer_test.rs"]
+mod prompt_renderer_test;
