@@ -23,13 +23,15 @@
 //! empty stub), so the project walks ([`claude_project_entry_names`], [`claude_project_mcp_servers`], and [`read_json_object`] of a
 //! project file) take the box's `ProjectFs` (host paths in, mapped to box paths) for those.
 use async_trait::async_trait;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
+use orq_agent_profile_infra_1::agent_profile::infra::frontmatter::{FrontmatterYamlOptions, parse_markdown_document};
 use orq_boxes_remote_1::boxes::remote::fs::project_fs::{
-    ProjectFs, ProjectFsBoundedReadOptions, ProjectFsDirEntry, ProjectFsStat, ProjectFsStatOptions,
+    HostProjectFs, ProjectFs, ProjectFsBoundedReadOptions, ProjectFsDirEntry, ProjectFsEntryKind, ProjectFsStat, ProjectFsStatOptions,
 };
-use rt::Result;
-use rt::json::{Map, Value};
+use rt::json::{self, Map, Value};
+use rt::path::{SEP, dirname, is_absolute, join, resolve};
 use rt::stream::Bytes;
+use rt::{LocalBoxFuture, Result, intl, sort, str16};
 
 /// TS `Record<string, unknown>`: a JSON object.
 pub type Doc = Map<String, Value>;
@@ -59,9 +61,56 @@ impl<T: ProjectFs + ?Sized> ClaudeNamesFs for T {
     }
 }
 
+fn or_host(fs: Option<&dyn ClaudeNamesFs>) -> &dyn ClaudeNamesFs {
+    fs.unwrap_or(&HostProjectFs)
+}
+
+/// Directory entries, sorted; empty when missing or not a directory.
+async fn entries(dir: &str, fs: &dyn ClaudeNamesFs) -> Vec<ProjectFsDirEntry> {
+    let Ok(mut list) = fs.readdir(dir).await else { return Vec::new() };
+    sort::sort_by(&mut list, |a, b| intl::locale_compare(&a.name, &b.name));
+    list
+}
+
+/// What `path` is, symlinks followed; `None` when nothing (readable) is there.
+async fn kind_of(path: &str, fs: &dyn ClaudeNamesFs) -> Option<ProjectFsEntryKind> {
+    fs.stat(path, ProjectFsStatOptions::default()).await.ok().flatten().map(|st| st.kind)
+}
+
+async fn is_dir(path: &str, fs: &dyn ClaudeNamesFs) -> bool {
+    kind_of(path, fs).await == Some(ProjectFsEntryKind::Dir)
+}
+
+async fn is_file(path: &str, fs: &dyn ClaudeNamesFs) -> bool {
+    kind_of(path, fs).await == Some(ProjectFsEntryKind::File)
+}
+
+/// The most bytes read from one file here. These are config files (`.mcp.json`, `SKILL.md`, `~/.claude.json`), far below it; a larger
+/// one is treated as unreadable.
+const MAX_CLAUDE_FILE_BYTES: i64 = 64 * 1024 * 1024;
+
+async fn read_text(file: &str, fs: &dyn ClaudeNamesFs) -> Result<String> {
+    let bytes = fs.read(file, ProjectFsBoundedReadOptions::new(MAX_CLAUDE_FILE_BYTES + 1)).await?;
+    if bytes.len() as i64 > MAX_CLAUDE_FILE_BYTES {
+        return Err(rt::Error::new(format!("{file} is larger than {MAX_CLAUDE_FILE_BYTES} bytes")));
+    }
+    Ok(rt::buffer::to_utf8(&bytes))
+}
+
+/// The `name` of a markdown file's frontmatter, when it is a non-empty string.
+async fn frontmatter_name(file: &str, fs: &dyn ClaudeNamesFs) -> Option<String> {
+    let text = read_text(file, fs).await.ok()?;
+    let document = parse_markdown_document(&text, FrontmatterYamlOptions::default()).ok()?;
+    let name = str16::trim(document.frontmatter.get("name")?.as_str()?);
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 /// A JSON object file, or `None` when it is missing, unreadable or not an object. `fs`: this machine's files when `None`.
 pub async fn read_json_object(file: &str, fs: Option<&dyn ClaudeNamesFs>) -> Option<Doc> {
-    todo!()
+    match json::parse(&read_text(file, or_host(fs)).await.ok()?).ok()? {
+        Value::Object(object) => Some(object),
+        _ => None,
+    }
 }
 
 /// Whether `value` is a JSON object; [`Value::as_object`] is the narrowing the TS type guard gives.
@@ -72,14 +121,15 @@ pub fn is_plain_object(value: &Value) -> bool {
 /// Claude Code refuses to load a plugin whose name is empty or holds `@`, `:`, whitespace, a path separator or an invisible/control
 /// character (its manifest validation). Dots are fine: `my.plugin:skill` loads and dispatches as written.
 pub fn is_valid_claude_plugin_name(name: &str) -> bool {
-    todo!()
+    !name.is_empty() && !rt::re!(r"[@:\s/\\\p{Cc}\p{Cf}]", "u").test(name)
 }
 
 /// The name Claude Code loads a plugin under: its manifest's `name`, else `fallback` (the directory's name for a plugin loaded by
 /// path, i.e. a profile's copy `plugins/<itemId>`; the registry id's plugin part for an installed one). `None` when that name is one
 /// the CLI refuses ([`is_valid_claude_plugin_name`]): the plugin does not load, so it names nothing.
 pub fn claude_plugin_name_of(manifest: Option<&Doc>, fallback: &str) -> Option<String> {
-    todo!()
+    let name = manifest.and_then(|manifest| manifest.get("name")).and_then(Value::as_str).unwrap_or(fallback);
+    is_valid_claude_plugin_name(name).then(|| name.to_owned())
 }
 
 /// A plugin skill's name as Claude Code's loader gives it (2.1.278 and 2.1.307 alike), the one the `skills` allow-list matches and
@@ -90,49 +140,232 @@ pub fn claude_plugin_name_of(manifest: Option<&Doc>, fallback: &str) -> Option<S
 ///
 /// every character outside `[a-zA-Z0-9_-]` replaced by `-`. The plugin name is kept as written.
 pub fn claude_plugin_skill_name(plugin_name: &str, directory_name: &str, declared_name: Option<&str>) -> String {
-    todo!()
+    let declared = str16::trim(declared_name.unwrap_or(""));
+    let unprefixed = declared.strip_prefix(plugin_name).and_then(|rest| rest.strip_prefix(':')).unwrap_or(declared);
+    let entry = if unprefixed.is_empty() { directory_name } else { unprefixed };
+    format!("{plugin_name}:{}", rt::re!(r"[^a-zA-Z0-9_-]", "g").replace(entry, "-"))
 }
 
 /// The skill folders directly under `root` (symlinked directories followed), by directory name.
 pub async fn claude_skill_names_in(root: &str, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
-    todo!()
+    let fs = or_host(fs);
+    let mut names = Vec::new();
+    for dirent in entries(root, fs).await {
+        if dirent.name.starts_with('.') {
+            continue;
+        }
+        if is_file(&join(&[root, &dirent.name, "SKILL.md"]), fs).await {
+            names.push(dirent.name);
+        }
+    }
+    names
 }
 
 /// Every `*.md` under `root`, at any depth (symlinks followed), as Claude names the command. `depth_limit`: 8 when `None`.
 pub async fn claude_command_names_in(root: &str, depth_limit: Option<i64>, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
-    todo!()
+    let mut names = Vec::new();
+    visit_commands(root, &[], 0, depth_limit.unwrap_or(8), or_host(fs), &mut names).await;
+    names
+}
+
+fn visit_commands<'a>(
+    dir: &'a str,
+    prefix: &'a [String],
+    depth: i64,
+    depth_limit: i64,
+    fs: &'a dyn ClaudeNamesFs,
+    names: &'a mut Vec<String>,
+) -> LocalBoxFuture<'a, ()> {
+    Box::pin(async move {
+        for dirent in entries(dir, fs).await {
+            if dirent.name.starts_with('.') {
+                continue;
+            }
+            let path = join(&[dir, &dirent.name]);
+            if is_dir(&path, fs).await {
+                if depth < depth_limit {
+                    let prefix = [prefix, &[dirent.name]].concat();
+                    visit_commands(&path, &prefix, depth + 1, depth_limit, fs, names).await;
+                }
+                continue;
+            }
+            // A bare `.md` starts with a dot and was skipped above.
+            if let Some(stem) = dirent.name.strip_suffix(".md")
+                && !stem.is_empty()
+                && is_file(&path, fs).await
+            {
+                names.push([prefix, &[stem.to_owned()]].concat().join(":"));
+            }
+        }
+    })
+}
+
+/// `string | string[]` manifest paths, relative to `root` and kept inside it.
+fn manifest_paths(root: &str, value: Option<&Value>) -> Vec<String> {
+    let list: Vec<&str> = match value {
+        Some(Value::String(path)) => vec![path],
+        Some(Value::Array(paths)) => paths.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    let relative = list.into_iter().filter(|entry| !is_absolute(entry));
+    let inside = |path: &String| path.strip_prefix(root).is_some_and(|rest| rest.is_empty() || rest.starts_with(SEP));
+    relative.map(|entry| resolve(&[root, entry])).filter(inside).collect()
+}
+
+/// `path.slice(path.lastIndexOf(sep) + 1)`.
+fn last_segment(path: &str) -> &str {
+    path.rsplit(SEP).next().unwrap_or(path)
 }
 
 /// A plugin's `.claude-plugin/plugin.json` (empty when missing or unreadable).
 pub async fn read_claude_plugin_manifest(root: &str) -> Doc {
-    todo!()
+    read_json_object(&join(&[root, ".claude-plugin", "plugin.json"]), None).await.unwrap_or_default()
 }
 
 /// Every skill and command id of the plugin at `root` (`<plugin>:<entry>`), in the order Claude lists them: commands, then skills.
 /// What the `skills` allow-list must carry for the plugin to keep them. `manifest`: read from `root` when `None`.
 pub async fn claude_plugin_entry_ids(root: &str, plugin_name: &str, manifest: Option<&Doc>) -> Vec<String> {
-    todo!()
+    let read;
+    let plugin = match manifest {
+        Some(manifest) => manifest,
+        None => {
+            read = read_claude_plugin_manifest(root).await;
+            &read
+        }
+    };
+    let host = or_host(None);
+    let mut command_names: Vec<String> = Vec::new();
+    let commands = plugin.get("commands");
+    let mut command_paths = manifest_paths(root, commands);
+    if command_paths.is_empty() && commands.is_none() {
+        command_paths.push(join(&[root, "commands"]));
+    }
+    for path in &command_paths {
+        if is_dir(path, host).await {
+            command_names.extend(claude_command_names_in(path, None, None).await);
+        } else if let Some(stem) = path.strip_suffix(".md")
+            && is_file(path, host).await
+        {
+            command_names.push(last_segment(stem).to_owned());
+        }
+    }
+    if let Some(Value::Object(commands)) = commands {
+        // The object form names its commands itself.
+        command_names.extend(json::keys(commands).into_iter().map(str::to_owned));
+    }
+    let mut skill_ids: Vec<String> = Vec::new();
+    let skills = plugin.get("skills");
+    let default_dir = join(&[root, "skills"]);
+    let mut skill_roots: Vec<String> = Vec::new();
+    if is_dir(&default_dir, host).await {
+        skill_roots.push(default_dir.clone());
+    }
+    skill_roots.extend(manifest_paths(root, skills));
+    // A plugin that is itself one skill and declares none (as `skills.rs` lists it).
+    if skills.is_none() && !is_dir(&default_dir, host).await {
+        skill_roots.push(root.to_owned());
+    }
+    for path in &skill_roots {
+        let file = join(&[path, "SKILL.md"]);
+        if is_file(&file, host).await {
+            let declared = frontmatter_name(&file, host).await;
+            skill_ids.push(claude_plugin_skill_name(plugin_name, last_segment(path), declared.as_deref()));
+        } else {
+            let folders = claude_skill_names_in(path, None).await;
+            skill_ids.extend(folders.iter().map(|folder| claude_plugin_skill_name(plugin_name, folder, None)));
+        }
+    }
+    unique(command_names.iter().map(|name| format!("{plugin_name}:{name}")).chain(skill_ids))
 }
 
 /// The project's own skill and command names, as Claude would list them for a session in `cwd`: `.claude/skills` and
 /// `.claude/commands` of `cwd` and each ancestor, stopping BELOW `home` (whose `.claude` is the user scope). `fs`: where the project's
 /// files are (a box project's box).
 pub async fn claude_project_entry_names(cwd: &str, home: &str, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
-    todo!()
+    let mut names = Vec::new();
+    let stop = resolve(&[home]);
+    let mut dir = resolve(&[cwd]);
+    while dir != stop {
+        names.extend(claude_command_names_in(&join(&[&dir, ".claude", "commands"]), None, fs).await);
+        names.extend(claude_skill_names_in(&join(&[&dir, ".claude", "skills"]), fs).await);
+        let parent = dirname(&dir);
+        if parent == dir {
+            break;
+        }
+        dir = parent;
+    }
+    unique(names)
+}
+
+/// The own names of `Object.prototype`.
+const OBJECT_PROTOTYPE_KEYS: [&str; 12] = [
+    "constructor",
+    "__defineGetter__",
+    "__defineSetter__",
+    "hasOwnProperty",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toString",
+    "valueOf",
+    "__proto__",
+    "toLocaleString",
+];
+
+/// The object-valued entries of `map`.
+fn objects_of(map: Doc) -> IndexMap<String, Doc> {
+    let object = |(name, value)| match value {
+        Value::Object(def) => Some((name, def)),
+        _ => None,
+    };
+    map.into_iter().filter_map(object).collect()
 }
 
 /// The servers of every `.mcp.json` from `cwd` up to `/`, the nearest definition of a name winning: what a Global chat loads as
 /// project scope. `fs`: where the project's files are (a box project's box).
 pub async fn claude_project_mcp_servers(cwd: &str, fs: Option<&dyn ClaudeNamesFs>) -> IndexMap<String, Doc> {
-    todo!()
+    let mut found = Doc::new();
+    let mut dir = resolve(&[cwd]);
+    loop {
+        let doc = read_json_object(&join(&[&dir, ".mcp.json"]), fs).await;
+        for (name, def) in mcp_servers_of(doc.as_ref()) {
+            // TS asks `name in found`, which is also true of what every object inherits.
+            if !OBJECT_PROTOTYPE_KEYS.contains(&name.as_str()) && !found.contains_key(&name) {
+                found.insert(name, Value::Object(def));
+            }
+        }
+        let parent = dirname(&dir);
+        if parent == dir {
+            break;
+        }
+        dir = parent;
+    }
+    json::order_keys(&mut found);
+    objects_of(found)
 }
 
 /// `{ mcpServers: { … } }` (or a bare map) → its object-valued entries.
 pub fn mcp_servers_of(doc: Option<&Doc>) -> IndexMap<String, Doc> {
-    todo!()
+    let Some(doc) = doc else { return IndexMap::new() };
+    let mut map = json::record(doc.get("mcpServers")).unwrap_or(doc).clone();
+    json::order_keys(&mut map);
+    // `__proto__` never becomes an own key of the plain object TS fills.
+    json::delete(&mut map, "__proto__");
+    objects_of(map)
 }
 
 /// `installed_plugins.json`'s plugin ids (`name@marketplace`) under a Claude config dir.
 pub async fn claude_installed_plugin_ids(config_dir: &str) -> Vec<String> {
-    todo!()
+    let Some(doc) = read_json_object(&join(&[config_dir, "plugins", "installed_plugins.json"]), None).await else { return Vec::new() };
+    let plugins = json::record(doc.get("plugins")).unwrap_or(&doc);
+    json::keys(plugins).into_iter().filter(|id| id.contains('@')).map(str::to_owned).collect()
 }
+
+fn unique(values: impl IntoIterator<Item = String>) -> Vec<String> {
+    values.into_iter().collect::<IndexSet<_>>().into_iter().collect()
+}
+
+#[cfg(test)]
+#[path = "claude_names_test.rs"]
+mod claude_names_test;
