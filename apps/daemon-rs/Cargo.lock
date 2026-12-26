@@ -2772,6 +2772,10 @@ dependencies = [
 name = "orq-auth-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
+ "mcp-sdk",
  "orq-adapters-2",
  "orq-agent-chat-2",
  "orq-agent-host-support-1",
@@ -2793,6 +2797,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
