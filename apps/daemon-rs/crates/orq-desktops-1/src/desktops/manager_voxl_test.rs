@@ -68,12 +68,7 @@ impl DesktopTmux for VoxlTmux {
             rt::fs::write_file(&log, "[t ERROR voxl] video init failed: X connect: refused\n").await?;
             return atomic_write(&format!("{dir}/voxl.exit"), "1\n").await;
         }
-        let server = net::create_server(ServerOptions::default(), |socket| {
-            let answered = socket.clone();
-            socket.once_data_fn(move |_| answered.end_with("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"));
-        });
-        self.servers.borrow_mut().push(server.clone());
-        server.listen((port, "127.0.0.1")).await?;
+        self.servers.borrow_mut().push(serve_health(port).await?);
         rt::fs::write_file(&log, format!("[t INFO  voxl] listening on http://127.0.0.1:{port}\n")).await
     }
     async fn list_service_sessions(&self, _prefix: &str) -> Result<Vec<String>> {
@@ -85,6 +80,25 @@ impl DesktopTmux for VoxlTmux {
     }
     async fn kill_service_session(&self, _name: &str) -> Result<()> {
         Ok(())
+    }
+}
+
+/// voxl's `/healthz` on `port`. A process another test forks meanwhile holds the port's just-closed listener until it execs (a few ms): the
+/// daemon, which spawns on this one thread, never sees that, so the bind is tried again here.
+async fn serve_health(port: u16) -> Result<Server> {
+    let mut tries = 0;
+    loop {
+        let server = net::create_server(ServerOptions::default(), |socket| {
+            let answered = socket.clone();
+            socket.once_data_fn(move |_| answered.end_with("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"));
+        });
+        match server.listen((port, "127.0.0.1")).await {
+            Ok(()) => return Ok(server),
+            Err(error) if error.code() == Some("EADDRINUSE") && tries < 200 => tries += 1,
+            Err(error) => return Err(error),
+        }
+        // Real time, also where the clock is paused.
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 
