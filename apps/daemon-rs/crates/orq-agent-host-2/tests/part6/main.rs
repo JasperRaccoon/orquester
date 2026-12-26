@@ -9,5 +9,6 @@ mod output_integration;
 mod recording_orchestrator;
 mod replay_cursors;
 mod secret_redaction;
+#[path = "session_profiles/integration.rs"]
 mod session_profiles_integration;
 mod v1_residual;

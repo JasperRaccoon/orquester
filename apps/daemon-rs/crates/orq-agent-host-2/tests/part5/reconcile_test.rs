@@ -700,7 +700,7 @@ async fn writes_the_marker_and_the_binding_before_the_continuation() {
     }));
     boot(&next).await;
 
-    let observed = observed.borrow();
+    let observed = observed.take();
     assert_eq!(observed.iter().map(|entry| entry.label).collect::<Vec<_>>(), ["startSession", "sendTurn"]);
     // Both writes are on disk before the provider is touched at all.
     // An orphan no `/stop` handed over is an unexpected stop's: its resume is counted.

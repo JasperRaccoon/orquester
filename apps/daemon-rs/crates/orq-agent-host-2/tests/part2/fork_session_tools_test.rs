@@ -21,7 +21,7 @@ use rt::{Env, Error, Promise, json};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use tokio::sync::{Mutex, MutexGuard};
 
 struct RecordedRequest {
     method: String,
@@ -133,7 +133,7 @@ fn matches(pattern: &str, permission: &str) -> bool {
 }
 
 /// Each test starts real servers on ports the pool picked free just before: one at a time.
-static SERVERS: Mutex<()> = Mutex::new(());
+static SERVERS: Mutex<()> = Mutex::const_new(());
 
 struct Rig {
     adapter: Rc<dyn AgentAdapter>,
@@ -149,7 +149,7 @@ struct Rig {
 
 impl Rig {
     async fn new(tools: Rc<RecordingSessionTools>) -> Self {
-        let _turn = SERVERS.lock().unwrap_or_else(PoisonError::into_inner);
+        let _turn = SERVERS.lock().await;
         let fake = Rc::new(FakeOpenCode::default());
         let answering = fake.clone();
         let http = create_server(move |request, response| {

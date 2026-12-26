@@ -281,7 +281,7 @@ async fn imports_a_long_history_and_tells_the_tab_how_far_it_is() {
     let landed = messages(&log(&host, &thread_id));
     assert_eq!(landed.len(), 252, "every message landed, in order");
     assert_eq!(landed[251].text, "answer 125");
-    let progress = progress.borrow();
+    let progress = progress.take();
     assert_eq!(progress[0].phase, HistoryImportPhase::Reading, "the screen is up before the history is read");
     let importing: Vec<_> = progress.iter().filter(|step| step.phase == HistoryImportPhase::Importing).collect();
     assert!(importing.len() > 1, "progress moves during the import");

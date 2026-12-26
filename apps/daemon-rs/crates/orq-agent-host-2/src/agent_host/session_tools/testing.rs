@@ -236,7 +236,7 @@ pub struct RecordingSessionToolsOptions {
 
 /// A recording host over `chat_tools` (`None`: `test_chat_tools()`). Starts serialising the definitions, so it needs the runtime.
 pub fn recording_session_tools(chat_tools: Option<Rc<[AnyOrquesterTool]>>, options: RecordingSessionToolsOptions) -> Rc<RecordingSessionTools> {
-    let chat_tools: Rc<[AnyOrquesterTool]> = chat_tools.unwrap_or_else(|| test_chat_tools().into());
+    let chat_tools: Rc<[AnyOrquesterTool]> = chat_tools.unwrap_or_else(test_chat_tools);
     let instructions = options.instructions.unwrap_or_else(|| TEST_INSTRUCTIONS.to_owned());
     let known_names = Rc::new(chat_tools.iter().map(|tool| tool.name.clone()).collect());
     let entries = rt::spawn(async move { Ok(serialize_chat_tools(&chat_tools).await?.into()) });

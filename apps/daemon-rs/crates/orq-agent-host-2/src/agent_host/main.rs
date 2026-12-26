@@ -1132,7 +1132,9 @@ pub async fn start_agent_host(options: StartAgentHostOptions) -> Result<Rc<Agent
             {
                 let running = running.clone();
                 rt::spawn(async move {
-                    promise::after_microtasks(8).await;
+                    // The first step only leaves this stack.
+                    promise::after_microtasks(1).await;
+                    promise::tick().await;
                     running.open_thread_index();
                 })
                 .detach();

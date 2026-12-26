@@ -1651,11 +1651,8 @@ async fn lazy_recovery_restarts_from_the_persisted_cursor() {
     let before = h.query_options.borrow().len();
     h.send("two").await;
     assert!(h.has_session());
-    let options = h.query_options.borrow();
-    let resumed = options[before..].last().unwrap();
-    assert_eq!(resumed.resume.as_deref(), Some(NATIVE), "the new query must resume the native session");
-    assert_eq!(resumed.session_id, None);
-    drop(options);
+    let resumed = h.query_options.borrow()[before..].last().map(|options| (options.resume.clone(), options.session_id.clone()));
+    assert_eq!(resumed, Some((Some(NATIVE.to_owned()), None)), "the new query must resume the native session");
     h.close().await;
 }
 

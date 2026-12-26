@@ -7,7 +7,10 @@
 use super::*;
 use crate::agent_host::orchestration::testing::create_recording_logger;
 use rt::fs::{FileTime, WatchOptions, sync};
+use rt::http::RequestOptions;
 use rt::testing::{TempDir, temp_dir};
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
 
 /// No provider CLI on this host's PATH: the boot refresh must not probe the machine's real ones, whose probes outlived the test and wrote their temp
 /// dirs back into the removed appdir.
@@ -85,4 +88,75 @@ async fn refuses_to_boot_on_a_foreign_threads_file_it_cannot_read_or_parse_or_a_
         "ORQUESTER_AGENT_HOST_GENERATION must be a non-negative integer, not '-1'."
     );
     assert!(!sync::exists(&socket), "nothing was bound");
+}
+
+/// Reads what has reached `client` the moment the host starts opening its thread index (its complaint about a file that is no database).
+struct AnsweredBeforeIndex {
+    client: RefCell<UnixStream>,
+    answered: RefCell<Option<String>>,
+}
+impl AdapterLogger for AnsweredBeforeIndex {
+    fn debug(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
+    fn info(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
+    fn warn(&self, message: &str, _detail: Option<LogDetail<'_>>) {
+        if message == "agent-host: thread index is unusable; deleting and rebuilding it" {
+            let mut bytes = [0; 512];
+            let read = self.client.borrow_mut().read(&mut bytes).unwrap_or(0);
+            *self.answered.borrow_mut() = Some(String::from_utf8_lossy(&bytes[..read]).into_owned());
+        }
+    }
+    fn error(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
+}
+
+/// Not in the TS suite: opening the index is synchronous and grows with the history, so the health answer the gate released is on its way first.
+#[rt::test]
+async fn answers_the_health_request_the_gate_released_before_it_opens_the_thread_index() {
+    let appdir = temp_dir("agent-host-boot-");
+    let index_path = agent_chat_index_path(&appdir);
+    sync::mkdir(&path::dirname(&index_path), MkdirOptions::RECURSIVE).unwrap();
+    sync::write_file(&index_path, "not a database, however long this line may be".repeat(40)).unwrap();
+    let socket_path = path::join(&[&appdir, "h.sock"]);
+    // The adapters are acquired before the gate opens: this one takes until the test has its health request in.
+    let asked = Deferred::<()>::new();
+    let factory: AdapterFactory = {
+        let asked = asked.promise();
+        Rc::new(move |_| {
+            let asked = asked.clone();
+            Box::pin(async move {
+                asked.await;
+                Err(Error::new("no provider here"))
+            })
+        })
+    };
+    // The listener takes a connection only once the host is up: the client is swapped in then.
+    let (idle, _) = UnixStream::pair().unwrap();
+    let logger = Rc::new(AnsweredBeforeIndex { client: RefCell::new(idle), answered: RefCell::default() });
+    let host = start_agent_host(StartAgentHostOptions {
+        appdir: Some(appdir.to_string()),
+        env: Some(host_env(&appdir, &[(AGENT_HOST_ENV.socket, &socket_path)])),
+        logger: Some(logger.clone()),
+        adapter_factories: [(ADAPTER_IDS[0], factory)].into_iter().collect(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let token = sync::read_file_to_string(&agent_host_token_path(&appdir, 0)).unwrap();
+    let mut client = UnixStream::connect(&socket_path).unwrap();
+    write!(client, "GET /health HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\n\r\n", token.trim()).unwrap();
+    client.set_nonblocking(true).unwrap();
+    *logger.client.borrow_mut() = client;
+    // A stranger is refused without the gate, and taken after the first: once it is answered, the first waits on the gate.
+    let stranger = rt::http::request(RequestOptions { socket_path: Some(socket_path), path: Some("/health".to_owned()), ..Default::default() }).unwrap();
+    let refused = stranger.response();
+    stranger.end();
+    assert_eq!(refused.await.unwrap().status_code(), 401);
+    assert_eq!(*logger.answered.borrow(), None);
+    asked.resolve(());
+    host.ready.clone().await.unwrap();
+    while logger.answered.borrow().is_none() {
+        promise::tick().await;
+    }
+    let answered = logger.answered.borrow().clone().unwrap();
+    assert!(answered.starts_with("HTTP/1.1 200 "), "{answered:?}");
+    host.stop().await.unwrap();
 }
