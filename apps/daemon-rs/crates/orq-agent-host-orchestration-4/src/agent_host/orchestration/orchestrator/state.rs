@@ -471,6 +471,11 @@ impl Core {
         self.this.upgrade().expect("a borrowed core is alive")
     }
 
+    /// TS's `clock.now().getTime()`.
+    pub fn now_ms(&self) -> i64 {
+        self.clock.now().ms().unwrap_or(0)
+    }
+
     /// For a timer or a listener that must not keep the host alive.
     pub fn weak(&self) -> Weak<Core> {
         self.this.clone()
