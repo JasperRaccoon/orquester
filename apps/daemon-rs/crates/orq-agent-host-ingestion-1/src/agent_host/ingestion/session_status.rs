@@ -162,3 +162,8 @@ pub fn same_session_state(previous: &ThreadSessionState, next: &ThreadSessionSta
             (a, b) => a.is_none() && b.is_none(),
         }
 }
+
+// session-status.test.ts itself is ported in orq-agent-host-ingestion-2, with its harness.
+#[cfg(test)]
+#[path = "same_session_state_test.rs"]
+mod same_session_state_test;

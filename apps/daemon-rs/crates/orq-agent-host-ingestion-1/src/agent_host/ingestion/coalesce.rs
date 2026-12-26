@@ -47,10 +47,9 @@ pub fn coalesce_tool_updates(activities: &[Rc<ThreadActivityItem>]) -> Vec<Rc<Th
     let mut seen = HashSet::new();
     let mut latest = Vec::new();
     for activity in activities.iter().rev() {
-        if let Some(identity) = stable_tool_call_id(activity) {
-            if !seen.insert(coalesce_key(activity, identity)) {
-                continue;
-            }
+        // An older row of a call already kept.
+        if stable_tool_call_id(activity).is_some_and(|identity| !seen.insert(coalesce_key(activity, identity))) {
+            continue;
         }
         latest.push(activity.clone());
     }
@@ -190,3 +189,6 @@ pub fn project_snapshot_activities(activities: &[Rc<ThreadActivityItem>]) -> Vec
 #[cfg(test)]
 #[path = "coalesce_test.rs"]
 mod coalesce_test;
+#[cfg(test)]
+#[path = "coalesce_rows_test.rs"]
+mod coalesce_rows_test;
