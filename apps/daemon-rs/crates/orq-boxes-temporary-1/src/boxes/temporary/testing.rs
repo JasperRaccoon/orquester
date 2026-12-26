@@ -8,14 +8,16 @@ use super::tools::{TemporaryBoxClock, TemporaryBoxTimer};
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    BoxArch, BoxChannelKind, BoxDestroyedReason, BoxForwardSpec, BoxKind, BoxOs, BoxProviderId, BoxPurpose, BoxState, BoxSummary,
+    BoxArch, BoxChannelKind, BoxChannelSpec, BoxDestroyedReason, BoxForwardSpec, BoxKind, BoxOs, BoxProviderId, BoxPurpose, BoxState, BoxSummary,
 };
 use orq_boxes_1::boxes::contracts::{
-    BoxChannelHandler, BoxConnection, BoxForwardOutcome, BoxHub, BoxRawRequestHandler, BoxSetForwardsOptions, BoxWaitConnectedOptions,
+    BoxChannelHandler, BoxConnection, BoxForwardOutcome, BoxHub, BoxRawRequestHandler, BoxRequestContext, BoxSetForwardsOptions,
+    BoxWaitConnectedOptions,
 };
 use orq_boxes_client_1::boxes::testing::LocalBoxConnection;
+use orq_config_3::config_pkg::StoredBox;
 use rt::events::{Emitter, Subscription};
-use rt::net::{Server, Socket};
+use rt::net::{Server, ServerOptions, Socket, create_connection, create_server};
 use rt::{Error, LocalBoxFuture, Result};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -237,9 +239,74 @@ struct FakeListener {
 struct FakeForwardingState {
     project_box_id: String,
     connection: Rc<LocalBoxConnection>,
+    lists: Rc<RefCell<Vec<Vec<BoxForwardSpec>>>>,
+    refusing: Rc<RefCell<IndexMap<u16, String>>>,
     handler: RefCell<Option<BoxChannelHandler>>,
     listening: RefCell<IndexMap<u16, FakeListener>>,
     changes: Emitter<(String, bool)>,
+}
+impl FakeForwardingState {
+    async fn set_forwards(self: Rc<Self>, next: Vec<BoxForwardSpec>, options: BoxSetForwardsOptions) -> Result<Vec<BoxForwardOutcome>> {
+        self.lists.borrow_mut().push(next.clone());
+        if !self.connection.connected() {
+            return Ok(Vec::new());
+        }
+        let ports: Vec<u16> = self.listening.borrow().keys().copied().collect();
+        for port in ports {
+            if next.iter().any(|spec| spec.box_port == port) {
+                continue;
+            }
+            // Unlistened at once; connections already accepted go on (as a closed Go listener's do).
+            let unlistened = self.listening.borrow_mut().shift_remove(&port);
+            if let Some(listener) = unlistened {
+                listener.server.close().detach();
+            }
+        }
+        let mut outcomes = Vec::new();
+        for spec in &next {
+            let existing = self.listening.borrow().get(&spec.box_port).map(|listener| listener.target.clone());
+            let error = match existing {
+                Some(target) if *target.borrow() == spec.target && !options.relisten => continue,
+                Some(target) => {
+                    target.replace(spec.target.clone());
+                    None
+                }
+                None => self.listen(spec).await,
+            };
+            outcomes.push(BoxForwardOutcome { box_port: spec.box_port, error });
+        }
+        Ok(outcomes)
+    }
+
+    /// Listens for `spec`; why it could not, when it could not.
+    async fn listen(self: &Rc<Self>, spec: &BoxForwardSpec) -> Option<Error> {
+        let refused = self.refusing.borrow().get(&spec.box_port).cloned();
+        if let Some(code) = refused {
+            return Some(Error::new(format!("listen 127.0.0.1:{}: refused", spec.box_port)).with_code(code));
+        }
+        let target = Rc::new(RefCell::new(spec.target.clone()));
+        let (state, current, box_port) = (self.clone(), target.clone(), spec.box_port);
+        let server = create_server(ServerOptions::default(), move |socket| {
+            let spec = BoxForwardSpec { box_port, target: current.borrow().clone() };
+            state.channel(&state.project_box_id, &spec, socket);
+        });
+        if let Err(error) = server.listen((box_port, "127.0.0.1")).await {
+            return Some(error);
+        }
+        self.listening.borrow_mut().insert(box_port, FakeListener { server, target });
+        None
+    }
+
+    /// Hands `socket` to the `host-tcp` handler as a channel box `box_id` opened.
+    fn channel(&self, box_id: &str, spec: &BoxForwardSpec, socket: &Socket) {
+        let handler = self.handler.borrow().clone();
+        let Some(handler) = handler else { return socket.destroy() };
+        let context = BoxRequestContext { box_id: box_id.to_owned(), record: Rc::new(StoredBox { id: box_id.to_owned(), ..Default::default() }) };
+        let spec = BoxChannelSpec::HostTcp { target: spec.target.clone(), box_port: spec.box_port };
+        if let Err(error) = handler(context, spec, socket.clone().into()) {
+            rt::tick::uncaught(&error);
+        }
+    }
 }
 
 /// The hub as a box project's forwards see it, with the project box played on this machine: `set_forwards` listens for real on
@@ -262,20 +329,55 @@ pub struct FakeForwardingHub {
 impl FakeForwardingHub {
     /// `new FakeForwardingHub(projectBoxId, connection)`.
     pub fn new(project_box_id: &str, connection: Rc<LocalBoxConnection>) -> Rc<Self> {
-        todo!()
+        let state = Rc::new(FakeForwardingState {
+            project_box_id: project_box_id.to_owned(),
+            connection: connection.clone(),
+            lists: Rc::default(),
+            refusing: Rc::default(),
+            handler: RefCell::default(),
+            listening: RefCell::default(),
+            changes: Emitter::new(),
+        });
+        let setting = state.clone();
+        Rc::new(Self {
+            project_box_id: project_box_id.to_owned(),
+            connection,
+            lists: state.lists.clone(),
+            refusing: state.refusing.clone(),
+            set_forwards: RefCell::new(Rc::new(move |_, next, options| Box::pin(setting.clone().set_forwards(next, options)))),
+            state,
+        })
     }
     /// TS `drop`: the link drops, and the box's listeners close with it (orq-agent's belong to their link).
     pub fn drop_link(&self) {
-        todo!()
+        self.connection.set_connected(false);
+        self.close();
+        self.state.changes.emit(&(self.project_box_id.clone(), false));
     }
     /// The box is back: it listens on the welcome's list (the last one set), telling no one what failed, then the hub says it is
     /// connected.
     pub async fn welcome(&self) {
-        todo!()
+        self.connection.set_connected(true);
+        let list = self.lists.borrow().last().cloned().unwrap_or_default();
+        for spec in &list {
+            self.state.listen(spec).await;
+        }
+        self.state.changes.emit(&(self.project_box_id.clone(), true));
     }
     /// A `host-tcp` channel opened by box `box_id` (any box, any target): the socket the box side reads and writes.
     pub async fn open_as(&self, box_id: &str, spec: BoxForwardSpec) -> Result<Socket> {
-        todo!()
+        let opened: Rc<RefCell<Option<Server>>> = Rc::default();
+        let (state, id, once) = (self.state.clone(), box_id.to_owned(), opened.clone());
+        let server = create_server(ServerOptions::default(), move |socket| {
+            let server = once.borrow_mut().take();
+            if let Some(server) = server {
+                server.close().detach();
+            }
+            state.channel(&id, &spec, socket);
+        });
+        opened.replace(Some(server.clone()));
+        server.listen((0, "127.0.0.1")).await?;
+        Ok(create_connection((server.port(), "127.0.0.1")))
     }
     /// Ports listened on now.
     pub fn ports(&self) -> Vec<u16> {
@@ -283,7 +385,10 @@ impl FakeForwardingHub {
     }
     /// Stop every listener.
     pub fn close(&self) {
-        todo!()
+        let listening = self.state.listening.take();
+        for listener in listening.into_values() {
+            listener.server.close().detach();
+        }
     }
 }
 #[async_trait(?Send)]
