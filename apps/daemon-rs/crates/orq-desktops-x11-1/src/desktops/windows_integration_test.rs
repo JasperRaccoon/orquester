@@ -36,10 +36,14 @@ async fn wait_until<T: Clone + 'static>(subscribe: impl FnOnce(Rc<dyn Fn()>) -> 
     value.unwrap_or_else(|| panic!("timed out waiting for {label}"))
 }
 
+/// A snapshot that fits and that the tracker has told: one still behind its debounce could change back untold, and the next wait
+/// would then hear nothing.
 async fn wait_for_snapshot(tracker: &Rc<DesktopWindowTracker>, predicate: impl Fn(&DesktopWindowSnapshot) -> bool + 'static, label: &str) -> DesktopWindowSnapshot {
     let watched = tracker.clone();
     let subscribe = |check: Rc<dyn Fn()>| vec![tracker.events().change.on(move |_| check())];
-    wait_until(subscribe, move || Some(watched.snapshot()).filter(|snapshot| predicate(snapshot)), label).await
+    let told = move |snapshot: &DesktopWindowSnapshot| predicate(snapshot) && *watched.last_emitted.borrow() == json::stringify(snapshot);
+    let watched = tracker.clone();
+    wait_until(subscribe, move || Some(watched.snapshot()).filter(|snapshot| told(snapshot)), label).await
 }
 
 /// The emitter's next event, listening from now on.
@@ -334,9 +338,9 @@ async fn activate_switches_the_active_window() {
 #[rt::test]
 async fn maximize_toggles() {
     let Some(t) = two_xterms().await else { return };
-    for maximized in [true, false] {
+    for (maximized, label) in [(true, "maximized"), (false, "restored")] {
         t.tracker.action(&t.first, DesktopWindowAction::Maximize).await.unwrap();
-        wait_for_snapshot(&t.tracker, is_maximized(&t.first, maximized), "maximized, then restored").await;
+        wait_for_snapshot(&t.tracker, is_maximized(&t.first, maximized), label).await;
     }
     t.end().await;
 }
