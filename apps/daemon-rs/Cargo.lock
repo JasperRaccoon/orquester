@@ -2820,6 +2820,8 @@ dependencies = [
 name = "orq-contracts-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-boxes-1",
