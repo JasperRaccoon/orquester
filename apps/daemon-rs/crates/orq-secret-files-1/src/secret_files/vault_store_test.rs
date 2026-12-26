@@ -27,10 +27,10 @@ fn sorted<S: AsRef<str>>(mut names: Vec<S>) -> Vec<S> {
 struct Logs(RefCell<Vec<String>>);
 impl Logger for Logs {
     fn warn(&self, line: &str) {
-        self.0.borrow_mut().push(line.into());
+        self.0.borrow_mut().push(format!("W {line}"));
     }
     fn error(&self, line: &str) {
-        self.0.borrow_mut().push(line.into());
+        self.0.borrow_mut().push(format!("E {line}"));
     }
 }
 
@@ -574,4 +574,118 @@ async fn load_tightens_modes_and_clears_leftovers() {
     assert_eq!(mode(&h.blobs).await, 0o700);
     assert_eq!(h.blob_names().await, sorted(vec!["README".to_string(), sha(SECRET)]), "only our own temp file is removed");
     assert!(!h.logs.0.borrow().iter().any(|line| line.contains(SECRET) || line.contains(&sha(SECRET))));
+}
+
+/// Not in the TS suite: every text a user or the log gets, as TS words it.
+#[rt::test]
+async fn messages_and_log_lines() {
+    let h = Harness::new().await;
+    let logged = |h: &Harness| h.logs.0.take().into_iter().map(|line| line.replace(&h.dir, "DIR")).collect::<Vec<_>>();
+    // Content nothing points at, so that a load after a move-aside has something not to sweep.
+    fs::write_file(&path::join(&[&h.blobs, &sha("x")]), "x").await.unwrap();
+    let clock = h.clock.get();
+    let mut asides = vec![];
+    for (index, why) in [
+        ("{ nope", "not valid JSON"),
+        ("\u{FEFF}{}", "not valid JSON"),
+        ("[]", "Not a version-1 secret vaults file (the file: Expected object, received array)"),
+        ("null", "Not a version-1 secret vaults file (the file: Expected object, received null)"),
+        (r#"{"version":2}"#, "Not a version-1 secret vaults file (version: Invalid literal value, expected 1)"),
+        (r#"{"vaults":3}"#, "Not a version-1 secret vaults file (vaults: Expected array, received number)"),
+    ] {
+        fs::write_file(&h.index, index).await.unwrap();
+        // The same moment for every one of them: from the second on, the name is taken.
+        h.clock.set(clock);
+        h.open().await;
+        let known = std::mem::replace(&mut asides, h.moved_aside().await);
+        let aside = asides.iter().find(|name| !known.contains(name)).unwrap();
+        let rest = aside.strip_prefix("vaults.json.corrupt-2026-10-19T10-00-01-000Z").unwrap_or_else(|| panic!("{aside}"));
+        assert!(if known.is_empty() { rest.is_empty() } else { re!("^-[0-9a-f]{8}$").test(rest) }, "{aside}");
+        assert_eq!(logged(&h), [format!("W vaults.json is corrupt ({why}); moved it to DIR/{aside} and started with no vaults.")]);
+    }
+    // An index beside a moved-aside one: the unused content stays, and the log says so.
+    fs::write_file(&h.index, r#"{"vaults":[{"workspace":"x"},5],"z":1,"7":2}"#).await.unwrap();
+    let store = h.open().await;
+    assert_eq!(
+        logged(&h),
+        [
+            "W vaults.json: 2 vault(s) this build cannot read (malformed, a newer shape, or a repeated workspace and repo) are not \
+             listed; they stay in the file untouched, and so does their content.",
+            "W Not deleting unused secret file content while a moved-aside vaults.json exists in DIR; restore or delete it to let the \
+             vault clean up.",
+        ]
+    );
+
+    let refused = |mutate: VaultMutate| {
+        let store = store.clone();
+        async move { store.update(WS, RK, mutate).await.unwrap_err().message().to_string() }
+    };
+    let file = |versions| VaultFileRecord { path: "a".into(), versions, extra: Map::new() };
+    let clone = |project: &str, baselines| {
+        IndexMap::from([(project.to_string(), VaultCloneRecord { baselines, ..Default::default() })])
+    };
+    let forged = VaultFileVersion {
+        id: "v_12345678".into(),
+        sha256: sha("never stored"),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+        updated_by: copy_updated_by(&user()),
+        extra: Map::new(),
+    };
+    for (next, message) in [
+        (VaultRecord { workspace: "q".into(), ..empty() }, "A vault update may not change the vault's workspace or repo."),
+        (
+            VaultRecord { excluded: vec!["/x".into()], ..empty() },
+            "The vault record is invalid (excluded.0: The path must be relative to the project folder.).",
+        ),
+        (VaultRecord { clones: clone("", IndexMap::new()), ..empty() }, "The vault record is invalid (clones.: not a project path)."),
+        (
+            VaultRecord { clones: clone("/p", IndexMap::from([("a".into(), "z".into())])), ..empty() },
+            "The vault record is invalid (clones./p: not a vault version id).",
+        ),
+        (
+            VaultRecord { files: vec![file(vec![])], ..empty() },
+            "The vault record is invalid (files.0.versions: Array must contain at least 1 element(s)).",
+        ),
+        (VaultRecord { files: vec![file(vec![forged])], ..empty() }, "A version points at content the vault does not have."),
+    ] {
+        assert_eq!(refused(change(move |_| Some(next))).await, message);
+    }
+    let elsewhere = store.update("a/b", RK, change(|_| None)).await.unwrap_err();
+    assert_eq!(elsewhere.message(), "Not a vault's workspace and repo.");
+    assert_eq!(elsewhere.code(), Some("SECRET_FILES_ERROR"));
+    assert_eq!(elsewhere.name(), "SecretVaultStoreError");
+
+    // The transaction outlives its update, but stores nothing any more.
+    let kept: Rc<RefCell<Option<Rc<dyn VaultTransaction>>>> = Rc::default();
+    let keep = kept.clone();
+    let record = store.update(
+        WS,
+        RK,
+        Box::new(move |_, tx| {
+            *keep.borrow_mut() = Some(tx);
+            Box::pin(async { Ok(Some(empty())) })
+        }),
+    );
+    record.await.unwrap();
+    let late = kept.take().unwrap().put_content(b"late", &user()).await.unwrap_err();
+    assert_eq!(late.message(), "The vault update is already over.");
+    assert_eq!(store.read_content(&sha("late")).await.unwrap_err().message(), "The stored content could not be read (ENOENT).");
+    assert_eq!(store.read_content("x").await.unwrap_err().message(), "Not a stored content id.");
+    // What was there and not understood is still there, in JS's key order.
+    let index = json::parse(&text(&h.index).await).unwrap();
+    assert_eq!(index.as_object().unwrap().keys().collect::<Vec<_>>(), ["7", "version", "vaults", "z"]);
+    assert_eq!(index["vaults"].as_array().unwrap()[1..], [json!({ "workspace": "x" }), json!(5)]);
+    assert!(logged(&h).is_empty());
+
+    // An index that cannot be read.
+    fs::unlink(&h.index).await.unwrap();
+    fs::mkdir(&h.index, MkdirOptions::new()).await.unwrap();
+    let blocked = h.open().await;
+    assert_eq!(logged(&h), ["E vaults.json could not be read (EISDIR). Secret files are read-only until it is fixed and the daemon restarts."]);
+    let error = blocked.update(WS, RK, change(|_| None)).await.unwrap_err();
+    assert_eq!(
+        error.message(),
+        "Secret files are read-only: vaults.json could not be read (EISDIR). Nothing is saved until it is fixed and the daemon restarts."
+    );
+    assert_eq!(error.code(), Some("SECRET_FILES_UNAVAILABLE"));
 }

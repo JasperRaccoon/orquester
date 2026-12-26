@@ -627,6 +627,22 @@ fn parse_refuses_other_text() {
     assert_eq!(parse_env(&[0x41, 0x3d, 0xff, 0xfe, 0x0a]), None, "invalid UTF-8");
 }
 
+/// Not in the TS suite: the text is scanned as bytes here, as UTF-16 units there. Expected values are what TS answers.
+#[test]
+fn parse_reads_other_scripts_and_odd_blanks() {
+    assert_eq!(
+        env_of("A=\"\\é\\日x\\😀\" # ñ\nB=é\u{a0}\nC=x\u{a0}#y\nD=\u{3000}z #\u{3000}\n"),
+        Some(json!({ "A": "\\é\\日x\\😀", "B": "é", "C": "x\u{a0}#y", "D": "z" }))
+    );
+    assert_eq!(env_of("export A=1\nexport\t=2\n"), Some(json!({ "A": "1", "export": "2" })));
+    assert_eq!(env_of("  export  export=1"), Some(json!({ "export": "1" })));
+    assert_eq!(env_of("A=1\u{2028}B=2\n"), Some(json!({ "A": "1\u{2028}B=2" })));
+    assert_eq!(env_of("A=\r1\nB=\"b\"\r\n"), Some(json!({ "A": "1", "B": "b" })));
+    for text in ["A='é'\u{a0}\n", "A=\"x\\", "A=\"x\\\"", "export", "\u{FEFF}\u{FEFF}A=1", "É=1", "A\r=1"] {
+        assert_eq!(env_of(text), None, "{text:?}");
+    }
+}
+
 // compareContents
 
 /// compareContents reports a missing side
