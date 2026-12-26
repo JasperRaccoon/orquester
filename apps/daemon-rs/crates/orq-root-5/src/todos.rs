@@ -1,10 +1,11 @@
 //! Port of apps/daemon/src/todos.ts
 use indexmap::IndexMap;
-use orq_config_3::config_pkg::TodoRecord;
+use orq_config_3::config_pkg::{TodoRecord, TodoScope, TodosConfig, parse_todos_config};
 use rt::console::{Logger, console};
 use rt::events::Emitter;
+use rt::fs::{self, MkdirOptions};
 use rt::json::{Map, Value};
-use rt::{ErrorClass, Promise, Result};
+use rt::{ErrorClass, Promise, Result, date, path, str16};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -80,12 +81,59 @@ impl TodoListManager {
 
     /// Reads the index. A corrupt or unreadable one is logged and leaves the map as it was, and the file untouched.
     pub async fn load(&self) {
-        todo!()
+        let read = async { parse_todos_config(&rt::json::parse(&fs::read_file_to_string(&self.index_path).await?)?) };
+        match read.await {
+            Ok(parsed) => {
+                let records = parsed.todos.into_iter().map(|record| (record.id.clone(), Rc::new(RefCell::new(record))));
+                *self.todos.borrow_mut() = records.collect();
+            }
+            // Corrupt/unreadable: keep the map empty but DON'T overwrite the file.
+            Err(error) if error.code() != Some("ENOENT") => self.logger.warn(&format!("Failed to read todos index: {error}")),
+            Err(_) => {}
+        }
+    }
+
+    /// Write the index. Serialized: overlapping changes (an agent's toggles, a UI edit) each queue one write behind the previous, which
+    /// reads the map when it starts.
+    fn persist(self: &Rc<Self>) -> Promise<()> {
+        let (this, previous) = (self.clone(), self.writing.borrow().clone());
+        let next = rt::spawn(async move {
+            previous.await;
+            if let Err(error) = this.write_index().await {
+                // TS writes this one to `console`, the logger the daemon passes.
+                this.logger.error(&format!("Failed to persist todos index {error:?}"));
+            }
+        });
+        *self.writing.borrow_mut() = next.clone();
+        next
+    }
+
+    async fn write_index(&self) -> Result<()> {
+        let tmp_path = format!("{}.tmp", self.index_path);
+        fs::mkdir(&path::dirname(&self.index_path), MkdirOptions::RECURSIVE).await?;
+        let data = TodosConfig { version: 1, todos: self.todos.borrow().values().map(|record| record.borrow().clone()).collect() };
+        fs::write_file(&tmp_path, format!("{}\n", rt::json::stringify_pretty(&data, 2))).await?;
+        fs::rename(&tmp_path, &self.index_path).await
+    }
+
+    /// Persists, then tells `event` of `records` as they are by then, whether or not the caller still waits.
+    fn persist_and_emit(self: &Rc<Self>, event: &Emitter<TodoRecord>, records: Vec<SharedRecord>) -> Promise<()> {
+        let (written, event) = (self.persist(), event.clone());
+        rt::spawn(async move {
+            written.await;
+            for record in records {
+                let record = record.borrow().clone();
+                event.emit(&record);
+            }
+        })
     }
 
     /// The lists of one workspace (`scope` "workspace", its name) or project ("project", its path), oldest first.
     pub fn list(&self, scope: &str, ref_key: &str) -> Vec<TodoRecord> {
-        todo!()
+        let mut listed: Vec<TodoRecord> = self.todos.borrow().values().map(|record| record.borrow().clone()).collect();
+        listed.retain(|record| record.scope.as_str() == scope && record.ref_key == ref_key);
+        rt::sort::sort_by(&mut listed, |a, b| str16::compare(&a.created_at, &b.created_at).then_with(|| str16::compare(&a.id, &b.id)));
+        listed
     }
 
     /// The list, as it is now.
@@ -95,26 +143,89 @@ impl TodoListManager {
 
     /// A new, empty list; "Untitled" without a name. 400 [`TodoError`] on an unknown scope or an empty `ref_key`.
     pub async fn create(self: &Rc<Self>, scope: &str, ref_key: &str, name: Option<&str>) -> Result<TodoRecord> {
-        todo!()
+        let scope = TodoScope::from_name(scope).ok_or_else(|| TodoError::new(400, "invalid scope"))?;
+        if ref_key.is_empty() {
+            return Err(TodoError::new(400, "refKey required").into());
+        }
+        let now = date::now_iso();
+        let record = TodoRecord {
+            id: rt::crypto::random_uuid(),
+            name: list_name(name.unwrap_or_default()),
+            scope,
+            ref_key: ref_key.into(),
+            body: String::new(),
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        let id = record.id.clone();
+        let record = Rc::new(RefCell::new(record));
+        self.todos.borrow_mut().insert(id, record.clone());
+        self.persist_and_emit(&self.lifecycle.created, vec![record.clone()]).await;
+        let created = record.borrow().clone();
+        Ok(created)
     }
 
     /// Changes a list. 404 [`TodoError`] when there is none.
     pub async fn update(self: &Rc<Self>, id: &str, patch: TodoPatch) -> Result<TodoRecord> {
-        todo!()
+        let record = self.todos.borrow().get(id).cloned().ok_or_else(|| TodoError::new(404, "todo not found"))?;
+        {
+            let mut record = record.borrow_mut();
+            if let Some(name) = patch.name {
+                record.name = list_name(&name);
+            }
+            if let Some(body) = patch.body {
+                record.body = body;
+            }
+            record.updated_at = date::now_iso();
+        }
+        self.persist_and_emit(&self.lifecycle.updated, vec![record.clone()]).await;
+        let updated = record.borrow().clone();
+        Ok(updated)
     }
 
     /// Removes a list. 404 [`TodoError`] when there is none.
     pub async fn delete(self: &Rc<Self>, id: &str) -> Result<()> {
-        todo!()
+        let record = self.todos.borrow_mut().shift_remove(id).ok_or_else(|| TodoError::new(404, "todo not found"))?;
+        self.persist_and_emit(&self.lifecycle.deleted, vec![record]).await;
+        Ok(())
     }
 
     /// Removes the lists of the project at `path`.
     pub async fn delete_by_project_path(self: &Rc<Self>, path: &str) {
-        todo!()
+        self.delete_where(|todo| todo.scope == TodoScope::Project && todo.ref_key == path).await;
+    }
+
+    async fn delete_where(self: &Rc<Self>, matches: impl Fn(&TodoRecord) -> bool) {
+        let mut removed = Vec::new();
+        self.todos.borrow_mut().retain(|_, record| {
+            let gone = matches(&record.borrow());
+            if gone {
+                removed.push(record.clone());
+            }
+            !gone
+        });
+        if !removed.is_empty() {
+            self.persist_and_emit(&self.lifecycle.deleted, removed).await;
+        }
     }
 
     /// Removes the lists of the workspace `name` and of every project in it.
     pub async fn delete_by_workspace(self: &Rc<Self>, name: &str, workspace_path: &str) {
-        todo!()
+        let prefix = format!("{workspace_path}/");
+        self.delete_where(|todo| match todo.scope {
+            TodoScope::Workspace => todo.ref_key == name,
+            TodoScope::Project => todo.ref_key == workspace_path || todo.ref_key.starts_with(&prefix),
+        })
+        .await;
     }
 }
+
+/// `name?.trim() || "Untitled"`.
+fn list_name(name: &str) -> String {
+    let name = str16::trim(name);
+    if name.is_empty() { "Untitled".into() } else { name.into() }
+}
+
+#[cfg(test)]
+#[path = "todos_test.rs"]
+mod todos_test;

@@ -4,11 +4,14 @@
 //! is a `.ts` file loaded with tsx registered; here it is an async function run on a thread with an event loop of its own, so it can use
 //! everything `rt` offers. Messages are moved between the threads instead of cloned.
 use rt::events::Emitter;
-use rt::{Error, Promise, Result};
+use rt::{Deferred, Env, Error, Promise, Result};
+use std::any::Any;
 use std::future::Future;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::Arc;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::Notify;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// What the thread tells its owner.
 enum WorkerEvent<Reply> {
@@ -42,9 +45,11 @@ struct WorkerInner<Request, Reply> {
     exit: Emitter<i64>,
     inbox: UnboundedSender<Request>,
     /// Wakes the thread to drop its module at its next wait.
-    stop: Arc<tokio::sync::Notify>,
+    stop: Arc<Notify>,
+    /// `terminate` was called: nothing more is delivered but `exit`.
+    terminated: Deferred<()>,
     /// The exit code, once the worker ended.
-    ended: rt::Deferred<i64>,
+    ended: Deferred<i64>,
 }
 impl<Request, Reply> Clone for Worker<Request, Reply> {
     fn clone(&self) -> Self {
@@ -71,7 +76,9 @@ impl<Request: Send + 'static, Reply: Send + 'static> Worker<Request, Reply> {
     /// Ends the worker: nothing it still posts is delivered, `exit` comes with code 1, and the promise answers the exit code. A module
     /// that is computing is not interrupted (Node ends it there); its thread ends at its next wait.
     pub fn terminate(&self) -> Promise<i64> {
-        todo!()
+        self.0.terminated.resolve(());
+        self.0.stop.notify_one();
+        self.0.ended.promise()
     }
     /// No effect: a thread never keeps the daemon alive.
     pub fn ref_(&self) {}
@@ -87,5 +94,93 @@ where
     Reply: Send + 'static,
     F: Future<Output = Result<()>> + 'static,
 {
-    todo!()
+    let (inbox, requests) = unbounded_channel();
+    let (outbox, events) = unbounded_channel();
+    let worker = Worker(Rc::new(WorkerInner {
+        message: Emitter::new(),
+        error: Emitter::new(),
+        exit: Emitter::new(),
+        inbox,
+        stop: Arc::new(Notify::new()),
+        terminated: Deferred::new(),
+        ended: Deferred::new(),
+    }));
+    let (stop, env, posted) = (worker.0.stop.clone(), rt::env::all(), outbox.clone());
+    let run = move || {
+        adopt_env(env);
+        let port = WorkerPort { inbox: requests, outbox: posted.clone() };
+        let ran = catch_unwind(AssertUnwindSafe(|| {
+            rt::runtime::run(async move {
+                tokio::select! {
+                    biased;
+                    () = stop.notified() => Ok(()),
+                    ended = module(port) => ended,
+                }
+            })
+        }));
+        end(&posted, ran.unwrap_or_else(|panic| Err(Error::new(panic_text(&*panic)))));
+    };
+    if let Err(error) = std::thread::Builder::new().name("ts-worker".to_owned()).stack_size(STACK_BYTES).spawn(run) {
+        end(&outbox, Err(Error::node("Error", "ERR_WORKER_INIT_FAILED", format!("Worker initialization failure: {error}"))));
+    }
+    tokio::task::spawn_local(deliver(worker.0.clone(), events));
+    worker
 }
+
+/// Node's default for a worker thread (`resourceLimits.stackSizeMb`).
+const STACK_BYTES: usize = 4 * 1024 * 1024;
+
+/// A worker starts with a copy of its owner's `process.env`.
+fn adopt_env(env: Env) {
+    for name in rt::env::all().into_keys() {
+        rt::env::delete(&name);
+    }
+    for (name, value) in env {
+        rt::env::set(name, value);
+    }
+}
+
+/// The last events of a worker: its error, if any, and its exit.
+fn end<Reply>(outbox: &UnboundedSender<WorkerEvent<Reply>>, ran: Result<()>) {
+    let code = i64::from(ran.is_err());
+    if let Err(error) = ran {
+        let _ = outbox.send(WorkerEvent::Error(error));
+    }
+    let _ = outbox.send(WorkerEvent::Exit(code));
+}
+
+fn panic_text(panic: &(dyn Any + Send)) -> String {
+    let text = panic.downcast_ref::<&str>().map(|text| (*text).to_owned()).or_else(|| panic.downcast_ref::<String>().cloned());
+    text.unwrap_or_else(|| "the worker panicked".to_owned())
+}
+
+/// Emits what the thread sends, on the owner's loop, up to `exit`.
+async fn deliver<Request, Reply: 'static>(worker: Rc<WorkerInner<Request, Reply>>, mut events: UnboundedReceiver<WorkerEvent<Reply>>) {
+    let terminated = worker.terminated.promise();
+    let code = loop {
+        let event = tokio::select! {
+            biased;
+            () = terminated.clone() => break 1,
+            event = events.recv() => event,
+        };
+        match event {
+            Some(WorkerEvent::Message(reply)) => {
+                worker.message.emit(&reply);
+            }
+            Some(WorkerEvent::Error(error)) => {
+                if !worker.error.emit(&error) {
+                    rt::tick::uncaught(&error);
+                }
+            }
+            Some(WorkerEvent::Exit(code)) => break code,
+            None => break 1,
+        }
+    };
+    drop(events);
+    worker.exit.emit(&code);
+    worker.ended.resolve(code);
+}
+
+#[cfg(test)]
+#[path = "ts_worker_test.rs"]
+mod ts_worker_test;

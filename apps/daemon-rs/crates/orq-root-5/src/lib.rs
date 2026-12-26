@@ -17,3 +17,7 @@ pub mod ts_worker_test_fixture;
 pub mod upload_stream;
 pub mod url_watcher;
 pub mod usage;
+
+#[cfg(test)]
+#[path = "mcp/result_test.rs"]
+mod result_test;

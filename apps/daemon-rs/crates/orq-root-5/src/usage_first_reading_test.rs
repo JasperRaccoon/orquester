@@ -1,0 +1,35 @@
+//! Port of apps/daemon/src/usage-first-reading.test.ts
+use super::*;
+use orq_api_5::api_pkg::UsageWindow;
+
+/// "whenFirstReading waits for the first reading after start, and is bounded"
+#[rt::test(paused)]
+async fn when_first_reading_waits_for_the_first_reading_and_is_bounded() {
+    let gate = Deferred::<()>::new();
+    let release = gate.clone();
+    let service = UsageService::new(UsageServiceDeps {
+        fetch_claude: Rc::new(move || {
+            let gate = gate.promise();
+            Box::pin(async move {
+                gate.await;
+                let session = Some(UsageWindow { percent: 7.0, ..Default::default() });
+                Ok(Some(AgentUsage { id: "claude".into(), available: true, session, ..Default::default() }))
+            })
+        }),
+        read_codex: Rc::new(|| Box::pin(async { Ok(None) })),
+        read_grok: None,
+        get_prefs: Rc::new(|| Box::pin(async { Ok(default_prefs()) })),
+    });
+    // Nothing reads yet: only the bound ends this.
+    service.when_first_reading(5).await;
+    service.start();
+    let waited = service.clone();
+    let waiting = rt::spawn(async move { waited.when_first_reading(60_000).await });
+    rt::promise::after_microtasks(5).await;
+    assert!(!waiting.is_settled());
+    release.resolve(());
+    waiting.await;
+    let reading = service.snapshot(false).await;
+    assert_eq!(reading.agents[0].session.as_ref().map(|session| session.percent), Some(7.0));
+    service.stop();
+}
