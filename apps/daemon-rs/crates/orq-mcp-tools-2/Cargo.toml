@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
+futures.workspace = true
 indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -20,6 +21,8 @@ orq-mcp-catalog-1.workspace = true
 orq-session-tools-1.workspace = true
 
 [dev-dependencies]
+orq-config-1.workspace = true
+orq-mcp-3.workspace = true
 
 [lints]
 workspace = true
