@@ -244,3 +244,45 @@ async fn a_dead_daemon_answers_the_restart_message_and_a_cancel_the_cancelled_on
     server.close_all_connections();
     let _ = closed.await;
 }
+
+#[rt::test]
+async fn a_daemons_answer_is_the_result_and_its_refusals_and_odd_fields_cost_no_more_than_themselves() {
+    let dir = rt::testing::temp_dir("session-tools-answers-");
+    let socket_path = dir.join("daemon.sock");
+    let reply: Rc<RefCell<(i64, String)>> = Rc::default();
+    let replying = reply.clone();
+    let server = rt::http::create_server(move |_, res| {
+        let (status, body) = replying.borrow().clone();
+        res.write_head(status, HttpHeaders::from([("content-type", "application/json")])).unwrap();
+        res.end_with(body);
+    });
+    server.listen(socket_path.as_str()).await.unwrap();
+    let forward = create_daemon_forwarder(self::forwarder::DaemonForwarderOptions { socket_path: Rc::new(move || socket_path.clone()), token: "t".into() });
+    let refused = |code: &str, message: &str| json::stringify(&error_result(code, message));
+    let no_result = refused("INTERNAL", "The daemon answered with no result.");
+    let restarting = json::stringify(&orq_session_tools_1::session_tools::results::daemon_unavailable_result());
+    let huge = format!(r#"{{"content":[],"x":"{}"}}"#, "x".repeat(32 * 1024 * 1024));
+    let whole = r#"{"content":[{"type":"text","text":"hi"}],"structuredContent":{"a":1},"isError":false,"later":[1]}"#;
+    let odd = r#"{"content":[{"type":"from_the_future"},{"type":"text","text":"hi"},7],"structuredContent":[1],"isError":"no","_meta":3}"#;
+    for (status, body, expected) in [
+        (200, whole, whole.to_owned()),
+        (200, odd, r#"{"content":[{"type":"text","text":"hi"}]}"#.to_owned()),
+        (200, r#"{"content":"hi"}"#, no_result.clone()),
+        (200, "[]", no_result.clone()),
+        (200, "not json", no_result),
+        (200, &huge, refused("RESULT_TOO_LARGE", "The tool's result was too large to return.")),
+        (404, r#"{"code":7}"#, refused("THREAD_NOT_FOUND", "The daemon refused the call (HTTP 404).")),
+        (401, "", refused("UNAUTHORIZED", "The daemon refused the call (HTTP 401).")),
+        (500, "null", refused("UNAVAILABLE", "The daemon refused the call (HTTP 500).")),
+        (409, r#"{"code":"BUSY","message":"Later."}"#, refused("BUSY", "Later.")),
+        (503, r#"{"code":"BUSY","message":"Later."}"#, restarting),
+    ] {
+        reply.replace((status, body.to_owned()));
+        let call = SessionToolCallRequest { thread_id: "t".into(), call_id: "c".into(), name: "echo".into(), arguments: None };
+        let result = forward(call, AbortSignal::never()).await;
+        assert_eq!(json::stringify(&result), expected, "HTTP {status} {}", str16::slice(body, 0, 80));
+    }
+    let closed = server.close();
+    server.close_all_connections();
+    let _ = closed.await;
+}

@@ -436,11 +436,12 @@ impl From<Rc<PreparedSessionTools>> for ReadTools {
 fn get<T: Clone>(map: &RefCell<IndexMap<String, T>>, key: &str) -> Option<T> {
     map.borrow().get(key).cloned()
 }
+/// The old value (a session's listener may own anything) is dropped out of the borrow, as in [`delete`].
 fn set<T>(map: &RefCell<IndexMap<String, T>>, key: &str, value: T) {
-    map.borrow_mut().insert(key.to_owned(), value);
+    let _old = map.borrow_mut().insert(key.to_owned(), value);
 }
 fn delete<T>(map: &RefCell<IndexMap<String, T>>, key: &str) {
-    map.borrow_mut().shift_remove(key);
+    let _old = map.borrow_mut().shift_remove(key);
 }
 
 type EndpointPromise = Promise<Result<Rc<SessionToolsEndpoint>>>;
@@ -1052,7 +1053,7 @@ impl Host {
         }
         self.credentials.revoke_all();
         self.abort_where(|_| true);
-        self.launched.borrow_mut().clear();
+        self.launched.take();
         self.desired.borrow_mut().clear();
         self.desired_launch_key.borrow_mut().clear();
         self.forced.borrow_mut().clear();

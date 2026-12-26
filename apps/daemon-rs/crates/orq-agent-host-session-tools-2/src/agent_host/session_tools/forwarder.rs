@@ -114,9 +114,21 @@ fn result_of(status: u16, body: &str) -> CallToolResult {
     }
     json::parse(body)
         .ok()
-        .filter(|parsed| parsed.get("content").is_some_and(Value::is_array))
-        .and_then(|parsed| json::from_value(parsed).ok())
+        .and_then(call_tool_result)
         .unwrap_or_else(|| error_result("INTERNAL", "The daemon answered with no result."))
+}
+
+/// A `CallToolResult`: any object with a `content` array. TS only casts it, so an odd field or block costs itself, never the result.
+fn call_tool_result(mut parsed: Value) -> Option<CallToolResult> {
+    let fields = parsed.as_object_mut()?;
+    let blocks = std::mem::take(fields.get_mut("content")?.as_array_mut()?);
+    fields.retain(|key, value| match key.as_str() {
+        "_meta" | "structuredContent" => value.is_object(),
+        "isError" => value.is_boolean(),
+        _ => true,
+    });
+    let content = blocks.into_iter().filter_map(|block| json::from_value(block).ok()).collect();
+    Some(CallToolResult { content, ..json::from_value(parsed).ok()? })
 }
 
 /// Sends the call now.
