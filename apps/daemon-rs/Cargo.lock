@@ -1541,6 +1541,10 @@ dependencies = [
 name = "orq-adapter-codex-7"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
+ "mcp-sdk",
  "orq-adapter-codex-6",
  "orq-agent-chat-1",
  "orq-agent-chat-5",
@@ -1567,6 +1571,7 @@ dependencies = [
  "orq-providers-1",
  "orq-root-2",
  "orq-root-3",
+ "orq-root-6",
  "orq-session-profiles-1",
  "orq-session-profiles-3",
  "orq-workflows-1",
@@ -3723,6 +3728,7 @@ dependencies = [
  "orq-root-3",
  "orq-root-5",
  "orq-workflows-1",
+ "orq-workflows-2",
  "rt",
  "serde",
  "serde_json",
@@ -4480,8 +4486,10 @@ dependencies = [
  "orq-api-agent-chat-13",
  "orq-chat-client-1",
  "orq-config-3",
+ "orq-contracts-1",
  "orq-workflows-1",
  "orq-workflows-2",
+ "orq-workflows-agent-1",
  "orq-workflows-agent-2",
  "rt",
  "serde",
