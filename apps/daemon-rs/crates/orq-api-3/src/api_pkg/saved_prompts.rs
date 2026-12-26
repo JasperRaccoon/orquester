@@ -14,7 +14,7 @@
 use indexmap::IndexMap;
 use orq_config_3::config_pkg::{SavedPromptCreatedByRecord, SavedPromptRecord};
 use rt::{Regex, string_enum};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 // Limits (enforced by the daemon; the editor mirrors them)
@@ -35,34 +35,55 @@ pub const SAVED_PROMPTS_MAX: usize = 1_000;
 
 // The record and the routes
 
+/// `null` stays `null`; a value of another kind reads as absent.
+fn repo_key_if_readable<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Null => Some(None),
+        Value::String(key) => Some(Some(key)),
+        _ => None,
+    })
+}
+
+/// One prompt. The agent tools only cast the daemon's answers, so a missing or odd field reads as its default instead of refusing
+/// the prompt, except where a default would open a gate: a `projectPath` of another kind is no global prompt, and unreadable
+/// `usedByWorkflows` / `usesUnknown` are not "no workflow uses it".
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedPrompt {
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub title: String,
     /// One line under the title; `""` when none.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub description: String,
     /// The template text; its `{variable}`s render at use time.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub body: String,
     /// Free-form labels ("Review"), trimmed and unique, in the user's order.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub tags: Vec<String>,
     /// `null` = global; else the original project directory.
     pub project_path: Option<String>,
     /// Canonical Git origin identity; shared across checkouts. Absent/null for a folder-only scope.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "repo_key_if_readable", skip_serializing_if = "Option::is_none")]
     pub repo_key: Option<Option<String>>,
     /// A favourite: listed in the Pinned section, first.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub pinned: bool,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub created_at: String,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub updated_at: String,
     /// The last Insert or Send; `null` when never used.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub last_used_at: Option<String>,
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub use_count: i64,
     /// Who created it, derived by the daemon from the creating request's principal, never from a body. Absent: the user (every
     /// prompt written before the field, every one the UI or an external client creates, and a stored `null`). An agent-created
     /// prompt cannot be pinned: `PUT` with `pinned` from any principal but `user` is 403 [`AGENT_PROMPT_PIN_REFUSED`].
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub created_by: Option<SavedPromptCreatedBy>,
     /// Keys of the stored record this build does not know (it answers and rewrites them as found).
     #[serde(flatten)]
@@ -141,13 +162,13 @@ string_enum! {
 pub struct SavedPromptCreatedBy {
     pub kind: SavedPromptCreatorKind,
     /// The chat whose agent created it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
     /// That chat's agent (`AgentAdapterId`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// That chat's title when it created the prompt.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// Keys of the stored record this build does not know.
     #[serde(flatten)]
@@ -173,11 +194,13 @@ pub const AGENT_PROMPT_PIN_REFUSED: &str = "AGENT_PROMPT_PIN_REFUSED";
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedPromptWorkflowUse {
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub workflow_id: String,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
     /// The workspace of the workflow's own project (an existing project's, or a temp project's), when known. Agent tools show
     /// another workspace's workflows to a chat below Full access only as a count.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
 }
 
@@ -200,9 +223,10 @@ pub struct SavedPromptListQuery {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedPromptListResponse {
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub prompts: Vec<SavedPrompt>,
     /// The queried project's canonical Git origin identity, when available.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub project_repo_key: Option<String>,
 }
 

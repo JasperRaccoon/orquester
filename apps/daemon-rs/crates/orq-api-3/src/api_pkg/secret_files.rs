@@ -78,18 +78,20 @@ string_enum! {
 // Records (wire)
 
 string_enum! {
-    pub enum SecretFileUpdatedByKind { User = "user", Agent = "agent" }
+    #[derive(Default)]
+    pub enum SecretFileUpdatedByKind { #[default] User = "user", Agent = "agent" }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretFileUpdatedBy {
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub kind: SecretFileUpdatedByKind,
     /// The agent chat that pushed it (`kind: "agent"`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
     /// The clone the content came from (its project name), when it came from a clone.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub project_name: Option<String>,
 }
 
@@ -97,25 +99,30 @@ pub struct SecretFileUpdatedBy {
 #[serde(rename_all = "camelCase")]
 pub struct SecretVaultFile {
     /// Relative to the clone root, `/`-separated (see [`secret_file_path_problem`]).
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub path: String,
     /// Opaque id of the vault's current content (never a content hash).
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub version: String,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub updated_at: String,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub updated_by: SecretFileUpdatedBy,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretFileCloneState {
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub path: String,
     pub state: SecretFileState,
     /// Set with `state: "refused"`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub refusal: Option<SecretFileRefusal>,
     /// Opaque token of this clone's current copy (absent when it has none): it changes whenever the content does, and is NOT a
     /// content hash (a keyed digest with a per-daemon-process secret), so it reveals nothing. Pass it back in
     /// [`SecretFilesCloneRequest::expect`] to act only on the content the user or the approval card saw.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub content_token: Option<String>,
 }
 
@@ -123,10 +130,14 @@ pub struct SecretFileCloneState {
 #[serde(rename_all = "camelCase")]
 pub struct SecretFilesClone {
     /// The project directory (as `ProjectSummary.path`).
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub project_path: String,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub project_name: String,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub files: Vec<SecretFileCloneState>,
     /// Any file in a [`SECRET_FILE_ATTENTION_STATES`] state.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub needs_attention: bool,
 }
 
@@ -152,34 +163,43 @@ pub struct SecretVaultSummary {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretVaultRevision {
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub boot: String,
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub seq: i64,
 }
 
-/// One vault whole: the fields of a [`SecretVaultSummary`] ([`SecretVaultDetail::summary`]), then its own.
+/// One vault whole: the fields of a [`SecretVaultSummary`] ([`SecretVaultDetail::summary`]), then its own, `revision` last as the
+/// daemon writes it. The agent tools only cast the daemon's answers, so a missing or odd field costs itself, not the vault.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretVaultDetail {
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub workspace: String,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub repo_key: String,
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub file_count: i64,
     /// Clones with `needsAttention`.
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub clones_needing_attention: i64,
     /// Conventional candidates found in some clone, neither managed nor excluded.
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub new_candidates: i64,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub updated_at: String,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub files: Vec<SecretVaultFile>,
     /// Candidate paths the user turned off; never suggested again.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub excluded: Vec<String>,
     /// The new candidates' paths (see `newCandidates`).
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub candidates: Vec<String>,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub clones: Vec<SecretFilesClone>,
     /// Absent from daemons predating it: order those by `updatedAt`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub revision: Option<SecretVaultRevision>,
 }
 impl SecretVaultDetail {
@@ -217,7 +237,8 @@ pub struct SecretFileCompareKey {
 }
 
 string_enum! {
-    pub enum SecretFileCompareSide { Left = "left", Right = "right" }
+    #[derive(Default)]
+    pub enum SecretFileCompareSide { Left = "left", #[default] Right = "right" }
 }
 
 /// A compare: names only, never values.
@@ -225,16 +246,22 @@ string_enum! {
 #[serde(tag = "format", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SecretFileCompare {
     /// Both sides parse as KEY=VALUE (dotenv).
-    Env { keys: Vec<SecretFileCompareKey> },
+    Env {
+        #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
+        keys: Vec<SecretFileCompareKey>,
+    },
     /// Anything else: line counts only.
     Lines {
-        #[serde(with = "rt::serde_ext::int")]
+        #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
         lines_added: i64,
-        #[serde(with = "rt::serde_ext::int")]
+        #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
         lines_removed: i64,
     },
     /// One side has no file.
-    Missing { side: SecretFileCompareSide },
+    Missing {
+        #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+        side: SecretFileCompareSide,
+    },
 }
 
 // Setup scan (the "Secret files…" dialog's first step)
@@ -278,6 +305,7 @@ pub struct SecretFileCandidateRefusal {
     pub refusal: SecretFileRefusal,
 }
 
+/// One path a scan found. (The fields are in the order the daemon writes them.)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretFileCandidate {
@@ -290,11 +318,12 @@ pub struct SecretFileCandidate {
     pub variants: Vec<SecretFileVariant>,
     /// Pre-selected source: the newest variant.
     pub default_variant_id: Option<String>,
+    /// Clones where this path is refused, and why.
+    pub refused: Vec<SecretFileCandidateRefusal>,
     /// `format: "env"` only: every variable name across variants and, per variant, whether it has the key and which value class
     /// it holds (variants with equal values for a key share a class number; values themselves are never sent).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keys: Option<Vec<SecretFileCandidateKey>>,
-    pub refused: Vec<SecretFileCandidateRefusal>,
 }
 
 /// One of the repo's clones in a scan's answer.
@@ -352,10 +381,11 @@ pub struct SecretVaultResponse {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretFileCompareResponse {
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub path: String,
     pub compare: SecretFileCompare,
     /// The compared clone copy's `contentToken` (absent when the clone has none).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub content_token: Option<String>,
 }
 
@@ -541,3 +571,7 @@ pub fn is_conventional_secret_file_name(name: &str) -> bool {
     }
     !SECRET_FILE_TEMPLATE_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
 }
+
+#[cfg(test)]
+#[path = "secret_files_test.rs"]
+mod secret_files_test;

@@ -214,6 +214,7 @@ pub struct StorageNodeProject {
     pub project_path: String,
 }
 
+/// One entry of the tree. (The fields are in the order the daemon writes them.)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageNode {
@@ -230,21 +231,21 @@ pub struct StorageNode {
     /// Entries under a dir (recursive), or folded entries for `smaller`/`other`.
     #[serde(with = "rt::serde_ext::int")]
     pub items: i64,
-    /// A dir gdu could not (fully) read.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unreadable: Option<bool>,
-    /// Present on a `dir` within the requested depth (sorted by sizeBytes desc); absent beyond it — fetch the subtree with `path`
-    /// to see more.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub children: Option<Vec<StorageNode>>,
     /// True when the dir has children in the saved scan (whether or not they were returned).
     pub has_children: bool,
     /// Only on `dir` and `file` nodes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actions: Option<StorageNodeActions>,
+    /// A dir gdu could not (fully) read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<bool>,
     /// Set when the path is inside a project (`<workspacesRoot>/<workspace>/<project>/…`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<StorageNodeProject>,
+    /// Present on a `dir` within the requested depth (sorted by sizeBytes desc); absent beyond it — fetch the subtree with `path`
+    /// to see more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub children: Option<Vec<StorageNode>>,
 }
 
 /// One breadcrumb of [`StorageTreeResponse::ancestors`].

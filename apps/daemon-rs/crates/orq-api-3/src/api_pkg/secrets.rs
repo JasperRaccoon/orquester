@@ -125,34 +125,43 @@ pub type SecretRunTarget = Option<String>;
 
 string_enum! {
     /// `Card`: added by "Always allow" on an approval card; `User`: added in the Secrets panel.
-    pub enum SecretAllowedCommandSource { User = "user", Card = "card" }
+    #[derive(Default)]
+    pub enum SecretAllowedCommandSource { #[default] User = "user", Card = "card" }
 }
 
+/// One command that may run without a card. The agent tools only cast the daemon's answers, so an odd field that decides nothing
+/// reads as its default; an entry whose command, machine, directory, variables or project folder cannot be read allows nothing (a
+/// [`SecretSummary`] leaves it out).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretAllowedCommand {
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
     /// The command line; `*` matches any text (unless `exact`).
     pub command: String,
     /// Where it may run: null = the Orquester host.
+    #[serde(deserialize_with = "rt::serde_ext::required_nullable")]
     pub machine_id: Option<String>,
     /// The machine's name now, when it is known.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub machine_name: Option<String>,
     /// The directory it runs in, as the run names it (`*` as in `command`); null = the target's default.
+    #[serde(deserialize_with = "rt::serde_ext::required_nullable")]
     pub cwd: Option<String>,
     /// The plain (non-secret) variables a run of it may set; any other one needs a card.
     pub env_names: Vec<String>,
     /// Remembered from a card: `command` and `cwd` are literal text (a `*` in them is a `*`). Only ever `true`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub exact: Option<bool>,
     /// Only from this project folder: remembered in a clone whose secret is the repo's (another folder's). Absent: from any
     /// project the secret applies to.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub project_path: Option<String>,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub created_at: String,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub source: SecretAllowedCommandSource,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<String>,
 }
 
@@ -160,17 +169,24 @@ pub struct SecretAllowedCommand {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretSummary {
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
     /// `null` = global; else the project it belongs to (spelled as `ProjectSummary.path`).
+    #[serde(deserialize_with = "rt::serde_ext::required_nullable")]
     pub project_path: Option<String>,
     /// The repo it follows to every clone; null for a global secret or a folder without an origin.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub repo_key: Option<String>,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub created_at: String,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub updated_at: String,
     /// The value is shorter than [`SECRET_MIN_MASKED_LENGTH`]: output cannot mask it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub short: Option<bool>,
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
     pub allowed: Vec<SecretAllowedCommand>,
 }
 
@@ -207,9 +223,10 @@ pub fn secret_allowed_entry_path(id: &str, entry_id: &str) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretsListResponse {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub secrets: Vec<SecretSummary>,
     /// The listed project's repo identity, when it has one (a project secret then follows it).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub project_repo_key: Option<String>,
 }
 

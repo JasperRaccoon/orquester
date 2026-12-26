@@ -396,12 +396,12 @@ pub struct DeviceHostSummary {
     /// Absent: the host did not say (the panel assumes no iOS H.264).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream: Option<DeviceHostStreamInfo>,
-    /// The machine (`machines.ts` id) this host runs on: a paired machine's `ts:`/`box:` id. Absent for rented hosts and this host.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub machine_id: Option<String>,
     /// Environment problems the probes found, each with its fix (KVM permission, linger, Xcode path, …).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problems: Option<Vec<MachineProblem>>,
+    /// The machine (`machines.ts` id) this host runs on: a paired machine's `ts:`/`box:` id. Absent for rented hosts and this host.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<String>,
 }
 
 /// How a vphone research host's id starts: `vphone:<boxId>`.
@@ -790,13 +790,11 @@ string_enum! {
 }
 
 /// One action-log row (spec §9): the panel lists it and draws taps and swipes from `point` / `from`–`to` (points, in the device's
-/// orientation at the time). The daemon keeps the last [`DEVICE_ACTION_LOG_LIMIT`] per lease in memory.
+/// orientation at the time). The daemon keeps the last [`DEVICE_ACTION_LOG_LIMIT`] per lease in memory. (The fields are in
+/// the order the daemon writes them.)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceActionEntry {
-    pub id: String,
-    pub lease_id: String,
-    pub at: String,
     pub actor: DeviceActor,
     pub kind: DeviceActionKind,
     /// One line: "Tapped @e7 “Search”", "Typed 12 characters".
@@ -814,6 +812,9 @@ pub struct DeviceActionEntry {
     /// Why it failed (`ok: false`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    pub id: String,
+    pub lease_id: String,
+    pub at: String,
 }
 
 pub const DEVICE_ACTION_LOG_LIMIT: usize = 200;
@@ -1909,3 +1910,7 @@ pub fn device_tool_reference_of_activity_data(data: &Value) -> Option<DeviceTool
     session_tool_name_of_data(data)?;
     read_device_tool_reference(session_tool_references(data.as_object()?, &[DEVICE_TOOL_REFERENCE_KEY])?.get(DEVICE_TOOL_REFERENCE_KEY)?)
 }
+
+#[cfg(test)]
+#[path = "devices_messages_test.rs"]
+mod devices_messages_test;

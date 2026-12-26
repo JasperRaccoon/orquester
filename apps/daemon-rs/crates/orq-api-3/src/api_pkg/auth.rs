@@ -279,3 +279,7 @@ pub mod auth_routes {
 pub fn auth_session_path(id: &str) -> String {
     format!("{}/{}", auth_routes::SESSIONS, rt::uri::encode_uri_component(id))
 }
+
+#[cfg(test)]
+#[path = "auth_test.rs"]
+mod auth_test;
