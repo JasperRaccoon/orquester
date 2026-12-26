@@ -77,8 +77,10 @@ async fn processes_start_speak_and_end_as_the_sdks_do() {
     let cases = list(&vectors["cases"]);
     let played = futures::future::join_all(cases.iter().map(|case| run(&dir, case))).await;
     for (case, got) in cases.iter().zip(played) {
-        let got = json::parse(&json::stringify(&got).replace(&*dir.to_string_lossy(), "$DIR")).unwrap();
-        assert_eq!(got, case["got"], "{} {}", case["path"], case["script"]);
+        // An aborted CLI's end has one of two texts, by whether its exit or the end of its output is seen first: a race of the SDK too (measured).
+        let one = |text: String| text.replace("Operation aborted", "Claude Code process aborted by user");
+        let got = json::parse(&one(json::stringify(&got)).replace(&*dir.to_string_lossy(), "$DIR")).unwrap();
+        assert_eq!(got, json::parse(&one(json::stringify(&case["got"]))).unwrap(), "{} {}", case["path"], case["script"]);
     }
 }
 
