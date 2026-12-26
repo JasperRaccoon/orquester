@@ -1,5 +1,5 @@
 //! `normalize.ts` 1978–2497 and 4728–4733: the complete `user`, `assistant` and `result` messages.
-use super::events::{ClaudeProposedPlan, EventExtra, sdk_raw};
+use super::events::{ClaudeProposedPlan, EventExtra, sdk_raw, tool_item_payload};
 use super::outcome::{claude_error_class, result_failure, result_outcome};
 use super::state::ToolInFlight;
 use super::stream::text_block_key;
@@ -12,7 +12,7 @@ use orq_adapter_claude_1::agent_host::adapters::claude::classify::{
 use orq_adapter_claude_1::agent_host::adapters::claude::usage::normalize_active_token_usage;
 use orq_adapter_claude_2::agent_host::adapters::claude::workflow::WORKFLOW_TASK_TYPE;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    ContentDeltaPayload, ItemLifecyclePayload, RuntimeEvent, RuntimeEventBase, RuntimeEventBody, RuntimeEventRaw, RuntimeEventRawSource,
+    ContentDeltaPayload, ItemLifecyclePayload, RuntimeEvent, RuntimeEventBody, RuntimeEventRawSource,
     RuntimeItemStatus, RuntimeTurnState, ToolDeniedPayload, TurnPlanUpdatedPayload,
 };
 use rt::json::{self, Map, Value};
@@ -38,32 +38,7 @@ struct ToolDenied<'a> {
     agent_id: Option<&'a str>,
 }
 
-/// An `item.*` payload of a call.
-pub(super) fn call_payload(tool: &ToolInFlight, status: RuntimeItemStatus, data: Value) -> ItemLifecyclePayload {
-    ItemLifecyclePayload {
-        status: Some(status),
-        title: Some(tool.title.clone()),
-        detail: tool.detail.clone(),
-        agent_id: tool.agent_id.clone(),
-        parent_tool_use_id: tool.parent_tool_use_id.clone(),
-        data: Some(data),
-        ..ItemLifecyclePayload::new(tool.item_type)
-    }
-}
-
 impl ClaudeNormalizer {
-    /// The envelope of a call's event: the call's own turn, item and owner.
-    pub(super) fn call_base(&self, tool: &ToolInFlight, raw: RuntimeEventRaw) -> RuntimeEventBase {
-        self.base(EventExtra {
-            turn_id: tool.turn_id.clone(),
-            item_id: Some(tool.item_id.clone()),
-            provider_item_id: Some(tool.item_id.clone()),
-            agent_id: tool.agent_id.clone(),
-            raw: Some(raw),
-            ..Default::default()
-        })
-    }
-
     /// A `user` frame: a goal frame, or the results of calls.
     pub(super) fn handle_user_message(&self, message: &SDKMessage) -> Vec<RuntimeEvent> {
         if let Some(goal_frame) = self.goal_user_frame(message) {
@@ -131,19 +106,22 @@ impl ClaudeNormalizer {
                 }
                 continue;
             };
-            let data = json!({ "toolName": tool.tool_name, "input": tool.input, "result": block });
+            let payload = |status: RuntimeItemStatus| {
+                let data = json!({ "toolName": tool.tool_name, "input": tool.input, "result": block });
+                ItemLifecyclePayload { data: Some(data), ..tool_item_payload(&tool, status) }
+            };
             let raw = || sdk_raw("claude/user", message.as_value().clone());
 
             let status = if is_error { RuntimeItemStatus::Failed } else { RuntimeItemStatus::InProgress };
-            let updated = RuntimeEventBody::ItemUpdated(call_payload(&tool, status, data.clone()));
-            events.push(RuntimeEvent::new(self.call_base(&tool, raw()), updated));
+            let updated = RuntimeEventBody::ItemUpdated(payload(status));
+            events.push(RuntimeEvent::new(self.tool_base(&tool, raw()), updated));
 
             // The call's output: the CLI never streams a foreground call's, so this one chunk is all of it. It carries the call's owner and
             // turn, exactly as the call's item rows do (fixture 07, line 45). No turn guard: a background agent's result lands between parent
             // turns, and its output is output all the same.
             if let Some(stream_kind) = tool_result_stream_kind(tool.item_type).filter(|_| !text.is_empty()) {
                 let delta = RuntimeEventBody::ContentDelta(ContentDeltaPayload::new(stream_kind, text.as_str()));
-                events.push(RuntimeEvent::new(self.call_base(&tool, raw()), delta));
+                events.push(RuntimeEvent::new(self.tool_base(&tool, raw()), delta));
             }
 
             // The CLI gates first and silently: a denial arrives as an ordinary error tool_result, with no `request.*` behind it (fixtures
@@ -164,8 +142,8 @@ impl ClaudeNormalizer {
                 (false, true) => RuntimeItemStatus::Failed,
                 (false, false) => RuntimeItemStatus::Completed,
             };
-            let completed = RuntimeEventBody::ItemCompleted(call_payload(&tool, status, data));
-            events.push(RuntimeEvent::new(self.call_base(&tool, raw()), completed));
+            let completed = RuntimeEventBody::ItemCompleted(payload(status));
+            events.push(RuntimeEvent::new(self.tool_base(&tool, raw()), completed));
 
             if !is_error && !workflow_agent && self.apply_step_list_tool_result(&tool, read_tool_use_result(message)) {
                 let plan = self.plan_steps_from_step_list();

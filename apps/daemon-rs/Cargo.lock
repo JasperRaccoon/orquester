@@ -3375,6 +3375,9 @@ dependencies = [
 name = "orq-knowledge-search-3"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
+ "nix",
  "orq-api-5",
  "orq-config-3",
  "orq-knowledge-linking-1",

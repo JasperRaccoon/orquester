@@ -1,7 +1,6 @@
 //! `normalize.ts` 3714–3949: a subagent's own frames, attributed to its task.
 use super::ClaudeNormalizer;
-use super::conversation::call_payload;
-use super::events::{EventExtra, sdk_raw};
+use super::events::{EventExtra, sdk_raw, tool_item_payload};
 use super::state::{MAX_PENDING_NESTED_FRAMES, MAX_PENDING_TASK_MODELS, ToolInFlight};
 use claude_sdk::SDKMessage;
 use orq_adapter_claude_1::agent_host::adapters::claude::classify::{
@@ -13,7 +12,6 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 };
 use rt::json::{self, Value};
 use rt::str16;
-use serde_json::json;
 use std::rc::Rc;
 
 /// One complete nested block: the assistant's prose, or its reasoning summary.
@@ -122,9 +120,8 @@ impl ClaudeNormalizer {
                     // Registered under a synthetic key so the nested `user` tool_result completes it through the ordinary lookup by item id.
                     self.nested_tool_seq.set(self.nested_tool_seq.get() - 1);
                     self.in_flight_tools.borrow_mut().insert(self.nested_tool_seq.get(), tool.clone());
-                    let data = json!({ "toolName": tool.tool_name, "input": tool.input });
-                    let payload = call_payload(&tool, RuntimeItemStatus::InProgress, data);
-                    events.push(RuntimeEvent::new(self.call_base(&tool, raw()), RuntimeEventBody::ItemStarted(payload)));
+                    let payload = tool_item_payload(&tool, RuntimeItemStatus::InProgress);
+                    events.push(RuntimeEvent::new(self.tool_base(&tool, raw()), RuntimeEventBody::ItemStarted(payload)));
                 }
                 // The subagent's prose (its final answer, mostly): one settled message row in its drill-in.
                 Some("text") => {

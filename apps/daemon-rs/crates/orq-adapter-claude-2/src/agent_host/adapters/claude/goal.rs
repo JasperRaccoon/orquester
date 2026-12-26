@@ -25,6 +25,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use rt::date::Date;
 use rt::json::{self, Value};
 use rt::{num, str16};
+use serde::Serialize;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -260,16 +261,21 @@ pub fn parse_active_goal_value(value: Option<&Value>) -> Option<Option<ClaudeAct
 /// | `{met: true, condition, reason, iterations, durationMs, tokens}` | met: transcript only |
 /// | `{met: false, failed: true, condition, reason, iterations, durationMs, tokens}` | judged impossible: transcript only |
 /// | `{met: true, sentinel: true, condition}` | `/goal clear`, and a clear by an unrecoverable error, the latter transcript only |
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ClaudeGoalStatusRow {
     pub met: bool,
     pub sentinel: bool,
     pub failed: bool,
     /// `""` when the row names none; the restore rule reads that as no goal.
     pub condition: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub iterations: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens: Option<f64>,
 }
 
@@ -299,7 +305,8 @@ pub fn parse_goal_status_row(value: &Value) -> Option<ClaudeGoalStatusRow> {
 }
 
 /// What a resumed CLI makes of its transcript's goal (goals §6.1.5).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
 pub enum ClaudeTranscriptGoal {
     /// No `goal_status` row that names a goal: nothing is re-armed.
     None,
