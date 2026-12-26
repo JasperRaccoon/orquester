@@ -59,5 +59,15 @@ impl ErrorClass for KnowledgeError {
 /// A Fastify-level refusal (a body over the route's limit, a body that is not JSON, a media type with no parser) as the contract's
 /// [`KnowledgeError`]; `None` for anything else. Fastify's own message can quote the body, so it is never passed on.
 pub fn knowledge_framework_error(error: &Error) -> Option<KnowledgeError> {
-    todo!()
+    let status_code = error.prop("statusCode").and_then(Value::as_f64);
+    if error.code() == Some("FST_ERR_CTP_BODY_TOO_LARGE") || status_code == Some(413.0) {
+        return Some(KnowledgeError::new(KnowledgeErrorCode::TooLarge, "The request body is too large."));
+    }
+    if error.code() == Some("FST_ERR_CTP_INVALID_MEDIA_TYPE") || status_code == Some(415.0) {
+        return Some(KnowledgeError::new(KnowledgeErrorCode::Invalid, "Send the request body as application/json."));
+    }
+    if status_code.is_some_and(|status| (400.0..500.0).contains(&status)) {
+        return Some(KnowledgeError::new(KnowledgeErrorCode::Invalid, "The request body is not valid JSON."));
+    }
+    None
 }

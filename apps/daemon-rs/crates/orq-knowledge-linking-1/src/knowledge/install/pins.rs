@@ -116,7 +116,7 @@ pub static TIKTOKEN_ENCODINGS: &[TiktokenEncodingSpec] = &[TiktokenEncodingSpec 
 
 /// tiktoken's cache file name for `url` (`tiktoken/load.py` `read_file_cached`: sha1 of the URL).
 pub fn tiktoken_cache_key(url: &str) -> String {
-    todo!()
+    rt::crypto::sha1().update(url).digest_hex()
 }
 
 // the embedding model

@@ -23,8 +23,11 @@
 //!
 //! `llm.model` is informational for the agent provider (the worker chat's model answers).
 use orq_api_5::api_pkg::KNOWLEDGE_CONCURRENCY_MIN;
-use rt::Result;
+use rt::fs::{self, MkdirOptions, WriteFileOptions};
 use rt::json::Value;
+use rt::{Result, crypto, path, str16};
+use serde_json::json;
+use yaml_js::{Options, ScalarType};
 
 /// The myKG version this config (and the prompt overlay) was verified against.
 pub const MYKG_CONFIG_VERSION: &str = "0.4.10";
@@ -88,15 +91,149 @@ pub struct MykgConfigOptions {
 
 /// The config document (a plain object; [`render_mykg_config`] writes it as YAML).
 pub fn build_mykg_config(options: &MykgConfigOptions) -> Value {
-    todo!()
+    let workers = mykg_max_workers(options.concurrency);
+    let model = options.model.as_deref().map(str16::trim).filter(|model| !model.is_empty()).unwrap_or("sonnet");
+    json!({
+        "profile": MYKG_PROFILE,
+        "profiles": {
+            MYKG_PROFILE: {
+                "provider": "agent",
+                "llm_retry": { "max_retries": 0 },
+                "llm": {
+                    "context_window": 200_000,
+                    "model": model,
+                    "max_output_tokens": 32_000,
+                    "timeout": MYKG_TASK_TIMEOUT_SECONDS,
+                    "retry_429_max": 3,
+                    "retry_429_base_delay": 2,
+                },
+                "agent": { "inbox_dir": "agent_inbox", "outbox_dir": "agent_outbox", "poll_interval_seconds": 1 },
+                "pipeline": {
+                    "ingest": { "max_workers": 8 },
+                    "preprocess": {
+                        "enabled": false,
+                        "subdir": "_preprocessed",
+                        "keep_artifacts": false,
+                        "extra_args": [],
+                        "timeout_seconds": 1800,
+                        "uv_path": "uv",
+                        "uv_python_version": "3.12",
+                        "mineru_spec": "mineru[all] pdftext<0.7.0",
+                        "install_timeout_seconds": 1800,
+                        "extensions": [],
+                    },
+                    "fetch": { "enabled": false, "max_workers": 1 },
+                    "chunking": { "window_tokens": MYKG_CHUNK_TOKENS, "overlap_tokens": 800, "tiktoken_encoding": MYKG_TIKTOKEN_ENCODING },
+                    "pass1": {
+                        "batch_token_target": MYKG_BATCH_TOKENS,
+                        "max_workers": workers,
+                        "per_file_batching": false,
+                        "max_schema_proposals": 12,
+                        "random_seed": 0,
+                    },
+                    "pass2": {
+                        "max_workers": workers,
+                        "stateful_chunks": false,
+                        "prep_mode": "batch_chunks",
+                        "per_file_token_target": 15_000,
+                        "concat_batch_token_target": 15_000,
+                        "batch_token_target": MYKG_BATCH_TOKENS,
+                        "batch_per_file": true,
+                        "batch_retry_max": 0,
+                    },
+                    "normalize_names": {
+                        "enabled": true,
+                        "max_names_per_type": MYKG_NORMALIZE_MAX_NAMES,
+                        "batch_token_target": MYKG_NORMALIZE_BATCH_TOKENS,
+                    },
+                    "orphan_pass": {
+                        "enabled": false,
+                        "min_cooccurrence": 1,
+                        "top_k_per_orphan": 5,
+                        "confidence_base": 0.5,
+                        "confidence_weight": 0.5,
+                        "max_workers": workers,
+                        "schema_max_restarts": 0,
+                        "excerpt_window": 4000,
+                        "excerpt_context": 1500,
+                        "excerpt_max_total": 16_000,
+                        "blank_recovery_enabled": true,
+                        "connected_sample_size": 200,
+                    },
+                    "assembly": {
+                        "confidence_agg": "mean",
+                        "edge_id_prefix": "edge-",
+                        "edge_id_hex_length": 6,
+                        "edge_dedup_separator": "|",
+                        "confidence_fallback": 0,
+                        "confidence_scalar_omitted": 0.5,
+                    },
+                    "export": {
+                        "schema_namespace": "http://mykg.local/schema/",
+                        "data_namespace": "http://mykg.local/data/",
+                        "rdf_namespace": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+                        "rdfs_namespace": "http://www.w3.org/2000/01/rdf-schema#",
+                        "schema_prefix_label": "ex",
+                        "data_prefix_label": "data",
+                        "comment_width": 42,
+                        "skos_namespace": "http://www.w3.org/2004/02/skos/core#",
+                        "networkx_enabled": false,
+                        "obsidian_enabled": false,
+                        "obsidian_vault_dir": "obsidian_vault",
+                        "neo4j_csv_enabled": false,
+                        "neo4j_csv_dir": "neo4j_csv",
+                        "html_max_nodes": 0,
+                    },
+                    "error_gate": { "enabled": false, "threshold": 3 },
+                    "feedback": { "max_file_chars": 64_000 },
+                    "paths": { "output_dir": "output", "intermediate_dir": "intermediate", "sessions_dir": "mykg_sessions" },
+                    "output": { "json_indent": 2 },
+                    "logging": {
+                        "max_bytes": 10_485_760,
+                        "backup_count": 3,
+                        "llm_log": false,
+                        "capture_prompts": false,
+                        "error_output_max_chars": 2000,
+                    },
+                    "report": { "enabled": false },
+                    "merge_graphs": {
+                        "reextraction_strategy": "surgical",
+                        "surgical_top_k_chunks_per_property": 1,
+                        "human_review": false,
+                        "orphan_pass_max_restarts": 0,
+                    },
+                    "append": { "grow_schema_backfill_top_k_chunks_per_type": 10 },
+                },
+                "mcp": { "enabled": false, "host": "localhost", "port": 3100, "transport": "stdio" },
+            },
+        },
+    })
 }
 
 /// The YAML text. Every string is quoted, so a value never changes type on the way through PyYAML.
 pub fn render_mykg_config(options: &MykgConfigOptions) -> Result<String> {
-    todo!()
+    let style = Options {
+        default_string_type: ScalarType::QuoteDouble,
+        default_key_type: Some(ScalarType::Plain),
+        line_width: 0,
+        ..Default::default()
+    };
+    let text = yaml_js::stringify(build_mykg_config(options), &style)?;
+    Ok(format!(
+        "# Written by Orquester's Knowledge Graph plugin for myKG {MYKG_CONFIG_VERSION}. Do not edit:\n# it is rewritten before every linking run.\n{text}"
+    ))
 }
 
 /// Writes `<mykg_dir>/mykg_config.yaml` atomically (temp + rename). Returns its path.
 pub async fn write_mykg_config(mykg_dir: &str, options: &MykgConfigOptions) -> Result<String> {
-    todo!()
+    fs::mkdir(mykg_dir, MkdirOptions::RECURSIVE.mode(0o700)).await?;
+    let file = path::join(&[mykg_dir, MYKG_CONFIG_FILE]);
+    let tmp = format!("{file}.{}.tmp", crypto::random_uuid());
+    fs::write_file_with(&tmp, render_mykg_config(options)?, WriteFileOptions::new().mode(0o600)).await?;
+    fs::rename(&tmp, &file).await?;
+    Ok(file)
 }
+
+#[cfg(test)]
+#[path = "mykg_config_test.rs"]
+mod mykg_config_test;

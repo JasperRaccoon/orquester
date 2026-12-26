@@ -14,7 +14,8 @@
 //! renamed or moved a prompt fails the install instead of running with a mismatched one.
 //!
 //! `root` is [`MYKG_PROMPTS_ROOT`] when `None`.
-use rt::{Result, path};
+use rt::fs;
+use rt::{Error, Result, crypto, path, str16};
 use std::sync::LazyLock;
 
 /// The shipped `knowledge/mykg-prompts/`.
@@ -27,21 +28,63 @@ pub fn overlay_dir(line: &str, root: Option<&str>) -> String {
 
 /// Every overlay file of `line`, as package-relative POSIX paths ("pass2/system.txt"), sorted.
 pub async fn overlay_files(line: &str, root: Option<&str>) -> Result<Vec<String>> {
-    todo!()
+    let base = overlay_dir(line, root);
+    let mut out = vec![];
+    let mut dirs = vec![base.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::readdir_types(&dir).await? {
+            let file = path::join(&[&dir, &entry.name]);
+            if entry.is_directory() {
+                dirs.push(file);
+            } else if entry.is_file() && entry.name.ends_with(".txt") {
+                out.push(path::relative(&base, &file));
+            }
+        }
+    }
+    out.sort_by(|a, b| str16::compare(a, b));
+    Ok(out)
 }
 
 /// One sha256 over the overlay's paths and bytes: what an installed runtime records, to notice a changed overlay.
 pub async fn overlay_digest(line: &str, root: Option<&str>) -> Result<String> {
-    todo!()
+    let mut hash = crypto::sha256();
+    for file in overlay_files(line, root).await? {
+        hash.push(format!("{file}\0"));
+        hash.push(fs::read_file(&path::join(&[&overlay_dir(line, root), &file])).await?);
+        hash.push("\0");
+    }
+    Ok(hash.digest_hex())
 }
 
 /// Copy the overlay of `line` over `<prompts_dir>/<file>`. Every target must already exist as a file (fails naming the first missing one, before
 /// anything is copied). Returns the files overlaid.
 pub async fn apply_overlay(line: &str, prompts_dir: &str, root: Option<&str>) -> Result<Vec<String>> {
-    todo!()
+    let files = overlay_files(line, root).await?;
+    if files.is_empty() {
+        return Err(Error::new(format!("no prompt overlay for myKG {line}")));
+    }
+    for file in &files {
+        if !fs::stat(&path::join(&[prompts_dir, file])).await.is_ok_and(|info| info.is_file()) {
+            return Err(Error::new(format!("the installed myKG has no prompts/{file} to overlay")));
+        }
+    }
+    for file in &files {
+        fs::copy_file(&path::join(&[&overlay_dir(line, root), file]), &path::join(&[prompts_dir, file]), 0).await?;
+    }
+    Ok(files)
 }
 
 /// Whether every overlay file of `line` is in `prompts_dir` with the overlay's bytes.
 pub async fn overlay_applied(line: &str, prompts_dir: &str, root: Option<&str>) -> Result<bool> {
-    todo!()
+    for file in overlay_files(line, root).await? {
+        let want = fs::read_file(&path::join(&[&overlay_dir(line, root), &file])).await?;
+        if fs::read_file(&path::join(&[prompts_dir, &file])).await.ok() != Some(want) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
+
+#[cfg(test)]
+#[path = "overlay_test.rs"]
+mod overlay_test;
