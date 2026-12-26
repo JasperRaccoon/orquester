@@ -6,7 +6,8 @@ use fastify::{FastifyOptions, Inject};
 use orq_api_5::api_pkg::{BoxChannelKind, BoxForwardSpec};
 use orq_boxes_1::boxes::contracts::*;
 use orq_config_3::config_pkg::StoredBox;
-use rt::Error;
+use rt::net::{ConnectOptions, ListenOptions, connect};
+use rt::{Deferred, Error};
 use rt::events::Subscription;
 use std::cell::RefCell;
 
@@ -159,5 +160,43 @@ async fn the_socket_route_answers_grants_and_refusals() {
     let boom = ask("claude", "boom").await.unwrap();
     assert_eq!(boom.status_code, 500);
     assert!(!boom.body().contains("appdir") && !boom.body().contains("credentials"), "no file-system detail leaks");
+    app.close().await.unwrap();
+}
+
+/// Tells when a request arrived, then when (and with what) its signal ended.
+struct WaitingBroker {
+    arrived: Deferred<()>,
+    ended: Deferred<String>,
+}
+#[async_trait(?Send)]
+impl AgentTokenBroker for WaitingBroker {
+    async fn get_token(&self, _request: AgentTokenRequest, signal: AbortSignal) -> Result<AgentTokenGrant> {
+        self.arrived.resolve(());
+        let reason = signal.wait().await;
+        self.ended.resolve(reason.name().to_string());
+        Err(reason)
+    }
+    async fn get_lent_token(&self, _request: LentTokenRequest, _signal: AbortSignal) -> Result<AgentTokenGrant> {
+        Err(Error::new("the entry points never ask for a lent token"))
+    }
+}
+
+/// Not in TS: the caller of the socket route going away ends its wait
+#[rt::test]
+async fn a_caller_that_goes_away_ends_the_wait() {
+    let app = Fastify::new(FastifyOptions::default());
+    let broker = Rc::new(WaitingBroker { arrived: Deferred::new(), ended: Deferred::new() });
+    register_token_broker_routes(&app, broker.clone());
+    let dir = rt::testing::temp_dir("orq-token-route-");
+    let path = dir.join("s");
+    app.listen(ListenOptions { path: Some(path.clone()), ..Default::default() }).await.unwrap();
+    let client = connect(ConnectOptions { path: Some(path), ..Default::default() });
+    let body = r#"{"boxId":"b","agent":"claude","accountId":"a"}"#;
+    let head = format!("Host: localhost\r\nContent-Type: application/json\r\nContent-Length: {}", body.len());
+    client.write(format!("POST {} HTTP/1.1\r\n{head}\r\n\r\n{body}", box_routes::INTERNAL_TOKEN));
+    broker.arrived.promise().await;
+    assert!(!broker.ended.promise().is_settled(), "the body read to its end is not the caller leaving");
+    client.destroy();
+    assert_eq!(broker.ended.promise().await, "AbortError");
     app.close().await.unwrap();
 }

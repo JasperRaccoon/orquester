@@ -7,9 +7,8 @@
 //! A grant is always built field by field from the parsed file, never by spreading or copying a parsed object, so a refresh token or
 //! an id token can never ride along.
 use async_trait::async_trait;
-use orq_api_5::api_pkg::BoxLendAgent;
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{BoxFsKind, BoxFsStatParams, box_methods};
+use orq_api_5::api_pkg::{BoxFsKind, BoxFsStatParams, BoxLendAgent, box_methods};
 use orq_boxes_1::boxes::contracts::{AgentTokenGrant, BoxAgentId, BoxConnection, BoxConnectionExt, BoxReadFileOptions, BoxRequestOptions};
 use orq_root_4::agent_account_identity::{decode_jwt_payload, grok_auth_entry};
 use orq_root_4::agent_account_paths::assert_owned_account_home;
@@ -343,8 +342,12 @@ impl CredentialFiles for NodeCredentialFiles {
         let Ok(watcher) = fs::watch(&dirname(path), WatchOptions::default(), listener) else { return Subscription::new(|| {}) };
         // A watch that dies (the home was removed) only loses the early wake-up; the caller's deadline still ends the wait.
         let failed = watcher.clone();
-        watcher.on_error(move |_| failed.close());
-        Subscription::new(move || watcher.close())
+        let on_error = watcher.on_error(move |_| failed.close());
+        Subscription::new(move || {
+            // The listener holds the watcher: left on, it would keep every closed one for good.
+            on_error.off();
+            watcher.close();
+        })
     }
 }
 

@@ -310,6 +310,11 @@ impl Broker {
         self.deps.now.as_ref().map_or_else(rt::time::now_ms, |now| now())
     }
 
+    /// `expires_at - now`. The file says when: a time far out of range must not overflow.
+    fn life_left(&self, expires_at: i64) -> i64 {
+        expires_at.saturating_sub(self.now())
+    }
+
     fn refresh_once(self: &Rc<Self>, agent: BoxAgentId, account_id: &str, allow_held: bool) -> Promise<Result<AccountRefreshOutcome>> {
         let in_flight = self.refreshing.borrow().get(account_id).cloned();
         if let Some(in_flight) = in_flight {
@@ -333,11 +338,11 @@ impl Broker {
     /// Whether `grant` is handed out as is because it IS the token this broker refreshed moments ago (a token someone else wrote
     /// since follows the usual rules).
     fn in_cooldown(&self, account_id: &str, grant: &AgentTokenGrant) -> bool {
-        match self.last_refresh.borrow().get(account_id) {
-            Some(last) if last.access_token == grant.access_token && self.now() - last.at < REFRESH_COOLDOWN_MS => {}
-            _ => return false,
+        let refreshed_at = self.last_refresh.borrow().get(account_id).filter(|last| last.access_token == grant.access_token).map(|last| last.at);
+        if refreshed_at.is_none_or(|at| self.now() - at >= REFRESH_COOLDOWN_MS) {
+            return false;
         }
-        grant.expires_at.is_none_or(|at| at - self.now() > COOLDOWN_MIN_LIFE_MS)
+        grant.expires_at.is_none_or(|at| self.life_left(at) > COOLDOWN_MIN_LIFE_MS)
     }
 
     /// What every request must pass: a managed account of that agent, for an active box. Answers the box.
@@ -368,7 +373,7 @@ impl Broker {
         if !HOST_CLI_ADOPTS_DAEMON_REFRESH.get(managed_agent(agent)) {
             return false;
         }
-        if usable && grant.and_then(|grant| grant.expires_at).is_none_or(|at| at - self.now() <= HELD_REFRESH_FLOOR_MS) {
+        if usable && grant.and_then(|grant| grant.expires_at).is_none_or(|at| self.life_left(at) <= HELD_REFRESH_FLOOR_MS) {
             return false;
         }
         if agent == BoxAgentId::Claude {
@@ -421,7 +426,7 @@ impl Broker {
         let min_valid_ms = request.min_valid_seconds * 1000.0;
         let rejected = |grant: &AgentTokenGrant| Some(&grant.access_token) == request.rejected_access_token.as_ref();
         // The fallback when no renewal can happen: a token the provider has not refused, with some life left.
-        let still_usable = |grant: &AgentTokenGrant| !rejected(grant) && grant.expires_at.is_none_or(|at| at - self.now() > COOLDOWN_MIN_LIFE_MS);
+        let still_usable = |grant: &AgentTokenGrant| !rejected(grant) && grant.expires_at.is_none_or(|at| self.life_left(at) > COOLDOWN_MIN_LIFE_MS);
         loop {
             if signal.aborted() {
                 return wait_timeout();
@@ -432,7 +437,7 @@ impl Broker {
             if let Some(grant) = &grant {
                 // The token the CLI was refused with is never handed out again: it is renewed below, or awaited from a holder's
                 // CLI, like one that ran out. An unknown expiry cannot be judged: a holder's CLI owns it; otherwise refresh once.
-                if !rejected(grant) && grant.expires_at.map_or(held, |at| (at - self.now()) as f64 >= min_valid_ms) {
+                if !rejected(grant) && grant.expires_at.map_or(held, |at| self.life_left(at) as f64 >= min_valid_ms) {
                     return Ok(grant.clone());
                 }
                 // Refreshed moments ago: that token is the answer, not another refresh.

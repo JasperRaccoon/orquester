@@ -593,3 +593,14 @@ async fn get_lent_token_shares_the_loop() {
     assert_refused(waiting.await, AgentTokenErrorCode::WaitTimeout, 504);
     assert_eq!(w.files.watcher_count(&claude_path()), 0);
 }
+
+/// Not in TS: an expiry far out of a number's integer range counts as long past, and never as life left
+#[rt::test]
+async fn an_expiry_out_of_range_is_long_past() {
+    let w = world();
+    w.files.write(&claude_path(), r#"{"claudeAiOauth":{"accessToken":"claude-access-ODD","expiresAt":-1e300}}"#);
+    let broker = create_agent_token_broker(w.deps.clone());
+    let grant = broker.get_token(request(Claude, CLAUDE_ID), AbortSignal::never()).await.unwrap();
+    assert_eq!(grant.access_token, "claude-access-NEW");
+    assert_eq!(calls(&w), [call(Claude, CLAUDE_ID, false)]);
+}
