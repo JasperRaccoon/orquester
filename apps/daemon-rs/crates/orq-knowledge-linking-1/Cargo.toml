@@ -5,8 +5,13 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
+async-trait.workspace = true
+fastify.workspace = true
+indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+yaml-js.workspace = true
+zod.workspace = true
 orq-agent-host-checkpoints-1.workspace = true
 orq-api-5.workspace = true
 orq-api-agent-chat-13.workspace = true

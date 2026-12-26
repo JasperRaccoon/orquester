@@ -1,0 +1,63 @@
+//! Port of apps/daemon/src/knowledge/store/errors.ts
+use orq_api_5::api_pkg::KnowledgeErrorCode;
+use rt::json::Value;
+use rt::{Error, ErrorClass};
+use serde_json::Map;
+use std::borrow::Cow;
+
+/// The knowledge modules' injected log: only `warn` and `error` are used. `rt::console::console()` by default.
+pub use rt::console::Logger as KnowledgeLogger;
+
+/// The status a code answers with unless the refusal names another.
+const fn status_of(code: KnowledgeErrorCode) -> u16 {
+    match code {
+        KnowledgeErrorCode::Disabled
+        | KnowledgeErrorCode::NotInstalled
+        | KnowledgeErrorCode::CollectionExists
+        | KnowledgeErrorCode::GraphExists
+        | KnowledgeErrorCode::Busy => 409,
+        KnowledgeErrorCode::NotFound => 404,
+        KnowledgeErrorCode::Invalid | KnowledgeErrorCode::UnknownCollection | KnowledgeErrorCode::UnknownAccount => 400,
+        KnowledgeErrorCode::TooLarge => 413,
+        KnowledgeErrorCode::NotAWorker => 403,
+        KnowledgeErrorCode::Error => 500,
+    }
+}
+
+/// A refusal the knowledge routes answer as `{ code, message }` with `status`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnowledgeError {
+    pub code: KnowledgeErrorCode,
+    pub message: String,
+    pub status: u16,
+}
+impl KnowledgeError {
+    /// `new KnowledgeError(code, message)`: the code's own status.
+    pub fn new(code: KnowledgeErrorCode, message: impl Into<String>) -> Self {
+        Self::with_status(code, message, status_of(code))
+    }
+    /// `new KnowledgeError(code, message, status)`.
+    pub fn with_status(code: KnowledgeErrorCode, message: impl Into<String>, status: u16) -> Self {
+        Self { code, message: message.into(), status }
+    }
+}
+impl ErrorClass for KnowledgeError {
+    fn name(&self) -> Cow<'static, str> {
+        "KnowledgeError".into()
+    }
+    fn message(&self) -> String {
+        self.message.clone()
+    }
+    fn code(&self) -> Option<String> {
+        Some(self.code.as_str().to_owned())
+    }
+    fn props(&self) -> Map<String, Value> {
+        Map::from_iter([("status".to_owned(), self.status.into())])
+    }
+}
+
+/// A Fastify-level refusal (a body over the route's limit, a body that is not JSON, a media type with no parser) as the contract's
+/// [`KnowledgeError`]; `None` for anything else. Fastify's own message can quote the body, so it is never passed on.
+pub fn knowledge_framework_error(error: &Error) -> Option<KnowledgeError> {
+    todo!()
+}
