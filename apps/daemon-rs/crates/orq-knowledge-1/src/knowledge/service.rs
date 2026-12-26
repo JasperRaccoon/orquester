@@ -1041,6 +1041,9 @@ impl KnowledgeService {
             if let Err(error) = task.await {
                 logger.error(&format!("knowledge: opening or closing the knowledge base failed {error:?}"));
             }
+            // TS's `chain.then(task)` takes the task's promise, and its `.catch(…)` is what callers await: two microtasks. What the task left queued (linking's
+            // look once the vectors settled) publishes before the caller goes on.
+            rt::promise::after_microtasks(2).await;
         });
         self.chain.replace(run.clone());
         run
@@ -1107,7 +1110,10 @@ impl KnowledgeService {
         let Some(entry) = self.registry().and_then(|registry| registry.get(graph_id)) else { return };
         let embedders = self.embedders.borrow().clone();
         let Some(embedders) = embedders.filter(|_| !self.stopped.get() && self.opening_of(graph_id).is_none()) else { return };
-        match self.open_stack(&entry, embedders).await {
+        let opened = self.open_stack(&entry, embedders).await;
+        // As in JS, the status an opening ends with is out before anything follows it.
+        rt::promise::after_microtasks(1).await;
+        match opened {
             Ok(()) => {
                 self.opening_errors.borrow_mut().shift_remove(graph_id);
             }

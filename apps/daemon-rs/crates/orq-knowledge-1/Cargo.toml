@@ -33,6 +33,7 @@ orq-mcp-3.workspace = true
 orq-mcp-7.workspace = true
 orq-mcp-catalog-1.workspace = true
 orq-mcp-catalog-2.workspace = true
+orq-workflows-agent-1.workspace = true
 
 [lints]
 workspace = true

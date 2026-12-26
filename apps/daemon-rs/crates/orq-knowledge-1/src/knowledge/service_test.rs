@@ -15,12 +15,14 @@ use orq_api_5::api_pkg::{
 use orq_api_agent_chat_13::api_pkg::agent_chat::principal::{AgentPrincipal, CallerPrincipal};
 use orq_config_3::config_pkg::session_profiles::{SessionProfileManifestRecord, SessionProfileSettingsRecord};
 use orq_config_3::config_pkg::{knowledge_graph_plugin_dir, knowledge_mykg_dir, knowledge_mykg_input_dir};
-use orq_knowledge_linking_1::knowledge::linking::testing::FAKE_RUNTIME;
+use orq_knowledge_linking_1::knowledge::linking::testing::{FAKE_RUNTIME, FakeWorkerPort, FakeWorkerPortOptions};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeEntryChangeKind, KnowledgePairCheckVerdict};
 use orq_knowledge_search_1::knowledge::search::fake_vector_index::FakeVectorIndex;
 use orq_knowledge_search_1::knowledge::search::graph::ConceptMergeOverlay;
 use orq_knowledge_search_3::knowledge::search::test_fakes::{FakeStore, edge, load_graph, node, silent_logger};
+use orq_knowledge_linking_2::knowledge::linking::service::KnowledgeLinkingOptions;
 use orq_session_profiles_1::session_profiles::store::{StoredSessionProfile, StoredSessionProfileList};
+use orq_workflows_agent_1::workflows::agent::testing::fake_clock::FakeClock;
 use rt::events::Emitter;
 use rt::fs::write_file;
 use rt::json::Value;
@@ -450,6 +452,49 @@ async fn the_first_switch_on_opens_the_knowledge_base() {
     h.knowledge.stop().await;
     assert_eq!(linking.logged(), ["build 1", "start 1", "stop 1"], "stop stops linking once");
     assert_eq!(h.embedders.disposed.get(), 1);
+    h.close().await;
+}
+
+/// What clients are told, and in what order, as the TypeScript daemon tells it: linking looks again a few microtasks after it started, which is a status of its own,
+/// and an opened graph is answered only after that one. (Not a TS test: the sequences are the TS service's, over the same fakes.)
+#[rt::test]
+async fn every_turn_with_a_status_publishes_its_own() {
+    let h = Harness::new(false, |over| {
+        let (appdir, publisher) = (over.appdir.clone(), over.publisher.clone());
+        over.tools_changed = Some(Rc::new(move || publisher.publish("", "TOOLS", Value::Null)));
+        over.linking = Some(Rc::new(move |ports: KnowledgeLinkingFactoryPorts| {
+            let clock = FakeClock::starting_at("2026-10-24T09:00:00.000Z");
+            let workers = FakeWorkerPort::new(Vec::new(), Rc::new(Date::now), FakeWorkerPortOptions::default());
+            Ok(KnowledgeLinkingService::new(KnowledgeLinkingOptions {
+                graph_dir: Some(ports.graph_dir),
+                turn: Some(ports.turn),
+                system_prompt_for: ports.system_prompt_for,
+                graph_view: Some(ports.graph_view),
+                round_tasks: ports.round_tasks,
+                ..KnowledgeLinkingOptions::new(appdir.clone(), ports.runtime, ports.settings, ports.store, ports.graph, workers, clock)
+            }))
+        }));
+    });
+    h.runtime.set(None);
+    // The events since the last look, without their `knowledge.`.
+    let told = async || {
+        h.knowledge.settled().await;
+        rt::promise::after_microtasks(20).await;
+        h.events.0.take().into_iter().map(|(_, r#type, _)| r#type.replace("knowledge.", "")).collect::<Vec<_>>().join(" ")
+    };
+    h.start().await;
+    assert_eq!(told().await, "");
+    h.plugins.set(true);
+    assert_eq!(told().await, "status status status status TOOLS");
+    let request = CreateKnowledgeGraphRequest { name: "Second".to_owned(), ..Default::default() };
+    let second = h.knowledge.create_graph(request).await.unwrap().info.id;
+    assert_eq!(told().await, "graph-status graph-status graph-status graphs TOOLS status graph-status");
+    h.knowledge.delete_graph(&second).await.unwrap();
+    assert_eq!(told().await, "graphs TOOLS status");
+    for on in [false, true] {
+        h.plugins.set(on);
+        assert_eq!(told().await, "status TOOLS status");
+    }
     h.close().await;
 }
 

@@ -66,6 +66,9 @@ impl ErrorClass for KnowledgeSettingsError {
     fn props(&self) -> Map<String, Value> {
         Map::from_iter([("status".to_owned(), self.status.into())])
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code", "name"]
+    }
 }
 
 /// A managed account, as the settings read it.
