@@ -39,6 +39,20 @@ struct Waiter<T> {
     ready: Deferred<()>,
 }
 
+/// A parked `next()` for as long as its future lives.
+struct Parked<'a, T> {
+    queue: &'a AsyncEventQueue<T>,
+    waiter: Rc<Waiter<T>>,
+}
+impl<T> Drop for Parked<'_, T> {
+    fn drop(&mut self) {
+        self.queue.waiters.borrow_mut().retain(|waiter| !Rc::ptr_eq(waiter, &self.waiter));
+        if let Some(value) = self.waiter.value.take() {
+            self.queue.buffer.borrow_mut().push_front(value);
+        }
+    }
+}
+
 /// The FIFO. Shared as `Rc<AsyncEventQueue<T>>`; one of [`RuntimeEvent`]s is an adapter's [`RuntimeEventStream`].
 pub struct AsyncEventQueue<T> {
     buffer: RefCell<VecDeque<T>>,
@@ -59,18 +73,49 @@ impl<T> AsyncEventQueue<T> {
 
     /// Hand `value` to the longest-parked `next()`, else buffer it, dropping the oldest over the cap. Ignored once closed.
     pub fn push(&self, value: T) {
-        todo!()
+        if self.closed.get() {
+            return;
+        }
+        let waiter = self.waiters.borrow_mut().pop_front();
+        if let Some(waiter) = waiter {
+            waiter.value.replace(Some(value));
+            waiter.ready.resolve(());
+            return;
+        }
+        let dropped: Vec<T> = {
+            let mut buffer = self.buffer.borrow_mut();
+            buffer.push_back(value);
+            let over = buffer.len().saturating_sub(MAX_BUFFERED);
+            buffer.drain(..over).collect()
+        };
+        if !dropped.is_empty()
+            && let Some(on_drop) = &self.on_drop
+        {
+            on_drop(dropped.len());
+        }
     }
 
     /// Stop accepting values and release every waiter; what is buffered is still read. Idempotent. The TS iterator's `return()` too.
     pub fn close(&self) {
-        todo!()
+        if self.closed.replace(true) {
+            return;
+        }
+        for waiter in self.waiters.take() {
+            waiter.ready.resolve(());
+        }
     }
 
     /// The next value, `None` once the queue is closed and read empty. A call whose future is dropped loses no value. TS's `next()` parks at
     /// the call: `rt::spawn` it where that matters.
     pub async fn next(&self) -> Option<T> {
-        todo!()
+        let buffered = self.buffer.borrow_mut().pop_front();
+        if buffered.is_some() || self.closed.get() {
+            return buffered;
+        }
+        let parked = Parked { queue: self, waiter: Rc::new(Waiter { value: RefCell::new(None), ready: Deferred::new() }) };
+        self.waiters.borrow_mut().push_back(parked.waiter.clone());
+        parked.waiter.ready.promise().await;
+        parked.waiter.value.take()
     }
 }
 #[async_trait(?Send)]
@@ -82,3 +127,7 @@ impl RuntimeEventStream for AsyncEventQueue<RuntimeEvent> {
         self.close();
     }
 }
+
+#[cfg(test)]
+#[path = "event_queue_test.rs"]
+mod event_queue_test;
