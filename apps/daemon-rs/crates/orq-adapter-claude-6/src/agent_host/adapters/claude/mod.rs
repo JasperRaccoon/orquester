@@ -205,11 +205,11 @@ impl ClaudeAdapter {
         let env = self.probe_env(input.home)?;
         let config_dir = claude_config_dir(&env);
         let key = format!("{}\0{config_dir}\0{}", binary_path.as_deref().unwrap_or_default(), cwd.as_deref().unwrap_or_default());
-        let fresh = |cached: &&CachedSnapshot| {
-            cached.key == key && !self.usage_stale.get() && millis_now(&self.context) - cached.at_ms < CLAUDE_PROBE_CACHE_MS
-        };
-        let cached = self.cached.borrow().as_ref().filter(fresh).map(|cached| cached.snapshot.clone());
-        if let Some(snapshot) = cached {
+        let of_key = |cached: &&CachedSnapshot| cached.key == key && !self.usage_stale.get();
+        let cached = self.cached.borrow().as_ref().filter(of_key).map(|cached| (cached.snapshot.clone(), cached.at_ms));
+        if let Some((snapshot, at_ms)) = cached
+            && millis_now(&self.context) - at_ms < CLAUDE_PROBE_CACHE_MS
+        {
             return Ok(self.with_workspaces(snapshot));
         }
         // Refreshes are serialised per key: two clients opening Settings must not run two probes (§3.2).

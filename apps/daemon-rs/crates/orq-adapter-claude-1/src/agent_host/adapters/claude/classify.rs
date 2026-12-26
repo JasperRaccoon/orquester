@@ -130,7 +130,7 @@ pub fn tool_result_stream_kind(item_type: CanonicalItemType) -> Option<RuntimeCo
     }
 }
 
-const SUMMARY_MAX_CHARS: i64 = 400;
+pub const SUMMARY_MAX_CHARS: i64 = 400;
 
 /// `JSON.stringify(value)`, or `None` where it throws. Takes a `Value`, a `Map` or any serialisable type.
 pub fn safe_json<T: Serialize + ?Sized>(value: &T) -> Option<String> {

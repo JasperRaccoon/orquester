@@ -14,7 +14,8 @@
 //! - a native transcript row: `{type, uuid, message}` as `getSessionMessages` returns it.
 use indexmap::IndexMap;
 use orq_adapter_claude_1::agent_host::adapters::claude::classify::{
-    classify_tool_item_type, cli_denial_reason, extract_text_content, is_cli_denial_result, summarize_tool_request, title_for_tool, trimmed_string,
+    SUMMARY_MAX_CHARS, classify_tool_item_type, cli_denial_reason, extract_text_content, is_cli_denial_result, summarize_tool_request, title_for_tool,
+    trimmed_string,
 };
 use orq_adapter_claude_2::agent_host::adapters::claude::workflow::{WORKFLOW_MEMBER_TASK_TYPE, WORKFLOW_TASK_TYPE, workflow_member_task_id};
 use orq_adapter_claude_2::agent_host::adapters::claude::workflow_history::{
@@ -78,7 +79,15 @@ impl PendingToolUse {
         classify_tool_item_type(&self.name, self.input.as_object())
     }
     fn summary(&self) -> String {
-        summarize_tool_request(&self.name, self.input.as_object().unwrap_or(&Map::new()))
+        if let Some(input) = self.input.as_object() {
+            return summarize_tool_request(&self.name, input);
+        }
+        // A list names no field the summary looks for: it is shown as written, within the summary's bound.
+        let list = json::stringify(&self.input);
+        if str16::len(&list) as i64 <= SUMMARY_MAX_CHARS {
+            return format!("{}: {list}", self.name);
+        }
+        format!("{}: {}...", self.name, str16::slice(&list, 0, SUMMARY_MAX_CHARS - 3))
     }
 }
 

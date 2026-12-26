@@ -448,3 +448,62 @@ fn replays_a_host_prompt_without_a_user_message() {
     let items: Vec<_> = completed.iter().map(|event| [event["turnId"].as_str().unwrap(), event["payload"]["itemType"].as_str().unwrap()]).collect();
     assert_eq!(items, [["turn-a", "user_message"], ["turn-b", "assistant_message"]]);
 }
+
+// Rows the TS suite does not cover
+
+/// A list as a tool's input is summarised as written, not as an empty call.
+#[test]
+fn a_list_input_is_kept_and_summarised() {
+    let events = project_turn(json!([{
+        "role": "assistant",
+        "content": [
+            { "type": "tool_use", "id": "toolu_l", "name": "Lister", "input": ["a", 1] },
+            { "type": "tool_use", "id": "toolu_b", "name": "Lister", "input": ["x".repeat(500)] },
+            { "type": "tool_use", "id": "toolu_n", "name": "Lister", "input": "not an object" }
+        ]
+    }]));
+    assert_eq!(item(&events, "toolu_l")["payload"]["detail"], r#"Lister: ["a",1]"#);
+    assert_eq!(item(&events, "toolu_l")["payload"]["data"]["input"], json!(["a", 1]));
+    assert_eq!(item(&events, "toolu_b")["payload"]["detail"], format!("Lister: [\"{}...", "x".repeat(395)));
+    assert_eq!(item(&events, "toolu_n")["payload"]["detail"], "Lister: {}");
+}
+
+/// What the projection passes over: odd rows, odd blocks, a call without an id. None of them loses the rest of its turn.
+#[test]
+fn odd_rows_and_blocks_do_not_lose_the_turn() {
+    let events = project_turn(json!([
+        null, "text", 7, [], { "role": "system", "content": "no" }, { "type": "user", "message": null }, { "type": "user", "message": [] },
+        {
+            "type": "assistant",
+            "message": {
+                "role": "user",
+                "model": 7,
+                "content": [
+                    null, "loose", ["text"], { "type": 3 }, { "type": "text" }, { "type": "text", "text": "\u{feff} \n" },
+                    { "type": "tool_use", "name": "Bash" }, { "type": "tool_result", "content": "whose?" },
+                    { "type": "tool_result", "tool_use_id": " toolu_o ", "content": [" two\n", { "type": "text", "text": "\tparts " }], "is_error": "yes" },
+                    { "type": "redacted_thinking", "content": [{ "type": "text", "text": "hidden" }] },
+                    { "type": "text", "text": "kept" }
+                ]
+            }
+        }
+    ]));
+    let items: Vec<_> = all_of(&events, "item.completed")
+        .iter()
+        .map(|event| (event["payload"]["itemType"].as_str().unwrap(), event["payload"]["status"].as_str().unwrap(), event["payload"]["detail"].as_str().unwrap()))
+        .collect();
+    // The row's own type decides whose message it is, and a result whose call was not seen shows its text.
+    assert_eq!(items, [("dynamic_tool_call", "completed", "two parts"), ("reasoning", "completed", "hidden"), ("assistant_message", "completed", "kept")]);
+    assert_eq!(item(&events, "toolu_o")["payload"]["data"].get("toolName"), None);
+    assert_eq!(all_of(&events, "turn.started")[0]["payload"], json!({}));
+}
+
+/// `detail` is one line of at most 400 UTF-16 units, the text itself stays whole.
+#[test]
+fn a_long_text_is_elided_in_its_detail_only() {
+    let text = format!("a\n\n{}", "é".repeat(500));
+    let events = project_turn(json!([{ "role": "assistant", "content": text }]));
+    let row = items_of(&events, "assistant_message")[0];
+    assert_eq!(row["payload"]["detail"], format!("a {}…", "é".repeat(397)));
+    assert_eq!(row["payload"]["data"]["text"], text);
+}
