@@ -175,14 +175,16 @@ pub type ThreadStreamSubscribe = Rc<dyn Fn(ThreadEventsListener, HistoryImportLi
 /// Reads the snapshot or the replay.
 pub type ThreadStreamRead = Rc<dyn Fn() -> LocalBoxFuture<'static, Result<Vec<AgentChatStreamFrame>>>>;
 
+/// Builds the `agent-rows` frame of these agents. `None`: the thread is gone from this host.
+pub type AgentRowsFrameBuilder = Rc<dyn Fn(&[String]) -> Option<AgentRowsFrame>>;
+
 /// On-demand agent rows (`?agentRows=on-demand`): this stream's id, announced on its `synchronized` frame, and the frame a
 /// `POST …/agent-rows` naming it writes, built SYNCHRONOUSLY from the fold as it stands when it is written, so every event at or below its
 /// `seq` has already been offered here.
 #[derive(Clone)]
 pub struct ThreadStreamAgentRows {
     pub stream_id: String,
-    /// `None`: the thread is gone from this host.
-    pub frame: Rc<dyn Fn(&[String]) -> Option<AgentRowsFrame>>,
+    pub frame: AgentRowsFrameBuilder,
 }
 
 /// What [`create_thread_stream`] is built from.

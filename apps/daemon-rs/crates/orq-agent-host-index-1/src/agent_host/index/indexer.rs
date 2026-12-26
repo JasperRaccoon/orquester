@@ -1303,8 +1303,7 @@ fn started_rows(turns: &[Turn]) -> Vec<(usize, StartedTurn<'_>)> {
         .collect()
 }
 
-/// What the index reads of a `thread.message-sent`. A body that does not read as one (a role this build does not know) is read field by
-/// field, as TS reads every one.
+/// What the index reads of a `thread.message-sent`. A payload that does not read as one is read field by field, as TS reads every one.
 struct MessageLine<'a> {
     /// Empty when the line names none.
     message_id: &'a str,
@@ -1400,7 +1399,7 @@ fn to_user_message_row(row: &Row) -> Option<UserMessageRow> {
 }
 
 fn is_usable_position(position: &EventPosition, seq: i64) -> bool {
-    let safe = |value: i64| value <= num::MAX_SAFE_INTEGER as i64;
+    let safe = |value: i64| value <= num::MAX_SAFE_INTEGER;
     position.byte_offset >= 0 && safe(position.byte_offset) && position.byte_length > 0 && safe(position.byte_length) && position.seq == seq
 }
 

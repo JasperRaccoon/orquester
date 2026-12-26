@@ -449,13 +449,18 @@ pub fn test_logger() -> Rc<dyn AdapterLogger> {
 
 // An index with some methods replaced
 
+/// A method a test may replace.
+pub type Replaced<F> = RefCell<Option<Rc<F>>>;
+/// [`ThreadIndex::coverage`].
+pub type CoverageMethod = dyn Fn(&str, i64) -> Promise<IndexCoverage>;
+
 /// `target` with the methods a test replaced; every other call reaches `target`.
 pub struct OverriddenThreadIndex {
     pub target: Rc<dyn ThreadIndex>,
-    pub available: RefCell<Option<Rc<dyn Fn() -> bool>>>,
-    pub observe: RefCell<Option<Rc<dyn Fn(ObserveInput)>>>,
+    pub available: Replaced<dyn Fn() -> bool>,
+    pub observe: Replaced<dyn Fn(ObserveInput)>,
     /// `(thread_id, log_seq)`.
-    pub coverage: RefCell<Option<Rc<dyn Fn(&str, i64) -> Promise<IndexCoverage>>>>,
+    pub coverage: Replaced<CoverageMethod>,
 }
 impl OverriddenThreadIndex {
     /// `target`, nothing replaced yet.

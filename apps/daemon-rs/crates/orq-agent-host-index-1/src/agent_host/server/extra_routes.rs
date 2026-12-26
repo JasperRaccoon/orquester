@@ -6,7 +6,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHomeKind, AgentChatSessionSummaryFields, IdleCompactionCandidate, McpAppOperation, ProviderUsageWindow, ThreadUsageLimitNotice,
     TurnTokenUsage,
 };
-use serde::{Deserialize, Serialize, Serializer, ser::Error as _};
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
 
 /// TS's `agentHostExtraRoutes`.
 pub mod agent_host_extra_routes {
@@ -86,36 +86,39 @@ pub struct AgentHostThreadSummary {
     pub idle_compaction: Option<Option<IdleCompactionCandidate>>,
 }
 
+/// By hand for the key order of the TS host's object literal, where `pendingRequests` sits among the shared fields.
 impl Serialize for AgentHostThreadSummary {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
-        struct Wire<'a> {
+        struct LatestTurn<'a, T> {
             #[serde(flatten)]
-            fields: &'a AgentChatSessionSummaryFields,
-            pending_requests: &'a [AgentHostPendingRequest],
+            turn: &'a T,
             #[serde(skip_serializing_if = "Option::is_none")]
-            usage_limits: &'a Option<Option<AgentHostThreadUsageLimits>>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            usage_limit: &'a Option<Option<ThreadUsageLimitNotice>>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            idle_compaction: &'a Option<Option<IdleCompactionCandidate>>,
+            token_usage: Option<&'a TurnTokenUsage>,
         }
-        let wire = Wire {
-            fields: &self.fields,
-            pending_requests: &self.pending_requests,
-            usage_limits: &self.usage_limits,
-            usage_limit: &self.usage_limit,
-            idle_compaction: &self.idle_compaction,
-        };
-        let Some(usage) = &self.latest_turn_token_usage else {
-            return wire.serialize(serializer);
-        };
-        let mut value = serde_json::to_value(wire).map_err(S::Error::custom)?;
-        if let Some(latest) = value.get_mut("latestTurn").and_then(serde_json::Value::as_object_mut) {
-            latest.insert("tokenUsage".to_owned(), serde_json::to_value(usage).map_err(S::Error::custom)?);
+        fn put<M: SerializeMap>(map: &mut M, key: &str, value: &Option<impl Serialize>) -> Result<(), M::Error> {
+            value.iter().try_for_each(|value| map.serialize_entry(key, value))
         }
-        value.serialize(serializer)
+        let fields = &self.fields;
+        let latest_turn = fields.latest_turn.as_ref().map(|latest| {
+            let token_usage = self.latest_turn_token_usage.as_ref();
+            latest.as_ref().map(|turn| LatestTurn { turn, token_usage })
+        });
+        let mut map = serializer.serialize_map(None)?;
+        put(&mut map, "hasPendingApprovals", &fields.has_pending_approvals)?;
+        put(&mut map, "hasPendingUserInput", &fields.has_pending_user_input)?;
+        map.serialize_entry("pendingRequests", &self.pending_requests)?;
+        put(&mut map, "hasActionableProposedPlan", &fields.has_actionable_proposed_plan)?;
+        put(&mut map, "backgroundLiveness", &fields.background_liveness)?;
+        put(&mut map, "latestTurn", &latest_turn)?;
+        put(&mut map, "chatSessionStatus", &fields.chat_session_status)?;
+        put(&mut map, "goal", &fields.goal)?;
+        put(&mut map, "delegateView", &fields.delegate_view)?;
+        put(&mut map, "usageLimits", &self.usage_limits)?;
+        put(&mut map, "usageLimit", &self.usage_limit)?;
+        put(&mut map, "idleCompaction", &self.idle_compaction)?;
+        map.end()
     }
 }
 

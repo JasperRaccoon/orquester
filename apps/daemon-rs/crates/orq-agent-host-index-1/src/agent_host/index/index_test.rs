@@ -247,6 +247,23 @@ async fn a_live_observe_queued_during_a_catch_up_applies_after_it_in_order() {
     assert_eq!(all_turns(index, &log.thread_id), turn_ids(1..=3));
 }
 
+/// `tail.then(task)`: a microtask, so what the host just committed is indexed before the next request is read off a socket.
+#[rt::test]
+async fn an_observed_batch_is_applied_after_the_callers_step_and_before_any_socket_is_looked_at() {
+    let fixture = Fixture::new();
+    let index = &fixture.index;
+    let log = TestLog::default();
+    observe(index, &log, log.append(created_and(turns(1, 1))));
+    assert_eq!(index.cursor(&log.thread_id), None, "never in the caller's own step");
+    // In a task, as the host's request handlers run: there a round is a step of the queue, with no look at the driver.
+    let (reader, thread_id) = (index.clone(), log.thread_id.clone());
+    let read = rt::spawn(async move {
+        rt::promise::after_microtasks(3).await;
+        reader.cursor(&thread_id)
+    });
+    assert_eq!(read.await, whole(&log));
+}
+
 // thread index: deleteThread
 
 /// deletes the rows at once and drops what was queued or in flight for the thread
