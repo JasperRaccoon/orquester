@@ -33,7 +33,9 @@ impl ManualClock {
 
     /// Delays (ms from now) of every armed timer, soonest first.
     pub fn pending(&self) -> Vec<i64> {
-        todo!()
+        let mut delays: Vec<_> = self.timers.borrow().iter().map(|timer| timer.at - self.current.get()).collect();
+        delays.sort();
+        delays
     }
 
     /// Moves time to `to` (an ISO instant) WITHOUT running timers (a wall-clock jump while the process slept).
@@ -45,7 +47,22 @@ impl ManualClock {
     /// Moves time forward by `ms`, running every timer that comes due on the way, in order (a timer armed by one that ran is run too when it
     /// falls inside the window). Returns how many ran.
     pub fn advance(&self, ms: i64) -> usize {
-        todo!()
+        let end = self.current.get() + ms;
+        let mut ran = 0;
+        while let Some(due) = self.take_due(end) {
+            self.current.set(self.current.get().max(due.at));
+            (due.f)();
+            ran += 1;
+        }
+        self.current.set(end);
+        ran
+    }
+
+    /// The first timer due by `end`, no longer armed.
+    fn take_due(&self, end: i64) -> Option<ManualTimer> {
+        let mut timers = self.timers.borrow_mut();
+        let (index, _) = timers.iter().enumerate().filter(|(_, timer)| timer.at <= end).min_by_key(|(_, timer)| (timer.at, timer.id))?;
+        Some(timers.remove(index))
     }
 }
 
@@ -54,6 +71,14 @@ impl Clock for ManualClock {
         Date::from_ms(self.current.get())
     }
     fn set_timeout(&self, f: Box<dyn FnOnce()>, ms: i64) -> ClockTimer {
-        todo!()
+        let id = self.seq.get() + 1;
+        self.seq.set(id);
+        self.timers.borrow_mut().push(ManualTimer { id, at: self.current.get() + ms.max(0), f });
+        let timers = self.timers.clone();
+        ClockTimer::new(move || {
+            let index = timers.borrow().iter().position(|timer| timer.id == id);
+            // Dropped outside the borrow.
+            let _cancelled = index.map(|index| timers.borrow_mut().remove(index));
+        })
     }
 }
