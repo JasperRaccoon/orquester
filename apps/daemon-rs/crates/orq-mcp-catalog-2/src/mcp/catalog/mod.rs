@@ -112,3 +112,7 @@ pub fn tool_by_name(name: &str, audience: Option<Audience>) -> Option<AnyOrquest
     let tool = BY_NAME.with(|tools| tools.get(name).cloned())?;
     audience.is_none_or(|audience| tool.audiences.contains(&audience)).then_some(tool)
 }
+
+#[cfg(test)]
+#[path = "mod_test.rs"]
+mod mod_test;
