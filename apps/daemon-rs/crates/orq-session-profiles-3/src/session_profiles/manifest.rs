@@ -17,7 +17,10 @@ use orq_session_profiles_1::session_profiles::manifest::codex::{CODEX_PREPARED_S
 use orq_session_profiles_1::session_profiles::manifest::grok::{GROK_PREPARED_SECTION_SCHEMA, GrokPreparedSection};
 use orq_session_profiles_1::session_profiles::manifest::opencode::{OPENCODE_PREPARED_SECTION_SCHEMA, OpenCodePreparedSection};
 use rt::ErrorClass;
-use rt::json::{Map, Value};
+use rt::crypto::random_uuid;
+use rt::fs::{self, RmOptions};
+use rt::json::{self, Map, Value};
+use rt::path::join;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize, Serializer};
 use std::borrow::Cow;
@@ -225,11 +228,54 @@ pub async fn read_prepared_manifest<S: PreparedSectionFor>(
     prepared_dir: &str,
     expected: ExpectedPreparedManifest<'_>,
 ) -> rt::Result<PreparedManifestFor<S>> {
-    todo!()
+    let Ok(text) = fs::read_file_to_string(&join(&[prepared_dir, PREPARED_MANIFEST_FILE])).await else {
+        return Err(PreparedManifestError::new("The profile is not prepared for this agent (its manifest is missing).").into());
+    };
+    let Ok(value) = json::parse(&text) else {
+        return Err(PreparedManifestError::new("The prepared profile's manifest is not valid JSON.").into());
+    };
+    let PreparedManifest { profile_id, revision, account_key, prepared_at, fingerprint, agent_section, extra } = parse_prepared_manifest(&value)?;
+    let agent = agent_section.agent();
+    let Some(agent_section) = S::from_sections(agent_section) else {
+        return Err(PreparedManifestError::new(format!("The prepared directory is for {agent}, not {}.", S::AGENT)).into());
+    };
+    if profile_id != expected.profile_id || revision != expected.revision {
+        let message = "The prepared directory is for another version of the profile; it is being prepared again.";
+        return Err(PreparedManifestError::new(message).into());
+    }
+    Ok(PreparedManifestFor { profile_id, revision, account_key, prepared_at, fingerprint, agent_section, extra })
 }
 
 /// Writes `<dir>/manifest.json` atomically (0600), refusing one that would not read back. The preparation lifecycle calls it last, in the
 /// staging directory.
 pub async fn write_prepared_manifest(dir: &str, manifest: &PreparedManifest) -> rt::Result<()> {
-    todo!()
+    parse_prepared_manifest(&json::to_value(manifest))?;
+    let target = join(&[dir, PREPARED_MANIFEST_FILE]);
+    let tmp = join(&[dir, &format!(".{PREPARED_MANIFEST_FILE}.{}.tmp", random_uuid())]);
+    let written = async {
+        write_new_synced(&tmp, &format!("{}\n", json::stringify_pretty(manifest, 2))).await?;
+        fs::chmod(&tmp, 0o600).await?;
+        fs::rename(&tmp, &target).await
+    }
+    .await;
+    if written.is_err() {
+        let _ = fs::rm(&tmp, RmOptions::FORCE).await;
+    }
+    written
 }
+
+/// Writes `text` to a new 0600 file and syncs it to disk.
+pub(super) async fn write_new_synced(path: &str, text: &str) -> rt::Result<()> {
+    let handle = fs::open_with_mode(path, "wx", 0o600).await?;
+    let written = async {
+        handle.write_file(text).await?;
+        handle.sync().await
+    }
+    .await;
+    handle.close().await?;
+    written
+}
+
+#[cfg(test)]
+#[path = "manifest_test.rs"]
+mod manifest_test;

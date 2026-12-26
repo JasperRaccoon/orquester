@@ -15,13 +15,25 @@
 //!   `AgentChatService.profile_leases()` over the agent host's `GET /profiles/leases`.
 //!
 //! Never log a contribution: an env value may be a secret.
+use super::contributions::codex::codex_profile_launch_contribution;
 use super::lifecycle::SessionProfileReady;
+use super::manifest::{ExpectedPreparedManifest, PreparedManifestError, PreparedSectionFor, read_prepared_manifest};
+use super::preparers::opencode::opencode_launch_contribution;
 use super::service::{SessionProfileService, SessionProfileServiceEvents};
 use async_trait::async_trait;
 use indexmap::IndexSet;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadProfile, HostThreadServerPool};
-use orq_api_5::api_pkg::{SessionProfileAgentId, SessionProfileListResponse};
-use orq_session_profiles_1::session_profiles::contributions::grok::GrokLaunchContribution;
+use orq_agent_host_support_2::agent_host::support::env::account_home_env_var;
+use orq_api_5::api_pkg::{AGENT_PROFILE_AGENT_LABELS, SessionProfileAgentId, SessionProfileListResponse};
+use orq_api_agent_chat_13::api_pkg::agent_chat::AgentAdapterId;
+use orq_root_3::session_profiles::errors::{SessionProfileError, session_profile_errors};
+use orq_session_profiles_1::session_profiles::contributions::grok::{
+    GrokLaunchContribution, GrokLaunchContributionContext, GrokLaunchContributionProfile, grok_profile_launch_contribution,
+};
+use orq_session_profiles_1::session_profiles::manifest::claude::ClaudePreparedSection;
+use orq_session_profiles_1::session_profiles::manifest::codex::CodexPreparedSection;
+use orq_session_profiles_1::session_profiles::manifest::grok::GrokPreparedSection;
+use orq_session_profiles_1::session_profiles::manifest::opencode::OpenCodePreparedSection;
 use rt::{Env, LocalBoxFuture, Promise};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -78,7 +90,26 @@ pub struct ChatLaunchFields {
 
 /// The account's launch fields with a profile's contribution on top. `home_variable` is the agent's home variable (`account_home_env_var`).
 pub fn apply_profile_contribution(base: &ChatLaunchFields, contribution: &ProfileLaunchContribution, home_variable: &str) -> ChatLaunchFields {
-    todo!()
+    let mut launch_env = base.launch_env.clone();
+    launch_env.extend(contribution.env.iter().flatten().map(|(name, value)| (name.clone(), value.clone())));
+    let removed = contribution.unset_env.as_deref().unwrap_or_default();
+    for name in removed {
+        launch_env.shift_remove(name);
+    }
+    // A variable the contribution sets is never unset by the account's list: the profile's value wins.
+    let contributed = |name: &String| contribution.env.as_ref().is_some_and(|env| env.contains_key(name));
+    let unset_env: IndexSet<String> = base.unset_env.iter().flatten().filter(|name| !contributed(name)).chain(removed).cloned().collect();
+    let home_path = contribution
+        .home_path
+        .clone()
+        .or_else(|| launch_env.get(home_variable).cloned())
+        .or_else(|| if removed.iter().any(|name| name == home_variable) { None } else { base.home_path.clone() });
+    ChatLaunchFields {
+        launch_env,
+        unset_env: (!unset_env.is_empty()).then(|| unset_env.into_iter().collect()),
+        home_path: home_path.filter(|home| !home.is_empty()),
+        server_pool: contribution.server_pool.clone().or_else(|| base.server_pool.clone()),
+    }
 }
 
 /// What `AgentChatService` asks to launch a chat with a profile.
@@ -123,7 +154,81 @@ pub struct ProfileLaunchResolverOptions {
 /// `ensure_ready(profile_id, agent, account)`, the prepared manifest's section, the agent's contribution over the account's launch. Fails only
 /// with a `SessionProfileError`: a manifest that does not read, or a contributor that fails, is `PROFILE_NOT_READY` with the reason.
 pub fn create_profile_launch_resolver(options: ProfileLaunchResolverOptions) -> ResolveProfileLaunch {
-    todo!()
+    Rc::new(move |request| {
+        let options = options.clone();
+        Box::pin(async move {
+            // Per-agent launch contributions. Claude's isolation is read from its prepared manifest.
+            match SessionProfileAgentId::from_name(&request.agent) {
+                None => Err(session_profile_errors::unsupported_agent(&request.agent).into()),
+                Some(SessionProfileAgentId::Claude) => {
+                    resolve_launch(&options, request, async |_: ProfileLaunchContext<ClaudePreparedSection>| Ok(ProfileLaunchContribution::default())).await
+                }
+                Some(SessionProfileAgentId::Codex) => {
+                    let contribute = async |ctx: ProfileLaunchContext<CodexPreparedSection>| codex_profile_launch_contribution(&ctx.profile).await;
+                    resolve_launch(&options, request, contribute).await
+                }
+                Some(SessionProfileAgentId::Grok) => {
+                    let contribute = async |ctx: ProfileLaunchContext<GrokPreparedSection>| {
+                        let profile = GrokLaunchContributionProfile { prepared_dir: ctx.profile.prepared_dir };
+                        grok_profile_launch_contribution(&GrokLaunchContributionContext { profile, account_home: ctx.account_home }).map(Into::into)
+                    };
+                    resolve_launch(&options, request, contribute).await
+                }
+                Some(SessionProfileAgentId::Opencode) => {
+                    let contribute = async |ctx: ProfileLaunchContext<OpenCodePreparedSection>| opencode_launch_contribution(&ctx).await;
+                    resolve_launch(&options, request, contribute).await
+                }
+            }
+        })
+    })
+}
+
+/// The resolver for the agent of `S`, with its contributor.
+async fn resolve_launch<S: PreparedSectionFor>(
+    options: &ProfileLaunchResolverOptions,
+    request: ProfileLaunchRequest,
+    contribute: impl AsyncFnOnce(ProfileLaunchContext<S>) -> rt::Result<ProfileLaunchContribution>,
+) -> rt::Result<ResolvedProfileLaunch> {
+    let agent = S::AGENT;
+    let label = AGENT_PROFILE_AGENT_LABELS[agent];
+    let ProfileLaunchRequest { profile_id, account_id, project_path, base, .. } = request;
+    let account_id = Some(account_id).filter(|id| !id.is_empty());
+    let ready = options.lifecycle.ensure_ready(&profile_id, agent, account_id.as_deref()).await?;
+    let profile = HostThreadProfile { profile_id: ready.profile_id, revision: ready.revision, prepared_dir: ready.prepared_dir };
+    let expected = ExpectedPreparedManifest { profile_id: &profile.profile_id, revision: &profile.revision };
+    let manifest_section = match read_prepared_manifest::<S>(&profile.prepared_dir, expected).await {
+        Ok(manifest) => manifest.agent_section,
+        Err(error) => {
+            let detail = if error.is::<PreparedManifestError>() { error.message() } else { "its manifest could not be read." };
+            return Err(session_profile_errors::not_ready(format!("The Agent Profile is not prepared for {label}: {detail}")).into());
+        }
+    };
+    let home_variable = home_variable(agent);
+    let account_home = base
+        .launch_env
+        .get(home_variable)
+        .cloned()
+        .or_else(|| options.account_home.as_ref().and_then(|account_home| account_home(agent, account_id.as_deref())));
+    let launch_env = base.launch_env.clone();
+    let context = ProfileLaunchContext { profile: profile.clone(), manifest_section, account_id, account_home, project_path, launch_env };
+    match contribute(context).await {
+        Ok(contribution) => Ok(ResolvedProfileLaunch { profile, fields: apply_profile_contribution(&base, &contribution, home_variable) }),
+        Err(error) if error.is::<SessionProfileError>() => Err(error),
+        Err(error) => {
+            let reason = format!("The Agent Profile could not be applied to {label}: {}", error.message());
+            Err(session_profile_errors::not_ready(reason).into())
+        }
+    }
+}
+
+/// The agent's home variable.
+fn home_variable(agent: SessionProfileAgentId) -> &'static str {
+    account_home_env_var(match agent {
+        SessionProfileAgentId::Claude => AgentAdapterId::Claude,
+        SessionProfileAgentId::Codex => AgentAdapterId::Codex,
+        SessionProfileAgentId::Grok => AgentAdapterId::Grok,
+        SessionProfileAgentId::Opencode => AgentAdapterId::Opencode,
+    })
 }
 
 /// The user-facing notice of a deleted profile's fallback (spec §5.6).
@@ -162,12 +267,36 @@ impl SessionProfileNames {
 
     /// The ids of the profiles that exist now, or `None` until the first list read landed (unknown).
     pub fn live_ids(&self) -> Option<Vec<String>> {
-        todo!()
+        let listed = self.listed.borrow();
+        let (seen, gone) = (self.seen.borrow(), self.gone.borrow());
+        Some(listed.as_ref()?.union(&seen).filter(|id| !gone.contains(*id)).cloned().collect())
     }
 
     /// Subscribes to the service's changes and starts filling from its list now, whether or not the answer is awaited. A failed initial read
     /// leaves the live ids unknown.
     pub fn track(self: &Rc<Self>, service: Rc<dyn SessionProfileNamesSource>) -> Promise<()> {
-        todo!()
+        let events = service.events();
+        let this = self.clone();
+        events.changed.on(move |payload| {
+            this.seen.borrow_mut().insert(payload.profile_id.clone());
+            this.gone.borrow_mut().shift_remove(&payload.profile_id);
+        });
+        let this = self.clone();
+        events.deleted.on(move |payload| {
+            this.seen.borrow_mut().shift_remove(&payload.profile_id);
+            this.gone.borrow_mut().insert(payload.profile_id.clone());
+        });
+        let this = self.clone();
+        rt::spawn(async move {
+            if let Ok(SessionProfileListResponse { profiles, errors }) = service.list().await {
+                // An unreadable profile directory still exists: a block naming it is not "missing".
+                let ids = profiles.into_iter().map(|profile| profile.id).chain(errors.into_iter().map(|error| error.profile_id));
+                *this.listed.borrow_mut() = Some(ids.collect());
+            }
+        })
     }
 }
+
+#[cfg(test)]
+#[path = "launch_test.rs"]
+mod launch_test;
