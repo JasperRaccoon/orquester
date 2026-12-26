@@ -188,6 +188,12 @@ pub fn runtime_event(body: RuntimeEventBody, overrides: RuntimeEventOverrides) -
     Rc::new(RuntimeEvent::new(base, body))
 }
 
+/// [`runtime_event`] with the `type` and `payload` as TS writes them. A payload its type cannot hold is a mistake of the test: it panics.
+pub fn runtime_event_json(r#type: &str, payload: serde_json::Value, overrides: RuntimeEventOverrides) -> Rc<RuntimeEvent> {
+    let body = serde_json::from_value(serde_json::json!({ "type": r#type, "payload": payload }));
+    runtime_event(body.unwrap_or_else(|error| panic!("{type}: {error}")), overrides)
+}
+
 /// The next [`runtime_event`] is `re1` again.
 pub fn reset_runtime_event_counter() {
     EVENT_COUNTER.set(0);
