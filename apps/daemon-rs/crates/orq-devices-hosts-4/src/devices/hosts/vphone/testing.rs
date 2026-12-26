@@ -411,6 +411,8 @@ pub struct FakeAnswer {
     pub stderr: Option<String>,
     /// 0 when `None`.
     pub exit_code: Option<i64>,
+    /// It runs on, printing nothing, until it is killed.
+    pub hangs: bool,
 }
 impl FakeAnswer {
     /// `{ stdout }`.
@@ -423,7 +425,7 @@ impl FakeAnswer {
     }
     /// `{ exitCode, stderr }`.
     pub fn failed(code: i64, stderr: impl Into<String>) -> Self {
-        Self { stdout: None, stderr: Some(stderr.into()), exit_code: Some(code) }
+        Self { stderr: Some(stderr.into()), exit_code: Some(code), ..Self::default() }
     }
 }
 
@@ -622,6 +624,8 @@ pub struct FakeMacLink {
     pub forwards: RefCell<Vec<Rc<FakeMacForward>>>,
     pub vphoneds: RefCell<Vec<Rc<FakeVphoned>>>,
     pub launches: RefCell<Vec<Rc<FakeProcess>>>,
+    /// The commands whose answer [`FakeAnswer::hangs`].
+    pub hanging: RefCell<Vec<Rc<FakeProcess>>>,
     options: FakeMacOptions,
     connected: Cell<bool>,
     status: Emitter<bool>,
@@ -645,6 +649,7 @@ impl FakeMacLink {
             forwards: RefCell::default(),
             vphoneds: RefCell::default(),
             launches: RefCell::default(),
+            hanging: RefCell::default(),
             options,
             connected: Cell::new(true),
             status: Emitter::new(),
@@ -719,7 +724,12 @@ impl BoxConnection for FakeMacLink {
             return Ok(process);
         }
         let scripted = self.options.answer.as_ref().and_then(|answer| answer(&command, &args));
-        process.answer(scripted.unwrap_or_else(|| default_mac_answer(&command, &args)));
+        let answer = scripted.unwrap_or_else(|| default_mac_answer(&command, &args));
+        if answer.hangs {
+            self.hanging.borrow_mut().push(process.clone());
+        } else {
+            process.answer(answer);
+        }
         Ok(process)
     }
     fn attach(&self, _proc_id: &str, _from_offset: i64) -> rt::Result<Rc<dyn BoxProcess>> {

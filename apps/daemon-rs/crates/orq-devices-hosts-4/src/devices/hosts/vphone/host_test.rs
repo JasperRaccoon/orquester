@@ -357,6 +357,28 @@ async fn a_failed_clone_is_deleted_and_reports_the_cli_reason() {
     w.close().await;
 }
 
+/// A refused `vm list` ends the boot at once: `Promise.all` does not wait for the template list still running.
+#[rt::test]
+async fn a_refused_machine_list_ends_the_boot_while_the_template_list_still_runs() {
+    let booting = Rc::new(Cell::new(false));
+    let now = booting.clone();
+    let mac = answering(move |command, args| match args {
+        _ if command != VPHONE_CLI_PATH || !now.get() => None,
+        "vm template list --json" => Some(FakeAnswer { hangs: true, ..Default::default() }),
+        "vm list --json" => Some(FakeAnswer::failed(1, "error: the library is locked\n")),
+        _ => None,
+    });
+    let w = setup(SetupOptions { mac, ..Default::default() }).await;
+    booting.set(true);
+    let (code, message) = refusal(w.boot("lease4").await);
+    assert_eq!(code, "UNAVAILABLE");
+    assert!(message.contains("vphone-cli vm list failed: error: the library is locked"), "{message}");
+    // Waiting for it would have run it into its time limit, which kills it.
+    let killed: Vec<_> = w.mac.hanging.borrow().iter().map(|process| process.killed()).collect();
+    assert_eq!(killed, [false]);
+    w.close().await;
+}
+
 /// "not ready: boot refuses with the failing check; ensureReady names every fix"
 #[rt::test]
 async fn not_ready_boot_refuses_with_the_failing_check_ensure_ready_names_every_fix() {

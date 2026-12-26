@@ -136,8 +136,9 @@ impl VphoneMachineRecord {
     fn unknown(name: String, proc_id: String) -> Rc<Self> {
         Self::new(name, String::new(), 0, String::new(), proc_id, String::new())
     }
-    fn live_client(&self) -> rt::Result<Rc<VphoneGuestClient>> {
-        self.client.borrow().clone().ok_or_else(|| Error::type_error("Cannot read properties of null (reading 'call')"))
+    /// The client `method` is about to be called on.
+    fn live_client(&self, method: &str) -> rt::Result<Rc<VphoneGuestClient>> {
+        self.client.borrow().clone().ok_or_else(|| Error::type_error(format!("Cannot read properties of null (reading '{method}')")))
     }
     async fn close_forward(&self) {
         let forward = self.forward.borrow().clone();
@@ -355,7 +356,9 @@ impl VphoneDeviceHost {
         let templates = rt::spawn(async move { lister.list_templates(Some(&stop)).await });
         let (lister, stop) = (cli.clone(), signal.clone());
         let machines = rt::spawn(async move { lister.list_machines(Some(&stop)).await });
-        let Some(source) = choose_clone_source(&templates.await?, &machines.await?) else {
+        // The first refusal ends the boot; it does not wait for the other list.
+        let (templates, machines) = futures::try_join!(templates, machines)?;
+        let Some(source) = choose_clone_source(&templates, &machines) else {
             return Err(not_ready(format!("{} has no vphone template to clone. Open Settings → Devices to set one up.", self.deps.machine_name)));
         };
         let options = RunOptions { signal: Some(signal.clone()), ..Default::default() };
@@ -458,7 +461,7 @@ impl VphoneDeviceHost {
                 return Err(Error::new("the VM stopped while it booted"));
             }
             let options = VphoneCallOptions { signal: Some(signal.clone()), timeout_ms: Some(10_000) };
-            let answered = match record.live_client() {
+            let answered = match record.live_client("health") {
                 Ok(client) => client.health(options).await,
                 Err(error) => Err(error),
             };
@@ -661,7 +664,7 @@ struct LeaseVm(Rc<VphoneMachineRecord>);
 #[async_trait(?Send)]
 impl VphoneActionTarget for LeaseVm {
     async fn call(&self, method: &str, params: Map<String, Value>, options: VphoneCallOptions) -> rt::Result<Map<String, Value>> {
-        let error = match self.0.live_client()?.call(method, params, options).await {
+        let error = match self.0.live_client("call")?.call(method, params, options).await {
             Ok(result) => return Ok(result),
             Err(error) => error,
         };
@@ -886,9 +889,10 @@ impl DeviceHost for VphoneDeviceHost {
                 ));
             }
             let guest_path = format!("/private/var/tmp/orq-{}.ipa", random_uuid());
+            let client = record.live_client("putFile")?;
             let build = fs::create_read_stream(&real, Default::default());
             let put = VphonePutFileOptions { signal: Some(signal.clone()), mode: Some("644".to_owned()), timeout_ms: None };
-            record.live_client()?.put_file(&guest_path, build.into(), put).await?;
+            client.put_file(&guest_path, build.into(), put).await?;
             // vphoned deletes the archive after installing it.
             let params = Map::from_iter([("path".to_owned(), Value::from(guest_path))]);
             let options = VphoneCallOptions { signal: Some(signal.clone()), timeout_ms: Some(15 * 60_000) };
