@@ -1589,7 +1589,10 @@ impl WorkflowRuntimeEngine {
             log: Rc::new(NodeLog { logger: self.opts.logger.clone(), run_id, node_id: node.id.clone() }),
             host: Rc::new(host),
         };
-        match executor.execute(Rc::new(ctx)).await {
+        let result = executor.execute(Rc::new(ctx)).await;
+        // A block that ends at once (a Stop, say) ends after the ones started with it have reached their executors.
+        turn().await;
+        match result {
             Ok(result) => Some(result),
             // The engine stopped while the block persisted its wait state: no result. The block keeps what run.json last held and resumes
             // after the restart (never recorded as failed).
