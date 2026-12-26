@@ -188,7 +188,11 @@ impl AcpConnection {
             let timeout_ms = input.auth_timeout_ms.unwrap_or(AGENT_HOST_DEADLINES.auth_probe_ms);
             self.peer.request("authenticate", Some(json!({ "methodId": method_id })), AcpRequestOptions::timeout(timeout_ms)).await?;
         }
-        json::from_value(initialize)
+        match initialize {
+            // TS reads fields off whatever came: only `null` throws.
+            Value::Object(_) | Value::Null => json::from_value(initialize),
+            _ => Ok(InitializeResponse::default()),
+        }
     }
 
     /// Stop the child; the owning session classifies intentional exits. Resolves once it is gone.

@@ -94,3 +94,9 @@ async fn a_default_that_is_the_sign_in_is_refused() {
 async fn no_advertised_methods_means_no_authenticate() {
     assert_eq!(sent_auth_method(initialize(None, None)).await, None);
 }
+
+/// Not in the TS suite: TS only casts the result, so an answer that is no object names no methods and is no failed handshake.
+#[rt::test]
+async fn an_answer_that_is_no_object_is_a_handshake_without_authenticate() {
+    assert_eq!(sent_auth_method(json!("ready")).await, None);
+}
