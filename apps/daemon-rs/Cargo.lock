@@ -3543,6 +3543,8 @@ dependencies = [
 name = "orq-providers-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-api-5",
  "orq-root-5",
  "rt",
@@ -3961,6 +3963,8 @@ dependencies = [
 name = "orq-workflows-agent-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-config-3",
