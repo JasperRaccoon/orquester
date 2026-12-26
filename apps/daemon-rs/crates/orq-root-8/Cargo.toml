@@ -3,11 +3,21 @@ name = "orq-root-8"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "orquester-daemon"
+path = "src/main.rs"
+
 [dependencies]
 rt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 orq-root-7.workspace = true
+# The processes this binary is under a subcommand.
+orq-adapter-claude-4.workspace = true
+orq-agent-chat-2.workspace = true
+orq-agent-host-2.workspace = true
+orq-boxes-lends-1.workspace = true
+orq-root-3.workspace = true
 
 [dev-dependencies]
 

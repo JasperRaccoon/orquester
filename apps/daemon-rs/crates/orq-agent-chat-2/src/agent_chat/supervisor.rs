@@ -34,7 +34,7 @@ mod updates;
 
 pub use contract::*;
 pub use drain::legacy_goal_turn_of;
-pub use process::build_agent_host_env;
+pub use process::{AGENT_HOST_SUBCOMMAND, build_agent_host_env};
 
 /// Consecutive failed respawns after which the supervisor latches `error`.
 const MAX_RESPAWNS: i64 = 5;
