@@ -106,6 +106,7 @@ async fn requests_channels_and_forwards_work_over_the_relay() {
     connection.write_file("/big", big.clone().into(), BoxWriteFileOptions::default()).await.unwrap();
     assert!(seen.files.borrow()["/big"] == big);
     assert_eq!(seen.cancelled.borrow().len(), 1);
+    connection.write_file("/empty", "".into(), BoxWriteFileOptions::default()).await.unwrap();
 
     let tcp = connection.open_tcp(80, None).await.unwrap();
     let writing = big.clone();
@@ -129,6 +130,20 @@ async fn requests_channels_and_forwards_work_over_the_relay() {
     forward.close().await.unwrap();
     connection.close();
     server.close().await.unwrap();
+}
+
+/// TS checks only the box, `connected`, and that `sys` and `paths` are there.
+#[test]
+fn an_odd_box_state_is_still_one() {
+    let read = |value: Value| box_state(value.as_object().unwrap().clone(), "b1");
+    let odd = json!({ "t": "relay-welcome", "boxId": "b1", "connected": true, "sys": { "hostname": "h", "cpus": "4" }, "paths": null, "procs": [{ "procId": "p" }, 3] });
+    let state = read(odd).unwrap();
+    assert_eq!((state.sys.hostname.as_str(), state.sys.cpus, state.agent_version.as_str(), state.paths), ("h", 0, "", BoxPathMap::Identity));
+    assert_eq!(state.procs.iter().map(|proc| proc.proc_id.as_str()).collect::<Vec<_>>(), ["p"]);
+    assert!(read(json!({ "boxId": "b2", "connected": true, "sys": {}, "paths": {} })).is_none());
+    assert!(read(json!({ "boxId": "b1", "connected": 1, "sys": {}, "paths": {} })).is_none());
+    assert!(read(json!({ "boxId": "b1", "connected": true, "sys": null, "paths": {} })).is_none());
+    assert!(read(json!({ "boxId": "b1", "connected": true, "sys": {} })).is_none());
 }
 
 #[rt::test]

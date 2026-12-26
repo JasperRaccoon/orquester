@@ -202,6 +202,8 @@ pub struct RemoteBoxProcess {
 
     channel: RefCell<Option<Rc<MuxChannel>>>,
     done: Cell<bool>,
+    /// `spawn` was emitted.
+    spawned: Cell<bool>,
     pending_size: Cell<Option<(i64, i64)>>,
     pending_signals: RefCell<Vec<String>>,
     /// The abort listener to take off at `exit`.
@@ -262,6 +264,7 @@ impl RemoteBoxProcess {
                 events: BoxProcessEvents::new(),
                 channel: RefCell::default(),
                 done: Cell::new(false),
+                spawned: Cell::new(false),
                 pending_size: Cell::new(None),
                 pending_signals: RefCell::default(),
                 abort: RefCell::default(),
@@ -283,10 +286,9 @@ impl RemoteBoxProcess {
                 process.abort.replace(Some((signal, listener)));
             }
         }
-        // Waits for the link from now on; the channel opens after the caller's current work.
+        // With a link up it sends `open` now, ahead of whatever the caller asks for next; its events come later.
         let link = connection.wait_mux(now_ms().saturating_add(CHANNEL_OPEN_TIMEOUT_MS), None);
-        let this = process.clone();
-        rt::next_tick(move || rt::spawn(this.start(link, spec, opened)).detach());
+        rt::spawn(process.clone().start(link, spec, opened)).detach();
         process
     }
 
@@ -302,17 +304,13 @@ impl RemoteBoxProcess {
             }
         };
         self.wire(&channel);
+        if channel.opened.is_settled() {
+            // The caller is still to listen.
+            rt::promise::tick().await;
+        }
         match channel.opened.clone().await {
-            Ok(info) => {
-                self.pid.set(info.pid);
-                self.output_offset.set(self.output_offset.get() + info.dropped_bytes.unwrap_or(0));
-                if let Some((cols, rows)) = self.pending_size.get() {
-                    channel.resize(cols, rows);
-                }
-                for name in self.pending_signals.take() {
-                    channel.signal(&name);
-                }
-                self.events.emit_spawn();
+            Ok(_) => {
+                self.report_open();
                 opened.resolve(Ok(()));
             }
             Err(error) => {
@@ -320,6 +318,22 @@ impl RemoteBoxProcess {
                 opened.reject(error);
             }
         }
+    }
+    /// Reports the open once. JS does it between two reads of the link; the read loop here does not wait for that, so the
+    /// frames after `opened` call it too: a short process is not said to end before it started.
+    fn report_open(&self) {
+        let Some(channel) = self.channel().filter(|_| !self.spawned.get()) else { return };
+        let Some(Ok(info)) = channel.opened.peek() else { return };
+        self.spawned.set(true);
+        self.pid.set(info.pid);
+        self.output_offset.set(self.output_offset.get() + info.dropped_bytes.unwrap_or(0));
+        if let Some((cols, rows)) = self.pending_size.get() {
+            channel.resize(cols, rows);
+        }
+        for name in self.pending_signals.take() {
+            channel.signal(&name);
+        }
+        self.events.emit_spawn();
     }
     /// A failure before the channel opened: a lost link only detaches a detached process.
     fn fail_or_detach(&self, error: Error) {
@@ -344,6 +358,7 @@ impl RemoteBoxProcess {
         }
         let this = self.clone();
         channel.on_data.replace(Some(Rc::new(move |stream, chunk| {
+            this.report_open();
             this.output_offset.set(this.output_offset.get() + chunk.len() as i64);
             if stream == BOX_STREAM_FROM_BOX {
                 this.stdout.feed(chunk);
@@ -353,6 +368,7 @@ impl RemoteBoxProcess {
         })));
         let this = self.clone();
         channel.on_eof.replace(Some(Rc::new(move |stream| {
+            this.report_open();
             if stream == BOX_STREAM_FROM_BOX {
                 this.stdout.finish();
             } else if stream == BOX_STREAM_STDERR {
@@ -360,9 +376,13 @@ impl RemoteBoxProcess {
             }
         })));
         let this = self.clone();
-        channel.on_exit.replace(Some(Rc::new(move |code, signal| this.finish_with(code, signal))));
+        channel.on_exit.replace(Some(Rc::new(move |code, signal| {
+            this.report_open();
+            this.finish_with(code, signal);
+        })));
         let this = self.clone();
         channel.on_close.replace(Some(Rc::new(move |error| {
+            this.report_open();
             if this.done.get() {
                 return;
             }
@@ -733,6 +753,8 @@ impl LinkedBoxConnection {
         let failing = staged.clone();
         source.once_error(move |error| failing.destroy_with(error.clone()));
         source.pipe(&staged);
+        // A source that fails before the channel opened is told below; in TS nobody listens yet and the process ends.
+        let quiet = staged.on_error(|_| {});
         let give_up = |error: Error| {
             source.destroy();
             staged.destroy();
@@ -763,11 +785,17 @@ impl LinkedBoxConnection {
         }
         let sink = channel_writable(&channel);
         let failed = done.clone();
-        staged.once_error(move |error| {
+        let source_failed = move |error: &Error| {
             // Nothing was committed: the box drops its temp file on close.
             channel.close(Some(BoxRpcError { code: "SOURCE_FAILED".into(), message: error.message().to_owned() }));
             failed.reject(error.clone());
-        });
+        };
+        if let Some(error) = staged.errored() {
+            source_failed(&error);
+            return give_up(error);
+        }
+        staged.once_error(source_failed);
+        quiet.off();
         staged.pipe(&sink);
         if let Err(error) = done.promise().await {
             staged.unpipe(&sink);

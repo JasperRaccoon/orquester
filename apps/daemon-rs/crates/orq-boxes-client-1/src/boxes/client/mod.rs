@@ -65,12 +65,27 @@ fn info_of(state: RelayBoxState) -> LinkInfo {
     }
 }
 
-/// The box state of a `relay-welcome` or `relay-status`, when it is one for `box_id`.
-fn box_state(value: Map<String, Value>, box_id: &str) -> Option<RelayBoxState> {
+/// The box state of a `relay-welcome` or `relay-status`, when it is one for `box_id`. As in TS, only its box, `connected`
+/// and that `sys` and `paths` are there decide; any other odd field reads as an empty one.
+fn box_state(mut value: Map<String, Value>, box_id: &str) -> Option<RelayBoxState> {
     if value.get("boxId").and_then(Value::as_str) != Some(box_id) {
         return None;
     }
-    rt::json::from_value(Value::Object(value)).ok()
+    let connected = value.get("connected")?.as_bool()?;
+    let sys = value.remove("sys").filter(|sys| sys.is_object() || sys.is_array())?;
+    let paths = value.remove("paths").filter(|paths| paths.is_object() || paths.is_array() || paths.is_null())?;
+    let procs = match value.remove("procs") {
+        Some(Value::Array(procs)) => procs.into_iter().filter_map(|proc| rt::json::from_value(proc).ok()).collect(),
+        _ => Vec::new(),
+    };
+    Some(RelayBoxState {
+        box_id: box_id.to_owned(),
+        connected,
+        sys: rt::json::from_value(sys).unwrap_or_default(),
+        paths: rt::json::from_value(paths).unwrap_or(BoxPathMap::Identity),
+        agent_version: value.get("agentVersion").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        procs,
+    })
 }
 
 /// The first connect, for [`connect_box_relay`].

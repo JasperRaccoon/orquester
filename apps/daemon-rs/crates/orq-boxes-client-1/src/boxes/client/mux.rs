@@ -378,13 +378,23 @@ impl Pending {
     }
 }
 
-/// A frame whose `error` or `info` is malformed still says what it says; TS never looks at those two before use.
-fn without_details(mut frame: Map<String, Value>) -> BoxControlMessage {
-    if !matches!(frame.get("t").and_then(Value::as_str), Some("res" | "opened" | "open-failed" | "close")) {
-        return BoxControlMessage::Other(frame);
+/// A frame with malformed details still says what it says; TS never looks at them before use. An `error` that is no
+/// object is still an error: a failed transfer must not read as a complete one.
+fn without_odd_details(mut frame: Map<String, Value>) -> BoxControlMessage {
+    let details: &[(&str, fn(&Value) -> bool)] = match frame.get("t").and_then(Value::as_str) {
+        Some("res" | "open-failed" | "close") => &[("error", Value::is_object)],
+        Some("opened") => &[("info", Value::is_object)],
+        Some("exit") => &[("code", Value::is_i64), ("signal", Value::is_string)],
+        _ => return BoxControlMessage::Other(frame),
+    };
+    for (key, reads) in details {
+        let Some(odd) = frame.get(*key).filter(|value| !reads(value)) else { continue };
+        if *key == "error" && rt::json::truthy(odd) {
+            frame.insert("error".into(), Value::Object(Map::new()));
+        } else {
+            frame.shift_remove(*key);
+        }
     }
-    frame.shift_remove("error");
-    frame.shift_remove("info");
     rt::json::from_value(Value::Object(frame.clone())).unwrap_or(BoxControlMessage::Other(frame))
 }
 
@@ -574,7 +584,7 @@ impl BoxMux {
     /// Feed a control frame from the transport.
     pub fn receive_control(self: &Rc<Self>, message: BoxControlMessage) {
         let message = match message {
-            BoxControlMessage::Other(frame) => without_details(frame),
+            BoxControlMessage::Other(frame) => without_odd_details(frame),
             message => message,
         };
         match message {

@@ -37,7 +37,7 @@ pub struct RelayHello {
     pub box_id: String,
 }
 
-/// The box as the daemon sees it now.
+/// The box as the daemon sees it now. A client reads it with `box_state` of `mod.rs`, which checks what TS checks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RelayBoxState {

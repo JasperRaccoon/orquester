@@ -369,3 +369,100 @@ async fn an_unwatch_asked_while_the_link_is_down_is_not_undone_by_the_replay() {
     requests.sort();
     assert_eq!(requests, [("fs.unwatch".to_owned(), "w1".to_owned()), ("fs.watch".to_owned(), "w2".to_owned())]);
 }
+
+// Not in the TS suite.
+
+/// The caller's order on the wire: an `open` goes out before a request made after it.
+#[rt::test]
+async fn an_exec_goes_out_before_what_is_asked_after_it() {
+    let l = linked(|_| {});
+    let _process = l.connection.exec(BoxExecOptions { command: "x".into(), ..Default::default() }).unwrap();
+    let connection = l.connection.clone();
+    rt::spawn(async move { connection.request_raw("proc.list", Value::Null, BoxRequestOptions::default()).await }).detach();
+    immediate().await;
+    let kinds: Vec<_> = l.sent.borrow().iter().map(|m| matches!(m, BoxControlMessage::Open { .. })).collect();
+    assert_eq!(kinds, [true, false]);
+}
+
+/// The link's frames can all be there before the opener runs again: the process still spawns, then exits.
+#[rt::test]
+async fn a_short_process_spawns_before_it_exits() {
+    let l = linked(|_| {});
+    let process = l.connection.exec(BoxExecOptions { command: "x".into(), ..Default::default() }).unwrap();
+    let events: Rc<RefCell<Vec<String>>> = Rc::default();
+    let (spawned, exited, process_of) = (events.clone(), events.clone(), Rc::downgrade(&process));
+    process.on_spawn(move || spawned.borrow_mut().push(format!("spawn {:?}", process_of.upgrade().and_then(|process| process.pid()))));
+    process.on_exit(move |code, signal| exited.borrow_mut().push(format!("exit {code:?} {signal:?}")));
+    process.kill(None);
+    let ch = l.next_open().await;
+    l.mux.receive_control(BoxControlMessage::Opened { ch, info: Some(BoxChannelOpenedInfo { pid: Some(5), ..Default::default() }) });
+    l.mux.receive_control(BoxControlMessage::Exit { ch, code: None, signal: Some("SIGTERM".into()) });
+    l.mux.receive_control(close(ch));
+    immediate().await;
+    assert_eq!(*events.borrow(), ["spawn Some(5)", r#"exit None Some("SIGTERM")"#]);
+    assert_eq!((process.killed(), process.signal_code()), (true, Some("SIGTERM".to_owned())));
+    assert!(l.sent.borrow().contains(&BoxControlMessage::Signal { ch, signal: "SIGTERM".into() }));
+}
+
+/// An abort kills the process in the box and reports it as Node does.
+#[rt::test]
+async fn an_abort_kills_the_process_and_errors() {
+    let l = linked(|_| {});
+    let abort = rt::abort::AbortController::new();
+    let process = l.connection.exec(BoxExecOptions { command: "x".into(), signal: Some(abort.signal()), ..Default::default() }).unwrap();
+    let errors: Rc<RefCell<Vec<String>>> = Rc::default();
+    let failed = errors.clone();
+    process.on_error(move |error| failed.borrow_mut().push(format!("{} {:?} {}", error.name(), error.code(), error.message())));
+    let ch = l.next_open().await;
+    l.mux.receive_control(BoxControlMessage::Opened { ch, info: Some(BoxChannelOpenedInfo { pid: Some(5), ..Default::default() }) });
+    immediate().await;
+    abort.abort();
+    assert_eq!(*errors.borrow(), [r#"AbortError Some("ABORT_ERR") The operation was aborted"#]);
+    assert_eq!(l.sent.borrow().last(), Some(&BoxControlMessage::Signal { ch, signal: "SIGTERM".into() }));
+}
+
+/// TS only casts a frame: one with an odd detail still ends its channel, and an odd error is still an error.
+#[rt::test]
+async fn a_frame_with_odd_details_still_counts() {
+    let receive = |l: &Linked, text: String| l.mux.receive_control(parse_control_message(&text).unwrap());
+    let l = linked(|_| {});
+    let connection = l.connection.clone();
+    let upload = rt::spawn(async move { connection.write_file("/f", "x".into(), BoxWriteFileOptions::default()).await });
+    let ch = l.next_open().await;
+    receive(&l, format!(r#"{{"t":"opened","ch":{ch},"info":"none"}}"#));
+    l.mux.receive_control(eof(ch));
+    receive(&l, format!(r#"{{"t":"close","ch":{ch},"error":"disk full"}}"#));
+    assert!(upload.await.is_err());
+
+    let process = l.connection.exec(BoxExecOptions { command: "x".into(), ..Default::default() }).unwrap();
+    let exited: Deferred<Option<i64>> = Deferred::new();
+    let exit = exited.clone();
+    process.once_exit(move |code, _| {
+        exit.resolve(code);
+    });
+    let ch = l.next_open().await;
+    l.mux.receive_control(opened(ch));
+    receive(&l, format!(r#"{{"t":"exit","ch":{ch},"code":3,"signal":15}}"#));
+    assert_eq!(exited.promise().await, Some(3));
+}
+
+/// A source that fails, before or after the channel opened, fails the upload and closes the channel with an error.
+#[rt::test]
+async fn an_upload_whose_source_fails_is_given_up() {
+    for early in [true, false] {
+        let l = linked(|_| {});
+        let source = PassThrough::new();
+        let (connection, data) = (l.connection.clone(), source.clone().into());
+        let upload = rt::spawn(async move { connection.write_file("/f", BoxFileData::Stream(data), BoxWriteFileOptions::default()).await });
+        let ch = l.next_open().await;
+        if early {
+            source.destroy_with(Error::new("broken"));
+            immediate().await;
+        }
+        l.mux.receive_control(opened(ch));
+        immediate().await;
+        source.destroy_with(Error::new("broken"));
+        assert_eq!(upload.await.unwrap_err().message(), "broken");
+        assert_eq!(l.sent_close(ch), Some(close_with(ch, "SOURCE_FAILED", "broken")));
+    }
+}
