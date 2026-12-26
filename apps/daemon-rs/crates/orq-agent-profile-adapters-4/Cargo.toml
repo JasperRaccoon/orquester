@@ -4,9 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+indexmap.workspace = true
 rt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml-patch.workspace = true
 orq-agent-profile-adapters-1.workspace = true
 orq-agent-profile-adapters-2.workspace = true
 orq-agent-profile-adapters-3.workspace = true

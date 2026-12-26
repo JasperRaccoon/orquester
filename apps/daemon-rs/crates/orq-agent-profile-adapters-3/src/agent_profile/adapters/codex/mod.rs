@@ -68,6 +68,16 @@ pub struct CodexProfileAdapterDeps {
     pub backups: Rc<ProfileBackups>,
     /// Default [`codex_config_client::create_codex_app_server_client`].
     pub config_client: Option<CodexConfigClientFactory>,
+    /// The CLI's binary as the registry resolves it NOW, asked where TS reads `this.ctx.bin`. In TS the context's `bin` is a getter, so
+    /// a CLI installed or moved after boot is picked up; the Rust context holds a value, so the daemon's factory passes the getter here.
+    /// Default: the context's `bin`.
+    pub bin: Option<Rc<dyn Fn() -> Option<String>>>,
+}
+impl CodexProfileAdapterDeps {
+    /// `{ backups }`.
+    pub fn new(backups: Rc<ProfileBackups>) -> Self {
+        Self { backups, config_client: None, bin: None }
+    }
 }
 
 /// The Codex [`ProfileAdapter`].
