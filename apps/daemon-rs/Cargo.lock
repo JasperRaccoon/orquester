@@ -2871,6 +2871,8 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "bytes",
+ "futures",
+ "indexmap",
  "orq-api-5",
  "rt",
  "serde",
@@ -3183,6 +3185,7 @@ dependencies = [
 name = "orq-mcp-1"
 version = "0.0.0"
 dependencies = [
+ "mcp-sdk",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-config-3",
@@ -3190,6 +3193,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
