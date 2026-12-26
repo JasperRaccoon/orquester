@@ -1,6 +1,7 @@
 //! Port of apps/daemon/src/devices/hosts/box/host.test.ts. `Setup` and its helpers also serve `simslim_host_test.rs`.
 use super::super::testing::{FakeArchiveListing, FakeMacBox, FakeMacBoxOptions, FakeSim, FakeSimState};
 use super::*;
+use orq_boxes_1::boxes::contracts::BoxProcess;
 use orq_config_3::config_pkg::DEFAULT_DEVICES_SETTINGS;
 use orq_devices_2::devices::toolchain::{AndroidSdkStatus, DeviceToolStatus};
 use rt::abort::AbortController;
@@ -465,4 +466,42 @@ async fn drains_near_its_boxs_time_limit() {
     let draining = DeviceHostPoolInfo { draining: true, drain_reason: Some(DeviceHostDrainReason::Deadline), warm: false, idle_since: None };
     assert_eq!(host.pool(), Some(draining));
     assert_eq!(setup.host().pool(), None);
+}
+
+/// Not in the TS suite: the link reports the hub's pid after the exec, and its exit still ends the host's readiness.
+#[rt::test(paused)]
+async fn the_hub_stopping_later_leaves_the_host_needing_setup_until_it_starts_again() {
+    let setup = Setup::new(FakeMacBoxOptions::default());
+    let host = setup.host();
+    setup.prepared(&host).await;
+    let hub = setup.mac.hub.borrow().clone().unwrap();
+    hub.proc.kill(None);
+    assert_eq!(host.state().status, DeviceHostStatus::NeedsSetup);
+    let detail = "The device hub stopped (exit SIGTERM). It starts again when a device is opened.";
+    assert_eq!(host.state().detail.as_deref(), Some(detail));
+    assert_eq!(host.hub_origin(), None);
+
+    host.ensure_ready(&signal(), Rc::new(|_| ()), None).await.unwrap();
+    assert_eq!(host.state().status, DeviceHostStatus::Ready);
+    assert!(host.hub_origin().is_some());
+}
+
+/// Not in the TS suite: a cancelled wait for the hub answers what Node's timers do, with the reason as its cause.
+#[rt::test(paused)]
+async fn cancelling_while_the_hub_starts_answers_the_abort_of_nodes_timers() {
+    let setup = Setup::new(FakeMacBoxOptions::default());
+    *setup.mac.hub_state_ready.borrow_mut() = Some(Deferred::new().promise());
+    let (host, abort) = (setup.host(), AbortController::new());
+    let preparing = {
+        let (host, signal) = (host.clone(), abort.signal());
+        rt::spawn(async move { host.ensure_ready(&signal, Rc::new(|_| ()), None).await })
+    };
+    until(|| setup.mac.hub.borrow().as_ref().is_some_and(|hub| hub.running), "the hub process start").await;
+    turn().await;
+    turn().await;
+    abort.abort_with(Error::new("closed"));
+    let cancelled = preparing.await.unwrap_err();
+    assert_eq!((cancelled.name(), cancelled.message()), ("AbortError", "The operation was aborted"));
+    assert_eq!(host.state().status, DeviceHostStatus::NeedsSetup);
+    assert_eq!(host.state().detail.as_deref(), Some("Preparing the host was cancelled."));
 }

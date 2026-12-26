@@ -61,7 +61,7 @@ use orq_devices_hosts_1::devices::hosts::r#box::remote::{
     IOS_VM_STREAM_FLAGS, PROBE_SCRIPT, RemoteLayout, RemoteProbe, RemoteResult, agent_device_env, archive_listing_problem, exec_remote, hub_command,
     installed_tool_version, output_tail, parse_agent_device_start, parse_hub_state, parse_probe, remote_env, remote_layout, write_box_tool_locks,
 };
-use rt::abort::AbortSignal;
+use rt::abort::{AbortSignal, node_abort_error};
 use rt::console::Logger;
 use rt::crypto::random_uuid;
 use rt::events::{Emitter, Subscription};
@@ -898,11 +898,13 @@ impl BoxDeviceHost {
             let text = format!("{tail}{}", String::from_utf8_lossy(chunk));
             *tail = str16::slice_from(&text, -4000).into_owned();
         });
-        let (this, pid, ended) = (self.this.clone(), proc.pid(), exited.clone());
+        // The link reports the pid after the exec: it is read when it is needed.
+        let (this, hub_proc, ended) = (self.this.clone(), Rc::downgrade(&proc), exited.clone());
         proc.once_exit(move |code, signal| {
             let how = code.map(|code| code.to_string()).or_else(|| signal.map(str::to_owned)).unwrap_or_else(|| "?".to_owned());
             *ended.borrow_mut() = Some(format!("exit {how}"));
             let Some(this) = this.upgrade() else { return };
+            let pid = hub_proc.upgrade().and_then(|proc| proc.pid());
             let ours = this.hub.borrow().as_ref().is_some_and(|hub| hub.pid.is_none() || hub.pid == pid);
             if ours {
                 this.hub_lost(&format!("The device hub stopped (exit {how})."));
@@ -917,7 +919,7 @@ impl BoxDeviceHost {
             if let Some(exited) = &*exited.borrow() {
                 return Err(not_ready(format!("The device hub on {label} exited at start ({exited}): {}", output())));
             }
-            if self.adopt_hub(link, layout, pid).await? {
+            if self.adopt_hub(link, layout, proc.pid()).await? {
                 return Ok(());
             }
             if now_ms() > deadline {
@@ -926,7 +928,7 @@ impl BoxDeviceHost {
                 return Err(not_ready(format!("The device hub on {label} did not start within {seconds} s: {}", output())));
             }
             // The hub signals readiness only through its state file: look again shortly.
-            delay(TIMING.hub_poll_ms, Some(signal)).await?;
+            delay(TIMING.hub_poll_ms, Some(signal)).await.map_err(|reason| node_abort_error(Some(reason)))?;
         }
     }
 
@@ -1524,7 +1526,7 @@ impl BoxDeviceHost {
                 return Ok(());
             }
             // simctl has no "first frame" signal: look again shortly.
-            delay(TIMING.frame_poll_ms, Some(signal)).await?;
+            delay(TIMING.frame_poll_ms, Some(signal)).await.map_err(|reason| node_abort_error(Some(reason)))?;
         }
     }
 

@@ -82,6 +82,8 @@ const TURN: usize = 20;
 /// A process of the fake Mac: it ends when the script says ([`Self::finish`]) or when it is killed.
 pub struct FakeProcess {
     pid: i64,
+    /// The link reported the pid.
+    opened: Cell<bool>,
     proc_id: Option<String>,
     on_kill: Option<Box<dyn Fn()>>,
     stdin: Writable,
@@ -98,6 +100,7 @@ impl FakeProcess {
         let stdin = Writable::new(WritableOptions::new().write(|_, _, done| done.ok()));
         Rc::new(Self {
             pid,
+            opened: Cell::new(true),
             proc_id,
             on_kill,
             stdin,
@@ -108,6 +111,17 @@ impl FakeProcess {
             killed: Cell::new(false),
             events: BoxProcessEvents::new(),
         })
+    }
+
+    /// Its pid is unknown until the event loop turned, as on a real link.
+    fn report_pid_later(self: &Rc<Self>) {
+        self.opened.set(false);
+        let this = self.clone();
+        rt::spawn(async move {
+            rt::promise::after_microtasks(TURN).await;
+            this.opened.set(true);
+        })
+        .detach();
     }
 
     /// Ends it with this output, once the event loop turned.
@@ -134,7 +148,7 @@ impl BoxProcess for FakeProcess {
         self.stderr.clone().into()
     }
     fn pid(&self) -> Option<i64> {
-        Some(self.pid)
+        self.opened.get().then_some(self.pid)
     }
     fn proc_id(&self) -> Option<&str> {
         self.proc_id.as_deref()
@@ -585,6 +599,7 @@ impl FakeMacBox {
             this.files.borrow_mut().shift_remove(&file);
         };
         let proc = FakeProcess::new(self.next_pid(), Some(HUB_PROC_ID.to_owned()), Some(Box::new(on_kill)));
+        proc.report_pid_later();
         *self.hub.borrow_mut() = Some(FakeHub { proc: proc.clone(), pid: proc.pid, running: true });
         let state = json::stringify(&json!({ "pid": proc.pid, "port": self.hub_port, "url": "x", "token": self.hub_token }));
         let held = self.hub_state_ready.borrow().clone();
