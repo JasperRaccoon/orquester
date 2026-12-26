@@ -3659,6 +3659,8 @@ dependencies = [
 name = "orq-secret-files-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-api-5",
  "orq-config-3",
  "orq-root-1",
