@@ -3422,6 +3422,8 @@ dependencies = [
  "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
+ "orq-api-workflows-2",
+ "orq-config-3",
  "orq-contracts-1",
  "orq-mcp-1",
  "orq-mcp-2",

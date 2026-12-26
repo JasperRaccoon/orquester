@@ -26,8 +26,11 @@
 //!
 //! boxes: a tool that spends the owner's money or subscription quota (`spend_family`: `create_box`, `box_lend_accounts`) opens a
 //! `spend` card in every mode, for a workflow-owned caller too, and is refused only while planning.
-use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
-use orq_mcp_catalog_1::mcp::catalog::contract::{AdminFamily, ApprovalFamily, ApprovalKind, ScopeClaim, SpendFamily, ThreadCaller, Tier};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{RUNTIME_MODES, RuntimeMode};
+use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
+use orq_mcp_catalog_1::mcp::catalog::contract::{
+    AdminFamily, ApprovalFamily, ApprovalKind, ScopeClaim, ScopeReads, ScopeSelf, SpendFamily, ThreadCaller, Tier,
+};
 use serde::{Deserialize, Serialize};
 
 /// Where a target project lies relative to the caller (§5.2). Global targets and calls naming none are `Own`.
@@ -156,8 +159,203 @@ pub const NO_CARD_FROM: NoCardFrom = NoCardFrom {
     other_workspace: NoCardFromAccess { metadata: Some(RuntimeMode::FullAccess), content: Some(RuntimeMode::FullAccess), act: None },
 };
 
+#[derive(Clone, Copy)]
+enum Access {
+    Metadata,
+    Content,
+    Act,
+}
+
+impl NoCardFromAccess {
+    const fn get(&self, access: Access) -> Option<RuntimeMode> {
+        match access {
+            Access::Metadata => self.metadata,
+            Access::Content => self.content,
+            Access::Act => self.act,
+        }
+    }
+}
+
+/// The card family when [`NO_CARD_FROM`] asks for a card for another project of the same workspace, or of another one.
+const fn card_family(other_workspace: bool, access: Access) -> ApprovalFamily {
+    match access {
+        Access::Act => ApprovalFamily::CrossProject,
+        Access::Metadata | Access::Content if other_workspace => ApprovalFamily::CrossWorkspaceRead,
+        Access::Metadata | Access::Content => ApprovalFamily::CrossProjectRead,
+    }
+}
+
+/// A permission mode's breadth; an unknown mode is the narrowest (fail closed).
+fn breadth(mode: &str) -> Option<usize> {
+    RUNTIME_MODES.iter().position(|known| known.as_str() == mode)
+}
+
+fn needs_card(class: TargetClass, access: Access, mode: &str) -> bool {
+    NO_CARD_FROM.row(class).get(access).is_none_or(|from| breadth(mode) < breadth(from.as_str()))
+}
+
+fn deny(code: GateDenyCode, message: impl Into<String>) -> GateDecision {
+    GateDecision::Deny { code, message: message.into() }
+}
+
+/// What a spend family's call spends, as the planning denial and the card's reason say it.
+const fn spend_words(family: SpendFamily) -> (&'static str, &'static str) {
+    match family {
+        SpendFamily::Boxes | SpendFamily::Devices => ("rents a machine that costs money", "renting a machine that costs money"),
+        SpendFamily::Accounts => ("lends account logins that use subscription quota", "lending account logins that use subscription quota"),
+        SpendFamily::Machines => ("turns on one of the owner's machines", "waking one of your machines set to Ask first"),
+    }
+}
+
+const WORKFLOW_OWNED: &str = "This chat runs inside an automated workflow, where nobody can approve";
+
 /// The gate. Pure: every fact it needs is in `input`.
 pub fn gate(input: &GateInput) -> GateDecision {
-    let _ = input;
-    todo!()
+    gate_in_mode(input, input.caller.runtime_mode.as_str())
 }
+
+/// [`gate`] with the caller's permission mode as spelled: one this build does not know is the narrowest.
+fn gate_in_mode(input: &GateInput, mode: &str) -> GateDecision {
+    use GateDenyCode::{AdminNotAvailable, PermissionDenied};
+    let GateInput { tool, caller, scope, facts, .. } = input;
+    let unknown = !facts.unknown_targets.is_empty();
+    let away = facts.targets.iter().any(|target| target.class != TargetClass::Own)
+        || !facts.pending_targets.is_empty()
+        || facts.workspace_targets.iter().any(|target| target.class != TargetClass::Own);
+    if let Some(path) = facts.denied_paths.first() {
+        let path = clip_text(path, MAX_ECHO_CHARS);
+        return deny(
+            PermissionDenied,
+            format!("\"{path}\" is not inside a project: paths must lie inside a project directory (\"<workspace>/<project>/…\", list_projects)."),
+        );
+    }
+    if scope.self_ == Some(ScopeSelf::Refuse) && scope.sessions.contains(&caller.thread_id) {
+        return deny(PermissionDenied, format!("{tool} cannot target this chat itself."));
+    }
+    if !facts.not_own_children.is_empty() {
+        return deny(PermissionDenied, scope.own_children_only.clone().unwrap_or_else(|| format!("{tool} acts only on chats this chat created.")));
+    }
+    let workflow_acts_away = input.tier == Tier::Act && caller.workflow_owned && (away || unknown);
+    let deny_acting_away =
+        || deny(PermissionDenied, format!("{WORKFLOW_OWNED} work in another project: {tool} may act only in this chat's own project."));
+
+    // boxes: a call that spends the owner's money or quota (Ephemeral AI VMs spec §13.2): a card in EVERY mode, a workflow-owned
+    // chat included (its card waits for the owner, who gets a push, and expires as a timeout); never a grant; never while planning.
+    if let Some(family) = input.spend_family {
+        // A spend that also reaches another project (an account card on `create_session`) stays refused for a workflow's chat (§5.4).
+        if workflow_acts_away {
+            return deny_acting_away();
+        }
+        let (planning, reason) = spend_words(family);
+        if caller.planning {
+            return deny(PermissionDenied, format!("You are planning: {tool} {planning}. Propose it in your plan instead."));
+        }
+        return GateDecision::Card(GateCard {
+            approval_kind: ApprovalKind::Spend,
+            family: family.into(),
+            cross_project: false,
+            target_project_path: None,
+            reason: reason.into(),
+        });
+    }
+
+    // Admin (§6): a card in every permission mode; never while planning; never for a workflow-owned chat.
+    if input.tier == Tier::Admin {
+        if caller.workflow_owned {
+            return deny(
+                AdminNotAvailable,
+                format!("{WORKFLOW_OWNED} {tool}: it is not available here. Say what you need in your final reply instead."),
+            );
+        }
+        if caller.planning {
+            return deny(
+                PermissionDenied,
+                format!("You are planning: {tool} makes a change that needs the user's approval. Propose it in your plan instead."),
+            );
+        }
+        let Some(family) = input.admin_family else {
+            // A catalog tool whose Admin call names no family is a bug: never a card the user cannot judge.
+            return deny(PermissionDenied, format!("{tool} is not available: it declares no approval family."));
+        };
+        // Workspace-level data lies outside the caller's project wherever it is: never a grant.
+        let cross_project = away || !facts.workspace_targets.is_empty() || unknown;
+        let reason = if cross_project { "a change outside this chat's project" } else { "a change that needs the user's approval" };
+        return GateDecision::Card(GateCard {
+            approval_kind: ApprovalKind::Admin,
+            family: family.into(),
+            cross_project,
+            target_project_path: None,
+            reason: reason.into(),
+        });
+    }
+
+    if input.tier == Tier::Act && caller.planning && !input.plan_safe && scope.writes {
+        return deny(PermissionDenied, format!("You are planning: {tool} changes data. Propose it in your plan instead."));
+    }
+
+    // Workflow-owned callers never act across projects, in any mode (§5.4).
+    if workflow_acts_away {
+        return deny_acting_away();
+    }
+
+    let boundary = |family: ApprovalFamily, target_project_path: Option<String>, reason: &str| GateCard {
+        approval_kind: ApprovalKind::Boundary,
+        family,
+        cross_project: true,
+        target_project_path,
+        reason: reason.into(),
+    };
+    // The classes and projects that need a card. A pending project or a workspace-level target names no project (`None`): its card
+    // is never grantable.
+    let projects = || facts.targets.iter().map(|target| (target.class, Some(&target.project)));
+    let by_workspace = |targets: &'_ [GateWorkspaceTarget]| targets.iter().map(|target| (target.class, None)).collect::<Vec<_>>();
+    let is_other = |(class, _): &(TargetClass, Option<&String>)| *class == TargetClass::OtherWorkspace;
+    // The cards the matrix asks for: Act first (it covers what the call reads), then reads.
+    let mut card = None;
+    if input.tier == Tier::Act {
+        let carded: Vec<_> = projects()
+            .chain(by_workspace(&facts.pending_targets))
+            .chain(by_workspace(&facts.workspace_targets))
+            .filter(|(class, _)| *class != TargetClass::Own && needs_card(*class, Access::Act, mode))
+            .collect();
+        if unknown {
+            // Unclassifiable: a card in every mode, and never a grant (no single known target).
+            card = Some(boundary(ApprovalFamily::CrossProject, None, "an action in a project that no longer exists"));
+        } else if !carded.is_empty() {
+            let single = match carded[..] {
+                [(TargetClass::OtherWorkspace, project)] => project.filter(|project| !project.is_empty()).cloned(),
+                _ => None,
+            };
+            let reason = if carded.iter().any(is_other) { "an action in another workspace" } else { "an action in another project" };
+            card = Some(boundary(ApprovalFamily::CrossProject, single, reason));
+        }
+    }
+    let access = match scope.reads {
+        ScopeReads::None => None,
+        ScopeReads::Metadata => Some(Access::Metadata),
+        ScopeReads::Content => Some(Access::Content),
+    };
+    if let (None, Some(access)) = (&card, access) {
+        let carded: Vec<_> = projects()
+            .chain(by_workspace(&facts.workspace_targets))
+            .filter(|(class, _)| *class != TargetClass::Own && needs_card(*class, access, mode))
+            .collect();
+        if unknown {
+            card = Some(boundary(card_family(true, access), None, "reading a project that no longer exists"));
+        } else if !carded.is_empty() {
+            // The wider boundary names the card.
+            let other = carded.iter().any(is_other);
+            let reason = if other { "reading another workspace's chats or files" } else { "reading another project's content" };
+            card = Some(boundary(card_family(other, access), None, reason));
+        }
+    }
+    let Some(card) = card else { return GateDecision::Allow };
+    if caller.workflow_owned {
+        return deny(PermissionDenied, format!("{WORKFLOW_OWNED} {}: {tool} may not do it here.", card.reason));
+    }
+    GateDecision::Card(card)
+}
+
+#[cfg(test)]
+#[path = "policy_test.rs"]
+mod policy_test;
