@@ -1955,6 +1955,9 @@ dependencies = [
 name = "orq-agent-host-2"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
+ "mcp-sdk",
  "orq-adapters-2",
  "orq-agent-host-1",
  "orq-agent-host-boxes-1",
@@ -1966,6 +1969,7 @@ dependencies = [
  "orq-agent-host-orchestration-3",
  "orq-agent-host-orchestration-4",
  "orq-agent-host-server-1",
+ "orq-agent-host-session-tools-1",
  "orq-agent-host-session-tools-2",
  "orq-agent-host-store-1",
  "orq-agent-host-support-1",
