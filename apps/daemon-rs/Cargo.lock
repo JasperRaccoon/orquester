@@ -1275,6 +1275,7 @@ name = "orq-adapter-antigravity-1"
 version = "0.0.0"
 dependencies = [
  "indexmap",
+ "mcp-sdk",
  "orq-adapter-codex-4",
  "orq-adapter-codex-6",
  "orq-adapter-grok-1",
@@ -1283,10 +1284,12 @@ dependencies = [
  "orq-adapters-1",
  "orq-agent-host-boxes-1",
  "orq-agent-host-orchestration-1",
+ "orq-agent-host-session-tools-1",
  "orq-agent-host-session-tools-2",
  "orq-agent-host-store-1",
  "orq-agent-host-support-1",
  "orq-agent-host-support-2",
+ "orq-api-1",
  "orq-api-agent-chat-13",
  "rt",
  "serde",
