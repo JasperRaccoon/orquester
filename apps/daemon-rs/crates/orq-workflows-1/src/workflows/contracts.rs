@@ -15,7 +15,7 @@ use orq_api_5::api_pkg::{
     AccountSelectionDecision, AgentAccountsResponse, AgentChainEntry, AgentHop, DecideWorkflowGateRequest, DecideWorkflowGateResponse,
     ExpressionContext, ListWorkflowGatesQuery, ListWorkflowGatesResponse, ListWorkflowRunsResponse, RenderResult, RenderValueResult,
     ReportWorkflowStepResponse, RunWorkflowRequest, RunWorkflowResponse, StepReportArgs, UsageResponse, Workflow, WorkflowBlockError,
-    WorkflowBlockLogs, WorkflowBlockPass, WorkflowBlockRun, WorkflowGateDeciderKind, WorkflowGateDecision, WorkflowGatePhase, WorkflowGateState,
+    WorkflowBlockErrorKind, WorkflowBlockLogs, WorkflowBlockPass, WorkflowBlockRun, WorkflowGateDeciderKind, WorkflowGateDecision, WorkflowGatePhase, WorkflowGateState,
     WorkflowLoopSessionMode, WorkflowNode, WorkflowNodeType, WorkflowRun, WorkflowRunSkipReason, WorkflowRunStartedBy, WorkflowRunSummary,
     WorkflowSecretName, WorkflowStepReport, WorkflowSummary, WorkflowTriggerKind, WorkflowTriggerPayload,
 };
@@ -27,7 +27,7 @@ use rt::abort::AbortSignal;
 use rt::date::Date;
 use rt::events::Subscription;
 use rt::serde_ext::{AsRead, lenient, lenient_vec};
-use rt::{Error, LocalBoxFuture, Promise, Result, json};
+use rt::{ErrorClass, LocalBoxFuture, Promise, Result, json};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
@@ -984,6 +984,70 @@ pub trait NodeExecutionHost {
     }
 }
 
+/// A block of a frozen definition whose config this build cannot read: the failure TS's executor, which only cast it, ends with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnreadableConfig {
+    pub kind: WorkflowBlockErrorKind,
+    pub message: String,
+}
+impl UnreadableConfig {
+    pub fn of(node: &WorkflowNode) -> Self {
+        let (r#type, config) = (node.node_type(), node.config.config_value());
+        let text = |message: &str| Self { kind: WorkflowBlockErrorKind::Internal, message: message.to_owned() };
+        let read_of = |value: Option<&Value>, key: &str| {
+            text(&format!("Cannot read properties of {} (reading '{key}')", if value.is_none() { "undefined" } else { "null" }))
+        };
+        // The first key each executor reads. (A config that is null reads as an absent one here.)
+        let first = match r#type {
+            WorkflowNodeType::Code | WorkflowNodeType::Shell => "timeoutMinutes",
+            WorkflowNodeType::Http => "timeoutSeconds",
+            WorkflowNodeType::Agent => "maxMinutes",
+            WorkflowNodeType::If => "combine",
+            WorkflowNodeType::Switch => "cases",
+            WorkflowNodeType::Stop => "value",
+            WorkflowNodeType::Workflow => "input",
+            _ => "question",
+        };
+        if config.is_null() {
+            return read_of(None, first);
+        }
+        let field = |key: &str| config.get(key);
+        let missing = |key: &str| field(key).is_none_or(Value::is_null);
+        let no_list = |key: &str| !field(key).is_some_and(|list| list.is_array() || list.is_string());
+        let no_number = |key: &str| field(key).is_none_or(|value| !value.is_null() && rt::num::number_value(value).is_nan());
+        match r#type {
+            WorkflowNodeType::Shell if no_list("env") => text("config.env is not iterable"),
+            WorkflowNodeType::Http if !field("url").is_some_and(Value::is_string) => {
+                Self { kind: WorkflowBlockErrorKind::Validation, message: "\"\" is not a valid URL.".into() }
+            }
+            WorkflowNodeType::Http if no_list("query") => text("config.query is not iterable"),
+            WorkflowNodeType::Http if no_list("headers") => text("config.headers is not iterable"),
+            WorkflowNodeType::Agent if no_number("maxMinutes") => text("Invalid time value"),
+            WorkflowNodeType::Agent if missing("session") => read_of(field("session"), "kind"),
+            WorkflowNodeType::Agent if missing("chain") => read_of(field("chain"), "length"),
+            WorkflowNodeType::Agent if missing("prompt") => read_of(field("prompt"), "kind"),
+            WorkflowNodeType::If if no_list("rules") => text("rules is not iterable"),
+            WorkflowNodeType::Switch if missing("cases") => read_of(field("cases"), "length"),
+            WorkflowNodeType::Stop if !matches!(field("as").and_then(Value::as_str), Some("success" | "failure")) => {
+                text("The stop block returned an invalid result.")
+            }
+            WorkflowNodeType::Gate if missing("decider") => read_of(field("decider"), "kind"),
+            WorkflowNodeType::Gate if missing("choices") => read_of(field("choices"), "map"),
+            WorkflowNodeType::Gate if !field("choices").is_some_and(Value::is_array) => text("config.choices.map is not a function"),
+            // What TS would get by with.
+            r#type => text(&format!("Block {} holds no {type} settings this Orquester can read.", node.id)),
+        }
+    }
+}
+impl ErrorClass for UnreadableConfig {
+    fn name(&self) -> Cow<'static, str> {
+        "TypeError".into()
+    }
+    fn message(&self) -> String {
+        self.message.clone()
+    }
+}
+
 /// One attempt of one block, as its executor sees it: the data, and the [`NodeExecutionHost`] its methods go to. A variant for
 /// another block is `NodeExecutionContext { node, host, ..ctx.clone() }`.
 #[derive(Clone)]
@@ -1014,9 +1078,9 @@ pub struct NodeExecutionContext {
 }
 impl NodeExecutionContext {
     /// `ctx.node.config`, typed: `ctx.config::<AgentBlockConfig>()?`. An executor only ever gets blocks of its own type; another's,
-    /// or a config of a frozen definition that this build cannot read, is a `TypeError`.
+    /// or a config of a frozen definition that this build cannot read, is an [`UnreadableConfig`].
     pub fn config<C: WorkflowConfigOf>(&self) -> Result<&C> {
-        self.node.config_of::<C>().ok_or_else(|| Error::type_error(format!("Block {} holds no {} settings this Orquester can read.", self.node.id, C::TYPE)))
+        self.node.config_of::<C>().ok_or_else(|| UnreadableConfig::of(&self.node).into())
     }
     /// See [`NodeExecutionHost::render`].
     pub fn render(&self, template: &str) -> RenderResult {

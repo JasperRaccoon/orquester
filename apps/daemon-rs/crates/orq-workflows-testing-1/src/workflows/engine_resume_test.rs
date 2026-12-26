@@ -7,7 +7,7 @@ use super::testing::harness::{Harness, answers, scripted};
 use orq_api_5::api_pkg::WorkflowNodeType::*;
 use orq_api_5::api_pkg::{Workflow, WorkflowNode, WorkflowNodeType};
 use orq_root_3::workflows::nodes::http::create_http_executor;
-use orq_workflows_1::workflows::contracts::{RunStore, SandboxResult, WorkflowEngine};
+use orq_workflows_1::workflows::contracts::{PersistedRun, RunStore, SandboxResult, WorkflowEngine};
 use rt::Error;
 use rt::fetch::{Response, fetch_fn, override_fetch};
 use rt::json::Value;
@@ -678,4 +678,47 @@ async fn stop_persists_the_last_state_and_writes_nothing_after() {
     assert_eq!(saved["blocks"]["A"]["activity"], "successor owns the run");
     let error = h.run("w1", json!({})).await.unwrap_err();
     assert!(error.message().contains("stopping"), "{}", error.message());
+}
+
+/// Not in TS: a block of a frozen definition whose config lacks what its executor reads fails with what TS's trips over.
+#[rt::test]
+async fn a_block_with_an_unreadable_config_fails_as_typescript_does() {
+    let wf = workflow("w1", vec![t(), code_node("A")], vec![edge("T", "A")], None);
+    let at = "2026-09-28T10:00:00.000Z";
+    let undefined = |key: &str| format!("Cannot read properties of undefined (reading '{key}')");
+    let cases = [
+        ("code", Value::Null, "internal", undefined("timeoutMinutes")),
+        ("shell", json!({}), "internal", "config.env is not iterable".to_owned()),
+        ("http", json!({}), "validation", "\"\" is not a valid URL.".to_owned()),
+        ("http", json!({ "method": "GET", "url": "https://x.test", "headers": [], "query": 7 }), "internal", "config.query is not iterable".to_owned()),
+        ("if", json!({}), "internal", "rules is not iterable".to_owned()),
+        ("switch", json!({}), "internal", undefined("length")),
+        ("stop", json!({ "as": 7 }), "internal", "The stop block returned an invalid result.".to_owned()),
+        ("wait", Value::Null, "internal", undefined("kind")),
+        ("wait", json!({ "kind": "duration" }), "internal", "Invalid time value".to_owned()),
+        ("wait", json!({}), "internal", undefined("split")),
+        ("workflow", json!({}), "validation", "No workflow with id \"undefined\".".to_owned()),
+        ("gate", json!({}), "internal", undefined("kind")),
+        ("gate", json!({ "question": "q", "decider": { "kind": "human" }, "choices": 7 }), "internal", "config.choices.map is not a function".to_owned()),
+    ];
+    for (r#type, config, kind, message) in cases {
+        let env = Env::new(vec![wf.clone()], "run");
+        let mut definition = js(&*wf);
+        definition["nodes"][1]["type"] = r#type.into();
+        definition["nodes"][1]["config"] = config;
+        let run: PersistedRun = of(json!({
+            "version": 1, "id": "r1", "workflowId": "w1", "workflowName": "W", "status": "running",
+            "trigger": { "kind": "manual", "nodeId": "T" }, "test": false, "queuedAt": at, "startedAt": at,
+            "definition": definition, "triggerPayload": { "kind": "manual", "input": null }, "depth": 0, "takenEdges": ["T-A"], "deadEdges": [],
+            "blocks": {
+                "T": { "nodeId": "T", "name": "T", "type": "trigger.manual", "status": "succeeded", "attempt": 1, "output": 1, "handle": "success" },
+                "A": { "nodeId": "A", "name": "A", "type": r#type, "status": "pending", "attempt": 0 },
+            },
+        }));
+        env.runs().create(&run).await.unwrap();
+        let h = env.boot(execs![]);
+        h.engine.resume().await.unwrap();
+        h.ended("r1").await;
+        assert_eq!(h.seen("r1").await["blocks"]["A"]["error"], json!({ "kind": kind, "message": message }), "{type}");
+    }
 }

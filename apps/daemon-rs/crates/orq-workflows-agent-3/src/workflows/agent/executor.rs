@@ -381,6 +381,9 @@ macro_rules! marker_error {
             fn message(&self) -> String {
                 String::new()
             }
+            fn class_name(&self) -> Cow<'static, str> {
+                stringify!($name).into()
+            }
         }
     };
 }

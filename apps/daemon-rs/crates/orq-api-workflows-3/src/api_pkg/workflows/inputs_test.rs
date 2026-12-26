@@ -40,10 +40,10 @@ fn with(mut value: Value, more: Value) -> Value {
 }
 
 fn validate(inputs: &[WorkflowInputDecl], input: Value) -> WorkflowInputCheck {
-    validate_workflow_input(Some(inputs), Some(&input), ValidateWorkflowInputOptions::default())
+    validate_workflow_input(Some(inputs), Some(&input), ValidateWorkflowInputOptions::default()).unwrap()
 }
 fn validate_lenient(inputs: &[WorkflowInputDecl], input: Value) -> WorkflowInputCheck {
-    validate_workflow_input(Some(inputs), Some(&input), ValidateWorkflowInputOptions { require_all: Some(false) })
+    validate_workflow_input(Some(inputs), Some(&input), ValidateWorkflowInputOptions { require_all: Some(false) }).unwrap()
 }
 fn good(value: Value) -> WorkflowInputCheck {
     WorkflowInputCheck { value: Some(value), errors: Vec::new() }
@@ -55,63 +55,63 @@ fn errors(list: &[(&str, &str)]) -> Vec<WorkflowInputError> {
 /// "numbers: numbers and plain decimal numerals only"
 #[test]
 fn numbers_and_plain_decimal_numerals_only() {
-    assert_eq!(coerce_typed_value(NUMBER, &json!(42)), Ok(json!(42)));
-    assert_eq!(coerce_typed_value(NUMBER, &json!("42")), Ok(json!(42)));
-    assert_eq!(coerce_typed_value(NUMBER, &json!(" -1.5 ")), Ok(json!(-1.5)));
-    assert_eq!(coerce_typed_value(NUMBER, &json!("0.25")), Ok(json!(0.25)));
+    assert_eq!(coerce_typed_value(NUMBER, &json!(42)).unwrap(), Ok(json!(42)));
+    assert_eq!(coerce_typed_value(NUMBER, &json!("42")).unwrap(), Ok(json!(42)));
+    assert_eq!(coerce_typed_value(NUMBER, &json!(" -1.5 ")).unwrap(), Ok(json!(-1.5)));
+    assert_eq!(coerce_typed_value(NUMBER, &json!("0.25")).unwrap(), Ok(json!(0.25)));
     // TS's NaN and Infinity have no `Value`: they can only come as `null`.
     let bad = json!([
         "", "abc", "0x10", "0b11", "0o7", "1e3", "-1.5e2", "+1", ".5", "1.", "-", "- 1", "Infinity", "1,5", true, null, [], {}, f64::NAN,
         f64::INFINITY
     ]);
     for bad in bad.as_array().unwrap() {
-        assert!(coerce_typed_value(NUMBER, bad).is_err(), "rejects {bad}");
+        assert!(coerce_typed_value(NUMBER, bad).unwrap().is_err(), "rejects {bad}");
     }
-    assert!(coerce_typed_value(NUMBER, &json!("9".repeat(400))).is_err(), "a numeral past every number");
+    assert!(coerce_typed_value(NUMBER, &json!("9".repeat(400))).unwrap().is_err(), "a numeral past every number");
 }
 
 /// "booleans: true/false and their exact text only"
 #[test]
 fn booleans_and_their_exact_text_only() {
-    assert_eq!(coerce_typed_value(BOOLEAN, &json!(true)), Ok(json!(true)));
-    assert_eq!(coerce_typed_value(BOOLEAN, &json!("false")), Ok(json!(false)));
+    assert_eq!(coerce_typed_value(BOOLEAN, &json!(true)).unwrap(), Ok(json!(true)));
+    assert_eq!(coerce_typed_value(BOOLEAN, &json!("false")).unwrap(), Ok(json!(false)));
     for bad in [json!("TRUE"), json!("yes"), json!(1), json!(0), json!("1"), json!("")] {
-        assert!(coerce_typed_value(BOOLEAN, &bad).is_err());
+        assert!(coerce_typed_value(BOOLEAN, &bad).unwrap().is_err());
     }
 }
 
 /// "text is never coerced from another type"
 #[test]
 fn text_is_never_coerced() {
-    assert_eq!(coerce_typed_value(STRING, &json!("")), Ok(json!("")));
-    assert!(coerce_typed_value(STRING, &json!(42)).is_err());
-    assert!(coerce_typed_value(STRING, &json!(false)).is_err());
+    assert_eq!(coerce_typed_value(STRING, &json!("")).unwrap(), Ok(json!("")));
+    assert!(coerce_typed_value(STRING, &json!(42)).unwrap().is_err());
+    assert!(coerce_typed_value(STRING, &json!(false)).unwrap().is_err());
 }
 
 /// "an enum value must be one of the values, exactly"
 #[test]
 fn an_enum_value_must_be_one_of_the_values() {
-    assert_eq!(coerce_typed_value(&env(), &json!("stg")), Ok(json!("stg")));
-    assert_eq!(coerce_typed_value(&env(), &json!("STG")), Err("must be one of: stg, prd".into()));
+    assert_eq!(coerce_typed_value(&env(), &json!("stg")).unwrap(), Ok(json!("stg")));
+    assert_eq!(coerce_typed_value(&env(), &json!("STG")).unwrap(), Err("must be one of: stg, prd".into()));
     let values = ["1".to_owned()];
     let spec = WorkflowTypedValueSpec { r#type: WorkflowOutputType::Enum, values: Some(&values) };
-    assert!(coerce_typed_value(spec, &json!(1)).is_err());
+    assert!(coerce_typed_value(spec, &json!(1)).unwrap().is_err());
 }
 
 /// "json takes any value"
 #[test]
 fn json_takes_any_value() {
-    assert_eq!(coerce_typed_value(JSON, &json!({ "a": [1] })), Ok(json!({ "a": [1] })));
-    assert_eq!(coerce_typed_value(JSON, &Value::Null), Ok(Value::Null));
+    assert_eq!(coerce_typed_value(JSON, &json!({ "a": [1] })).unwrap(), Ok(json!({ "a": [1] })));
+    assert_eq!(coerce_typed_value(JSON, &Value::Null).unwrap(), Ok(Value::Null));
 }
 
 /// "passes any input through when nothing is declared"
 #[test]
 fn passes_any_input_through_when_nothing_is_declared() {
     let options = ValidateWorkflowInputOptions::default();
-    assert_eq!(validate_workflow_input(None, Some(&json!([1, 2])), options), good(json!([1, 2])));
-    assert_eq!(validate_workflow_input(Some(&[]), Some(&json!("text")), options), good(json!("text")));
-    assert_eq!(validate_workflow_input(None, None, options), WorkflowInputCheck { value: None, errors: Vec::new() });
+    assert_eq!(validate_workflow_input(None, Some(&json!([1, 2])), options).unwrap(), good(json!([1, 2])));
+    assert_eq!(validate_workflow_input(Some(&[]), Some(&json!("text")), options).unwrap(), good(json!("text")));
+    assert_eq!(validate_workflow_input(None, None, options).unwrap(), WorkflowInputCheck { value: None, errors: Vec::new() });
 }
 
 /// "applies defaults and coerces, in declared order"
@@ -151,7 +151,7 @@ fn an_absent_optional_input_stays_absent() {
 #[test]
 fn absent_or_null_input_counts_as_an_empty_object() {
     assert_eq!(validate(&[count()], Value::Null), good(json!({ "count": 3 })));
-    let absent = validate_workflow_input(Some(&[count()]), None, ValidateWorkflowInputOptions::default());
+    let absent = validate_workflow_input(Some(&[count()]), None, ValidateWorkflowInputOptions::default()).unwrap();
     assert_eq!(absent, good(json!({ "count": 3 })));
 }
 
@@ -430,4 +430,18 @@ fn undeclared_inputs_of_references() {
     assert_eq!(read(&far, "{{ input.input.count }}"), None);
     let undeclared = create_undeclared_input_check(&workflow.nodes[2..], &edges);
     assert_eq!(undeclared(&code, &template_references("{{ trigger.input.other }}")[0]), None);
+}
+
+/// Not in TS's tests: a type this build does not know, in a frozen definition, is the `TypeError` TS ends with.
+#[test]
+fn a_type_this_build_does_not_know_is_a_type_error() {
+    let inputs = [decl(json!({ "name": "day", "type": "date", "default": "x" }))];
+    let options = ValidateWorkflowInputOptions::default();
+    for input in [json!({}), json!({ "day": "2026-01-01" })] {
+        let error = validate_workflow_input(Some(&inputs), Some(&input), options).unwrap_err();
+        assert_eq!(error.message(), "Cannot read properties of undefined (reading 'ok')");
+    }
+    let required = [decl(json!({ "name": "day", "type": "date", "required": true }))];
+    let check = validate_workflow_input(Some(&required), None, options).unwrap();
+    assert_eq!(check.errors, errors(&[("day", "input `day` is required: undefined")]));
 }

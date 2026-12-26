@@ -40,7 +40,7 @@ use orq_api_5::api_pkg::{
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_config_3::config_pkg::workflows::{
-    StopAs, SubWorkflowConfig, TriggerGitConfig, WORKFLOW_GRAPH_ID_PATTERN, WorkflowOverlap, WorkflowProjectSource,
+    NO_LOOP_LIMIT, StopAs, SubWorkflowConfig, TriggerGitConfig, WORKFLOW_GRAPH_ID_PATTERN, WorkflowOverlap, WorkflowProjectSource,
 };
 use orq_mcp_7::workflows::agent::preview::AccountPreview;
 use orq_root_3::workflows::sandbox::redact::{SecretRedactor, create_redactor};
@@ -49,7 +49,7 @@ use orq_workflows_1::workflows::contracts::{
     GateServices, GateWait, GateWaitDecider, GateWaitLoopLimit, ListRunsOptions, LiveInput, LogStream, MintId, NodeExecutionContext,
     NodeExecutionHost, NodeExecutorRegistry, NodeOutput, NodeResult, NodeRunPatch, PersistedBlockState, PersistedRun, ProjectContext, ProjectOps,
     PromptRenderer, QueuedFor, Redactor, RunCaller, RunChildRequest, RunStore, SandboxRunner, SecretResolver, StartedChildRun, TempProjectSource,
-    TimerPurpose, TimerWait, TriggerHost, UsageReader, WaitingOn, WorkflowEngine, WorkflowLogger, WorkflowNotifier, WorkflowStore, redact_as,
+    TimerPurpose, TimerWait, TriggerHost, UnreadableConfig, UsageReader, WaitingOn, WorkflowEngine, WorkflowLogger, WorkflowNotifier, WorkflowStore, redact_as,
 };
 use orq_workflows_2::workflows::gates::state::{PERSON_LABEL, clip_chars, is_loop_limit_wait, is_waiting, person_deadline};
 use orq_workflows_2::workflows::loops::limit::{
@@ -1616,7 +1616,10 @@ impl WorkflowRuntimeEngine {
             // after the restart (never recorded as failed).
             Err(error) if error.is::<EngineStoppedError>() => None,
             Err(_) if signal.aborted() => Some(NodeResult::Cancelled),
-            Err(error) => Some(NodeResult::failed(internal_error(error.message()))),
+            Err(error) => Some(NodeResult::failed(match error.downcast_ref::<UnreadableConfig>() {
+                Some(unread) => WorkflowBlockError::new(unread.kind.clone(), &unread.message),
+                None => internal_error(error.message()),
+            })),
         }
     }
 
@@ -1897,7 +1900,7 @@ impl WorkflowRuntimeEngine {
             })
             .detach();
         }
-        let event = json!({
+        let mut event = json!({
             "type": "loop.taken",
             "edgeId": edge.id,
             "nodeId": node.id,
@@ -1907,6 +1910,10 @@ impl WorkflowRuntimeEngine {
             "reset": reset.reset,
             "interrupted": reset.interrupt,
         });
+        // TS's limit is undefined then, which JSON leaves out.
+        if let Some(event) = event.as_object_mut().filter(|_| limit == NO_LOOP_LIMIT) {
+            event.shift_remove("limit");
+        }
         Some(LoopTaken { at_limit: false, event })
     }
 
@@ -3253,7 +3260,7 @@ impl WorkflowRuntimeEngine {
         // not need every required input.
         let mut child_input = input.input.clone();
         if let Some(declared) = workflow_run_inputs(&workflow.nodes, None) {
-            let check = validate_workflow_input(Some(declared), Some(&input.input), ValidateWorkflowInputOptions { require_all: Some(!test) });
+            let check = validate_workflow_input(Some(declared), Some(&input.input), ValidateWorkflowInputOptions { require_all: Some(!test) })?;
             if !check.errors.is_empty() {
                 let lead = format!("The input does not fit the inputs of the sub-workflow \"{}\"", workflow.name);
                 return Err(invalid_input(&lead, check.errors));
@@ -3577,7 +3584,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
         if !retry {
             if let Some(declared) = workflow_run_inputs(&workflow.nodes, trigger_node_id.as_deref()) {
                 let options = ValidateWorkflowInputOptions { require_all: Some(!test) };
-                let check = validate_workflow_input(Some(declared), request.input.as_ref(), options);
+                let check = validate_workflow_input(Some(declared), request.input.as_ref(), options)?;
                 if !check.errors.is_empty() {
                     return Err(invalid_input("The input does not fit the workflow's inputs", check.errors));
                 }
@@ -3619,7 +3626,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
         let manual = manual_trigger_of(&workflow);
         // No input is given: the declared inputs' defaults, without requiring the rest (§7.5).
         let declared = workflow_run_inputs(&workflow.nodes, manual.as_deref());
-        let defaults = validate_workflow_input(declared, Some(&Value::Null), ValidateWorkflowInputOptions { require_all: Some(false) });
+        let defaults = validate_workflow_input(declared, Some(&Value::Null), ValidateWorkflowInputOptions { require_all: Some(false) })?;
         let input = defaults.value.filter(|_| defaults.errors.is_empty()).unwrap_or_default();
         let trigger = WorkflowRunTrigger { kind: WorkflowTriggerKind::Test, node_id: manual, text: None, ..Default::default() };
         let spec = RunSpec {
@@ -3704,7 +3711,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
         let Some((a, node)) = self.reporting_pass_of(session_id) else {
             return Err(refusal(403, WorkflowErrorCode::NotAWorkflowStep, NOT_A_REPORTING_STEP));
         };
-        let checked = check_step_report(&step_report_decl(&*node), &report).map_err(|problems| {
+        let checked = check_step_report(&step_report_decl(&*node), &report)?.map_err(|problems| {
             let problems: Vec<String> = problems.iter().map(|problem| format!("- {problem}")).collect();
             let message = format!("The report was not recorded:\n{}", problems.join("\n"));
             refusal(400, WorkflowErrorCode::InvalidReport, message)

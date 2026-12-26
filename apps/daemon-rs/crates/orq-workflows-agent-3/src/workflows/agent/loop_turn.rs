@@ -19,6 +19,7 @@ use orq_api_5::api_pkg::{
     SessionSummary, WorkflowBlockStatus, WorkflowLoopSessionMode, escape_prompt_variables, frame_untrusted_value, prompt_data_note,
 };
 use orq_chat_client_1::chat_client::{DaemonApi, ToolError, list_sessions};
+use orq_config_3::config_pkg::NO_LOOP_LIMIT;
 use orq_workflows_1::workflows::contracts::{Clock, NodeLoopContext, WorkflowLogger};
 use orq_workflows_agent_1::workflows::agent::prompt::clip_utf8;
 use orq_workflows_agent_2::workflows::agent::watch::{IdleWaitResult, WaitForIdleInput, wait_for_idle};
@@ -42,7 +43,9 @@ const IDLE_WAIT_MS: f64 = 120_000.0;
 
 /// "Workflow loop: pass 2 of up to 3."
 pub fn loop_header(r#loop: &NodeLoopContext) -> String {
-    format!("Workflow loop: pass {} of up to {}.", r#loop.loop_pass, r#loop.max_passes)
+    // One more than the limit of a loop that has none (another version's frozen definition): `undefined + 1`.
+    let most = if r#loop.max_passes > NO_LOOP_LIMIT { "NaN".to_owned() } else { r#loop.max_passes.to_string() };
+    format!("Workflow loop: pass {} of up to {most}.", r#loop.loop_pass)
 }
 
 /// The target's feedback block, framed (none when this block is not the target or got no feedback).

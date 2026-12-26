@@ -27,10 +27,16 @@ impl NodeExecutor for WaitExecutor {
             Date::parse(&wait.until)
         } else {
             let config = ctx.config::<WaitConfig>()?;
+            let after = |minutes: f64| {
+                let max_ms = WORKFLOW_LIMITS.wait_max_minutes as f64 * 60_000.0;
+                // `Math.max` and `Math.min` keep a NaN.
+                Date::new(now.get_time() + if minutes.is_nan() { minutes } else { (minutes.max(0.0) * 60_000.0).min(max_ms) })
+            };
             let until = match &config {
-                WaitConfig::Duration { minutes, .. } => {
-                    let max_ms = WORKFLOW_LIMITS.wait_max_minutes as f64 * 60_000.0;
-                    Date::new(now.get_time() + (minutes.max(0.0) * 60_000.0).min(max_ms))
+                WaitConfig::Duration { minutes, .. } => after(*minutes),
+                WaitConfig::Other(Value::Null) => return Err(Error::type_error("Cannot read properties of undefined (reading 'kind')")),
+                WaitConfig::Other(config) if json::get_str(config, &["kind"]) == Some("duration") => {
+                    after(config.get("minutes").map_or(f64::NAN, num::number_value))
                 }
                 // Every kind but `duration` reads as `until`.
                 WaitConfig::Until { .. } | WaitConfig::Other(_) => {

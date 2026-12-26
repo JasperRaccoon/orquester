@@ -105,6 +105,10 @@ fn loop_template_continue() {
     );
     let plain = loop_template(None, LoopTurnMode::Continue, "Fix the bug.", FRAME_ID);
     assert_eq!(plain, "Fix the bug.", "no loop: the prompt as is");
+    // Not in TS: the limit of a loop that holds none is undefined, and one more than that is not a number.
+    let unlimited = NodeLoopContext { max_passes: orq_config_3::config_pkg::NO_LOOP_LIMIT + 1, ..re_check(&first) };
+    let unlimited = loop_template(Some(&unlimited), LoopTurnMode::Continue, "Review it.", FRAME_ID);
+    assert!(unlimited.starts_with("Workflow loop: pass 2 of up to NaN. "), "{unlimited}");
 }
 
 /// loopTemplate: a new chat gets the prompt, the header, the feedback (target only) and the previous pass's report

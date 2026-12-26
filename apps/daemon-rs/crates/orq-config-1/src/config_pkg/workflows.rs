@@ -1530,10 +1530,20 @@ pub struct GateBlockConfig {
     pub extra: Map,
 }
 
+fn no_workflow_id() -> String {
+    "undefined".into()
+}
+/// `${value}`.
+fn printed<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(rt::json::string(&Value::deserialize(d)?))
+}
+
 /// `workflow`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubWorkflowConfig {
+    /// As a template prints it: one a frozen definition lacks is "undefined", as TS then names it.
+    #[serde(default = "no_workflow_id", deserialize_with = "printed")]
     pub workflow_id: String,
     /// A template whose rendered value is the child's `trigger.input`.
     #[serde(skip_serializing_if = "Option::is_none")]

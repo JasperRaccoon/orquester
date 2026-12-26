@@ -27,7 +27,7 @@ fn two_outcomes() -> StepReportDecl<'static> {
 }
 /// The report as JSON, or the problems.
 fn check(decl: &StepReportDecl<'_>, args: Value) -> Result<Value, Vec<String>> {
-    check_step_report(decl, &StepReportArgs::from(&args)).map(|report| json::to_value(&report))
+    check_step_report(decl, &StepReportArgs::from(&args)).unwrap().map(|report| json::to_value(&report))
 }
 fn block(id: &str, r#type: &str, config: Value) -> WorkflowNode {
     parsed(node(id, r#type, config, Value::Null))

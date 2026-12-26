@@ -2239,7 +2239,8 @@ async fn run_card(args: RunWorkflowArgs, ctx: ScopeContext) -> Result<ApprovalPr
     }
     // An input its declared inputs refuse never reaches the user: the daemon would refuse the run anyway.
     let checked = workflow_run_inputs(&workflow.nodes, None)
-        .map(|declared| validate_workflow_input(Some(declared), args.input.as_ref(), ValidateWorkflowInputOptions::default()));
+        .map(|declared| validate_workflow_input(Some(declared), args.input.as_ref(), ValidateWorkflowInputOptions::default()))
+        .transpose()?;
     if let Some(checked) = checked.as_ref().filter(|checked| !checked.errors.is_empty()) {
         return Err(invalid_input_error(&checked.errors).into());
     }

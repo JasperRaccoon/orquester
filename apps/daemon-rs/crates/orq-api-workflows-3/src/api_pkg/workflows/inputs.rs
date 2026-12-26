@@ -81,16 +81,20 @@ pub fn typed_value_expectation<'a>(spec: impl Into<WorkflowTypedValueSpec<'a>>) 
         WorkflowOutputType::Boolean => "must be true or false".into(),
         WorkflowOutputType::Enum => one_of(spec.values),
         WorkflowOutputType::Json => "must be JSON".into(),
-        // Only in a run's frozen definition: no value fits a type this build does not know.
-        WorkflowOutputType::Unknown(name) => format!("has a type this Orquester does not know (\"{name}\")"),
+        // Only in a run's frozen definition.
+        WorkflowOutputType::Unknown(_) => "undefined".into(),
     }
 }
 
 /// One value against its type: the value to store, or what was expected. Only a plain decimal numeral (surrounding whitespace
 /// ignored: "42", " -1.5 ") for a number and "true" / "false" for a boolean are coerced; an enum value must be one of `values`
-/// exactly; `json` takes any JSON value. (An absent value, TS's `undefined`, is the caller's to refuse.)
-pub fn coerce_typed_value<'a>(spec: impl Into<WorkflowTypedValueSpec<'a>>, raw: &Value) -> WorkflowCoercion {
+/// exactly; `json` takes any JSON value. (An absent value, TS's `undefined`, is the caller's to refuse.) A type this build does not
+/// know, in a frozen definition, is the `TypeError` every TS caller ends with.
+pub fn coerce_typed_value<'a>(spec: impl Into<WorkflowTypedValueSpec<'a>>, raw: &Value) -> rt::Result<WorkflowCoercion> {
     let spec = spec.into();
+    if let WorkflowOutputType::Unknown(_) = spec.r#type {
+        return Err(rt::Error::type_error("Cannot read properties of undefined (reading 'ok')"));
+    }
     let stored = match (spec.r#type, raw) {
         (WorkflowOutputType::String, Value::String(_)) | (WorkflowOutputType::Boolean, Value::Bool(_)) | (WorkflowOutputType::Json, _) => {
             Some(raw.clone())
@@ -110,7 +114,7 @@ pub fn coerce_typed_value<'a>(spec: impl Into<WorkflowTypedValueSpec<'a>>, raw: 
         (WorkflowOutputType::Enum, Value::String(text)) => spec.values.is_some_and(|values| values.contains(text)).then(|| raw.clone()),
         _ => None,
     };
-    stored.ok_or_else(|| typed_value_expectation(spec))
+    Ok(stored.ok_or_else(|| typed_value_expectation(spec)))
 }
 
 fn is_finite_number(value: &Value) -> bool {
@@ -186,9 +190,9 @@ pub fn validate_workflow_input(
     inputs: Option<&[WorkflowInputDecl]>,
     input: Option<&Value>,
     options: ValidateWorkflowInputOptions,
-) -> WorkflowInputCheck {
+) -> rt::Result<WorkflowInputCheck> {
     let Some(declared) = declared_inputs(inputs) else {
-        return WorkflowInputCheck { value: input.cloned(), errors: Vec::new() };
+        return Ok(WorkflowInputCheck { value: input.cloned(), errors: Vec::new() });
     };
     let names: Vec<&str> = declared.iter().map(|decl| decl.name.as_str()).collect();
     let empty = Map::new();
@@ -199,7 +203,7 @@ pub fn validate_workflow_input(
             let example = first(&names, 3).iter().map(|name| format!("\"{name}\": …")).collect::<Vec<_>>().join(", ");
             let got = describe_typed_value(other);
             let message = format!("The input must be a JSON object of named inputs, e.g. {{{example}}} (got {got})");
-            return WorkflowInputCheck { value: Some(other.clone()), errors: vec![WorkflowInputError { input: None, message }] };
+            return Ok(WorkflowInputCheck { value: Some(other.clone()), errors: vec![WorkflowInputError { input: None, message }] });
         }
     };
     let require_all = options.require_all != Some(false);
@@ -211,7 +215,7 @@ pub fn validate_workflow_input(
         let mut error = |message: String| errors.push(WorkflowInputError { input: Some(name.clone()), message });
         let Some(given) = raw.get(name).filter(|given| required || !given.is_null()) else {
             if let Some(default) = &decl.default {
-                match coerce_typed_value(decl, default) {
+                match coerce_typed_value(decl, default)? {
                     Ok(fallback) => {
                         value.insert(name.clone(), fallback);
                     }
@@ -226,7 +230,7 @@ pub fn validate_workflow_input(
             error(format!("input `{name}` is required: it cannot be empty"));
             continue;
         }
-        match coerce_typed_value(decl, given) {
+        match coerce_typed_value(decl, given)? {
             Ok(coerced) => {
                 value.insert(name.clone(), coerced);
             }
@@ -249,7 +253,7 @@ pub fn validate_workflow_input(
         let message = format!("{more} more unknown inputs: this workflow takes only {}", names.join(", "));
         errors.push(WorkflowInputError { input: None, message });
     }
-    WorkflowInputCheck { value: Some(Value::Object(value)), errors }
+    Ok(WorkflowInputCheck { value: Some(Value::Object(value)), errors })
 }
 
 fn required_hint(decl: &WorkflowInputDecl) -> String {

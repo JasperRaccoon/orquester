@@ -143,7 +143,7 @@ pub type StepReportCheck = Result<CheckedStepReport, Vec<String>>;
 /// refused when none are), the summary is text of at most `report_summary_chars`, every required output is present, each output
 /// fits its type (with §4.2's coercion) and enum values, there is no undeclared output, and the outputs are at most
 /// `report_outputs_bytes` as JSON. Every problem is listed, each naming what is allowed.
-pub fn check_step_report(decl: &StepReportDecl<'_>, args: &StepReportArgs) -> StepReportCheck {
+pub fn check_step_report(decl: &StepReportDecl<'_>, args: &StepReportArgs) -> rt::Result<StepReportCheck> {
     let mut problems: Vec<String> = Vec::new();
     let outcomes: Vec<&str> = decl.outcomes.iter().flat_map(|outcomes| outcomes.iter()).map(|outcome| outcome.id.as_str()).collect();
     let declared_outputs = decl.outputs.as_deref().unwrap_or_default();
@@ -205,7 +205,7 @@ pub fn check_step_report(decl: &StepReportDecl<'_>, args: &StepReportArgs) -> St
                 continue;
             };
             // The run inputs' coercion (§4.2): numbers and booleans may come as their text.
-            match coerce_typed_value(output, value) {
+            match coerce_typed_value(output, value)? {
                 Err(_) => problems.push(format!("outputs.{} must be {}.", output.name, output_type_text(output))),
                 Ok(value) => {
                     outputs.insert(output.name.clone(), value);
@@ -229,9 +229,9 @@ pub fn check_step_report(decl: &StepReportDecl<'_>, args: &StepReportArgs) -> St
     }
 
     if !problems.is_empty() {
-        return Err(problems);
+        return Ok(Err(problems));
     }
-    Ok(CheckedStepReport { outcome, summary, outputs: (!declared_outputs.is_empty()).then_some(outputs) })
+    Ok(Ok(CheckedStepReport { outcome, summary, outputs: (!declared_outputs.is_empty()).then_some(outputs) }))
 }
 
 /// The handle a disabled block passes through on (§7.5): a gate takes its first choice, an agent block with outcomes its first
