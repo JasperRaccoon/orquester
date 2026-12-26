@@ -4,9 +4,12 @@
 //!
 //! [`DEVICE_ACTION_LOG_LIMIT`]: orq_api_5::api_pkg::DEVICE_ACTION_LOG_LIMIT
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{DeviceActionEntry, DeviceActionKind, DeviceActor, DevicePoint};
+use orq_api_5::api_pkg::{DEVICE_ACTION_LOG_LIMIT, DeviceActionEntry, DeviceActionKind, DeviceActor, DevicePoint};
+use rt::str16;
 use std::cell::RefCell;
 use std::rc::Rc;
+
+const SUMMARY_MAX_CHARS: usize = 200;
 
 /// A row before the log stamps it.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +53,34 @@ impl DeviceActionLog {
 
     /// Append a row (stamped with an id and time; the summary cut to one short line); returns it.
     pub fn append(&self, lease_id: &str, draft: DeviceActionDraft) -> DeviceActionEntry {
-        todo!()
+        let summary = rt::re!(r"\s+", "g").replace(&draft.summary, " ");
+        let summary = str16::trim(&summary);
+        let summary = if str16::len(summary) > SUMMARY_MAX_CHARS {
+            format!("{}…", str16::slice(summary, 0, SUMMARY_MAX_CHARS as i64 - 1))
+        } else {
+            summary.to_owned()
+        };
+        let entry = DeviceActionEntry {
+            id: rt::crypto::random_uuid(),
+            lease_id: lease_id.to_owned(),
+            at: draft.at.unwrap_or_else(|| rt::date::iso(self.options.now.as_ref().map_or_else(rt::time::now_ms, |now| now()))),
+            actor: draft.actor,
+            kind: draft.kind,
+            summary,
+            point: draft.point,
+            from: draft.from,
+            to: draft.to,
+            target: draft.target,
+            ok: draft.ok,
+            error: draft.error,
+        };
+        let mut logs = self.logs.borrow_mut();
+        let log = logs.entry(lease_id.to_owned()).or_default();
+        log.push(entry.clone());
+        if log.len() > DEVICE_ACTION_LOG_LIMIT {
+            log.drain(..log.len() - DEVICE_ACTION_LOG_LIMIT);
+        }
+        entry
     }
 
     /// The lease's rows, oldest first (a copy).
@@ -63,3 +93,7 @@ impl DeviceActionLog {
         self.logs.borrow_mut().shift_remove(lease_id);
     }
 }
+
+#[cfg(test)]
+#[path = "action_log_test.rs"]
+mod action_log_test;

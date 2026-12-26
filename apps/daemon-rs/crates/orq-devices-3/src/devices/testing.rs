@@ -103,6 +103,8 @@ pub struct FakeDeviceHost {
     pub destroy: RefCell<Option<FakeDestroyFn>>,
     /// What the host reports of its pool place (a box host near its deadline drains).
     pub pool: RefCell<Option<Rc<dyn Fn() -> Option<DeviceHostPoolInfo>>>>,
+    /// What `agent_device_config_path` answers.
+    pub agent_device_config: RefCell<Option<String>>,
     pub agent_device_command: RefCell<Option<Rc<dyn Fn() -> Option<AgentDeviceCommand>>>>,
     pub perform_action: RefCell<Option<FakePerformActionFn>>,
     pub install_app: RefCell<Option<FakeInstallAppFn>>,
@@ -163,6 +165,7 @@ impl FakeDeviceHost {
                 })),
                 destroy: RefCell::default(),
                 pool: RefCell::default(),
+                agent_device_config: RefCell::default(),
                 agent_device_command: RefCell::default(),
                 perform_action: RefCell::default(),
                 install_app: RefCell::default(),
@@ -265,7 +268,7 @@ impl DeviceHost for FakeDeviceHost {
         capabilities.and_then(|capabilities| capabilities())
     }
     fn agent_device_config_path(&self) -> Option<String> {
-        None
+        self.agent_device_config.borrow().clone()
     }
     fn agent_device_command(&self) -> Option<AgentDeviceCommand> {
         let command = self.agent_device_command.borrow().clone();
@@ -369,7 +372,7 @@ pub struct FakeProvisioned {
 pub struct FakeHostFactory {
     kind: DeviceHostKind,
     platforms: Vec<DevicePlatform>,
-    pub hosts: Vec<Rc<dyn DeviceHost>>,
+    pub hosts: RefCell<Vec<Rc<dyn DeviceHost>>>,
     pub ctx: RefCell<Option<Rc<dyn DeviceHostFactoryContext>>>,
     pub provisioned: RefCell<Vec<FakeProvisioned>>,
     pub quote: RefCell<Option<DeviceRentalQuote>>,
@@ -382,7 +385,7 @@ impl FakeHostFactory {
         Rc::new(Self {
             kind,
             platforms: platforms.to_vec(),
-            hosts,
+            hosts: RefCell::new(hosts),
             ctx: RefCell::default(),
             provisioned: RefCell::default(),
             quote: RefCell::default(),
@@ -420,7 +423,7 @@ impl DeviceHostFactory for FakeHostFactory {
     }
     async fn start(&self, ctx: Rc<dyn DeviceHostFactoryContext>) -> rt::Result<()> {
         self.ctx.replace(Some(ctx.clone()));
-        for host in &self.hosts {
+        for host in self.hosts.borrow().clone() {
             ctx.add_host(host.clone());
         }
         Ok(())
@@ -442,7 +445,7 @@ impl DeviceHostFactory for FakeHostFactory {
     async fn stop(&self, _options: DeviceHostFactoryStopOptions) -> rt::Result<()> {
         let ctx = self.ctx.borrow().clone();
         if let Some(ctx) = ctx {
-            for host in &self.hosts {
+            for host in self.hosts.borrow().clone() {
                 ctx.remove_host(host.id());
             }
         }

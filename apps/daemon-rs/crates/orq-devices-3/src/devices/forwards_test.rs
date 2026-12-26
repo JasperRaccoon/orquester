@@ -1,0 +1,164 @@
+//! Port of apps/daemon/src/devices/forwards.test.ts.
+use super::super::test_support::{close, factory, of, open_android};
+use super::super::testing::{FakeDeviceHost, FakeHostFactory, TestDeviceService, TestDeviceServiceOptions, start_test_device_service};
+use super::*;
+use orq_api_5::api_pkg::{DeviceHostKind, DevicePlatform};
+use orq_devices_1::devices::host::{DeviceHost, DeviceHostTool};
+use rt::Promise;
+use rt::json::Value;
+use serde_json::json;
+use rt::path::join;
+use std::cell::Cell;
+
+struct FakeListener {
+    machine: DeviceMachine,
+    port: u16,
+    exact: bool,
+    listening: u16,
+    closed: Cell<bool>,
+}
+#[async_trait(?Send)]
+impl DeviceListener for FakeListener {
+    fn port(&self) -> u16 {
+        self.listening
+    }
+    async fn alive(&self) -> rt::Result<bool> {
+        Ok(!self.closed.get())
+    }
+    async fn close(&self) -> rt::Result<()> {
+        self.closed.set(true);
+        Ok(())
+    }
+}
+
+/// A link whose project is on `project`, where Metro answers when `metro`; it records listens and closes.
+struct FakeLink {
+    project: DeviceMachine,
+    metro: bool,
+    next: Cell<u16>,
+    listens: RefCell<Vec<Rc<FakeListener>>>,
+}
+fn fake_link(project: DeviceMachine, metro: bool) -> Rc<FakeLink> {
+    Rc::new(FakeLink { project, metro, next: Cell::new(21_000), listens: RefCell::default() })
+}
+#[async_trait(?Send)]
+impl DeviceForwardLink for FakeLink {
+    fn project_machine(&self, _thread_id: &str) -> DeviceMachine {
+        self.project.clone()
+    }
+    async fn connect(&self, _machine: &DeviceMachine, port: u16) -> rt::Result<Duplex> {
+        let (mine, theirs) = Duplex::pair();
+        let answer = if self.metro && port == 8081 {
+            "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n\r\npackager-status:running"
+        } else {
+            "HTTP/1.1 404 Not Found\r\n\r\n"
+        };
+        let answering = theirs.clone();
+        theirs.once_data_fn(move |_| answering.end_with(answer));
+        Ok(mine)
+    }
+    async fn listen(&self, machine: &DeviceMachine, port: u16, _upstream: DeviceUpstream, options: DeviceListenOptions) -> rt::Result<Rc<dyn DeviceListener>> {
+        let listening = if options.exact { port } else { self.next.replace(self.next.get() + 1) };
+        let entry = Rc::new(FakeListener { machine: machine.clone(), port, exact: options.exact, listening, closed: Cell::new(false) });
+        self.listens.borrow_mut().push(entry.clone());
+        Ok(entry)
+    }
+}
+
+/// jasper, an own Linux machine; its first `adb reverse` call settles the promise.
+fn jasper_host() -> (Rc<FakeDeviceHost>, Promise<Vec<String>>) {
+    let host = FakeDeviceHost::new("box:jasper", DeviceHostKind::Byo, &[DevicePlatform::Android], "jasper (your Linux machine)");
+    let info = json!({ "boxId": "jasper", "provider": "byo", "hourlyUsd": 0, "startedAt": "2026-11-22T00:00:00.000Z", "deadlineAt": null });
+    host.box_info.replace(Some(of(info)));
+    let reversed = Deferred::new();
+    let first = reversed.promise();
+    host.run_impl.replace(Rc::new(move |command, args| {
+        if command == DeviceHostTool::Adb && args.iter().any(|arg| arg == "reverse") {
+            reversed.resolve(args);
+        }
+        Box::pin(async { Ok(DeviceCommandResult::default()) })
+    }));
+    (host, first)
+}
+
+async fn start(link: &Rc<FakeLink>, factory: &Rc<FakeHostFactory>) -> TestDeviceService {
+    let link = link.clone();
+    let settings = json!({ "android": { "enabled": true }, "pool": { "placement": "pool-only" } });
+    let options = TestDeviceServiceOptions::new(vec![factory.clone()]).settings(settings).deps(move |deps| deps.forward_link = Some(link));
+    start_test_device_service(options).await.unwrap()
+}
+
+fn jasper_factory(host: &Rc<FakeDeviceHost>) -> Rc<FakeHostFactory> {
+    factory(DeviceHostKind::Byo, DevicePlatform::Android, &[host])
+}
+
+fn ran(host: &FakeDeviceHost, line: &str) -> bool {
+    host.runs.borrow().iter().any(|run| run.args.join(" ") == line)
+}
+
+fn forward(device_port: i64, target_port: i64, auto: bool) -> DevicePortForward {
+    DevicePortForward { device_port, target_port, auto }
+}
+
+fn ask(device_port: i64, target_port: Option<i64>) -> orq_api_5::api_pkg::AddDevicePortForwardRequest {
+    orq_api_5::api_pkg::AddDevicePortForwardRequest { device_port, target_port }
+}
+
+/// a device on another machine than its project gets Metro forwarded and adb reverse; forwards persist and close with the lease
+#[rt::test]
+async fn metro_is_forwarded_and_forwards_persist_and_close() {
+    let link = fake_link(DeviceMachine::Host, true);
+    let (host, first_reverse) = jasper_host();
+    let t = start(&link, &jasper_factory(&host)).await;
+    let lease = open_android(&t, "t1").await.unwrap().lease;
+    let device = lease.device_id.clone().unwrap();
+    assert_eq!(first_reverse.await, ["-s", &device, "reverse", "tcp:8081", "tcp:21000"]);
+    // A change queued behind the automatic one sees it done.
+    assert_eq!(t.service.remove_lease_forward(&lease.id, 9999).await.unwrap(), [forward(8081, 8081, true)]);
+    let listens: Vec<_> = link.listens.borrow().iter().map(|entry| (entry.machine.clone(), entry.port, entry.exact)).collect();
+    assert_eq!(listens, [(DeviceMachine::Box { box_id: "jasper".into() }, 8081, false)]);
+
+    let forwards = t.service.add_lease_forward(&lease.id, ask(3000, Some(3001))).await.unwrap();
+    assert_eq!(forwards, [forward(3000, 3001, false), forward(8081, 8081, true)]);
+    assert!(ran(&host, &format!("-s {device} reverse tcp:3000 tcp:21001")));
+    t.service.flush().await;
+    let stored = rt::json::parse(&rt::fs::read_file_to_string(&join(&[&t.dir, "device-leases.json"])).await.unwrap()).unwrap();
+    let ports: Vec<&Value> = stored["leases"][0]["forwards"].as_array().unwrap().iter().map(|entry| &entry["devicePort"]).collect();
+    assert_eq!(ports, [3000, 8081]);
+
+    close(&t, "t1", json!({ "device": lease.id })).await.unwrap();
+    assert!(link.listens.borrow().iter().all(|entry| entry.closed.get()), "every listener closed");
+    for port in [3000, 8081] {
+        assert!(ran(&host, &format!("-s {device} reverse --remove tcp:{port}")));
+    }
+    t.cleanup().await.unwrap();
+}
+
+/// a device on its project's machine needs no forward; one whose host goes loses its listeners
+#[rt::test]
+async fn the_projects_own_machine_needs_no_forward_and_a_lost_host_closes_them() {
+    let same = fake_link(DeviceMachine::Box { box_id: "jasper".into() }, true);
+    let (host, _) = jasper_host();
+    let t = start(&same, &jasper_factory(&host)).await;
+    let lease = open_android(&t, "t1").await.unwrap().lease;
+    assert_eq!(t.service.remove_lease_forward(&lease.id, 9999).await.unwrap(), []);
+    // Asked for, a port on the same machine is `adb reverse` alone.
+    t.service.add_lease_forward(&lease.id, ask(3000, None)).await.unwrap();
+    assert!(same.listens.borrow().is_empty());
+    assert!(ran(&host, &format!("-s {} reverse tcp:3000 tcp:3000", lease.device_id.unwrap())));
+    t.cleanup().await.unwrap();
+
+    let other = fake_link(DeviceMachine::Host, false);
+    let (host, _) = jasper_host();
+    let factory = jasper_factory(&host);
+    let u = start(&other, &factory).await;
+    let lease = open_android(&u, "t1").await.unwrap().lease;
+    u.service.add_lease_forward(&lease.id, ask(3000, None)).await.unwrap();
+    assert_eq!(other.listens.borrow().len(), 1, "no Metro on the project: only the asked-for port");
+    let ctx = factory.ctx.borrow().clone().unwrap();
+    ctx.remove_host(host.id());
+    // Queued behind the lost lease's close.
+    assert_eq!(u.service.remove_lease_forward(&lease.id, 3000).await.unwrap(), []);
+    assert!(other.listens.borrow()[0].closed.get());
+    u.cleanup().await.unwrap();
+}

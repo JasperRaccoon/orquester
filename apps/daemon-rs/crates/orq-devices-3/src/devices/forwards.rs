@@ -16,19 +16,23 @@
 //! - **Lifetime.** The wanted list is the lease's (`StoredDeviceLease.forwards`, persisted by the service through
 //!   [`DeviceForwardsDeps::changed`]); what is listening is memory only and is made again ([`DeviceForwards::ensure`]) when the host is
 //!   ready after a restart or a dropped link. Everything closes when the lease ends (device closed, chat closed, lost, machine gone).
-//!
-//! [`DEVICE_METRO_PORT`]: orq_api_5::api_pkg::DEVICE_METRO_PORT
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::DevicePortForward;
-use orq_boxes_1::boxes::contracts::{BoxHub, BoxRegistry};
-use orq_boxes_temporary_1::boxes::temporary::project_forwards::ProjectBoxForwardOpener;
+use orq_api_5::api_pkg::{DEVICE_METRO_PORT, DevicePortForward};
+use orq_boxes_1::boxes::contracts::{BoxHub, BoxRegistry, ProjectLocation};
+use orq_boxes_temporary_1::boxes::temporary::project_forwards::{
+    ProjectBoxForward, ProjectBoxForwardBind, ProjectBoxForwardOpener, ProjectBoxForwardOptions,
+};
 use orq_config_3::config_pkg::StoredDeviceLease;
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric};
 use orq_devices_1::devices::host::DeviceCommandResult;
 use rt::console::Logger;
+use rt::json::Value;
+use rt::net::{self, ConnectOptions, Server, ServerOptions, Socket, create_server};
 use rt::stream::Duplex;
-use rt::{LocalBoxFuture, Promise};
-use std::cell::RefCell;
+use rt::time::set_timeout;
+use rt::{Deferred, Error, LocalBoxFuture, Promise};
+use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
 
@@ -111,13 +115,42 @@ struct Active {
     listener: Option<Rc<dyn DeviceListener>>,
 }
 
+/// One lease's [`Active`]s by device port, shared by the change that is making them.
+type ActiveForwards = Rc<RefCell<IndexMap<i64, Active>>>;
+
 pub fn same_machine(a: &DeviceMachine, b: &DeviceMachine) -> bool {
     a == b
 }
 
 /// A lease record's wanted forwards (persisted by another version, so checked entry by entry).
 pub fn stored_forwards(lease: &StoredDeviceLease) -> Vec<DevicePortForward> {
-    todo!()
+    let Some(Value::Array(entries)) = lease.extra.get("forwards") else { return Vec::new() };
+    let port = |entry: &Value, key: &str, min: i64| entry.get(key).and_then(Value::as_f64).and_then(rt::num::safe_int).filter(|port| valid_port(*port, min));
+    let mut out: Vec<DevicePortForward> = Vec::new();
+    for entry in entries {
+        let (Some(device_port), Some(target_port)) = (port(entry, "devicePort", MIN_DEVICE_PORT), port(entry, "targetPort", 1)) else { continue };
+        if out.iter().any(|other| other.device_port == device_port) {
+            continue;
+        }
+        out.push(DevicePortForward { device_port, target_port, auto: entry.get("auto") == Some(&Value::Bool(true)) });
+    }
+    out.truncate(MAX_FORWARDS_PER_LEASE);
+    out
+}
+
+fn valid_port(value: i64, min: i64) -> bool {
+    (min..=MAX_PORT).contains(&value)
+}
+fn invalid(message: impl Into<String>) -> Error {
+    DeviceError::new(DeviceErrorCodeOrGeneric::InvalidArgument, message).into()
+}
+fn unavailable(message: impl Into<String>) -> Error {
+    DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, message).into()
+}
+async fn close_quietly(listener: Option<Rc<dyn DeviceListener>>) {
+    if let Some(listener) = listener {
+        listener.close().await.ok();
+    }
 }
 
 /// What [`DeviceForwards::add`] is asked for.
@@ -136,7 +169,7 @@ pub struct DeviceForwards {
     /// Wanted forwards by lease (the lease record's).
     wanted: RefCell<IndexMap<String, Vec<DevicePortForward>>>,
     /// What listens now, by lease and device port.
-    active: RefCell<IndexMap<String, IndexMap<i64, Active>>>,
+    active: RefCell<IndexMap<String, ActiveForwards>>,
     /// One change at a time per lease: the tail of its queue.
     queues: RefCell<IndexMap<String, Promise<()>>>,
 }
@@ -160,35 +193,248 @@ impl DeviceForwards {
     /// Make one forward (replacing one on the same device port); resolves the lease's forwards. Fails with a `DeviceError` for the
     /// owner or agent.
     pub fn add(self: &Rc<Self>, target: DeviceForwardTarget, request: DeviceForwardRequest) -> Promise<rt::Result<Vec<DevicePortForward>>> {
-        todo!()
+        let (this, lease_id) = (self.clone(), target.lease.id.clone());
+        self.serial(&target.lease.id.clone(), async move {
+            let forward = DevicePortForward { device_port: request.device_port, target_port: request.target_port.unwrap_or(request.device_port), auto: request.auto };
+            if !valid_port(forward.device_port, MIN_DEVICE_PORT) {
+                return Err(invalid(format!("The device port must be a whole number from {MIN_DEVICE_PORT} to {MAX_PORT}.")));
+            }
+            if !valid_port(forward.target_port, 1) {
+                return Err(invalid(format!("The project port must be a whole number from 1 to {MAX_PORT}.")));
+            }
+            let mut wanted = this.list(&lease_id);
+            wanted.retain(|entry| entry.device_port != forward.device_port);
+            if wanted.len() >= MAX_FORWARDS_PER_LEASE {
+                return Err(invalid(format!("A device holds at most {MAX_FORWARDS_PER_LEASE} port forwards. Remove one first.")));
+            }
+            this.close_one(&target, forward.device_port, false).await;
+            let active = this.apply(&target, forward).await?;
+            this.active_of(&lease_id).borrow_mut().insert(forward.device_port, active);
+            wanted.push(forward);
+            wanted.sort_by_key(|entry| entry.device_port);
+            this.set_wanted(&lease_id, wanted);
+            Ok(this.list(&lease_id))
+        })
     }
 
     /// Remove one forward (none on that port: the list as it is).
     pub fn remove(self: &Rc<Self>, target: DeviceForwardTarget, device_port: i64) -> Promise<rt::Result<Vec<DevicePortForward>>> {
-        todo!()
+        let (this, lease_id) = (self.clone(), target.lease.id.clone());
+        self.serial(&target.lease.id.clone(), async move {
+            let mut wanted = this.list(&lease_id);
+            if !wanted.iter().any(|entry| entry.device_port == device_port) {
+                return Ok(wanted);
+            }
+            this.close_one(&target, device_port, true).await;
+            wanted.retain(|entry| entry.device_port != device_port);
+            this.set_wanted(&lease_id, wanted);
+            Ok(this.list(&lease_id))
+        })
     }
 
     /// The host is ready: make again every wanted forward that does not listen now (a restart, a box that came back and refused it).
     /// Never fails.
     pub fn ensure(self: &Rc<Self>, target: DeviceForwardTarget) -> Promise<()> {
-        todo!()
+        let lease_id = target.lease.id.clone();
+        if self.list(&lease_id).is_empty() {
+            return Promise::resolved(());
+        }
+        let this = self.clone();
+        self.serial(&target.lease.id.clone(), async move {
+            let active = this.active_of(&lease_id);
+            for forward in this.list(&lease_id) {
+                let current = active.borrow().get(&forward.device_port).cloned();
+                if let Some(current) = current {
+                    let listens = match &current.listener {
+                        None => true,
+                        Some(listener) => match listener.alive().await {
+                            Ok(alive) => alive,
+                            // It cannot be asked: the next `ensure` tries again.
+                            Err(_) => return,
+                        },
+                    };
+                    if listens {
+                        continue;
+                    }
+                    close_quietly(current.listener).await;
+                }
+                active.borrow_mut().shift_remove(&forward.device_port);
+                match this.apply(&target, forward).await {
+                    Ok(made) => {
+                        active.borrow_mut().insert(forward.device_port, made);
+                    }
+                    Err(error) => this.deps.logger.warn(&format!(
+                        "[devices] the forward of port {} to {} could not be made again: {}",
+                        forward.device_port,
+                        target.host_label,
+                        error.message()
+                    )),
+                }
+            }
+        })
     }
 
     /// A device opened: when its chat's project runs Metro on another machine, forward `DEVICE_METRO_PORT` to it (`auto`), started
     /// now. Never fails; resolves the forward made, or `None`.
     pub fn auto_metro(self: &Rc<Self>, target: DeviceForwardTarget) -> Promise<Option<DevicePortForward>> {
-        todo!()
+        let this = self.clone();
+        rt::spawn(async move {
+            let link = this.deps.link.clone()?;
+            let project = link.project_machine(&target.lease.thread_id);
+            if same_machine(target.machine.as_ref()?, &project) {
+                return None;
+            }
+            if this.list(&target.lease.id).iter().any(|entry| entry.device_port == DEVICE_METRO_PORT) {
+                return None;
+            }
+            if !metro_running(async move { link.connect(&project, net::port(DEVICE_METRO_PORT)?).await }).await {
+                return None;
+            }
+            let host_label = target.host_label.clone();
+            let request = DeviceForwardRequest { device_port: DEVICE_METRO_PORT, target_port: None, auto: true };
+            match this.add(target, request).await {
+                Ok(forwards) => {
+                    this.deps.logger.info(&format!("[devices] Metro forwarded to {host_label} (port {DEVICE_METRO_PORT})"));
+                    forwards.into_iter().find(|entry| entry.device_port == DEVICE_METRO_PORT)
+                }
+                Err(error) => {
+                    this.deps.logger.warn(&format!("[devices] forwarding Metro to {host_label} failed: {}", error.message()));
+                    None
+                }
+            }
+        })
     }
 
     /// The lease ended: every listener closes and the list goes. `target` (the device still there): its `adb reverse` rules go too;
     /// `None`: the device is gone (lost), nothing to undo on it. Never fails.
     pub fn close(self: &Rc<Self>, lease_id: &str, target: Option<DeviceForwardTarget>) -> Promise<()> {
-        todo!()
+        if !self.wanted.borrow().contains_key(lease_id) && !self.active.borrow().contains_key(lease_id) {
+            return Promise::resolved(());
+        }
+        let (this, id) = (self.clone(), lease_id.to_owned());
+        self.serial(lease_id, async move {
+            let listening = |this: &Self| this.active.borrow().get(&id).cloned();
+            let device_ports: Vec<i64> = listening(&this).map(|active| active.borrow().keys().copied().collect()).unwrap_or_default();
+            for device_port in device_ports {
+                if let Some(target) = &target {
+                    this.close_one(target, device_port, true).await;
+                    continue;
+                }
+                let current = listening(&this).and_then(|active| active.borrow().get(&device_port).cloned());
+                close_quietly(current.and_then(|current| current.listener)).await;
+                if let Some(active) = listening(&this) {
+                    active.borrow_mut().shift_remove(&device_port);
+                }
+            }
+            this.active.borrow_mut().shift_remove(&id);
+            this.wanted.borrow_mut().shift_remove(&id);
+        })
     }
 
     /// Shutdown: stop listening (the wanted lists stay with their leases; a restart makes them again).
     pub async fn dispose(&self) {
-        todo!()
+        let forwards: Vec<ActiveForwards> = self.active.borrow().values().cloned().collect();
+        for forwards in forwards {
+            let listeners: Vec<_> = forwards.borrow().values().map(|active| active.listener.clone()).collect();
+            for listener in listeners {
+                close_quietly(listener).await;
+            }
+        }
+        self.active.borrow_mut().clear();
+    }
+
+    /// Listen (when the device's machine is not the project's) and point the device at it.
+    async fn apply(&self, target: &DeviceForwardTarget, forward: DevicePortForward) -> rt::Result<Active> {
+        let DevicePortForward { device_port, target_port, .. } = forward;
+        let host = &target.host_label;
+        let Some(link) = &self.deps.link else {
+            return Err(unavailable("Port forwards need the Ephemeral AI VMs plugin, which is unavailable right now."));
+        };
+        let Some(machine) = &target.machine else { return Err(invalid(format!("{host} takes no port forwards."))) };
+        let project = link.project_machine(&target.lease.thread_id);
+        let android = target.lease.platform == "android";
+        let needs_listener = !same_machine(machine, &project) || (!android && device_port != target_port);
+        let mut listener: Option<Rc<dyn DeviceListener>> = None;
+        if needs_listener {
+            let connecting = link.clone();
+            let upstream: DeviceUpstream = Rc::new(move || {
+                let (link, project) = (connecting.clone(), project.clone());
+                Box::pin(async move { link.connect(&project, net::port(target_port)?).await })
+            });
+            let made = async { link.listen(machine, net::port(device_port)?, upstream, DeviceListenOptions { exact: !android }).await };
+            match made.await {
+                Ok(made) => listener = Some(made),
+                Err(error) => return Err(unavailable(format!("Port {device_port} could not be opened on {host}: {}.", error.message()))),
+            }
+        }
+        if android {
+            let Some(device_id) = &target.lease.device_id else {
+                close_quietly(listener).await;
+                return Err(unavailable("The device has not started yet."));
+            };
+            let to = listener.as_ref().map_or(target_port, |listener| listener.port().into());
+            let args = ["-s", device_id, "reverse", &format!("tcp:{device_port}"), &format!("tcp:{to}")].map(str::to_owned);
+            let result = (target.adb)(args.into()).await;
+            let result = result.unwrap_or_else(|error| DeviceCommandResult { exit_code: -1, stdout: String::new(), stderr: error.message().to_owned() });
+            if result.exit_code != 0 {
+                close_quietly(listener).await;
+                let output = if result.stderr.is_empty() { &result.stdout } else { &result.stderr };
+                let last = rt::re!(r"\r?\n").split(rt::str16::trim(output)).pop().unwrap_or_default();
+                let why = if last.is_empty() { format!("exit {}", result.exit_code) } else { last.to_owned() };
+                return Err(unavailable(format!("adb reverse for port {device_port} failed on {host}: {why}.")));
+            }
+        }
+        Ok(Active { forward, listener })
+    }
+
+    async fn close_one(&self, target: &DeviceForwardTarget, device_port: i64, unreverse: bool) {
+        let forwards = self.active.borrow().get(&target.lease.id).cloned();
+        let active = forwards.and_then(|forwards| forwards.borrow_mut().shift_remove(&device_port));
+        close_quietly(active.and_then(|active| active.listener)).await;
+        if let (true, "android", Some(device_id)) = (unreverse, target.lease.platform.as_str(), &target.lease.device_id) {
+            let args = ["-s", device_id, "reverse", "--remove", &format!("tcp:{device_port}")].map(str::to_owned);
+            (target.adb)(args.into()).await.ok();
+        }
+    }
+
+    fn active_of(&self, lease_id: &str) -> ActiveForwards {
+        self.active.borrow_mut().entry(lease_id.to_owned()).or_default().clone()
+    }
+
+    fn set_wanted(&self, lease_id: &str, forwards: Vec<DevicePortForward>) {
+        if forwards.is_empty() {
+            self.wanted.borrow_mut().shift_remove(lease_id);
+        } else {
+            self.wanted.borrow_mut().insert(lease_id.to_owned(), forwards);
+        }
+        (self.deps.changed)(lease_id, &self.list(lease_id));
+    }
+
+    /// Runs `run` once every change queued before it for the lease ended.
+    fn serial<T: Clone + 'static>(self: &Rc<Self>, lease_id: &str, run: impl Future<Output = T> + 'static) -> Promise<T> {
+        let before = self.queues.borrow().get(lease_id).cloned();
+        let result = rt::spawn(async move {
+            match before {
+                Some(before) => before.await,
+                None => rt::promise::tick().await,
+            }
+            run.await
+        });
+        let ended = result.clone();
+        let tail = rt::spawn(async move {
+            ended.await;
+        });
+        self.queues.borrow_mut().insert(lease_id.to_owned(), tail.clone());
+        let (this, id) = (self.clone(), lease_id.to_owned());
+        rt::spawn(async move {
+            tail.clone().await;
+            let mut queues = this.queues.borrow_mut();
+            if queues.get(&id).is_some_and(|last| last.ptr_eq(&tail)) {
+                queues.shift_remove(&id);
+            }
+        })
+        .detach();
+        result
     }
 }
 
@@ -197,7 +443,49 @@ pub async fn metro_running<F>(open: F) -> bool
 where
     F: Future<Output = rt::Result<Duplex>> + 'static,
 {
-    todo!()
+    const RUNNING: &[u8] = b"packager-status:running";
+    let Some(Ok(stream)) = rt::time::timeout(METRO_PROBE_MS, rt::spawn(open)).await else { return false };
+    let answer = Deferred::new();
+    let finish = {
+        let (answer, stream) = (answer.clone(), stream.downgrade());
+        move |running: bool| {
+            if let Some(stream) = stream.upgrade() {
+                stream.destroy();
+            }
+            answer.resolve(running);
+        }
+    };
+    let timer = set_timeout(METRO_PROBE_MS, {
+        let finish = finish.clone();
+        move || finish(false)
+    })
+    .unref();
+    let text: Rc<RefCell<Vec<u8>>> = Rc::default();
+    let running = |text: &[u8]| text.windows(RUNNING.len()).any(|part| part == RUNNING);
+    stream.on_data({
+        let (finish, text) = (finish.clone(), text.clone());
+        move |chunk| {
+            text.borrow_mut().extend_from_slice(chunk);
+            let (found, length) = (running(&text.borrow()), text.borrow().len());
+            if found {
+                finish(true);
+            } else if length > 16_384 {
+                finish(false);
+            }
+        }
+    });
+    stream.once_end({
+        let finish = finish.clone();
+        move || {
+            let found = running(&text.borrow());
+            finish(found);
+        }
+    });
+    stream.once_error(move |_| finish(false));
+    stream.write("GET /status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    let found = answer.promise().await;
+    timer.clear();
+    found
 }
 
 /// `Pick<DaemonBoxes, "registry" | "hub" | "projectForwards">`: the box wiring the production link reaches machines through.
@@ -222,5 +510,134 @@ pub struct DeviceForwardLinkInput {
 /// Forwards over the box wiring: a project box's streams through its link (`open_tcp`), a device box's listeners in its forward list
 /// (`ProjectBoxForwards`, box-bound), this host's own loopback for the rest.
 pub fn create_device_forward_link(input: DeviceForwardLinkInput) -> Rc<dyn DeviceForwardLink> {
-    todo!()
+    Rc::new(BoxWiringLink { input })
 }
+
+/// The production link.
+struct BoxWiringLink {
+    input: DeviceForwardLinkInput,
+}
+impl BoxWiringLink {
+    fn wiring(&self) -> rt::Result<DeviceForwardBoxes> {
+        (self.input.boxes)().ok_or_else(|| Error::new("Ephemeral AI VMs is unavailable"))
+    }
+}
+#[async_trait(?Send)]
+impl DeviceForwardLink for BoxWiringLink {
+    fn project_machine(&self, thread_id: &str) -> DeviceMachine {
+        let project = (self.input.thread_project)(thread_id).filter(|project| !project.is_empty());
+        let (Some(project), Some(boxes)) = (project, (self.input.boxes)()) else { return DeviceMachine::Host };
+        match boxes.registry.locate(&project) {
+            ProjectLocation::Box { box_id, .. } => DeviceMachine::Box { box_id },
+            ProjectLocation::Host => DeviceMachine::Host,
+        }
+    }
+    async fn connect(&self, machine: &DeviceMachine, port: u16) -> rt::Result<Duplex> {
+        let DeviceMachine::Box { box_id } = machine else { return connect_loopback(port).await };
+        let connection = self.wiring()?.hub.get(box_id).filter(|connection| connection.connected());
+        let Some(connection) = connection else { return Err(Error::new("the project's box is not connected")) };
+        connection.open_tcp(port, None).await
+    }
+    async fn listen(&self, machine: &DeviceMachine, port: u16, upstream: DeviceUpstream, options: DeviceListenOptions) -> rt::Result<Rc<dyn DeviceListener>> {
+        let DeviceMachine::Box { box_id } = machine else { return listen_loopback(port, upstream, options).await };
+        let bind = ProjectBoxForwardOptions { bind: Some(ProjectBoxForwardBind::Box), exact_port: options.exact };
+        let forward = self.wiring()?.project_forwards.open(box_id, port, upstream, bind).await?;
+        Ok(Rc::new(BoxListener { forward }))
+    }
+}
+
+/// A listener on a box's loopback, in the box's forward list.
+struct BoxListener {
+    forward: Rc<dyn ProjectBoxForward>,
+}
+#[async_trait(?Send)]
+impl DeviceListener for BoxListener {
+    fn port(&self) -> u16 {
+        self.forward.box_port()
+    }
+    async fn alive(&self) -> rt::Result<bool> {
+        Ok(self.forward.alive().await)
+    }
+    async fn close(&self) -> rt::Result<()> {
+        self.forward.close().await
+    }
+}
+
+async fn connect_loopback(port: u16) -> rt::Result<Duplex> {
+    let options = ConnectOptions { host: Some("127.0.0.1".into()), port, allow_half_open: true, ..Default::default() };
+    Ok(net::connected(options).await?.as_duplex().clone())
+}
+
+/// A listener on this host's 127.0.0.1.
+struct LoopbackListener {
+    server: Server,
+    sockets: Rc<RefCell<Vec<Socket>>>,
+    port: u16,
+    open: Cell<bool>,
+}
+#[async_trait(?Send)]
+impl DeviceListener for LoopbackListener {
+    fn port(&self) -> u16 {
+        self.port
+    }
+    async fn alive(&self) -> rt::Result<bool> {
+        Ok(self.open.get())
+    }
+    async fn close(&self) -> rt::Result<()> {
+        if !self.open.replace(false) {
+            return Ok(());
+        }
+        let sockets = self.sockets.borrow().clone();
+        for socket in sockets {
+            socket.destroy();
+        }
+        self.server.close().await.ok();
+        Ok(())
+    }
+}
+
+/// `port` when free; another one unless `exact`.
+async fn listen_loopback(port: u16, upstream: DeviceUpstream, options: DeviceListenOptions) -> rt::Result<Rc<dyn DeviceListener>> {
+    let sockets: Rc<RefCell<Vec<Socket>>> = Rc::default();
+    let accepted = sockets.clone();
+    let server = create_server(ServerOptions { allow_half_open: true, ..Default::default() }, move |client| {
+        accepted.borrow_mut().push(client.clone());
+        let (accepted, closed) = (accepted.clone(), client.downgrade());
+        client.once_close(move || {
+            let Some(closed) = closed.upgrade() else { return };
+            let gone = {
+                let mut sockets = accepted.borrow_mut();
+                sockets.iter().position(|socket| socket.ptr_eq(&closed)).map(|at| sockets.remove(at))
+            };
+            drop(gone);
+        });
+        client.pause();
+        let client = client.clone();
+        let opening = upstream();
+        rt::spawn(async move {
+            let Ok(stream) = opening.await else { return client.destroy() };
+            client.pipe(&stream).pipe(client.as_duplex());
+            client.resume();
+            let failing = client.clone();
+            stream.on_error(move |_| failing.destroy());
+            let failing = stream.clone();
+            client.on_error(move |_| failing.destroy());
+            let closing = stream.clone();
+            client.once_close(move || closing.destroy());
+            stream.once_close(move || client.end());
+        })
+        .detach();
+    });
+    if let Err(error) = server.listen((port, "127.0.0.1")).await {
+        if options.exact {
+            return Err(error);
+        }
+        server.listen((0, "127.0.0.1")).await?;
+    }
+    let port = server.port();
+    Ok(Rc::new(LoopbackListener { server, sockets, port, open: Cell::new(true) }))
+}
+
+#[cfg(test)]
+#[path = "forwards_test.rs"]
+mod forwards_test;

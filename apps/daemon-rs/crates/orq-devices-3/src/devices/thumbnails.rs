@@ -6,7 +6,10 @@
 use bytes::Bytes;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::DeviceStreamKind;
-use rt::fetch::FetchFn;
+use orq_devices_2::devices::image_pool::{ImagePoolBusyError, device_images};
+use rt::abort::AbortSignal;
+use rt::fetch::{FetchFn, RequestInit, global_fetch};
+use rt::uri::encode_uri_component;
 use rt::{ErrorClass, Promise};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -76,10 +79,65 @@ impl DeviceThumbnails {
     /// The lease's thumbnail: the cached one (same width, younger than the cache time), else a new capture, started now. Fails with
     /// a [`ThumbnailError`].
     pub fn get(self: &Rc<Self>, lease_id: &str, source: ThumbnailSource, width: i64) -> Promise<rt::Result<Bytes>> {
-        todo!()
+        let now = (self.deps.now)();
+        if let Some(cached) = self.entries.borrow().get(lease_id)
+            && cached.width == width
+            && now - cached.at < THUMBNAIL_CACHE_MS
+        {
+            return cached.done.clone();
+        }
+        let done = rt::spawn(capture(self.deps.fetch.clone(), lease_id.to_owned(), source, width));
+        self.entries.borrow_mut().insert(lease_id.to_owned(), Entry { at: now, width, done: done.clone() });
+        // A failed capture is not reused.
+        let (this, lease_id, capturing) = (self.clone(), lease_id.to_owned(), done.clone());
+        rt::spawn(async move {
+            if capturing.clone().await.is_err() {
+                let mut entries = this.entries.borrow_mut();
+                if entries.get(&lease_id).is_some_and(|entry| entry.done.ptr_eq(&capturing)) {
+                    entries.shift_remove(&lease_id);
+                }
+            }
+        })
+        .detach();
+        done
     }
 
     pub fn forget(&self, lease_id: &str) {
         self.entries.borrow_mut().shift_remove(lease_id);
     }
 }
+
+async fn capture(fetch: Option<FetchFn>, lease_id: String, source: ThumbnailSource, width: i64) -> rt::Result<Bytes> {
+    let origin = source.origin.strip_suffix('/').unwrap_or(&source.origin);
+    let url = format!("{origin}/vendor/{}/api/screenshot?device={}", source.stream_kind, encode_uri_component(&source.device_param));
+    let mut headers = vec![("content-type", "application/json".to_owned())];
+    if let Some(token) = source.token.as_deref().filter(|token| !token.is_empty()) {
+        headers.push(("authorization", format!("Bearer {token}")));
+    }
+    let init = RequestInit {
+        method: Some("POST".to_owned()),
+        headers: headers.into(),
+        body: "{}".into(),
+        signal: Some(AbortSignal::timeout(HUB_TIMEOUT_MS)),
+        ..Default::default()
+    };
+    let response = fetch.unwrap_or_else(global_fetch)(url, init)
+        .await
+        .map_err(|error| ThumbnailError::new(format!("The device hub could not be reached ({}).", error.message())))?;
+    if !response.ok() {
+        return Err(ThumbnailError::new(format!("The device hub answered {} for the screenshot.", response.status())).into());
+    }
+    let bytes = Bytes::from(response.bytes().await?);
+    device_images().thumbnail(&lease_id, bytes, width).await.map_err(|error| {
+        ThumbnailError::new(if error.is::<ImagePoolBusyError>() {
+            "Too many thumbnails are being made right now; the next one follows shortly."
+        } else {
+            "The device hub's screenshot is not an image this build can read."
+        })
+        .into()
+    })
+}
+
+#[cfg(test)]
+#[path = "thumbnails_test.rs"]
+mod thumbnails_test;
