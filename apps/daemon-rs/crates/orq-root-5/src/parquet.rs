@@ -104,7 +104,7 @@ pub async fn read_parquet_window(abs_path: &str, opts: ParquetWindowOptions, sou
     let row_count = metadata.num_rows;
     let limit = clamp_int(opts.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
     let offset = clamp_int(opts.offset, 0, 0, row_count);
-    let end = (offset + limit).min(row_count);
+    let end = offset.saturating_add(limit).min(row_count);
     let read = async {
         let raw = if let Some(order_by) = &opts.order_by {
             if !columns.iter().any(|column| column.name == *order_by) {
@@ -229,10 +229,12 @@ impl View<'_> {
         let missing = |key: &str| Error::type_error(format!("Cannot read properties of undefined (reading '{key}')"));
         // Cumulative row offsets so a row index maps to its row group.
         let mut bounds = Vec::new();
-        let mut acc = 0;
+        let mut acc: i64 = 0;
         for group in &self.metadata.row_groups {
-            bounds.push((acc, acc + group.num_rows));
-            acc += group.num_rows;
+            let start = acc;
+            // A corrupt footer can hold any count.
+            acc = acc.saturating_add(group.num_rows);
+            bounds.push((start, acc));
         }
         // Bucket the requested indices by their row group so each group is decompressed exactly once however the sort scattered them.
         let mut by_group: IndexMap<usize, Vec<i64>> = IndexMap::new();
@@ -254,7 +256,7 @@ impl View<'_> {
                 _ => Rc::new(read_rows(self.file, self.metadata, start, end).await?),
             };
             for row in rows {
-                result.insert(row, usize::try_from(row - start).ok().and_then(|at| group_rows.get(at)).cloned());
+                result.insert(row, usize::try_from(row.saturating_sub(start)).ok().and_then(|at| group_rows.get(at)).cloned());
             }
             last = Some((group_index, group_rows));
         }
@@ -319,3 +321,7 @@ fn serialize_cell(value: &Value) -> json::Value {
 fn cap_string(s: &str) -> json::Value {
     if str16::len(s) as i64 > CELL_MAX_CHARS { format!("{}…", str16::slice(s, 0, CELL_MAX_CHARS)).into() } else { s.into() }
 }
+
+#[cfg(test)]
+#[path = "parquet_test.rs"]
+mod parquet_test;
