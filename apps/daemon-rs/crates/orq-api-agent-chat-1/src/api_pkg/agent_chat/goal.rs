@@ -8,6 +8,8 @@
 //! Every goal that reaches typed code from the wire or the disk goes through [`parse_agent_goal`] /
 //! [`parse_goal_updated_payload`] / [`parse_thread_goal`] first: field-wise, unknown keys dropped, never an error.
 
+use rt::json::record;
+use rt::{num, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -214,52 +216,144 @@ pub struct GoalUpdatedPayload {
     pub previous: Option<AgentGoal>,
 }
 
+fn non_empty_string(value: Option<&Value>) -> Option<String> {
+    value?.as_str().filter(|text| !text.is_empty()).map(str::to_owned)
+}
+
+fn count(value: Option<&Value>) -> Option<f64> {
+    value?.as_f64().filter(|n| n.is_finite() && *n >= 0.0)
+}
+
 /// A goal read from anything (a provider-shaped payload, a persisted row, a snapshot), or `None` when it has no usable
 /// objective (a non-empty string) or status (one of [`AGENT_GOAL_STATUSES`]). Every optional field is kept only when it
 /// is well-formed (strings non-empty, numbers finite and ≥ 0, `tokenBudget` also `null`) and dropped otherwise; unknown
 /// keys are dropped. For TS's `undefined` pass `Value::Null`: the same answer.
 pub fn parse_agent_goal(value: &Value) -> Option<AgentGoal> {
-    todo!()
+    let value = record(Some(value))?;
+    let objective = non_empty_string(value.get("objective"))?;
+    let status = AgentGoalStatus::from_name(value.get("status")?.as_str()?)?;
+    Some(AgentGoal {
+        objective,
+        status,
+        goal_id: non_empty_string(value.get("goalId")),
+        phase: non_empty_string(value.get("phase")),
+        rounds: count(value.get("rounds")),
+        last_check: non_empty_string(value.get("lastCheck")),
+        tokens_used: count(value.get("tokensUsed")),
+        token_budget: match value.get("tokenBudget") {
+            Some(Value::Null) => Some(None),
+            budget => count(budget).map(Some),
+        },
+        elapsed_ms: count(value.get("elapsedMs")),
+        set_at: non_empty_string(value.get("setAt")),
+    })
 }
 
 /// A `goal.updated` payload, or `None` when it is not one: `goal` must be there and be `null` or parse, and `change` must
 /// be one of [`AGENT_GOAL_CHANGES`]. `previous` is kept when it parses and dropped when it does not.
 pub fn parse_goal_updated_payload(value: &Value) -> Option<GoalUpdatedPayload> {
-    todo!()
+    let value = record(Some(value))?;
+    let change = AgentGoalChange::from_name(value.get("change")?.as_str()?)?;
+    let goal = match value.get("goal")? {
+        Value::Null => None,
+        goal => Some(parse_agent_goal(goal)?),
+    };
+    let previous = value.get("previous").and_then(parse_agent_goal);
+    Some(GoalUpdatedPayload { goal, change, previous })
 }
 
 /// The folded goal as a snapshot or `state.json` carries it: a goal that parses plus the string `updatedAt` of the row
 /// that produced it, or `None`.
 pub fn parse_thread_goal(value: &Value) -> Option<ThreadGoal> {
-    todo!()
+    let updated_at = record(Some(value))?.get("updatedAt")?.as_str()?;
+    let goal = parse_agent_goal(value)?;
+    Some(ThreadGoal { goal, updated_at: updated_at.to_owned() })
 }
 
 /// Free text a goal row's summary quotes (the objective, the last check) is cut to this many UTF-16 units, the last one
 /// an ellipsis (§4.3). The payload keeps the whole text; the summary is a row label and must stay one.
 pub const GOAL_SUMMARY_TEXT_CHARS: usize = 200;
 
+/// Cut to [`GOAL_SUMMARY_TEXT_CHARS`], never splitting a surrogate pair.
+fn clip(text: &str) -> String {
+    if str16::len(text) <= GOAL_SUMMARY_TEXT_CHARS {
+        return text.to_owned();
+    }
+    let mut end = GOAL_SUMMARY_TEXT_CHARS - 1;
+    if str16::char_code_at(text, end - 1).is_some_and(|last| (0xd800..=0xdbff).contains(&last)) {
+        end -= 1;
+    }
+    format!("{}…", str16::trim_end(&str16::slice(text, 0, end as i64)))
+}
+
 /// The summary of a `goal.updated` row (§4.3). It reads the current goal, or, on the achieved/failed/cleared rows whose
 /// goal is null, the one that ended; a row naming neither still gets its bare label. The text it quotes is cut to
 /// [`GOAL_SUMMARY_TEXT_CHARS`].
 pub fn goal_activity_summary(payload: &GoalUpdatedPayload) -> String {
-    todo!()
+    let subject = payload.goal.as_ref().or(payload.previous.as_ref());
+    let naming = |label: &str, source: Option<&AgentGoal>| match source {
+        None => label.to_owned(),
+        Some(source) => format!("{label}: {}", clip(&source.objective)),
+    };
+    let last_check = subject.and_then(|goal| goal.last_check.as_deref()).map(clip);
+    match payload.change {
+        AgentGoalChange::Set => naming("Goal set", subject),
+        AgentGoalChange::Replaced => naming("Goal replaced", subject),
+        AgentGoalChange::Restored => naming("Goal restored", subject),
+        AgentGoalChange::Progress => "Goal progress".to_owned(),
+        AgentGoalChange::Checked => {
+            let check = match subject.and_then(|goal| goal.rounds) {
+                Some(rounds) => format!("Goal check {}: not met", num::to_string(rounds)),
+                None => "Goal check: not met".to_owned(),
+            };
+            match last_check {
+                Some(last_check) => format!("{check} — {last_check}"),
+                None => check,
+            }
+        }
+        AgentGoalChange::Paused => "Goal paused".to_owned(),
+        AgentGoalChange::Resumed => "Goal resumed".to_owned(),
+        AgentGoalChange::Blocked => match last_check {
+            Some(last_check) => format!("Goal blocked: {last_check}"),
+            None => "Goal blocked".to_owned(),
+        },
+        // Only a usage limit names itself; a budget is the provider's other limit, and Grok's `budget_exceeded` can
+        // arrive before its status does.
+        AgentGoalChange::Limited => match subject.map(|goal| goal.status) {
+            Some(AgentGoalStatus::UsageLimited) => "Goal stopped: usage limit reached".to_owned(),
+            _ => "Goal stopped: token budget reached".to_owned(),
+        },
+        AgentGoalChange::Achieved => naming("Goal achieved", subject),
+        AgentGoalChange::Failed => match last_check {
+            Some(last_check) => format!("Goal can't be met: {last_check}"),
+            None => "Goal can't be met".to_owned(),
+        },
+        AgentGoalChange::Cleared => naming("Goal cleared", payload.previous.as_ref()),
+    }
 }
 
 /// A change the timeline does not show as a row of its own: `progress` only.
 pub fn is_hidden_goal_change(change: AgentGoalChange) -> bool {
-    todo!()
+    change == AgentGoalChange::Progress
 }
 
 /// A goal that is still being worked towards. The chip and the tab marker show exactly these. No goal is not one.
 pub fn is_unfinished_goal(goal: Option<&AgentGoal>) -> bool {
-    todo!()
+    goal.is_some_and(|goal| goal.status != AgentGoalStatus::Complete && goal.status != AgentGoalStatus::Failed)
 }
 
 /// Whether two goals are the same STATE (objective, status, rounds, phase and last check), which is what an adapter
 /// compares before it emits, so a provider repeating itself produces no row. Counters, ids and times are not state.
 /// No goal equals no goal.
 pub fn same_goal_state(a: Option<&AgentGoal>, b: Option<&AgentGoal>) -> bool {
-    todo!()
+    let (Some(a), Some(b)) = (a, b) else {
+        return a.is_none() && b.is_none();
+    };
+    a.objective == b.objective
+        && a.status == b.status
+        && a.rounds == b.rounds
+        && a.phase == b.phase
+        && a.last_check == b.last_check
 }
 
 /// Whether typed text is a `/goal …` command (goals §5.1): the trimmed text is `/goal` followed by whitespace or
@@ -268,5 +362,5 @@ pub fn same_goal_state(a: Option<&AgentGoal>, b: Option<&AgentGoal>) -> bool {
 /// an ordinary one. The ONE recognition rule: the host's parser, the composer's send path and the MCP's `send_message`
 /// all decide by it.
 pub fn is_goal_command_text(text: &str) -> bool {
-    todo!()
+    rt::re!(r"^\/goal(?:\s|$)", "i").test(str16::trim(text))
 }

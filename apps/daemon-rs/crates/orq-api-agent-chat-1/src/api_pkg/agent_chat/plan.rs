@@ -7,10 +7,14 @@ pub const PLAN_IMPLEMENTATION_PROMPT_PREFIX: &str = "PLEASE IMPLEMENT THIS PLAN:
 
 /// The turn the client sends when the user clicks Implement.
 pub fn build_plan_implementation_prompt(plan_markdown: &str) -> String {
-    todo!()
+    format!("{PLAN_IMPLEMENTATION_PROMPT_PREFIX}{}", rt::str16::trim(plan_markdown))
 }
 
 /// True for a user message that implements a plan (retires the latest proposed plan).
 pub fn is_plan_implementation_message(text: &str) -> bool {
-    todo!()
+    text.starts_with(PLAN_IMPLEMENTATION_PROMPT_PREFIX)
 }
+
+#[cfg(test)]
+#[path = "plan_test.rs"]
+mod plan_test;
