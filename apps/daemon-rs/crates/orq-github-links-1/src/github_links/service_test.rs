@@ -524,3 +524,23 @@ async fn treats_a_failing_credential_lookup_as_anonymous() {
     svc.preview(&pull(), None).await.unwrap();
     assert_eq!(calls.borrow()[0].authorization, None);
 }
+
+/// Not in the TS suite: an answer of any shape is read field by field; what is missing or odd costs only itself.
+#[rt::test(paused)]
+async fn an_odd_answer_costs_only_the_odd_fields() {
+    let odd = json!({
+        "title": 5, "state": "open", "draft": "yes", "user": ["octocat"], "comments": 1e300, "review_comments": 1e300, "additions": -1,
+        "deletions": "4", "head": { "ref": "feature", "sha": "not a sha", "label": "x:feature", "repo": null }, "base": null
+    });
+    let (calls, fetch) = scripted(vec![(PULL_PATH, vec![answer(200, odd)]), (ISSUE_PATH, vec![answer(200, json!(["no", "object"]))])]);
+    let h = service(fetch);
+    let preview = h.pull(&pull()).await;
+    assert_eq!((preview.title.as_str(), preview.state, preview.author), ("", GitHubItemState::Open, None));
+    assert_eq!((preview.additions, preview.deletions, preview.changed_files), (None, None, None));
+    assert_eq!((preview.head_ref.as_deref(), preview.head_label, preview.base_ref), (Some("feature"), None, None));
+    assert!(preview.comments > 0);
+    assert_eq!(calls.borrow().len(), 1, "no checks without a full head sha");
+    let GitHubLinkPreview::Issue(preview) = h.preview(&issue()).await.unwrap() else { panic!("not an issue") };
+    assert_eq!((preview.title.as_str(), preview.state), ("", GitHubIssueState::Open));
+    assert_eq!(preview.url, "https://github.com/acme/app/issues/7");
+}

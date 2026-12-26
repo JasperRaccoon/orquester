@@ -213,7 +213,8 @@ fn flush_model(providers: &mut IndexMap<String, OpenCodeProviderRow>, model: Opt
     if model.is_null() {
         return;
     }
-    let mut row: OpenCodeModelRow = json::from_value(model).unwrap_or_default();
+    // Serde reads a list as a struct's fields in order: only an object has them.
+    let mut row: OpenCodeModelRow = if model.is_object() { json::from_value(model).unwrap_or_default() } else { OpenCodeModelRow::default() };
     row.id.get_or_insert_with(|| model_id.to_owned());
     provider.models.get_or_insert_default().insert(model_id.to_owned(), Some(row));
 }

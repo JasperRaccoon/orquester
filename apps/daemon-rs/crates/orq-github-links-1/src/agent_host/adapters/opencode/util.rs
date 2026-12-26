@@ -118,3 +118,7 @@ where
 pub fn backoff_ms(attempt: i64, base: i64, cap: i64) -> i64 {
     (base as f64 * 2f64.powf(attempt as f64)).min(cap as f64) as i64
 }
+
+#[cfg(test)]
+#[path = "util_test.rs"]
+mod util_test;

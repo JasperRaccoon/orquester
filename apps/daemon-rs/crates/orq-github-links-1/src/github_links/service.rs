@@ -256,7 +256,7 @@ fn map_pull(json: &Value, target: &GitHubPreviewTarget, number: i64) -> GitHubPu
         updated_at: text_or_null(json, &["updated_at"]),
         closed_at: text_or_null(json, &["closed_at"]),
         merged_at,
-        comments: count(json, &["comments"]) + count(json, &["review_comments"]),
+        comments: count(json, &["comments"]).saturating_add(count(json, &["review_comments"])),
         head_ref: text_or_null(json, &["head", "ref"]),
         base_ref: text_or_null(json, &["base", "ref"]),
         head_label: from_fork.then(|| text_or_null(json, &["head", "label"])).flatten(),

@@ -81,6 +81,19 @@ good/three
     assert!(!list.all.iter().any(|provider| provider.id == "bad"));
 }
 
+/// Not in the TS suite: a body that is JSON but no object is a model without fields, except `null`, which only names its provider.
+#[rt::test(paused)]
+async fn a_body_that_is_no_object_is_a_model_without_fields() {
+    let output = "a/list\n[\"other\", \"Other\"]\nb/null\nnull\nc/odd\n{ \"id\": null, \"name\": 5, \"limit\": { \"context\": 9 } }\n";
+    let list = harness(Mode::Ok).models(output).load().await.unwrap().providers;
+    assert_eq!(list.connected, ["a", "b", "c"]);
+    assert_eq!(model(&list, "a", "list"), Some(&OpenCodeModelRow { id: Some("list".into()), ..Default::default() }));
+    assert_eq!(list.all[1].models.as_ref().map(IndexMap::len), Some(0));
+    let odd = model(&list, "c", "odd").unwrap();
+    assert_eq!((odd.id.as_deref(), odd.name.as_deref()), (Some("odd"), None));
+    assert_eq!(odd.limit.unwrap().context, Some(9.0));
+}
+
 /// empty output is an empty catalogue, not a throw
 #[rt::test(paused)]
 async fn empty_output_is_an_empty_catalogue_not_a_throw() {
@@ -326,4 +339,55 @@ async fn a_models_failure_rejects() {
     let error = h.load().await.unwrap_err();
     assert!(re!(r"models --verbose.*exited with code 127").test(error.message()), "{}", error.message());
     assert_eq!(h.counts.models_started.get(), 2, "a permanent failure stops after one retry");
+}
+
+// load_models_from_cli (not in the TS suite)
+
+/// A CLI that cannot be started is tried twice, and the failure says why.
+#[rt::test(paused)]
+async fn models_alone_fail_with_the_reason_the_cli_did_not_start() {
+    let tries = Rc::new(Cell::new(0));
+    let count = tries.clone();
+    let spawn: OpenCodeCliSpawn = Rc::new(move |_| {
+        count.set(count.get() + 1);
+        Err(Error::new("no box"))
+    });
+    let error = load_models_from_cli(LoadModelsFromCliInput { spawn, signal: None }).await.unwrap_err();
+    assert_eq!(error.message(), "OpenCode `models --verbose` no box.");
+    assert_eq!(tries.get(), 2);
+}
+
+/// A child that never exits is killed at the deadline, and the retry gets its own.
+#[rt::test(paused)]
+async fn models_alone_kill_a_child_that_never_exits_and_try_again() {
+    let (tries, kills) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (count, killed) = (tries.clone(), kills.clone());
+    let spawn: OpenCodeCliSpawn = Rc::new(move |_| {
+        count.set(count.get() + 1);
+        if count.get() > 1 {
+            return Ok(fake_child(Rc::default(), MODELS_OUTPUT.into(), 0));
+        }
+        let closed: Deferred<ChildExitReason> = Deferred::new();
+        let (exited, reason, ended, killed) = (closed.promise(), closed.promise(), closed.promise(), killed.clone());
+        Ok(Rc::new(ProviderChild {
+            pid: None,
+            stdin: Writable::null(),
+            stdout: Readable::manual(),
+            stderr: Readable::manual(),
+            process: None,
+            box_: None,
+            exited: exited.clone(),
+            has_exited: Rc::new(move || ended.is_settled()),
+            exit_reason: Rc::new(move || reason.peek()),
+            kill: Rc::new(move |_| {
+                killed.set(killed.get() + 1);
+                closed.resolve(ChildExitReason::Exit { code: 0 });
+                exited.clone()
+            }),
+        }))
+    });
+    let models = load_models_from_cli(LoadModelsFromCliInput { spawn, signal: None }).await.unwrap();
+    assert_eq!(connected(&models), ["opencode", "openrouter"]);
+    assert_eq!(tries.get(), 2);
+    assert!(kills.get() >= 1);
 }
