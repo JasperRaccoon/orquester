@@ -2833,7 +2833,11 @@ dependencies = [
 name = "orq-boxes-lends-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
  "orq-agent-chat-2",
+ "orq-agent-chat-3",
  "orq-agent-chat-5",
  "orq-agent-host-boxes-1",
  "orq-agent-host-checkpoints-1",

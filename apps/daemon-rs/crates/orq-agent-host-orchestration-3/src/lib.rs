@@ -9,5 +9,10 @@ pub mod agent_host {
         pub mod session_policy;
         pub mod slash;
         pub mod wire_window;
+
+        /// Commands' validation, the version gate and create-time resume are modules of `orq-agent-host-orchestration-1` and `orq-agent-host-store-1`;
+        /// their TS test file also covers this crate's `slash`.
+        #[cfg(test)]
+        mod validate_test;
     }
 }

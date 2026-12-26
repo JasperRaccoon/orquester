@@ -11,8 +11,9 @@
 use indexmap::IndexMap;
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AdapterCapabilities, AgentAdapterId, ModelSelection, ProviderSession, RuntimeMode, ThreadSessionStatus,
+    AdapterCapabilities, AgentAdapterId, ModelSelection, ProviderSession, RuntimeMode, SessionModelSwitch, ThreadSessionStatus,
 };
+use rt::{json, str16};
 use std::ops::{Deref, DerefMut};
 
 /// What the thread now wants, as the head (and its `launch.json`) records it.
@@ -57,14 +58,22 @@ impl DerefMut for BoundSessionShape {
 /// A launch profile as one comparable string: `""` without one (Global), else its id, revision and prepared directory, so switching to another
 /// revision of the same profile restarts too.
 pub fn profile_key_of(profile: Option<&HostThreadProfile>) -> String {
-    todo!()
+    profile.map_or_else(String::new, |profile| json::stringify(&[&profile.profile_id, &profile.revision, &profile.prepared_dir]))
 }
 
 /// The autocompact limits a session depends on, as one comparable string, so a changed limit, or a switch to a model with another one, restarts it:
 /// every CLI reads its limit at launch. Claude takes a limit per model, its subagents' included, so all of them count; the others take one for the
 /// process, the selected model's. OpenCode's are its shared server's, which a change recycles (`recycle_idle_servers`), so they never restart a thread.
 pub fn auto_compact_key_of(adapter: AgentAdapterId, model: &str, limits: &IndexMap<String, i64>) -> String {
-    todo!()
+    match adapter {
+        AgentAdapterId::Opencode => String::new(),
+        AgentAdapterId::Claude => {
+            let mut entries: Vec<_> = limits.iter().collect();
+            entries.sort_by(|(a, _), (b, _)| str16::compare(a, b));
+            if entries.is_empty() { String::new() } else { json::stringify(&entries) }
+        }
+        _ => limits.get(model).map_or_else(String::new, i64::to_string),
+    }
 }
 
 /// [`decide_session_restart`]'s answer. The orchestrator may still turn it into a restart for a reason of its own.
@@ -80,12 +89,49 @@ pub struct RestartDecision {
 
 /// Deep structural equality over a [`ModelSelection`], option order included.
 pub fn model_selection_equals(left: Option<&ModelSelection>, right: Option<&ModelSelection>) -> bool {
-    todo!()
+    let (Some(left), Some(right)) = (left, right) else { return left.is_none() && right.is_none() };
+    left.model == right.model
+        && left.instance_id == right.instance_id
+        && left.options.as_deref().unwrap_or_default() == right.options.as_deref().unwrap_or_default()
 }
 
 /// §3.4. A restart is a no-op when nothing changed, so the common case costs one comparison.
 pub fn decide_session_restart(desired: &DesiredSessionShape, bound: &BoundSessionShape, capabilities: &AdapterCapabilities) -> RestartDecision {
-    todo!()
+    let mut reasons = Vec::new();
+
+    if desired.adapter != bound.adapter {
+        reasons.push("adapter");
+    }
+    if desired.runtime_mode != bound.runtime_mode {
+        reasons.push("runtimeMode");
+    }
+    if desired.cwd != bound.cwd {
+        reasons.push("cwd");
+    }
+    if desired.account_key != bound.account_key {
+        reasons.push("account");
+    }
+    if desired.profile_key != bound.profile_key {
+        reasons.push("profile");
+    }
+    if desired.auto_compact_key != bound.auto_compact_key {
+        reasons.push("autoCompact");
+    }
+
+    let model_changed = desired.model_selection.model != bound.model_selection.model;
+    let model_restart = model_changed && capabilities.session_model_switch == SessionModelSwitch::Unsupported;
+    if model_restart {
+        reasons.push("model");
+    }
+
+    // Claude only, and compared by deep equality on the WHOLE selection object: thinking level and fast mode are launch configuration there.
+    let selection_restart =
+        desired.adapter == AgentAdapterId::Claude && !model_selection_equals(Some(&desired.model_selection), Some(&bound.model_selection));
+    if selection_restart && !model_restart {
+        reasons.push("modelSelection");
+    }
+
+    RestartDecision { restart: !reasons.is_empty(), reasons, carry_resume_cursor: !model_restart }
 }
 
 // §3.4: switching the account of an EXISTING thread
@@ -152,5 +198,47 @@ rt::string_enum! {
 /// `subject` names what is being switched in the words: an Agent Profile switch restarts the session exactly as an account switch does, so it is gated
 /// by the same rule and only says "profiles" instead.
 pub fn identity_switch_refusal(state: &IdentitySwitchState, subject: IdentitySwitchSubject) -> Option<String> {
-    todo!()
+    let refusal = identity_switch_refusal_words(state)?;
+    Some(match subject {
+        IdentitySwitchSubject::Accounts => refusal.to_owned(),
+        _ => rt::re!(r"\b(switch|switching) accounts\b", "g").replace(refusal, &format!("$1 {subject}")),
+    })
 }
+
+fn identity_switch_refusal_words(state: &IdentitySwitchState) -> Option<&'static str> {
+    if state.compacting {
+        return Some("Wait for the context compaction to finish before switching accounts.");
+    }
+    // Ahead of the turn check: between a continuing goal's turns idle never comes, so waiting is the wrong advice; pausing the goal is the one that
+    // works. Behind the compaction, which a goal command waits for too. A held goal continues as well, but its pause is the deploy's: its own words
+    // say how to take it back (goals §5.7).
+    // A busy switch keeps a held goal held (it reads continuing, maybe still `active` while its pause's update trails); any other goal it may switch
+    // only once the stop paused it.
+    let busy_may_switch_goal = state.busy_switch && (state.goal_held_for_update || !state.goal_running);
+    if state.goal_held_for_update && !busy_may_switch_goal {
+        return Some(GOAL_HELD_SWITCH_REFUSAL);
+    }
+    if state.goal_continuing && !busy_may_switch_goal {
+        return Some(GOAL_CONTINUING_SWITCH_REFUSAL);
+    }
+    if state.active_turn_id.is_some()
+        || state.has_unsettled_turn
+        || matches!(state.status, ThreadSessionStatus::Starting | ThreadSessionStatus::Running)
+    {
+        return Some("Wait for the agent to finish the current turn before switching accounts.");
+    }
+    if state.pending_request_count > 0 {
+        return Some("Answer the agent's open request before switching accounts.");
+    }
+    if state.queued_turn_count > 0 {
+        return Some("Send or clear the queued messages before switching accounts.");
+    }
+    if state.background_live {
+        return Some("Wait for the background work to finish before switching accounts.");
+    }
+    None
+}
+
+#[cfg(test)]
+#[path = "session_policy_test.rs"]
+mod session_policy_test;
