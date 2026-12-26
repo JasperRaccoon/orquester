@@ -1,7 +1,11 @@
 //! Port of apps/daemon/src/mcp/result.ts
 //!
 //! Sizes, budgets and caps are `i64`: callers subtract from them, and a budget may go below zero.
+use super::errors::ToolError;
 use mcp_sdk::types::{CallToolResult, ContentBlock};
+use orq_api_agent_chat_13::api_pkg::agent_chat::utf8_sequence_length;
+use orq_config_3::config_pkg::fs::FsSandboxError;
+use rt::{buffer, console, json, re};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use zod::ZodError;
@@ -18,12 +22,20 @@ pub struct CappedText<'a> {
 
 /// Cut `text` to at most `max_chars` characters, counted and cut in code points.
 pub fn cap_text(text: &str, max_chars: i64) -> CappedText<'_> {
-    todo!()
+    if text.len() as i64 <= max_chars {
+        return CappedText { text, truncated: false }; // never more code points than bytes
+    }
+    for (chars, (end, _)) in text.char_indices().enumerate() {
+        if chars as i64 >= max_chars {
+            return CappedText { text: &text[..end], truncated: true };
+        }
+    }
+    CappedText { text, truncated: false }
 }
 
 /// `text` in at most `max` code points, ending in "…" when cut.
 pub fn clip_text(text: &str, max: i64) -> String {
-    todo!()
+    if cap_text(text, max).truncated { format!("{}…", cap_text(text, max - 1).text) } else { text.into() }
 }
 
 /// The most of a caller's value (an id, a tool name, an item) a message quotes back, in code points.
@@ -38,24 +50,51 @@ const MAX_ERROR_MESSAGE_CHARS: i64 = 4_000;
 
 /// A value's size as a result, as [`ok`] measures it: its JSON text, in UTF-8 bytes.
 pub fn result_bytes<T: Serialize + ?Sized>(value: &T) -> i64 {
-    todo!()
+    json::stringify(value).len() as i64
 }
 
 /// A string's size inside a JSON result: escaped, UTF-8, without its quotes.
 pub fn json_bytes(text: &str) -> i64 {
-    todo!()
+    json::quote(text).len() as i64 - 2
 }
 
 /// The longest prefix of `text` (never splitting a character) whose JSON size fits `budget` bytes.
 pub fn fit_json_bytes(text: &str, budget: i64) -> CappedText<'_> {
-    todo!()
+    if json_bytes(text) <= budget {
+        return CappedText { text, truncated: false };
+    }
+    // Every character costs at least one byte, so the answer is at most `budget` characters long.
+    let mut lo = 0;
+    let mut hi = budget.max(0);
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        if json_bytes(cap_text(text, mid).text) <= budget {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    CappedText { text: cap_text(text, lo).text, truncated: true }
 }
 
 /// How many leading bytes of `bytes` end on a UTF-8 character boundary: all of them, unless the last character is cut short, in
 /// which case it is left out whole. Judged from the bytes present only (a lead byte announces its character's length), so a
 /// reader can cut a window without the byte after it. Bytes that are not UTF-8 are not cut.
 pub fn whole_utf8_length(bytes: &[u8]) -> usize {
-    todo!()
+    let n = bytes.len();
+    // The last character's lead byte is at most 3 continuation bytes (10xxxxxx) back.
+    for (i, &b) in bytes.iter().enumerate().rev().take(4) {
+        if b & 0xc0 == 0x80 {
+            continue;
+        }
+        return if i + utf8_sequence_length(b) <= n { n } else { i };
+    }
+    n
+}
+
+/// The cap as the notes spell it: "60 000".
+fn cap_label() -> String {
+    re!(r"\B(?=(\d{3})+(?!\d))", "g").replace(&MAX_RESULT_BYTES.to_string(), " ")
 }
 
 /// A successful tool result: the object as text AND as `structured_content`, capped at [`MAX_RESULT_BYTES`]. Over it is the last
@@ -63,7 +102,27 @@ pub fn whole_utf8_length(bytes: &[u8]) -> usize {
 /// leading bytes, cut on a character boundary, and ENDS with the note, where the model reads it; a cut object is no JSON, so
 /// `structured_content` (always `Some`) keeps only `truncated` and the note.
 pub fn ok(value: Map<String, Value>) -> CallToolResult {
-    todo!()
+    let text = json::stringify(&value);
+    let size = text.len() as i64;
+    if size <= MAX_RESULT_BYTES {
+        return CallToolResult { structured_content: Some(value), ..CallToolResult::text(text) };
+    }
+    let over = size - MAX_RESULT_BYTES;
+    let label = cap_label();
+    let marker = format!("… [truncated: {over} bytes over the {label}-byte cap]");
+    let head = &text.as_bytes()[..MAX_RESULT_BYTES as usize - marker.len()];
+    let head = buffer::to_utf8(&head[..whole_utf8_length(head)]);
+    let mut structured = Map::new();
+    structured.insert("truncated".into(), true.into());
+    let note = format!("The result was {over} bytes over the {label}-byte cap and was cut; narrow the request.");
+    structured.insert("truncationNote".into(), note.into());
+    CallToolResult { structured_content: Some(structured), ..CallToolResult::text(format!("{head}{marker}")) }
+}
+
+/// The todo store's refusal (`../todos.ts` `TodoError`), recognised by shape: this module is reachable from the catalog the
+/// agent host loads, which must not pull the daemon's todo store in. Its `status`.
+fn todo_error_status(err: &rt::Error) -> Option<f64> {
+    if err.name() == "TodoError" { err.prop("status").and_then(Value::as_f64) } else { None }
 }
 
 /// [`SafeToolError::structured_content`].
@@ -110,7 +169,34 @@ impl From<SafeToolError> for CallToolResult {
 /// `MAX_ERROR_MESSAGE_CHARS` whatever it quotes. The todo store's `TodoError` is recognised by its `name` and numeric `status`
 /// property. An unexpected error is logged, never returned.
 pub fn to_safe_tool_error(err: &rt::Error) -> SafeToolError {
-    todo!()
+    let mut code = "INTERNAL".to_string();
+    let mut message = "Internal error handling the tool call.".to_string();
+    let mut detail = None;
+    if let Some(error) = err.downcast_ref::<ToolError>() {
+        ToolError { code, message, detail } = error.clone();
+    } else if err.is::<FsSandboxError>() {
+        code = "PATH_NOT_ALLOWED".into();
+        message = "Path is not allowed (outside the sandbox).".into();
+    } else if let Some(status) = todo_error_status(err) {
+        // The todo store's own messages ("todo not found", "invalid scope") carry no path or stack.
+        code = if status == 404.0 {
+            "NOT_FOUND"
+        } else if status == 409.0 {
+            "CONFLICT"
+        } else {
+            "INVALID_ARGUMENT"
+        }
+        .into();
+        message = err.message().into();
+    } else {
+        console::error(&format!("[mcp] unexpected tool error {err:?}"));
+    }
+    message = clip_text(&message, MAX_ERROR_MESSAGE_CHARS);
+    SafeToolError {
+        content: [ContentBlock::text(format!("{code}: {message}"))],
+        structured_content: SafeToolErrorContent { code, message, detail },
+        is_error: true,
+    }
 }
 
 /// How many refused fields an INVALID_ARGUMENT names before "…".
@@ -123,5 +209,20 @@ const MAX_ISSUE_PATH_CHARS: i64 = 100;
 
 /// The one line an argument the schema refuses answers with: each bad field and why, as zod words it, each capped.
 pub fn argument_problems(tool_name: &str, error: &ZodError) -> String {
-    todo!()
+    let one_line = |text: &str| re!(r"\s+", "g").replace(text, " ");
+    let named: Vec<String> = error
+        .issues
+        .iter()
+        .take(MAX_NAMED_ISSUES)
+        .map(|issue| {
+            let path = if issue.path.is_empty() {
+                "arguments".to_string()
+            } else {
+                clip_text(&one_line(&issue.path_join(".")), MAX_ISSUE_PATH_CHARS)
+            };
+            clip_text(&one_line(&format!("{path}: {}", issue.message)), MAX_ISSUE_CHARS)
+        })
+        .collect();
+    let more = if error.issues.len() > MAX_NAMED_ISSUES { "; …" } else { "" };
+    format!("Invalid arguments for {tool_name}: {}{more}.", named.join("; "))
 }

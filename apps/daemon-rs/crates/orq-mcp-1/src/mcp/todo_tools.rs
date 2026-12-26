@@ -6,9 +6,17 @@
 //!
 //! A list is addressed by its scope, a workspace (by name) or a project, and its id; a write first finds the id among that
 //! scope's lists, so the scope a tool claims to the gate is the list's own. Every refusal is a `ToolError`.
-use orq_api_5::api_pkg::{TodoItemRef, TodoScope, UpdateTodoRequest};
-use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
+use super::errors::ToolError;
+use super::result::{MAX_ECHO_CHARS, clip_text};
+use orq_api_5::api_pkg::{
+    CreateTodoRequest, TodoItemRef, TodoListRecord, TodoScope, ToggleTodoItemRequest, ToggleTodoItemResponse, UpdateTodoRequest, todo_toggle_route,
+};
+use orq_config_3::config_pkg::is_valid_name;
+use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
+use rt::uri::encode_uri_component;
+use rt::{fs, json, path, str16};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// A list as the tools show it: the record without its `refKey`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,30 +61,138 @@ pub struct TodoListRef {
     pub ref_key: String,
 }
 
+async fn is_directory(path: &str) -> bool {
+    fs::stat(path).await.is_ok_and(|stats| stats.is_directory())
+}
+
+fn project_todo(record: TodoListRecord) -> TodoProjection {
+    TodoProjection {
+        id: record.id,
+        name: record.name,
+        scope: record.scope,
+        body: record.body,
+        created_at: record.created_at,
+        updated_at: record.updated_at,
+    }
+}
+
+/// A caller's value as a refusal quotes it: capped, quoted and escaped onto one line.
+fn quoted(text: &str) -> String {
+    json::quote(&clip_text(text, MAX_ECHO_CHARS))
+}
+
+/// The 404 for a list a scope does not have, said where the id is known: the id, quoted, and where the ids are.
+fn missing_list(id: &str) -> ToolError {
+    ToolError::new("NOT_FOUND", format!("No todo list with id {} there; list_todos shows the ids.", quoted(id)))
+}
+
+/// A failed `/api/todos` request as a [`ToolError`]. The routes answer `{code: "TODO_ERROR", message}` with the store's status:
+/// 404 is the list named by `id` (reworded to name it), 409 CONFLICT, any other 4xx INVALID_ARGUMENT with the store's (safe)
+/// text: the codes the in-process store's refusals always mapped to. A 5xx is never echoed (`daemon_error`).
+fn todo_error(res: &DaemonResponse, id: Option<&str>) -> ToolError {
+    let status = res.status;
+    if let (404, Some(id)) = (status, id) {
+        return missing_list(id);
+    }
+    if status >= 500 {
+        return ToolError::new("INTERNAL", "The daemon failed handling the todo request.");
+    }
+    let message = match res.body.get("message").and_then(Value::as_str) {
+        Some(message) if !str16::trim(message).is_empty() => message.to_string(),
+        _ => format!("The daemon answered {status}."),
+    };
+    let code = match status {
+        404 => "NOT_FOUND",
+        409 => "CONFLICT",
+        _ => "INVALID_ARGUMENT",
+    };
+    ToolError::new(code, message)
+}
+
 /// The wire address of a selector's lists: a workspace by name, or a project by its path, the key the GUI uses. Both must exist
 /// under the workspaces root (`PROJECT_NOT_FOUND` otherwise). Uses only [`DaemonApi::workspaces_dir`].
 pub async fn todo_list_ref(api: &dyn DaemonApi, sel: &TodoSelector) -> rt::Result<TodoListRef> {
-    todo!()
+    let not_found = |message: String| Err(ToolError::new("PROJECT_NOT_FOUND", message).into());
+    if !is_valid_name(&sel.workspace) {
+        return not_found("Invalid workspace name.".into());
+    }
+    if sel.project.as_deref().is_some_and(|project| !is_valid_name(project)) {
+        return not_found("Invalid workspace/project name.".into());
+    }
+    let workspace_path = path::join(&[&api.workspaces_dir(), &sel.workspace]);
+    if !is_directory(&workspace_path).await {
+        return not_found(format!("No workspace \"{}\".", sel.workspace));
+    }
+    let Some(project) = &sel.project else {
+        return Ok(TodoListRef { scope: TodoScope::Workspace, ref_key: sel.workspace.clone() });
+    };
+    let project_path = path::join(&[&workspace_path, project]);
+    if !is_directory(&project_path).await {
+        return not_found(format!("No project \"{project}\" in \"{}\".", sel.workspace));
+    }
+    Ok(TodoListRef { scope: TodoScope::Project, ref_key: project_path })
+}
+
+async fn list_records(api: &dyn DaemonApi, list_ref: TodoListRef) -> rt::Result<Vec<TodoListRecord>> {
+    let query = [("scope".to_string(), list_ref.scope.as_str().to_string()), ("refKey".to_string(), list_ref.ref_key)];
+    let opts = DaemonRequestOptions { query: Some(query.into()), ..DaemonRequestOptions::default() };
+    let res = api.request(DaemonMethod::Get, "/api/todos", opts).await?;
+    if res.status >= 400 {
+        return Err(todo_error(&res, None).into());
+    }
+    if res.body.is_array() { json::from_value(res.body) } else { Ok(Vec::new()) }
+}
+
+/// The list `id` among the selector's lists (`NOT_FOUND` when that scope has none by that id).
+async fn find_record(api: &dyn DaemonApi, sel: &TodoSelector, id: &str) -> rt::Result<TodoListRecord> {
+    let records = list_records(api, todo_list_ref(api, sel).await?).await?;
+    records.into_iter().find(|todo| todo.id == id).ok_or_else(|| missing_list(id).into())
+}
+
+fn with_body<T: Serialize>(body: &T) -> DaemonRequestOptions {
+    DaemonRequestOptions { body: Some(json::to_value(body)), ..DaemonRequestOptions::default() }
+}
+
+async fn put_record(api: &dyn DaemonApi, id: &str, patch: UpdateTodoRequest) -> rt::Result<TodoListRecord> {
+    let res = api.request(DaemonMethod::Put, &format!("/api/todos/{}", encode_uri_component(id)), with_body(&patch)).await?;
+    if res.status >= 400 {
+        return Err(todo_error(&res, Some(id)).into());
+    }
+    json::from_value(res.body)
 }
 
 /// The selector's lists, oldest first (the store's order).
 pub async fn list_todo_lists(api: &dyn DaemonApi, sel: &TodoSelector) -> rt::Result<Vec<TodoProjection>> {
-    todo!()
+    let records = list_records(api, todo_list_ref(api, sel).await?).await?;
+    Ok(records.into_iter().map(project_todo).collect())
 }
 
 /// Create an empty list called `name` in the selector's scope.
 pub async fn create_todo_list(api: &dyn DaemonApi, sel: &TodoSelector, name: &str) -> rt::Result<TodoProjection> {
-    todo!()
+    let list_ref = todo_list_ref(api, sel).await?;
+    let body = CreateTodoRequest { scope: list_ref.scope, ref_key: list_ref.ref_key, name: Some(name.into()) };
+    let res = api.request(DaemonMethod::Post, "/api/todos", with_body(&body)).await?;
+    if res.status >= 400 {
+        return Err(todo_error(&res, None).into());
+    }
+    json::from_value(res.body).map(project_todo)
 }
 
 /// Rename and/or replace the whole body of the selector's list `id`.
 pub async fn update_todo_list(api: &dyn DaemonApi, sel: &TodoSelector, id: &str, patch: UpdateTodoRequest) -> rt::Result<TodoProjection> {
-    todo!()
+    find_record(api, sel, id).await?;
+    put_record(api, id, patch).await.map(project_todo)
 }
 
 /// Delete the selector's list `id`.
 pub async fn delete_todo_list(api: &dyn DaemonApi, sel: &TodoSelector, id: &str) -> rt::Result<TodoDeleteResult> {
-    todo!()
+    find_record(api, sel, id).await?;
+    let path = format!("/api/todos/{}", encode_uri_component(id));
+    let res = api.request(DaemonMethod::Delete, &path, DaemonRequestOptions::default()).await?;
+    if res.status >= 400 {
+        return Err(todo_error(&res, Some(id)).into());
+    }
+    Ok(TodoDeleteResult { deleted: true })
 }
 
 /// Check or uncheck one item of the selector's list `id`, by its 1-based index among the list's items or by its exact text
@@ -84,5 +200,12 @@ pub async fn delete_todo_list(api: &dyn DaemonApi, sel: &TodoSelector, id: &str)
 /// mark in the stored body in one step, so an edit made meanwhile, by the user or another agent, is never overwritten. An
 /// explicit `checked` equal to the item's state writes nothing; `None` flips it.
 pub async fn toggle_todo_item(api: &dyn DaemonApi, sel: &TodoSelector, id: &str, item: TodoItemRef, checked: Option<bool>) -> rt::Result<TodoToggleResult> {
-    todo!()
+    find_record(api, sel, id).await?;
+    let body = ToggleTodoItemRequest { item, checked };
+    let res = api.request(DaemonMethod::Post, &todo_toggle_route(id), with_body(&body)).await?;
+    if res.status >= 400 {
+        return Err(todo_error(&res, Some(id)).into());
+    }
+    let answer: ToggleTodoItemResponse = json::from_value(res.body)?;
+    Ok(TodoToggleResult { id: answer.id, item: answer.item, checked: answer.checked, body: answer.body })
 }
