@@ -415,3 +415,33 @@ fn leaves_an_unknown_mention_literal() {
     assert_eq!(dispatch("set $HOME to /tmp"), None);
     assert_eq!(dispatch("costs $5k this month"), None);
 }
+
+/// Not in the TS suite: comments and trailing commas in and out of strings, read off `readSkillOverridesFromSettings` under Node 24.
+#[test]
+fn a_settings_file_is_read_leniently_in_two_ways_only() {
+    let keys = |contents: &str| {
+        read_skill_overrides_from_settings(contents).map(|overrides| overrides.into_keys().collect::<Vec<_>>())
+    };
+    let commented = r#"/* a // */{"skillOverrides":{"x//y":"on","a\"/*":"off","b,}":"name-only",/* z */},}//e"#;
+    // The trailing-comma pass runs over strings too.
+    assert_eq!(keys(commented).unwrap(), ["x//y", "a\"/*", "b}"]);
+    assert_eq!(keys(r#"{"skillOverrides":{"b, }":"on"}} /* open"#).unwrap(), ["b }"]);
+    assert_eq!(keys("\u{feff}{\"skillOverrides\":{\"b\":\"on\"}}"), None);
+}
+
+/// Not in the TS suite: what counts as a mention, read off `planClaudeSkillDispatch` under Node 24.
+#[test]
+fn a_mention_stands_alone_and_names_a_known_skill_whole() {
+    let known: IndexSet<String> = ["a", "b.c:d", "5x"].map(str::to_owned).into_iter().collect();
+    let dispatch = |prompt: &str| {
+        plan_claude_skill_dispatch(prompt, &known).map(|plan| (plan.leading_text, plan.command_text, plan.skill_name))
+    };
+    assert_eq!(dispatch("$a $b.c:d"), plan(Some("/a"), "/b.c:d", "b.c:d"));
+    assert_eq!(dispatch(" $a"), plan(None, "/a", "a"));
+    assert_eq!(dispatch("£a\r\n\r\n"), plan(None, "/a", "a"));
+    assert_eq!(dispatch("$5x"), plan(None, "/5x", "5x"));
+    assert_eq!(dispatch("$a\n\n $a  tail \n"), plan(Some("/a"), "/a  tail", "a"));
+    for prompt in ["$A", "x$a", "$a, b", "$b.c:d."] {
+        assert_eq!(dispatch(prompt), None, "{prompt}");
+    }
+}

@@ -351,3 +351,110 @@ fn a_usage_limit_is_described_with_its_wait() {
         assert_eq!(describe(info, &names), sentence(expected));
     }
 }
+
+/// Not in the TS suite: odd rows of `limits[]` and of the legacy map, read off `usageResponseToLimits` under Node 24.
+#[test]
+fn odd_usage_rows_are_skipped_clamped_or_refused_as_in_ts() {
+    let response = |rate_limits: Value| json!({ "rate_limits_available": true, "rate_limits": rate_limits });
+    let rows = |response: &Value| -> Vec<(String, String, f64, Option<String>)> {
+        let windows = limits_of(response).limits.windows;
+        windows.into_iter().map(|window| (window.id, window.label, window.used_percent, window.resets_at)).collect()
+    };
+    let row = |id: &str, label: &str, used: f64, resets_at: Option<&str>| {
+        (id.to_owned(), label.to_owned(), used, resets_at.map(str::to_owned))
+    };
+    let limits = response(json!({ "limits": [
+        5,
+        { "kind": "session", "percent": -4, "resets_at": "nope" },
+        { "kind": "weekly_all", "percent": 12.349, "resets_at": "2026-09-21T05:40:00Z" },
+        { "kind": "weekly_scoped", "percent": 200, "scope": { "model": null } },
+        { "kind": "weekly_scoped", "percent": 200, "scope": { "model": { "display_name": " Opus 5 (x) " } } },
+        { "kind": "weekly_scoped", "percent": 1, "scope": { "model": { "display_name": "Z" } } },
+        { "kind": "odd", "percent": 1 }
+    ] }));
+    let expected = [
+        row("session", "Session", 0.0, None),
+        row("weekly_all", "Weekly", 12.3, Some("2026-09-21T05:40:00.000Z")),
+        row("weekly_scoped:opus_5_x_", "Weekly · Opus 5 (x)", 100.0, None),
+        row("weekly_scoped:z", "Weekly · Z", 1.0, None),
+    ];
+    assert_eq!(rows(&limits), expected);
+    assert_eq!(limits_of(&limits).names.overage_included.as_deref(), Some("Opus 5 (x)"));
+
+    let legacy = response(json!({
+        "limits": [],
+        "five_hour": { "utilization": "1" },
+        "model_scoped": [null, { "display_name": " ", "utilization": 3.05 }, { "display_name": "B" }]
+    }));
+    assert_eq!(rows(&legacy), [row("weekly_scoped:", "Weekly · ", 3.1, None)]);
+    assert_eq!(limits_of(&legacy).names.overage_included.as_deref(), Some(""));
+
+    let array = limits_of(&response(json!([]))).limits;
+    assert!(array.windows.is_empty() && array.unavailable.is_none());
+    let null_row = response(json!({ "limits": [null] }));
+    let refused = usage_response_to_limits(UsageResponseToLimitsInput { response: Some(&null_row), checked_at: CHECKED_AT });
+    assert_eq!(refused.unwrap_err().message(), "Cannot read properties of null (reading 'kind')");
+}
+
+/// Not in the TS suite: `rateLimitResetsAtIso` and `claudePromptCacheTtlMs` under Node 24.
+#[test]
+fn a_reset_time_and_a_cache_lifetime_are_read_or_none() {
+    for (resets_at, expected) in [
+        (json!(1790623200), Some("2026-09-28T19:20:00.000Z")),
+        (json!(1790623200.1239), Some("2026-09-28T19:20:00.123Z")),
+        (json!(0), None),
+        (json!(1e18), None),
+        (json!("1"), None),
+    ] {
+        let info = json!({ "resetsAt": resets_at });
+        assert_eq!(rate_limit_resets_at_iso(Some(&info)).as_deref(), expected, "{info}");
+    }
+    let five_minutes = json!({ "ephemeral_5m_input_tokens": 2 });
+    for (usage, expected) in [
+        (json!({ "cache_creation": { "ephemeral_1h_input_tokens": 1, "ephemeral_5m_input_tokens": 2 } }), Some(3_600_000)),
+        (json!({ "cache_creation": null, "iterations": [{ "cache_creation": five_minutes }, 3] }), Some(300_000)),
+        (json!({ "cache_creation": [], "iterations": [{ "cache_creation": five_minutes }] }), None),
+        (json!({ "cache_creation": { "ephemeral_5m_input_tokens": 0.4 } }), None),
+    ] {
+        assert_eq!(claude_prompt_cache_ttl_ms(Some(&usage)), expected, "{usage}");
+    }
+}
+
+/// Not in the TS suite: rounding, clamping and unreadable counts, read off `usage.ts` under Node 24.
+#[test]
+fn odd_token_counts_are_rounded_clamped_or_left_out() {
+    let boundary = |post_tokens: Value| {
+        let metadata = json!({ "post_tokens": post_tokens });
+        let compact_metadata = Some(&metadata);
+        let input =
+            CompactBoundarySnapshotInput { compact_metadata, context_window: Some(500), total_processed_tokens: Some(600) };
+        compact_boundary_snapshot(input)
+    };
+    let snapshot = boundary(json!(873.5)).unwrap();
+    assert_eq!((snapshot.used_tokens, snapshot.max_tokens, snapshot.total_processed_tokens), (500, Some(500), Some(600)));
+    assert_eq!(snapshot.last_used_tokens, None);
+    assert_eq!(boundary(json!(0.4)), None);
+
+    let counts = |usage: Value, subtype: &str, status: RuntimeTurnState| {
+        let turn = turn(Some(&usage), subtype, false, status);
+        (turn.usage_status, turn.input_tokens, turn.output_tokens, turn.reasoning_tokens)
+    };
+    use TurnTokenUsageStatus::{Partial, Unavailable};
+    let unreadable = json!({ "input_tokens": 1, "output_tokens": 2, "cache_read_input_tokens": "x" });
+    assert_eq!(counts(unreadable, "success", RuntimeTurnState::Completed), (Partial, None, Some(2), None));
+    let zero = json!({ "input_tokens": 0 });
+    assert_eq!(counts(zero.clone(), "error", RuntimeTurnState::Completed), (Unavailable, None, None, None));
+    assert_eq!(counts(zero, "success", RuntimeTurnState::Completed), (Partial, Some(0), None, None));
+    let interrupted = json!({
+        "input_tokens": 3, "output_tokens": 2, "cache_read_input_tokens": null, "output_tokens_details": { "thinking_tokens": 9 }
+    });
+    assert_eq!(counts(interrupted, "success", RuntimeTurnState::Interrupted), (Partial, Some(3), Some(2), Some(2)));
+
+    // A buffer as large as the window gives no threshold.
+    let full = json!({
+        "totalTokens": 10, "rawMaxTokens": -1, "maxTokens": 100, "isAutoCompactEnabled": true,
+        "categories": [null, { "kind": "buffer", "tokens": 100 }]
+    });
+    let snapshot = context_usage_snapshot(Some(&full), Some(5)).unwrap();
+    assert_eq!((snapshot.max_tokens, snapshot.auto_compact_at_tokens, snapshot.total_processed_tokens), (Some(100), None, None));
+}

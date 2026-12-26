@@ -59,3 +59,52 @@ fn a_tool_request_is_summarised_in_one_line() {
     let long = summary("Grep", &format!(r#"{{"pattern":"{}"}}"#, "x".repeat(500)));
     assert_eq!(long, format!(r#"Grep: {{"pattern":"{}..."#, "x".repeat(385)));
 }
+
+/// Not in the TS suite: the ladder's other buckets, read off `classify.ts` under Node 24.
+#[test]
+fn the_other_tools_land_in_their_buckets() {
+    use CanonicalItemType as Item;
+    use CanonicalRequestType as Request;
+    let table = [
+        ("Read", r#"{"file_path":"/a.b/c"}"#, Item::DynamicToolCall, Request::FileReadApproval, "Tool call"),
+        ("read file", r#"{"path":"x.SVG"}"#, Item::ImageView, Request::FileReadApproval, "Image view"),
+        // `??`: an empty `file_path` hides `path`.
+        ("Read", r#"{"file_path":"","path":"y.png"}"#, Item::DynamicToolCall, Request::FileReadApproval, "Tool call"),
+        ("ImageGen", "{}", Item::ImageView, Request::DynamicToolCall, "Image view"),
+        ("NotebookEdit", "{}", Item::FileChange, Request::FileChangeApproval, "File change"),
+        ("web search", "{}", Item::WebSearch, Request::FileReadApproval, "Web search"),
+        ("use_mcp", "{}", Item::McpToolCall, Request::PermissionApproval, "MCP tool call"),
+        ("Terminal", "{}", Item::CommandExecution, Request::CommandExecutionApproval, "Command run"),
+        (" ToolSearch ", "{}", Item::DynamicToolCall, Request::FileReadApproval, "Tool call"),
+        ("WebFetch", "{}", Item::DynamicToolCall, Request::DynamicToolCall, "Tool call"),
+    ];
+    for (tool_name, input, item_type, request_type, title) in table {
+        let input = try_parse_json_record(input).unwrap();
+        assert_eq!(classify_tool_item_type(tool_name, Some(&input)), item_type, "{tool_name}");
+        assert_eq!(classify_request_type(tool_name), request_type, "{tool_name}");
+        assert_eq!(title_for_tool(item_type), title, "{tool_name}");
+    }
+}
+
+/// Not in the TS suite: a denial and a result's text, read off `classify.ts` under Node 24.
+#[test]
+fn a_tool_result_is_read_loosely() {
+    assert!(is_cli_denial_result(true, "\u{feff} \n<tool_use_error>x"));
+    assert!(!is_cli_denial_result(false, "<tool_use_error>x"));
+    assert!(!is_cli_denial_result(true, "x <tool_use_error>"));
+    for (text, reason) in [
+        (" <tool_use_error> no </tool_use_error> tail", "no"),
+        ("<tool_use_error>a</tool_use_error>b</tool_use_error>", "a</tool_use_error>b"),
+        ("plain </tool_use_error>x", "plain"),
+        (" plain ", "plain"),
+    ] {
+        assert_eq!(cli_denial_reason(text), reason);
+    }
+    let blocks = r#"["a",null,1,{"type":"text","text":"b"},{"type":"image","text":"c"},{"type":"text","text":3},["d"]]"#;
+    assert_eq!(extract_text_content(Some(&json::parse(blocks).unwrap())), "ab");
+    assert_eq!(extract_text_content(Some(&json::parse(r#"{"type":"text","text":"x"}"#).unwrap())), "");
+    assert_eq!(extract_text_content(None), "");
+    for (value, expected) in [("2.9", Some(2)), ("-0.5", None), (r#""3""#, None), ("null", None), ("0", Some(0))] {
+        assert_eq!(non_negative_int(Some(&json::parse(value).unwrap())), expected, "{value}");
+    }
+}
