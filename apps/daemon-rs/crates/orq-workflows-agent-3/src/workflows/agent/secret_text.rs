@@ -13,13 +13,52 @@
 //! Unlike `«secret:NAME»`, the marker is reversible without ambiguity: a prompt can quote the redactor's placeholder text, but not a private-use
 //! pair.
 use indexmap::IndexMap;
+use orq_root_3::workflows::sandbox::redact::create_redactor;
+use rt::regex::Regex;
+
+const OPEN: char = '\u{E000}';
+const CLOSE: char = '\u{E001}';
+
+fn marker() -> &'static Regex {
+    rt::re!("\u{E000}([^\u{E000}\u{E001}]+)\u{E001}", "g")
+}
+
+fn secret_marker(name: &str) -> String {
+    format!("{OPEN}{name}{CLOSE}")
+}
 
 /// Every secret value replaced by its marker; already-protected state stays protected.
 pub fn protect_secrets(text: &str, secrets: &IndexMap<String, String>) -> String {
-    todo!()
+    if text.is_empty() {
+        return String::new();
+    }
+    let redactor = create_redactor(secrets);
+    let mut out = String::with_capacity(text.len());
+    let protect = |out: &mut String, part: &str| {
+        let mut at = 0;
+        for found in redactor.byte_matches(part.as_bytes()) {
+            out.push_str(&part[at..found.start]);
+            out.push_str(&secret_marker(&found.name));
+            at = found.end;
+        }
+        out.push_str(&part[at..]);
+    };
+    // The executor protects each persisted stage. A marker's name may itself be another secret's value: preserve existing markers rather than
+    // nesting a new marker inside one.
+    let mut at = 0;
+    for kept in marker().match_all(text) {
+        protect(&mut out, &text[at..kept.start()]);
+        out.push_str(kept.text());
+        at = kept.end();
+    }
+    protect(&mut out, &text[at..]);
+    out
 }
 
 /// Every marker replaced by its secret's value (only for what is sent, never for what is kept).
 pub fn reveal_secrets(text: &str, secrets: &IndexMap<String, String>) -> String {
-    todo!()
+    if !text.contains(OPEN) {
+        return text.to_owned();
+    }
+    marker().replace_with(text, |found| secrets.get(found.str(1)).cloned().unwrap_or_default())
 }

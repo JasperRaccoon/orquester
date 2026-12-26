@@ -7,20 +7,24 @@
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    AgentAccount, AgentAccountAgent, AgentAccountsResponse, UsageResponse, Workflow, WorkflowNode, WorkflowStepReport,
+    AgentAccount, AgentAccountAgent, AgentAccountsResponse, ExpressionContext, ExpressionNodeState, PromptVariableName, RenderResult,
+    RenderValueResult, UsageResponse, Workflow, WorkflowNode, WorkflowNodeType, WorkflowStepReport, render_prompt_template,
 };
+use orq_chat_client_1::chat_client::DaemonApi;
 use orq_config_3::config_pkg::{AccountCooldown, workflows::WORKFLOW_RECORD_SCHEMA};
 use orq_workflows_1::workflows::contracts::{
-    AccountsReader, Clock, CooldownStore, EngineServices, NodeExecutionContext, NodeRunPatch, PromptRenderer, SavedPromptBody, UsageReader,
-    WaitingOn, WorkflowLogger,
+    AccountsReader, ChatClient, Clock, CooldownStore, CreateTempProject, EngineServices, NodeExecutionContext, NodeExecutionHost, NodeRunPatch,
+    ProjectContext, ProjectOps, PromptRenderInput, PromptRendered, PromptRenderer, SandboxExit, SandboxHandle, SandboxRunner,
+    SandboxSpawnRequest, SandboxWaitOptions, SavedPromptBody, UsageReader, WaitingOn, WorkflowLogger, WorkflowStore,
 };
 use orq_workflows_agent_1::workflows::agent::families::cooldown_key;
 use orq_workflows_agent_1::workflows::agent::testing::{fake_chat_host::FakeChatHost, fake_clock::FakeClock};
 use rt::abort::{AbortController, AbortSignal};
-use rt::{ErrorClass, LocalBoxFuture, Result, date, json};
+use rt::events::Subscription;
+use rt::{Error, ErrorClass, LocalBoxFuture, Result, crypto, date, json};
 use serde_json::{Value, json};
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// The daemon died right after persisting `waiting_on`.
@@ -101,7 +105,7 @@ pub fn static_usage(usage: UsageResponse) -> Rc<StaticUsage> {
 struct HostAccounts(Rc<FakeChatHost>);
 impl AccountsReader for HostAccounts {
     fn list(&self) -> AgentAccountsResponse {
-        AgentAccountsResponse { accounts: self.0.accounts.borrow().clone(), defaults: self.0.defaults.borrow().clone(), ..Default::default() }
+        AgentAccountsResponse { accounts: self.0.accounts.borrow().clone(), defaults: self.0.defaults.borrow().clone() }
     }
 }
 
@@ -123,7 +127,33 @@ pub struct FakePromptsOptions {
 
 /// A [`PromptRenderer`] over saved prompts in memory; `{project}` / `{branch}` render, `{diff}` can be made to fail.
 pub fn fake_prompts(opts: FakePromptsOptions) -> Rc<dyn PromptRenderer> {
-    todo!()
+    Rc::new(FakePrompts(opts))
+}
+
+struct FakePrompts(FakePromptsOptions);
+#[async_trait(?Send)]
+impl PromptRenderer for FakePrompts {
+    async fn render(&self, input: PromptRenderInput) -> Result<PromptRendered> {
+        let body = &input.body;
+        if let Some(name) = json::non_empty(self.0.fail_variable.as_deref())
+            && body.contains(&format!("{{{name}}}"))
+            && !body.contains(&format!("{{{{{name}}}}}"))
+        {
+            return Ok(Err(format!("{{{name}}}: the git read failed")));
+        }
+        let project = input.project_path.split('/').rfind(|part| !part.is_empty()).unwrap_or_default();
+        // The real renderer's escape rule (`render_prompt_template`), over a few values.
+        let values = [
+            (PromptVariableName::Project, project.to_owned()),
+            (PromptVariableName::Branch, self.0.branch.clone().unwrap_or_else(|| "main".into())),
+            (PromptVariableName::Agent, input.agent_label.unwrap_or_default()),
+            (PromptVariableName::Model, input.model_label.unwrap_or_default()),
+        ];
+        Ok(Ok(render_prompt_template(body, &values.into())))
+    }
+    fn saved_prompt_body(&self, prompt_id: &str) -> Option<SavedPromptBody> {
+        self.0.saved.get(prompt_id).cloned()
+    }
 }
 
 /// An account of `agent`; `label` defaults to its id: `account(Claude, "a1", None)`, `account(Claude, "a1", "alpha")`.
@@ -204,12 +234,15 @@ impl CrashAt {
     }
 }
 
+/// `git status --short` of a project path.
+pub type FakeGitStatusOf = Rc<dyn Fn(&str) -> LocalBoxFuture<'static, Result<String>>>;
+
 /// What the fake project's `git status --short` prints.
 #[derive(Clone)]
 pub enum FakeGitStatus {
     Text(String),
     /// By project path.
-    By(Rc<dyn Fn(&str) -> LocalBoxFuture<'static, Result<String>>>),
+    By(FakeGitStatusOf),
 }
 impl From<&str> for FakeGitStatus {
     fn from(text: &str) -> Self {
@@ -266,7 +299,11 @@ pub struct FakeContext {
 impl FakeContext {
     /// The merged live fields: the last value of each.
     pub fn live(&self) -> NodeRunPatch {
-        todo!()
+        let mut live = serde_json::Map::new();
+        for patch in self.updates.borrow().iter() {
+            json::spread(&mut live, &json::to_value(patch));
+        }
+        json::from_value(live.into()).unwrap_or_else(|error| panic!("FakeContext::live: {}", error.message()))
     }
     /// Aborts the context's own signal (not one given in the options).
     pub fn abort(&self) {
@@ -274,7 +311,203 @@ impl FakeContext {
     }
 }
 
+/// The fake context's methods.
+struct FakeHost {
+    persisted: Rc<RefCell<Vec<Option<WaitingOn>>>>,
+    updates: Rc<RefCell<Vec<NodeRunPatch>>>,
+    crash_at: Option<CrashAt>,
+    /// How often the phase [`CrashAt::Phase`] names was persisted.
+    phase_count: Cell<usize>,
+    context: ExpressionContext,
+    report: Option<ReportHolder>,
+}
+#[async_trait(?Send)]
+impl NodeExecutionHost for FakeHost {
+    fn render(&self, template: &str) -> RenderResult {
+        RenderResult { text: template.into(), warnings: Vec::new(), truncated: None }
+    }
+    fn render_value(&self, template: &str) -> RenderValueResult {
+        RenderValueResult { value: Some(template.into()), warnings: Vec::new(), truncated: None }
+    }
+    fn expression_context(&self) -> ExpressionContext {
+        self.context.clone()
+    }
+    async fn set_waiting_on(&self, waiting_on: Option<WaitingOn>) -> Result<()> {
+        let count = {
+            let mut persisted = self.persisted.borrow_mut();
+            persisted.push(waiting_on.clone());
+            persisted.len()
+        };
+        let (Some(crash), Some(persisted)) = (&self.crash_at, &waiting_on) else { return Ok(()) };
+        let crashes = match crash {
+            CrashAt::Persist(at) => count == *at,
+            CrashAt::Phase { phase, occurrence } => {
+                let reached = persisted.as_agent().is_some_and(|wait| wait.phase == *phase);
+                self.phase_count.set(self.phase_count.get() + usize::from(reached));
+                reached && self.phase_count.get() == *occurrence
+            }
+        };
+        if crashes { Err(SimulatedCrash { waiting_on }.into()) } else { Ok(()) }
+    }
+    fn update(&self, patch: NodeRunPatch) {
+        self.updates.borrow_mut().push(patch);
+    }
+    async fn attempt_dir(&self) -> Result<String> {
+        Ok("/tmp/attempt".into())
+    }
+    fn step_report(&self) -> Option<WorkflowStepReport> {
+        self.report.as_ref()?.borrow().clone()
+    }
+}
+
+struct HostChat(Rc<FakeChatHost>);
+impl ChatClient for HostChat {
+    fn api(&self) -> Result<Rc<dyn DaemonApi>> {
+        Ok(self.0.clone())
+    }
+}
+
+/// The one project of a fake context.
+struct FakeProjects {
+    project: ProjectContext,
+    git_status: FakeGitStatus,
+}
+#[async_trait(?Send)]
+impl ProjectOps for FakeProjects {
+    async fn resolve_existing(&self, _project_path: &str) -> Result<Option<ProjectContext>> {
+        Ok(Some(self.project.clone()))
+    }
+    async fn create_temp(&self, _input: CreateTempProject) -> Result<ProjectContext> {
+        Err(not_simulated())
+    }
+    async fn delete_project(&self, _path: &str) -> Result<()> {
+        Ok(())
+    }
+    fn temp_path_for(&self, workspace: &str, name: &str) -> String {
+        format!("/w/{workspace}/{name}")
+    }
+    async fn git_status_short(&self, path: &str, _max_bytes: i64) -> Result<String> {
+        match &self.git_status {
+            FakeGitStatus::Text(text) => Ok(text.clone()),
+            FakeGitStatus::By(status) => status(path).await,
+        }
+    }
+    async fn current_branch(&self, _path: &str) -> Result<Option<String>> {
+        Ok(Some("main".into()))
+    }
+}
+
+fn not_simulated() -> Error {
+    Error::new("not simulated")
+}
+
+/// The services no agent block uses (TS's `undefined as never`).
+struct NotSimulated;
+#[async_trait(?Send)]
+impl SandboxRunner for NotSimulated {
+    async fn spawn(&self, _request: SandboxSpawnRequest) -> Result<SandboxHandle> {
+        Err(not_simulated())
+    }
+    async fn wait(&self, _handle: &SandboxHandle, _opts: SandboxWaitOptions) -> Result<SandboxExit> {
+        Err(not_simulated())
+    }
+    fn is_alive(&self, _handle: &SandboxHandle) -> bool {
+        panic!("{}", not_simulated())
+    }
+    async fn read_handle(&self, _attempt_dir: &str) -> Result<Option<SandboxHandle>> {
+        Err(not_simulated())
+    }
+    async fn read_exit(&self, _attempt_dir: &str) -> Result<Option<SandboxExit>> {
+        Err(not_simulated())
+    }
+    async fn kill(&self, _handle: &SandboxHandle) -> Result<()> {
+        Err(not_simulated())
+    }
+}
+impl WorkflowStore for NotSimulated {
+    fn list(&self) -> Vec<Rc<Workflow>> {
+        panic!("{}", not_simulated())
+    }
+    fn get(&self, _id: &str) -> Option<Rc<Workflow>> {
+        panic!("{}", not_simulated())
+    }
+    fn on_changed(&self, _listener: Rc<dyn Fn(&Rc<Workflow>)>) -> Subscription {
+        panic!("{}", not_simulated())
+    }
+    fn on_deleted(&self, _listener: Rc<dyn Fn(&str)>) -> Subscription {
+        panic!("{}", not_simulated())
+    }
+}
+
 /// A context for one agent block of `opts.workflow`. Panics (TS throws) when it has no agent block `opts.node_id`.
 pub fn create_fake_context(opts: FakeContextOptions) -> FakeContext {
-    todo!()
+    let FakeContextOptions { host, clock, workflow, node_id, run } = opts;
+    let node = workflow.nodes.iter().find(|node| node.id == node_id && node.node_type() == WorkflowNodeType::Agent);
+    let node = Rc::new(node.cloned().unwrap_or_else(|| panic!("no agent node {node_id}")));
+    let persisted = Rc::<RefCell<Vec<Option<WaitingOn>>>>::default();
+    let updates = Rc::<RefCell<Vec<NodeRunPatch>>>::default();
+    let controller = AbortController::new();
+    let project = ProjectContext { path: "/w/ws/app".into(), name: "app".into(), workspace: "ws".into(), temp: false };
+    let run_id = run.run_id.unwrap_or_else(|| "run-1".into());
+    let done = |output| ExpressionNodeState { output: Some(output), status: "succeeded".into(), error: None };
+    let context = ExpressionContext {
+        nodes: run.upstream.into_iter().map(|(name, output)| (name, done(output))).collect(),
+        input: Some(run.input.unwrap_or_default()),
+        trigger: Some(run.trigger.unwrap_or_else(|| json!({ "kind": "manual", "input": null }))),
+        run: Some(json!({
+            "id": run_id,
+            "startedAt": "2026-09-28T12:00:00.000Z",
+            "workflowId": workflow.id,
+            "workflowName": workflow.name,
+            "attempt": 1,
+        })),
+        project: Some(json!({ "path": project.path, "name": project.name, "workspace": project.workspace, "branch": "main" })),
+        workflow: Some(json!({ "id": workflow.id, "name": workflow.name })),
+        ..Default::default()
+    };
+    let services = EngineServices {
+        clock: clock.clone(),
+        mint_id: Rc::new(crypto::random_uuid),
+        chat: Rc::new(HostChat(host.clone())),
+        usage: static_usage(UsageResponse::default()),
+        accounts: static_accounts(host),
+        cooldowns: MemoryCooldowns::new(clock),
+        sandbox: Rc::new(NotSimulated),
+        projects: Rc::new(FakeProjects { project: project.clone(), git_status: run.git_status.unwrap_or_else(|| " M src/app.ts\n".into()) }),
+        prompts: fake_prompts(FakePromptsOptions::default()),
+        store: Rc::new(NotSimulated),
+        run_child: Rc::new(|_| Box::pin(async { Err(not_simulated()) })),
+        await_run: Rc::new(|_, _| Box::pin(async { Err(not_simulated()) })),
+        gates: None,
+        logger: silent_logger(),
+    };
+    let fake = FakeHost {
+        persisted: persisted.clone(),
+        updates: updates.clone(),
+        crash_at: run.crash_at,
+        phase_count: Cell::new(0),
+        context,
+        report: run.report,
+    };
+    let ctx = NodeExecutionContext {
+        run_id,
+        workflow,
+        node,
+        attempt: 1,
+        signal: run.signal.unwrap_or_else(|| controller.signal()),
+        project,
+        secrets: Rc::new(run.secrets),
+        resume_from: run.resume_from,
+        r#loop: None,
+        timeout_ms: 240.0 * 60_000.0,
+        depth: 0,
+        started_at: None,
+        services: Rc::new(match run.services {
+            Some(change) => change(services),
+            None => services,
+        }),
+        log: silent_logger(),
+        host: Rc::new(fake),
+    };
+    FakeContext { ctx: Rc::new(ctx), persisted, updates, controller }
 }

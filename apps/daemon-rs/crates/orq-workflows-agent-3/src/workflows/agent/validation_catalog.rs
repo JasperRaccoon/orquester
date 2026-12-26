@@ -10,10 +10,16 @@
 //! reading, if any, stays), so a broken registry costs one read per window, not one per request; a registry or provider change (`expire`) asks
 //! again at once.
 use async_trait::async_trait;
-use orq_api_5::api_pkg::WorkflowAgentCatalog;
-use orq_chat_client_1::chat_client::DaemonApi;
+use orq_api_5::api_pkg::{WorkflowAgentCatalog, WorkflowCatalogAgentSource, to_workflow_agent_catalog};
+use orq_chat_client_1::chat_client::{DaemonApi, LoadAgentsOptions, load_agents};
 use orq_workflows_1::workflows::contracts::WorkflowLogger;
-use std::rc::Rc;
+use rt::{Promise, time};
+use serde_json::json;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+
+const VALIDATION_CATALOG_TTL_MS: i64 = 30_000;
+const VALIDATION_CATALOG_WAIT_MS: i64 = 3_000;
 
 /// The cached catalogue.
 #[async_trait(?Send)]
@@ -38,5 +44,97 @@ pub struct ValidationCatalogOptions {
 
 /// A catalogue with no reading yet. Its times are `rt::time::now_ms`'s.
 pub fn create_validation_catalog(opts: ValidationCatalogOptions) -> Rc<dyn ValidationCatalog> {
-    todo!()
+    Rc::new_cyclic(|me| CachedCatalog {
+        me: me.clone(),
+        opts,
+        value: RefCell::default(),
+        read_at: Cell::default(),
+        retry_at: Cell::default(),
+        in_flight: RefCell::default(),
+        generation: Cell::default(),
+    })
 }
+
+struct CachedCatalog {
+    me: Weak<Self>,
+    opts: ValidationCatalogOptions,
+    value: RefCell<Option<Rc<WorkflowAgentCatalog>>>,
+    /// When `value` was read; `None`: never, or expired.
+    read_at: Cell<Option<i64>>,
+    /// After a failed read: no new read before this.
+    retry_at: Cell<Option<i64>>,
+    in_flight: RefCell<Option<Promise<()>>>,
+    generation: Cell<u64>,
+}
+
+impl CachedCatalog {
+    fn refresh(&self) -> Promise<()> {
+        if let Some(running) = &*self.in_flight.borrow() {
+            return running.clone();
+        }
+        let (Some(api), Some(me)) = ((self.opts.api)(), self.me.upgrade()) else { return Promise::resolved(()) };
+        let mine = self.generation.get();
+        let read = rt::spawn(async move {
+            match load_agents(api.as_ref(), LoadAgentsOptions { include_legacy_models: true }).await {
+                Ok(agents) if mine == me.generation.get() => {
+                    let sources = agents.into_iter().map(|agent| WorkflowCatalogAgentSource {
+                        id: agent.id,
+                        enabled: Some(agent.enabled),
+                        status: Some(agent.status),
+                        models: Some(agent.models.into_iter().map(|model| model.slug).collect()),
+                    });
+                    let _previous = me.value.replace(Some(Rc::new(to_workflow_agent_catalog(&sources.collect::<Vec<_>>()))));
+                    me.read_at.set(Some(time::now_ms()));
+                    me.retry_at.set(None);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    if mine == me.generation.get() {
+                        me.retry_at.set(Some(time::now_ms() + VALIDATION_CATALOG_TTL_MS));
+                    }
+                    if let Some(logger) = &me.opts.logger {
+                        logger.debug("workflow validation catalogue read failed", json!({ "error": error.message() }));
+                    }
+                }
+            }
+            let _read = me.in_flight.take();
+        });
+        // A read that ended without waiting has already cleared `in_flight`.
+        if !read.is_settled() {
+            let _none = self.in_flight.replace(Some(read.clone()));
+        }
+        read
+    }
+
+    fn stale(&self) -> bool {
+        let at = time::now_ms();
+        self.read_at.get().is_none_or(|read_at| at - read_at >= VALIDATION_CATALOG_TTL_MS)
+            && self.retry_at.get().is_none_or(|retry_at| at >= retry_at)
+    }
+}
+
+#[async_trait(?Send)]
+impl ValidationCatalog for CachedCatalog {
+    fn current(&self) -> Option<Rc<WorkflowAgentCatalog>> {
+        if self.stale() {
+            self.refresh().detach();
+        }
+        self.value.borrow().clone()
+    }
+    async fn ready(&self) {
+        if self.stale() {
+            time::timeout(VALIDATION_CATALOG_WAIT_MS, self.refresh()).await;
+        }
+    }
+    fn expire(&self) {
+        // A read already in flight may predate the change: its answer is dropped, a new read starts.
+        self.generation.set(self.generation.get() + 1);
+        self.read_at.set(None);
+        self.retry_at.set(None);
+        let _read = self.in_flight.take();
+    }
+}
+
+#[cfg(test)]
+#[path = "validation_catalog_test.rs"]
+mod validation_catalog_test;
