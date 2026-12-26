@@ -6,9 +6,12 @@
 //! but never answers would leave a thread `starting` for good. Every spawn-to-handshake window, resume/load call, cancel and
 //! interrupt in this host goes through [`with_deadline`].
 use rt::abort::AbortSignal;
-use rt::{ErrorClass, Promise, Result};
+use rt::{Deferred, Error, ErrorClass, Promise, Result};
+use rt::time::{Timer, set_timeout};
 use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
+use std::rc::Rc;
 
 /// What [`with_deadline`] fails with when its window expires.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,7 +76,74 @@ impl DeadlineOptions {
 /// an expiry or an abort: `on_timeout` is what makes the expiry effective. What `work` ends with after that is dropped. The
 /// answer can be left alone (`.detach()`): the window still runs. Work that cannot fail is passed as `async { Ok(work.await) }`.
 pub fn with_deadline<T: Clone + 'static>(work: impl Future<Output = Result<T>> + 'static, options: DeadlineOptions) -> Promise<Result<T>> {
-    todo!()
+    let DeadlineOptions { label, timeout_ms, on_timeout, signal } = options;
+    let work = rt::spawn(work);
+
+    if let Some(signal) = signal.as_ref().filter(|signal| signal.aborted()) {
+        return Promise::resolved(Err(abort_reason(signal)));
+    }
+
+    let outcome: Deferred<Result<T>> = Deferred::new();
+    let race = Rc::new(Race::default());
+
+    let (expired, expiry) = (outcome.clone(), race.clone());
+    // `on_timeout` is what kills a wedged child: this timer always runs. Callers that need an early exit pass `signal`.
+    let timer = set_timeout(timeout_ms, move || {
+        if expiry.finish() {
+            // The deadline error is what the caller needs; a failing cleanup must not replace it.
+            let _ = on_timeout.map(|run| run());
+            expired.reject(DeadlineExceededError::new(label, timeout_ms).into());
+        }
+    });
+    race.timer.replace(Some(timer));
+
+    if let Some(signal) = signal {
+        let (aborted, stop, reason) = (outcome.clone(), race.clone(), signal.clone());
+        let id = signal.on_abort(move |_| {
+            if stop.finish() {
+                aborted.reject(abort_reason(&reason));
+            }
+        });
+        race.abort.replace(Some((signal, id)));
+    }
+
+    let answer = outcome.promise();
+    rt::spawn(async move {
+        let result = work.await;
+        if race.finish() {
+            outcome.resolve(result);
+        }
+    })
+    .detach();
+    answer
+}
+
+/// What the first of work, expiry and abort to end the race clears away.
+#[derive(Default)]
+struct Race {
+    settled: Cell<bool>,
+    timer: RefCell<Option<Timer>>,
+    abort: RefCell<Option<(AbortSignal, u64)>>,
+}
+
+impl Race {
+    /// Whether the caller won: true once.
+    fn finish(&self) -> bool {
+        if self.settled.replace(true) {
+            return false;
+        }
+        if let Some(timer) = self.timer.take() {
+            timer.clear();
+        }
+        if let Some((signal, id)) = self.abort.take() {
+            signal.off(id);
+        }
+        true
+    }
+}
+
+fn abort_reason(signal: &AbortSignal) -> Error {
+    signal.reason().unwrap_or_else(|| Error::new("Aborted"))
 }
 
 /// The type of [`AGENT_HOST_DEADLINES`].
@@ -156,3 +226,7 @@ pub const GOAL_HOLD_IDLE_MS: i64 = 3 * 60_000;
 /// after its last turn settled or its session (re)started. Codex starts the next goal turn at once, so a continuation that has
 /// not started within this is not work. The summary is recomputed on every read, so it flips without an event.
 pub const GOAL_CONTINUATION_GRACE_MS: i64 = 60_000;
+
+#[cfg(test)]
+#[path = "deadline_test.rs"]
+mod deadline_test;

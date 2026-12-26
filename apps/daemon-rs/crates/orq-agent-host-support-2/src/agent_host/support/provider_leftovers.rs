@@ -23,9 +23,14 @@
 //! What that leaves running, on purpose: the user's work a Claude chat started in its CLI's group (its background shells: new
 //! children of the CLI, never helpers), anything that daemonized, and anything a launch started without the marker. Settings →
 //! System lists every marked orphan. Linux-only; elsewhere a no-op.
-use super::leftover_processes::{AGENT_LAUNCH_ENV_VAR, RecordedGroup, RecordedProcess};
-use rt::{Env, Promise};
+use super::leftover_processes::{
+    AGENT_LAUNCH_ENV_VAR, LeftoverScope, RecordedGroup, RecordedProcess, StopLeftoversOptions, find_launch_root, record_helper_processes,
+    record_own_group, stop_leftover_processes,
+};
+use rt::console::inspect_fields;
+use rt::{Deferred, Env, Promise};
 use std::cell::{Cell, RefCell};
+use std::future::Future;
 use std::rc::Rc;
 
 /// `{ debug, warn }`: a detail (an object, an error) is part of the line, as `rt::console` prints it.
@@ -74,18 +79,75 @@ impl ProviderLeftovers {
 
     /// The CLI was spawned as `pid`: its own process group joins the scope, if it leads one. Never fails.
     pub fn watch_group(self: &Rc<Self>, pid: Option<i64>) -> Promise<()> {
-        todo!()
+        let this = self.clone();
+        self.enqueue(async move {
+            if this.group.get().is_none() {
+                this.group.set(record_own_group(pid).await);
+            }
+        })
     }
 
     /// Record the CLI's helpers. The first call, once the session opened and before any of the user's work ran, takes the CLI's
     /// children; a later one only follows what they started since. The CLI is found among the host's children by the launch
     /// marker (the Claude SDK spawns it, and keeps its pid). Never fails.
     pub fn record_helpers(self: &Rc<Self>) -> Promise<()> {
-        todo!()
+        let this = self.clone();
+        self.enqueue(async move {
+            if this.launch_id.is_empty() {
+                return;
+            }
+            let Some(cli) = this.cli.get() else {
+                if this.rooted.replace(true) {
+                    return;
+                }
+                let Some(cli) = find_launch_root(&this.launch_id, None).await else { return };
+                this.cli.set(Some(cli));
+                let helpers = record_helper_processes(cli, &[]).await;
+                this.helpers.replace(helpers);
+                return;
+            };
+            // Only what the first recording's helpers started since: never a new child of the CLI.
+            let known = this.helpers.borrow().clone();
+            if !known.is_empty() {
+                let helpers = record_helper_processes(cli, &known).await;
+                this.helpers.replace(helpers);
+            }
+        })
     }
 
     /// Stop what the launch left in its scope (the module doc's rule). Repeatable; never fails.
     pub fn sweep(self: &Rc<Self>) -> Promise<()> {
-        todo!()
+        let this = self.clone();
+        self.enqueue(async move {
+            let scope = LeftoverScope { sessions: Vec::new(), group: this.group.get(), processes: this.helpers.borrow().clone() };
+            if this.launch_id.is_empty() || (scope.group.is_none() && scope.processes.is_empty()) {
+                return;
+            }
+            let options = StopLeftoversOptions { scope, launch_id: this.launch_id.clone(), grace_ms: this.options.grace_ms };
+            let result = stop_leftover_processes(options).await;
+            if result.found > 0 {
+                let fields = [("found", result.found.into()), ("terminated", result.terminated.into()), ("killed", result.killed.into())];
+                let line = format!("{}: stopped what the agent left running {}", this.options.label, inspect_fields(&fields));
+                this.options.logger.debug(&line);
+            }
+        })
+    }
+
+    /// Runs `step` once what was asked before it has ended. TS's `could not …` warning has no line here: no step can fail.
+    fn enqueue(&self, step: impl Future<Output = ()> + 'static) -> Promise<()> {
+        let done = Deferred::new();
+        let next = done.promise();
+        let previous = self.queue.replace(next.clone());
+        rt::spawn(async move {
+            previous.await;
+            step.await;
+            done.resolve(());
+        })
+        .detach();
+        next
     }
 }
+
+#[cfg(test)]
+#[path = "provider_leftovers_test.rs"]
+mod provider_leftovers_test;

@@ -9,10 +9,13 @@
 //!   what a caller passes in through `extra_env`.
 //! - **Values are passed verbatim.** Nothing shell-expands an env value, so any path the host injects must already be absolute
 //!   (§4.5 Codex: `CODEX_HOME=~/.codex_work` reaches codex as the literal `~/...`).
+use super::leftover_processes::AGENT_LAUNCH_ENV_VAR;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::PluginId;
 use orq_api_agent_chat_13::api_pkg::agent_chat::AgentAdapterId;
-use rt::Env;
+use orq_config_3::config_pkg::{append_node_require_option, parse_plugins_config, plugin_state_of, plugins_config_path, ts_rust_preload_path};
+use rt::fs::sync as fs;
+use rt::{Env, Result, json};
 
 const TS_RUST_PLUGIN_ID: PluginId = PluginId::TsRust;
 
@@ -103,10 +106,66 @@ pub struct BuildProviderEnvInput {
 /// Read from disk at every spawn, as the host has no plugin state of its own: the preload must exist (Node refuses to start on a
 /// missing `--require`) and plugins.json must turn the plugin on (`enabled`). Any read or parse failure means no preload.
 pub fn provider_node_preload(appdir: &str) -> Option<String> {
-    todo!()
+    let enabled_preload = || -> Result<Option<String>> {
+        let preload = ts_rust_preload_path(appdir);
+        if !fs::stat(&preload)?.is_file() {
+            return Ok(None);
+        }
+        let config = parse_plugins_config(&json::parse(&fs::read_file_to_string(&plugins_config_path(appdir))?)?)?;
+        Ok((plugin_state_of(&config, TS_RUST_PLUGIN_ID.as_str())?.enabled == Some(true)).then_some(preload))
+    };
+    enabled_preload().ok().flatten()
 }
 
 /// Build the complete environment for one provider child. The result is the whole env: there is nothing to merge it into.
 pub fn build_provider_env(input: BuildProviderEnvInput) -> Env {
-    todo!()
+    let BuildProviderEnvInput { adapter, session_path, tmp_dir, home_dir, account_home_dir, extra_env, session_id, launch_id, node_preload_path } =
+        input;
+
+    let mut env = Env::from([
+        ("PATH".to_owned(), session_path),
+        ("TMPDIR".to_owned(), tmp_dir),
+        ("HOME".to_owned(), home_dir),
+        ("ORQUESTER_SESSION_ID".to_owned(), session_id),
+    ]);
+
+    let antigravity = adapter == AgentAdapterId::Antigravity;
+    let denied = |key: &str| {
+        let names = ambient_credential_env_vars(adapter);
+        if antigravity { names.contains(&key.to_uppercase().as_str()) } else { names.contains(&key) }
+    };
+    for (key, value) in extra_env {
+        let Some(value) = value.filter(|_| !key.is_empty()) else { continue };
+        if denied(&key) {
+            continue;
+        }
+        // PATH/TMPDIR/HOME are the host's to decide; a launcher env must not move a child off the session PATH or out of the
+        // writable TMPDIR.
+        if matches!(key.as_str(), "PATH" | "TMPDIR" | "HOME") {
+            continue;
+        }
+        env.insert(key, value);
+    }
+
+    for (key, value) in provider_default_env(adapter) {
+        env.entry((*key).to_owned()).or_insert_with(|| (*value).to_owned());
+    }
+
+    // Appended, never replacing a NODE_OPTIONS the launcher env set.
+    if let Some(preload) = node_preload_path {
+        let options = append_node_require_option(env.get("NODE_OPTIONS").map(String::as_str), &preload);
+        env.insert("NODE_OPTIONS".to_owned(), options);
+    }
+
+    // Last, so nothing in `extra_env` can shadow the account binding or the launch's marker.
+    if let Some(home) = account_home_dir.filter(|home| !antigravity && !home.is_empty()) {
+        env.insert(account_home_env_var(adapter).to_owned(), home);
+    }
+    env.insert(AGENT_LAUNCH_ENV_VAR.to_owned(), launch_id);
+
+    env
 }
+
+#[cfg(test)]
+#[path = "env_test.rs"]
+mod env_test;

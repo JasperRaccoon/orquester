@@ -4,8 +4,8 @@
 use super::leftover_processes::{Kernel, set_kernel};
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use rt::Result;
-use rt::process::Signal;
+use rt::process::{SIGKILL, Signal};
+use rt::{Error, Result, num, re};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -89,14 +89,70 @@ impl Kernel for MockKernel {
         self.platform.get()
     }
     async fn readdir(&self, path: &str) -> Result<Vec<String>> {
-        todo!()
+        if !path.starts_with("/proc") {
+            return rt::fs::readdir(path).await;
+        }
+        self.reads.borrow_mut().push(path.to_owned());
+        if path == "/proc" {
+            return Ok(self.table.borrow().keys().map(i64::to_string).collect());
+        }
+        let task = re!(r"^\/proc\/(\d+)\/task$").exec(path);
+        let pid = task.and_then(|found| pid_of(found.get(1)?)).ok_or_else(missing)?;
+        if self.table.borrow().contains_key(&pid) { Ok(vec![pid.to_string()]) } else { Err(missing()) }
     }
     async fn read_file(&self, path: &str) -> Result<Vec<u8>> {
-        todo!()
+        if !path.starts_with("/proc/") {
+            return rt::fs::read_file(path).await;
+        }
+        self.reads.borrow_mut().push(path.to_owned());
+        let pid = path.split('/').nth(2).and_then(pid_of).ok_or_else(missing)?;
+        let row = self.table.borrow().get(&pid).cloned().ok_or_else(missing)?;
+        let text = if path.ends_with("/environ") {
+            let hook = self.hooks.environ.borrow().clone();
+            if let Some(hook) = hook {
+                hook(pid);
+            }
+            row.environ
+        } else if path.ends_with("/stat") {
+            // Linux proc_pid_stat(5): state/ppid/pgrp/session are fields 3 to 6; starttime is field 22.
+            let mut fields = vec!["0".to_owned(); 20];
+            fields[0] = if row.zombie { "Z" } else { "S" }.to_owned();
+            fields[1] = row.ppid.unwrap_or(1).to_string();
+            fields[2] = row.pgid.unwrap_or(pid).to_string();
+            fields[3] = row.sid.to_string();
+            fields[19] = row.starttime.to_string();
+            format!("{pid} ({}) {}\n", row.comm.as_deref().unwrap_or("provider (child)"), fields.join(" "))
+        } else if path.ends_with("/cmdline") {
+            row.cmdline.ok_or_else(missing)?
+        } else if path.ends_with("/children") {
+            let table = self.table.borrow();
+            table.iter().filter(|(_, child)| child.ppid == Some(pid)).map(|(child, _)| child.to_string()).collect::<Vec<_>>().join(" ")
+        } else {
+            return Err(missing());
+        };
+        Ok(text.into_bytes())
     }
     fn kill(&self, pid: i64, signal: Signal) -> Result<()> {
-        todo!()
+        self.signals.borrow_mut().push((pid, signal));
+        let hook = self.hooks.signal.borrow().clone();
+        if let Some(hook) = hook {
+            hook(pid, signal);
+        }
+        let mut table = self.table.borrow_mut();
+        let dies_on = table.get(&pid).ok_or_else(missing)?.dies_on;
+        if signal == SIGKILL || dies_on == Some(signal) {
+            table.shift_remove(&pid);
+        }
+        Ok(())
     }
+}
+
+fn missing() -> Error {
+    Error::new("process vanished").with_code("ENOENT")
+}
+
+fn pid_of(text: &str) -> Option<i64> {
+    num::safe_int(num::number(text))
 }
 
 /// Puts a process table of `initial` (in pid order) in the kernel's place for `leftover_processes` on this thread, until the
@@ -119,5 +175,7 @@ pub fn mock_proc(initial: impl IntoIterator<Item = (i64, KernelProcess)>) -> Moc
 
 /// Drain promise continuations after a timer tick or a mocked OS reply (`setImmediate`). No timer advances meanwhile.
 pub async fn drain() {
-    todo!()
+    for _ in 0..8 {
+        rt::promise::tick().await;
+    }
 }
