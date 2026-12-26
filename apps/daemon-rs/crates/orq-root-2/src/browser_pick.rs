@@ -1,7 +1,12 @@
 //! Port of apps/daemon/src/browser-pick.ts: the in-page element picker and focus watcher, and the daemon-side clamp of what
 //! the picker reports.
-use orq_api_5::api_pkg::BrowserPickPayload;
-use rt::json::Value;
+use indexmap::IndexMap;
+use orq_api_5::api_pkg::{
+    BrowserPickPage, BrowserPickPayload, BrowserPickRect, BrowserPickTarget, BrowserPickTargetAccessibility, BrowserPickViewport, BrowserViewportMode,
+};
+use rt::json::{self, Value};
+use rt::url::Url;
+use rt::{num, str16};
 
 // Hard budgets: the page is hostile, so everything it reports is clamped again here whatever the in-page script promised.
 const HTML_SNIPPET_MAX: i64 = 4096;
@@ -36,10 +41,94 @@ const STYLE_PROPS: &[&str] = &[
     "z-index",
 ];
 
+/// Without C0 and C1 control characters, `\t` and `\n` excepted: the picked payload is delivered into a PTY as a bracketed paste,
+/// and a raw ESC in page text (`\x1b[201~`) would end the paste and let the bytes after it run as typed keystrokes.
+fn strip_control(value: &str) -> String {
+    rt::re!(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "g").replace(value, "")
+}
+/// A string of at most `max` characters; "" for anything else. Redacted BEFORE the cut: the replacement can't push it over `max`,
+/// and a secret across the cut is still caught whole.
+fn text(value: Option<&Value>, max: i64) -> String {
+    let Some(value) = value.and_then(Value::as_str) else { return String::new() };
+    let secret = rt::re!(
+        r#"(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)[=:][^&\s"']*"#,
+        "gi"
+    );
+    str16::slice(&secret.replace(&strip_control(value), "$1=<redacted>"), 0, max).into_owned()
+}
+fn round(value: Option<&Value>) -> f64 {
+    value.and_then(Value::as_f64).filter(|n| n.is_finite()).map_or(0.0, num::round)
+}
+fn strip_url(value: Option<&Value>) -> String {
+    let url = value.and_then(Value::as_str).and_then(|value| Url::parse(value).ok());
+    url.map_or_else(String::new, |url| format!("{}{}", url.origin(), url.pathname()))
+}
+/// `typeof value === "object" && value !== null`.
+fn is_object(value: &Value) -> bool {
+    value.is_object() || value.is_array()
+}
+
 /// Re-validate a raw payload reported by the in-page picker script. A fresh object built field by field, or `None` when the
 /// shape is not salvageable. The screenshot is attached later by the manager (it comes from CDP, not from the page).
 pub fn clamp_browser_pick_payload(raw: &Value) -> Option<BrowserPickPayload> {
-    todo!()
+    let (page, target) = (raw.get("page")?, raw.get("target")?);
+    if !is_object(page) || !is_object(target) {
+        return None;
+    }
+    // Checked before anything is built.
+    let selector = target.get("selector").filter(|v| v.is_string())?;
+    let tag_name = target.get("tagName").filter(|v| v.is_string())?;
+
+    let mut attributes = IndexMap::new();
+    if let Some(own) = json::get_object(target, &["attributes"]) {
+        for (name, value) in own {
+            let key = name.to_lowercase();
+            if ATTR_ALLOW.contains(&key.as_str()) || key.starts_with("aria-") {
+                attributes.insert(key, text(Some(value), ATTR_VALUE_MAX));
+            }
+        }
+    }
+    let mut computed_styles = IndexMap::new();
+    for prop in STYLE_PROPS {
+        if let Some(value) = json::get_str(target, &["computedStyles", prop]) {
+            computed_styles.insert((*prop).to_owned(), str16::slice(&strip_control(value), 0, 128).into_owned());
+        }
+    }
+    let rect = |side: &str| round(json::get(target, &["rectViewport", side]));
+    let list = |key: &str, max: usize| {
+        json::get_array(target, &[key]).map(|list| list.iter().take(max).map(|item| text(Some(item), 96)).collect::<Vec<_>>())
+    };
+    let clamped = BrowserPickTarget {
+        tag_name: text(Some(tag_name), 64).to_lowercase(),
+        selector: text(Some(selector), SELECTOR_MAX),
+        element_path: text(target.get("elementPath"), ELEMENT_PATH_MAX),
+        css_classes: list("cssClasses", MAX_CLASSES).unwrap_or_default(),
+        attributes,
+        computed_styles,
+        rect_viewport: BrowserPickRect { x: rect("x"), y: rect("y"), width: rect("width"), height: rect("height") },
+        accessibility: BrowserPickTargetAccessibility {
+            role: text(json::get(target, &["accessibility", "role"]), 64),
+            name: text(json::get(target, &["accessibility", "name"]), 200),
+        },
+        react_source: target.get("reactSource").filter(|v| v.as_str().is_some_and(|s| !s.is_empty())).map(|v| text(Some(v), 300)),
+        react_components: list("reactComponents", MAX_REACT_COMPONENTS).filter(|list| !list.is_empty()),
+        text_snippet: text(target.get("textSnippet"), TEXT_SNIPPET_MAX),
+        html_snippet: text(target.get("htmlSnippet"), HTML_SNIPPET_MAX),
+    };
+    let mobile = page.get("viewportMode").and_then(Value::as_str) == Some("mobile");
+    Some(BrowserPickPayload {
+        page: BrowserPickPage {
+            url: strip_url(page.get("url")),
+            title: text(page.get("title"), 200),
+            viewport: BrowserPickViewport {
+                width: round(json::get(page, &["viewport", "width"])),
+                height: round(json::get(page, &["viewport", "height"])),
+            },
+            viewport_mode: if mobile { BrowserViewportMode::Mobile } else { BrowserViewportMode::Desktop },
+        },
+        target: clamped,
+        screenshot_base64: None,
+    })
 }
 
 /// In-page focus watcher: reports whether the active element is text-editable through the CDP binding
