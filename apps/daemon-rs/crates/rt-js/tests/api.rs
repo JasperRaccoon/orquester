@@ -128,6 +128,17 @@ fn regex_positions() {
     assert_eq!((cut.text(), cut.whole(0).unwrap().as_ref(), cut.last_index()), ("a", "a\u{FFFD}", 2));
 }
 
+/// A loop over a character no ASCII text can hold still matches nothing of it.
+#[test]
+fn regex_wide_character_loops_on_ascii_text() {
+    for pattern in [r"^\uFEFF?\s*<!doctype[^>]*>", r"^\uFEFF*<", r"^…{0,2}<", r"^\u0100??<"] {
+        for text in ["<!DOCTYPE html>x", "<!DOCTYPE html>é"] {
+            assert_eq!(Regex::new(pattern, "i").unwrap().exec(text).map(|m| m.index()), Some(0), "{pattern} {text}");
+        }
+    }
+    assert!(!Regex::new(r"^\uFEFF+<", "").unwrap().test("<"));
+}
+
 #[test]
 fn regex_replacements() {
     let re = Regex::new("(?<k>a)(x)?", "g").unwrap();

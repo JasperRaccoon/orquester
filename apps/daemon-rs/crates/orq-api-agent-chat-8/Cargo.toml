@@ -7,10 +7,12 @@ edition.workspace = true
 rt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+indexmap.workspace = true
 orq-api-1.workspace = true
 orq-api-agent-chat-6.workspace = true
 
 [dev-dependencies]
+orq-api-agent-chat-1.workspace = true
 
 [lints]
 workspace = true

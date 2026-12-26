@@ -12,6 +12,7 @@
 //!
 //! Where TS takes an `unknown`, `undefined` is `Value::Null` here: the same answer.
 
+use orq_api_1::api_pkg::agent_chat::session_tools::{SESSION_TOOL_REFERENCE_MAX_BYTES, session_tool_name_of_data, session_tool_references};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -47,10 +48,12 @@ rt::string_enum! {
 /// Every [`ChatImageMimeType`], in the TS order.
 pub const CHAT_IMAGE_MIME_TYPES: &[ChatImageMimeType] = ChatImageMimeType::ALL;
 
+const ATTACHMENT_ID_MAX_LENGTH: usize = 256;
+
 /// Whether a string is shaped like a stored attachment id (letters, digits, `_` and `-` only, never a path; the host
 /// still resolves it). TS takes `unknown`: for a loosely read value, `value.as_str().is_some_and(is_chat_image_attachment_id)`.
 pub fn is_chat_image_attachment_id(value: &str) -> bool {
-    todo!()
+    rt::str16::len(value) <= ATTACHMENT_ID_MAX_LENGTH && rt::re!(r"^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*$").test(value)
 }
 
 /// One image of an inline image row.
@@ -89,24 +92,98 @@ pub struct ImageToolReference {
     pub revised_prompt: Option<String>,
 }
 
+/// The text on one line, cut to `max` UTF-16 units; `None` for anything but a string with something in it.
+fn one_line(value: Option<&Value>, max: usize) -> Option<String> {
+    one_line_of(value?.as_str()?, max)
+}
+
+fn one_line_of(value: &str, max: usize) -> Option<String> {
+    let text = rt::re!(r"[\u0000-\u001f\u007f\s]+", "g").replace(value, " ");
+    let text = rt::str16::trim(&text);
+    if text.is_empty() {
+        return None;
+    }
+    Some(if rt::str16::len(text) > max { format!("{}…", rt::str16::slice(text, 0, max as i64 - 1)) } else { text.to_owned() })
+}
+
+fn dimension(value: Option<&Value>) -> Option<i64> {
+    rt::json::int(value?).filter(|value| (1..=100_000).contains(value))
+}
+
 /// A validated image, or `None` when `value` is not one. An invalid optional field is dropped, the image kept.
 pub fn read_chat_image_reference(value: &Value) -> Option<ChatImageReference> {
-    todo!()
+    let record = value.as_object()?;
+    let attachment_id = record.get("attachmentId")?.as_str().filter(|id| is_chat_image_attachment_id(id))?;
+    let size = dimension(record.get("width")).zip(dimension(record.get("height")));
+    let path = record.get("path").and_then(Value::as_str);
+    let path = path.filter(|path| !path.is_empty() && rt::str16::len(path) <= IMAGE_PATH_MAX_LENGTH && !rt::re!(r"[\u0000-\u001f]").test(path));
+    Some(ChatImageReference {
+        attachment_id: attachment_id.to_owned(),
+        mime_type: record.get("mimeType").and_then(Value::as_str).and_then(ChatImageMimeType::from_name),
+        width: size.map(|(width, _)| width),
+        height: size.map(|(_, height)| height),
+        caption: one_line(record.get("caption"), IMAGE_CAPTION_MAX_LENGTH),
+        path: path.map(str::to_owned),
+    })
 }
 
 /// A validated reference, or `None` when `value` is not one. Invalid images are skipped; a reference with no valid image
 /// is none. At most [`IMAGE_TOOL_MAX_IMAGES`] images are kept.
 pub fn read_image_tool_reference(value: &Value) -> Option<ImageToolReference> {
-    todo!()
+    let record = value.as_object()?;
+    let images: Vec<ChatImageReference> = record.get("images")?.as_array()?.iter().filter_map(read_chat_image_reference).take(IMAGE_TOOL_MAX_IMAGES).collect();
+    if images.is_empty() {
+        return None;
+    }
+    Some(ImageToolReference {
+        images,
+        title: one_line(record.get("title"), IMAGE_TITLE_MAX_LENGTH),
+        revised_prompt: one_line(record.get("revisedPrompt"), IMAGE_CAPTION_MAX_LENGTH * 4),
+    })
+}
+
+/// Whether the reference's JSON is within the slimming's bound, in UTF-8 bytes.
+fn reference_fits(reference: &ImageToolReference) -> bool {
+    rt::json::stringify(reference).len() <= SESSION_TOOL_REFERENCE_MAX_BYTES
+}
+
+/// `text` cut to at most `max` code points, with an ellipsis when cut; `None` at 0.
+fn clip_code_points(text: Option<&str>, max: usize) -> Option<String> {
+    let text = text.filter(|_| max > 0)?;
+    Some(if text.chars().count() > max { text.chars().take(max - 1).chain(['…']).collect() } else { text.to_owned() })
 }
 
 /// `reference` as a session-tool result may carry it: its JSON within `SESSION_TOOL_REFERENCE_MAX_BYTES`, which the
 /// slimming would otherwise drop whole, leaving a completed call with no image row. Every image producer passes its
 /// reference through here. What gives way, in order: the revised prompt, title and captions, shortened step by step and
 /// then dropped; then the images' project paths, last image first; and only past that the trailing images. The images'
-/// attachment ids, types and sizes stay.
+/// attachment ids, types and sizes stay. (TS writes a shortened reference's `title` first and its captions after the path; the
+/// fields keep their usual order here, the byte count being the same.)
 pub fn bound_image_tool_reference(reference: ImageToolReference) -> ImageToolReference {
-    todo!()
+    if reference_fits(&reference) {
+        return reference;
+    }
+    let mut out = reference.clone();
+    for max in [400, 200, 100, 50, 20, 0] {
+        out.revised_prompt = clip_code_points(reference.revised_prompt.as_deref(), max);
+        out.title = clip_code_points(reference.title.as_deref(), max);
+        for (image, original) in out.images.iter_mut().zip(&reference.images) {
+            image.caption = clip_code_points(original.caption.as_deref(), max);
+        }
+        if reference_fits(&out) {
+            return out;
+        }
+    }
+    for index in (0..out.images.len()).rev() {
+        if out.images.get_mut(index).and_then(|image| image.path.take()).is_some() && reference_fits(&out) {
+            return out;
+        }
+    }
+    // No real producer gets here.
+    while out.images.len() > 1 && !reference_fits(&out) {
+        out.images.pop();
+    }
+    out
 }
 
 /// Whether two references show the same images the same way.
@@ -125,7 +202,19 @@ pub const IMAGE_GENERATION_ITEM_TYPE: &str = "image_generation";
 ///
 /// The status is the caller's to judge: a failed call carries no reference.
 pub fn image_tool_reference_of_activity_payload(payload: &Value) -> Option<ImageToolReference> {
-    todo!()
+    let record = payload.as_object()?;
+    let data = record.get("data")?;
+    let fields = data.as_object()?;
+    if let Some(tool) = session_tool_name_of_data(data) {
+        if !IMAGE_TOOL_NAMES.contains(&tool) {
+            return None;
+        }
+        return read_image_tool_reference(session_tool_references(fields, &[IMAGE_TOOL_REFERENCE_KEY])?.get(IMAGE_TOOL_REFERENCE_KEY)?);
+    }
+    if record.get("itemType").and_then(Value::as_str) == Some(IMAGE_GENERATION_ITEM_TYPE) {
+        return read_image_tool_reference(fields.get(IMAGE_TOOL_REFERENCE_KEY)?);
+    }
+    None
 }
 
 // --- Image sources an agent names (tool arguments and Markdown, §6.1 / §9.2) ---
@@ -148,12 +237,20 @@ pub enum ChatImageSource {
 /// The parsed source, or `None` when `value` is not a chat image source (e.g. a path). TS takes `unknown`: for a loosely
 /// read value, `value.as_str().and_then(parse_chat_image_source)`.
 pub fn parse_chat_image_source(value: &str) -> Option<ChatImageSource> {
-    todo!()
+    let text = rt::str16::trim(value);
+    if let Some(recent) = rt::re!(r"^recent:([1-9][0-9]{0,2})$").exec(text) {
+        let n = rt::num::number(recent.str(1)) as i64;
+        return (n <= CHAT_IMAGE_RECENT_MAX).then_some(ChatImageSource::Recent { n });
+    }
+    let attachment_id = text.strip_prefix("attachment:").filter(|id| is_chat_image_attachment_id(id))?;
+    Some(ChatImageSource::Attachment { attachment_id: attachment_id.to_owned() })
 }
 
 /// The Markdown an agent writes to show a stored chat image again (`![alt](attachment:<id>)`).
 pub fn chat_image_markdown(attachment_id: &str, alt: &str) -> String {
-    todo!()
+    let label = one_line_of(alt, 120);
+    let label = rt::re!(r"[[\]\\]", "g").replace(label.as_deref().unwrap_or("image"), "");
+    format!("![{label}](attachment:{attachment_id})")
 }
 
 // --- Sniffing (an image's type by its magic bytes, and its pixel size) ---
@@ -170,8 +267,97 @@ pub struct SniffedChatImage {
     pub height: Option<i64>,
 }
 
+/// The byte at `at`; every caller has checked the length.
+fn byte(b: &[u8], at: usize) -> i64 {
+    b.get(at).copied().unwrap_or(0).into()
+}
+fn u16be(b: &[u8], at: usize) -> i64 {
+    (byte(b, at) << 8) | byte(b, at + 1)
+}
+fn u16le(b: &[u8], at: usize) -> i64 {
+    byte(b, at) | (byte(b, at + 1) << 8)
+}
+fn u24le(b: &[u8], at: usize) -> i64 {
+    u16le(b, at) | (byte(b, at + 2) << 16)
+}
+fn u32be(b: &[u8], at: usize) -> i64 {
+    (u16be(b, at) << 16) | u16be(b, at + 2)
+}
+fn ascii(b: &[u8], at: usize, text: &[u8]) -> bool {
+    b.get(at..at + text.len()) == Some(text)
+}
+
+/// Both dimensions when both are plausible pixel counts, else neither.
+fn size(width: i64, height: i64) -> Option<(i64, i64)> {
+    let ok = |value: i64| (1..=100_000).contains(&value);
+    (ok(width) && ok(height)).then_some((width, height))
+}
+
+fn jpeg_size(b: &[u8]) -> Option<(i64, i64)> {
+    let mut at = 2;
+    while at + 9 < b.len() {
+        if byte(b, at) != 0xff {
+            return None;
+        }
+        let marker = byte(b, at + 1);
+        // Fill byte.
+        if marker == 0xff {
+            at += 1;
+            continue;
+        }
+        // Markers without a length: TEM, RST0-7, SOI, EOI.
+        if marker == 0x01 || (0xd0..=0xd9).contains(&marker) {
+            at += 2;
+            continue;
+        }
+        let length = u16be(b, at + 2);
+        if length < 2 {
+            return None;
+        }
+        // SOF0-SOF15 carry the frame size; C4 (DHT), C8 (JPG) and CC (DAC) share the range but are not frames.
+        if (0xc0..=0xcf).contains(&marker) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
+            return size(u16be(b, at + 7), u16be(b, at + 5));
+        }
+        at += 2 + length as usize;
+    }
+    None
+}
+
+fn webp_size(b: &[u8]) -> Option<(i64, i64)> {
+    if b.len() < 30 {
+        return None;
+    }
+    if ascii(b, 12, b"VP8 ") && ascii(b, 23, &[0x9d, 0x01, 0x2a]) {
+        return size(u16le(b, 26) & 0x3fff, u16le(b, 28) & 0x3fff);
+    }
+    if ascii(b, 12, b"VP8L") && byte(b, 20) == 0x2f {
+        let bits = u24le(b, 21) | (byte(b, 24) << 24);
+        return size((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1);
+    }
+    if ascii(b, 12, b"VP8X") {
+        return size(u24le(b, 24) + 1, u24le(b, 27) + 1);
+    }
+    None
+}
+
 /// The image type by its magic bytes (PNG, JPEG, WebP or GIF) and its pixel size from the headers when they hold one;
 /// `None` for anything else, whatever its name says.
 pub fn sniff_chat_image(bytes: &[u8]) -> Option<SniffedChatImage> {
-    todo!()
+    let b = bytes;
+    let (mime_type, size) = if ascii(b, 0, b"\x89PNG\r\n\x1a\n") {
+        (ChatImageMimeType::Png, if b.len() >= 24 && ascii(b, 12, b"IHDR") { size(u32be(b, 16), u32be(b, 20)) } else { None })
+    } else if ascii(b, 0, &[0xff, 0xd8, 0xff]) {
+        (ChatImageMimeType::Jpeg, jpeg_size(b))
+    } else if ascii(b, 0, b"RIFF") && ascii(b, 8, b"WEBP") {
+        (ChatImageMimeType::Webp, webp_size(b))
+    } else if ascii(b, 0, b"GIF87a") || ascii(b, 0, b"GIF89a") {
+        (ChatImageMimeType::Gif, if b.len() >= 10 { size(u16le(b, 6), u16le(b, 8)) } else { None })
+    } else {
+        return None;
+    };
+    Some(SniffedChatImage { mime_type, width: size.map(|(width, _)| width), height: size.map(|(_, height)| height) })
 }
+
+#[cfg(test)]
+#[path = "chat_images_test.rs"]
+mod chat_images_test;

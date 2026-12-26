@@ -48,6 +48,9 @@ pub struct Regex {
     unicode: bool,
     /// Can match half of a surrogate pair, so text with astral characters is matched as UTF-16.
     halves: bool,
+    /// Names a character past U+00FF. The engine's ASCII mode takes a loop over one (`\uFEFF?`) for a failed match instead
+    /// of an empty one, so such a regex always reads its text as UTF-8.
+    wide: bool,
     finder: Arc<Finder>,
 }
 
@@ -101,6 +104,7 @@ impl Regex {
         let mut sorted: Vec<char> = flags.chars().collect();
         sorted.sort_unstable();
         Ok(Regex {
+            wide: !info.source.is_ascii() || info.source.split("\\u").skip(1).any(|escape| !escape.starts_with("00")),
             source: if pattern.is_empty() { "(?:)".into() } else { pattern.into() },
             flags: sorted.into_iter().collect(),
             compiled,
@@ -264,7 +268,7 @@ impl Regex {
         if self.sticky { Anchored::Yes } else { Anchored::No }
     }
     fn scan<'r, 't>(&'r self, s: &'t str, byte: usize) -> Scan<'r, 't> {
-        let mode = if s.is_ascii() && !(self.ignore_case && self.unicode) {
+        let mode = if s.is_ascii() && !self.wide && !(self.ignore_case && self.unicode) {
             Mode::Ascii
         } else if self.halves && memchr::memchr3(0xF0, 0xF1, 0xF2, s.as_bytes()).or_else(|| memchr::memchr2(0xF3, 0xF4, s.as_bytes())).is_some() {
             return Scan::units(self, s, str16::unit_index(s, byte));
