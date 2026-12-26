@@ -2,7 +2,7 @@
 //!
 //! `read_sse_frames` protocol tests (spec §9). The committed fixtures store already-decoded frames, so the replay harness never exercises
 //! this parser: multi-line `data:`, `:`-comment keep-alives, CRLF and chunk boundaries landing mid-frame are checked here.
-use super::{SseFrame, read_sse_frames};
+use orq_adapter_opencode_4::agent_host::adapters::opencode::sse::{SseFrame, read_sse_frames};
 use rt::fetch::{ReadableStream, UnderlyingSource};
 use std::cell::Cell;
 use std::rc::Rc;

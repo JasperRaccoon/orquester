@@ -21,6 +21,7 @@ orq-github-links-1.workspace = true
 
 [dev-dependencies]
 orq-adapter-opencode-2.workspace = true
+orq-agent-host-orchestration-2.workspace = true
 orq-agent-host-session-tools-1.workspace = true
 orq-agent-host-store-1.workspace = true
 orq-agent-host-support-1.workspace = true

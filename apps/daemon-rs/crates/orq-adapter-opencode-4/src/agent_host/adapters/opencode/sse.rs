@@ -149,7 +149,3 @@ impl Drop for SseFrames {
 pub fn read_sse_frames(body: Option<ReadableStream>) -> SseFrames {
     SseFrames { body, reader: None, parser: SseParser::default(), decoder: TextDecoder::default(), ready: VecDeque::new(), done: false }
 }
-
-#[cfg(test)]
-#[path = "sse_test.rs"]
-mod sse_test;
