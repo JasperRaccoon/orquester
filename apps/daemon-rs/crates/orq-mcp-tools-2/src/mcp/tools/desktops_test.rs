@@ -1,9 +1,11 @@
 use super::super::direct_testing::{Rig, reply, section, tool};
 use super::{LOG_RESULT_BYTES, desktops_family};
 use orq_contracts_1::mcp::daemon_api_contract::DaemonMethod;
-use orq_mcp_catalog_1::mcp::catalog::contract::{ScopeReads, Tier, ToolCaller};
+use orq_mcp_catalog_1::mcp::catalog::contract::{ScopeContext, ScopeReads, Tier, ToolCaller};
+use rt::abort::AbortController;
 use rt::json;
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 fn desktop(rig: &Rig) -> Value {
     json!({
@@ -78,6 +80,23 @@ async fn control_desktop_cards_a_launch_and_posts_what_was_given() {
     let stopped = rig.call(&control, json!({ "action": "stop_app", "desktopId": "dt-1", "appId": "app-1", "force": true }), ToolCaller::External).await.unwrap();
     assert_eq!((stopped.tier, stopped.result), (Tier::Act, json!({ "stopped": true, "desktopId": "dt-1", "appId": "app-1", "force": true })));
     assert_eq!(rig.api.calls.borrow().last().unwrap().query.as_ref().unwrap()["force"], "1");
+}
+
+#[rt::test]
+async fn a_card_names_an_app_and_a_window_whose_rows_have_odd_fields() {
+    let (rig, control) = (rig(), tool(desktops_family(), "control_desktop"));
+    let caller = ScopeContext { api: rig.api.clone(), signal: AbortController::new().signal(), now: Rc::new(|| 0), caller: rig.chat("acme/game").into() };
+    let odd = json!([{ "id": "dt-1", "projectPath": format!("{}/acme/game", rig.root), "title": "Editor",
+        "apps": [{ "id": "app-1", "command": "xterm", "status": "paused" }, { "id": "app-2", "command": "gimp" }],
+        "windows": [{ "id": "0x1", "title": "term", "appId": 7, "bounds": null }] }]);
+    rig.api.on(DaemonMethod::Get, "/api/desktops", reply(200, odd));
+    let card = async |args: Value| control.approval(args.as_object().unwrap().clone(), caller.clone()).unwrap().await.unwrap().sections;
+    let stop = card(json!({ "action": "stop_app", "desktopId": "dt-1", "appId": "app-1" })).await;
+    assert_eq!(json::to_value(&stop)[0]["rows"][0], json!({ "label": "App", "value": "xterm" }));
+    let window = card(json!({ "action": "close_window", "desktopId": "dt-1", "windowId": "0x1" })).await;
+    assert_eq!(json::to_value(&window)[0]["rows"][0], json!({ "label": "Window", "value": "term (0x1)" }));
+    let close = card(json!({ "action": "close", "desktopId": "dt-1" })).await;
+    assert_eq!(json::to_value(&close)[0]["text"], "Every app in it stops (2); unsaved work in them is lost.");
 }
 
 #[rt::test]

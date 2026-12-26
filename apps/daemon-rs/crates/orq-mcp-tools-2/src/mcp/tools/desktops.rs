@@ -19,8 +19,8 @@ use orq_api_5::api_pkg::{
     AdminFamily, ChatImageMimeType, CreateDesktopRequest, DESKTOP_ACTION_KINDS, DESKTOP_CLIPBOARD_MAX_BYTES, DESKTOP_CONTROLLED_BY_USER_CODE,
     DESKTOP_ENV_KEY_PATTERN, DESKTOP_IDLE_MAX_MS, DESKTOP_IDLE_MIN_MS, DESKTOP_MAX_COMMAND_LENGTH, DESKTOP_NOT_RUNNING_CODE, DESKTOP_RESIZED_CODE,
     DESKTOP_SCREENSHOT_MAX_MAX, DESKTOP_SCREENSHOT_MIN_MAX, DESKTOP_TYPE_MAX_CHARS, DESKTOP_UNAVAILABLE_CODE, DESKTOP_WAIT_MAX_TIMEOUT_MS, DesktopActionKind,
-    DesktopActionRequest, DesktopActor, DesktopHostStatus, DesktopModifier, DesktopMouseButton, DesktopRect, DesktopScrollDirection, DesktopSize,
-    DesktopToolReference, DesktopWaitFor, DesktopWindowAction, LaunchAppRequest, TOOL_APPROVAL_REASON_MAX_CHARS, ToolsetId, desktop_routes,
+    DesktopActionRequest, DesktopActor, DesktopAppStatus, DesktopAppSummary, DesktopHostStatus, DesktopModifier, DesktopMouseButton, DesktopRect, DesktopScrollDirection, DesktopSize,
+    DesktopToolReference, DesktopWaitFor, DesktopWindow, DesktopWindowAction, LaunchAppRequest, TOOL_APPROVAL_REASON_MAX_CHARS, ToolsetId, desktop_routes,
     is_read_only_desktop_action,
 };
 use orq_config_3::config_pkg::{DESKTOP_MAX_HEIGHT, DESKTOP_MAX_WIDTH, DESKTOP_MIN_HEIGHT, DESKTOP_MIN_WIDTH};
@@ -364,15 +364,27 @@ async fn target_of(args: &ControlArgs, ctx: &ScopeContext) -> Result<(String, Op
     Ok((project_path_of(&desktop), Some(desktop)))
 }
 
-/// What the card reads of a listed desktop.
+/// What the card reads of a listed desktop. An app or a window with an odd field is still counted and named.
 fn preview_target(desktop: &Value) -> DesktopPreviewTarget {
-    let text = |key| json::get_str(desktop, &[key]).unwrap_or_default().to_owned();
+    let text = |value: &Value, key: &str| json::get_str(value, &[key]).unwrap_or_default().to_owned();
     let rows = |key| json::get_array(desktop, &[key]).into_iter().flatten();
     DesktopPreviewTarget {
-        id: text("id"),
-        title: text("title"),
-        apps: rows("apps").filter_map(|app| json::from_ref(app).ok()).collect(),
-        windows: rows("windows").filter_map(|window| json::from_ref(window).ok()).collect(),
+        id: text(desktop, "id"),
+        title: text(desktop, "title"),
+        apps: rows("apps")
+            .map(|app| DesktopAppSummary {
+                id: text(app, "id"),
+                desktop_id: text(app, "desktopId"),
+                command: text(app, "command"),
+                cwd: text(app, "cwd"),
+                env: IndexMap::new(),
+                status: app.get("status").and_then(|status| json::from_ref(status).ok()).unwrap_or(DesktopAppStatus::Running),
+                exit_code: None,
+                started_at: text(app, "startedAt"),
+                exited_at: None,
+            })
+            .collect(),
+        windows: rows("windows").map(|window| DesktopWindow { id: text(window, "id"), title: text(window, "title"), ..Default::default() }).collect(),
     }
 }
 

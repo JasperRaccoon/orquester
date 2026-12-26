@@ -84,6 +84,27 @@ async fn the_union_reaches_sub_workflows_and_its_card_names_them() {
     assert!(stale.message().starts_with("The sub-workflow wf-2 changed after the user approved the card; nothing was done."), "{}", stale.message());
 }
 
+#[rt::test]
+async fn a_sub_workflow_this_build_cannot_read_still_counts() {
+    let rig = Rig::new(&["acme/api", "beta/app"]);
+    let app = format!("{}/beta/app", rig.root);
+    let odd = json!({ "id": "wf-2", "name": "Odd", "revision": 4, "project": { "kind": "existing", "projectPath": app }, "nodes": [
+        { "id": "n", "type": "from.a.newer.build", "projectOverride": format!("{}/acme/api", rig.root) }, { "id": "s", "type": "workflow", "config": { "workflowId": "wf-3" } }
+    ] });
+    rig.api.on(DaemonMethod::Get, "/api/workflows/wf-2", reply(200, json!({ "workflow": odd })));
+    rig.api.on(DaemonMethod::Get, "/api/workflows/wf-3", reply(404, Value::Null));
+    let parent = UnionDefinition { members: WorkflowMembers { child_ids: vec!["wf-2".into()], ..Default::default() }, ..Default::default() };
+    let union = workflow_union(&*rig.api, [parent]).await.unwrap();
+    assert_eq!(union.projects, [app, format!("{}/acme/api", rig.root)]);
+    let named: Vec<_> = union.children.iter().map(|child| (child.workflow_id.as_str(), child.name.as_deref(), child.revision)).collect();
+    assert_eq!(named, [("wf-2", Some("Odd"), Some(4)), ("wf-3", None, None)]);
+    let pins = IndexMap::from([(workflow_pin("wf-2"), "4".to_owned())]);
+    let opts = VerifyPinsOptions { creating: true, ..Default::default() };
+    verify_pins(&*rig.api, Some(&pins), opts).await.unwrap();
+    let stale = verify_pins(&*rig.api, Some(&IndexMap::from([(workflow_pin("wf-2"), "3".to_owned())])), opts).await.unwrap_err();
+    assert!(stale.message().starts_with("The sub-workflow wf-2 (revision 3 → 4) changed"), "{}", stale.message());
+}
+
 #[test]
 fn a_graph_diff_names_what_changed_and_touches_what_now_runs_differently() {
     let project = json!({ "kind": "temp", "workspace": "acme", "source": { "kind": "empty" } });
@@ -137,4 +158,7 @@ fn a_refused_workflow_lists_its_problems_errors_first() {
     assert_eq!(error.message, "Bad. Fix the problems listed; list_workflow_block_types shows each block's config. Problems: error e (f): m; warning w (f): m.");
     let detail = error.detail.unwrap();
     assert_eq!((&detail["errorCount"], &detail["warningCount"], &detail["opIndex"]), (&json!(1), &json!(1), &json!(2)));
+    let refused = json!({ "error": { "code": "INVALID_INPUT", "message": "No", "inputErrors": [{ "input": "env", "message": "bad env" }, { "input": "x" }] } });
+    let detail = workflow_error(&reply(400, refused)).detail;
+    assert_eq!(json::stringify(&detail), r#"{"inputErrors":[{"message":"bad env","input":"env"}]}"#);
 }

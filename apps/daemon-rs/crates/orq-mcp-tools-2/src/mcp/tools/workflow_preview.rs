@@ -213,7 +213,13 @@ pub fn workflow_error(res: &DaemonResponse) -> ToolError {
     }
     let input_errors = sanitize_input_errors(env.get("inputErrors"));
     if !input_errors.is_empty() {
-        detail.insert("inputErrors".into(), json::to_value(&input_errors));
+        // The message first, as `sanitizeInputErrors` writes each.
+        let row = |error: WorkflowInputError| {
+            let mut row = Map::from_iter([("message".to_owned(), Value::from(error.message))]);
+            row.extend(error.input.map(|input| ("input".to_owned(), input.into())));
+            Value::Object(row)
+        };
+        detail.insert("inputErrors".into(), input_errors.into_iter().map(row).collect());
     }
     if let Some(op_index) = op_index_of(env) {
         detail.insert("opIndex".into(), op_index.into());
@@ -350,6 +356,18 @@ fn push_new(list: &mut Vec<String>, value: &str) {
     }
 }
 
+/// `members_of` a sub-workflow as the daemon answers it: a block this build cannot read costs only itself, never the call.
+fn stored_members(project: Option<&WorkflowProject>, nodes: Option<&Value>) -> WorkflowMembers {
+    let mut members = members_of(project, &[]);
+    for node in records(nodes) {
+        members.projects.extend(json::non_empty(json::get_str(node, &["projectOverride"])).map(str::to_owned));
+        if json::get_str(node, &["type"]) == Some("workflow") {
+            members.child_ids.extend(json::non_empty(json::get_str(node, &["config", "workflowId"])).map(str::to_owned));
+        }
+    }
+    members
+}
+
 async fn add_members(api: &dyn DaemonApi, union: &mut WorkflowUnion, members: &WorkflowMembers) {
     for path in &members.projects {
         match canonical_project(api, path).await {
@@ -387,7 +405,7 @@ pub async fn workflow_union(
             if !seen.insert(child_id.clone()) {
                 continue;
             }
-            let mut res = get(api, &workflow_routes::workflow(&child_id)).await?;
+            let res = get(api, &workflow_routes::workflow(&child_id)).await?;
             if res.status >= 400 {
                 // A missing child is a validation problem the card shows; anything else is a real failure.
                 if res.status != 404 {
@@ -396,14 +414,15 @@ pub async fn workflow_union(
                 union.children.push(WorkflowUnionChild { workflow_id: child_id, ..Default::default() });
                 continue;
             }
-            let child: Workflow = json::from_value(res.body.get_mut("workflow").map(Value::take).unwrap_or_default())?;
-            let members = members_of(Some(&child.project), &child.nodes);
+            let child = res.body.get("workflow").unwrap_or(&Value::Null);
+            let project: Option<WorkflowProject> = child.get("project").and_then(|project| json::from_ref(project).ok());
+            let members = stored_members(project.as_ref(), child.get("nodes"));
             union.children.push(WorkflowUnionChild {
                 workflow_id: child_id,
-                name: Some(child.name),
-                revision: Some(child.revision),
-                enabled: Some(child.enabled),
-                project: Some(child.project),
+                name: Some(text_of(child, "name")),
+                revision: json::get_int(child, &["revision"]),
+                enabled: json::get_bool(child, &["enabled"]),
+                project,
             });
             add_members(api, &mut union, &members).await;
             frontier.extend(members.child_ids);
@@ -831,13 +850,14 @@ fn stale(what: &str, via: Option<PassedBy>) -> rt::Error {
     ToolError::new("PREVIEW_STALE", message).into()
 }
 
-/// A workflow's revision now, `None` when it no longer exists.
-async fn current_revision(api: &dyn DaemonApi, id: &str) -> Result<Option<i64>> {
-    match read_workflow(api, id).await {
-        Ok(read) => Ok(Some(read.workflow.revision)),
-        Err(error) if error.downcast_ref::<ToolError>().is_some_and(|error| error.code == "WORKFLOW_NOT_FOUND") => Ok(None),
-        Err(error) => Err(error),
+/// A workflow's revision now, `None` when it no longer exists. The definition itself is not read.
+async fn current_revision(api: &dyn DaemonApi, id: &str) -> Result<Option<String>> {
+    let res = get(api, &workflow_routes::workflow(id)).await?;
+    if res.status < 400 {
+        return Ok(Some(text_of(res.body.get("workflow").unwrap_or(&Value::Null), "revision")));
     }
+    let error = workflow_error(&res);
+    if error.code == "WORKFLOW_NOT_FOUND" { Ok(None) } else { Err(error.into()) }
 }
 
 /// Re-verify a card's pins immediately before the write (§7.2): the workflow's revision, then each shown prompt's body hash. Any
@@ -850,13 +870,13 @@ pub async fn verify_pins(api: &dyn DaemonApi, pins: Option<&IndexMap<String, Str
     let parent_id = if opts.creating { None } else { opts.current.map(|current| current.id).or_else(|| workflow_pins.peek().map(|(id, _)| *id)) };
     for (id, value) in workflow_pins {
         let current = match opts.current {
-            Some(current) if current.id == id => Some(current.revision),
+            Some(current) if current.id == id => Some(current.revision.to_string()),
             _ => current_revision(api, id).await?,
         };
         let what = if Some(id) == parent_id { "The workflow".to_owned() } else { format!("The sub-workflow {id}") };
         match current {
             None if value != MISSING => return Err(stale(&what, opts.via)),
-            Some(revision) if revision.to_string() != *value => {
+            Some(revision) if revision != *value => {
                 return Err(stale(&format!("{what} (revision {value} → {revision})"), opts.via));
             }
             _ => {}

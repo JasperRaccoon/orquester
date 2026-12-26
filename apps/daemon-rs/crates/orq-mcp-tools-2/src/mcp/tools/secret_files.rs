@@ -274,7 +274,7 @@ fn vault_view(vault: &SecretVaultDetail) -> Map<String, Value> {
 }
 
 /// `result[key][…][list]`'s rows.
-fn rows_mut<'v>(value: Option<&'v mut Value>) -> impl Iterator<Item = &'v mut Map<String, Value>> {
+fn rows_mut(value: Option<&mut Value>) -> impl Iterator<Item = &mut Map<String, Value>> {
     value.and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut)
 }
 
