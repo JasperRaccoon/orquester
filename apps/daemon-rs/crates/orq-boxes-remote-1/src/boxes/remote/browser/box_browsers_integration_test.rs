@@ -448,7 +448,11 @@ async fn a_dropped_link_evicts_the_box_chromium() {
     }
     let r = rig().await;
     let created = r.manager.create(PROJECT, Some(&r.page_url)).await.unwrap();
+    // The page is up before the link drops. TS only gets that from its priming screenshot, which waits for the first navigation;
+    // here the first frame can be the blank page's.
+    let loaded = next_update(&r.manager, |summary| summary.title == "Box page");
     let (_, first) = subscribe_for_frame(&r.manager, &created.id).await;
+    loaded.await;
     let chrome = r.vm.list().remove(0);
     let leftover = r.proc(&chrome.proc_id);
 
