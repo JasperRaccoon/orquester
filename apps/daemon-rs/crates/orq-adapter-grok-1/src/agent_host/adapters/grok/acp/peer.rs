@@ -310,10 +310,15 @@ impl AcpPeer {
             return;
         };
         let peer = self.clone();
+        let reading = Rc::new(Cell::new(true));
+        let on_read_loop = reading.clone();
         rt::spawn(async move {
             let answer = handler(params.unwrap_or(Value::Null), AcpRequestContext { method, id: id.clone() }).await;
-            // JS answers no earlier than the microtask after the handler settled: lines already read are dispatched first.
-            rt::promise::after_microtasks(1).await;
+            if on_read_loop.get() {
+                // An answer that was ready at once is still written after the lines already read were dispatched, as `await` does. One that
+                // was waited for goes out when it is there: a cancel that follows its settling must not overtake it.
+                rt::promise::after_microtasks(1).await;
+            }
             match answer {
                 Ok(result) => peer.respond_result(id, result.unwrap_or_else(|| json!({}))),
                 Err(error) => peer.respond_error(
@@ -326,6 +331,7 @@ impl AcpPeer {
             }
         })
         .detach();
+        reading.set(false);
     }
 
     fn dispatch_response(&self, frame_id: Value, mut frame: Map<String, Value>) {

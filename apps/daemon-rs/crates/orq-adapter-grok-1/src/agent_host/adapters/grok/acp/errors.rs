@@ -101,6 +101,9 @@ impl ErrorClass for AcpRpcError {
         props.insert("wireMessage".into(), self.wire_message.clone().into());
         props
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["code", "data", "method", "wireMessage", "name"]
+    }
 }
 
 /// The transport died: the child exited, or the pipe closed.
@@ -127,6 +130,9 @@ impl ErrorClass for AcpTransportClosedError {
     }
     fn props(&self) -> Map<String, Value> {
         self.detail.iter().map(|detail| ("detail".to_owned(), detail.clone().into())).collect()
+    }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["detail", "name"]
     }
 }
 
