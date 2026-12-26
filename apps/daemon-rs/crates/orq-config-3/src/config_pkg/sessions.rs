@@ -284,7 +284,7 @@ pub struct ChatUsageLimitActionRecord {
 
 /// A limited chat's usage-limit recovery state on its tab record. Mirrors `ChatUsageLimitState` in `@orquester/api`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ChatUsageLimitRecord {
     pub notice_id: String,
     pub turn_id: Option<String>,
@@ -307,11 +307,18 @@ pub struct ChatUsageLimitRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(ChatUsageLimitRecord: [
+    "noticeId", "turnId", "detectedAt", "limitedAt", "resetAt", "accountId", "parked", "autoResume", "resumeAt", "userCancelled", "message",
+    "kind", "action",
+]);
 
 /// The chat moved accounts after a usage limit. Mirrors `ChatLimitFailover` in `@orquester/api`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ChatLimitFailoverRecord {
     pub from_account_id: String,
     pub to_account_id: String,
@@ -320,13 +327,16 @@ pub struct ChatLimitFailoverRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(ChatLimitFailoverRecord: ["fromAccountId", "toAccountId", "at", "automatic"]);
 
 /// A busy account switch in flight on the chat. Mirrors `ChatBusySwitchState` in `@orquester/api`: persisted before each step,
 /// so a restarted daemon finishes it, and the fence that refuses other turns while it stands. A block without its identity,
 /// target, start or step is dropped, never the record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ChatBusySwitchRecord {
     pub command_id: String,
     pub from_account_id: String,
@@ -341,7 +351,10 @@ pub struct ChatBusySwitchRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(ChatBusySwitchRecord: ["commandId", "fromAccountId", "toAccountId", "startedAt", "step", "goal", "nonce"]);
 
 /// `ScheduledPromptRecord["attachments"][number]`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -376,7 +389,7 @@ pub struct ScheduledPromptModelRecord {
 /// A prompt scheduled to be sent into the chat. Mirrors `ScheduledPrompt` in `@orquester/api`. The turn's nested parts were
 /// checked when the prompt was scheduled and are kept as written.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ScheduledPromptRecord {
     pub id: String,
     pub created_at: String,
@@ -398,12 +411,18 @@ pub struct ScheduledPromptRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(ScheduledPromptRecord: [
+    "id", "createdAt", "sendAt", "input", "attachments", "context", "interactionMode", "modelSelection", "state", "error", "attempts",
+]);
 
 /// The agent-chat block on a tab record. The agent host is the source of truth for thread state, so this holds just enough to
 /// re-bind the tab to its thread after a restart.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SessionChatRecord {
     /// Equals the session id; kept explicit for clarity.
     pub thread_id: String,
@@ -442,7 +461,14 @@ pub struct SessionChatRecord {
     /// Prompts scheduled to be sent into the chat, in send order, so a restart re-arms them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scheduled_prompts: Option<Vec<ScheduledPromptRecord>>,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(SessionChatRecord: [
+    "threadId", "accountId", "home", "lastSeq", "forkFingerprint", "forkUnconfirmed", "createUnconfirmed", "profileId", "unattended",
+    "usageLimit", "limitFailover", "accountSwitch", "scheduledPrompts",
+]);
 
 /// The automated workflow run that started a chat tab. Mirrors `WorkflowSessionOwner` in `@orquester/api`. Its `kind`
 /// (`"workflow"`) is the tag of `SessionOwnerRecord`.
@@ -520,15 +546,15 @@ pub struct SessionRecord {
     pub kind: SessionRecordKind,
     pub cwd: String,
     pub created_at: String,
-    /// Managed agent account the session was launched under (the EFFECTIVE resolved id), if any. Persisted so a restart's
-    /// reattach keeps the account pin: the idle-account refresher must not rotate a live account's single-use refresh token.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub account_id: Option<String>,
     /// Last known PTY size, so a restart reattaches each session at its real size instead of the 80×24 default.
     #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub cols: Option<i64>,
     #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub rows: Option<i64>,
+    /// Managed agent account the session was launched under (the EFFECTIVE resolved id), if any. Persisted so a restart's
+    /// reattach keeps the account pin: the idle-account refresher must not rotate a live account's single-use refresh token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
     /// Agent-chat tabs only. A bad chat block drops that ONE session, never the index (`parse_sessions_config`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<SessionChatRecord>,

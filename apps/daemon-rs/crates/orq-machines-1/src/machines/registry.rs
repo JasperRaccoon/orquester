@@ -484,6 +484,7 @@ impl MachineRegistry {
             if link_of.contains_key(&box_id) {
                 // A second record naming the same box keeps its policy but not the link.
                 record.byo_box_id = None;
+                record.note_keys();
                 changed = true;
                 continue;
             }
@@ -918,6 +919,7 @@ fn linked_box(record: &StoredMachine) -> Option<&str> {
 fn forget(records: &mut IndexMap<String, StoredMachine>, id: &str) {
     let Some(record) = records.get_mut(id) else { return };
     *record = StoredMachine { visibility: None, capabilities: None, byo_box_id: None, updated_at: None, ..std::mem::take(record) };
+    record.note_keys();
     if !id.starts_with(TAILNET_MACHINE_ID_PREFIX) || *record == StoredMachine::default() {
         records.shift_remove(id);
     }
@@ -930,18 +932,12 @@ fn moved(from_box: Option<StoredMachine>, at_peer: Option<StoredMachine>, box_id
     };
     let peer_wins = owner_set(at_peer.as_ref()) >= owner_set(from_box.as_ref()) && at_peer.as_ref().is_some_and(|record| record.visibility.is_some());
     let (winner, loser) = if peer_wins { (at_peer, from_box) } else { (from_box, at_peer) };
-    let (winner, loser) = (winner.unwrap_or_default(), loser.unwrap_or_default());
-    let mut extra = loser.extra;
-    extra.extend(winner.extra);
-    StoredMachine {
-        visibility: winner.visibility.or(loser.visibility),
-        capabilities: winner.capabilities.or(loser.capabilities),
-        ssh: winner.ssh.or(loser.ssh),
-        byo_box_id: Some(box_id.to_owned()),
-        wol: winner.wol.or(loser.wol),
-        updated_at: winner.updated_at.or(loser.updated_at),
-        extra,
-    }
+    // `{ ...loser, ...winner, byoBoxId }`.
+    let keys = |record: Option<StoredMachine>| record.and_then(|record| serde_json::to_value(record).ok()).and_then(|record| record.as_object().cloned());
+    let mut record = keys(loser).unwrap_or_default();
+    record.extend(keys(winner).unwrap_or_default());
+    record.insert("byoBoxId".into(), box_id.into());
+    serde_json::from_value(record.into()).expect("two records' keys make a record")
 }
 fn stored_capabilities(capabilities: MachineCapabilities) -> StoredMachineCapabilities {
     let MachineCapabilities { devices, commands, chats } = capabilities;

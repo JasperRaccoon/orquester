@@ -194,7 +194,7 @@ pub struct ChatUsageLimitAction {
 /// A limited chat's recovery state (`SessionSummary.usageLimit`). Persisted on the tab record (`sessions.json`), so a daemon
 /// restart rebuilds the schedule; null when the chat is not limited.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ChatUsageLimitState {
     /// The failure row the limit was read from ([`ThreadUsageLimitNotice::activity_id`]).
     #[serde(default, deserialize_with = "lenient")]
@@ -232,7 +232,14 @@ pub struct ChatUsageLimitState {
     /// Absent: a usage limit. `Overloaded`: `reset_at` is when the retry is due, not an account reset.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub kind: Option<UsageLimitKind>,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(ChatUsageLimitState: [
+    "noticeId", "turnId", "detectedAt", "limitedAt", "resetAt", "accountId", "parked", "autoResume", "resumeAt", "userCancelled", "message",
+    "kind", "action",
+]);
 
 /// The chat moved to another account after a usage limit (`SessionSummary.limitFailover`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

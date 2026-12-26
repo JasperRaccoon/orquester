@@ -116,6 +116,8 @@ impl MachinePolicyStore {
         if !mutate(&mut next) {
             return Ok(());
         }
+        // The file is written from copies: the records learn here where their new keys stand.
+        next.values().for_each(StoredMachine::note_keys);
         {
             let mut file = self.file.borrow_mut();
             // A record now readable under an id replaces the unreadable one kept there.

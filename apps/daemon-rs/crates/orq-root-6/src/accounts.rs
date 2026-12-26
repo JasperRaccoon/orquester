@@ -631,6 +631,7 @@ impl AccountsService {
             key_upload_pending: truthy(&upload.manual_url).map(|_| true),
             token: Some(new.token),
             created_at: rt::date::now_iso(),
+            key_order: Default::default(),
         };
         let mut config = self.read().await?;
         config.accounts.push(account.clone());
@@ -729,6 +730,7 @@ impl AccountsService {
             return Err(AccountError::new(404, "Account not found.").into());
         };
         stored.token = Some(trimmed.to_owned());
+        stored.note_keys();
         if let Some(token_expires_at) = json::non_empty(token_expires_at) {
             stored.token_expires_at = Some(token_expires_at.to_owned());
         }

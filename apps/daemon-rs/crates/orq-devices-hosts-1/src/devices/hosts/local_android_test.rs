@@ -136,6 +136,7 @@ fn lease(id: &str, device_id: &str) -> StoredDeviceLease {
         screen: None,
         stream: None,
         extra: Map::new(),
+        key_order: Default::default(),
     }
 }
 

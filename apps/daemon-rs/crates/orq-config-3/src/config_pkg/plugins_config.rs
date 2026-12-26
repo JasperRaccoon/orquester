@@ -79,7 +79,7 @@ pub struct PluginLastError {
 
 /// One engine's installed versions and update-check record.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct PluginEngineVersions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current: Option<PluginInstalledVersion>,
@@ -95,7 +95,10 @@ pub struct PluginEngineVersions {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(PluginEngineVersions: ["previous", "current", "skippedVersion", "lastCheckAt", "lastError"]);
 
 string_enum! {
     /// An engine "Better TS Typecheck" can run (`TsCheckerEngine` in `@orquester/api`).
@@ -110,7 +113,7 @@ pub const TS_CHECKER_ENGINE_IDS: &[StoredTsCheckerEngine] = StoredTsCheckerEngin
 /// The plugin's own record. For ts-rust the top-level version fields are tsc-rs's (as every older build wrote them) and
 /// `tsrs` holds tsrs's.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct PluginState {
     /// The plugin's on/off for the whole server; absent is off.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -143,7 +146,13 @@ pub struct PluginState {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(PluginState: [
+    "engine", "enabled", "enabledWorkspaces", "tsrs", "previous", "current", "skippedVersion", "lastCheckAt", "lastError", "settings",
+]);
 
 /// `plugins.json`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]

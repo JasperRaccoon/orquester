@@ -48,7 +48,7 @@ fn repo_key_if_readable<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option
 /// the prompt, except where a default would open a gate: a `projectPath` of another kind is no global prompt, and unreadable
 /// `usedByWorkflows` / `usesUnknown` are not "no workflow uses it".
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SavedPrompt {
     #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
@@ -98,12 +98,19 @@ pub struct SavedPrompt {
     /// workflow-referenced prompt. Absent when the uses are known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uses_unknown: Option<bool>,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(SavedPrompt: [
+    "id", "title", "description", "body", "tags", "projectPath", "repoKey", "pinned", "createdAt", "updatedAt", "lastUsedAt", "useCount",
+    "createdBy", "usedByWorkflows", "usesUnknown",
+]);
 impl From<SavedPromptRecord> for SavedPrompt {
     /// The stored record as TS casts it. Unknown keys (a stored `usedByWorkflows` included) stay in `extra`.
     fn from(record: SavedPromptRecord) -> Self {
         let SavedPromptRecord {
-            id, title, description, body, tags, project_path, repo_key, pinned, created_at, updated_at, last_used_at, use_count, created_by, extra,
+            id, title, description, body, tags, project_path, repo_key, pinned, created_at, updated_at, last_used_at, use_count, created_by, extra, key_order,
         } = record;
         Self {
             id,
@@ -122,6 +129,7 @@ impl From<SavedPromptRecord> for SavedPrompt {
             extra,
             used_by_workflows: None,
             uses_unknown: None,
+            key_order,
         }
     }
 }
@@ -129,7 +137,7 @@ impl From<SavedPrompt> for SavedPromptRecord {
     /// The record to store: without the list-row fields.
     fn from(prompt: SavedPrompt) -> Self {
         let SavedPrompt {
-            id, title, description, body, tags, project_path, repo_key, pinned, created_at, updated_at, last_used_at, use_count, created_by, extra, ..
+            id, title, description, body, tags, project_path, repo_key, pinned, created_at, updated_at, last_used_at, use_count, created_by, extra, key_order, ..
         } = prompt;
         Self {
             id,
@@ -146,6 +154,7 @@ impl From<SavedPrompt> for SavedPromptRecord {
             use_count,
             created_by: created_by.map(Into::into),
             extra,
+            key_order,
         }
     }
 }

@@ -44,7 +44,7 @@ zod::schema! {
 
 /// One host generation in the registry file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct AgentHostRegistryEntry {
     #[serde(with = "rt::serde_ext::int")]
     pub generation: i64,
@@ -58,7 +58,10 @@ pub struct AgentHostRegistryEntry {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(AgentHostRegistryEntry: ["generation", "role", "retiringSince", "ownedThreadIds", "socket", "tokenPath", "tmuxSession"]);
 
 /// The registry file (`AGENT_HOST_REGISTRY_SCHEMA`).
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -411,7 +414,7 @@ zod::schema! {
 
 /// `fork-handoff.json`: the conversation a transcript-handoff fork owes its provider with the first message.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ForkHandoffRecord {
     /// Always 1.
     #[serde(with = "rt::serde_ext::int")]
@@ -426,7 +429,10 @@ pub struct ForkHandoffRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(ForkHandoffRecord: ["version", "parentThreadId", "transcript", "createdAt", "deliveredTurnId"]);
 
 /// The handoff, or `None` for anything that does not read: the fork then runs without it, which the host reports.
 pub fn parse_fork_handoff(value: &Value) -> Option<ForkHandoffRecord> {

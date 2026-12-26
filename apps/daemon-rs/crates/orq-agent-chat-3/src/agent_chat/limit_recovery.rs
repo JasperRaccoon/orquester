@@ -55,7 +55,7 @@ use rt::console::{Logger, inspect_fields};
 use rt::date::{self, Date};
 use rt::events::Subscription;
 use rt::promise::{Deferred, Promise};
-use rt::{Error, ErrorClass, LocalBoxFuture, Result, json, str16};
+use rt::{Error, ErrorClass, KeyOrder, LocalBoxFuture, Result, json, str16};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -535,6 +535,7 @@ impl ChatLimitRecovery {
             message: Some(notice.message.clone()).filter(|message| !message.is_empty()),
             action: None,
             kind: None,
+            key_order: KeyOrder::default(),
         };
         self.opts.chat.set_usage_limit(id, Some(state.clone()));
 
@@ -596,6 +597,9 @@ impl ChatLimitRecovery {
             message: Some(notice.message.clone()).filter(|message| !message.is_empty()),
             action: None,
             kind: Some(UsageLimitKind::Overloaded),
+            key_order: KeyOrder::of(&[
+                "noticeId", "turnId", "detectedAt", "limitedAt", "resetAt", "accountId", "parked", "autoResume", "resumeAt", "kind", "message",
+            ]),
         };
         self.opts.chat.set_usage_limit(id, Some(state.clone()));
         if state.auto_resume == ChatAutoResumeStatus::Armed {

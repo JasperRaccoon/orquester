@@ -241,7 +241,7 @@ async fn exists(path: &str) -> bool {
     fs::stat(path).await.is_ok()
 }
 fn entry(generation: i64, role: AgentHostRole) -> AgentHostRegistryEntry {
-    AgentHostRegistryEntry { generation, role, retiring_since: None, owned_thread_ids: None, extra: Map::new() }
+    AgentHostRegistryEntry { generation, role, retiring_since: None, owned_thread_ids: None, extra: Map::new(), key_order: Default::default() }
 }
 fn retiring_entry(generation: i64, since: i64, owned: &[&str]) -> AgentHostRegistryEntry {
     AgentHostRegistryEntry {
@@ -699,7 +699,10 @@ async fn daemon_restart_every_recorded_host_is_adopted_in_its_role_and_orphaned_
     h.seed(retiring_host(0, "t-a"));
     let entries = vec![
         // Released t-b while no daemon watched.
-        retiring_entry(0, now_ms() - 60_000, &["t-a", "t-b"]),
+        AgentHostRegistryEntry {
+            extra: Map::from_iter([("socket".to_owned(), "s".into())]),
+            ..retiring_entry(0, now_ms() - 60_000, &["t-a", "t-b"])
+        },
         entry(1, AgentHostRole::Primary),
         // Died while no daemon watched.
         retiring_entry(2, now_ms() - 60_000, &["t-c"]),
@@ -712,6 +715,11 @@ async fn daemon_restart_every_recorded_host_is_adopted_in_its_role_and_orphaned_
     assert_eq!(h.routed("t-a").await, Some(0));
     assert_eq!(h.adopted(), pairs(&[(1, "t-b"), (1, "t-c")]));
     assert_eq!(h.recorded().await, [(0, AgentHostRole::Retiring), (1, AgentHostRole::Primary)]);
+    // A recorded host's entry is `{ ...kept, generation, ...fields, socket, … }`, `kept` without those fields.
+    let written = rt::json::parse(&fs::read_file_to_string(&h.registry_path()).await.unwrap()).unwrap();
+    let host = written["hosts"].as_array().unwrap().iter().find(|host| host["generation"] == 0).unwrap();
+    let keys: Vec<&str> = host.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys.join(" "), "generation socket role retiringSince ownedThreadIds tokenPath tmuxSession");
     h.cleanup().await;
 }
 

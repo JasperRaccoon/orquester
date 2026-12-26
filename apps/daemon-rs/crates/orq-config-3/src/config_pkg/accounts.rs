@@ -177,7 +177,7 @@ fn migrate_legacy_account(value: Val) -> Val {
 
 /// A connected git-hosting account.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct Account {
     pub id: String,
     /// User-facing label (e.g. "work", "personal").
@@ -224,7 +224,14 @@ pub struct Account {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
     pub created_at: String,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(Account: [
+    "id", "label", "provider", "login", "loginRef", "email", "baseUrl", "caCertPath", "sshHost", "tokenExpiresAt", "gitName", "gitEmail",
+    "publicKey", "keyPath", "remoteKeyId", "keyUploadPending", "token", "createdAt",
+]);
 
 /// `accounts.json`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]

@@ -755,7 +755,7 @@ pub struct StoredDeviceLeaseStream {
 /// One live lease. `platform`, `state`, `controller` and `opened_by` stay plain strings so a newer build's values survive;
 /// `device_id` is `None` while the host has not assigned one yet (an iOS simulator being created, an emulator still being placed).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct StoredDeviceLease {
     pub id: String,
     pub thread_id: String,
@@ -779,7 +779,14 @@ pub struct StoredDeviceLease {
     /// Keys this build does not know.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(StoredDeviceLease: [
+    "id", "threadId", "hostId", "deviceId", "platform", "profile", "name", "osVersion", "state", "controller", "openedBy", "createdAt",
+    "lastUsedAt", "screen", "stream", "error",
+]);
 
 /// A read `device-leases.json`, with everything this build cannot use kept VERBATIM.
 #[derive(Clone, Debug, PartialEq)]

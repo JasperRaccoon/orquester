@@ -341,6 +341,7 @@ impl RepoIdentitiesService {
         if removed {
             self.records.borrow_mut().shift_remove(repo_key);
         } else {
+            next.note_keys();
             self.records.borrow_mut().insert(repo_key.to_owned(), next.clone());
         }
         let written = self.persist().await;

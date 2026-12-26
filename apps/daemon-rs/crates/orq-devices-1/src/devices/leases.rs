@@ -161,6 +161,7 @@ pub fn new_lease(input: NewLease) -> StoredDeviceLease {
         screen: None,
         stream: None,
         extra: Map::new(),
+        key_order: Default::default(),
     }
 }
 
@@ -168,6 +169,7 @@ pub fn new_lease(input: NewLease) -> StoredDeviceLease {
 pub fn lease_booted(lease: &StoredDeviceLease, boot: &DeviceBootResult, now: &str) -> StoredDeviceLease {
     let mut next = lease.clone();
     next.error = None;
+    next.note_keys();
     next.device_id = Some(boot.device_id.clone());
     if !boot.name.is_empty() {
         next.name = boot.name.clone();

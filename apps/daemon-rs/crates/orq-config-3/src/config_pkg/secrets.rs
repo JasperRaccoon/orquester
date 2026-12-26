@@ -70,7 +70,7 @@ zod::schema! {
 /// One command the owner allowed to receive the secret: run on `machine_id` (`None`: the Orquester host) with exactly this command line, or,
 /// with `*` in it, any command the pattern matches (`secretCommandMatches`, `@orquester/api`).
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct StoredSecretAllowedCommand {
     pub id: String,
     pub command: String,
@@ -96,7 +96,13 @@ pub struct StoredSecretAllowedCommand {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(StoredSecretAllowedCommand: [
+    "id", "command", "machineId", "cwd", "envNames", "exact", "projectPath", "createdAt", "source", "lastUsedAt",
+]);
 
 /// One named secret.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]

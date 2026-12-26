@@ -586,6 +586,7 @@ impl Core {
                         created_at,
                         delivered_turn_id: None,
                         extra: Default::default(),
+                        key_order: Default::default(),
                     };
                     core.fork_handoffs.save(&thread_id, &record).await?;
                 }

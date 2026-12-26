@@ -72,7 +72,7 @@ zod::schema! {
 
 /// A grant as stored (`AGENT_TOOL_GRANT_RECORD_SCHEMA`).
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct AgentToolGrantRecord {
     pub id: String,
     pub family: String,
@@ -94,7 +94,13 @@ pub struct AgentToolGrantRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(AgentToolGrantRecord: [
+    "id", "family", "scope", "projectPath", "threadId", "targetProjectPath", "workflowIds", "createdAt", "lastUsedAt",
+]);
 
 /// A read `agent-tools.json`. Not serialised as is: `serialize_agent_tools_file`.
 #[derive(Clone, Debug, PartialEq)]

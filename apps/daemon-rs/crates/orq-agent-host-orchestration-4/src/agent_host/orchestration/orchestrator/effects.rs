@@ -155,6 +155,7 @@ impl Core {
 
     /// Keep the handoff record (delivered or owed again) in memory and on disk. A failed write is logged.
     pub(crate) async fn save_fork_handoff(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, record: ForkHandoffRecord) {
+        record.note_keys();
         *runtime.fork_handoff.borrow_mut() = Some(Some(record.clone()));
         if let Err(error) = self.fork_handoffs.save(&runtime.id, &record).await {
             self.logger.warn(&format!("agent-host: could not record the fork handoff of {}", runtime.id), Some((&error).into()));

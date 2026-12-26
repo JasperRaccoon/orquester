@@ -128,3 +128,6 @@ mod usage_prefs_migrate_test;
 #[cfg(test)]
 #[path = "usage_pricing_test.rs"]
 mod usage_pricing_test;
+#[cfg(test)]
+#[path = "written_order_test.rs"]
+mod written_order_test;

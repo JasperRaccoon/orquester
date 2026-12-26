@@ -164,7 +164,7 @@ zod::schema! {
 /// Per-machine SSH overrides for "Pair over SSH". Absent fields use the host's SSH setup (`~/.ssh/config`, default key
 /// `~/.ssh/id_ed25519`).
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct StoredMachineSsh {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
@@ -179,7 +179,10 @@ pub struct StoredMachineSsh {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(StoredMachineSsh: ["user", "port", "identityFile", "alias"]);
 
 /// One wired NIC as `orq-agent` last reported it (box protocol `BoxNic`), for Wake-on-LAN.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -230,7 +233,7 @@ pub struct StoredMachineCapabilities {
 
 /// One machine's record, keyed by machine id in `MachinesFile::machines`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct StoredMachine {
     /// A plain string: read it through `resolve_machine_policy`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -250,7 +253,10 @@ pub struct StoredMachine {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(StoredMachine: ["visibility", "capabilities", "ssh", "byoBoxId", "wol", "updatedAt"]);
 
 /// A read `machines.json`, with everything this build cannot use kept verbatim. Not serialised as is: `serialize_machines_file`.
 #[derive(Clone, Debug, PartialEq)]

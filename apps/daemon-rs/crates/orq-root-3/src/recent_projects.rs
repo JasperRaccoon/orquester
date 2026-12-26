@@ -209,7 +209,7 @@ impl RecentProjectsService {
             let count = entries.iter().find(|entry| entry.path == path).map_or(0, |entry| entry.interaction_count);
             entries.retain(|entry| entry.path != path);
             let DescribedProject { name, workspace } = described;
-            let record = RecentProject { name, workspace, path, last_interacted_at: date::now_iso(), interaction_count: count + 1 };
+            let record = RecentProject { name, workspace, path, last_interacted_at: date::now_iso(), interaction_count: count + 1, key_order: Default::default() };
             let recorded = summary_of(&record, None);
             entries.insert(0, record);
             entries.truncate(MAX_RECENT_PROJECTS);

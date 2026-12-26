@@ -431,6 +431,7 @@ impl ChatScheduledPrompts {
                 self.update(session_id, &prompt.id, |prompt| {
                     prompt.state = ScheduledPromptState::Failed;
                     prompt.error = Some(message.clone());
+                    prompt.origin = prompt.origin.then("error");
                     prompt.attempts = prompt.attempts.saturating_add(1);
                 });
                 // The others still go out: this one waits for the user.
@@ -643,7 +644,7 @@ fn parse_create(body: &Value, now: i64) -> Result<ScheduledPrompt> {
         state: ScheduledPromptState::Scheduled,
         error: None,
         attempts: 0,
-        origin: rt::Origin::new(),
+        origin: rt::Origin::ordered(&["id", "sendAt", "input", "attachments", "context", "interactionMode", "modelSelection", "createdAt", "state", "attempts"]),
     })
 }
 

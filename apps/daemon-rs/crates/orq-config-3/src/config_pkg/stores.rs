@@ -223,7 +223,7 @@ pub struct DesktopBoxRecord {
 
 /// One desktop (the output of `DESKTOP_RECORD_SCHEMA`; `serialize_desktops_file` writes it back).
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct DesktopRecord {
     pub id: String,
     /// The project path as the client spells it (the UI's project key, like sessions and browsers).
@@ -256,7 +256,14 @@ pub struct DesktopRecord {
     /// The `apps` entries this build cannot read, as found; written back among `apps`.
     #[serde(default)]
     pub rejected_apps: Vec<Value>,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(DesktopRecord: [
+    "id", "projectPath", "projectRealPath", "title", "order", "createdAt", "display", "size", "renderThreads", "socketDir", "audio", "video",
+    "box", "apps",
+]);
 
 /// One entry of a project's recent launches.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -462,7 +469,7 @@ zod::schema! {
 
 /// One recently used project.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct RecentProject {
     /// Owning workspace directory name.
     pub workspace: String,
@@ -474,7 +481,10 @@ pub struct RecentProject {
     pub last_interacted_at: String,
     #[serde(with = "rt::serde_ext::int")]
     pub interaction_count: i64,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(RecentProject: ["workspace", "name", "path", "lastInteractedAt", "interactionCount"]);
 
 /// `recent-projects.json`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -566,7 +576,7 @@ pub struct SavedPromptCreatedByRecord {
 
 /// One stored prompt.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SavedPromptRecord {
     pub id: String,
     pub title: String,
@@ -590,7 +600,14 @@ pub struct SavedPromptRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(SavedPromptRecord: [
+    "id", "title", "description", "body", "tags", "projectPath", "repoKey", "pinned", "createdAt", "updatedAt", "lastUsedAt", "useCount",
+    "createdBy",
+]);
 
 /// The library as clients of the store see it.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]

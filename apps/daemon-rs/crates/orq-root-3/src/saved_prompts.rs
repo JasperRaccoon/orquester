@@ -330,6 +330,7 @@ impl SavedPromptsService {
             extra: Map::new(),
             used_by_workflows: None,
             uses_unknown: None,
+            key_order: Default::default(),
         };
         Ok(self.store(prompt).await)
     }
@@ -543,6 +544,7 @@ impl SavedPromptsService {
                 extra: Map::new(),
                 used_by_workflows: None,
                 uses_unknown: None,
+                key_order: Default::default(),
             };
             self.prompts.borrow_mut().insert(prompt.id.clone(), prompt);
         }

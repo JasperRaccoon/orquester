@@ -20,6 +20,7 @@ use orq_config_3::config_pkg::{
     SessionRecordKind,
 };
 use orq_root_6::sessions::{SessionClosed, SessionLifecycle};
+use rt::json::{Map, Value};
 use rt::{ErrorClass, Result, str16};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -153,6 +154,7 @@ impl ChatSessionManager {
             if !change(session) {
                 return None;
             }
+            session.chat.note_keys();
             session.summary.clone()
         };
         self.lifecycle.updated.emit(&summary);
@@ -358,7 +360,7 @@ impl ChatSessionManager {
 
     /// The chat's usage-limit recovery state (`SessionSummary.usage_limit`), or `None` when it is not limited.
     pub fn usage_limit_of(&self, id: &str) -> Option<ChatUsageLimitState> {
-        mirrored(self.sessions.borrow().get(id)?.chat.usage_limit.as_ref()?)
+        public_usage_limit(self.sessions.borrow().get(id)?.chat.usage_limit.as_ref()?)
     }
 
     /// Set (or clear, `None`) the chat's usage-limit recovery state: persisted on the tab record and published with an explicit `null` when
@@ -366,14 +368,11 @@ impl ChatSessionManager {
     pub fn set_usage_limit(&self, id: &str, state: Option<ChatUsageLimitState>) -> Option<SessionSummary> {
         self.update(id, true, |session| {
             let before = session.chat.usage_limit.as_ref();
-            let next = state.as_ref().and_then(mirrored::<ChatUsageLimitRecord>).map(|next| ChatUsageLimitRecord {
-                extra: before.map(|before| before.extra.clone()).unwrap_or_default(),
-                ..next
-            });
-            if before == next.as_ref() {
+            let next = state.as_ref().and_then(|state| with_unknown_fields(before.map(|before| before.extra.clone()), state));
+            if same_json(&before, &next.as_ref()) {
                 return false;
             }
-            session.summary.usage_limit = Some(next.as_ref().and_then(mirrored));
+            session.summary.usage_limit = Some(next.as_ref().and_then(public_usage_limit));
             session.chat.usage_limit = next;
             true
         })
@@ -388,11 +387,8 @@ impl ChatSessionManager {
     pub fn set_limit_failover(&self, id: &str, failover: Option<ChatLimitFailover>) -> Option<SessionSummary> {
         self.update(id, true, |session| {
             let before = session.chat.limit_failover.as_ref();
-            let next = failover.as_ref().and_then(mirrored::<ChatLimitFailoverRecord>).map(|next| ChatLimitFailoverRecord {
-                extra: before.map(|before| before.extra.clone()).unwrap_or_default(),
-                ..next
-            });
-            if before == next.as_ref() {
+            let next = failover.as_ref().and_then(|failover| with_unknown_fields(before.map(|before| before.extra.clone()), failover));
+            if same_json(&before, &next.as_ref()) {
                 return false;
             }
             session.summary.limit_failover = Some(next.as_ref().and_then(mirrored));
@@ -417,14 +413,19 @@ impl ChatSessionManager {
         self.update(id, true, |session| {
             let before = session.chat.account_switch.as_ref();
             let next = state.as_ref().and_then(|state| {
-                let next = mirrored::<ChatBusySwitchRecord>(&state.state)?;
-                Some(ChatBusySwitchRecord {
-                    nonce: state.nonce.clone().or_else(|| before.and_then(|before| before.nonce.clone())),
-                    extra: before.map(|before| before.extra.clone()).unwrap_or_default(),
-                    ..next
-                })
+                // The nonce is none of `ChatBusySwitchState`'s own keys: a rewrite keeps the stored one, before the state's.
+                let kept = before.map(|before| {
+                    let mut kept = before.extra.clone();
+                    if let Some(nonce) = &before.nonce {
+                        kept.insert("nonce".into(), nonce.as_str().into());
+                    }
+                    kept
+                });
+                let mut next: ChatBusySwitchRecord = with_unknown_fields(kept, &state.state)?;
+                next.nonce = state.nonce.clone().or(next.nonce);
+                Some(next)
             });
-            if before == next.as_ref() {
+            if same_json(&before, &next.as_ref()) {
                 return false;
             }
             session.summary.account_switch = Some(next.as_ref().and_then(mirrored));
@@ -437,7 +438,7 @@ impl ChatSessionManager {
     pub fn scheduled_prompts_of(&self, id: &str) -> Vec<ScheduledPrompt> {
         let sessions = self.sessions.borrow();
         let records = sessions.get(id).and_then(|session| session.chat.scheduled_prompts.as_deref()).unwrap_or_default();
-        records.iter().filter_map(mirrored).collect()
+        records.iter().filter_map(public_scheduled_prompt).collect()
     }
 
     /// Replace the chat's scheduled prompts: persisted on the tab record, each keeping the unknown fields its stored record had, and published
@@ -449,11 +450,10 @@ impl ChatSessionManager {
                 .iter()
                 .filter_map(|prompt| {
                     let previous = before.iter().rfind(|record| record.id == prompt.id);
-                    let extra = previous.map(|record| record.extra.clone()).unwrap_or_default();
-                    Some(ScheduledPromptRecord { extra, ..mirrored(prompt)? })
+                    with_unknown_fields(previous.map(|record| record.extra.clone()), prompt)
                 })
                 .collect();
-            if before == next {
+            if same_json(&before, &next.as_slice()) {
                 return false;
             }
             session.summary.scheduled_prompts = Some(prompt_views(&next));
@@ -602,7 +602,7 @@ impl ChatSessionManager {
                 // A fork or a create whose host answer never came: still being reconciled.
                 chat_pending: (chat.fork_unconfirmed == Some(true) || chat.create_unconfirmed == Some(true)).then_some(true),
                 profile_id: Some(chat.profile_id.clone()),
-                usage_limit: chat.usage_limit.as_ref().map(mirrored),
+                usage_limit: chat.usage_limit.as_ref().map(public_usage_limit),
                 limit_failover: chat.limit_failover.as_ref().map(mirrored),
                 account_switch: chat.account_switch.as_ref().map(mirrored),
                 scheduled_prompts: prompts.map(|prompts| prompt_views(prompts)),
@@ -628,9 +628,35 @@ fn mirrored<T: DeserializeOwned>(value: &impl Serialize) -> Option<T> {
     rt::json::from_value(rt::json::to_value(value)).ok()
 }
 
+/// The stored block's own fields in their usual order: those a caller adds come last.
+fn public_usage_limit(record: &ChatUsageLimitRecord) -> Option<ChatUsageLimitState> {
+    let state = ChatUsageLimitState { key_order: Default::default(), ..mirrored(record)? };
+    state.note_keys();
+    Some(state)
+}
+
+/// A stored prompt's own fields, in their usual order.
+fn public_scheduled_prompt(record: &ScheduledPromptRecord) -> Option<ScheduledPrompt> {
+    Some(ScheduledPrompt { origin: Default::default(), ..mirrored(record)? })
+}
+
+/// `next` behind the fields this build does not know of what it replaces (AGENTS.md: preserve unknown fields).
+fn with_unknown_fields<T: DeserializeOwned>(kept: Option<Map<String, Value>>, next: &impl Serialize) -> Option<T> {
+    let mut record = kept.unwrap_or_default();
+    if let Value::Object(next) = rt::json::to_value(next) {
+        record.extend(next);
+    }
+    rt::json::from_value(record.into()).ok()
+}
+
+/// TS compares the text, so the keys' order too.
+fn same_json(a: &impl Serialize, b: &impl Serialize) -> bool {
+    rt::json::stringify(a) == rt::json::stringify(b)
+}
+
 /// The stored prompts as the summary shows them.
 fn prompt_views(records: &[ScheduledPromptRecord]) -> Vec<ScheduledPromptView> {
-    records.iter().filter_map(mirrored).map(|prompt: ScheduledPrompt| scheduled_prompt_view(&prompt)).collect()
+    records.iter().filter_map(public_scheduled_prompt).map(|prompt| scheduled_prompt_view(&prompt)).collect()
 }
 
 /// Only the derived §6.4 fields are compared: never `activity`, which is derived from them.

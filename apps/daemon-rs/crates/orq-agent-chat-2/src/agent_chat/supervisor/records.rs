@@ -62,6 +62,10 @@ impl AgentHostSupervisor {
                 retiring_since: retiring.map(|(since, _)| Some(iso(since))),
                 owned_thread_ids: retiring.map(|(_, owned)| sorted(owned)),
                 extra,
+                // `{ ...kept, generation, ...fields }`: `kept` is without the three keys of `fields`.
+                key_order: recorded
+                    .map(|entry| entry.key_order.without(&["role", "retiringSince", "ownedThreadIds"]))
+                    .unwrap_or_default(),
             }
         };
         let primary = self.primary_generation.get();
@@ -138,6 +142,7 @@ impl AgentHostSupervisor {
                 retiring_since: retiring.then_some(None),
                 owned_thread_ids: health.owned_thread_ids.filter(|_| retiring),
                 extra: Map::new(),
+                key_order: Default::default(),
             });
         }
         if !unaccounted.is_empty() {

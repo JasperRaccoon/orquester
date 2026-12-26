@@ -419,7 +419,13 @@ impl DesktopManager {
             let manager = this.clone();
             store.set_snapshot(Rc::new(move || {
                 let Some(this) = manager.upgrade() else { return DesktopsSnapshot::default() };
-                let desktops = this.desktops.borrow().values().map(|desk| desk.record.borrow().clone()).collect();
+                let desktops = this.desktops.borrow();
+                let copy = |desk: &Rc<Runtime>| {
+                    let record = desk.record.borrow();
+                    record.note_keys();
+                    record.clone()
+                };
+                let desktops = desktops.values().map(copy).collect();
                 DesktopsSnapshot { desktops, recent: this.recent.borrow().clone() }
             }));
             let boxes_subscription = options.boxes.as_ref().map(|boxes| {

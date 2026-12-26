@@ -103,7 +103,7 @@ pub enum RepoIdentityIconRecord {
 
 /// One stored identity.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct RepoIdentityRecord {
     pub repo_key: String,
     pub updated_at: String,
@@ -114,7 +114,10 @@ pub struct RepoIdentityRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(RepoIdentityRecord: ["repoKey", "updatedAt", "label", "icon"]);
 
 /// A read `repo-identities.json`: the identities, plus everything in the file this build cannot use, kept VERBATIM so every rewrite puts it
 /// back unchanged.

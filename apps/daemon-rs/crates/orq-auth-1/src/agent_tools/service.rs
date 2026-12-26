@@ -494,8 +494,7 @@ fn newest_first(grants: &mut Vec<AgentToolGrantRecord>) {
 
 /// A grant as the wire shows it: the known fields only (a newer build's extra keys stay on disk).
 fn wire_grant(grant: AgentToolGrantRecord) -> AgentToolGrant {
-    let AgentToolGrantRecord { id, family, scope, project_path, thread_id, target_project_path, workflow_ids, created_at, last_used_at, extra: _ } =
-        grant;
+    let AgentToolGrantRecord { id, family, scope, project_path, thread_id, target_project_path, workflow_ids, created_at, last_used_at, .. } = grant;
     AgentToolGrant { id, family, scope, project_path, thread_id, target_project_path, workflow_ids, created_at, last_used_at }
 }
 

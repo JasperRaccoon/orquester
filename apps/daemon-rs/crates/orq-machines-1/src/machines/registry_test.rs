@@ -386,3 +386,24 @@ async fn wired_nics_are_kept_and_wake_goes_through_the_lan() {
     registry.stop().await;
     registry.set_wake(None);
 }
+
+/// A record's keys stand as TS's spreads put them: what a removal dropped comes back behind what stayed, and a box's record moving onto its
+/// peer's key keeps the loser's order (not in the TypeScript tests).
+#[rt::test]
+async fn a_records_keys_stand_where_the_spreads_put_them() {
+    let keys = |record: &StoredMachine| serde_json::to_value(record).unwrap().as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" ");
+    let read = |value: Value| serde_json::from_value::<StoredMachine>(value).unwrap();
+    let policy = json!({ "visibility": "free", "capabilities": {}, "ssh": { "user": "me" }, "byoBoxId": "b", "updatedAt": "2026-10-20T12:00:00.000Z" });
+
+    let mut records = IndexMap::from([(MAC.to_owned(), read(policy.clone()))]);
+    forget(&mut records, MAC);
+    let record = &mut records[MAC];
+    record.visibility = Some("ask".into());
+    record.updated_at = Some("2026-10-21T12:00:00.000Z".into());
+    assert_eq!(keys(record), "ssh visibility updatedAt");
+
+    let at_peer = read(json!({ "wol": { "nics": [], "updatedAt": "at" }, "ssh": { "port": 22 } }));
+    let record = moved(Some(read(policy)), Some(at_peer), "b2");
+    assert_eq!(keys(&record), "wol ssh visibility capabilities byoBoxId updatedAt");
+    assert_eq!((record.ssh.unwrap().user.as_deref(), record.byo_box_id.as_deref()), (Some("me"), Some("b2")));
+}
