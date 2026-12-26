@@ -1709,6 +1709,7 @@ dependencies = [
  "orq-agent-host-1",
  "orq-agent-host-boxes-1",
  "orq-agent-host-ingestion-2",
+ "orq-agent-host-orchestration-2",
  "orq-agent-host-session-tools-1",
  "orq-agent-host-store-1",
  "orq-agent-host-support-1",
@@ -3698,6 +3699,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "fastify",
+ "indexmap",
  "orq-agent-chat-1",
  "orq-agent-chat-5",
  "orq-api-5",
@@ -4512,11 +4514,14 @@ dependencies = [
 name = "orq-workflows-triggers-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-api-5",
  "orq-config-3",
  "orq-mcp-7",
  "orq-providers-1",
  "orq-root-3",
+ "orq-root-6",
  "orq-workflows-1",
  "orq-workflows-2",
  "orq-workflows-testing-1",

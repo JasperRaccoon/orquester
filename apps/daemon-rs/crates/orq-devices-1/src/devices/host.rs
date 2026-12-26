@@ -36,6 +36,8 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+pub use orq_contracts_1::mcp::daemon_api_contract::{DeviceImageMimeType, DeviceRentalCaps, DeviceRentalQuote};
+
 rt::string_enum! {
     /// [`DeviceHostProgress::state`].
     pub enum DeviceHostProgressState {
@@ -122,14 +124,6 @@ pub struct DeviceRect {
     pub y: f64,
     pub width: f64,
     pub height: f64,
-}
-
-rt::string_enum! {
-    /// The image types a device screenshot comes in.
-    pub enum DeviceImageMimeType {
-        Png = "image/png",
-        Jpeg = "image/jpeg",
-    }
 }
 
 /// [`DeviceActionOutcome::image`].
@@ -371,49 +365,6 @@ pub trait DeviceHostFactoryContext {
     fn add_host(&self, host: Rc<dyn DeviceHost>);
     fn remove_host(&self, host_id: &str);
     fn logger(&self) -> Rc<dyn Logger>;
-}
-
-/// What renting one more host would cost, for the spend card and Settings.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceRentalQuote {
-    pub platform: DevicePlatform,
-    /// Box provider id.
-    pub provider: String,
-    pub provider_label: String,
-    /// Provider size id.
-    pub size: String,
-    pub size_label: String,
-    /// Estimated $/h; `None` when the provider reports none.
-    pub hourly_usd: Option<f64>,
-    /// Its time limit.
-    #[serde(with = "rt::serde_ext::int")]
-    pub lifetime_minutes: i64,
-    /// No standing approval covers it ("Rent … without asking" off, or over its cap): a `spend` card is needed.
-    pub needs_approval: bool,
-    /// Phase 2: the pool's caps and spend when quoted (the device service fills it; the spend card shows it).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub caps: Option<DeviceRentalCaps>,
-}
-
-/// The pool's hard caps and this month's spend, next to a rental quote.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceRentalCaps {
-    /// Rented pool hosts now.
-    #[serde(with = "rt::serde_ext::int")]
-    pub hosts: i64,
-    /// `pool.maxHosts`.
-    #[serde(with = "rt::serde_ext::int")]
-    pub max_hosts: i64,
-    /// The pool's summed $/h now.
-    pub hourly_usd: f64,
-    /// `pool.maxHourlyUsd`.
-    pub max_hourly_usd: f64,
-    /// Spend on device hosts this month (UTC) plus what running ones are committed to until their deadline.
-    pub month_spent_usd: f64,
-    /// `pool.monthlyCapUsd`.
-    pub monthly_cap_usd: f64,
 }
 
 /// A request to rent (or prepare) one more host for a platform.
