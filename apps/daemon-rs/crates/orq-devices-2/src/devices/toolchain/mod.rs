@@ -454,3 +454,6 @@ fn safe_user() -> String {
 #[cfg(test)]
 #[path = "index_test.rs"]
 mod index_test;
+#[cfg(test)]
+#[path = "npm_tools_test.rs"]
+mod npm_tools_test;

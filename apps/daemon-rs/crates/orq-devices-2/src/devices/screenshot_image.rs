@@ -378,7 +378,6 @@ const AC_CHROMA_SYMBOLS: [u8; 162] = [
     0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa,
 ];
 
-
 const AAN_SCALE: [f64; 8] = [1.0, 1.387039845, 1.306562965, 1.175875602, 1.0, 0.785694958, 0.5411961, 0.275899379];
 
 /// A Huffman table as DHT carries it: the code counts per length 1–16, then the symbols.
@@ -450,6 +449,7 @@ impl BitWriter {
 }
 
 /// Forward DCT (AAN) of one 8×8 block in place, then quantize into zigzag order.
+#[expect(clippy::approx_constant, reason = "TS writes nine digits of 1/√2: the full constant could round a coefficient otherwise")]
 fn dct_quantize(block: &mut [f64; 64], divisors: &[f64; 64], out: &mut [i32; 64]) {
     for (step, line) in [(1, 8), (8, 1)] {
         for i in 0..8 {

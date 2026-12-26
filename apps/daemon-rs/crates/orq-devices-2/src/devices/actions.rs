@@ -753,7 +753,7 @@ impl Executor {
         let dir = fs::mkdtemp(&join(&[&rt::os::tmpdir(), "orq-device-shot-"])).await?;
         let shot = async {
             let path = join(&[&dir, "screen.png"]);
-            let data = self.call(ctx, "screenshot", &[path.clone()], signal, &CallOptions::timeout(45_000)).await?;
+            let data = self.call(ctx, "screenshot", std::slice::from_ref(&path), signal, &CallOptions::timeout(45_000)).await?;
             let saved = data.get("path").and_then(Value::as_str).filter(|saved| saved.starts_with(&dir)).unwrap_or(&path);
             let png = fs::read_file(saved).await?;
             device_images().fit(png.into(), DEVICE_SCREENSHOT_MAX_BASE64_CHARS).await
