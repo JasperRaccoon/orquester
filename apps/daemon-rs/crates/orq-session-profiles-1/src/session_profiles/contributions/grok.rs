@@ -11,7 +11,9 @@
 //!
 //! The rest of the recipe (`config.toml`, `--no-leader`, `--plugin-dir`) is the adapter's, at every spawn
 //! (`agent_host/adapters/grok/profile_launch.rs`). Pure: no I/O.
-use rt::Env;
+use orq_adapter_codex_3::agent_isolation::{GROK_AUTH_PATH_ENV, GROK_PROFILE_ENV};
+use rt::path::{is_absolute, join, relative};
+use rt::{Env, Error};
 
 /// `profile` of a [`GrokLaunchContributionContext`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -35,5 +37,22 @@ pub struct GrokLaunchContribution {
 
 /// The environment and home of a Grok profile chat. An error when the account's home is unknown, relative, or inside the prepared profile.
 pub fn grok_profile_launch_contribution(ctx: &GrokLaunchContributionContext) -> rt::Result<GrokLaunchContribution> {
-    todo!()
+    let home = &ctx.profile.prepared_dir;
+    let Some(account_home) = ctx.account_home.as_deref().filter(|home| !home.is_empty() && is_absolute(home)) else {
+        return Err(Error::new("The Grok account's home is not known, so its sign-in cannot be used."));
+    };
+    let inside = relative(home, account_home);
+    if inside.is_empty() || (!inside.starts_with("..") && !is_absolute(&inside)) {
+        return Err(Error::new("The Grok account's home cannot be inside the prepared profile."));
+    }
+    let mut env = Env::from([
+        ("GROK_HOME".to_owned(), home.clone()),
+        (GROK_AUTH_PATH_ENV.to_owned(), join(&[account_home, "auth.json"])),
+    ]);
+    env.extend(GROK_PROFILE_ENV.map(|(name, value)| (name.to_owned(), value.to_owned())));
+    Ok(GrokLaunchContribution { env, home_path: home.clone() })
 }
+
+#[cfg(test)]
+#[path = "grok_test.rs"]
+mod grok_test;
