@@ -1627,6 +1627,7 @@ name = "orq-adapter-opencode-2"
 version = "0.0.0"
 dependencies = [
  "indexmap",
+ "orq-adapter-codex-3",
  "orq-adapter-opencode-1",
  "orq-adapters-1",
  "orq-agent-host-boxes-1",
