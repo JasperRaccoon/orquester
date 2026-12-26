@@ -21,6 +21,12 @@ orq-boxes-1.workspace = true
 orq-boxes-client-1.workspace = true
 
 [dev-dependencies]
+claude-sdk.workspace = true
+futures.workspace = true
+orq-agent-chat-2.workspace = true
+orq-agent-host-orchestration-1.workspace = true
+orq-agent-host-session-tools-1.workspace = true
+orq-root-5.workspace = true
 
 [lints]
 workspace = true
