@@ -6,8 +6,9 @@
 //! It calls the global [`rt::fetch`]; tests replace that one ([`rt::fetch::override_fetch`]).
 use indexmap::IndexMap;
 use orq_boxes_1::boxes::contracts::ProviderCallOptions;
-use rt::fetch::Headers;
-use rt::{Error, ErrorClass, Result};
+use rt::abort::AbortSignal;
+use rt::fetch::{Headers, RequestInit};
+use rt::{Error, ErrorClass, Result, json, str16};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 
@@ -80,13 +81,112 @@ const MAX_BACKOFF_MS: i64 = 20_000;
 
 /// Pull a human message out of the common provider error shapes.
 pub fn provider_error_message(body: &Value, fallback: &str) -> String {
-    todo!()
+    if let Value::String(text) = body
+        && !str16::trim(text).is_empty()
+    {
+        return str16::slice(str16::trim(text), 0, 300).into_owned();
+    }
+    // `errors[0]` of a string is its first character.
+    let first = match body.get("errors") {
+        Some(Value::String(text)) => Some(str16::char_at(text, 0)),
+        _ => json::get_str(body, &["errors", "0"]).map(str::to_owned),
+    };
+    let candidates = [
+        json::get_str(body, &["error", "message"]),
+        json::get_str(body, &["error"]),
+        json::get_str(body, &["message"]),
+        json::get_str(body, &["detail"]),
+        json::get_str(body, &["title"]),
+        first.as_deref(),
+        json::get_str(body, &["errors", "0", "message"]),
+        json::get_str(body, &["errors", "0", "detail"]),
+    ];
+    for candidate in candidates.into_iter().flatten().map(str16::trim) {
+        if !candidate.is_empty() {
+            return str16::slice(candidate, 0, 300).into_owned();
+        }
+    }
+    fallback.to_owned()
+}
+
+fn retry_delay_ms(attempt: u32, retry_after: Option<&str>) -> i64 {
+    if let Some(retry_after) = retry_after {
+        let seconds = rt::num::number(retry_after);
+        if seconds.is_finite() && seconds >= 0.0 {
+            return (seconds * 1000.0).min(MAX_BACKOFF_MS as f64) as i64;
+        }
+        if let Some(date) = rt::date::parse_ms(retry_after) {
+            return (date - rt::time::now_ms()).max(0).min(MAX_BACKOFF_MS);
+        }
+    }
+    500_i64.saturating_mul(2_i64.saturating_pow(attempt)).min(MAX_BACKOFF_MS)
+}
+
+/// Resolves after `ms`, or fails with the signal's reason once it aborts.
+pub(super) async fn abortable_delay(ms: i64, signal: &AbortSignal) -> Result<()> {
+    signal.throw_if_aborted()?;
+    match rt::time::timeout(ms, signal.wait()).await {
+        Some(reason) => Err(reason),
+        None => Ok(()),
+    }
 }
 
 /// Make one provider API call. Retries 429, 5xx and network failures (unless `attempts: Some(1)`), waits honour `Retry-After` and
 /// the caller's signal, and a non-OK status fails with [`ProviderHttpError`] and the provider's message.
 pub async fn provider_request(provider: &str, request: ProviderRequest, options: &ProviderCallOptions) -> Result<ProviderResponse> {
-    todo!()
+    let attempts = request.attempts.unwrap_or(DEFAULT_ATTEMPTS).max(1);
+    let mut headers = IndexMap::from([("Accept".to_owned(), "application/json".to_owned())]);
+    headers.extend(request.headers);
+    let body = request.body.map(|body| match body {
+        Value::String(text) => text,
+        body => {
+            headers.entry("Content-Type".to_owned()).or_insert_with(|| "application/json".to_owned());
+            json::stringify(&body)
+        }
+    });
+
+    let mut attempt = 0;
+    loop {
+        let timeout = AbortSignal::timeout(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+        let init = RequestInit {
+            method: Some(request.method.unwrap_or(ProviderMethod::Get).as_str().to_owned()),
+            headers: headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect::<Vec<_>>().into(),
+            body: body.clone().into(),
+            signal: Some(AbortSignal::any(&[options.signal.clone(), timeout])),
+            ..Default::default()
+        };
+        let response = match rt::fetch(&request.url, init).await {
+            Ok(response) => response,
+            Err(error) => {
+                options.signal.throw_if_aborted()?;
+                let message = json::non_empty(Some(error.message())).unwrap_or("network error");
+                let last_error = ProviderHttpError::new(provider, 0, format!("{provider}: {message}"), Value::Null);
+                if attempt + 1 < attempts {
+                    abortable_delay(retry_delay_ms(attempt, None), &options.signal).await?;
+                    attempt += 1;
+                    continue;
+                }
+                return Err(last_error.into());
+            }
+        };
+
+        let text = response.text().await?;
+        let data = if text.is_empty() { Value::Null } else { json::parse(&text).unwrap_or(Value::String(text)) };
+
+        let status = response.status();
+        if response.ok() || request.ok_statuses.contains(&status) {
+            return Ok(ProviderResponse { status, headers: response.headers().clone(), data });
+        }
+
+        let retryable = status == 429 || status >= 500;
+        if retryable && attempt + 1 < attempts {
+            abortable_delay(retry_delay_ms(attempt, response.header("retry-after")), &options.signal).await?;
+            attempt += 1;
+            continue;
+        }
+        let message = format!("{provider}: {}", provider_error_message(&data, &format!("HTTP {status}")));
+        return Err(ProviderHttpError::new(provider, status, message, data).into());
+    }
 }
 
 /// [`ProviderHttpError`] with a 401/403: the credentials are wrong or lack permission.
@@ -96,5 +196,5 @@ pub fn is_auth_error(error: &Error) -> bool {
 
 /// `orq-<boxId>` → box id; `None` for names Orquester did not create.
 pub fn box_id_from_instance_name(name: &str) -> Option<String> {
-    todo!()
+    rt::re!(r"^orq-([A-Za-z0-9-]{8,64})$").exec(name).map(|found| found.str(1).to_owned())
 }

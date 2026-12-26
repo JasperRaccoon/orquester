@@ -3274,6 +3274,7 @@ dependencies = [
 name = "orq-mcp-4"
 version = "0.0.0"
 dependencies = [
+ "futures",
  "indexmap",
  "orq-agent-chat-2",
  "orq-api-5",
@@ -3291,6 +3292,7 @@ dependencies = [
 name = "orq-mcp-5"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-agent-chat-2",
  "orq-api-5",
  "orq-api-agent-chat-13",
@@ -3298,6 +3300,7 @@ dependencies = [
  "orq-contracts-1",
  "orq-mcp-1",
  "orq-mcp-2",
+ "orq-mcp-3",
  "orq-mcp-4",
  "orq-mcp-catalog-1",
  "rt",
@@ -3431,6 +3434,8 @@ dependencies = [
 name = "orq-mcp-tools-2"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
+ "mcp-sdk",
  "orq-api-5",
  "orq-config-3",
  "orq-contracts-1",
@@ -3442,6 +3447,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
