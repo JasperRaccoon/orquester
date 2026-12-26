@@ -61,7 +61,11 @@ pub fn runtime_mode_to_turn_sandbox_policy(mode: RuntimeMode) -> SandboxPolicy {
 ///
 /// *Ported from T3 Code (MIT): `CodexSessionRuntime.ts:608-610`.*
 pub fn normalise_skill_mentions(text: &str) -> String {
-    todo!()
+    rt::re!(
+        r"(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)",
+        "gu"
+    )
+    .replace(text, "$1$$$2")
 }
 
 /// Plan mode on Codex 0.154.0 is **sticky thread state**, not a per-turn flag (fixtures README observation 9): sending `collaborationMode` on
@@ -75,3 +79,7 @@ pub fn interaction_mode_to_collaboration_mode(interaction_mode: InteractionMode,
         settings: Settings { model: model.to_owned(), reasoning_effort: effort.map(str::to_owned), developer_instructions: None },
     }
 }
+
+#[cfg(test)]
+#[path = "mapping_test.rs"]
+mod mapping_test;

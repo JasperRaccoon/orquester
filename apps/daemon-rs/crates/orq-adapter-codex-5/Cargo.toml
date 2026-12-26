@@ -25,6 +25,9 @@ orq-boxes-1.workspace = true
 orq-session-profiles-1.workspace = true
 
 [dev-dependencies]
+orq-agent-host-1.workspace = true
+orq-agent-host-ingestion-2.workspace = true
+orq-config-3.workspace = true
 
 [lints]
 workspace = true

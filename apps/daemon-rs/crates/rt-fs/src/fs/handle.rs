@@ -122,6 +122,7 @@ impl FileHandle {
         self.0.on_close.on(move |()| f())
     }
     async fn call<T: Send + 'static>(&self, name: &str, f: impl FnOnce(RawFd) -> Result<T> + Send + 'static) -> Result<T> {
+        crate::testing::file_call_held(name, self.fd()).await?;
         let op = self.begin(name)?;
         let file = op.file.clone();
         blocking(move || f(file.0)).await

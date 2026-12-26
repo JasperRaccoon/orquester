@@ -1,7 +1,7 @@
 //! For ported tests: the fixtures of `apps/daemon`, read where they are, and temporary directories.
 use crate::fs::{MkdirOptions, RmOptions, sync};
 use crate::{os, path};
-use rt_core::{Error, Result};
+use rt_core::{Error, LocalBoxFuture, Result};
 use std::cell::RefCell;
 use std::ops::Deref;
 use std::os::fd::RawFd;
@@ -131,6 +131,32 @@ pub(crate) fn file_call_fault(call: &str, fd: RawFd) -> Result<()> {
     fault.map_or(Ok(()), Err)
 }
 
+type FileCallHold = Rc<dyn Fn(&str, RawFd) -> LocalBoxFuture<'static, Result<()>>>;
+thread_local!(static FILE_CALL_HOLD: RefCell<Option<FileCallHold>> = const { RefCell::new(None) });
+/// Ends what [`hold_file_calls`] started, once dropped.
+#[must_use = "the hold ends when this is dropped"]
+pub struct FileCallHoldGuard(());
+impl Drop for FileCallHoldGuard {
+    fn drop(&mut self) {
+        let _ = FILE_CALL_HOLD.try_with(RefCell::take);
+    }
+}
+/// `t.mock.method(FileHandle.prototype, "read", async function () { await …; return read.apply(this, arguments) })` and the like: on
+/// this thread every call on a `FileHandle` but `readFile` and `writeFile` first waits for what `f` answers for its name (as
+/// [`fail_file_calls`] names them) and descriptor, and fails when that fails, until the guard is dropped. `f` may use files itself:
+/// it is then asked about those calls too.
+pub fn hold_file_calls(f: impl Fn(&str, RawFd) -> LocalBoxFuture<'static, Result<()>> + 'static) -> FileCallHoldGuard {
+    FILE_CALL_HOLD.set(Some(Rc::new(f)));
+    FileCallHoldGuard(())
+}
+pub(crate) async fn file_call_held(call: &str, fd: RawFd) -> Result<()> {
+    let held = FILE_CALL_HOLD.with_borrow(Clone::clone).map(|f| f(call, fd));
+    match held {
+        Some(held) => held.await,
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +189,30 @@ mod tests {
             assert_eq!(handle.sync().await.unwrap_err().code(), Some("EIO"));
             drop(guard);
             handle.sync().await.unwrap();
+            handle.close().await.unwrap();
+        });
+    }
+    #[test]
+    fn a_held_file_call_waits_then_runs_or_fails() {
+        rt_core::runtime::run_test(false, async {
+            let dir = temp_dir("rt-fs-hold-");
+            let handle = crate::fs::open(&dir.write("a", "text"), "r").await.unwrap();
+            let gate = rt_core::Deferred::<Result<()>>::new();
+            let held = gate.promise();
+            let guard = hold_file_calls(move |call, _| {
+                let held = (call == "read").then(|| held.clone());
+                Box::pin(async move { if let Some(held) = held { held.await } else { Ok(()) } })
+            });
+            let reading = rt_core::spawn({
+                let handle = handle.clone();
+                async move { handle.read_up_to(4, Some(0)).await }
+            });
+            handle.stat().await.unwrap();
+            assert!(!reading.is_settled());
+            gate.resolve(Err(Error::new("EIO: i/o error, read").with_code("EIO")));
+            assert_eq!(reading.await.unwrap_err().code(), Some("EIO"));
+            drop(guard);
+            assert_eq!(handle.read_up_to(4, Some(0)).await.unwrap(), b"text");
             handle.close().await.unwrap();
         });
     }

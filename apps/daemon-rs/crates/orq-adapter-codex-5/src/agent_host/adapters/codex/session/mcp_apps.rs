@@ -2,9 +2,12 @@
 //! requests, through Codex's own MCP client: any server the user configured works without Orquester connecting to it, under the thread's own
 //! credentials.
 use super::CodexSession;
+use super::state::object;
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterMcpTool, McpAppCallToolInput, McpAppReadResourceInput, McpAppResourceContents};
-use orq_api_agent_chat_13::api_pkg::agent_chat::McpAppCallToolResult;
-use rt::{Promise, Result};
+use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
+use orq_api_agent_chat_13::api_pkg::agent_chat::{McpAppCallToolResult, normalize_mcp_app_tool_result};
+use rt::{Promise, Result, json};
+use serde_json::{Value, json};
 use std::rc::Rc;
 
 /// Pages of `mcpServerStatus/list` read looking for one server.
@@ -15,16 +18,75 @@ const MCP_APP_REQUEST_MS: i64 = 120_000;
 impl CodexSession {
     /// The server's tools as this session's MCP client lists them, reused for a while.
     pub fn mcp_list_tools(self: &Rc<Self>, server: &str) -> Promise<Result<Vec<AdapterMcpTool>>> {
-        todo!()
+        let (session, server) = (self.clone(), server.to_owned());
+        rt::spawn(async move {
+            // `tool-info` then `call-tool` list the same server back to back.
+            if let Some(cached) = session.app_tools.get(&server) {
+                return Ok(cached);
+            }
+            let tools = session.list_server_tools(&server).await?;
+            session.app_tools.set(server, tools.clone());
+            Ok(tools)
+        })
     }
 
     /// An app's tool call.
     pub fn mcp_call_tool(self: &Rc<Self>, input: McpAppCallToolInput) -> Promise<Result<McpAppCallToolResult>> {
-        todo!()
+        let session = self.clone();
+        rt::spawn(async move {
+            session.require_peer()?;
+            let thread_id = session.require_provider_thread_id()?;
+            let params = json!({ "threadId": thread_id, "server": input.server, "tool": input.tool, "arguments": input.arguments });
+            Ok(normalize_mcp_app_tool_result(&session.request("mcpServer/tool/call", params, MCP_APP_REQUEST_MS).await?))
+        })
     }
 
     /// An app's resource read.
     pub fn mcp_read_resource(self: &Rc<Self>, input: McpAppReadResourceInput) -> Promise<Result<McpAppResourceContents>> {
-        todo!()
+        let session = self.clone();
+        rt::spawn(async move {
+            session.require_peer()?;
+            let thread_id = session.require_provider_thread_id()?;
+            let params = json!({ "threadId": thread_id, "server": input.server, "uri": input.uri });
+            let response = session.request("mcpServer/resource/read", params, MCP_APP_REQUEST_MS).await?;
+            Ok(McpAppResourceContents { contents: json::get_array(&response, &["contents"]).cloned().unwrap_or_default() })
+        })
+    }
+
+    async fn list_server_tools(&self, server: &str) -> Result<Vec<AdapterMcpTool>> {
+        let peer = self.require_peer()?;
+        let thread_id = self.require_provider_thread_id()?;
+        let mut cursor: Option<String> = None;
+        // Paged: a host with many servers answers in pages; bounded all the same.
+        for _ in 0..MCP_STATUS_MAX_PAGES {
+            let params = object([
+                ("threadId", Some(thread_id.clone().into())),
+                ("detail", Some("toolsAndAuthOnly".into())),
+                ("cursor", cursor.map(Value::from)),
+            ]);
+            let response = self.request_on(&peer, "mcpServerStatus/list", params, AGENT_HOST_DEADLINES.probe_ms).await?;
+            let mut entries = json::get_array(&response, &["data"]).into_iter().flatten();
+            if let Some(entry) = entries.find(|entry| json::get_str(entry, &["name"]) == Some(server)) {
+                let tools = json::get_object(entry, &["tools"]).into_iter().flat_map(|tools| tools.values());
+                return Ok(tools.map(adapter_mcp_tool).collect());
+            }
+            cursor = json::get_str(&response, &["nextCursor"]).map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(Vec::new())
+    }
+}
+
+/// A Codex `Tool` as the host's MCP Apps checks read it.
+fn adapter_mcp_tool(tool: &Value) -> AdapterMcpTool {
+    let title = json::get_str(tool, &["title"]).or_else(|| json::get_str(tool, &["annotations", "title"]));
+    AdapterMcpTool {
+        name: json::get_str(tool, &["name"]).unwrap_or_default().to_owned(),
+        title: title.map(str::to_owned),
+        read_only: json::get_bool(tool, &["annotations", "readOnlyHint"]) == Some(true),
+        meta: tool.get("_meta").cloned(),
+        definition: tool.clone(),
     }
 }

@@ -53,7 +53,7 @@ use self::state::{LiveTask, ParkedRequest, RequestBookkeeping};
 use super::profile::CodexProfileLaunch;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
-use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::{FileUpdateChange, ThreadHistoryMode};
+use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::ThreadHistoryMode;
 use orq_adapter_codex_3::agent_host::adapters::codex::goal::{CodexGoalTracker, CodexGoalTrackerOptions};
 use orq_adapter_codex_3::agent_host::adapters::codex::protocol::{CodexPeer, describe_error};
 use orq_adapter_codex_3::agent_host::adapters::codex::usage::CodexUsageTracker;
@@ -214,13 +214,13 @@ pub struct CodexSession {
     /// Item ids the user was actually asked about. An item that completes `declined` WITHOUT one of these was refused by the CLI's own policy,
     /// not by the user, and §4.2 wants that as `tool.denied`. This thread's own items; a collab child's are in `child_requests`.
     asked_item_ids: RefCell<IndexSet<String>>,
-    /// `fileChange` item id → the changes it declared.
+    /// `fileChange` item id → the `FileUpdateChange`s it declared.
     ///
     /// `item/fileChange/requestApproval` is a MUCH thinner shape than the command one: it carries no `availableDecisions`, no path and **no diff
     /// at all**. The diff lives on the `item/started` `fileChange` item that precedes it, so "an approval card must be rendered by joining on
     /// `itemId`, not from the request alone" (fixtures README obs. 2). The card cannot do that join (it never sees the item payload), so the
     /// adapter does it here (E2E E7). This thread's own items; a collab child's are in `child_requests`.
-    file_changes_by_item: RefCell<IndexMap<String, Vec<FileUpdateChange>>>,
+    file_changes_by_item: RefCell<IndexMap<String, Vec<Value>>>,
     /// The same two bookkeeping sets for each collab child, by child thread id, under the child's namespaced item ids (`child_item_id`, as its
     /// rows carry them). Kept apart because a child works on past the parent's turn: its card can stay open while the parent's `wait` returns
     /// and the parent's turn settles, and clearing its entries there read the user's decline as "you were not asked" and lost its diff. They end

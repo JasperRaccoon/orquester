@@ -12,5 +12,14 @@ pub mod agent_host {
             pub mod profile;
             pub mod session;
         }
+        #[cfg(test)]
+        mod opencode {
+            mod prompt_closed_text_replay_test;
+        }
+    }
+    /// A test file here of modules of another crate (`orq-agent-host-store-1`), over the real ingestion.
+    #[cfg(test)]
+    mod store {
+        mod tool_output_test;
     }
 }
