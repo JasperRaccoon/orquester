@@ -7,17 +7,28 @@ use orq_knowledge_linking_1::knowledge::ports::{KnowledgeEntryChange, KnowledgeE
 use orq_knowledge_search_1::knowledge::search::graph::KnowledgeGraph;
 use orq_knowledge_search_2::knowledge::search::similarity::KnowledgeSimilarityStore;
 use orq_knowledge_transfer_1::knowledge::search::embedder::{KnowledgeEmbedKind, KnowledgeEmbedder, KnowledgeEmbedderSource};
+use orq_knowledge_transfer_1::knowledge::store::normalize::knowledge_content_hash;
 use rt::console::Logger;
 use rt::events::{Emitter, Subscription};
-use rt::json::Value;
+use rt::json::{self, Map, Value};
 use rt::time::MonotonicGuard;
-use rt::{Error, LocalBoxFuture, Result};
+use rt::{Error, LocalBoxFuture, Result, date, fs, os, path, re, str16};
+use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Supply graph fixtures through the same JSONL boundary as myKG.
 pub async fn load_graph(graph: &KnowledgeGraph, nodes: &[Value], edges: &[Value]) -> Result<()> {
-    todo!()
+    let lines = |records: &[Value]| records.iter().map(json::stringify).collect::<Vec<_>>().join("\n");
+    let dir = fs::mkdtemp(&path::join(&[&os::tmpdir(), "kg-graph-fixture-"])).await?;
+    let loaded = async {
+        fs::write_file(&path::join(&[&dir, "nodes.jsonl"]), lines(nodes)).await?;
+        fs::write_file(&path::join(&[&dir, "edges.jsonl"]), lines(edges)).await?;
+        graph.load(&dir).await.map(|_| ())
+    };
+    let loaded = loaded.await;
+    fs::rm(&dir, fs::RmOptions::new().recursive(true).force(true)).await?;
+    loaded
 }
 
 /// An in-memory store for search tests (the real store is covered by its own tests).
@@ -44,7 +55,26 @@ impl FakeStore {
     /// Adds (or replaces) an entry; emits `added` (or `edited`) unless `silent`. `extra` changes its default metadata (TS's `extra` fields; `|_| {}` for
     /// none): title = the body's first line (60 characters), kind "note", no author, handle, url or posted date, saved one second after the entry before.
     pub fn put(&self, id: &str, body: &str, collections: &[&str], extra: impl FnOnce(&mut KnowledgeEntryMeta), silent: bool) -> KnowledgeEntry {
-        todo!()
+        self.seq.set(self.seq.get() + 1);
+        let at = date::iso(date::utc(2026, 9, 1, 0, 0, 0, 0) + self.seq.get() * 1000);
+        let mut meta = KnowledgeEntryMeta {
+            id: id.into(),
+            title: str16::slice(body.split('\n').next().unwrap_or_default(), 0, 60).into_owned(),
+            kind: "note".into(),
+            saved_at: at.clone(),
+            updated_at: at,
+            collections: collections.iter().map(|collection| (*collection).to_owned()).collect(),
+            content_hash: knowledge_content_hash(body),
+            ..Default::default()
+        };
+        extra(&mut meta);
+        let entry = KnowledgeEntry { meta, body: body.into() };
+        let existed = self.entries.borrow_mut().insert(id.into(), entry.clone()).is_some();
+        if !silent {
+            let kind = if existed { KnowledgeEntryChangeKind::Edited } else { KnowledgeEntryChangeKind::Added };
+            self.emit(&KnowledgeEntryChange { kind, entry_ids: vec![id.into()] });
+        }
+        entry
     }
     pub fn remove(&self, id: &str) {
         self.entries.borrow_mut().shift_remove(id);
@@ -142,11 +172,37 @@ impl FakeEmbedder {
     }
     /// The class's own `embed`, whatever `embed_with` holds: counts the call, fails with `fail_with`, else one [`Self::vector`] per text.
     pub async fn embed_texts(&self, texts: &[String], kind: KnowledgeEmbedKind) -> Result<Vec<Rc<[f32]>>> {
-        todo!()
+        self.calls.set(self.calls.get() + 1);
+        self.kinds.borrow_mut().push(kind);
+        self.texts.set(self.texts.get() + texts.len());
+        if let Some(error) = &*self.fail_with.borrow() {
+            return Err(error.clone());
+        }
+        Ok(texts.iter().map(|text| self.vector(text).into()).collect())
     }
     /// The L2-normalized vector of a text (`vector_with`'s when set).
     pub fn vector(&self, text: &str) -> Vec<f32> {
-        todo!()
+        let own = self.vector_with.borrow().clone();
+        match own {
+            Some(vector) => vector(text),
+            None => self.word_vector(text),
+        }
+    }
+    /// The class's own `vector`, whatever `vector_with` holds.
+    pub fn word_vector(&self, text: &str) -> Vec<f32> {
+        let mut v = vec![0.0_f32; self.dimensions];
+        for word in re!("[a-z0-9]+", "g").match_strs(&text.to_lowercase()) {
+            if let Some(group) = self.group.get(word) {
+                v[*group] += 3.0;
+            } else {
+                let h = word.bytes().fold(0x811c_9dc5_u32, |h, byte| (h ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+                let at = &mut v[self.reserved + h as usize % (self.dimensions - self.reserved)];
+                *at = (f64::from(*at) + 0.2) as f32;
+            }
+        }
+        let norm = v.iter().fold(0.0, |sum, x| sum + f64::from(*x) * f64::from(*x)).sqrt();
+        let norm = if norm == 0.0 { 1.0 } else { norm };
+        v.iter().map(|x| (f64::from(*x) / norm) as f32).collect()
     }
 }
 #[async_trait(?Send)]
@@ -221,23 +277,58 @@ pub fn silent_logger() -> Rc<SilentLogger> {
 /// A myKG-shaped node record: type = the id's part before "-", confidence 0.9. `extra` (an object, `json!({})` for none): fields that replace these or
 /// are added, its `attributes` added to the name's.
 pub fn node(id: &str, name: &str, source_files: &[String], extra: Value) -> Value {
-    todo!()
+    let mut attributes = json!({ "name": { "value": name, "confidence": 1 } });
+    let mut record = json!({ "id": id, "type": id.split('-').next(), "confidence": 0.9, "attributes": {}, "source_files": source_files });
+    let extra = match extra {
+        Value::Object(extra) => extra,
+        _ => Map::new(),
+    };
+    for (key, value) in extra {
+        if key == "attributes" {
+            merge(&mut attributes, value);
+        } else {
+            record[&key] = value;
+        }
+    }
+    record["attributes"] = attributes;
+    record
+}
+
+/// `{ ...target, ...source }`.
+fn merge(target: &mut Value, source: Value) {
+    if let (Some(target), Value::Object(source)) = (target.as_object_mut(), source) {
+        target.extend(source);
+    }
 }
 
 /// A myKG-shaped edge record (`source_files: None` → no provenance field). TS's default `type` is "related_to".
 pub fn edge(id: &str, from: &str, to: &str, source_files: Option<&[String]>, r#type: &str) -> Value {
-    todo!()
+    let mut record =
+        json!({ "id": id, "type": r#type, "from": from, "to": to, "confidence": 0.8, "attributes": {}, "method": "llm_extraction" });
+    if let Some(source_files) = source_files {
+        record["source_files"] = json!(source_files);
+    }
+    record
 }
 
 /// CPU milliseconds of this thread, on which the daemon's event loop and a test's own work run. TS reads the process's (one process per test file there;
 /// here the tests of a crate share one, so the process's would count its other tests). Excludes time descheduled by other test workers or a busy host.
 pub fn cpu() -> f64 {
-    todo!()
+    let at = nix::time::clock_gettime(nix::time::ClockId::CLOCK_THREAD_CPUTIME_ID).map(std::time::Duration::from).unwrap_or_default();
+    at.as_secs_f64() * 1_000.0
 }
 
 /// Median CPU of 3 runs of independent reference work; the checksum it answers (asserted finite and not 0) keeps that work observable.
 pub fn cpu_floor(work: impl Fn() -> f64) -> f64 {
-    todo!()
+    let mut runs = [(); 3].map(|()| {
+        let at = cpu();
+        let sum = work();
+        let elapsed = cpu() - at;
+        assert!(sum.is_finite() && sum != 0.0);
+        elapsed
+    });
+    runs.sort_by(f64::total_cmp);
+    runs[1]
 }
 
 /// Make a work slice expire after a fixed number of clock checks, until the guard is dropped: each `rt::time::monotonic_ms` read counts one, and

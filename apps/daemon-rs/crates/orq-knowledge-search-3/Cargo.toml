@@ -18,6 +18,9 @@ orq-knowledge-search-2.workspace = true
 orq-knowledge-transfer-1.workspace = true
 
 [dev-dependencies]
+fastify.workspace = true
+onnx.workspace = true
+orq-api-agent-chat-13.workspace = true
 
 [lints]
 workspace = true
