@@ -2813,6 +2813,7 @@ dependencies = [
  "orq-mcp-gate-1",
  "orq-root-1",
  "orq-session-tools-1",
+ "orq-workflows-1",
  "rt",
  "serde",
  "serde_json",
