@@ -112,8 +112,9 @@ fn remap_compactions(entries: &mut [Value], source_id: &str) {
     for row in entries.iter() {
         if json::get_str(row, &["forkedFrom", "sessionId"]) == Some(source_id)
             && let Some(original) = json::get_str(row, &["forkedFrom", "messageUuid"])
+            && let Some(copy) = row.get("uuid").filter(|uuid| !uuid.is_null())
         {
-            ids.insert(original.to_owned(), row.get("uuid").cloned().unwrap_or_default());
+            ids.insert(original.to_owned(), copy.clone());
         }
     }
     let remap = |id: Option<&mut Value>| {

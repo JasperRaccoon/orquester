@@ -20,6 +20,7 @@
 use orq_adapter_claude_3::agent_host::adapters::claude::cursor::ClaudeTurnBoundary;
 use orq_api_agent_chat_13::api_pkg::agent_chat::ProviderThreadTurnSnapshot;
 use rt::json::{self, Value};
+use rt::serde_ext::{lenient, present};
 use rt::{Error, Result, str16};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Map;
@@ -31,22 +32,23 @@ rt::string_enum! {
 }
 
 /// The `SessionMessage` shape this module needs, read structurally: TS only casts the SDK's rows, so what else a row carries stays in `extra`
-/// and goes on with it into a `ThreadSnapshot`.
+/// and goes on with it into a `ThreadSnapshot`. A field of another shape reads as what TS's comparisons make of it, and never costs the history.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClaudeHistoryMessage {
+    #[serde(default = "no_type", deserialize_with = "history_type")]
     pub r#type: ClaudeHistoryMessageType,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub uuid: String,
     /// The API message, `{ role, content }`. A null that is there is `Some(Null)`.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
     pub message: Option<Value>,
     /// `Some(None)` is `null`.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "parent_id", skip_serializing_if = "Option::is_none")]
     pub parent_tool_use_id: Option<Option<String>>,
-    #[serde(rename = "isMeta", default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "isMeta", default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub is_meta: Option<bool>,
     /// The CLI's summary of a compaction: a `user` row nobody typed.
-    #[serde(rename = "isCompactSummary", default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "isCompactSummary", default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub is_compact_summary: Option<bool>,
     /// Every other field of the row (`session_id`, `timestamp`, …).
     #[serde(flatten)]
@@ -60,8 +62,19 @@ impl ClaudeHistoryMessage {
     }
 }
 
-fn present<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Option<Value>, D::Error> {
-    Value::deserialize(deserializer).map(Some)
+fn no_type() -> ClaudeHistoryMessageType {
+    ClaudeHistoryMessageType::Other(String::new())
+}
+fn history_type<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<ClaudeHistoryMessageType, D::Error> {
+    Ok(ClaudeHistoryMessageType::from_name(Value::deserialize(deserializer)?.as_str().unwrap_or_default()))
+}
+/// Anything but `null` says that the row is a subagent's.
+fn parent_id<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Option<Option<String>>, D::Error> {
+    Ok(Some(match Value::deserialize(deserializer)? {
+        Value::Null => None,
+        Value::String(id) => Some(id),
+        other => Some(json::stringify(&other)),
+    }))
 }
 
 /// The refusal of a cut the history cannot place.

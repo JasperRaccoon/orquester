@@ -6,7 +6,7 @@ use orq_adapter_claude_4::agent_host::adapters::claude::fork::{ClaudeForkRequest
 use orq_adapter_claude_4::agent_host::adapters::claude::history::{
     ClaudeHistoryForkInput, ClaudeHistoryReadInput, ClaudeHistoryReader, ClaudeHistoryReaderOptions, create_claude_history_reader,
 };
-use orq_adapter_claude_4::agent_host::adapters::claude::rollback::ClaudeHistoryMessage;
+use orq_adapter_claude_4::agent_host::adapters::claude::rollback::{ClaudeHistoryMessage, is_claude_human_turn_start};
 use orq_adapter_claude_3::agent_host::adapters::claude::cursor::ClaudeTurnBoundary;
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{SpawnProviderChildOptions, spawn_provider_child};
 use rt::json::{self, Value};
@@ -209,4 +209,53 @@ async fn names_unparsable_output_on_the_fork_path_too() {
     let history = account.reader_of_worker_output("{not json");
     let input = ClaudeHistoryForkInput { session_id: SESSION_ID.into(), up_to_message_id: "uuid-1".into(), cwd: None };
     operation_failure(history.fork(input).await, rt::re!("fork.*conversation", "i"));
+}
+
+// --- not in the TS suite ---
+
+/// TS only casts the worker's rows: a missing or odd field costs neither the row nor the history around it.
+#[rt::test]
+async fn a_row_with_an_odd_field_does_not_lose_the_history() {
+    let account = Account::new();
+    let message = json!({ "role": "user", "content": "hi" });
+    let rows = json!([
+        { "type": "user", "uuid": "odd-flags", "isMeta": "yes", "isCompactSummary": 1, "parent_tool_use_id": null, "message": message },
+        { "type": "user", "uuid": "nested", "parent_tool_use_id": 7, "message": message },
+        { "type": "user", "uuid": null, "parent_tool_use_id": "toolu_1", "message": message },
+        { "uuid": "no-type", "message": message },
+        { "type": "user", "uuid": "plain", "message": message }
+    ]);
+    let messages = account.read(&account.reader_of_worker_output(&json::stringify(&rows)), SESSION_ID).await;
+    assert_eq!(messages.len(), 5);
+    let turns: Vec<_> = messages.iter().filter(|row| is_claude_human_turn_start(row)).map(|row| row.uuid.as_str()).collect();
+    assert_eq!(turns, ["odd-flags", "plain"]);
+}
+
+/// A plain fork is published whole beside its parent, private, with nothing left behind; the parent stays as it was.
+#[rt::test]
+async fn a_plain_fork_is_published_whole_and_private() {
+    let account = Account::new();
+    let project = rt::re!("[^a-zA-Z0-9]", "g").replace(account.cwd(), "-");
+    let dir = account.root.join(&format!("account/projects/{project}"));
+    let parent = format!("{dir}/{SESSION_ID}.jsonl");
+    let source = fs::read_file_to_string(&parent).await.unwrap();
+    let history = account.reader();
+    let input = ClaudeHistoryForkInput { session_id: SESSION_ID.into(), up_to_message_id: "uuid-3".into(), cwd: None };
+    let fork = history.fork(input).await.unwrap().session_id;
+    assert_eq!(account.read(&history, &fork).await.len(), 4);
+    let mut files = [format!("{SESSION_ID}.jsonl"), format!("{fork}.jsonl")];
+    files.sort();
+    assert_eq!(fs::readdir(&dir).await.unwrap(), files);
+    assert_eq!(fs::stat(&format!("{dir}/{fork}.jsonl")).await.unwrap().mode & 0o777, 0o600);
+    assert_eq!(fs::read_file_to_string(&parent).await.unwrap(), source);
+}
+
+/// What the worker says on stderr is the refusal the user reads.
+#[rt::test]
+async fn a_failed_worker_is_named_by_its_stderr() {
+    let account = Account::new();
+    let missing = "33333333-3333-4333-8333-333333333333";
+    let input = ClaudeHistoryForkInput { session_id: missing.into(), up_to_message_id: "uuid-1".into(), cwd: None };
+    let error = account.reader().fork(input).await.unwrap_err();
+    assert_eq!(error.message(), format!("Session {missing} not found in project directory for {}", account.cwd()));
 }
