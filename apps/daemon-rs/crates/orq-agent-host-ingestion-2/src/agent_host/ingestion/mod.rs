@@ -1005,12 +1005,11 @@ impl HostIngestion {
         }
 
         // --- the provider's assistant-message phase (§7.3 `messageKind`) ---
-        if let (Some(item), Some(item_id)) = (event.as_item_lifecycle(), event.item_id.as_deref()) {
-            if item.payload.item_type == CanonicalItemType::AssistantMessage {
-                if let Some(phase) = assistant_phase(item.payload).phase {
-                    note_assistant_phase(state, item_id, phase, event_turn_id, owner_of(event));
-                }
-            }
+        if let (Some(item), Some(item_id)) = (event.as_item_lifecycle(), event.item_id.as_deref())
+            && item.payload.item_type == CanonicalItemType::AssistantMessage
+            && let Some(phase) = assistant_phase(item.payload).phase
+        {
+            note_assistant_phase(state, item_id, phase, event_turn_id, owner_of(event));
         }
 
         if let RuntimeEventBody::ItemCompleted(payload) = &event.body {
@@ -1096,12 +1095,11 @@ impl HostIngestion {
         }
 
         // --- account events are provider-snapshot facts, not thread facts ---
-        if matches!(event.body, RuntimeEventBody::AuthStatus(_) | RuntimeEventBody::AccountRateLimitsUpdated(_)) {
-            if let Some(on_account_event) = &self.options.on_account_event {
-                if let Err(error) = on_account_event(event) {
-                    self.warn("agent-chat/ingestion: onAccountEvent failed", (&error).into());
-                }
-            }
+        if matches!(event.body, RuntimeEventBody::AuthStatus(_) | RuntimeEventBody::AccountRateLimitsUpdated(_))
+            && let Some(on_account_event) = &self.options.on_account_event
+            && let Err(error) = on_account_event(event)
+        {
+            self.warn("agent-chat/ingestion: onAccountEvent failed", (&error).into());
         }
 
         // --- activities ---
@@ -1273,10 +1271,10 @@ impl HostIngestion {
     fn emit_event_activities(&self, thread_id: &str, state: &ThreadState, event: &RuntimeEvent, task_title: Option<&str>) {
         let options = RuntimeEventToActivitiesOptions { task_title, session_tool_names: self.options.session_tool_names.as_deref() };
         for mut activity in runtime_event_to_activities(event, options) {
-            if activity.activity_kind == "tool.updated" {
-                if let Cow::Owned(slimmed) = slim_activity_payload(&activity.payload) {
-                    activity.payload = slimmed;
-                }
+            if activity.activity_kind == "tool.updated"
+                && let Cow::Owned(slimmed) = slim_activity_payload(&activity.payload)
+            {
+                activity.payload = slimmed;
             }
             self.emit_activity(state, thread_id, Some(event), activity);
         }
@@ -1345,10 +1343,10 @@ impl HostIngestion {
                 // The phase may have arrived on the item BEFORE the first delta.
                 if let Some(item_id) = &event.item_id {
                     let mut data = state.data();
-                    if !data.message_kind.contains_key(&message_id) {
-                        if let Some(phase) = data.assistant_phase_by_item_id.get(item_id).copied() {
-                            data.message_kind.insert(message_id.clone(), phase);
-                        }
+                    if !data.message_kind.contains_key(&message_id)
+                        && let Some(phase) = data.assistant_phase_by_item_id.get(item_id).copied()
+                    {
+                        data.message_kind.insert(message_id.clone(), phase);
                     }
                 }
                 self.append_message(thread_id, state, message_id, delta, now);

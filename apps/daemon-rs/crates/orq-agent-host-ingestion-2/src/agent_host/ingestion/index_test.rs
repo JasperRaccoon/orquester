@@ -1128,3 +1128,124 @@ async fn a_turnless_owned_command_output_is_a_turnless_owned_tool_output_row() {
     assert_eq!(activity.agent_id.as_deref(), Some("task-1"));
     assert_eq!(activity.payload, json!({ "toolUseId": "toolu_Y", "streamKind": "command_output", "delta": "a.txt\n" }));
 }
+
+// What the TS suite leaves to the reader (not in index.test.ts)
+
+/// Masks one value in warnings, holds every message row back until a `final` commit, and logs its calls.
+#[derive(Default)]
+struct HoldingSecrets {
+    held: RefCell<Vec<AppendableDomainEvent>>,
+    log: RefCell<Vec<String>>,
+}
+impl IngestionSecrets for HoldingSecrets {
+    fn redact_event(&self, event: Rc<RuntimeEvent>) -> Rc<RuntimeEvent> {
+        let mut event = (*event).clone();
+        if let RuntimeEventBody::RuntimeWarning(payload) = &mut event.body {
+            payload.message = payload.message.replace("hunter2", "***");
+        }
+        Rc::new(event)
+    }
+    fn mask_outgoing(&self, thread_id: &str, events: Vec<AppendableDomainEvent>, mint_id: &dyn Fn() -> String, final_: bool) -> Vec<AppendableDomainEvent> {
+        self.log.borrow_mut().push(format!("{thread_id}:{}:{final_}", events.len()));
+        let (mut out, held): (Vec<_>, Vec<_>) = events.into_iter().partition(|event| event.as_message_sent().is_none());
+        self.held.borrow_mut().extend(held);
+        if final_ {
+            out.extend(self.held.take().into_iter().map(|mut event| {
+                event.event_id = mint_id();
+                event
+            }));
+        }
+        out
+    }
+    fn forget(&self, thread_id: &str) {
+        self.log.borrow_mut().push(format!("forget {thread_id}"));
+    }
+}
+
+/// The redactor sees every event first and every batch last: only a final commit, which runs with an empty outbox too, releases a held tail.
+#[rt::test(paused)]
+async fn secrets_are_masked_first_and_a_held_tail_is_released_only_by_a_final_commit() {
+    let secrets = Rc::new(HoldingSecrets::default());
+    let h = harness_with(|options| options.secrets = Some(secrets.clone()));
+    h.ingest("runtime.warning", json!({ "message": "the password is hunter2" }), none()).await;
+    assert_eq!(h.sink.activities()[0].payload.activity.payload["message"], "the password is ***");
+    h.sink.reset();
+
+    h.delta("assistant_text", "one\n\n", item("turn-1", "item-1")).await;
+    h.drain().await;
+    assert_eq!(h.sink.events(), [], "held, and an empty outbox is no reason to ask again");
+    assert_eq!(*secrets.log.borrow(), ["t1:1:false", "t1:1:false"]);
+    h.ingestion.drain(IngestionDrainOptions { final_: true }).await.unwrap();
+    assert_eq!(h.texts(), [row("assistant:item-1", "one\n\n", true)]);
+    assert_eq!(secrets.log.borrow().last().map(String::as_str), Some("t1:0:true"));
+
+    h.ingestion.flush_thread("t1").await.unwrap();
+    assert_eq!(h.texts().last(), Some(&row("assistant:item-1", "", false)));
+    h.ingestion.forget("never-seen").await.unwrap();
+    assert_eq!(secrets.log.borrow().last().map(String::as_str), Some("forget never-seen"));
+}
+
+/// One sink call at a time per thread, an `ingest` nobody awaits ships all the same, and `forget` waits for the append already in flight.
+#[rt::test(paused)]
+async fn sink_calls_are_serial_per_thread_and_forget_waits_for_the_one_in_flight() {
+    let gates: Rc<RefCell<Vec<rt::Deferred<()>>>> = Rc::default();
+    let calls: Rc<RefCell<Vec<String>>> = Rc::default();
+    let (opened, called) = (gates.clone(), calls.clone());
+    let h = harness_with(|options| {
+        options.sink = Rc::new(move |thread_id, _| {
+            let gate = rt::Deferred::new();
+            called.borrow_mut().push(thread_id.to_owned());
+            opened.borrow_mut().push(gate.clone());
+            Box::pin(async move {
+                gate.promise().await;
+                Ok(())
+            })
+        });
+    });
+    let on = |thread_id: &str| RuntimeEventOverrides { thread_id: Some(thread_id.into()), ..none() };
+    let warn = |thread_id: &str| h.ingestion.ingest(runtime_event_json("runtime.warning", json!({ "message": "hi" }), on(thread_id)));
+    warn("t1").detach();
+    warn("t1").detach();
+    warn("t2").detach();
+    assert_eq!(*calls.borrow(), Vec::<String>::new(), "never on the caller's stack");
+    settle().await;
+    assert_eq!(*calls.borrow(), ["t1", "t2"], "t1's second batch waits for its first; t2 waits for nobody");
+
+    let forgotten = h.ingestion.forget("t1");
+    gates.borrow()[0].resolve(());
+    settle().await;
+    assert_eq!(calls.borrow().len(), 3, "a batch already queued is still appended");
+    assert!(!forgotten.is_settled());
+    gates.borrow()[2].resolve(());
+    forgotten.await.unwrap();
+}
+
+/// A hook that fails is logged and costs only itself: the thread starts idle, the row is still written, the placeholder is skipped.
+#[rt::test(paused)]
+async fn a_failing_context_or_checkpoint_hook_is_logged_and_costs_only_itself() {
+    let warnings = warnings();
+    let h = harness_with(|options| {
+        options.thread_context = Some(Rc::new(|_| Err(rt::Error::new("no head"))));
+        options.placeholder_checkpoint = Some(Rc::new(|_| Err(rt::Error::new("no repo"))));
+        options.logger = Some(warnings.clone());
+    });
+    h.ingest("turn.diff.updated", json!({ "unifiedDiff": "d" }), turn("turn-1")).await;
+    h.ingest("runtime.warning", json!({ "message": "hi" }), none()).await;
+    h.drain().await;
+    assert_eq!(h.sink.activity_kinds(), ["runtime.warning"]);
+    assert_eq!(h.sink.events().len(), 1);
+    assert_eq!(*warnings.0.borrow(), ["agent-chat/ingestion: threadContext failed", "agent-chat/ingestion: placeholderCheckpoint failed"]);
+}
+
+/// `finalizeReasoning` closes the parent's thinking block of every turn, a pending tool update ahead of it, and leaves the rest open.
+#[rt::test(paused)]
+async fn finalize_reasoning_closes_only_the_parents_thinking_blocks() {
+    let h = harness();
+    h.delta("reasoning_text", "parent", item("turn-1", "r1")).await;
+    h.delta("reasoning_text", "agent", agent("task-1", item("turn-1", "r2"))).await;
+    h.delta("assistant_text", "answer", item("turn-2", "a1")).await;
+    update(&h, "call-1", "turn-2", "a").await;
+    h.ingestion.finalize_reasoning("t1", None).await.unwrap();
+    assert_eq!(h.texts(), [row("reasoning:raw:r1", "parent", true), row("reasoning:raw:r1", "", false)]);
+    assert_eq!(h.sink.types(), ["thread.activity-appended", "thread.message-sent", "thread.message-sent"]);
+}
