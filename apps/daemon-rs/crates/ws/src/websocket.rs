@@ -655,6 +655,13 @@ impl WebSocket {
         &self.0.url
     }
 
+    /// `ws._receiver._maxPayload = bytes`: the longest message from now on, 0 for any. Nothing until it is open.
+    pub fn set_max_payload(&self, bytes: i64) {
+        if let Some(r) = self.receiver() {
+            r.set_max_payload(bytes as i32);
+        }
+    }
+
     /// `pause()`: stops reading. What was read already may still come.
     pub fn pause(&self) {
         if matches!(self.ready_state(), ReadyState::Open | ReadyState::Closing) {

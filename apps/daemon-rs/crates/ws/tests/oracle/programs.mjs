@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import http from "node:http";
 import net from "node:net";
+import { duplexPair } from "node:stream";
 import zlib from "node:zlib";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,6 +49,7 @@ function run(ws, a, log) {
   try {
     if (a.do === "send") ws.send(bytes(a.data), a.options ?? {}, ...cb);
     else if (a.do === "ping" || a.do === "pong") ws[a.do](bytes(a.data), undefined, ...cb);
+    else if (a.do === "limit") ws._receiver._maxPayload = a.bytes;
     else if (a.do === "close") ws.close(...(a.code === undefined ? [] : [a.code, bytes(a.reason)]));
     else ws[a.do]();
     log.push([label, "ok", ws.readyState, ws.bufferedAmount]);
@@ -85,9 +87,10 @@ async function program(spec) {
   let server, wss, client, flush = () => {};
   const conns = [];
   const at = (path) => (spec.unix ? `ws+unix:${where}:${path}` : `ws://127.0.0.1:${server.address().port}${path}`);
+  let serve;
   if (spec.kind === "client") {
     // A plain server: answers with these bytes, then sends what the steps say.
-    server = net.createServer({ noDelay: true, allowHalfOpen: true }, (s) => {
+    serve = (s) => {
       conns.push(s);
       let head = "";
       const onHead = (c) => {
@@ -103,7 +106,8 @@ async function program(spec) {
       };
       s.on("data", onHead);
       s.on("error", () => {});
-    });
+    };
+    server = net.createServer({ noDelay: true, allowHalfOpen: true }, serve);
   } else {
     const o = wsOptions(spec.server);
     if (spec.server?.verify) spec.server.verify.seen = logs.server;
@@ -123,6 +127,11 @@ async function program(spec) {
     flush = plain(client, logs.client);
     client.write(Buffer.concat([Buffer.from(spec.request, "latin1"), unhex(spec.head ?? "")]));
   } else {
+    // A connection that is there already, or any stream at all.
+    let over;
+    if (spec.over === "net") { over = net.connect(server.address().port, "127.0.0.1"); await new Promise((r) => over.once("connect", r)); }
+    if (spec.over === "pair") { const [a, b] = duplexPair(); over = a; serve(b); }
+    if (over) spec.client = { ...spec.client, createConnection: () => over };
     try {
       client = watch(new WebSocket(at(spec.path ?? "/"), spec.client?.protocols ?? [], wsOptions(spec.client, spec.kind === "client")), logs.client, spec.onClient);
     } catch (e) {
@@ -143,17 +152,18 @@ async function program(spec) {
         log.push(["nobody"]);
       } else if (step.bytes !== undefined) {
         if (!side.destroyed) side.write(unhex(step.bytes));
-      } else if (side instanceof net.Socket) side[step.do]();
+      } else if (!(side instanceof WebSocket)) side[step.do]();
       else run(side, step, log);
       await wait(TURN);
       flush();
     }
   }
   const all = [client, ...conns];
-  for (const s of all) if (s) s instanceof net.Socket ? s.destroy() : s.terminate();
+  for (const s of all) if (s) s instanceof WebSocket ? s.terminate() : s.destroy();
   wss?.close();
   server.close();
   if (spec.server?.verify) delete spec.server.verify.seen;
+  if (spec.client) delete spec.client.createConnection;
   await wait(TURN);
   return logs;
 }
@@ -269,6 +279,10 @@ function named() {
   frames("no answer to close", [], { server: { closeTimeout: 15 } });
   all["no answer to close"].steps.push({ on: "server", do: "close", code: 1001, reason: { text: "off" } });
 
+  frames("a limit that changes", [frame({ data: text("123456") }), frame({ data: text("12345") }), frame({ data: text("123456") })], { server: { maxPayload: 10 }, onServer: { message: [[{ do: "limit", bytes: 5 }]] } });
+  frames("a limit put when open", [frame({ data: text("123456") })], { onServer: { open: [[{ do: "limit", bytes: 5 }]] } });
+  frames("a limit taken away", [frame({ data: text("123456") })], { server: { maxPayload: 5 }, onServer: { open: [[{ do: "limit", bytes: 0 }]] } });
+
   // What it does in its events.
   const three = [frame({ data: text("1") }), frame({ data: text("2") }), frame({ data: text("3") })];
   for (const act of ["close", "terminate", "pause"]) {
@@ -293,6 +307,13 @@ function named() {
   client("masked frames", { steps: [{ on: "server", bytes: hex(frame({ data: text("x") })) }] });
   client("ended by the server", { steps: [{ on: "server", do: "end" }, { on: "client", do: "close" }] });
   client("destroyed by the server", { steps: [{ on: "server", do: "destroy" }] });
+  for (const over of ["net", "pair"]) {
+    client(`over a ${over}`, { over, steps: [say("client", "text"), { on: "server", bytes: hex(frame({ mask: false, data: text("back") })) }, { on: "client", do: "close", code: 1000, reason: { text: "" } }, { on: "server", bytes: hex(frame({ op: 8, mask: false, data: closing(1000) })) }, { on: "server", do: "end" }] });
+    client(`over a ${over} that is destroyed`, { over, steps: [{ on: "server", do: "destroy" }] });
+    client(`over a ${over}, refused`, { over, answer: "HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\nno" });
+    client(`over a ${over}, terminated`, { over, steps: [{ on: "client", do: "terminate" }] });
+    client(`over a ${over}, without an answer`, { over, answer: null, client: { handshakeTimeout: 12 } });
+  }
   client("no answer", { answer: null, client: { handshakeTimeout: 12 } });
   client("closed before the answer", { answer: null, steps: [{ on: "client", do: "send", data: { text: "x" } }, { on: "client", do: "ping", data: { text: "x" } }, { on: "client", do: "pause" }, { on: "client", do: "close" }] });
   client("terminated before the answer", { answer: null, steps: [{ on: "client", do: "terminate" }] });

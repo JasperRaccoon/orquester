@@ -5,7 +5,7 @@ use bytes::Bytes;
 use rt::http::{self, HeaderValue, HeadersInit, HttpHeaders, Socket};
 use rt::stream::Duplex;
 use rt::time::{set_timeout, sleep};
-use rt::{Error, Result, net};
+use rt::{Deferred, Error, Result, net};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -117,6 +117,10 @@ fn run(ws: &WebSocket, a: &Value, log: &Log) {
                 Ok(())
             }
         },
+        "limit" => {
+            ws.set_max_payload(a["bytes"].as_i64().unwrap());
+            Ok(())
+        }
         "terminate" => {
             ws.terminate();
             Ok(())
@@ -253,13 +257,12 @@ async fn program(spec: Value, dir: String) -> Value {
     let head = unhex(spec["head"].as_str().unwrap_or_default());
     let listen = || if unix { net::ListenOptions::from(dir.as_str()) } else { net::ListenOptions { host: Some("127.0.0.1".into()), ..Default::default() } };
     let mut wss = None;
+    let mut serve: Option<Rc<dyn Fn(Duplex)>> = None;
     let (port, stop): (u16, Box<dyn Fn()>);
     if kind == "client" {
         let options = net::ServerOptions { no_delay: true, allow_half_open: true, ..Default::default() };
-        let server = net::create_server(options, |_| {});
         let (log, conns, flush, answer) = (server_log.clone(), conns.clone(), flush.clone(), spec["answer"].as_str().map(String::from));
-        server.on_connection(move |s| {
-            let s = s.as_duplex().clone();
+        let on_connection: Rc<dyn Fn(Duplex)> = Rc::new(move |s| {
             conns.borrow_mut().push(Side::Plain(s.clone()));
             s.on_error(|_| {});
             let on_head: Rc<RefCell<Option<rt::events::Subscription>>> = Rc::default();
@@ -281,6 +284,8 @@ async fn program(spec: Value, dir: String) -> Value {
                 }
             }));
         });
+        serve = Some(on_connection.clone());
+        let server = net::create_server(options, move |s| on_connection(s.as_duplex().clone()));
         server.listen(listen()).await.unwrap();
         port = server.address_info().map_or(0, |a| a.port);
         stop = Box::new(move || server.close().detach());
@@ -321,7 +326,25 @@ async fn program(spec: Value, dir: String) -> Value {
     } else {
         let path = spec["path"].as_str().unwrap_or("/");
         let url = if unix { format!("ws+unix:{dir}:{path}") } else { format!("ws://127.0.0.1:{port}{path}") };
-        match WebSocket::new(&url, client_options(&spec["client"], kind == "client")) {
+        let mut options = client_options(&spec["client"], kind == "client");
+        let over: Option<Socket> = match spec["over"].as_str() {
+            Some("net") => {
+                let s = net::connect((port, "127.0.0.1"));
+                let connected = Deferred::new();
+                let d = connected.clone();
+                s.once_connect(move || _ = d.resolve(()));
+                connected.promise().await;
+                Some(s.into())
+            }
+            Some(_) => {
+                let (a, b) = Duplex::pair();
+                serve.as_ref().unwrap()(b);
+                Some(a.into())
+            }
+            None => None,
+        };
+        options.request.create_connection = over.map(|s| Rc::new(move |_: &net::ConnectOptions| Ok(s.clone())) as _);
+        match WebSocket::new(&url, options) {
             Ok(ws) => {
                 watch(&ws, &client_log, &spec["onClient"]);
                 Some(Side::Ws(ws))

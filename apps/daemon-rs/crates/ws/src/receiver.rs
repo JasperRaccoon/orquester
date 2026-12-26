@@ -64,6 +64,7 @@ struct Parser {
     message_length: Cell<u64>,
     fragments: RefCell<Vec<Bytes>>,
     state: Cell<State>,
+    max_payload: Cell<i32>,
     status_code: Cell<u16>,
 }
 
@@ -89,6 +90,7 @@ impl Receiver {
     /// Its 'conclude', 'message', 'ping' and 'pong' go to `websocket` until [`Self::silence`].
     pub fn new(options: ReceiverOptions, websocket: WebSocket) -> Self {
         let parser = Rc::new(Parser {
+            max_payload: Cell::new(options.max_payload),
             options,
             websocket: RefCell::new(Some(websocket)),
             buffered: Cell::new(0),
@@ -112,6 +114,10 @@ impl Receiver {
     /// What the failure closes the connection with (`err[kStatusCode]`).
     pub fn failed_with(&self) -> u16 {
         self.parser.status_code.get()
+    }
+    /// `receiver._maxPayload = bytes`.
+    pub fn set_max_payload(&self, bytes: i32) {
+        self.parser.max_payload.set(bytes);
     }
     /// `removeAllListeners()`.
     pub fn silence(&self) {
@@ -291,7 +297,8 @@ impl Parser {
         Next::Go
     }
     fn exceeds(&self, length: u64) -> bool {
-        self.options.max_payload > 0 && length > self.options.max_payload as u64
+        let most = self.max_payload.get();
+        most > 0 && length > most as u64
     }
     /// `getData`.
     fn data(&self, w: &Writable) -> Next {
