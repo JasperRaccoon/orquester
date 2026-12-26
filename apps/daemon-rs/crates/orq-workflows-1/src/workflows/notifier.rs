@@ -71,7 +71,7 @@ const DEBOUNCE_MS: i64 = 60_000;
 fn format_duration(ms: Option<i64>) -> String {
     let Some(ms) = ms else { return String::new() };
     // `Math.round(ms / 1000)`: halves go up.
-    let seconds = (ms + 500).div_euclid(1000);
+    let seconds = ms.saturating_add(500).div_euclid(1000);
     if seconds < 60 {
         return format!("{seconds}s");
     }

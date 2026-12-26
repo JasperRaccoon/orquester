@@ -80,3 +80,93 @@ fn a_run_of_an_older_build_reads_with_defaults() {
     let gate = read.blocks["G"].waiting_on.as_ref().and_then(WaitingOn::as_gate).unwrap();
     assert_eq!((gate.gate_id.as_str(), &gate.loop_limit, gate.reminders), ("g1", &None, None));
 }
+
+fn keys<T>(map: &Option<IndexMap<String, T>>) -> Option<Vec<&str>> {
+    map.as_ref().map(|map| map.keys().map(String::as_str).collect())
+}
+
+/// TS casts `run.json`: one odd field never costs the run, the block, or the wait a restarted daemon resumes.
+#[test]
+fn odd_fields_never_lose_the_run_or_its_waits() {
+    let mut odd = run_json();
+    let gate = json!({
+        "kind": "gate", "gateId": "g1", "phase": "committee", "phaseDeadlineAt": 7, "decider": { "kind": "oracle", "label": "Delphi" },
+        "agent": { "sessionId": "s2", "command": "summon", "state": null, "deadlineAt": "d" }, "turnEnded": "yes", "escalatedAt": null,
+        "launcher": { "commandId": "c2", "delivered": 1 }, "loopLimit": { "edgeId": "e1", "handle": "success" }
+    });
+    let over = json!({
+        "triggerPayload": { "kind": "webhook" }, "takenEdges": ["e1", 2], "deadEdges": null, "startedBy": { "kind": "robot" }, "depth": "deep",
+        "gates": { "g1": { "gateId": "g1", "phase": "committee" }, "g2": 5 }, "loopCounters": { "e1": 1, "e2": "two" }, "loopLimits": [],
+        "parkedMs": "long", "seededOutputs": 1, "queuedFor": "luck", "subWorkflows": { "w2": { "id": "w2" }, "w3": run_json()["definition"] },
+        "parentAttempt": {}, "gateNotices": { "g1": "o", "g2": 1 }, "fromNodeId": 3, "usePinned": "no"
+    });
+    odd.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
+    odd["blocks"]["G"]["waitingOn"] = gate;
+    odd["blocks"]["P"]["waitingOn"] = json!({ "kind": "process", "pid": 41, "starttime": 9, "attemptDir": "/a", "spawning": "no" });
+    odd["blocks"]["L"]["outputFile"] = 1.into();
+    odd["blocks"]["L"]["passAttemptBase"] = "one".into();
+    odd["blocks"]["L"]["passes"][0]["outputFile"] = false.into();
+    odd["blocks"]["X"] = "not a block".into();
+
+    let read: PersistedRun = json::from_value(odd).unwrap();
+    assert_eq!((read.id.as_str(), read.depth, &read.trigger_payload, &read.started_by), ("r1", 0, &None, &None));
+    assert_eq!((read.taken_edges.as_slice(), read.dead_edges.len()), (["e1".to_owned()].as_slice(), 0));
+    assert_eq!(keys(&read.gates), Some(vec!["g1"]));
+    assert_eq!(keys(&read.loop_counters), Some(vec!["e1"]));
+    assert_eq!(keys(&read.gate_notices), Some(vec!["g1"]));
+    // Still a frozen map: the child it cannot read is gone from it, never read from the current definitions.
+    assert_eq!(keys(&read.sub_workflows), Some(vec!["w3"]));
+    assert_eq!((&read.loop_limits, read.parked_ms, read.queued_for, read.parent_attempt), (&None, None, None, None));
+    assert_eq!(read.blocks.len(), 8, "only what is no object is dropped");
+
+    // The gate a restart re-awaits: an unreadable wait would open a second one.
+    let gate = read.blocks["G"].waiting_on.as_ref().and_then(WaitingOn::as_gate).unwrap();
+    assert_eq!((gate.gate_id.as_str(), gate.decider.label.as_str(), gate.turn_ended), ("g1", "Delphi", None));
+    assert_eq!(gate.agent.as_ref().map(|agent| (agent.session_id.as_str(), agent.state.len())), Some(("s2", 0)));
+    assert_eq!(gate.launcher, Some(GateWaitLauncher { command_id: "c2".into(), delivered: None }));
+    assert_eq!(gate.loop_limit.as_ref().map(|limit| limit.edge_id.as_str()), Some("e1"));
+    let Some(WaitingOn::Process(process)) = &read.blocks["P"].waiting_on else { panic!("{:?}", read.blocks["P"].waiting_on) };
+    assert_eq!((process.pid, process.starttime, process.attempt_dir.as_str(), process.spawning), (41, 9, "/a", None));
+    let looped = &read.blocks["L"];
+    assert_eq!((&looped.output_file, looped.pass_attempt_base), (&None, None));
+    let interrupted = looped.passes.as_ref().unwrap()[0].interrupted_from.as_ref();
+    assert_eq!(interrupted.map(WaitingOn::kind), Some("child-run"), "the interruption is still settled");
+
+    for blocks in [Value::Null, json!("none")] {
+        let mut blockless = run_json();
+        blockless["blocks"] = blocks;
+        assert!(json::from_value::<PersistedRun>(blockless).is_err());
+    }
+}
+
+/// A frozen definition is only cast too: one recorded before a block's option existed lacks the default the schema now fills in.
+#[test]
+fn a_frozen_definition_without_the_schemas_defaults_reads() {
+    let rule = json!({ "left": "{{ input }}", "op": "exists" });
+    let configs = [
+        ("trigger.manual", json!({})),
+        ("trigger.schedule", json!({ "preset": { "kind": "hours", "every": 2 }, "cron": "0 */2 * * *" })),
+        ("trigger.git", json!({ "repo": { "kind": "project" }, "event": { "kind": "push" } })),
+        ("agent", json!({ "prompt": { "kind": "text", "text": "Do it" }, "chain": [{ "agent": "claude", "model": "opus" }] })),
+        ("code", json!({ "source": "" })),
+        ("shell", json!({ "script": "ls" })),
+        ("http", json!({ "url": "https://x.test" })),
+        ("if", json!({ "rules": [rule] })),
+        ("switch", json!({ "cases": [{ "label": "A", "rules": [rule] }] })),
+        ("merge", json!({})),
+        ("stop", json!({})),
+        ("wait", json!({ "kind": "duration", "minutes": 5 })),
+        ("gate", json!({ "question": "Ship?", "choices": [{ "id": "yes", "label": "Yes" }] })),
+        ("workflow", json!({ "workflowId": "w2" })),
+        ("note", json!({})),
+    ];
+    for (kind, config) in configs {
+        let mut run = run_json();
+        run["definition"]["nodes"] = json!([{ "id": "n", "name": "N", "type": kind, "position": { "x": 0, "y": 0 }, "config": config }]);
+        run["definition"]["edges"] = json!([{ "id": "e", "source": "n", "sourceHandle": "success", "target": "n", "loop": { "maxLoops": 2 } }]);
+        run["definition"].as_object_mut().unwrap().remove("settings");
+        if let Err(error) = json::from_value::<PersistedRun>(run) {
+            panic!("{kind}: {error:?}");
+        }
+    }
+}
