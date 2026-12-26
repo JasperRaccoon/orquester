@@ -323,7 +323,3 @@ pub fn push_fired(ring: &[String], keys: &[String]) -> Vec<String> {
     let dropped = (ring.len() + keys.len()).saturating_sub(FIRED_RING_SIZE);
     ring.iter().chain(keys).skip(dropped).cloned().collect()
 }
-
-#[cfg(test)]
-#[path = "git_events_test.rs"]
-mod git_events_test;

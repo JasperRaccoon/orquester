@@ -1,5 +1,10 @@
 //! Port of apps/daemon/src/workflows/triggers/git-events.test.ts
-use super::*;
+use indexmap::IndexMap;
+use orq_config_3::config_pkg::workflows::GitPullRequestAction;
+use orq_mcp_7::workflows::triggers::git_events::*;
+use orq_mcp_7::workflows::triggers::glob::{matches_any_glob, matches_glob};
+use orq_providers_1::providers::types::{PullRequestInfo, PullRequestState};
+use orq_root_3::workflows::git_remote::LsRemoteResult;
 use std::collections::HashSet;
 
 const UPDATED_AT: &str = "2026-09-28T10:00:00.000Z";
