@@ -9,15 +9,22 @@
 //!   pinned one), Java 17+ (the pinned JRE, `JAVA_HOME`, or `/usr/libexec/java_home`), unzip;
 //! - capacity from the probe and what the Mac's iOS simulators hold ([`mac_android_capacity`]);
 //! - the readiness checks in Mac words (Hypervisor.framework, ffmpeg and Java installed by the host).
-use super::shared_load::MachineDeviceLoad;
+use super::shared_load::{IOS_SIM_CPUS, MachineDeviceLoad};
+use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     ANDROID_SYSTEM_IMAGE, AndroidAbi, DeviceCapacityBasis, DeviceHostAccel, DeviceProfile, DeviceReadinessCheck, DeviceReadinessState,
     android_system_image_for,
 };
-use orq_devices_2::devices::toolchain::macos::{mac_ffmpeg_bin_dir, mac_jre_home};
-use orq_devices_hosts_1::devices::hosts::r#box::android_remote::AndroidBoxProbe;
-use rt::Env;
+use orq_devices_1::devices::android::capacity::{CapacityInput, local_capacity};
+use orq_devices_1::devices::android::readiness::{FfmpegProbe, KvmProbe, fix_actions};
+use orq_devices_2::devices::toolchain::macos::{FFMPEG_MAC_ARM64, TEMURIN_JRE_MAC_ARM64, mac_ffmpeg_bin_dir, mac_jre_home};
+use orq_devices_hosts_1::devices::hosts::r#box::android_remote::{
+    ANDROID_HOST_HARD_CAP, AndroidBoxProbe, AndroidGpuProbe, AppleGpuProbe, BOX_DISK_RESERVED_BYTES, BOX_EMULATOR_BYTES, BOX_EMULATOR_DISK_BYTES,
+    VCPUS_PER_EMULATOR,
+};
+use orq_devices_hosts_1::devices::hosts::r#box::remote::version_major;
 use rt::path::posix;
+use rt::{Env, num, str16};
 use std::ops::{Deref, DerefMut};
 use std::sync::LazyLock;
 
@@ -115,24 +122,102 @@ impl DerefMut for MacAndroidProbe {
 
 /// Reads [`MAC_ANDROID_PROBE_SCRIPT`]'s output.
 pub fn parse_mac_android_probe(stdout: &str) -> MacAndroidProbe {
-    todo!()
+    let mut values: IndexMap<&str, &str> = IndexMap::new();
+    for line in rt::re!(r"\r?\n").split(stdout) {
+        if let Some((key, value)) = line.split_once('=').filter(|(key, _)| !key.is_empty()) {
+            values.insert(key, str16::trim(value));
+        }
+    }
+    let raw = |key: &str| values.get(key).copied();
+    let text = |key: &str| raw(key).filter(|value| !value.is_empty()).map(str::to_owned);
+    let count = |key: &str| raw(key).filter(|value| !value.is_empty()).map(num::number).filter(|value| value.is_finite() && *value >= 0.0);
+    let node_version = text("node_version");
+    let hvf = raw("hvf") == Some("1");
+    let vm = match raw("vm") {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    };
+    let chip = text("chip");
+    let arch = text("arch");
+    let apple = chip.clone().filter(|_| arch.as_deref() == Some("arm64")).map(|chip| AppleGpuProbe { chip });
+    MacAndroidProbe {
+        base: AndroidBoxProbe {
+            path: text("path").unwrap_or_else(|| "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".to_owned()),
+            os: text("os").unwrap_or_else(|| "unknown".to_owned()),
+            user: text("user").unwrap_or_else(|| "orquester".to_owned()),
+            node_path: text("node"),
+            node_major: node_version.as_deref().and_then(version_major),
+            node_version,
+            npm_path: text("npm"),
+            // The shared code's "hypervisor reachable": Hypervisor.framework needs no group or device node.
+            kvm: if hvf && vm != Some(true) { KvmProbe::Direct } else { KvmProbe::Missing },
+            ffmpeg: match raw("ffmpeg") {
+                Some("libx264") => FfmpegProbe::Libx264,
+                Some("no-libx264") => FfmpegProbe::NoLibx264,
+                _ => FfmpegProbe::Missing,
+            },
+            java: raw("java") == Some("1"),
+            java_home: text("java_home"),
+            unzip: raw("unzip") == Some("1"),
+            sudo: false,
+            cpus: num::max(1.0, count("cpus").unwrap_or(1.0)) as i64,
+            groups: Vec::new(),
+            kvm_mode: None,
+            mem_available_bytes: count("mem_available_bytes").map(|bytes| bytes as i64),
+            disk_free_bytes: count("disk_free_kb").map(|kb| (kb * 1024.0) as i64),
+            linger: None,
+            gpu: AndroidGpuProbe { apple, ..Default::default() },
+        },
+        arch,
+        hvf,
+        vm,
+        chip,
+        mem_total_bytes: count("mem_total_bytes").map(|bytes| bytes as i64),
+        ffmpeg_path: text("ffmpeg_path"),
+    }
 }
 
 /// Why this Mac cannot run Android emulators, or `None` when it can: macOS on Apple Silicon (arm64 images; an Intel Mac is not
 /// supported here), Hypervisor.framework outside a VM, Node 22+.
 pub fn mac_android_blocker(probe: &MacAndroidProbe, label: &str) -> Option<String> {
-    todo!()
+    if probe.os != "Darwin" {
+        return Some(format!("{label} is not a Mac."));
+    }
+    if probe.arch.as_deref() != Some("arm64") {
+        return Some(format!("{label} is not an Apple Silicon Mac: Android emulators on a Mac need Apple Silicon (arm64 system images)."));
+    }
+    if probe.vm == Some(true) {
+        return Some(format!("{label} is a virtual Mac: Android emulators need Hypervisor.framework, which macOS VMs do not offer."));
+    }
+    if !probe.hvf {
+        return Some(format!("{label} reports no Hypervisor.framework (kern.hv_support is 0), so it cannot run Android emulators."));
+    }
+    if probe.node_path.is_none() || probe.node_major.is_none_or(|major| major < 22) {
+        let has = probe.node_version.as_ref().map(|version| format!(" (it has {version})")).unwrap_or_default();
+        return Some(format!("{label} needs Node.js 22 or newer{has}: install it there, then try again."));
+    }
+    None
 }
 
 /// The first check's line once the Mac passed it.
 pub fn mac_basics_detail(probe: &MacAndroidProbe) -> String {
-    todo!()
+    let version = probe.node_version.as_deref().unwrap_or("null");
+    format!("Node {version}, Hypervisor.framework on {}, {} CPUs", probe.chip.as_deref().unwrap_or("Apple Silicon"), probe.cpus)
 }
 
 /// The base environment of the Mac's Android tools (`build_android_env` adds the rest): the probed PATH with Node's dir first, a UTF-8
 /// locale macOS has, the JRE. Only the probe's `path`, `node_path` and `java_home` are read.
 pub fn mac_base_env(probe: &AndroidBoxProbe) -> Env {
-    todo!()
+    let java_home = probe.java_home.as_deref().filter(|home| !home.is_empty());
+    let node_dir = probe.node_path.as_deref().filter(|node| !node.is_empty()).map(posix::dirname);
+    let java_bin = java_home.map(|home| posix::join(&[home, "bin"]));
+    let dirs: Vec<String> = [node_dir, java_bin, Some(probe.path.clone())].into_iter().flatten().filter(|dir| !dir.is_empty()).collect();
+    let mut env = Env::from_iter([("PATH".to_owned(), dirs.join(":")), ("LANG".to_owned(), "en_US.UTF-8".to_owned())]);
+    if let Some(home) = java_home {
+        env.insert("JAVA_HOME".to_owned(), home.to_owned());
+    }
+    env
 }
 
 // Capacity
@@ -163,7 +248,24 @@ pub struct MacAndroidCapacityInput {
 /// - disk: running ones plus what fits above a 4 GB reserve, 2 GB each;
 /// - the hard cap of 16.
 pub fn mac_android_capacity(input: &MacAndroidCapacityInput) -> i64 {
-    todo!()
+    let fits = |bytes: f64, each: f64| num::max(0.0, (bytes / each).floor()) as i64;
+    let by_cpu = (input.cpus - input.ios.devices * IOS_SIM_CPUS).div_euclid(VCPUS_PER_EMULATOR).max(0);
+    let by_ceiling = input
+        .host_bytes
+        .filter(|bytes| *bytes > 0)
+        .map_or(ANDROID_HOST_HARD_CAP, |bytes| fits(bytes as f64 - MAC_ANDROID_RESERVED_BYTES - input.ios.bytes, BOX_EMULATOR_BYTES));
+    let by_disk = input
+        .free_disk_bytes
+        .map_or(ANDROID_HOST_HARD_CAP, |disk| input.running + fits(disk as f64 - BOX_DISK_RESERVED_BYTES, BOX_EMULATOR_DISK_BYTES));
+    local_capacity(&CapacityInput {
+        max_local_devices: ANDROID_HOST_HARD_CAP.min(by_cpu).min(by_ceiling).min(by_disk),
+        mem_available_bytes: input.mem_available_bytes,
+        running: input.running,
+        threads: input.cpus,
+        reserved_bytes: Some(MAC_ANDROID_RESERVED_BYTES),
+        emulator_bytes: Some(BOX_EMULATOR_BYTES),
+    })
+    .total
 }
 
 /// What the Mac's Android capacity was measured from (`DeviceCapacity::basis`).
@@ -197,5 +299,36 @@ pub fn mac_unchecked_checks() -> Vec<DeviceReadinessCheck> {
 /// The shared checklist (`evaluate_readiness`) in a Mac's words: Hypervisor.framework instead of `/dev/kvm`, and ffmpeg and Java as what
 /// preparing the host installs (pinned, under its device dir) rather than an `apt install` for the owner.
 pub fn mac_android_checks(checks: &[DeviceReadinessCheck], probe: &MacAndroidProbe) -> Vec<DeviceReadinessCheck> {
-    todo!()
+    let prepared = |check: &DeviceReadinessCheck, what: String| DeviceReadinessCheck {
+        state: DeviceReadinessState::Missing,
+        detail: Some(format!("Installed when the host is prepared ({what})")),
+        fix_action_id: Some(fix_actions::SDK.to_owned()),
+        ..check.clone()
+    };
+    let found = |check: &DeviceReadinessCheck, path: &Option<String>| DeviceReadinessCheck { detail: path.clone().or_else(|| check.detail.clone()), ..check.clone() };
+    let one = |check: &DeviceReadinessCheck| {
+        let ok = check.state == DeviceReadinessState::Ok;
+        match check.id.as_str() {
+            "kvm" => {
+                let (state, detail) = if probe.hvf && probe.vm != Some(true) {
+                    (DeviceReadinessState::Ok, probe.chip.as_deref().unwrap_or("Available"))
+                } else if probe.vm == Some(true) {
+                    (DeviceReadinessState::Error, "This Mac is a VM: macOS VMs offer no Hypervisor.framework.")
+                } else {
+                    (DeviceReadinessState::Error, "Not available on this Mac (kern.hv_support is 0).")
+                };
+                DeviceReadinessCheck { id: "hvf".to_owned(), label: MAC_HVF_CHECK_LABEL.to_owned(), state, detail: Some(detail.to_owned()), fix_action_id: None }
+            }
+            "ffmpeg" if ok => found(check, &probe.ffmpeg_path),
+            "ffmpeg" => prepared(check, format!("ffmpeg {} with libx264", FFMPEG_MAC_ARM64.version)),
+            "java" if ok => found(check, &probe.java_home),
+            "java" => prepared(check, format!("Temurin {} JRE", TEMURIN_JRE_MAC_ARM64.version)),
+            _ => check.clone(),
+        }
+    };
+    checks.iter().map(one).collect()
 }
+
+#[cfg(test)]
+#[path = "android_darwin_test.rs"]
+mod android_darwin_test;

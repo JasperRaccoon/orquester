@@ -15,7 +15,8 @@
 //! stock 2.4–2.6 GiB, ~270–290 processes, ~550 % CPU (still settling); slim 0.59–0.81 GiB, 80–90 processes, ~20 % CPU. Seven slim
 //! simulators booted: their trees 5.4 GiB, no swap, 123 MB compressed, `memory_pressure` 86 % free; the 7th slim boot took 38 s (23 s
 //! for the 3rd) — CPU, not memory, is the next limit, so the ceiling stays at 8.
-use super::simslim::SimslimTop;
+use super::simslim::{SimslimTop, is_slim};
+use rt::num;
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 /// Kept free for macOS itself, the hub, agent-device's daemon and orq-agent.
@@ -56,7 +57,38 @@ pub struct SimCapacity {
     pub room_now: Option<i64>,
 }
 
+/// The per-simulator budget: the larger of the default tree size and what this host's booted simulators of the same kind (slim or
+/// stock) measure on average, plus [`PER_SIM_EXTRA_BYTES`].
+fn per_simulator_bytes(slim: bool, top: Option<&SimslimTop>) -> f64 {
+    let base = if slim { SLIM_SIM_BYTES } else { STOCK_SIM_BYTES };
+    let sims = top.map_or(&[][..], |top| &top.sims);
+    let measured: Vec<f64> = sims.iter().filter(|sim| is_slim(sim) == slim).filter_map(|sim| sim.memory).map(|memory| memory.bytes).collect();
+    let mean = if measured.is_empty() { 0.0 } else { measured.iter().fold(0.0, |a, b| a + b) / measured.len() as f64 };
+    num::max(base, mean) + PER_SIM_EXTRA_BYTES
+}
+
 /// The capacity by the setting, the host's RAM and what its simulators measure.
 pub fn simulator_capacity(input: &SimCapacityInput<'_>) -> SimCapacity {
-    todo!()
+    let per_sim_bytes = per_simulator_bytes(input.slim, input.top);
+    let cap = input.setting_cap.max(0);
+    let Some(host_bytes) = input.host_bytes.filter(|bytes| *bytes > 0) else {
+        return SimCapacity { total: cap, per_sim_bytes, by_memory: None, room_now: None };
+    };
+    let usable = host_bytes as f64 - MAC_HOST_RESERVED_BYTES - num::max(0.0, input.other_bytes.unwrap_or(0.0));
+    let fits = |bytes: f64| num::max(0.0, (bytes / per_sim_bytes).floor()) as i64;
+    let by_memory = fits(usable);
+    let mut total = cap.min(by_memory);
+    let room_now = input.top.map(|top| {
+        // Booted simulators use their measured tree plus the outside-the-tree share each.
+        let in_use = top.total_bytes + top.sims.len() as f64 * PER_SIM_EXTRA_BYTES;
+        fits(usable - in_use)
+    });
+    if let Some(room_now) = room_now {
+        total = total.min(input.leased + room_now);
+    }
+    SimCapacity { total: total.max(0), per_sim_bytes, by_memory: Some(by_memory), room_now }
 }
+
+#[cfg(test)]
+#[path = "simslim_capacity_test.rs"]
+mod simslim_capacity_test;

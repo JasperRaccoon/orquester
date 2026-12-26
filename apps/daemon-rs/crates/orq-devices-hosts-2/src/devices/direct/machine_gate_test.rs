@@ -1,0 +1,222 @@
+//! Port of apps/daemon/src/devices/direct/machine-gate.test.ts. The gate (`gate.mjs`) and the fake `tailscale` run under Node, as on a
+//! machine.
+use super::*;
+use orq_api_5::api_pkg::{BoxOs, MachineProblemCode};
+use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
+use rt::fs::{MkdirOptions, sync};
+use rt::http::{IncomingMessage, Server, ServerResponse, create_server};
+use rt::process::{SIGKILL, kill, node_path};
+use rt::testing::{TempDir, temp_dir};
+
+/// A `tailscale` CLI that keeps its serve config in `$FAKE_TS_DIR/serve.json` (and refuses changes while `refuse` exists).
+const FAKE_TAILSCALE: &str = r#"#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const dir = process.env.FAKE_TS_DIR;
+const file = path.join(dir, "serve.json");
+const read = () => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return {}; } };
+const args = process.argv.slice(2);
+const name = "mac.tail.ts.net";
+// The macOS app can try to open its GUI from a background process and exit successfully.
+if (process.env.FAKE_TS_OS === "darwin" && process.env.TAILSCALE_BE_CLI !== "1") {
+  console.log("The Tailscale GUI failed to start: Tailscale.CLIError error 3.");
+  process.exit(0);
+}
+if (args[0] === "status") { console.log(JSON.stringify({ BackendState: "Running", Self: { DNSName: name + ".", TailscaleIPs: ["100.1.2.3"] }, CertDomains: [name] })); process.exit(0); }
+if (args[0] === "debug") { console.log("{}"); process.exit(0); }
+if (args[0] === "serve" && args[1] === "status") { console.log(JSON.stringify(read())); process.exit(0); }
+if (args[0] === "serve") {
+  if (fs.existsSync(path.join(dir, "refuse"))) { console.error("Access denied: serve config denied"); process.exit(1); }
+  const port = Number(args.find((arg) => arg.startsWith("--https=")).slice(8));
+  const config = read();
+  config.TCP = config.TCP || {};
+  config.Web = config.Web || {};
+  if (args.includes("off")) { delete config.TCP[port]; delete config.Web[name + ":" + port]; }
+  else { config.TCP[port] = { HTTPS: true }; config.Web[name + ":" + port] = { Handlers: { "/": { Proxy: args[args.length - 1] } } }; }
+  fs.writeFileSync(file, JSON.stringify(config));
+  process.exit(0);
+}
+process.exit(2);
+"#;
+/// No passwordless sudo here.
+const FAKE_SUDO: &str = r#"#!/bin/sh
+echo "sudo: a password is required" >&2
+exit 1
+"#;
+
+#[derive(Default)]
+struct Activity {
+    viewers: Emitter<(String, i64)>,
+}
+impl DirectStreamActivity for Activity {
+    fn viewers(&self, _: &str, device: &str, count: i64) {
+        self.viewers.emit(&(device.to_owned(), count));
+    }
+    fn input(&self, _: &str, _: &str) {}
+}
+impl Activity {
+    /// Resolves once `device` has `count` viewers.
+    fn viewers_reach(&self, device: &str, count: i64) -> Promise<()> {
+        let (reached, wanted) = (rt::Deferred::new(), (device.to_owned(), count));
+        let promise = reached.promise();
+        self.viewers.on(move |seen| {
+            if *seen == wanted {
+                reached.resolve(());
+            }
+        });
+        promise
+    }
+}
+
+/// A machine: a device root with a running (fake) hub, the fake CLIs on its PATH, and its box link.
+struct Machine {
+    root: TempDir,
+    place: GatePlace,
+    activity: Rc<Activity>,
+    link: Rc<LocalBoxConnection>,
+    hub: Server,
+    gates: RefCell<Vec<Rc<DirectStreamGate>>>,
+}
+
+fn answer(request: &IncomingMessage, response: &ServerResponse) {
+    if request.header("authorization").as_deref() != Some("Bearer hub-token") {
+        response.write_head(401, ()).unwrap().end();
+        return;
+    }
+    response.write_head(200, [("content-type", "application/octet-stream")]).unwrap();
+    // A stream stays open while it is watched; anything else answers at once.
+    if request.url().contains("stream.avcc") {
+        response.write("frame");
+    } else {
+        response.end_with("ok");
+    }
+}
+
+async fn machine(os: BoxOs) -> Machine {
+    let root = temp_dir("orq-gate-");
+    let (bin, ts_dir, hub_state) = (root.join("bin"), root.join("ts"), root.join("hub"));
+    for dir in [&bin, &ts_dir, &hub_state] {
+        sync::mkdir(dir, MkdirOptions::RECURSIVE).unwrap();
+    }
+    for (name, script) in [("bin/tailscale", FAKE_TAILSCALE), ("bin/sudo", FAKE_SUDO)] {
+        sync::chmod(&root.write(name, script), 0o755).unwrap();
+    }
+    let hub = create_server(answer);
+    hub.listen((0, "127.0.0.1")).await.unwrap();
+    let state = json!({ "pid": rt::process::pid(), "port": hub.port(), "token": "hub-token" });
+    let file = root.write(&format!("hub/server-{}.json", hub.port()), json::stringify(&state));
+    sync::chmod(&file, 0o600).unwrap();
+
+    let sys = BoxSysInfoOverrides { os: Some(os), ..Default::default() };
+    let link = local_box_connection(LocalBoxConnectionOptions { sys, ..Default::default() });
+    let path = format!("{bin}:{}", rt::env::get("PATH").unwrap_or_default());
+    let env = [("PATH", path), ("FAKE_TS_DIR", ts_dir), ("FAKE_TS_OS", os.as_str().to_owned())];
+    let env = env.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
+    let place = GatePlace { node_path: node_path(), root: root.path().to_owned(), hub_state_dir: hub_state, env };
+    Machine { root, place, activity: Rc::default(), link, hub, gates: RefCell::default() }
+}
+
+impl Machine {
+    fn gate(&self) -> Rc<DirectStreamGate> {
+        let link = self.link.clone();
+        let made = DirectStreamGate::new(DirectStreamGateDeps {
+            host_id: "box:mac".to_owned(),
+            machine_name: Rc::new(|| "studio".to_owned()),
+            machine_id: Rc::new(|| Some("ts:studio".to_owned())),
+            connection: Rc::new(move || Some(link.clone())),
+            activity: Some(self.activity.clone()),
+            logger: rt::console::silent(),
+            timing: DirectStreamGateTiming { poll_ms: Some(20), ..Default::default() },
+        });
+        self.gates.borrow_mut().push(made.clone());
+        made
+    }
+
+    fn gate_state(&self) -> Option<Value> {
+        json::parse(&sync::read_file_to_string(&self.root.join("gate/state.json")).ok()?).ok()
+    }
+
+    fn gate_port(&self) -> i64 {
+        self.gate_state().unwrap()["port"].as_i64().unwrap()
+    }
+
+    fn serve_config(&self) -> Value {
+        let text = sync::read_file_to_string(&self.root.join("ts/serve.json")).unwrap_or_else(|_| "{}".to_owned());
+        json::parse(&text).unwrap()
+    }
+
+    async fn close(self) {
+        for made in self.gates.take() {
+            made.dispose().await;
+        }
+        if let Some(state) = self.gate_state() {
+            // It may already be gone.
+            let _ = kill(state["pid"].as_i64().unwrap(), SIGKILL);
+        }
+        self.hub.close_all_connections();
+        self.hub.close().await.unwrap();
+    }
+}
+
+/// a Mac's gate uses the Tailscale app in CLI mode, keeps another app's route, reports streams and survives a restart
+#[rt::test]
+async fn a_macs_gate_uses_the_tailscale_app_in_cli_mode_keeps_another_apps_route_reports_streams_and_survives_a_restart() {
+    let m = machine(BoxOs::Darwin).await;
+    // Another app already serves the first port Orquester would try.
+    let others = json!({ "TCP": { "10043": { "HTTPS": true } }, "Web": { "mac.tail.ts.net:10043": { "Handlers": { "/": { "Proxy": "http://127.0.0.1:3000" } } } } });
+    m.root.write("ts/serve.json", json::stringify(&others));
+
+    let first = m.gate();
+    first.ensure(m.place.clone()).await;
+    let port = m.gate_port();
+    let direct = first.stream().unwrap();
+    assert_eq!(direct.tailnet_url.as_deref(), Some("https://mac.tail.ts.net:10044"));
+    assert_eq!(first.problems(), []);
+    let served = m.serve_config();
+    assert_eq!(served["Web"]["mac.tail.ts.net:10043"]["Handlers"]["/"]["Proxy"], "http://127.0.0.1:3000");
+    assert_eq!(served["Web"]["mac.tail.ts.net:10044"]["Handlers"]["/"]["Proxy"], format!("http://127.0.0.1:{port}"));
+
+    // A watched stream on the direct route reaches the hub proxy's counts, and its end too.
+    let ticket = (direct.issue_ticket)(DeviceTicketInput { device: "SIM-1".to_owned(), expires_at: now_ms() + 60_000, origin: None });
+    let ticket = encode_uri_component(&ticket);
+    let watching = m.activity.viewers_reach("SIM-1", 1);
+    let abort = AbortController::new();
+    let url = format!("http://127.0.0.1:{port}/vendor/serve-sim/helper/SIM-1/stream.avcc?ticket={ticket}");
+    let response = fetch(url, RequestInit { signal: Some(abort.signal()), ..Default::default() }).await.unwrap();
+    assert_eq!(response.status(), 200);
+    watching.await;
+    let left = m.activity.viewers_reach("SIM-1", 0);
+    abort.abort();
+    left.await;
+
+    // The daemon restarts: the running gate and its secret are found again (an earlier ticket still opens it).
+    first.dispose().await;
+    let second = m.gate();
+    second.ensure(m.place.clone()).await;
+    assert_eq!(m.gate_port(), port);
+    assert_eq!(second.stream().unwrap().tailnet_url.as_deref(), Some("https://mac.tail.ts.net:10044"));
+    let url = format!("http://127.0.0.1:{port}/vendor/serve-emu/api/screenshot?device=SIM-1&ticket={ticket}");
+    let shot = fetch(url, RequestInit { method: Some("POST".to_owned()), ..Default::default() }).await.unwrap();
+    assert_eq!(shot.status(), 200);
+
+    // Idle: the gate stops and Orquester's route goes; the other app's stays.
+    second.stop().await;
+    assert!(second.stream().is_none());
+    let after = m.serve_config();
+    assert_eq!(after["Web"].as_object().unwrap().keys().collect::<Vec<_>>(), ["mac.tail.ts.net:10043"]);
+    m.close().await;
+}
+
+/// a machine whose Tailscale refuses serve changes gets no tailnet route and names the operator fix
+#[rt::test]
+async fn a_machine_whose_tailscale_refuses_serve_changes_gets_no_tailnet_route_and_names_the_operator_fix() {
+    let m = machine(BoxOs::Linux).await;
+    m.root.write("ts/refuse", "");
+    let gate = m.gate();
+    gate.ensure(m.place.clone()).await;
+    assert_eq!(gate.stream().unwrap().tailnet_url, None);
+    let problem = gate.problems().remove(0);
+    assert_eq!(problem.code, MachineProblemCode::TailscaleNotOperator);
+    assert!(rt::re!(r"^On studio: sudo tailscale set --operator=\S+$").test(problem.fix.as_deref().unwrap_or_default()));
+    m.close().await;
+}

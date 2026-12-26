@@ -159,7 +159,7 @@ pub fn parse_probe(stdout: &str) -> RemoteProbe {
 }
 
 /// `v22.11.0` → 22; `None` when it is no version.
-pub(super) fn version_major(version: &str) -> Option<i64> {
+pub fn version_major(version: &str) -> Option<i64> {
     Some(num::number(rt::re!(r"^v?(\d+)\.").exec(version)?.str(1)) as i64)
 }
 

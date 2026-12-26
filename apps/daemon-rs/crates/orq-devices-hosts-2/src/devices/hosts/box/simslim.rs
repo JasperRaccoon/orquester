@@ -12,8 +12,9 @@
 //! hub's iOS capture, expo-device-hub 0.19) cannot: its native module only opens `SimServiceContext.defaultDeviceSetWithError:` and its
 //! `simctl io/list/launch` calls pass no `--set`, so a simulator in another set would never stream.
 use orq_boxes_github_1::boxes::github::device_cache::{SIMSLIM_RELEASE, SIMSLIM_TOOL_PATH};
+use rt::json::{self, Map, Value};
 use rt::path::posix;
-use std::sync::LazyLock;
+use rt::str16;
 
 /// simslim's binary under a tools dir.
 pub fn simslim_bin(tools_dir: &str) -> String {
@@ -51,9 +52,16 @@ pub const SIMSLIM_ENV: &[(&str, &str)] = &[("SIMSLIM_BOOT_TIMEOUT", "15m"), ("SI
 /// The earliest runtime whose launchd overrides persist across reboots (simslim's gate).
 const SIMSLIM_MIN_IOS: &str = "18.5";
 
+fn major_minor(version: &str) -> (f64, f64) {
+    let mut parts = version.split('.').map(rt::num::number).map(|part| if part.is_nan() { 0.0 } else { part });
+    (parts.next().unwrap_or(0.0), parts.next().unwrap_or(0.0))
+}
+
 /// Whether simslim can slim a simulator of this iOS version persistently ("27.0", "18.4.1").
 pub fn slimmable_ios(os_version: &str) -> bool {
-    todo!()
+    let (major, minor) = major_minor(os_version);
+    let (min_major, min_minor) = major_minor(SIMSLIM_MIN_IOS);
+    major > min_major || (major == min_major && minor >= min_minor)
 }
 
 /// The argument of [`simslim_on_args`].
@@ -101,7 +109,12 @@ pub enum SimslimInstall {
 
 /// The install script's last line (`simslim 0.13.0` or `simslim-unsupported <why>`), or `None`.
 pub fn parse_simslim_install(stdout: &str) -> Option<SimslimInstall> {
-    todo!()
+    let last = rt::re!(r"\r?\n").split(stdout).into_iter().map(str16::trim).rfind(|line| !line.is_empty()).unwrap_or_default();
+    if let Some(unsupported) = rt::re!(r"^simslim-unsupported\s*(.*)$").exec(last) {
+        let reason = Some(unsupported.str(1)).filter(|reason| !reason.is_empty()).unwrap_or("unsupported Mac");
+        return Some(SimslimInstall::Unsupported { reason: reason.to_owned() });
+    }
+    rt::re!(r"^simslim (\S+)$").exec(last).map(|installed| SimslimInstall::Installed { version: installed.str(1).to_owned() })
 }
 
 /// Whether the installed version is the pinned one.
@@ -146,17 +159,73 @@ pub struct SimslimTop {
     pub total_bytes: f64,
 }
 
+fn object(stdout: &str) -> Option<Map<String, Value>> {
+    match json::parse(str16::trim(stdout)).ok()? {
+        Value::Object(data) => Some(data),
+        _ => None,
+    }
+}
+
+fn text(entry: &Map<String, Value>, key: &str) -> Option<String> {
+    entry.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn num(entry: &Map<String, Value>, key: &str) -> Option<f64> {
+    entry.get(key).and_then(json::num).filter(|number| number.is_finite())
+}
+
+fn strings(value: Option<&Value>) -> Vec<String> {
+    value.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+fn measurement_of(value: &Value) -> Option<SimslimMeasurement> {
+    let entry = value.as_object()?;
+    Some(SimslimMeasurement { bytes: num(entry, "bytes")?, processes: num(entry, "processes").unwrap_or(0.0), cpu: num(entry, "cpu").unwrap_or(0.0) })
+}
+
 /// `simslim verify --json`'s output; `None` when it is not one.
 pub fn parse_simslim_verify(stdout: &str) -> Option<SimslimVerify> {
-    todo!()
+    let data = object(stdout)?;
+    Some(SimslimVerify {
+        ok: data.get("ok")?.as_bool()?,
+        udid: text(&data, "udid").unwrap_or_default(),
+        missing: strings(data.get("missing")),
+        extra: strings(data.get("extra")),
+    })
 }
 
 /// `simslim top --json`'s output; `None` when it is not one.
 pub fn parse_simslim_top(stdout: &str) -> Option<SimslimTop> {
-    todo!()
+    let data = object(stdout)?;
+    // Go marshals an empty slice of booted simulators as null.
+    let listed = match data.get("sims") {
+        None | Some(Value::Null) => &Vec::new(),
+        Some(sims) => sims.as_array()?,
+    };
+    let sims: Vec<SimslimTopSim> = listed
+        .iter()
+        .filter_map(|raw| {
+            let entry = raw.as_object()?;
+            Some(SimslimTopSim {
+                udid: text(entry, "udid")?,
+                name: text(entry, "name").unwrap_or_default(),
+                state: text(entry, "state").unwrap_or_else(|| "Unknown".to_owned()),
+                os_version: text(entry, "osVersion").unwrap_or_default(),
+                managed_disabled: num(entry, "managedDisabled"),
+                managed_total: num(entry, "managedTotal").unwrap_or(0.0),
+                memory: entry.get("memory").and_then(measurement_of),
+            })
+        })
+        .collect();
+    let summed = sims.iter().fold(0.0, |total, sim| total + sim.memory.map_or(0.0, |memory| memory.bytes));
+    Some(SimslimTop { sims, total_bytes: num(&data, "totalBytes").unwrap_or(summed) })
 }
 
 /// A simulator `top` reads as slim: most managed daemons disabled (a profile keeps a few on).
 pub fn is_slim(sim: &SimslimTopSim) -> bool {
     sim.managed_disabled.is_some_and(|disabled| sim.managed_total > 0.0 && disabled >= sim.managed_total / 2.0)
 }
+
+#[cfg(test)]
+#[path = "simslim_test.rs"]
+mod simslim_test;

@@ -5,7 +5,7 @@
 //! Ownership, the one rule: a route is Orquester's when it proxies to the daemon's live listener, or when it sits on the port and target
 //! `tailnet.json` recorded Orquester creating. Any other route is another app's: it is never changed, removed or taken over (`Taken`).
 use indexmap::IndexSet;
-use orq_boxes_service_1::boxes::tailscale::local::{ProxyTarget, ServeRoute};
+use orq_boxes_service_1::boxes::tailscale::local::{ProxyTarget, ServeRoute, same_proxy_target};
 
 /// What the daemon's own route record says (`StoredTailnetHttps`, targets parsed).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,9 +52,44 @@ pub enum HttpsDecision {
     Taken { port: u16, by: Option<String> },
 }
 
+fn proxies_to(route: &ServeRoute, target: &ProxyTarget) -> bool {
+    route.https && route.target.as_ref().is_some_and(|own| same_proxy_target(own, target))
+}
+
+/// Whether the route still points at the target Orquester recorded creating it with.
+fn at_recorded_target(route: &ServeRoute, record: &HttpsRecord) -> bool {
+    matches!((&route.target, &record.target), (Some(own), Some(recorded)) if same_proxy_target(own, recorded))
+}
+
 /// The daemon's HTTPS route: one check's decision.
 pub fn decide_https(input: &HttpsCheckInput<'_>) -> HttpsDecision {
-    todo!()
+    if !input.serve_known {
+        return HttpsDecision::Unknown;
+    }
+    let HttpsCheckInput { live, record, .. } = *input;
+    if let Some(live) = live {
+        let serving: Vec<&ServeRoute> = input.routes.iter().filter(|route| proxies_to(route, live)).collect();
+        if let Some(first) = serving.first() {
+            let recorded = record.and_then(|record| serving.iter().find(|route| route.port == record.port));
+            let port = recorded.unwrap_or(first).port;
+            let adopt = record.is_none_or(|record| {
+                !record.enabled || record.port != port || record.target.as_ref().is_none_or(|target| !same_proxy_target(target, live))
+            });
+            return HttpsDecision::Serving { port, adopt };
+        }
+    }
+    let Some(record) = record.filter(|record| record.enabled) else { return HttpsDecision::Off };
+    if live.is_none() {
+        return HttpsDecision::HttpOff;
+    }
+    let Some(route) = input.routes.iter().find(|candidate| candidate.port == record.port) else {
+        return HttpsDecision::Create { port: record.port, reason: HttpsCreateReason::Missing };
+    };
+    // Our own route, left pointing at a port nothing answers on any more (the daemon moved): repoint it.
+    if at_recorded_target(route, record) && input.record_target_alive == Some(false) {
+        return HttpsDecision::Create { port: record.port, reason: HttpsCreateReason::Stale };
+    }
+    HttpsDecision::Taken { port: record.port, by: route.target.as_ref().map(|target| target.url.clone()) }
 }
 
 /// The argument of [`choose_https_port`].
@@ -72,7 +107,14 @@ pub struct ChooseHttpsPortInput<'a> {
 /// The HTTPS port to set the daemon up on: the recorded one when it is free (or is Orquester's own stale route), else the first
 /// candidate no route uses. `None` when every candidate is taken.
 pub fn choose_https_port(input: &ChooseHttpsPortInput<'_>) -> Option<u16> {
-    todo!()
+    if let Some(record) = input.record {
+        let route = input.routes.iter().find(|candidate| candidate.port == record.port);
+        let stale = route.is_some_and(|route| at_recorded_target(route, record)) && input.record_target_alive == Some(false);
+        if (route.is_none() && !input.used_ports.contains(&record.port)) || stale {
+            return Some(record.port);
+        }
+    }
+    input.candidates.iter().copied().find(|port| !input.used_ports.contains(port) && !input.preview_ports.contains(port))
 }
 
 /// The argument of [`own_https_routes`].
@@ -86,7 +128,10 @@ pub struct OwnHttpsRoutesInput<'a> {
 /// The ports of the routes Orquester may remove when the owner turns the tailnet address off: those proxying to the live daemon, and the
 /// recorded one while it still points at the recorded target.
 pub fn own_https_routes(input: &OwnHttpsRoutesInput<'_>) -> Vec<u16> {
-    todo!()
+    let own = |route: &&ServeRoute| {
+        input.live.is_some_and(|live| proxies_to(route, live)) || input.record.is_some_and(|record| route.port == record.port && at_recorded_target(route, record))
+    };
+    input.routes.iter().filter(own).map(|route| route.port).collect()
 }
 
 /// A shared preview as one check sees it.
@@ -119,5 +164,17 @@ pub enum PreviewDecision {
 
 /// A shared preview: one check's decision.
 pub fn decide_preview(input: &PreviewCheckInput<'_>) -> PreviewDecision {
-    todo!()
+    let route = input.routes.iter().find(|candidate| candidate.port == input.port);
+    if !route.and_then(|route| route.target.as_ref()).is_some_and(|target| same_proxy_target(target, input.target)) {
+        return PreviewDecision::Forget;
+    }
+    if input.listening {
+        return PreviewDecision::Keep;
+    }
+    let misses = input.misses + 1;
+    if misses >= PREVIEW_MISSES_BEFORE_REMOVAL { PreviewDecision::Remove } else { PreviewDecision::Miss { misses } }
 }
+
+#[cfg(test)]
+#[path = "decide_test.rs"]
+mod decide_test;

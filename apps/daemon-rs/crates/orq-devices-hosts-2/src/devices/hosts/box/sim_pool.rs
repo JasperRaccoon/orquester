@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use indexmap::IndexMap;
 use rt::abort::{AbortController, AbortSignal};
 use rt::console::Logger;
-use rt::{LocalBoxFuture, Promise};
+use rt::{Error, LocalBoxFuture, Promise};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -103,41 +103,117 @@ impl SimPool {
 
     /// Simulators found ready in the box (after a restart).
     pub fn adopt(&self, sims: impl IntoIterator<Item = PoolSim>) {
-        todo!()
+        let mut ready = self.ready.borrow_mut();
+        for sim in sims {
+            let list = ready.entry(sim.profile_id.clone()).or_default();
+            if !list.iter().any(|entry| entry.udid == sim.udid) {
+                list.push(sim);
+            }
+        }
     }
 
     /// A ready simulator of the profile on the runtime, now the caller's; `None` when none.
     pub fn take(&self, profile_id: &str, runtime_id: &str) -> Option<PoolSim> {
-        todo!()
+        let mut ready = self.ready.borrow_mut();
+        let list = ready.get_mut(profile_id)?;
+        let at = list.iter().position(|sim| sim.runtime_id == runtime_id)?;
+        Some(list.remove(at))
     }
 
     /// Ready simulators the pool no longer wants (a runtime that is not the newest any more, a profile turned off), now the caller's.
     pub fn surplus(&self, keep: impl Fn(&PoolSim) -> bool) -> Vec<PoolSim> {
-        todo!()
+        let all = std::mem::take(&mut *self.ready.borrow_mut());
+        let mut out = Vec::new();
+        let mut kept_by_profile = IndexMap::new();
+        for (profile, list) in all {
+            let (kept, dropped): (Vec<PoolSim>, Vec<PoolSim>) = list.into_iter().partition(&keep);
+            out.extend(dropped);
+            kept_by_profile.insert(profile, kept);
+        }
+        *self.ready.borrow_mut() = kept_by_profile;
+        out
     }
 
     /// A lease boot is coming: abort a refill in progress so the boot slot frees now.
     pub fn preempt(&self) {
-        todo!()
+        let refilling = self.refilling.borrow().clone();
+        if let Some(controller) = refilling {
+            controller.abort_with(Error::new("preempted by a lease boot"));
+        }
     }
 
     /// Forget refill failures (the host was prepared again).
     pub fn reset(&self) {
-        todo!()
+        self.failures.borrow_mut().clear();
+        self.stopped.set(false);
     }
 
     /// Refill in the background if something is missing and the host is idle.
     pub fn kick(&self) {
-        todo!()
+        if self.running.borrow().is_some() || self.stopped.get() {
+            return;
+        }
+        let Some(this) = self.this.upgrade() else { return };
+        let running = rt::spawn(async move {
+            this.refill().await;
+            *this.running.borrow_mut() = None;
+        });
+        if !running.is_settled() {
+            *self.running.borrow_mut() = Some(running);
+        }
     }
 
     /// Stop refilling (dispose, helpers stopped); ready simulators stay in the box for the next prepare.
     pub fn stop(&self) {
-        todo!()
+        self.stopped.set(true);
+        self.preempt();
     }
 
     /// The profile to refill next: the first target below size that has not failed too often.
     pub fn next(&self) -> Option<String> {
-        todo!()
+        let targets = (self.deps.targets)();
+        let (ready, failures) = (self.ready.borrow(), self.failures.borrow());
+        targets.into_iter().find(|profile| {
+            failures.get(profile).copied().unwrap_or(0) < MAX_REFILL_FAILURES && ready.get(profile).map_or(0, Vec::len) < self.deps.size
+        })
+    }
+    async fn refill(self: &Rc<Self>) {
+        loop {
+            if self.stopped.get() || !(self.deps.idle)() {
+                return;
+            }
+            let Some(profile) = self.next() else { return };
+            let controller = AbortController::new();
+            let signal = controller.signal();
+            *self.refilling.borrow_mut() = Some(controller);
+            let work = {
+                let (this, profile, signal) = (self.clone(), profile.clone(), signal.clone());
+                async move {
+                    // A lease boot may have queued while this waited for the slot.
+                    signal.throw_if_aborted()?;
+                    // Made (even if a preempt came just too late): it is ready either way.
+                    this.adopt([this.deps.ops.make(&profile, &signal).await?]);
+                    this.failures.borrow_mut().shift_remove(&profile);
+                    Ok(())
+                }
+            };
+            let done = (self.deps.exclusive)(signal.clone(), Box::pin(work)).await;
+            // Only this loop sets it, and one loop runs at a time.
+            *self.refilling.borrow_mut() = None;
+            if let Err(error) = done {
+                if signal.aborted() {
+                    return;
+                }
+                let failures = self.failures.borrow().get(&profile).copied().unwrap_or(0) + 1;
+                self.failures.borrow_mut().insert(profile.clone(), failures);
+                self.deps
+                    .logger
+                    .warn(&format!("[devices] making a pool simulator of {profile} failed ({failures}/{MAX_REFILL_FAILURES}) {}", error.message()));
+            }
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "sim_pool_test.rs"]
+mod sim_pool_test;
