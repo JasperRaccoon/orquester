@@ -18,14 +18,16 @@
 //!   fails, and is remembered for that GPU, driver and emulator (later goldens skip it).
 //! - **Capacity:** from free RAM (each emulator gets 1536 MB of guest RAM), CPUs and disk.
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{DeviceCapacityBasis, MachineProblem};
-use orq_devices_1::devices::android::env::AndroidLayout;
+use orq_api_5::api_pkg::{DeviceCapacityBasis, DeviceHostAccel, MachineProblem, MachineProblemCode};
+use orq_devices_1::devices::android::capacity::{CapacityInput, local_capacity};
+use orq_devices_1::devices::android::env::{AndroidEnvOptions, AndroidLayout, build_android_env};
 use orq_devices_1::devices::toolchain::download::PinnedDownload;
 use orq_devices_hosts_1::devices::hosts::r#box::android_remote::BoxGolden;
 use rt::abort::AbortSignal;
 use rt::json::{Map, Value};
-use rt::path::join;
-use rt::{Env, ErrorClass};
+use rt::path::{basename, dirname, join};
+use rt::url::Url;
+use rt::{Env, Error, ErrorClass, Regex, num, str16};
 use std::borrow::Cow;
 use std::ops::Deref;
 
@@ -35,7 +37,8 @@ use std::ops::Deref;
 /// a drive path (a flag, a name, a URL) is unchanged; a value that starts with one (a path, or a `;`-separated PATH) has every `/`
 /// turned into `\`.
 pub fn to_windows_path(value: &str) -> String {
-    todo!()
+    // An absolute Windows path with a drive (`C:/Users/x` or `C:\Users\x`).
+    if rt::re!(r"^[A-Za-z]:[\\/]").test(value) { value.replace('/', "\\") } else { value.to_owned() }
 }
 
 /// A path Windows reported (`C:\Users\x`), spelled the way this host's code joins it (`C:/Users/x`).
@@ -46,7 +49,26 @@ pub fn from_windows_path(value: &str) -> String {
 /// One argument quoted for a Windows command line, the way `CommandLineToArgvW` and the MSVC runtime split it back: bare when it
 /// has no space, tab or quote; else in quotes, with backslashes doubled before a quote or the closing quote and each quote escaped.
 pub fn windows_quote_arg(arg: &str) -> String {
-    todo!()
+    if !arg.is_empty() && !rt::re!(r#"[\s"]"#).test(arg) {
+        return arg.to_owned();
+    }
+    let mut out = String::from('"');
+    let mut backslashes = 0;
+    for char in arg.chars() {
+        match char {
+            '\\' => {
+                backslashes += 1;
+                continue;
+            }
+            '"' => out.push_str(&"\\".repeat(backslashes * 2 + 1)),
+            _ => out.push_str(&"\\".repeat(backslashes)),
+        }
+        out.push(char);
+        backslashes = 0;
+    }
+    out.push_str(&"\\".repeat(backslashes * 2));
+    out.push('"');
+    out
 }
 
 /// The arguments of a program as one Windows command line tail (`Start-Process -ArgumentList`).
@@ -92,12 +114,19 @@ pub struct PowerShellCommand {
 
 /// `powershell.exe` and its arguments for `script` (constant text; values travel as `ORQ_*` env).
 pub fn powershell_command(script: &str) -> PowerShellCommand {
-    todo!()
+    let encoded = rt::base64::encode(rt::buffer::from_utf16le(&format!("{POWERSHELL_PRELUDE}{script}")));
+    let args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encoded];
+    PowerShellCommand { command: "powershell.exe".to_owned(), args: args.map(str::to_owned).into() }
 }
 
 /// The last JSON object line a script printed (PowerShell may add other lines), or `None`.
 pub fn parse_power_shell_json(stdout: &str) -> Option<Map<String, Value>> {
-    todo!()
+    let lines = rt::re!(r"\r?\n").split(stdout);
+    lines.into_iter().rev().map(str16::trim).filter(|line| line.starts_with('{')).find_map(|line| match rt::json::parse(line) {
+        Ok(Value::Object(value)) => Some(value),
+        // Not the line we want.
+        _ => None,
+    })
 }
 
 /// The probe: who orq-agent runs as, the user profile the device root lives in (orq-agent's own, or, as the LocalSystem service, the
@@ -382,19 +411,103 @@ pub struct WindowsAndroidProbe {
     pub accel: Option<AccelCheck>,
 }
 
+/// A non-empty string.
+fn str_of(value: Option<&Value>) -> Option<String> {
+    value.and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_owned)
+}
+
 /// `emulator -accel-check` output.
 pub fn parse_accel_check(output: &str) -> AccelCheck {
-    todo!()
+    let lines: Vec<&str> = rt::re!(r"\r?\n").split(output).into_iter().map(str16::trim).collect();
+    let start = lines.iter().position(|line| *line == "accel:");
+    let body = match start {
+        Some(start) => {
+            let rest = &lines[start + 1..];
+            &rest[..rest.iter().position(|line| *line == "accel").unwrap_or(rest.len())]
+        }
+        None => &lines[..],
+    };
+    let status = body.first().filter(|line| start.is_some() && rt::re!(r"^\d+$").test(line)).map(|line| num::number(line) as i64);
+    let message = body[usize::from(status.is_some())..].iter().copied().filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
+    let hypervisor = if rt::re!(r"\bWHPX\b", "i").test(&message) {
+        Some(AccelHypervisor::Whpx)
+    } else if rt::re!(r"\b(AEHD|GVM)\b", "i").test(&message) {
+        Some(AccelHypervisor::Aehd)
+    } else if rt::re!(r"\bHAXM\b", "i").test(&message) {
+        Some(AccelHypervisor::Haxm)
+    } else if rt::re!(r"\bKVM\b").test(&message) {
+        Some(AccelHypervisor::Kvm)
+    } else {
+        None
+    };
+    AccelCheck { status, message, hypervisor }
 }
 
 /// The probe's JSON line; fails when it is not one.
 pub fn parse_windows_probe(stdout: &str) -> rt::Result<WindowsAndroidProbe> {
-    todo!()
+    let value = parse_power_shell_json(stdout).filter(|value| value.get("os").and_then(Value::as_str) == Some("win32"));
+    let value = value.ok_or_else(|| Error::new("the Windows probe printed no result"))?;
+    let text = |key: &str| str_of(value.get(key));
+    let int = |key: &str| value.get(key).and_then(Value::as_f64).map(|n| n as i64);
+    let truth = |key: &str| value.get(key) == Some(&Value::Bool(true));
+    let object = |key: &str| value.get(key).and_then(Value::as_object);
+    let positive = |entry: &Value| entry.as_i64().filter(|session| *session > 0);
+    let desktop_sessions = match value.get("desktopSessions") {
+        Some(Value::Array(sessions)) => sessions.iter().filter_map(positive).collect(),
+        // PowerShell writes a list of one as the item itself.
+        Some(session) => positive(session).into_iter().collect(),
+        None => Vec::new(),
+    };
+    let adapter = |entry: &Value| {
+        let gpu = entry.as_object()?;
+        let part = |key: &str| str_of(gpu.get(key));
+        Some(WindowsGpuAdapter { name: part("name")?, driver: part("driver").unwrap_or_default(), status: part("status").unwrap_or_default() })
+    };
+    let gpus = match value.get("gpus") {
+        Some(Value::Array(gpus)) => gpus.iter().filter_map(adapter).collect(),
+        Some(gpu) => adapter(gpu).into_iter().collect(),
+        None => Vec::new(),
+    };
+    let node = object("node").and_then(|node| Some((str_of(node.get("path"))?, str_of(node.get("version"))?))).map(|(path, version)| {
+        let major = rt::re!(r"^v?(\d+)\.").exec(&version).map(|found| num::number(found.str(1)) as i64);
+        WindowsNodeProbe { path: from_windows_path(&path), version, major }
+    });
+    Ok(WindowsAndroidProbe {
+        caption: text("caption").unwrap_or_else(|| "Windows".to_owned()),
+        build: text("build").unwrap_or_default(),
+        user: text("user").unwrap_or_default(),
+        service: truth("service"),
+        console_user: text("consoleUser"),
+        desktop_sessions,
+        profile: text("profile"),
+        profile_source: text("profileSource").and_then(|source| WindowsProfileSource::from_name(&source)),
+        root: text("root").map(|root| from_windows_path(&root)),
+        cpus: int("cpus").unwrap_or(1).max(1),
+        total_mem_bytes: int("totalMemBytes"),
+        free_mem_bytes: int("freeMemBytes"),
+        disk_free_bytes: int("diskFreeBytes"),
+        hypervisor_platform: int("hypervisorPlatform"),
+        hypervisor_present: truth("hypervisorPresent"),
+        firmware_virtualization: value.get("firmwareVirtualization").and_then(Value::as_bool),
+        gpus,
+        path: text("path").unwrap_or_else(|| r"C:\Windows\System32;C:\Windows".to_owned()),
+        node,
+        java: truth("java"),
+        accel: object("accel").map(|accel| parse_accel_check(accel.get("output").and_then(Value::as_str).unwrap_or_default())),
+    })
 }
 
 /// Whether emulators get WHPX now: the feature on and the hypervisor running (and the emulator agreeing, once it is installed).
 pub fn whpx_ready(probe: &WindowsAndroidProbe) -> bool {
     probe.hypervisor_platform == Some(1) && probe.hypervisor_present && probe.accel.as_ref().is_none_or(|accel| accel.status == Some(0))
+}
+
+/// Whose profile the device root is in (the account orq-agent runs as, or the profile's folder name).
+fn profile_owner(probe: &WindowsAndroidProbe) -> String {
+    if !probe.service {
+        return windows_user_name(Some(&probe.user));
+    }
+    probe.profile.as_ref().map_or_else(|| "the machine's user".to_owned(), |profile| basename(&from_windows_path(profile)))
 }
 
 /// The account name without its machine or domain (`DESKTOP-1\user` → `user`).
@@ -534,7 +647,9 @@ pub const WINDOWS_EMULATOR_PACKAGE_XML: &str = r#"<?xml version="1.0" encoding="
 
 /// The archive's download path, under the device root's download cache (`layout.downloads`).
 pub fn windows_artifact_zip(layout: &AndroidLayout, artifact: &WindowsArtifact) -> String {
-    todo!()
+    // The pins' URLs are valid.
+    let pathname = Url::parse(&artifact.url).map(|url| url.pathname().to_owned()).unwrap_or_default();
+    join(&[&layout.downloads, &basename(&pathname)])
 }
 
 /// Free disk an install of every archive needs (downloads and unpacked, with room to spare).
@@ -567,7 +682,25 @@ pub struct WindowsAndroidEnvOptions {
 /// dirs) with a Windows PATH (`;`, Node, the SDK tools and the JRE first, then the machine's), `JAVA_HOME`, `TEMP`/`TMP`, and no XDG
 /// variables. orq-agent merges it over its own environment (`SystemRoot`, `PATHEXT`, … stay). Reads the probe's `path` and `user`.
 pub fn build_windows_android_env(layout: &AndroidLayout, probe: &WindowsAndroidProbe, options: &WindowsAndroidEnvOptions) -> Env {
-    todo!()
+    let node_path = windows_node_path(&options.root);
+    let java_home = windows_java_home(&options.root);
+    let shared = AndroidEnvOptions { user: windows_user_name(Some(&probe.user)), node_path: node_path.clone(), adb_port: options.adb_port };
+    let mut env = build_android_env(layout, &Env::new(), &shared);
+    env.retain(|key, _| !key.starts_with("XDG_"));
+    let own = [
+        dirname(&node_path),
+        join(&[&layout.sdk, "platform-tools"]),
+        join(&[&layout.sdk, "emulator"]),
+        join(&[&layout.sdk, "cmdline-tools", "latest", "bin"]),
+        join(&[&java_home, "bin"]),
+    ];
+    let mut path = own.map(|dir| to_windows_path(&dir)).join(";");
+    path.push(';');
+    path.push_str(&probe.path);
+    for (key, value) in [("PATH", path), ("JAVA_HOME", java_home), ("TEMP", layout.tmp.clone()), ("TMP", layout.tmp.clone())] {
+        env.insert(key.to_owned(), value);
+    }
+    env
 }
 
 // AVDs
@@ -577,12 +710,17 @@ pub const WINDOWS_AVD_RAM_MB: i64 = 1536;
 
 /// The AVD's `config.ini` with [`WINDOWS_AVD_RAM_MB`] of guest RAM (the snapshot is saved with it, so every boot gets it).
 pub fn patch_windows_avd_config(config: &str) -> String {
-    todo!()
+    let line = format!("hw.ramSize={WINDOWS_AVD_RAM_MB}");
+    let known = rt::re!(r"^hw\.ramSize\s*=.*$", "m");
+    if known.test(config) {
+        return known.replace(config, &line);
+    }
+    format!("{}{line}\n", rt::re!(r"\n?$").replace(config, "\n"))
 }
 
 /// Whether the AVD's config already has the Windows guest RAM.
 pub fn has_windows_avd_ram(config: &str) -> bool {
-    todo!()
+    Regex::new(&format!(r"^hw\.ramSize\s*=\s*{WINDOWS_AVD_RAM_MB}M?\s*$"), "m").is_ok_and(|set| set.test(config))
 }
 
 // GPU
@@ -615,9 +753,18 @@ pub struct WindowsGpuAttempt {
     pub hardware: bool,
 }
 
+/// Adapters that are no GPU to render on: Microsoft's software ones, remote and virtual displays.
+fn is_not_a_gpu(name: &str) -> bool {
+    rt::re!(r"microsoft basic|basic render|remote display|remotefx|virtual|hyper-v|parsec|citrix|vmware|virtualbox|mirage|displaylink|spacedesk", "i").test(name)
+}
+fn names_gpu_vendor(name: &str) -> bool {
+    rt::re!(r"\b(amd|radeon|ati|nvidia|geforce|quadro|rtx|intel|arc|iris|uhd|hd graphics|adreno|qualcomm)\b", "i").test(name)
+}
+
 /// The machine's real GPU (working, from a known vendor; virtual and software adapters skipped), or `None`.
 pub fn windows_host_gpu(adapters: &[WindowsGpuAdapter]) -> Option<&WindowsGpuAdapter> {
-    todo!()
+    let works = |status: &str| status.is_empty() || rt::re!(r"^ok$", "i").test(status);
+    adapters.iter().find(|adapter| names_gpu_vendor(&adapter.name) && !is_not_a_gpu(&adapter.name) && works(&adapter.status))
 }
 
 /// What a failed hardware mode is remembered by: a new driver or emulator tries it again.
@@ -631,7 +778,9 @@ pub type WindowsGpuFailures = IndexMap<WindowsGpuMode, String>;
 
 /// The remembered failures from the state file's `windowsGpuFailed` (tolerant of anything else; `None`: the key is absent).
 pub fn read_gpu_failures(value: Option<&Value>) -> WindowsGpuFailures {
-    todo!()
+    let Some(record) = value.and_then(Value::as_object) else { return WindowsGpuFailures::new() };
+    let modes = [WINDOWS_HOST_GPU_MODE, WINDOWS_ANGLE_GPU_MODE].into_iter();
+    modes.filter_map(|mode| Some((mode, record.get(mode.as_str())?.as_str()?.to_owned()))).collect()
 }
 
 /// The argument of [`windows_gpu_plan`].
@@ -647,12 +796,25 @@ pub struct WindowsGpuPlanInput {
 /// `angle_indirect` from the service session (Direct3D 11 may reach the GPU there too), both only with a real GPU and unless they
 /// failed on this GPU, driver and emulator; then software, always.
 pub fn windows_gpu_plan(input: &WindowsGpuPlanInput) -> Vec<WindowsGpuAttempt> {
-    todo!()
+    let mut plan = Vec::new();
+    if let Some(gpu) = &input.gpu {
+        let signature = windows_gpu_signature(gpu, input.emulator_revision.as_deref());
+        let failed = |mode: WindowsGpuMode| input.failed.get(&mode) == Some(&signature);
+        if input.desktop_session && !failed(WINDOWS_HOST_GPU_MODE) {
+            plan.push(WindowsGpuAttempt { gpu: WINDOWS_HOST_GPU_MODE, session: WindowsSession::Desktop, hardware: true });
+        }
+        if !failed(WINDOWS_ANGLE_GPU_MODE) {
+            plan.push(WindowsGpuAttempt { gpu: WINDOWS_ANGLE_GPU_MODE, session: WindowsSession::Service, hardware: true });
+        }
+    }
+    plan.push(WindowsGpuAttempt { gpu: WINDOWS_SOFTWARE_GPU_MODE, session: WindowsSession::Service, hardware: false });
+    plan
 }
 
 /// The session an emulator command line needs: `-gpu host` renders with the desktop's OpenGL driver.
 pub fn windows_launch_session(args: &[impl AsRef<str>]) -> WindowsSession {
-    todo!()
+    let mode = args.iter().position(|arg| arg.as_ref() == "-gpu").and_then(|at| args.get(at + 1));
+    if mode.is_some_and(|mode| mode.as_ref() == WINDOWS_HOST_GPU_MODE.as_str()) { WindowsSession::Desktop } else { WindowsSession::Service }
 }
 
 /// A golden snapshot as [`windows_lease_launch`] reads it.
@@ -678,7 +840,12 @@ pub struct WindowsLeaseLaunch {
 /// How a lease boots: from the golden snapshot with its GPU mode, unless that mode needs the desktop session and the box has none
 /// now; then cold with the best mode the service session can run (a snapshot loads only with the mode it was saved with).
 pub fn windows_lease_launch(golden: Option<WindowsGoldenRef<'_>>, plan: &[WindowsGpuAttempt], desktop_session: bool) -> WindowsLeaseLaunch {
-    todo!()
+    if let Some(golden) = golden.filter(|golden| golden.gpu != WINDOWS_HOST_GPU_MODE.as_str() || desktop_session) {
+        return WindowsLeaseLaunch { gpu: golden.gpu.to_owned(), snapshot: Some(golden.snapshot.to_owned()), cold_boot: false };
+    }
+    let usable = plan.iter().find(|attempt| attempt.session == WindowsSession::Service || desktop_session);
+    let gpu = usable.map_or(WINDOWS_SOFTWARE_GPU_MODE, |attempt| attempt.gpu);
+    WindowsLeaseLaunch { gpu: gpu.as_str().to_owned(), snapshot: None, cold_boot: true }
 }
 
 /// A desktop-session launch the box cannot run now (no helper connected): not a GPU failure, nothing is remembered. Its code is
@@ -719,13 +886,40 @@ pub async fn try_gpu_modes(
     remember: impl AsyncFn(WindowsGpuAttempt, bool) -> rt::Result<()>,
     signal: &AbortSignal,
 ) -> rt::Result<WindowsGpuAttempt> {
-    todo!()
+    let mut failures = Vec::new();
+    for entry in plan.iter().copied() {
+        let tried = async {
+            attempt(entry).await?;
+            if entry.hardware {
+                remember(entry, false).await?;
+            }
+            rt::Result::<()>::Ok(())
+        };
+        let Err(error) = tried.await else { return Ok(entry) };
+        if signal.aborted() {
+            return Err(error);
+        }
+        failures.push(format!("{}: {}", entry.gpu, error.message()));
+        if entry.hardware && !error.is::<NoDesktopSessionError>() {
+            remember(entry, true).await?;
+        }
+    }
+    Err(Error::new(failures.join("; ")))
+}
+
+/// Software rasterizers a renderer string names: SwiftShader, Mesa's, and Microsoft's (WARP / Basic Render Driver, GDI Generic).
+fn is_software_renderer(text: &str) -> bool {
+    rt::re!(r"swiftshader|llvmpipe|softpipe|lavapipe|basic render|microsoft basic|\bwarp\b|gdi generic", "i").test(text)
 }
 
 /// Whether the guest renders in software: `SurfaceFlinger`'s `GLES:` line, or, when the dump has none, the emulator's own
 /// `Graphics Adapter` / `Renderer` log lines (`""`: no log). `None` when neither says.
 pub fn windows_renders_in_software(surface_flinger_dump: &str, emulator_log: &str) -> Option<bool> {
-    todo!()
+    let split = |text| rt::re!(r"\r?\n").split(text).into_iter();
+    if let Some(gles) = split(surface_flinger_dump).find(|line| rt::re!(r"^\s*GLES:").test(line)) {
+        return Some(is_software_renderer(gles));
+    }
+    split(emulator_log).filter(|line| rt::re!(r"graphics adapter|renderer", "i").test(line)).map(is_software_renderer).reduce(|a, b| a || b)
 }
 
 // Capacity
@@ -754,12 +948,29 @@ pub struct WindowsAndroidCapacityInput {
 /// ones plus what fits in the available RAM above a 1.5 GB reserve, [`WINDOWS_EMULATOR_BYTES`] each), the disk formula and the hard cap
 /// of 16. The mini PC (16 threads, 6.9 GB usable, ~4.6 GB available at idle) gets one.
 pub fn windows_android_capacity(input: &WindowsAndroidCapacityInput) -> i64 {
-    todo!()
+    let by_cpu = input.cpus.div_euclid(VCPUS_PER_EMULATOR).max(1);
+    let disk_room = |free: i64| num::max(0.0, ((free as f64 - DISK_RESERVED_BYTES) / EMULATOR_DISK_BYTES).floor()) as i64;
+    let by_disk = input.free_disk_bytes.map_or(WINDOWS_HARD_CAP, |free| input.running + disk_room(free));
+    local_capacity(&CapacityInput {
+        max_local_devices: WINDOWS_HARD_CAP.min(by_cpu).min(by_disk),
+        mem_available_bytes: input.free_mem_bytes,
+        running: input.running,
+        threads: input.cpus,
+        reserved_bytes: Some(WINDOWS_RESERVED_BYTES),
+        emulator_bytes: Some(WINDOWS_EMULATOR_BYTES),
+    })
+    .total
 }
 
 /// What the capacity was measured from (`DeviceCapacity.basis`).
 pub fn windows_capacity_basis(probe: &WindowsAndroidProbe, free_mem_bytes: Option<i64>, probed_at: &str) -> DeviceCapacityBasis {
-    todo!()
+    DeviceCapacityBasis {
+        cpus: probe.cpus,
+        free_mem_bytes: free_mem_bytes.or(probe.free_mem_bytes).unwrap_or(0),
+        free_disk_bytes: probe.disk_free_bytes,
+        accel: whpx_ready(probe).then_some(DeviceHostAccel::Whpx),
+        probed_at: probed_at.to_owned(),
+    }
 }
 
 // Environment problems
@@ -769,7 +980,24 @@ pub const ENABLE_WHPX_COMMAND: &str = "Enable-WindowsOptionalFeature -Online -Fe
 
 /// Why WHPX is not usable, with the fix; `None` when it is.
 pub fn whpx_problem(probe: &WindowsAndroidProbe, machine: &str) -> Option<MachineProblem> {
-    todo!()
+    if whpx_ready(probe) {
+        return None;
+    }
+    let turn_on = format!("In an administrator PowerShell on {machine}: {ENABLE_WHPX_COMMAND}, then restart {machine}.");
+    let (message, fix) = if probe.hypervisor_platform != Some(1) {
+        (format!("Windows Hypervisor Platform is off on {machine}, so its Android emulators can't use hardware acceleration."), turn_on)
+    } else if !probe.hypervisor_present {
+        let fix = if probe.firmware_virtualization == Some(false) {
+            format!("Turn on CPU virtualization (AMD SVM or Intel VT-x) in {machine}'s firmware settings, then start Windows again.")
+        } else {
+            format!("Restart {machine} to finish turning on Windows Hypervisor Platform.")
+        };
+        (format!("The Windows hypervisor is not running on {machine}, so its Android emulators can't use hardware acceleration."), fix)
+    } else {
+        let why = probe.accel.as_ref().map(|accel| accel.message.as_str()).filter(|message| !message.is_empty()).unwrap_or("its accel check failed");
+        (format!("The Android emulator on {machine} can't use Windows Hypervisor Platform: {why}."), turn_on)
+    };
+    Some(MachineProblem { code: MachineProblemCode::WhpxOff, machine_id: None, message, fix: Some(fix) })
 }
 
 /// The argument of [`windows_probe_problems`].
@@ -786,5 +1014,30 @@ pub struct WindowsProblemsInput {
 /// desktop-session helper, so `-gpu host` can't run) unless the golden snapshot already renders on the GPU from the service session
 /// (`angle_indirect`).
 pub fn windows_probe_problems(probe: &WindowsAndroidProbe, input: &WindowsProblemsInput) -> Vec<MachineProblem> {
-    todo!()
+    let machine = &input.machine;
+    let mut problems = Vec::from_iter(whpx_problem(probe, machine));
+    let on_gpu = [WINDOWS_ANGLE_GPU_MODE, WINDOWS_HOST_GPU_MODE].iter().any(|mode| input.golden_gpu.as_deref() == Some(mode.as_str()));
+    if input.desktop_session || on_gpu {
+        return problems;
+    }
+    let (message, fix) = if probe.console_user.is_some() {
+        (
+            format!("{machine}'s desktop-session helper is not connected, so its emulators can't render on its GPU through the desktop (they use Direct3D through ANGLE, or software)."),
+            format!("Sign out of {machine} and back in (the helper starts at sign-in), or pair {machine} again to reinstall the helper."),
+        )
+    } else {
+        (
+            format!("Nobody is signed in at {machine}'s screen, so its emulators can't render on its GPU through the desktop session (they use Direct3D through ANGLE, or software)."),
+            format!(
+                r"Turn on automatic sign-in for {} on {machine}: run Sysinternals Autologon (autologon.exe), or set AutoAdminLogon=1, DefaultUserName and DefaultPassword under HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon; then restart {machine}.",
+                profile_owner(probe)
+            ),
+        )
+    };
+    problems.push(MachineProblem { code: MachineProblemCode::NoDesktopSession, machine_id: None, message, fix: Some(fix) });
+    problems
 }
+
+#[cfg(test)]
+#[path = "win32_remote_test.rs"]
+mod win32_remote_test;

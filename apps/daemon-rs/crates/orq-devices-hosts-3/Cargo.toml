@@ -23,6 +23,7 @@ orq-devices-hosts-1.workspace = true
 orq-devices-hosts-2.workspace = true
 
 [dev-dependencies]
+orq-boxes-client-1.workspace = true
 
 [lints]
 workspace = true

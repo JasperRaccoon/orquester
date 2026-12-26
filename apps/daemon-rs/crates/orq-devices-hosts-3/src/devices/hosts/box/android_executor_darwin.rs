@@ -13,20 +13,18 @@
 //! compared with what the same host recorded. CPU time is in hundredths of a second, the Linux tick the golden snapshot's settle check
 //! divides by. Like the Linux executor, reads fail when the Mac cannot be reached, so an unreachable machine never reads as "the process
 //! is gone".
-use super::android_executor::{BoxLinkFn, box_executor};
+use super::android_executor::{BoxLinkFn, box_executor, detached_pid, listening, or, pick_hub_port, require_connected, script_download, strings, why};
 use async_trait::async_trait;
-use orq_devices_1::devices::android::exec::{ExecFn, ExecResult};
+use orq_devices_1::devices::android::exec::{ExecFn, ExecOptions, ExecResult};
 use orq_devices_1::devices::android::executor::{DetachedSpawn, DeviceExecutor};
 use orq_devices_1::devices::android::procs::{ProcSource, ProcStat, TcpRow};
 use orq_devices_1::devices::toolchain::download::DownloadFn;
-use rt::Env;
+use rt::path::basename;
 use rt::process::Signal;
+use rt::{Env, Error, num, str16};
 use std::rc::Rc;
 
 const PROC_READ_MS: i64 = 20_000;
-/// Ports the hub may take on the Mac (as in a Linux box).
-const HUB_PORT_MIN: i64 = 20_000;
-const HUB_PORT_SPAN: i64 = 10_000;
 
 /// Node starts `$2 $3…` in its own session (`detached: true`: setsid) with output appended to `$1` (0600), prints its pid once it runs
 /// and exits; the child outlives the exec, the Mac's link and this daemon. Constant text (the JavaScript holds no single quote).
@@ -60,38 +58,109 @@ mv "$dest.part" "$dest"
 /// characters at most: `qemu-system-aarc`), whatever the process made of its argv\[0\] (`comm` prints that).
 pub const DARWIN_PS_COLUMNS: &str = "pid=,ppid=,pgid=,stat=,time=,lstart=,ucomm=";
 
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 /// `ps -o time` (`[[dd-]hh:]mm:ss.cc`) in hundredths of a second; `None` when unreadable.
 pub fn parse_ps_cpu_time(text: &str) -> Option<i64> {
-    todo!()
+    let found = rt::re!(r"^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$").exec(str16::trim(text))?;
+    let part = |at: usize| found.get(at).map_or(0.0, num::number);
+    let total = part(1) * 86_400.0 + part(2) * 3_600.0 + part(3) * 60.0 + part(4);
+    total.is_finite().then(|| num::round_i64(total * 100.0))
 }
 
 /// `ps -o lstart` in UTC (`Sun Nov 22 06:15:23 2026`), split at its spaces, as seconds since the epoch; `None` when unreadable.
 pub fn parse_ps_start(tokens: &[impl AsRef<str>]) -> Option<i64> {
-    todo!()
+    let token = |at: usize| tokens.get(at).map_or("", AsRef::as_ref);
+    let (month, day, time, year) = (token(1), token(2), token(3), token(4));
+    let index = MONTHS.iter().position(|name| *name == month)?;
+    let clock = rt::re!(r"^(\d{1,2}):(\d{2}):(\d{2})$").exec(time)?;
+    if !rt::re!(r"^\d{1,2}$").test(day) || !rt::re!(r"^\d{4}$").test(year) {
+        return None;
+    }
+    let int = |text: &str| num::number(text) as i64;
+    Some(rt::date::utc(int(year), index as i64, int(day), int(clock.str(1)), int(clock.str(2)), int(clock.str(3)), 0) / 1000)
 }
 
 /// `ps -o` [`DARWIN_PS_COLUMNS`] lines → stats: `comm` is the executable's name (as `ucomm` gives it; a path's last part otherwise),
 /// `state` the first letter of `stat`, `cpu_ticks` hundredths of a second, `start_ticks` the start in epoch seconds. Unreadable lines
 /// are skipped.
 pub fn parse_darwin_ps(text: &str) -> Vec<ProcStat> {
-    todo!()
+    let mut stats = Vec::new();
+    for line in rt::re!(r"\r?\n").split(text) {
+        let fields = rt::re!(r"\s+").split(str16::trim(line));
+        if fields.len() < 11 {
+            continue;
+        }
+        let [pid, ppid, pgrp] = [0, 1, 2].map(|at: usize| Some(num::number(fields[at])).filter(|n| num::is_integer(*n)).map(|n| n as i64));
+        let (Some(pid), Some(ppid), Some(pgrp), Some(cpu_ticks)) = (pid, ppid, pgrp, parse_ps_cpu_time(fields[4])) else { continue };
+        stats.push(ProcStat {
+            pid,
+            comm: basename(&fields[10..].join(" ")),
+            state: str16::char_at(fields[3], 0),
+            ppid,
+            pgrp,
+            cpu_ticks,
+            start_ticks: parse_ps_start(&fields[5..10]),
+        });
+    }
+    stats
 }
 
 /// `ps -E -ww -o command= -p <pid>`: the command line, then the environment, space-separated. Every `NAME=` token starts a variable (a
 /// later one wins, so the environment beats the arguments); words that follow without one belong to the value before (values with
 /// spaces). `None` for empty output.
 pub fn parse_darwin_environ(text: &str) -> Option<Env> {
-    todo!()
+    let line = str16::trim(text);
+    if line.is_empty() {
+        return None;
+    }
+    let mut env = Env::new();
+    let mut key: Option<&str> = None;
+    for token in line.split(' ') {
+        if rt::re!(r"^[A-Za-z_][A-Za-z0-9_]*=").test(token)
+            && let Some((name, value)) = token.split_once('=')
+        {
+            key = Some(name);
+            env.insert(name.to_owned(), value.to_owned());
+        } else if let Some(value) = key.and_then(|key| env.get_mut(key)) {
+            value.push(' ');
+            value.push_str(token);
+        }
+    }
+    Some(env)
 }
 
 /// `netstat -an -p tcp` → rows in the Linux `/proc/net/tcp` shape (`0A` LISTEN, `01` ESTABLISHED; the port after an address's last `.`).
 pub fn parse_netstat_tcp(text: &str) -> Vec<TcpRow> {
-    todo!()
+    let mut rows = Vec::new();
+    for line in rt::re!(r"\r?\n").split(text) {
+        let fields = rt::re!(r"\s+").split(str16::trim(line));
+        let [proto, _, _, local, remote, state, ..] = fields[..] else { continue };
+        if !proto.starts_with("tcp") {
+            continue;
+        }
+        let (Some((local_address, local_port)), Some((remote_address, remote_port))) = (split_address(local), split_address(remote)) else { continue };
+        let state = match state {
+            "LISTEN" => "0A",
+            "ESTABLISHED" => "01",
+            other => other,
+        };
+        rows.push(TcpRow { local_address, local_port, remote_address, remote_port, state: state.to_owned() });
+    }
+    rows
+}
+
+fn split_address(text: &str) -> Option<(String, i64)> {
+    let (address, port) = text.rsplit_once('.').filter(|(address, _)| !address.is_empty())?;
+    Some((address.to_owned(), if port == "*" { 0 } else { num::number(port) as i64 }))
 }
 
 /// Free memory from `vm_stat`: free + inactive + speculative pages (what can be had without swapping), in bytes; `None` when unreadable.
 pub fn parse_vm_stat(text: &str) -> Option<i64> {
-    todo!()
+    let size = rt::re!(r"page size of (\d+) bytes").exec(text).map(|found| num::number(found.str(1))).filter(|size| *size > 0.0)?;
+    let counts = [rt::re!(r"^Pages free:\s+(\d+)\.?$", "m"), rt::re!(r"^Pages inactive:\s+(\d+)\.?$", "m"), rt::re!(r"^Pages speculative:\s+(\d+)\.?$", "m")];
+    let pages = counts.iter().filter_map(|count| count.exec(text)).map(|found| num::number(found.str(1))).reduce(|a, b| a + b)?;
+    Some((pages * size) as i64)
 }
 
 /// The executor of the Mac behind `link`.
@@ -104,16 +173,48 @@ struct DarwinBoxExecutor {
     base: Rc<dyn DeviceExecutor>,
     link: BoxLinkFn,
 }
+impl DarwinBoxExecutor {
+    /// A small read-only command whose failure to run (the Mac unreachable) is an error.
+    async fn read(&self, command: &str, args: &[&str], env: Option<Env>) -> rt::Result<ExecResult> {
+        require_connected(&self.link)?;
+        let options = ExecOptions { timeout_ms: Some(PROC_READ_MS), env, ..Default::default() };
+        let result = self.base.exec()(command.to_owned(), strings(args), options).await?;
+        if result.exit_code == -1 || result.timed_out {
+            return Err(Error::new(format!("reading the Mac failed: {}", or(str16::trim(&result.stderr), "no answer"))));
+        }
+        Ok(result)
+    }
+    /// `ps` in UTC and the C locale (its `lstart`), on the system PATH.
+    async fn ps(&self, args: &[&str]) -> rt::Result<ExecResult> {
+        let env = [("LC_ALL", "C"), ("TZ", "UTC"), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")];
+        self.read("/bin/ps", args, Some(env.map(|(key, value)| (key.to_owned(), value.to_owned())).into_iter().collect())).await
+    }
+}
 #[async_trait(?Send)]
 impl ProcSource for DarwinBoxExecutor {
     async fn proc_stat(&self, pid: i64) -> rt::Result<Option<ProcStat>> {
-        todo!()
+        if pid <= 0 {
+            return Ok(None);
+        }
+        let result = self.ps(&["-o", DARWIN_PS_COLUMNS, "-p", &pid.to_string()]).await?;
+        Ok(if result.exit_code == 0 { parse_darwin_ps(&result.stdout).into_iter().find(|stat| stat.pid == pid) } else { None })
     }
     async fn environ(&self, pid: i64) -> rt::Result<Option<Env>> {
-        todo!()
+        if pid <= 0 {
+            return Ok(None);
+        }
+        let result = self.ps(&["-E", "-ww", "-o", "command=", "-p", &pid.to_string()]).await?;
+        Ok(if result.exit_code == 0 { parse_darwin_environ(&result.stdout) } else { None })
     }
     async fn cmdline(&self, pid: i64) -> rt::Result<Vec<String>> {
-        todo!()
+        if pid <= 0 {
+            return Ok(Vec::new());
+        }
+        let result = self.ps(&["-ww", "-o", "command=", "-p", &pid.to_string()]).await?;
+        if result.exit_code != 0 {
+            return Ok(Vec::new());
+        }
+        Ok(rt::re!(r"\s+").split(str16::trim(&result.stdout)).into_iter().filter(|arg| !arg.is_empty()).map(str::to_owned).collect())
     }
 }
 #[async_trait(?Send)]
@@ -125,7 +226,12 @@ impl DeviceExecutor for DarwinBoxExecutor {
         self.base.exec()
     }
     async fn spawn_detached(&self, command: &str, args: &[String], options: DetachedSpawn) -> rt::Result<i64> {
-        todo!()
+        let cwd = options.cwd.or_else(|| options.env.get("HOME").cloned());
+        let mut own = strings(&["-c", DARWIN_DETACH_SCRIPT, "orq-detach", &options.log_path, command]);
+        own.extend_from_slice(args);
+        let run = ExecOptions { env: Some(options.env), cwd, timeout_ms: Some(PROC_READ_MS), ..Default::default() };
+        let result = self.base.exec()("/bin/sh".to_owned(), own, run).await?;
+        detached_pid(&result).ok_or_else(|| Error::new(format!("{} did not start on the Mac: {}", basename(command), why(&result))))
     }
     async fn read_text(&self, path: &str) -> rt::Result<Option<String>> {
         self.base.read_text(path).await
@@ -149,24 +255,29 @@ impl DeviceExecutor for DarwinBoxExecutor {
         self.base.list(path).await
     }
     async fn proc_stats(&self) -> rt::Result<Vec<ProcStat>> {
-        todo!()
+        let result = self.ps(&["-A", "-o", DARWIN_PS_COLUMNS]).await?;
+        Ok(parse_darwin_ps(&result.stdout).into_iter().filter(|stat| stat.state != "Z").collect())
     }
     async fn signal(&self, pgid: Option<i64>, pid: i64, signal: Signal) -> rt::Result<bool> {
         self.base.signal(pgid, pid, signal).await
     }
     async fn tcp_rows(&self) -> rt::Result<Vec<TcpRow>> {
-        todo!()
+        Ok(parse_netstat_tcp(&self.read("/usr/sbin/netstat", &["-an", "-p", "tcp"], None).await?.stdout))
     }
     async fn is_port_free(&self, port: i64) -> rt::Result<bool> {
-        todo!()
+        Ok(!listening(self).await?.contains(&port))
     }
     async fn pick_free_port(&self) -> rt::Result<i64> {
-        todo!()
+        pick_hub_port(self, "no free port on the Mac").await
     }
     async fn mem_available(&self) -> rt::Result<Option<i64>> {
-        todo!()
+        Ok(parse_vm_stat(&self.read("/usr/bin/vm_stat", &[], None).await?.stdout))
     }
     fn download(&self) -> DownloadFn {
-        todo!()
+        script_download(self.base.exec(), DARWIN_DOWNLOAD_SCRIPT, "on the Mac")
     }
 }
+
+#[cfg(test)]
+#[path = "android_executor_darwin_test.rs"]
+mod android_executor_darwin_test;
