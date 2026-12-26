@@ -1297,6 +1297,12 @@ pub fn order_keys(map: &mut Map<String, Value>) {
         *map = js_order(std::mem::take(map));
     }
 }
+/// Puts these keys first, in this order; the others follow as they were.
+pub fn keys_first<'a>(map: &mut Map<String, Value>, keys: impl IntoIterator<Item = &'a str>) {
+    let first: Vec<_> = keys.into_iter().filter_map(|key| map.shift_remove_entry(key)).collect();
+    let rest = std::mem::take(map);
+    map.extend(first.into_iter().chain(rest));
+}
 fn js_order(map: Map<String, Value>) -> Map<String, Value> {
     let (mut index, rest): (Vec<_>, Vec<_>) = map.into_iter().partition(|(k, _)| array_index(k).is_some());
     index.sort_by_key(|(k, _)| array_index(k));

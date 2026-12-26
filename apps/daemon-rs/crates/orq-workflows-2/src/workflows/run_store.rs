@@ -26,12 +26,12 @@ use orq_workflows_1::workflows::contracts::{ListRunsOptions, PersistedRun, RunSt
 use rt::console::{Logger, console};
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
 use rt::json::{self, Map, Value};
+use rt::serde_ext::AsRead;
 use rt::{Error, Promise, Result, crypto, date, path, re, sort, str16};
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::rc::Rc;
-use std::sync::LazyLock;
 
 /// What [`FileRunStore::new`] takes.
 #[derive(Clone)]
@@ -58,25 +58,6 @@ fn preview(output: &mut Option<Value>, output_truncated: &mut Option<bool>, has_
     }
     if truncated {
         *output_truncated = Some(true);
-    }
-}
-
-/// `run.json`: the run with its keys in the order the engine gives it them, a summary's fields apart from each other.
-struct RunFile<'a>(&'a PersistedRun);
-impl Serialize for RunFile<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        static KEYS: LazyLock<rt::Origin> = LazyLock::new(|| {
-            #[rustfmt::skip]
-            let keys = [
-                "version", "id", "workflowId", "workflowName", "status", "trigger", "test", "queuedAt", "definition", "triggerPayload",
-                "blocks", "takenEdges", "deadEdges", "depth", "parentRunId", "retryOf", "fromNodeId", "testNodeOnly", "usePinned", "startedBy",
-                "queuedFor", "subWorkflows", "parentAttempt", "startedAt", "tempProject", "projectPath", "current", "gates", "gateNotices",
-                "parkedMs", "parkedSince", "loopCounters", "loopLimits", "finalOutputNodeId",
-                "finalOutput", "endedAt", "durationMs", "skipReason", "error", "errorKind",
-            ];
-            rt::Origin::ordered(&keys)
-        });
-        KEYS.write(self.0, serializer)
     }
 }
 
@@ -113,6 +94,8 @@ pub fn persisted_run_to_wire(run: &PersistedRun) -> WorkflowRun {
         preview(&mut wire.output, &mut wire.output_truncated, block.output_file.is_some() || read.get("outputFile").is_some());
         blocks.insert(node_id.clone(), wire);
     }
+    let mut keys = run.keys_in_order();
+    keys.retain(|key| key != "blocks");
     WorkflowRun {
         summary,
         definition: (*run.definition).clone(),
@@ -128,7 +111,11 @@ pub fn persisted_run_to_wire(run: &PersistedRun) -> WorkflowRun {
         loop_limits: run.loop_limits.clone(),
         parked_ms: run.parked_ms,
         parked_since: run.parked_since.clone(),
-        as_read: run.as_read.as_ref().map(|read| Rc::new(read.cut(cut_store_keys))),
+        // The record's own order, with `blocks` and the revisions behind all of it.
+        as_read: Some(Rc::new(match &run.as_read {
+            Some(read) => read.cut(cut_store_keys).in_order(keys),
+            None => AsRead::ordered(keys),
+        })),
     }
 }
 
@@ -428,7 +415,11 @@ impl FileRunStore {
         if !is_run_id(&run_id) || inner.is_deleted(&run_id) {
             return Promise::resolved(Ok(()));
         }
-        let content = format!("{}\n", json::stringify(&RunFile(run)));
+        let mut content = json::to_value(run);
+        if let Value::Object(content) = &mut content {
+            json::keys_first(content, run.keys_in_order().iter().map(|key| &**key));
+        }
+        let content = format!("{}\n", json::stringify(&content));
         inner.index(to_run_summary(run));
         let new = || Rc::new(RefCell::new(RunWriter { writing: Promise::resolved(Ok(())), queued: None, content: String::new() }));
         let writer = inner.writers.borrow_mut().entry(run_id.clone()).or_insert_with(new).clone();

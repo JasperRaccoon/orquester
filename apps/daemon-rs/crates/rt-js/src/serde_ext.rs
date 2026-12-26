@@ -2,6 +2,7 @@
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
+use std::borrow::Cow;
 
 /// A TS `number` that is a count, an id or a timestamp, as `i64`: also reads `1.0` and `1e3`; a fraction, or a string, is an error.
 /// One past the `i64` range reads as its nearest end. `#[serde(with = "rt::serde_ext::int")]`. (Text read with
@@ -92,16 +93,30 @@ pub struct AsRead {
     raw: Value,
     /// `raw` as the struct gives it back.
     read: Value,
+    /// See [`AsRead::in_order`].
+    order: Vec<Cow<'static, str>>,
 }
 impl AsRead {
+    /// Nothing the struct cannot say, only its keys in this order ([`AsRead::in_order`]).
+    pub fn ordered(keys: Vec<Cow<'static, str>>) -> Self {
+        Self { raw: Value::Null, read: Value::Null, order: Vec::new() }.in_order(keys)
+    }
+    /// The outermost object with these keys first, in this order, whatever order it was read in; the others follow.
+    pub fn in_order(self, keys: Vec<Cow<'static, str>>) -> Self {
+        Self { order: keys, ..self }
+    }
     /// `None` when `typed`, just read from `raw`, gives all of it back.
     pub fn of(raw: Value, typed: &impl Serialize) -> Option<Self> {
         let read = crate::json::to_value(typed);
-        (read != raw).then_some(Self { raw, read })
+        (read != raw).then_some(Self { raw, read, order: Vec::new() })
     }
     /// The JSON the struct was read from.
     pub fn raw(&self) -> &Value {
         &self.raw
+    }
+    /// Whether the struct could not read this key, or does not know it.
+    pub fn lost(&self, key: &str) -> bool {
+        self.raw.get(key).is_some() && self.read.get(key).is_none()
     }
     /// The same for a struct that says less than the one that was read: `cut` takes out of the JSON what that one leaves out.
     pub fn cut(&self, cut: impl Fn(&mut Value)) -> Self {
@@ -113,7 +128,11 @@ impl AsRead {
     /// `now`, the struct as it stands, with what reading it lost: every part that has not changed since is the JSON as it was
     /// read, and a key of the outermost object that the struct could not read stays.
     pub fn restore(&self, now: Value) -> Value {
-        restored(&self.raw, &self.read, now, true)
+        let mut now = restored(&self.raw, &self.read, now, true);
+        if let Value::Object(now) = &mut now {
+            crate::json::keys_first(now, self.order.iter().map(|key| &**key));
+        }
+        now
     }
 }
 fn restored(raw: &Value, read: &Value, now: Value, outermost: bool) -> Value {

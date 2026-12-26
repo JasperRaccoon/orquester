@@ -13,6 +13,7 @@ use orq_api_5::api_pkg::{
     WorkflowRunSummary,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentChatCommandName, CallerPrincipal, agent_chat_command_path, agent_chat_routes};
+use orq_config_3::config_pkg::WorkflowLoopSessionMode;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::fixtures::{chat_summary, snapshot};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
@@ -168,6 +169,45 @@ async fn opening_persists_the_record_with_the_wait_before_the_push() {
     let late = h2.decide(&run_id, &gate_id, json!({ "choice": "reject" })).await.unwrap();
     assert!(late.already_decided);
     assert_eq!(js(&late.decision)["choice"], "approve");
+}
+
+/// Not in TS: a run's keys stand in its record where the engine sets them (TS's own, for this run).
+#[rt::test]
+async fn a_runs_keys_stand_in_the_order_the_engine_sets_them() {
+    let nodes = vec![t(), code_node("Fix"), node_with("G", Gate, json!({ "question": "Ok?" }), json!({})), code_node("Yes")];
+    let back = loop_edge("G", "Fix", "choice:reject", 1, WorkflowLoopSessionMode::Continue);
+    let edges = vec![edge("T", "Fix"), edge("Fix", "G"), edge_on("G", "Yes", "choice:approve"), back];
+    let e = env(vec![workflow("w1", nodes, edges, json!({}))]);
+    let mut h = e.boot(execs![]);
+    let run_id = h.begin("w1", json!({ "input": {} })).await;
+    let settled = async || {
+        flush().await;
+        e.advance(1_000).await;
+        flush().await;
+        let keys = e.on_disk(&run_id).keys_in_order().join(",");
+        let first = "version,id,workflowId,workflowName,status,trigger,test,queuedAt,definition,triggerPayload,blocks,takenEdges,deadEdges,depth,";
+        keys.strip_prefix(first).unwrap_or(&keys).to_owned()
+    };
+    let decide = async |h: &Harness, choice: &str| {
+        let gate = gates_of(h, &run_id).await.into_iter().find(|gate| gate.get("decision").is_none()).unwrap();
+        h.decide(&run_id, &id_of(&gate), json!({ "choice": choice })).await.unwrap();
+    };
+    let opened = "startedBy,startedAt,projectPath,current,parked,parkedSince,gates,pendingGates,pendingPersonGates,gateNotices";
+    assert_eq!(settled().await, opened);
+    decide(&h, "reject").await;
+    let looped = "startedBy,startedAt,projectPath,gates,gateNotices,loopCounters,parkedMs";
+    let waits = "current,parked,parkedSince,pendingGates,pendingPersonGates";
+    assert_eq!(settled().await, format!("{looped},{waits}"));
+    h.engine.stop().await;
+    h = e.boot(execs![]);
+    h.engine.resume().await.unwrap();
+    assert_eq!(settled().await, format!("{looped},{waits}"), "restarted");
+    decide(&h, "reject").await;
+    assert_eq!(settled().await, format!("{looped},{waits}"), "at the loop's limit");
+    decide(&h, "allow").await;
+    assert_eq!(settled().await, format!("{looped},loopLimits,{waits}"));
+    decide(&h, "approve").await;
+    assert_eq!(settled().await, format!("{looped},loopLimits,finalOutputNodeId,finalOutput,endedAt,durationMs"));
 }
 
 /// the first decision wins: two at once, the second answers alreadyDecided; an external client decides as the person

@@ -75,10 +75,11 @@ pub fn lenient_definition<'de, D: Deserializer<'de>>(from: D) -> Result<Workflow
     Ok(Workflow::deserialize(if value.is_object() { value } else { Map::new().into() }).unwrap_or_default())
 }
 
-/// `Serialize` and `Deserialize` for a struct that derives them with `remote = "Self"` and has an `as_read` field.
+/// `Serialize` and `Deserialize` for a struct that derives them with `remote = "Self"` and has an `as_read` field. `noted` is called with
+/// what was read and its JSON.
 #[macro_export]
 macro_rules! cast_as_read {
-    ($name:ident) => {
+    ($name:ident $(, $noted:expr)?) => {
         impl ::serde::Serialize for $name {
             fn serialize<S: ::serde::Serializer>(&self, to: S) -> ::std::result::Result<S::Ok, S::Error> {
                 struct Fields<'a>(&'a $name);
@@ -97,6 +98,7 @@ macro_rules! cast_as_read {
             fn deserialize<D: ::serde::Deserializer<'de>>(from: D) -> ::std::result::Result<Self, D::Error> {
                 let raw = <::rt::json::Value as ::serde::Deserialize>::deserialize(from)?;
                 let mut run = $name::deserialize(&raw).map_err(::serde::de::Error::custom)?;
+                $($noted(&mut run, &raw);)?
                 run.as_read = ::rt::serde_ext::AsRead::of(raw, &run).map(::std::rc::Rc::new);
                 Ok(run)
             }

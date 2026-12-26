@@ -1302,6 +1302,7 @@ impl WorkflowRuntimeEngine {
             return Promise::resolved(());
         }
         a.save_requested.set(true);
+        a.run.borrow().note_keys();
         let going_on = a.saving.borrow().clone();
         if let Some(saving) = going_on {
             return saving;
@@ -1430,6 +1431,7 @@ impl WorkflowRuntimeEngine {
         }
         let Some((node_id, _)) = best else {
             if run.current.take().is_some() {
+                run.note_keys();
                 a.summary_dirty.set(true);
             }
             return;
@@ -3112,6 +3114,7 @@ impl WorkflowRuntimeEngine {
         let mut run = base_run(&workflow, &run_id, &spec, &now, &*redactor);
         run.queued_for = queued_for;
         run.skip_detail = skip_detail.filter(|_| queued_for.is_some()).map(|detail| redactor.text(&detail));
+        run.note_keys();
         // Sub-workflows are frozen when the top-level run starts; a child run carries that map on.
         run.sub_workflows = match &spec.sub_workflows {
             Some(frozen) => Some(frozen.clone()),

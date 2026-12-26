@@ -32,6 +32,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
@@ -674,13 +675,92 @@ pub struct PersistedRun {
     /// The record this run was read from, when these fields do not say all of it (another version's): written back with it.
     #[serde(skip)]
     pub as_read: Option<Rc<AsRead>>,
+    /// Where its keys stand: [`PersistedRun::note_keys`].
+    #[serde(skip)]
+    pub keys: RunKeys,
 }
-orq_api_workflows_2::cast_as_read!(PersistedRun);
+orq_api_workflows_2::cast_as_read!(PersistedRun, PersistedRun::note_read);
+
+/// A run's keys in the order they were set. Never a difference between two runs.
+#[derive(Clone, Debug, Default)]
+pub struct RunKeys(RefCell<Vec<Cow<'static, str>>>);
+impl PartialEq for RunKeys {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// A run's keys in the order the engine sets them, for the ones set in one go.
+#[rustfmt::skip]
+const RUN_KEYS: [&str; 45] = [
+    "version", "id", "workflowId", "workflowName", "status", "trigger", "test", "queuedAt", "definition", "triggerPayload",
+    "blocks", "takenEdges", "deadEdges", "depth", "parentRunId", "retryOf", "fromNodeId", "testNodeOnly", "usePinned", "startedBy",
+    "queuedFor", "subWorkflows", "parentAttempt", "startedAt", "tempProject", "projectPath", "loopCounters", "parkedMs",
+    "loopLimits", "current", "parked", "parkedSince", "gates", "pendingGates", "pendingPersonGates", "gateNotices", "finalOutputNodeId",
+    "finalOutput", "endedAt", "durationMs", "skipReason", "skipDetail", "error", "errorKind", "seededOutputs",
+];
 extends!(PersistedRun.summary: WorkflowRunSummary);
 fn shared_definition<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Rc<Workflow>, D::Error> {
     lenient_definition(from).map(Rc::new)
 }
 impl PersistedRun {
+    fn has_key(&self, key: &str) -> bool {
+        match key {
+            "parentRunId" => self.parent_run_id.is_some(),
+            "retryOf" => self.retry_of.is_some(),
+            "fromNodeId" => self.from_node_id.is_some(),
+            "testNodeOnly" => self.test_node_only.is_some(),
+            "usePinned" => self.use_pinned.is_some(),
+            "startedBy" => self.started_by.is_some(),
+            "queuedFor" => self.queued_for.is_some(),
+            "subWorkflows" => self.sub_workflows.is_some(),
+            "parentAttempt" => self.parent_attempt.is_some(),
+            "startedAt" => self.started_at.is_some(),
+            "tempProject" => self.temp_project.is_some(),
+            "projectPath" => self.project_path.is_some(),
+            "loopCounters" => self.loop_counters.is_some(),
+            "loopLimits" => self.loop_limits.is_some(),
+            "gates" => self.gates.is_some(),
+            "pendingGates" => self.pending_gates.is_some(),
+            "pendingPersonGates" => self.pending_person_gates.is_some(),
+            "current" => self.current.is_some(),
+            "parkedMs" => self.parked_ms.is_some(),
+            "parked" => self.parked.is_some(),
+            "parkedSince" => self.parked_since.is_some(),
+            "gateNotices" => self.gate_notices.is_some(),
+            "finalOutputNodeId" => self.final_output_node_id.is_some(),
+            "finalOutput" => self.final_output.is_some(),
+            "endedAt" => self.ended_at.is_some(),
+            "durationMs" => self.duration_ms.is_some(),
+            "skipReason" => self.skip_reason.is_some(),
+            "skipDetail" => self.skip_detail.is_some(),
+            "error" => self.error.is_some(),
+            "errorKind" => self.error_kind.is_some(),
+            "seededOutputs" => self.seeded_outputs.is_some(),
+            // What every run has, and what this build does not know of it.
+            _ => true,
+        }
+    }
+    /// Notes where the keys set since the last call stand, behind the ones the run had; one deleted since loses its place. Called with every
+    /// save, and where TS deletes a key that is set again before the next one.
+    pub fn note_keys(&self) {
+        let mut keys = self.keys.0.borrow_mut();
+        keys.retain(|key| self.has_key(key) || self.as_read.as_ref().is_some_and(|read| read.lost(key)));
+        for key in RUN_KEYS.into_iter().filter(|key| self.has_key(key)) {
+            if !keys.iter().any(|kept| kept == key) {
+                keys.push(Cow::Borrowed(key));
+            }
+        }
+    }
+    fn note_read(&mut self, raw: &Value) {
+        let keys = raw.as_object().into_iter().flat_map(Map::keys);
+        self.keys = RunKeys(RefCell::new(keys.map(|key| Cow::Owned(key.clone())).collect()));
+    }
+    /// The run's keys in the order they were set.
+    pub fn keys_in_order(&self) -> Vec<Cow<'static, str>> {
+        self.note_keys();
+        self.keys.0.borrow().clone()
+    }
     /// Why the engine cannot walk this record: what TS trips over in one it only cast. An odd block id is the engine's to refuse.
     pub fn unresumable(&self) -> Option<&'static str> {
         let definition = self.as_read.as_ref()?.raw().get("definition");
@@ -722,6 +802,7 @@ impl PersistedRun {
             parent_attempt: None,
             gate_notices: None,
             as_read: None,
+            keys: RunKeys::default(),
         }
     }
 }

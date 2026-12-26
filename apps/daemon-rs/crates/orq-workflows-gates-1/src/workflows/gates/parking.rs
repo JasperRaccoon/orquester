@@ -92,6 +92,7 @@ fn close_stretch(run: &mut PersistedRun, now: Date) {
     }
     run.summary.parked = None;
     run.parked_since = None;
+    run.note_keys();
 }
 
 impl<R: ParkingRun + 'static> Parking<R> {

@@ -308,23 +308,25 @@ pub fn public_run(run: &PersistedRun) -> WorkflowRun {
         loop_limits: run.loop_limits.clone(),
         parked_ms: run.parked_ms,
         parked_since: run.parked_since.clone(),
-        as_read: run.as_read.as_ref().map(|read| Rc::new(read.cut(cut_to_public))),
+        as_read: run.as_read.as_ref().map(|read| Rc::new(read.cut(cut_to_public).in_order(PUBLIC_RUN_KEYS.map(Into::into).to_vec()))),
     }
 }
 
+/// The keys of [`public_run`]'s object, in its order.
+#[rustfmt::skip]
+const PUBLIC_RUN_KEYS: [&str; 34] = [
+    "id", "workflowId", "workflowName", "status", "trigger", "test", "queuedAt", "skipReason", "startedAt", "endedAt", "durationMs",
+    "current", "error", "errorKind", "projectPath", "tempProject", "parentRunId", "retryOf", "pendingGates", "pendingPersonGates",
+    "parked", "skipDetail", "definition", "triggerPayload", "blocks", "takenEdges", "deadEdges", "finalOutput", "startedBy", "gates",
+    "parkedMs", "parkedSince", "loopCounters", "loopLimits",
+];
+
 /// What [`public_run`] leaves of a run's JSON.
 fn cut_to_public(run: &mut Value) {
-    #[rustfmt::skip]
-    const KEYS: [&str; 34] = [
-        "id", "workflowId", "workflowName", "status", "trigger", "test", "queuedAt", "skipReason", "startedAt", "endedAt", "durationMs",
-        "current", "error", "errorKind", "projectPath", "tempProject", "parentRunId", "retryOf", "pendingGates", "pendingPersonGates",
-        "parked", "skipDetail", "definition", "triggerPayload", "blocks", "takenEdges", "deadEdges", "finalOutput", "startedBy", "gates",
-        "parkedMs", "parkedSince", "loopCounters", "loopLimits",
-    ];
     cut_store_keys_of_blocks(run);
     let Value::Object(run) = run else { return };
     let mut kept = Map::new();
-    for key in KEYS {
+    for key in PUBLIC_RUN_KEYS {
         let served = |value: &Value| match key {
             "pendingGates" | "pendingPersonGates" => value.as_f64().is_some_and(|count| count > 0.0),
             "parked" => *value == Value::Bool(true),

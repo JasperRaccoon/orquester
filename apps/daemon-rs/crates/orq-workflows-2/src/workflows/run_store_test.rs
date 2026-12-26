@@ -415,6 +415,21 @@ fn odd_bookkeeping_stays_in_the_store() {
     stored["blocks"]["a"]["outputTruncated"] = true.into();
     stored["blocks"]["a"]["passes"][0]["outputTruncated"] = true.into();
     assert_eq!(json::to_value(&persisted_run_to_wire(&run)), stored);
+    // What is set later stands where each literal has it, and the wire's `blocks` behind the record's own keys.
+    let keys = |run: &WorkflowRun| json::to_value(run).as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(",");
+    let set = |mut run: PersistedRun| {
+        (run.error, run.ended_at, run.duration_ms) = (Some("e".into()), Some("t".into()), Some(1));
+        run
+    };
+    assert_eq!(
+        keys(&public_run(&set(run.clone()))),
+        "id,workflowId,workflowName,status,trigger,test,queuedAt,startedAt,endedAt,durationMs,error,definition,triggerPayload,blocks,takenEdges,deadEdges"
+    );
+    let own = "id,workflowId,workflowName,status,trigger,test,queuedAt,definition,triggerPayload,takenEdges,deadEdges";
+    let odd = "testNodeOnly,usePinned,queuedFor,pendingGates,parked,skipDetail,finalOutputNodeId,startedAt,newer";
+    assert_eq!(keys(&persisted_run_to_wire(&run)), format!("{own},{odd},blocks"));
+    let plain = set(PersistedRun { as_read: None, ..run });
+    assert_eq!(keys(&persisted_run_to_wire(&plain)), format!("{own},newer,endedAt,durationMs,error,blocks"));
 }
 
 /// exists: a recorded run (readable or not) is true; a missing one false; another I/O error throws; deleted and invalid ids are false
