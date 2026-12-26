@@ -2,6 +2,7 @@
 //! history prefetch a session holds.
 use super::super::async_queue::Deferred;
 use claude_sdk::PermissionUpdate;
+use indexmap::IndexMap;
 use orq_adapter_claude_4::agent_host::adapters::claude::rollback::ClaudeHistoryMessage;
 use orq_agent_host_boxes_1::agent_host::adapter::ApprovalResponseOptions;
 use orq_agent_host_support_1::agent_host::support::tail_file::{FileTail, JsonlFileTail};
@@ -45,6 +46,9 @@ pub(super) struct WorkflowAgentTail {
     pub member_task_id: String,
     pub tail: Rc<JsonlFileTail>,
 }
+
+/// One run's transcripts, by path. Shared, as a read in flight goes on with the run it began on.
+pub(super) type WorkflowRunTails = Rc<RefCell<IndexMap<String, WorkflowAgentTail>>>;
 
 /// An approval card waiting for a person. Taken out of its map before it is settled, so it is settled once.
 #[derive(Clone)]

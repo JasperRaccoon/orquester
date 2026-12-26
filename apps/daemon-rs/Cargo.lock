@@ -1371,9 +1371,11 @@ name = "orq-adapter-claude-5"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "claude-sdk",
  "futures",
  "indexmap",
+ "mcp-sdk",
  "orq-adapter-claude-1",
  "orq-adapter-claude-2",
  "orq-adapter-claude-3",

@@ -36,7 +36,7 @@ pub use teardown::ClaudeTeardownInput;
 pub use turns::{ClaudeSendTurnInput, ClaudeSentTurn};
 
 use self::goals::GoalTranscriptCheck;
-use self::state::{BackgroundShellTail, HistoryPrefetch, PendingApproval, PendingUserInput, TranscriptWalk, WorkflowAgentTail};
+use self::state::{BackgroundShellTail, HistoryPrefetch, PendingApproval, PendingUserInput, TranscriptWalk, WorkflowRunTails};
 use super::async_queue::Deferred;
 use super::box_launch::ClaudeBoxSession;
 use super::prompt_queue::PromptQueue;
@@ -133,7 +133,7 @@ pub struct ClaudeSession {
     /// One live tail per background shell, keyed by task id.
     background_shells: RefCell<IndexMap<String, Rc<BackgroundShellTail>>>,
     /// Workflow agents' transcripts: coordinator task id → transcript path → tail.
-    workflow_tails: RefCell<IndexMap<String, IndexMap<String, WorkflowAgentTail>>>,
+    workflow_tails: RefCell<IndexMap<String, WorkflowRunTails>>,
     workflow_tail_timer: RefCell<Option<Timer>>,
     /// Every transcript read, one at a time: a poll and a drain must not share an offset.
     workflow_tail_work: RefCell<Promise<()>>,
@@ -330,6 +330,19 @@ impl ClaudeSession {
         });
         self.record.borrow_mut().resume_cursor = Some(cursor_value(&cursor));
         Some(cursor)
+    }
+
+    /// Change the record, stamped now.
+    fn update_record(&self, change: impl FnOnce(&mut ProviderSession)) {
+        let now = self.options.context.clock.now_iso();
+        let mut record = self.record.borrow_mut();
+        change(&mut record);
+        record.updated_at = now;
+    }
+
+    /// The context's clock, epoch ms.
+    fn now_ms(&self) -> i64 {
+        self.options.context.clock.now().get_time() as i64
     }
 
     /// Hand a batch to the host; an empty one is nothing. A batch that left no turn settles whoever waits for the turn's end.

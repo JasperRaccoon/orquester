@@ -22,11 +22,16 @@ orq-agent-host-session-tools-2.workspace = true
 orq-agent-host-support-1.workspace = true
 orq-agent-host-support-2.workspace = true
 orq-agent-isolation-1.workspace = true
+orq-api-1.workspace = true
 orq-api-agent-chat-13.workspace = true
+orq-boxes-1.workspace = true
 orq-boxes-github-1.workspace = true
 orq-boxes-remote-1.workspace = true
+orq-config-3.workspace = true
 
 [dev-dependencies]
+bytes.workspace = true
+mcp-sdk.workspace = true
 
 [lints]
 workspace = true
