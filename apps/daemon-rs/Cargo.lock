@@ -2123,6 +2123,9 @@ dependencies = [
 name = "orq-agent-profile-adapters-2"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
+ "lockfile",
  "orq-agent-profile-infra-1",
  "orq-agent-profile-infra-2",
  "orq-api-5",
@@ -3428,6 +3431,7 @@ dependencies = [
 name = "orq-mcp-tools-1"
 version = "0.0.0"
 dependencies = [
+ "futures",
  "indexmap",
  "orq-agent-profile-infra-1",
  "orq-api-5",
