@@ -2854,9 +2854,9 @@ pub enum BrowserClientMessage {
     Ping,
 }
 
-/// One message of the `/events` stream.
+/// One message of the `/events` stream. A payload TS left `undefined` is absent from its JSON, so a missing field is no error.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct EventMessage<TPayload = Value> {
     pub id: String,
     pub channel: String,
@@ -3641,3 +3641,7 @@ pub struct UsageLastKnown {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub as_of: Option<String>,
 }
+
+#[cfg(test)]
+#[path = "index_test.rs"]
+mod index_test;

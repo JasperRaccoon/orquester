@@ -3371,6 +3371,7 @@ dependencies = [
  "orq-boxes-service-2",
  "orq-boxes-temporary-1",
  "orq-config-3",
+ "orq-contracts-1",
  "orq-devices-1",
  "orq-devices-2",
  "orq-devices-3",
