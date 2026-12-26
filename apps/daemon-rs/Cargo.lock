@@ -1487,6 +1487,8 @@ dependencies = [
 name = "orq-adapter-codex-6"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-adapter-codex-3",
  "orq-adapter-codex-4",
  "orq-adapter-codex-5",
@@ -1497,6 +1499,7 @@ dependencies = [
  "orq-agent-host-session-tools-1",
  "orq-agent-host-session-tools-2",
  "orq-agent-host-store-1",
+ "orq-agent-host-support-1",
  "orq-agent-host-support-2",
  "orq-api-agent-chat-13",
  "rt",
@@ -1655,10 +1658,12 @@ dependencies = [
 name = "orq-adapter-opencode-4"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-adapter-codex-3",
  "orq-adapter-opencode-1",
  "orq-adapter-opencode-3",
  "orq-adapters-1",
+ "orq-agent-host-1",
  "orq-agent-host-boxes-1",
  "orq-agent-host-ingestion-2",
  "orq-agent-host-support-2",
