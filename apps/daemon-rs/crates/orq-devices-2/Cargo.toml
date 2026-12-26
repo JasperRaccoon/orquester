@@ -17,6 +17,7 @@ orq-devices-1.workspace = true
 orq-root-5.workspace = true
 
 [dev-dependencies]
+image.workspace = true
 
 [lints]
 workspace = true
