@@ -6,7 +6,9 @@
 //! identity is what they run. Revisions are content hashes too, of an item's own content and on/off state, so a stale edit is caught
 //! without a per-agent counter.
 use orq_api_5::api_pkg::agent_profile::ProfileItemKind;
-use rt::json::{Map, Value};
+use rt::crypto::sha256_hex;
+use rt::json::{self, Map, Value};
+use rt::sort::sort;
 use std::borrow::Cow;
 use toml_patch::TomlValue;
 
@@ -17,13 +19,34 @@ const PROFILE_HASH_LENGTH: usize = 16;
 /// `JSON.stringify` with every object's keys sorted (by UTF-16 units), recursively: the same value always serializes to the same text
 /// whatever order its keys were written in. Leave out the keys that are `undefined` in TS; parsed TOML goes through [`hashable_toml`].
 pub fn stable_stringify(value: &Value) -> String {
-    todo!()
+    match value {
+        Value::Array(entries) => format!("[{}]", entries.iter().map(stable_stringify).collect::<Vec<_>>().join(",")),
+        Value::Object(record) => {
+            let mut keys: Vec<&String> = record.keys().collect();
+            sort(&mut keys);
+            let parts: Vec<String> = keys.iter().filter_map(|key| Some(format!("{}:{}", json::quote(key), stable_stringify(record.get(*key)?)))).collect();
+            format!("{{{}}}", parts.join(","))
+        }
+        scalar => json::stringify(scalar),
+    }
 }
 
 /// Parsed TOML as the JSON whose [`stable_stringify`] text is the one TS gives the parsed value itself: a date is its ISO string, a
 /// non-finite number `null`, and a bigint its decimal digits as a string (where `TomlValue::to_json` fails).
 pub fn hashable_toml(value: &TomlValue) -> Value {
-    todo!()
+    match value {
+        TomlValue::BigInt(digits) => Value::String(digits.to_string()),
+        TomlValue::Array(entries) => Value::Array(entries.iter().map(hashable_toml).collect()),
+        TomlValue::Table(table) => Value::Object(table.iter().map(|(key, entry)| (key.clone(), hashable_toml(entry))).collect()),
+        // Only a bigint fails there.
+        scalar => scalar.to_json().unwrap_or(Value::Null),
+    }
+}
+
+fn short_sha256(data: &[u8]) -> String {
+    let mut hex = sha256_hex(data);
+    hex.truncate(PROFILE_HASH_LENGTH);
+    hex
 }
 
 /// What [`content_hash`] hashes: a string or bytes as they are (a file's text), any other value through [`stable_stringify`], so key
@@ -67,7 +90,7 @@ impl From<Value> for HashInput<'static> {
 
 /// A revision: the first 16 hex characters of a sha256.
 pub fn content_hash<'a>(value: impl Into<HashInput<'a>>) -> String {
-    todo!()
+    short_sha256(&value.into().0)
 }
 
 /// A named item's id: `<kind>:<name>` (`mcp:jira-cloud`, `plugin:superpowers@claude-plugins-official`).
@@ -79,7 +102,10 @@ pub fn item_id(kind: ProfileItemKind, name: &str) -> String {
 /// `matcher` (spec §4.3). An absent, null or empty matcher hashes as `null`: "" and no matcher mean the same to every CLI. Leave unset
 /// optional fields out. Pass the same normalized shape for a given agent every time: the id is a hash of it.
 pub fn hook_item_id(event: &str, hook: &Map<String, Value>) -> String {
-    todo!()
+    let matcher = hook.get("matcher").filter(|matcher| matcher.as_str().is_some_and(|text| !text.is_empty())).cloned().unwrap_or(Value::Null);
+    let handler: Map<String, Value> = hook.iter().filter(|(field, _)| *field != "matcher").map(|(field, value)| (field.clone(), value.clone())).collect();
+    let normalized = Value::Object([("matcher".to_owned(), matcher), ("handler".to_owned(), Value::Object(handler))].into_iter().collect());
+    format!("hook:{event}:{}", short_sha256(stable_stringify(&normalized).as_bytes()))
 }
 
 /// [`parse_item_id`]'s answer.
@@ -91,5 +117,13 @@ pub struct ItemIdParts {
 
 /// Splits an id at its first `:` into a known kind and a non-empty name; `None` for anything else. A hook's name is `<event>:<hash>`.
 pub fn parse_item_id(id: &str) -> Option<ItemIdParts> {
-    todo!()
+    let (kind, name) = id.split_once(':')?;
+    if name.is_empty() {
+        return None;
+    }
+    Some(ItemIdParts { kind: ProfileItemKind::from_name(kind)?, name: name.to_owned() })
 }
+
+#[cfg(test)]
+#[path = "hash_test.rs"]
+mod hash_test;
