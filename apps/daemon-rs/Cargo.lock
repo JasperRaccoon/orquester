@@ -3419,6 +3419,7 @@ dependencies = [
 name = "orq-mcp-gate-1"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-contracts-1",
@@ -3830,6 +3831,8 @@ dependencies = [
 name = "orq-session-profiles-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-adapter-codex-3",
  "orq-agent-profile-import-1",
  "orq-agent-profile-infra-1",
@@ -3839,6 +3842,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
