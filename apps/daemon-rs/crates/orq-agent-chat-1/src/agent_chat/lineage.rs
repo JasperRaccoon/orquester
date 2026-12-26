@@ -187,8 +187,8 @@ pub fn accepts_message(summary: &SessionSummary, thread: &ThreadHeadResponse, al
     gate.accepts(summary, allow_steer)
 }
 
-/// What the host's head says about taking a message.
-struct ReceiverGate {
+/// What the host's head says about taking a message ([`accepts_message`] for a head as it came).
+pub struct ReceiverGate {
     waits_on_user: bool,
     /// `None`: a status this build does not know.
     status: Option<ThreadSessionStatus>,
@@ -198,7 +198,7 @@ struct ReceiverGate {
 }
 impl ReceiverGate {
     /// From a `/head` answer as it came: a field of it this build cannot read must not stop deliveries.
-    fn read(thread: &Value) -> rt::Result<Self> {
+    pub fn read(thread: &Value) -> rt::Result<Self> {
         let missing = |key: &str| rt::Error::type_error(format!("Cannot read properties of undefined (reading '{key}')"));
         let pending = json::get_object(thread, &["pending"]).ok_or_else(|| missing("approvals"))?;
         let session = json::get_object(thread, &["head", "session"]).ok_or_else(|| missing("status"))?;
@@ -212,7 +212,7 @@ impl ReceiverGate {
         })
     }
 
-    fn accepts(&self, summary: &SessionSummary, allow_steer: bool) -> bool {
+    pub fn accepts(&self, summary: &SessionSummary, allow_steer: bool) -> bool {
         if summary.has_pending_approvals == Some(true)
             || summary.has_pending_user_input == Some(true)
             || summary.account_switch.as_ref().is_some_and(Option::is_some)

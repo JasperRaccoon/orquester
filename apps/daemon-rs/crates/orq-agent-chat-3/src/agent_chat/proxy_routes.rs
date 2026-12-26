@@ -141,8 +141,8 @@ pub struct AgentChatRouteDeps {
 const MCP_APP_PROXY_TIMEOUT_MS: i64 = 130_000;
 
 /// The §6.2 status of every code. Total by construction: a code added to [`AgentChatErrorCode`] without a status here does not compile.
-/// `limit_recovery_routes.rs` answers by it too.
-pub(crate) fn chat_error_status(code: AgentChatErrorCode) -> i64 {
+/// `limit_recovery_routes.rs`, `lineage_routes.rs` and `scheduled_prompt_routes.rs` answer by it too.
+pub fn chat_error_status(code: AgentChatErrorCode) -> i64 {
     match code {
         AgentChatErrorCode::InvalidCommand => 400,
         AgentChatErrorCode::ThreadNotFound | AgentChatErrorCode::ItemNotFound | AgentChatErrorCode::PromptNotFound | AgentChatErrorCode::StreamNotFound => {
@@ -160,7 +160,7 @@ pub(crate) fn chat_error_status(code: AgentChatErrorCode) -> i64 {
 
 /// Build a Fastify path pattern from the shared route builders, so the daemon and the client can never drift on a path. The builders
 /// percent-encode their arguments (correct for a real id), which turns `:id` into `%3Aid`; decode it back so Fastify sees a parameter.
-pub(crate) fn pattern(path: &str) -> String {
+pub fn pattern(path: &str) -> String {
     uri::decode_uri_component(path).unwrap_or_else(|_| path.to_owned())
 }
 
