@@ -228,6 +228,45 @@ async fn the_user_taking_over_stops_the_agents_input_in_flight() {
     assert_eq!(h.control(), Some(DesktopController::User));
 }
 
+/// Not in TS, where the garbage collector does it: an input's signal goes once the input ended, though the desktop's own stays.
+#[rt::test]
+async fn an_ended_inputs_signal_is_let_go() {
+    let h = harness();
+    h.ok(json!({ "action": "screenshot" })).await;
+    let token = Rc::new(());
+    let held = Rc::downgrade(&token);
+    let token = RefCell::new(Some(token));
+    *h.engine().during_type.borrow_mut() = Some(Rc::new(move |signal| {
+        let token = token.take();
+        signal.unwrap().on_abort(move |_| drop(token.clone()));
+        Box::pin(async { Ok(()) })
+    }));
+    let caller = AbortController::new();
+    let request = json!({ "action": "type", "text": "a", "actor": claude() });
+    h.service.run("d1", &request, Some(caller.signal())).await.unwrap();
+    assert!(held.upgrade().is_none());
+}
+
+/// the caller going away stops its input too, with that signal's own reason
+#[rt::test]
+async fn the_caller_going_away_stops_its_input() {
+    let h = harness();
+    h.ok(json!({ "action": "screenshot" })).await;
+    let caller = AbortController::new();
+    let gone = caller.clone();
+    *h.engine().during_type.borrow_mut() = Some(Rc::new(move |signal| {
+        gone.abort_with(rt::Error::new("the caller went away"));
+        Box::pin(async move { signal.unwrap().throw_if_aborted() })
+    }));
+    let request = json!({ "action": "type", "text": "a", "actor": claude() });
+    let stopped = refusal(h.service.run("d1", &request, Some(caller.signal()))).await;
+    assert_eq!((stopped.status, stopped.code.as_str(), stopped.message.as_str()), (500, "DESKTOP_AUTOMATION_FAILED", "the caller went away"));
+    // One already gone never starts.
+    let calls = h.engine().input().len();
+    refusal(h.service.run("d1", &request, Some(caller.signal()))).await;
+    assert_eq!(h.engine().input().len(), calls);
+}
+
 /// one engine per desktop: opened once, replaced after its connection drops, closed when idle 5 minutes or released
 #[rt::test(paused)]
 async fn one_engine_per_desktop() {

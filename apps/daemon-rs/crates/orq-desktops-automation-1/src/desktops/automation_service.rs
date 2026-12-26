@@ -183,6 +183,40 @@ struct ActionRun<'a> {
     signal: Option<&'a AbortSignal>,
 }
 
+/// A claimed input's signal. TS `AbortSignal.any`, whose sources forget it once nothing uses it; here they do when this goes: the
+/// desktop's own outlives the action by as long as no user takes over.
+struct InputClaim {
+    signal: AbortSignal,
+    sources: Vec<(AbortSignal, u64)>,
+}
+impl InputClaim {
+    /// Aborts with the first of `sources` that does.
+    fn any(sources: Vec<AbortSignal>) -> Self {
+        let stop = AbortController::new();
+        if let Some(reason) = sources.iter().find_map(AbortSignal::reason) {
+            stop.abort_with(reason);
+            return Self { signal: stop.signal(), sources: vec![] };
+        }
+        let follow = |source: AbortSignal| {
+            let stop = stop.clone();
+            let listener = source.on_abort(move |reason| stop.abort_with(reason.clone()));
+            (source, listener)
+        };
+        let sources = sources.into_iter().map(follow).collect();
+        Self { signal: stop.signal(), sources }
+    }
+    fn signal(&self) -> Option<AbortSignal> {
+        Some(self.signal.clone())
+    }
+}
+impl Drop for InputClaim {
+    fn drop(&mut self) {
+        for (source, listener) in &self.sources {
+            source.off(*listener);
+        }
+    }
+}
+
 /// The service, shared as `Rc`.
 pub struct DesktopAutomationService {
     options: DesktopAutomationServiceOptions,
@@ -404,28 +438,28 @@ impl DesktopAutomationService {
             }
             DesktopActionKind::Move => {
                 let point = self.point_at(&run, request.x, request.y).await?;
-                automation.r#move(point.x, point.y, Some(self.claim(&run)?)).await?;
+                automation.r#move(point.x, point.y, self.claim(&run)?.signal()).await?;
                 DesktopActionFacts { point: Some(point), ..facts }
             }
             DesktopActionKind::Click => {
                 let point = self.point_at(&run, request.x, request.y).await?;
                 let count = request.count.unwrap_or(1);
-                automation.click(point.x, point.y, x_button(button), count, &modifiers, Some(self.claim(&run)?)).await?;
+                automation.click(point.x, point.y, x_button(button), count, &modifiers, self.claim(&run)?.signal()).await?;
                 DesktopActionFacts { point: Some(point), button: Some(button), count: Some(count), modifiers: Some(modifiers), ..facts }
             }
             DesktopActionKind::MouseDown | DesktopActionKind::MouseUp => {
                 let point = self.point_at(&run, request.x, request.y).await?;
                 let input = self.claim(&run)?;
                 if request.x.is_some() {
-                    automation.r#move(point.x, point.y, Some(input.clone())).await?;
+                    automation.r#move(point.x, point.y, input.signal()).await?;
                 }
-                automation.button(x_button(button), action == DesktopActionKind::MouseDown, Some(input)).await?;
+                automation.button(x_button(button), action == DesktopActionKind::MouseDown, input.signal()).await?;
                 DesktopActionFacts { point: Some(point), button: Some(button), ..facts }
             }
             DesktopActionKind::Drag => {
                 let from = self.point_at(&run, request.x, request.y).await?;
                 let to = self.point_at(&run, request.to_x, request.to_y).await?;
-                automation.drag(from, to, x_button(button), &modifiers, Some(self.claim(&run)?)).await?;
+                automation.drag(from, to, x_button(button), &modifiers, self.claim(&run)?.signal()).await?;
                 DesktopActionFacts { point: Some(from), to: Some(to), button: Some(button), modifiers: Some(modifiers), ..facts }
             }
             DesktopActionKind::Scroll => {
@@ -433,23 +467,23 @@ impl DesktopAutomationService {
                 let amount = request.amount.unwrap_or(DEFAULT_SCROLL_AMOUNT);
                 // Always there: the request was checked for it.
                 let direction = request.direction.ok_or_else(|| invalid("scroll needs direction."))?;
-                automation.scroll(request.x.map(|_| point), direction, amount, &modifiers, Some(self.claim(&run)?)).await?;
+                automation.scroll(request.x.map(|_| point), direction, amount, &modifiers, self.claim(&run)?.signal()).await?;
                 DesktopActionFacts { point: Some(point), direction: Some(direction), amount: Some(amount), modifiers: Some(modifiers), ..facts }
             }
             DesktopActionKind::Key => {
                 let (keys, repeat) = (request.keys.clone().unwrap_or_default(), request.repeat.unwrap_or(1));
-                automation.key(&keys, repeat, Some(self.claim(&run)?)).await?;
+                automation.key(&keys, repeat, self.claim(&run)?.signal()).await?;
                 DesktopActionFacts { keys: Some(keys), repeat: Some(repeat), ..facts }
             }
             DesktopActionKind::Type => {
                 let text = request.text.clone().unwrap_or_default();
-                automation.r#type(&text, Some(self.claim(&run)?)).await?;
+                automation.r#type(&text, self.claim(&run)?.signal()).await?;
                 DesktopActionFacts { text: Some(text), ..facts }
             }
             DesktopActionKind::ClipboardGet => return Ok(ActionOutcome { text: Some(automation.get_clipboard().await?), ..ActionOutcome::new(facts) }),
             DesktopActionKind::ClipboardSet => {
                 let text = request.text.clone().unwrap_or_default();
-                automation.set_clipboard(&text, Some(self.claim(&run)?)).await?;
+                automation.set_clipboard(&text, self.claim(&run)?.signal()).await?;
                 return Ok(ActionOutcome::new(DesktopActionFacts { text: Some(text), ..facts }));
             }
         };
@@ -466,16 +500,13 @@ impl DesktopAutomationService {
 
     /// Input runs only once control is the actor's (checked again: the user may have taken over meanwhile). The signal it returns
     /// aborts when the user takes over after this (or the caller goes away): the engine then stops the input before its turn or
-    /// between its steps.
-    fn claim(self: &Rc<Self>, run: &ActionRun<'_>) -> Result<AbortSignal> {
+    /// between its steps. Keep the claim until the input ended.
+    fn claim(self: &Rc<Self>, run: &ActionRun<'_>) -> Result<InputClaim> {
         let held = run.state.control.borrow().clone();
         let next = agent_input_control(held.as_ref(), &run.request.actor, &self.now_iso()).ok_or_else(controlled_by_user)?;
         self.change_control(run.desktop_id, run.state, Some(next));
         let taken_over = run.state.input_abort.borrow().signal();
-        Ok(match run.signal {
-            Some(signal) => AbortSignal::any(&[taken_over, signal.clone()]),
-            None => taken_over,
-        })
+        Ok(InputClaim::any([taken_over].into_iter().chain(run.signal.cloned()).collect()))
     }
 
     /// The request's point in display pixels, or the pointer's when it names none.
