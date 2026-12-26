@@ -2218,6 +2218,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "tokio",
  "toml-patch",
 ]
 
@@ -2608,6 +2609,9 @@ dependencies = [
 name = "orq-boxes-github-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
  "orq-api-5",
  "orq-boxes-1",
  "orq-boxes-providers-1",
@@ -2618,6 +2622,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "yaml-js",
 ]
 
 [[package]]
@@ -3861,6 +3866,8 @@ dependencies = [
 name = "orq-session-profiles-2"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-agent-profile-1",
  "orq-agent-profile-adapters-2",
  "orq-agent-profile-import-1",
