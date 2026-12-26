@@ -194,6 +194,28 @@ fn parent_view_every_kind_folded_and_ordered() {
     assert_eq!(json_of(&r.subagents), json!([{ "id": "task-1", "title": "Explore", "status": "completed" }]));
 }
 
+/// Not in the TS suite: a tool's optional keys are listed in the order its rows first gave them, and a cut keeps that order.
+#[test]
+fn a_tools_keys_keep_the_order_its_rows_gave_them() {
+    let patch = |kind: &str, over: Value| {
+        let mut payload = json!({ "itemType": "file_change", "toolUseId": "p", "title": "Edit" });
+        rt::json::spread(payload.as_object_mut().unwrap(), &over);
+        ThreadItem::from(tool(kind, payload, "t1"))
+    };
+    let items = vec![
+        patch("tool.started", json!({ "status": "inProgress", "changedFiles": ["a.ts"] })),
+        patch("tool.updated", json!({ "detail": "patched" })),
+        patch("tool.completed", json!({ "status": "completed", "command": "apply", "detail": "d".repeat(3_000), "changedFiles": ["a.ts"] })),
+    ];
+    let snap = of_items(items);
+    let listed = |max_chars: i64| rt::json::stringify(&of_kind(&transcript_entries(&snap, within(max_chars)), Kind::Tool).unwrap().tool);
+    let head = r#"{"type":"file_change","title":"Edit","status":"completed","changedFiles":["a.ts"],"detail":"d"#;
+    for max_chars in [100_000, 2_000] {
+        let json = listed(max_chars);
+        assert!(json.starts_with(head) && json.ends_with(r#"","command":"apply"}"#), "{json}");
+    }
+}
+
 /// "drill-in view shows only that agent's rows; reasoning and tools are opt-in"
 #[test]
 fn drill_in_shows_only_that_agents_rows() {
@@ -762,7 +784,7 @@ fn a_grok_command_shows_its_output_not_its_echo() {
             status: status.into(),
             command: Some("echo hi".into()),
             detail: detail.map(str::to_owned),
-            changed_files: None,
+            ..Default::default()
         })
     };
     assert_eq!(tool_entry(&[&started]).tool, command("run_terminal_command", "inProgress", None));

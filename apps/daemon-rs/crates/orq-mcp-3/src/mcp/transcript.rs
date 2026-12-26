@@ -10,7 +10,8 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 use orq_mcp_1::mcp::result::{cap_text, clip_text, result_bytes};
 use rt::json::{self, Map, Value};
 use rt::str16;
-use serde::{Deserialize, Serialize};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Serialize, Serializer};
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -47,19 +48,75 @@ pub struct TranscriptAttachment {
     pub r#type: String,
 }
 
-/// A tool call, folded over its rows.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A tool call, folded over its rows. Its JSON lists `command`, `detail` and `changedFiles` in the order the rows first gave them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptTool {
     pub r#type: String,
     pub title: String,
     pub status: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub command: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub detail: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub changed_files: Option<Vec<String>>,
+    /// Kept by the setters; a field set without them is listed after the others.
+    #[serde(skip)]
+    pub given: GivenOrder,
+}
+
+/// The optional keys of a [`TranscriptTool`] in the order they were given. It takes no part in equality, as key order takes none.
+#[derive(Clone, Debug, Default)]
+pub struct GivenOrder(Vec<&'static str>);
+
+impl PartialEq for GivenOrder {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for GivenOrder {}
+
+impl GivenOrder {
+    fn note(&mut self, key: &'static str) {
+        if !self.0.contains(&key) {
+            self.0.push(key);
+        }
+    }
+}
+
+impl TranscriptTool {
+    fn set_command(&mut self, command: &str) {
+        self.command = Some(command.into());
+        self.given.note("command");
+    }
+    fn set_detail(&mut self, detail: String) {
+        self.detail = Some(detail);
+        self.given.note("detail");
+    }
+    fn set_changed_files(&mut self, changed: Vec<String>) {
+        self.changed_files = Some(changed);
+        self.given.note("changedFiles");
+    }
+}
+
+impl Serialize for TranscriptTool {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("type", &self.r#type)?;
+        map.serialize_entry("title", &self.title)?;
+        map.serialize_entry("status", &self.status)?;
+        let mut order = self.given.clone();
+        ["command", "detail", "changedFiles"].into_iter().for_each(|key| order.note(key));
+        for key in order.0 {
+            match key {
+                "command" => self.command.iter().try_for_each(|command| map.serialize_entry(key, command))?,
+                "detail" => self.detail.iter().try_for_each(|detail| map.serialize_entry(key, detail))?,
+                _ => self.changed_files.iter().try_for_each(|changed| map.serialize_entry(key, changed))?,
+            }
+        }
+        map.end()
+    }
 }
 
 /// One of [`TranscriptEntry::files`].
@@ -1114,7 +1171,7 @@ fn build_entries(
                 t.status = "declined".into();
             }
             if let Some(command) = command_of(p) {
-                t.command = Some(command.into());
+                t.set_command(command);
             }
             let is_command = str_at(p, "itemType") == Some("command_execution");
             // A command's detail is what the GUI's row shows (`command_display_detail`): the provider's, or the output its data carries
@@ -1129,10 +1186,10 @@ fn build_entries(
                 (true, _) => command_display_detail(&a.payload, None),
             };
             if let Some(detail) = detail.filter(|detail| !detail.is_empty()) {
-                t.detail = Some(detail);
+                t.set_detail(detail);
             }
             if let Some(changed) = p.and_then(|p| p.get("changedFiles")).and_then(Value::as_array) {
-                t.changed_files = Some(changed.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+                t.set_changed_files(changed.iter().filter_map(Value::as_str).map(str::to_owned).collect());
             }
             // Where the whole of what the read cut lives (`truncated`, the slimmer's promise, §5.6): the latest cut row of those the host
             // stores whole: the completion or a denial, the row the GUI's "Load full output" reads. Never the start, where the read cut

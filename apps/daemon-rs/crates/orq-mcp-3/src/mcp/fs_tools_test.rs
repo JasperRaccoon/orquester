@@ -110,7 +110,9 @@ async fn read_file_window_refuses_what_it_cannot_read() {
 
     let message = tool_error(read("binary.bin").await).message;
     assert!(message.to_lowercase().contains("binary"), "{message}");
-    assert!(read("dir").await.unwrap_err().is::<FsDirectoryError>(), "read_file lists a directory instead");
+    let directory = read("dir").await;
+    assert!(directory.as_ref().unwrap_err().is::<FsDirectoryError>(), "read_file lists a directory instead");
+    assert_eq!(tool_error(directory), ToolError::new("INVALID_ARGUMENT", "Path is a directory."), "a ToolError too, never an internal error");
     let message = tool_error(read("missing.txt").await).message;
     assert!(message.to_lowercase().contains("not found"), "{message}");
     assert!(!message.contains(root.path()), "{message}");

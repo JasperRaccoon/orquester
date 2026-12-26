@@ -12,40 +12,34 @@ use orq_mcp_1::mcp::result::whole_utf8_length;
 use rt::fs::{self, Dirent, FileHandle};
 use rt::path::{is_absolute, join};
 use rt::{Error, ErrorClass, Result, buffer, intl};
-use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 pub const MAX_FS_ENTRIES: usize = 500;
 pub const DEFAULT_READ_BYTES: i64 = 64 * 1024;
 pub const MAX_READ_BYTES: i64 = 256 * 1024;
 
-/// [`FsTools::read_file_window`] on a directory: `read_file` lists it instead ([`FsTools::list_files`]).
-///
-/// TS's class extends `ToolError`; a downcast sees only this type, so a reader that asks `is::<ToolError>()` asks for this one too,
-/// or uses [`FsDirectoryError::tool_error`]. `err.code()` and `err.message()` are the `ToolError`'s.
+/// [`FsTools::read_file_window`] on a directory: `read_file` lists it instead ([`FsTools::list_files`]). It is a [`ToolError`] too, as
+/// TS's class extends it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FsDirectoryError;
 
-impl FsDirectoryError {
-    /// The `ToolError` it is.
-    pub fn tool_error(&self) -> ToolError {
-        ToolError::new("INVALID_ARGUMENT", "Path is a directory.")
-    }
-}
+/// The `ToolError` every [`FsDirectoryError`] is.
+static DIRECTORY_REFUSAL: LazyLock<ToolError> = LazyLock::new(|| ToolError::new("INVALID_ARGUMENT", "Path is a directory."));
 
 impl ErrorClass for FsDirectoryError {
     fn name(&self) -> Cow<'static, str> {
         "FsDirectoryError".into()
     }
     fn message(&self) -> String {
-        self.tool_error().message
+        DIRECTORY_REFUSAL.message()
     }
     fn code(&self) -> Option<String> {
-        Some(self.tool_error().code)
+        DIRECTORY_REFUSAL.code()
     }
-    fn props(&self) -> Map<String, Value> {
-        self.tool_error().props()
+    fn base(&self) -> Option<&dyn ErrorClass> {
+        Some(&*DIRECTORY_REFUSAL)
     }
 }
 
