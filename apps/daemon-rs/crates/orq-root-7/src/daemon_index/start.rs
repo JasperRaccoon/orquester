@@ -1210,7 +1210,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         }
     };
     let session_profile_lifecycle = {
-        let (defaults, versions) = (agent_accounts.clone(), registry.clone());
+        let (defaults, versions, detections) = (agent_accounts.clone(), registry.clone(), registry.clone());
         SessionProfileLifecycle::new(SessionProfileLifecycleOptions {
             default_account_id: Some(Rc::new(move |agent| {
                 let defaults = defaults.list().defaults;
@@ -1223,6 +1223,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             })),
             // Read per call: an install or update from Settings > Agents patches the entry in place.
             cli_version: Some(Rc::new(move |agent| versions.get(agent.as_str()).and_then(|entry| entry.version))),
+            cli_version_detected: Some(Rc::new(move |agent| detections.version_detected(agent.as_str()))),
             // Preparers that run the CLI (Codex seeds its profile home's state DB).
             cli_bin: Some(resolved_bin),
             // The prepared versions the agent host's live sessions (and starts in flight) launched from: the GC never removes one. It rejects

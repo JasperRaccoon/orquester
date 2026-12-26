@@ -3561,6 +3561,7 @@ dependencies = [
  "orq-root-3",
  "orq-root-4",
  "orq-session-profiles-1",
+ "orq-workflows-agent-1",
  "rt",
  "serde",
  "serde_json",

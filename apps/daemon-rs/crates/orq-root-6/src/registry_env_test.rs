@@ -56,6 +56,34 @@ async fn applies_per_launcher_env_files_without_exposing_them() {
     assert_eq!(listed.env, None);
 }
 
+/// A registry whose OpenCode answers `--version` with this script.
+async fn registry_asking(sandbox: &TempDir, script: &str) -> Rc<RegistryService> {
+    let bin = sandbox.join("bin/opencode");
+    std::fs::write(&bin, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    sandbox.write("agents.json", json!([{ "id": "opencode", "name": "OpenCode", "bin": bin, "versionFlag": "--version" }]).to_string());
+    let registry = RegistryService::new(&**sandbox);
+    registry.init().await;
+    registry
+}
+
+/// Not in TS: who waits for the detection the boot started reads the version it found, and does not wait for an entry without one.
+#[rt::test]
+async fn answers_when_the_version_detection_is_over() {
+    let registry = registry_asking(&sandbox(), "echo 1.2.3").await;
+    registry.version_detected("opencode").await;
+    assert_eq!(registry.get("opencode").unwrap().version.as_deref(), Some("1.2.3"));
+    assert!(registry.version_detected("claude").is_settled());
+}
+
+/// Not in TS: a CLI that hangs on `--version` does not hold them back.
+#[rt::test(paused)]
+async fn stops_waiting_for_a_version_that_does_not_come() {
+    let registry = registry_asking(&sandbox(), "exec /bin/sleep 2").await;
+    registry.version_detected("opencode").await;
+    assert_eq!(registry.get("opencode").unwrap().version, None);
+}
+
 /// "the Claude entry turns its task tools on, and a per-launcher env file still decides"
 #[rt::test]
 async fn claude_entry_turns_its_task_tools_on_and_the_env_file_decides() {

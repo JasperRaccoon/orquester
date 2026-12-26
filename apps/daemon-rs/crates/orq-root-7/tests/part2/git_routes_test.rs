@@ -49,20 +49,34 @@ async fn a_new_account_is_refused_by_its_unknown_provider_and_never_for_a_field_
     app.close().await.unwrap();
 }
 
+/// git reads what it is given (`--skip=NaN` is 0 to git 2.43); a limit that is not positive is the default one.
 #[rt::test]
-async fn a_log_skip_that_is_no_number_is_an_empty_page_and_such_a_limit_is_the_default_one() {
+async fn an_odd_log_skip_or_limit_goes_to_git_as_the_number_it_parses_to() {
     let root = temp_dir("orquester-git-log-");
+    let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let seen = asked.clone();
     let git = GitService::with_options(GitServiceOptions {
-        runner: Some(Rc::new(|_, args: Vec<String>, _| {
-            assert_eq!(args[args.len() - 2..], ["-n", "50"]);
+        runner: Some(Rc::new(move |_, args: Vec<String>, _| {
+            seen.borrow_mut().push(args[args.len() - 3..].join(" "));
             Box::pin(async { Ok(ExecOutput { stdout: "sha\u{1f}sh\0".into(), ..Default::default() }) })
         })),
         ..Default::default()
     });
     let app = server(&root, Services { git: Some(git), ..Services::default() }, LOCAL);
-    let page = async |query: &str| body(&call(&app, "GET", &format!("/api/git/log?path={}{query}", root.path())).await);
-    assert_eq!(page("&limit=x").await[0]["sha"], "sha");
-    assert_eq!(page("&skip=x").await, json!([]));
+    let cases = [
+        ("skip=x&limit=x", "--skip=NaN -n 50"),
+        ("skip=-5&limit=-4", "--skip=-5 -n 50"),
+        ("skip=&limit=", "--skip=0 -n 50"),
+        ("skip=7.9&limit=3x", "--skip=7 -n 3"),
+        ("skip=-0&limit=0", "--skip=0 -n 50"),
+        ("skip=9223372036854775808&limit=99999999999999999999999", "--skip=9223372036854776000 -n 1e+23"),
+        ("skip=2&skip=9&limit=4&limit=1", "--skip=2 -n 4"),
+    ];
+    for (query, expected) in cases {
+        let page = body(&call(&app, "GET", &format!("/api/git/log?path={}&{query}", root.path())).await);
+        assert_eq!(page[0]["sha"], "sha", "{query}");
+        assert_eq!(asked.borrow_mut().pop().unwrap(), expected, "{query}");
+    }
     app.close().await.unwrap();
 }
 

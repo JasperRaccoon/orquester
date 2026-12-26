@@ -785,6 +785,37 @@ async fn cleans_up_at_boot_and_re_prepares_stale_dirs() {
     assert_eq!(again.calls(), 0);
 }
 
+/// Not in TS, whose boot is slower than `--version`: a boot before the CLI's version is known finds the prepared version current.
+#[rt::test(paused)]
+async fn a_boot_waits_for_the_version_the_cli_is_being_asked_for() {
+    let known = |version: &Rc<RefCell<Option<String>>>| {
+        let version = version.clone();
+        Some(Rc::new(move |_| version.borrow().clone()) as AgentLookup)
+    };
+    let version = Rc::new(RefCell::new(Some("1.0.0".to_owned())));
+    let h = setup_with(&[&Rc::new(FakePreparer::of(CLAUDE))], |options| options.cli_version = known(&version)).await;
+    let profile = h.create("Dev").await;
+    let before = claude_ready(&h.lifecycle, &profile.id).await;
+
+    version.take();
+    let detected = Deferred::new();
+    let answer = detected.promise();
+    let preparer = Rc::new(FakePreparer::of(CLAUDE));
+    let booted = h.make(|options| {
+        options.preparers = Some(preparers(&[&preparer]));
+        options.cli_version_detected = Some(Rc::new(move |_| answer.clone()));
+    });
+    booted.start().await.unwrap();
+    let launched = launch(&booted, &profile.id, CLAUDE, None);
+    // The clock is paused: it moves only once nothing else can run.
+    assert!(rt::time::timeout(1_000, launched.clone()).await.is_none(), "it waits for the version");
+    assert_eq!(status_of(&booted, &profile.id, CLAUDE).state, State::Ready);
+    *version.borrow_mut() = Some("1.0.0".to_owned());
+    detected.resolve(());
+    assert_eq!(launched.await.unwrap().prepared_dir, before.prepared_dir);
+    assert_eq!(preparer.calls(), 0);
+}
+
 /// refuses launches after stop and passes an aborted signal to preparations in flight
 #[rt::test]
 async fn refuses_launches_after_stop_and_aborts_preparations_in_flight() {

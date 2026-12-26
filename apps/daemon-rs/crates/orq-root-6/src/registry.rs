@@ -167,6 +167,8 @@ pub struct RegistryService {
     entries: RefCell<IndexMap<String, RegistryEntry>>,
     /// Runtime defs, keyed by id: retained so an install can re-resolve its bin.
     defs: RefCell<IndexMap<String, RegistryDef>>,
+    /// The version detections [`Self::init`] started, by entry.
+    detecting: RefCell<IndexMap<String, rt::Promise<()>>>,
     /// Its "changed": the updated entry, without its `env` (broadcast to clients).
     pub events: Emitter<RegistryEntry>,
 }
@@ -174,7 +176,14 @@ impl RegistryService {
     /// An empty catalog until [`Self::init`]. `daemon_dir` holds the user's overrides and env files.
     pub fn new(daemon_dir: impl Into<String>) -> Rc<Self> {
         let daemon_dir = daemon_dir.into();
-        Rc::new_cyclic(|me| Self { me: me.clone(), daemon_dir, entries: RefCell::default(), defs: RefCell::default(), events: Emitter::new() })
+        Rc::new_cyclic(|me| Self {
+            me: me.clone(),
+            daemon_dir,
+            entries: RefCell::default(),
+            defs: RefCell::default(),
+            detecting: RefCell::default(),
+            events: Emitter::new(),
+        })
     }
     /// Load the static catalog and the overrides and resolve every binary. Installed agent versions are detected in the background; each
     /// result patches the entry and emits "changed".
@@ -200,8 +209,14 @@ impl RegistryService {
         }
         // Detect installed agent versions in the background (cached); each result patches the entry and emits "changed".
         if let Some(this) = self.me.upgrade() {
-            rt::spawn(this.detect_versions()).detach();
+            this.detect_versions();
         }
+    }
+    /// Settles when the detection [`Self::init`] started for this entry is over, whatever it found, or [`VERSION_DETECTION_WAIT_MS`] after
+    /// its start; at once when there was none. TS has no such answer: its boot takes long enough that the versions are known by the time they
+    /// are read, this one's does not.
+    pub fn version_detected(&self, id: &str) -> rt::Promise<()> {
+        self.detecting.borrow().get(id).cloned().unwrap_or_else(|| rt::Promise::resolved(()))
     }
     /// The catalog as the API sends it (no `env`).
     pub fn list(&self) -> RegistryResponse {
@@ -310,13 +325,21 @@ impl RegistryService {
         self.events.emit(&changed);
     }
 
-    async fn detect_versions(self: Rc<Self>) {
+    fn detect_versions(self: Rc<Self>) {
         let installed: Vec<String> = {
             let entries = self.entries.borrow();
             let detected = |entry: &&RegistryEntry| entry.kind == RegistryKind::Agent && entry.enabled && json::non_empty(entry.version_flag.as_deref()).is_some();
             entries.values().filter(detected).map(|entry| entry.id.clone()).collect()
         };
-        rt::promise::all_settled(installed.into_iter().map(|id| self.clone().detect_version(id))).await;
+        let detect = |id: String| {
+            let detection = rt::spawn(self.clone().detect_version(id.clone()));
+            let waited = rt::spawn(async move {
+                rt::time::timeout(VERSION_DETECTION_WAIT_MS, detection).await;
+            });
+            (id, waited)
+        };
+        let detecting = installed.into_iter().map(detect).collect();
+        *self.detecting.borrow_mut() = detecting;
     }
 
     async fn detect_version(self: Rc<Self>, id: String) {
@@ -371,6 +394,9 @@ impl RegistryService {
         }
     }
 }
+
+/// How long [`RegistryService::version_detected`] waits for a CLI that does not answer: a hung one holds nothing back, as in TS.
+const VERSION_DETECTION_WAIT_MS: i64 = 10_000;
 
 /// `entry.resolvedBin`, when it has one.
 fn resolved_bin(entry: &RegistryEntry) -> Option<String> {

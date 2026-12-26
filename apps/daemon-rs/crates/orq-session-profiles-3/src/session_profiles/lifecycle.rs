@@ -163,6 +163,10 @@ pub struct SessionProfileLifecycleOptions {
     pub default_account_id: Option<AgentLookup>,
     /// The installed CLI's version (registry), part of the fingerprint.
     pub cli_version: Option<AgentLookup>,
+    /// Settles once the daemon's boot has asked the CLI for its version. A job waits for it: in TS the version is there by the time
+    /// `start()` runs, this daemon boots faster than a CLI answers `--version`, and a fingerprint without the version would prepare every
+    /// current profile again at each start.
+    pub cli_version_detected: Option<Rc<dyn Fn(SessionProfileAgentId) -> Promise<()>>>,
     /// The installed CLI's absolute binary (registry), handed to preparers that run it (`ctx.cli_bin`).
     pub cli_bin: Option<AgentLookup>,
     /// Default: `session_profile_preparers()`.
@@ -195,6 +199,7 @@ impl SessionProfileLifecycleOptions {
             account_home,
             default_account_id: None,
             cli_version: None,
+            cli_version_detected: None,
             cli_bin: None,
             preparers: None,
             concurrency: None,
@@ -598,6 +603,9 @@ impl SessionProfileLifecycle {
     }
 
     async fn run_job(&self, state: &Rc<KeyState>, retry_failed: bool) -> Outcome {
+        if let Some(detected) = &self.options.cli_version_detected {
+            detected(state.agent).await;
+        }
         if self.stopped.get() {
             return Err(stopping());
         }
