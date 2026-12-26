@@ -1,5 +1,4 @@
 //! Uploaded files: the daemon-private store of terminal uploads (`<appdir>/daemon/uploads/<sessionId>`) and the placing of project ones.
-#![allow(dead_code)] // until the bodies that call these land
 use indexmap::IndexSet;
 use orq_api_5::api_pkg::{FsEntry, FsEntryKind, FsListResponse};
 use rt::fs::RmOptions;

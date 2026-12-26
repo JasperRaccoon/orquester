@@ -1,5 +1,4 @@
 //! app.json, remotes.json and daemon.json as the daemon reads and writes them.
-#![allow(dead_code)] // until the bodies that call these land
 use super::ResolvedPaths;
 use orq_config_3::config_pkg::{
     AppConfig, DaemonConfig, RemotesConfig, create_default_app_config, create_default_remotes_config, parse_app_config, parse_remotes_config,

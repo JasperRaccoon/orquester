@@ -1,5 +1,4 @@
 //! The static web build: which files of the previous release may still be served, and the embeddable chat's prefix.
-#![allow(dead_code)] // until the bodies that call these land
 use rt::fs::sync;
 use rt::{path, re, uri};
 

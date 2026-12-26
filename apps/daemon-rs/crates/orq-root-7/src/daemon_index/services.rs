@@ -13,7 +13,7 @@ use orq_agent_chat_6::agent_chat::lineage_routes::LineageRouteService;
 use orq_agent_chat_6::agent_chat::scheduled_prompts::ChatScheduledPrompts;
 use orq_agent_host_support_1::agent_host::host_protocol::ThreadLaunchProfileResponse;
 use orq_agent_profile_2::agent_profile::daemon_mcp::McpCandidate;
-use orq_agent_profile_2::agent_profile::routes::AgentProfileRouteService;
+use orq_agent_profile_2::agent_profile::routes::{AgentProfilePreviewReads, AgentProfileRouteService};
 use orq_agent_profile_2::agent_profile::service::AgentProfileService;
 use orq_api_5::api_pkg::{
     AccountSummary, AccountTestResult, AgentAccount, AgentAccountsResponse, AgentProfileAgentId, BrowserKeyKind, BrowserNavAction,
@@ -225,7 +225,6 @@ pub struct Services {
 }
 
 /// `service`, or what reading `property` of an absent one throws in TS (a 500).
-#[allow(dead_code)] // until the route bodies land
 pub(super) fn present<T: Clone>(service: &Option<T>, property: &str) -> Result<T> {
     service.clone().ok_or_else(|| Error::type_error(format!("Cannot read properties of undefined (reading '{property}')")))
 }
@@ -690,7 +689,6 @@ impl DesktopTabs for DesktopManager {
 }
 
 /// The desktops as `desktop_action` runs on them ([`DaemonApi`]'s in-process client).
-#[allow(dead_code)] // until the bodies that build an in-process client land
 pub(super) struct DesktopActions(pub Rc<dyn DesktopTabs>);
 
 #[async_trait(?Send)]
@@ -703,6 +701,10 @@ impl DesktopActionPort for DesktopActions {
 /// What the routes call of [`AgentProfileService`].
 #[async_trait(?Send)]
 pub trait AgentProfiles: AgentProfileRouteService {
+    /// The approval-card reads. `None` (a stub's): their routes answer 503.
+    fn previews(self: Rc<Self>) -> Option<Rc<dyn AgentProfilePreviewReads>> {
+        None
+    }
     /// The MCP server `id` as the daemon-pointing check reads it.
     async fn mcp_candidate(&self, _agent: AgentProfileAgentId, _id: &str) -> Result<Option<McpCandidate>> {
         missing("services.agentProfile.mcpCandidate")
@@ -711,6 +713,9 @@ pub trait AgentProfiles: AgentProfileRouteService {
 
 #[async_trait(?Send)]
 impl AgentProfiles for AgentProfileService {
+    fn previews(self: Rc<Self>) -> Option<Rc<dyn AgentProfilePreviewReads>> {
+        Some(self)
+    }
     async fn mcp_candidate(&self, agent: AgentProfileAgentId, id: &str) -> Result<Option<McpCandidate>> {
         Self::mcp_candidate(self, agent, id).await
     }

@@ -1,5 +1,4 @@
 //! The workspaces and projects on disk, and their metadata side-table (workspaces.json).
-#![allow(dead_code)] // until the bodies that call these land
 use orq_api_5::api_pkg::{ProjectSummary, WorkspaceSummary};
 use super::config_files::{run_after, write_json_file};
 use orq_config_3::config_pkg::{WorkspacesConfig, create_default_workspaces_config, parse_workspaces_config};

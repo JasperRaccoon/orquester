@@ -35,3 +35,12 @@ fn daemon_id() -> String {
     thread_local!(static ID: String = rt::crypto::random_uuid());
     ID.with(Clone::clone)
 }
+
+#[cfg(test)]
+#[path = "health_route_test.rs"]
+mod health_route_test;
+#[cfg(test)]
+#[path = "http_routing_test.rs"]
+mod http_routing_test;
+#[cfg(test)]
+mod testing;
