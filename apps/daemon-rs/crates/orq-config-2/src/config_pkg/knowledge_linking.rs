@@ -16,8 +16,9 @@
 //!
 //! **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 use indexmap::IndexMap;
-use rt::Result;
 use rt::json;
+use rt::{Error, Result};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use zod::{Schema, Val, z};
@@ -450,7 +451,9 @@ pub fn empty_knowledge_linking_state() -> KnowledgeLinkingStateRecord {
 /// Reads a `state.json` value. Throws when it is not a version-1 object (the caller keeps the file aside and starts empty);
 /// anything inside it that does not read falls back to its default.
 pub fn parse_knowledge_linking_state(value: &Value) -> Result<KnowledgeLinkingStateRecord> {
-    todo!()
+    KNOWLEDGE_LINKING_STATE_SCHEMA
+        .safe_parse_as(value)
+        .map_err(|_| Error::new(format!("Not a version-{KNOWLEDGE_LINKING_STATE_VERSION} knowledge linking state.")))
 }
 
 /// What [`read_knowledge_linking_state`] gives.
@@ -487,12 +490,28 @@ impl KnowledgeLinkingStateRead {
 /// Reads a `state.json` value, a newer build's included (see the module's header). Throws when it is neither a version-1
 /// object nor an object of a higher integer version.
 pub fn read_knowledge_linking_state(value: &Value) -> Result<KnowledgeLinkingStateRead> {
-    todo!()
+    let version = json::get_int(value, &["version"]).filter(|version| *version > KNOWLEDGE_LINKING_STATE_VERSION);
+    let (Some(record), Some(version)) = (value.as_object(), version) else {
+        return Ok(KnowledgeLinkingStateRead::Current { state: parse_knowledge_linking_state(value)? });
+    };
+    let mut known = record.clone();
+    known.insert("version".into(), KNOWLEDGE_LINKING_STATE_VERSION.into());
+    let unreadable = || Error::new("Not a readable knowledge linking state.");
+    let state = KNOWLEDGE_LINKING_STATE_SCHEMA.safe_parse(&Value::Object(known)).map_err(|_| unreadable())?;
+    let intact = KNOWLEDGE_LINKING_STATE_SCHEMA.shape().keys().all(|key| {
+        let key: &str = key;
+        key == "version" || record.get(key).is_none_or(|written| state.get(key).is_some_and(|read| json::deep_equal(written, read)))
+    });
+    Ok(KnowledgeLinkingStateRead::Newer { version, state: json::from_value(state).map_err(|_| unreadable())?, intact })
 }
 
 /// The file text; `version` is a newer file's own ([`read_knowledge_linking_state`]), `None` for this build's.
 pub fn serialize_knowledge_linking_state(state: &KnowledgeLinkingStateRecord, version: Option<i64>) -> String {
-    todo!()
+    let mut state = json::to_value(state);
+    if let Value::Object(state) = &mut state {
+        state.insert("version".into(), version.unwrap_or(KNOWLEDGE_LINKING_STATE_VERSION).into());
+    }
+    json::stringify_pretty(&state, 2) + "\n"
 }
 
 // ---------------------------------------------------------------------------
@@ -603,12 +622,51 @@ pub fn empty_knowledge_pair_checks_file() -> KnowledgePairChecksFile {
     }
 }
 
+/// The records of a list that read, and the others as they were. Anything that is no list is empty.
+fn records<T: DeserializeOwned>(value: Option<&Value>, schema: &Schema) -> (Vec<T>, Vec<Value>) {
+    let (mut read, mut rejected) = (Vec::new(), Vec::new());
+    for item in value.and_then(Value::as_array).into_iter().flatten() {
+        match schema.safe_parse_as(item) {
+            Ok(record) => read.push(record),
+            Err(_) => rejected.push(item.clone()),
+        }
+    }
+    (read, rejected)
+}
+
 /// Reads a `pair-checks.json` value; anything that is not an object reads as an empty file.
 pub fn read_knowledge_pair_checks_file(value: &Value) -> KnowledgePairChecksFile {
-    todo!()
+    let Some(record) = value.as_object() else { return empty_knowledge_pair_checks_file() };
+    let version = record.get("version").and_then(json::int).unwrap_or(KNOWLEDGE_PAIR_CHECKS_VERSION);
+    let (checks, rejected) = records(record.get("checks"), &KNOWLEDGE_PAIR_CHECK_RECORD_SCHEMA);
+    let (attempts, rejected_attempts) = records(record.get("attempts"), &KNOWLEDGE_ROUND_ATTEMPT_RECORD_SCHEMA);
+    // A non-array `attempts` stays as it was too.
+    let extra = record.iter().filter(|(key, item)| *key != "version" && *key != "checks" && !(*key == "attempts" && item.is_array()));
+    KnowledgePairChecksFile {
+        version: version.max(KNOWLEDGE_PAIR_CHECKS_VERSION),
+        checks,
+        attempts,
+        rejected,
+        rejected_attempts,
+        extra: extra.map(|(key, item)| (key.clone(), item.clone())).collect(),
+        read_only: version > KNOWLEDGE_PAIR_CHECKS_VERSION,
+    }
 }
 
 /// The file text of `pair-checks.json`.
 pub fn serialize_knowledge_pair_checks_file(file: &KnowledgePairChecksFile) -> String {
-    todo!()
+    let mut out = Map::new();
+    out.insert("version".into(), file.version.into());
+    out.insert("checks".into(), file.checks.iter().map(json::to_value).chain(file.rejected.iter().cloned()).collect());
+    let attempts: Vec<Value> = file.attempts.iter().map(json::to_value).chain(file.rejected_attempts.iter().cloned()).collect();
+    if !attempts.is_empty() {
+        out.insert("attempts".into(), attempts.into());
+    }
+    out.extend(file.extra.clone());
+    json::order_keys(&mut out);
+    json::stringify_pretty(&out, 2) + "\n"
 }
+
+#[cfg(test)]
+#[path = "knowledge_linking_test.rs"]
+mod knowledge_linking_test;

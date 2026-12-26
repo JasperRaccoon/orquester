@@ -12,12 +12,14 @@
 //! the `is_device_*` guards of the API package.
 //!
 //! In Rust the unknown keys of each passthrough object are its `extra` map (empty in a fresh value).
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use rt::json;
 use rt::num;
-use rt::{Regex, Result, str16};
+use rt::{Error, Regex, Result, str16};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 use std::sync::LazyLock;
 use zod::{Schema, Val, z};
 
@@ -333,7 +335,7 @@ fn profile_ids(fallback: &[String]) -> Schema {
     z::array(z::string().min(1).max(64))
         .max(64)
         .transform(|ids: Val| match ids.into_value() {
-            Value::Array(ids) => ids.into_iter().collect::<indexmap::IndexSet<Value>>().into_iter().collect::<Vec<Value>>(),
+            Value::Array(ids) => ids.into_iter().collect::<IndexSet<Value>>().into_iter().collect::<Vec<Value>>(),
             _ => Vec::new(),
         })
         .catch(json!(fallback))
@@ -399,7 +401,12 @@ fn split_vphone_hosts(value: Option<&Value>) -> (Map<String, Value>, Map<String,
     let (mut kept, mut dropped) = (Map::new(), Map::new());
     for (key, entry) in json::record(value).into_iter().flatten() {
         let keep = kept.len() < DEVICES_VPHONE_HOSTS_MAX && DEVICES_VPHONE_HOST_KEY.test(key) && json::is_record(entry);
-        if keep { &mut kept } else { &mut dropped }.insert(key.clone(), entry.clone());
+        if keep {
+            kept.insert(key.clone(), entry.clone());
+        } else if key != "__proto__" {
+            // TS assigns `dropped[key]`, which for this key sets no own property.
+            dropped.insert(key.clone(), entry.clone());
+        }
     }
     (kept, dropped)
 }
@@ -442,9 +449,38 @@ zod::schema! {
     .passthrough();
 }
 
+/// A file written before `pool.rentWithoutAsking` / `pool.monthlyCapUsd` / `pool.idleTeardownMinutes` existed: its Mac
+/// switch, cap and idle teardown become the pool's. One written before `pool.androidLifetimeMinutes`: its
+/// `ios.lifetimeMinutes` (then the limit of every device host) stays the Linux hosts' limit.
+fn adopt_legacy_rent_switch(record: &Map<String, Value>) -> Map<String, Value> {
+    let mut next = record.clone();
+    let Some(ios) = json::record(record.get("ios")) else { return next };
+    let mut pool = json::record(record.get("pool")).cloned().unwrap_or_default();
+    let mut changed = false;
+    if !pool.get("rentWithoutAsking").is_some_and(Value::is_boolean) && ios.get("rentWithoutAsking") == Some(&Value::Bool(true)) {
+        pool.insert("rentWithoutAsking".into(), Value::Bool(true));
+        changed = true;
+    }
+    for (to, from) in [("monthlyCapUsd", "monthlyCapUsd"), ("idleTeardownMinutes", "idleTeardownMinutes"), ("androidLifetimeMinutes", "lifetimeMinutes")] {
+        if let (false, Some(value @ Value::Number(_))) = (pool.get(to).is_some_and(Value::is_number), ios.get(from)) {
+            pool.insert(to.into(), value.clone());
+            changed = true;
+        }
+    }
+    if changed {
+        next.insert("pool".into(), pool.into());
+    }
+    next
+}
+
 /// Any value → valid settings, field by field (unknown keys kept). Never throws. `undefined` reads as `Value::Null` does.
 pub fn read_devices_settings(value: &Value) -> DevicesSettings {
-    todo!()
+    let record = match value.as_object() {
+        Some(record) => adopt_legacy_rent_switch(record),
+        None => Map::new(),
+    };
+    // Every field has its own fallback, so neither step fails.
+    DEVICES_SETTINGS_SCHEMA.parse_as(&Value::Object(record)).unwrap_or_else(|_| DEFAULT_DEVICES_SETTINGS.clone())
 }
 
 /// A read `devices.json`: the settings, plus every other top-level key as found.
@@ -464,15 +500,54 @@ pub fn create_default_devices_settings_file() -> DevicesSettingsFile {
     DevicesSettingsFile { version: DEVICES_SETTINGS_VERSION, settings: DEFAULT_DEVICES_SETTINGS.clone(), extra: Map::new(), dropped_vphone_hosts: None }
 }
 
+/// `record.version` when it is there and not `version`.
+fn other_version(record: &Map<String, Value>, version: i64) -> Option<&Value> {
+    record.get("version").filter(|found| json::num(found) != Some(version as f64))
+}
+
+/// Every entry of `record` but those under `keys`, in order.
+fn without_keys(record: &Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
+    record.iter().filter(|(key, _)| !keys.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect()
+}
+
+/// `{ ...extra, ...fields }`.
+fn with_extra(extra: &Map<String, Value>, fields: impl IntoIterator<Item = (&'static str, Value)>) -> Map<String, Value> {
+    let mut out = extra.clone();
+    out.extend(fields.into_iter().map(|(key, value)| (key.to_string(), value)));
+    out
+}
+
 /// Tolerant read of `devices.json`. The OUTER shape still throws (not an object, or a `version` other than 1): the daemon
 /// reads a throw as "not mine to rewrite" and moves the file aside instead of writing defaults over it.
 pub fn parse_devices_settings_file(raw: &Value) -> Result<DevicesSettingsFile> {
-    todo!()
+    let Some(record) = raw.as_object() else {
+        return Err(Error::new("Not a devices settings file (the file is not a JSON object)"));
+    };
+    if let Some(version) = other_version(record, DEVICES_SETTINGS_VERSION) {
+        return Err(Error::new(format!("Not a version-{DEVICES_SETTINGS_VERSION} devices settings file (version {})", json::stringify(version))));
+    }
+    let settings = record.get("settings");
+    let (_, dropped) = split_vphone_hosts(settings.and_then(|settings| json::get(settings, &["research", "vphoneHosts"])));
+    Ok(DevicesSettingsFile {
+        version: DEVICES_SETTINGS_VERSION,
+        settings: read_devices_settings(settings.unwrap_or(&Value::Null)),
+        extra: without_keys(record, &["version", "settings"]),
+        dropped_vphone_hosts: (!dropped.is_empty()).then_some(dropped),
+    })
 }
 
 /// The on-disk JSON of `devices.json`.
 pub fn serialize_devices_settings_file(file: &DevicesSettingsFile) -> Map<String, Value> {
-    todo!()
+    let mut settings = json::to_value(&file.settings);
+    if let (Some(dropped), Some(Value::Object(hosts))) = (&file.dropped_vphone_hosts, settings.pointer_mut("/research/vphoneHosts")) {
+        for (key, entry) in dropped {
+            if !hosts.contains_key(key) {
+                hosts.insert(key.clone(), entry.clone());
+            }
+        }
+        json::order_keys(hosts);
+    }
+    with_extra(&file.extra, [("version", DEVICES_SETTINGS_VERSION.into()), ("settings", settings)])
 }
 
 /// `Partial<DevicesAndroidSettings>`.
@@ -604,7 +679,40 @@ pub struct DevicesSettingsPatch {
 /// `patch` applied over `current` (a validated patch: the API's `parse_devices_settings_patch`), re-read through the
 /// schema. Keys the patch does not name, unknown ones included, are kept.
 pub fn merge_devices_settings(current: &DevicesSettings, patch: &DevicesSettingsPatch) -> DevicesSettings {
-    todo!()
+    let mut patch = patch.clone();
+    // An older client's Mac switch / cap / idle teardown sets the pool's too (unless the patch names those).
+    if let Some(ios) = patch.ios.as_ref().filter(|ios| ios.rent_without_asking.is_some() || ios.monthly_cap_usd.is_some() || ios.idle_teardown_minutes.is_some()) {
+        let pool = patch.pool.get_or_insert_default();
+        pool.rent_without_asking = pool.rent_without_asking.or(ios.rent_without_asking);
+        pool.monthly_cap_usd = pool.monthly_cap_usd.or(ios.monthly_cap_usd);
+        pool.idle_teardown_minutes = pool.idle_teardown_minutes.or(ios.idle_teardown_minutes);
+    }
+    let mut next = json::to_value(current);
+    if let (Value::Object(target), Value::Object(patch)) = (&mut next, json::to_value(&patch)) {
+        merge_object(target, patch);
+    }
+    read_devices_settings(&next)
+}
+
+/// `patch` over `target`, object by object (arrays and other values replace).
+fn merge_object(target: &mut Map<String, Value>, patch: Map<String, Value>) {
+    for (key, value) in patch {
+        match value {
+            Value::Object(value) => {
+                let slot = target.entry(key).or_insert(Value::Null);
+                if !slot.is_object() {
+                    *slot = Value::Object(Map::new());
+                }
+                if let Value::Object(slot) = slot {
+                    merge_object(slot, value);
+                }
+            }
+            value => {
+                target.insert(key, value);
+            }
+        }
+    }
+    json::order_keys(target);
 }
 
 // ---------------------------------------------------------------------------
@@ -704,15 +812,47 @@ pub fn create_default_device_leases_file() -> DeviceLeasesFile {
     DeviceLeasesFile { version: DEVICE_LEASES_VERSION, leases: Vec::new(), rejected: Vec::new(), extra: Map::new() }
 }
 
+zod::schema! {
+    static OUTER_LEASES_SCHEMA = z::object([
+        ("version", z::literal(DEVICE_LEASES_VERSION).default(DEVICE_LEASES_VERSION)),
+        ("leases", z::array(z::unknown()).default(json!([]))),
+    ])
+    .passthrough();
+}
+
 /// Entry-wise tolerant. The OUTER shape throws (not an object, `leases` not an array, a `version` other than 1): the daemon
 /// then moves the file aside and keeps its leases read-only until restart.
 pub fn parse_device_leases_file(raw: &Value) -> Result<DeviceLeasesFile> {
-    todo!()
+    let outer = OUTER_LEASES_SCHEMA.safe_parse(raw).map_err(|error| {
+        let issue = error.first();
+        let place = issue.filter(|issue| !issue.path.is_empty()).map_or_else(|| "the file".to_string(), |issue| issue.path_join("."));
+        let message = issue.map_or("invalid", |issue| &issue.message);
+        Error::new(format!("Not a version-{DEVICE_LEASES_VERSION} device leases file ({place}: {message})"))
+    })?;
+    let mut leases: Vec<StoredDeviceLease> = Vec::new();
+    let mut rejected = Vec::new();
+    let mut ids = HashSet::new();
+    for entry in json::get_array(&outer, &["leases"]).into_iter().flatten() {
+        match STORED_DEVICE_LEASE_SCHEMA.safe_parse_as::<StoredDeviceLease>(entry) {
+            Ok(lease) if !ids.contains(&lease.id) => {
+                ids.insert(lease.id.clone());
+                leases.push(lease);
+            }
+            _ => rejected.push(entry.clone()),
+        }
+    }
+    let extra = raw.as_object().map(|record| without_keys(record, &["version", "leases"])).unwrap_or_default();
+    Ok(DeviceLeasesFile { version: DEVICE_LEASES_VERSION, leases, rejected, extra })
+}
+
+/// `[...read, ...rejected]`.
+fn list_with_rejected<T: Serialize>(read: &[T], rejected: &[Value]) -> Value {
+    read.iter().map(json::to_value).chain(rejected.iter().cloned()).collect()
 }
 
 /// The on-disk JSON: live records first, then the rejected ones as found.
 pub fn serialize_device_leases_file(file: &DeviceLeasesFile) -> Map<String, Value> {
-    todo!()
+    with_extra(&file.extra, [("version", DEVICE_LEASES_VERSION.into()), ("leases", list_with_rejected(&file.leases, &file.rejected))])
 }
 
 // ---------------------------------------------------------------------------
@@ -875,12 +1015,80 @@ pub fn create_default_device_pool_state_file() -> DevicePoolStateFile {
     DevicePoolStateFile { version: DEVICE_POOL_STATE_VERSION, state: DevicePoolState::default(), rejected: DevicePoolRejected::default(), extra: Map::new() }
 }
 
+/// The entries of a list that read, and the others as found. Anything that is no list is empty.
+fn entries<T: DeserializeOwned>(value: Option<&Value>, schema: &Schema) -> (Vec<T>, Vec<Value>) {
+    let (mut ok, mut rejected) = (Vec::new(), Vec::new());
+    for entry in value.and_then(Value::as_array).into_iter().flatten() {
+        match schema.safe_parse_as(entry) {
+            Ok(read) => ok.push(read),
+            Err(_) => rejected.push(entry.clone()),
+        }
+    }
+    (ok, rejected)
+}
+
+const POOL_KEYS: &[&str] = &["version", "rentals", "learnedCapacity", "drainingHostIds", "cache"];
+const DEVICE_POOL_CACHE_OSES: [&str; 2] = ["linux", "macos"];
+
 /// Tolerant read of `device-pool.json`; the OUTER shape throws (not an object, another version), like the other device stores.
 pub fn parse_device_pool_state_file(raw: &Value) -> Result<DevicePoolStateFile> {
-    todo!()
+    let Some(record) = raw.as_object() else {
+        return Err(Error::new("Not a device pool file (the file is not a JSON object)"));
+    };
+    if let Some(version) = other_version(record, DEVICE_POOL_STATE_VERSION) {
+        return Err(Error::new(format!("Not a version-{DEVICE_POOL_STATE_VERSION} device pool file (version {})", json::stringify(version))));
+    }
+    let (rentals, rejected_rentals) = entries(record.get("rentals"), &DEVICE_POOL_RENTAL_SCHEMA);
+    let (learned_capacity, rejected_learned) = entries(record.get("learnedCapacity"), &DEVICE_LEARNED_CAPACITY_SCHEMA);
+    let mut cache = DevicePoolCaches::default();
+    let mut unreadable_cache = Map::new();
+    for (key, value) in json::record(record.get("cache")).into_iter().flatten() {
+        let entry = if DEVICE_POOL_CACHE_OSES.contains(&key.as_str()) {
+            match DEVICE_POOL_CACHE_SCHEMA.safe_parse_as(value) {
+                Ok(state) => DevicePoolCacheEntry::State(state),
+                Err(_) => continue,
+            }
+        } else {
+            DevicePoolCacheEntry::Other(value.clone())
+        };
+        cache.0.insert(key.clone(), entry);
+    }
+    for os in DEVICE_POOL_CACHE_OSES {
+        if let (None, Some(value)) = (cache.get(os), record.get("cache").and_then(|cache| json::get(cache, &[os]))) {
+            unreadable_cache.insert(os.to_string(), value.clone());
+        }
+    }
+    let draining = record.get("drainingHostIds").and_then(Value::as_array).into_iter().flatten();
+    let draining: IndexSet<&str> = draining.filter_map(Value::as_str).filter(|id| !id.is_empty()).collect();
+    Ok(DevicePoolStateFile {
+        version: DEVICE_POOL_STATE_VERSION,
+        state: DevicePoolState { rentals, learned_capacity, draining_host_ids: draining.into_iter().map(String::from).collect(), cache },
+        rejected: DevicePoolRejected {
+            rentals: rejected_rentals,
+            learned_capacity: rejected_learned,
+            cache: (!unreadable_cache.is_empty()).then_some(unreadable_cache),
+        },
+        extra: without_keys(record, POOL_KEYS),
+    })
 }
 
 /// The on-disk JSON of `device-pool.json`. A readable cache value the current host writes replaces an unreadable older one.
 pub fn serialize_device_pool_state_file(file: &DevicePoolStateFile) -> Map<String, Value> {
-    todo!()
+    let mut cache = file.rejected.cache.clone().unwrap_or_default();
+    json::spread(&mut cache, &json::to_value(&file.state.cache));
+    json::order_keys(&mut cache);
+    with_extra(
+        &file.extra,
+        [
+            ("version", DEVICE_POOL_STATE_VERSION.into()),
+            ("rentals", list_with_rejected(&file.state.rentals, &file.rejected.rentals)),
+            ("learnedCapacity", list_with_rejected(&file.state.learned_capacity, &file.rejected.learned_capacity)),
+            ("drainingHostIds", file.state.draining_host_ids.clone().into()),
+            ("cache", cache.into()),
+        ],
+    )
 }
+
+#[cfg(test)]
+#[path = "devices_test.rs"]
+mod devices_test;
