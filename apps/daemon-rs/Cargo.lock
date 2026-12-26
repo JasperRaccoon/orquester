@@ -2077,6 +2077,8 @@ dependencies = [
 name = "orq-agent-profile-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-agent-profile-import-1",
  "orq-agent-profile-infra-1",
  "orq-agent-profile-infra-2",
@@ -2084,6 +2086,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "yaml-js",
 ]
 
 [[package]]
