@@ -9,10 +9,17 @@
 //! the closed `type`/`payload` union. TS's `Extract<RuntimeEvent, { type: "content.delta" }>` is
 //! [`RuntimeContentDeltaEvent`], a borrowed view: `event.as_content_delta()`.
 //!
+//! TS only casts JSON to the types a thread's log, its fold snapshot or a host's answer carry ([`TurnTokenUsage`],
+//! [`ProviderUsageLimits`], [`UserInputQuestion`], [`ApprovalOption`], [`TaskWorkflowPhase`], [`TaskRunHandles`]): those
+//! read a missing or odd field as absent instead of refusing the record around them. A [`RuntimeEvent`] is made by an
+//! adapter and never read back from JSON, so its payloads read strictly.
+//!
 //! An optional `unknown` field is `Option<Value>`: `None` is absent, `Some(Value::Null)` an explicit null.
 
 use orq_api_agent_chat_1::api_pkg::agent_chat::goal::GoalUpdatedPayload;
-use serde::{Deserialize, Serialize};
+use rt::serde_ext::{lenient, lenient_vec};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::ops::{Deref, DerefMut};
 
@@ -59,6 +66,21 @@ macro_rules! extends {
             }
         }
     };
+}
+
+/// `value` as the TS `number` of a count, or `None` for anything that is no whole number.
+fn whole(value: &Value) -> Option<i64> {
+    rt::serde_ext::int::deserialize(value).ok()
+}
+
+/// [`lenient`] for a count: also reads `1.0`; any other shape is `None`.
+fn lenient_int_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    Ok(whole(&Value::deserialize(d)?))
+}
+
+/// [`lenient_int_opt`] for a required count: any other shape is 0.
+fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    Ok(lenient_int_opt(d)?.unwrap_or_default())
 }
 
 // --- Envelope (§4.2) ---
@@ -386,16 +408,18 @@ string_enum! {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserInputQuestionOption {
+    #[serde(default, deserialize_with = "lenient")]
     pub label: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
     /// Content shown beside the options while this one is focused: a mockup, a code snippet, a configuration example.
     /// Claude's `AskUserQuestion` option `preview`; absent on every other provider.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
     /// How `preview` is written: the format the session asked the model for. Absent means `markdown`, the CLI's default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub preview_format: Option<UserInputPreviewFormat>,
 }
 
@@ -417,22 +441,26 @@ pub fn is_user_input_preview_format(value: &Value) -> bool {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserInputQuestion {
+    #[serde(default, deserialize_with = "lenient")]
     pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub header: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub question: String,
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub options: Vec<UserInputQuestionOption>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub allow_custom_answer: Option<bool>,
     /// False when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub multi_select: Option<bool>,
     /// The provider's own "offer a free-text *other* option" flag, Codex's `isOther`: the source `allow_custom_answer` is
     /// derived from, carried through so the composer can render the provider's wording. Absent when the provider has none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub is_other: Option<bool>,
     /// The answer is a secret: the input must be **masked**, and never carried into a draft or persisted beside the
     /// message. Codex's `isSecret`; absent means false.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub is_secret: Option<bool>,
 }
 
@@ -478,8 +506,9 @@ pub fn classify_task_agent_kind(input: ClassifyTaskAgentKindInput<'_>) -> TaskAg
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskWorkflowPhase {
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "lenient_int")]
     pub index: i64,
+    #[serde(default, deserialize_with = "lenient")]
     pub title: String,
 }
 
@@ -487,13 +516,13 @@ pub struct TaskWorkflowPhase {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskRunHandles {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub script_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub transcript_dir: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub session_url: Option<String>,
 }
 
@@ -618,15 +647,11 @@ string_enum! {
 }
 
 /// The fields of [`TurnTokenUsage`] every `usageStatus` has. `has_subagents` is mandatory.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TurnTokenUsageBase {
     pub usage_scope: TurnTokenUsageScope,
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub cached_input_tokens: Option<i64>,
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub cache_creation_tokens: Option<i64>,
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub reasoning_tokens: Option<i64>,
     pub has_subagents: bool,
 }
@@ -634,18 +659,14 @@ pub struct TurnTokenUsageBase {
 /// Normalised main-agent usage for one turn. Input includes cache reads and writes; output includes reasoning, of which
 /// `reasoning_tokens` is an optional subset. One struct for TS's union on `usageStatus`: a `complete` one has both
 /// `input_tokens` and `output_tokens` ([`TurnTokenUsage::complete`]). It is persisted with its turn, so the keys another
-/// version wrote are kept in `extra`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// version wrote, and a known key whose value this build cannot hold, are kept in `extra` and written back as they came.
+/// Without a readable `usageStatus` it is `partial`: its counts stand, no total is claimed.
+#[derive(Clone, Debug, PartialEq)]
 pub struct TurnTokenUsage {
-    #[serde(flatten)]
     pub base: TurnTokenUsageBase,
     pub usage_status: TurnTokenUsageStatus,
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub input_tokens: Option<i64>,
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub output_tokens: Option<i64>,
-    #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 extends!(TurnTokenUsage, base: TurnTokenUsageBase);
@@ -674,6 +695,58 @@ impl TurnTokenUsage {
             output_tokens: Some(output_tokens),
             ..Self::new(TurnTokenUsageStatus::Complete, has_subagents)
         }
+    }
+}
+
+impl<'de> Deserialize<'de> for TurnTokenUsage {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// Moves a key's value out of the object when `read` can hold it.
+        fn take<T>(extra: &mut Map<String, Value>, key: &str, read: impl Fn(&Value) -> Option<T>) -> Option<T> {
+            let value = read(extra.get(key)?)?;
+            extra.shift_remove(key);
+            Some(value)
+        }
+        let mut extra = Map::deserialize(deserializer)?;
+        Ok(TurnTokenUsage {
+            base: TurnTokenUsageBase {
+                usage_scope: take(&mut extra, "usageScope", |v| TurnTokenUsageScope::from_name(v.as_str()?))
+                    .unwrap_or(TurnTokenUsageScope::MainAgent),
+                cached_input_tokens: take(&mut extra, "cachedInputTokens", whole),
+                cache_creation_tokens: take(&mut extra, "cacheCreationTokens", whole),
+                reasoning_tokens: take(&mut extra, "reasoningTokens", whole),
+                has_subagents: take(&mut extra, "hasSubagents", Value::as_bool).unwrap_or_default(),
+            },
+            usage_status: take(&mut extra, "usageStatus", |v| TurnTokenUsageStatus::from_name(v.as_str()?))
+                .unwrap_or(TurnTokenUsageStatus::Partial),
+            input_tokens: take(&mut extra, "inputTokens", whole),
+            output_tokens: take(&mut extra, "outputTokens", whole),
+            extra,
+        })
+    }
+}
+
+impl Serialize for TurnTokenUsage {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        /// Writes a field that is there, unless `extra` still holds the value its key came with.
+        fn field<M: SerializeMap>(map: &mut M, extra: &Map<String, Value>, key: &str, value: Option<impl Serialize>) -> Result<(), M::Error> {
+            match value {
+                Some(value) if !extra.contains_key(key) => map.serialize_entry(key, &value),
+                _ => Ok(()),
+            }
+        }
+        let mut map = serializer.serialize_map(None)?;
+        field(&mut map, &self.extra, "usageScope", Some(self.usage_scope))?;
+        field(&mut map, &self.extra, "cachedInputTokens", self.cached_input_tokens)?;
+        field(&mut map, &self.extra, "cacheCreationTokens", self.cache_creation_tokens)?;
+        field(&mut map, &self.extra, "reasoningTokens", self.reasoning_tokens)?;
+        field(&mut map, &self.extra, "hasSubagents", Some(self.has_subagents))?;
+        field(&mut map, &self.extra, "usageStatus", Some(self.usage_status))?;
+        field(&mut map, &self.extra, "inputTokens", self.input_tokens)?;
+        field(&mut map, &self.extra, "outputTokens", self.output_tokens)?;
+        for (key, value) in &self.extra {
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
     }
 }
 
@@ -709,11 +782,13 @@ pub struct ThreadTokenUsage {
 // --- Usage limits (§4.1, §4.2) ---
 
 string_enum! {
-    /// Orders and labels a [`ProviderUsageWindow`]'s bar.
+    /// Orders and labels a [`ProviderUsageWindow`]'s bar. A spelling this build does not know reads as `other`.
+    #[derive(Default)]
     ProviderUsageWindowKind {
         Session = "session",
         Weekly = "weekly",
         Monthly = "monthly",
+        #[default]
         Other = "other",
     }
 }
@@ -723,21 +798,28 @@ string_enum! {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderUsageWindow {
+    #[serde(default, deserialize_with = "lenient")]
     pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub kind: ProviderUsageWindowKind,
+    #[serde(default, deserialize_with = "lenient")]
     pub label: String,
     /// 0–100.
+    #[serde(default, deserialize_with = "lenient")]
     pub used_percent: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<String>,
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub window_duration_mins: Option<i64>,
 }
 
 string_enum! {
-    /// `unsupported` (API key, no subscription) clears the bars; `probeFailed` keeps the last good ones (§4.1).
+    /// `unsupported` (API key, no subscription) clears the bars; `probeFailed` keeps the last good ones (§4.1), and so does a
+    /// reason this build does not know.
+    #[derive(Default)]
     ProviderUsageUnavailableReason {
         Unsupported = "unsupported",
+        #[default]
         ProbeFailed = "probeFailed",
     }
 }
@@ -746,8 +828,9 @@ string_enum! {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderUsageUnavailable {
+    #[serde(default, deserialize_with = "lenient")]
     pub reason: ProviderUsageUnavailableReason,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
 
@@ -755,9 +838,11 @@ pub struct ProviderUsageUnavailable {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderUsageLimits {
+    #[serde(default, deserialize_with = "lenient")]
     pub checked_at: String,
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub windows: Vec<ProviderUsageWindow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<ProviderUsageUnavailable>,
 }
 
@@ -1043,8 +1128,9 @@ impl ContentDeltaPayload {
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalOption {
     pub decision: ApprovalDecision,
+    #[serde(default, deserialize_with = "lenient")]
     pub label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
 }
 

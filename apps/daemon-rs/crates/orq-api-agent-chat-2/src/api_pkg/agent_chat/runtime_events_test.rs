@@ -53,3 +53,41 @@ fn a_nested_task_without_a_type_is_background() {
     assert_eq!(kind(Some("subagent"), Some("a1")), TaskAgentKind::Agent);
     assert_eq!(kind(Some("goal"), None), TaskAgentKind::Background);
 }
+
+/// TS only casts a persisted turn's usage: an odd or missing field costs that field, never the counts beside it, and is written back as it came.
+#[test]
+fn a_usage_with_odd_fields_keeps_its_counts() {
+    let read = |value: Value| serde_json::from_value::<TurnTokenUsage>(value).unwrap();
+    let odd = json!({ "usageStatus": "estimated", "usageScope": "main_agent", "hasSubagents": true, "inputTokens": 3, "outputTokens": 1.5, "reasoningTokens": null });
+    let usage = read(odd.clone());
+    assert_eq!((usage.input_tokens, usage.output_tokens, usage.has_subagents), (Some(3), None, true));
+    assert_eq!(usage.usage_status, TurnTokenUsageStatus::Partial);
+    assert_eq!(serde_json::to_value(&usage).unwrap(), odd);
+    assert_eq!(rt::json::stringify(&usage).matches("usageStatus").count(), 1);
+    let bare = read(json!({ "outputTokens": 7.0 }));
+    assert_eq!((bare.output_tokens, bare.has_subagents), (Some(7), false));
+}
+
+/// What a host of another version answers or an older snapshot holds, cast in TS: no field refuses the record around it.
+#[test]
+fn cast_records_tolerate_missing_and_odd_fields() {
+    let limits: ProviderUsageLimits = serde_json::from_value(json!({
+        "windows": [{ "id": "w", "kind": "daily", "usedPercent": 12.5, "windowDurationMins": "300" }, 7], "unavailable": { "reason": "later" }
+    })).unwrap();
+    let window = &limits.windows[0];
+    assert_eq!((limits.windows.len(), window.kind, window.used_percent, window.window_duration_mins), (1, ProviderUsageWindowKind::Other, 12.5, None));
+    assert_eq!(limits.unavailable.unwrap().reason, ProviderUsageUnavailableReason::ProbeFailed);
+
+    let question: UserInputQuestion = serde_json::from_value(json!({
+        "id": "q", "question": "?", "isSecret": true, "multiSelect": "yes", "options": [{ "label": "a", "preview": { "text": "x" }, "previewFormat": "svg" }]
+    })).unwrap();
+    assert_eq!((question.header.as_str(), question.multi_select, question.is_secret), ("", None, Some(true)));
+    assert_eq!(question.options, [UserInputQuestionOption { label: "a".into(), ..Default::default() }]);
+
+    let option: ApprovalOption = serde_json::from_value(json!({ "decision": "accept", "warning": 1 })).unwrap();
+    assert_eq!(option, ApprovalOption { decision: ApprovalDecision::Accept, label: String::new(), warning: None });
+    let phase: TaskWorkflowPhase = serde_json::from_value(json!({ "index": 2.0 })).unwrap();
+    assert_eq!(phase, TaskWorkflowPhase { index: 2, title: String::new() });
+    let handles: TaskRunHandles = serde_json::from_value(json!({ "runId": 7, "sessionUrl": "https://x" })).unwrap();
+    assert_eq!((handles.run_id, handles.session_url.as_deref()), (None, Some("https://x")));
+}
