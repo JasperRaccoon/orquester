@@ -56,6 +56,9 @@ impl ErrorClass for WorkflowEngineError {
         }
         props
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["statusCode", "code", "problems", "inputErrors", "name"]
+    }
 }
 
 /// `set_waiting_on`'s error once the engine has stopped (or the run was finalized): the state can no longer reach disk, so the executor must
@@ -280,10 +283,11 @@ pub fn to_run_summary(run: &PersistedRun) -> WorkflowRunSummary {
     }
 }
 
-/// A block as it crosses the wire: no `waiting_on`, no output file paths, no loop bookkeeping.
+/// A block as it crosses the wire: no `waiting_on`, no output file paths, no loop bookkeeping; its keys as the engine set them, `passes` last.
 pub fn public_block(block: &PersistedBlockState) -> WorkflowBlockRun {
     let passes = block.passes.as_ref().map(|passes| passes.iter().map(|pass| pass.pass.clone()).collect());
-    WorkflowBlockRun { passes, ..block.block.clone() }
+    let origin = block.origin.in_order(block.keys_in_order(&[])).then("passes");
+    WorkflowBlockRun { passes, origin, ..block.block.clone() }
 }
 
 /// A run as it crosses the wire.

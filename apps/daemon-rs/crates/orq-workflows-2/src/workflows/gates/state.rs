@@ -168,6 +168,9 @@ impl ErrorClass for GateRefusal {
     fn props(&self) -> Map<String, Value> {
         Map::from_iter([("statusCode".to_owned(), self.status_code.into())])
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["statusCode", "code", "name"]
+    }
 }
 
 /// Who a decide call's principal is, for this gate: from the daemon's records, never the request.

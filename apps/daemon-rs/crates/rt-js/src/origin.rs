@@ -68,6 +68,27 @@ impl Origin {
         Origin(Some(Arc::new(read)))
     }
 
+    /// Every key of the object, in its order; none for a plain one.
+    pub fn keys(&self) -> &[Cow<'static, str>] {
+        self.0.as_deref().map_or(&[], |read| &read.keys)
+    }
+
+    /// The same with its keys in this order; a key not listed follows them.
+    pub fn in_order(&self, keys: Vec<Cow<'static, str>>) -> Self {
+        let odd = self.0.as_deref().map(|read| read.odd.clone()).unwrap_or_default();
+        Origin(Some(Arc::new(Read { keys, odd, last: Vec::new() })))
+    }
+
+    /// JS's `delete`: the key's place and what it was read as are gone, so it comes last when it is set again.
+    pub fn without(&self, key: &str) -> Self {
+        let Some(read) = self.0.as_deref() else { return self.clone() };
+        let mut read = read.clone();
+        read.keys.retain(|kept| kept != key);
+        read.odd.retain(|odd| odd.key != key);
+        read.last.retain(|last| *last != key);
+        Origin(Some(Arc::new(read)))
+    }
+
     /// The value a key had that the struct does not hold as it was read: one it does not know, or an odd one.
     pub fn odd(&self, key: &str) -> Option<&Value> {
         self.0.as_deref()?.odd.iter().find(|odd| odd.key == key)?.raw.as_ref()
@@ -506,6 +527,13 @@ mod tests {
         let appended = Row { cost: Some(1.0), origin: row.origin.then("cost"), ..row.clone() };
         assert_eq!(crate::json::stringify(&appended), r#"{"note":"n","id":"a","state":"idle","rows":[],"cost":1}"#);
         assert_eq!(row, Row { origin: Origin::default(), ..row.clone() });
+        let odd = read(r#"{"note":7,"x":1,"id":"a","rows":[]}"#);
+        let moved = Row { origin: odd.origin.in_order(vec!["id".into(), "x".into(), "note".into()]), ..odd.clone() };
+        assert_eq!(crate::json::stringify(&moved), r#"{"id":"a","x":1,"note":7,"rows":[]}"#);
+        let deleted = Row { origin: moved.origin.without("note"), ..moved.clone() };
+        assert_eq!(crate::json::stringify(&deleted), r#"{"id":"a","x":1,"rows":[]}"#);
+        let again = Row { note: Some("n".into()), origin: moved.origin.without("id").in_order(vec!["x".into(), "note".into()]), ..moved };
+        assert_eq!(crate::json::stringify(&again), r#"{"x":1,"note":"n","id":"a","rows":[]}"#);
         assert_ne!(read(r#"{"id":"a","x":1}"#), read(r#"{"id":"a"}"#));
     }
 }

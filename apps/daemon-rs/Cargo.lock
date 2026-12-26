@@ -5105,6 +5105,7 @@ dependencies = [
  "futures",
  "indexmap",
  "libc",
+ "ryu-js",
  "serde",
  "serde_json",
  "tokio",

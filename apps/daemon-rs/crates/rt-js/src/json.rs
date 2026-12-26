@@ -891,7 +891,7 @@ impl Writer {
     }
 }
 /// The key as an array index (`"0"`..`"4294967294"`): JS objects list those first, ascending.
-fn array_index(key: &str) -> Option<u32> {
+pub fn array_index(key: &str) -> Option<u32> {
     let b = key.as_bytes();
     if !b.first()?.is_ascii_digit() || b.len() > 10 || (b[0] == b'0' && b.len() > 1) {
         return None;
@@ -1335,6 +1335,17 @@ pub fn type_of(value: &Value) -> &'static str {
         Value::String(_) => "string",
         _ => "object",
     }
+}
+/// Node's error for an argument (`paths[0]`) that has to be a string and is `value`.
+pub fn not_a_string(argument: &str, value: Option<&Value>) -> Error {
+    let received = match value {
+        None => "undefined".to_owned(),
+        Some(Value::Null) => "null".to_owned(),
+        Some(Value::Array(_)) => "an instance of Array".to_owned(),
+        Some(Value::Object(_)) => "an instance of Object".to_owned(),
+        Some(value) => format!("type {} ({})", type_of(value), string(value)),
+    };
+    Error::node("TypeError", "ERR_INVALID_ARG_TYPE", format!("The \"{argument}\" argument must be of type string. Received {received}"))
 }
 /// `String(value)` and `${value}`: arrays join with commas, objects are `[object Object]`.
 pub fn string(value: &Value) -> String {

@@ -58,6 +58,9 @@ impl ErrorClass for WorkflowError {
         }
         props
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code", "problems", "opIndex", "name"]
+    }
 }
 
 /// A user-supplied string quoted in an error message, bounded to 120 UTF-16 units.

@@ -110,6 +110,12 @@ fn ran_this_pass(block: &PersistedBlockState) -> bool {
 /// The block's current pass as an archived record.
 fn archive(state: &PersistedBlockState, now: &str) -> PersistedBlockPass {
     let block = state.block.clone();
+    let mut keys = state.keys_in_order(&[]);
+    keys.retain(|key| !["nodeId", "name", "type", "passes", "waitingOn", "passAttemptBase", "loopEdgeId"].contains(&&**key));
+    // The first pass has no `pass` of its own: it is added.
+    if !keys.iter().any(|key| key == "pass") {
+        keys.push("pass".into());
+    }
     let mut pass = PersistedBlockPass {
         pass: WorkflowBlockPass {
             status: block.status,
@@ -136,8 +142,7 @@ fn archive(state: &PersistedBlockState, now: &str) -> PersistedBlockPass {
             loop_feedback: block.loop_feedback,
             session_note: block.session_note,
             extra: block.extra,
-            // The first pass has no `pass` of its own: it is added.
-            origin: if block.pass.is_none() { block.origin.then("pass") } else { block.origin },
+            origin: block.origin,
         },
         output_file: state.output_file.clone(),
         interrupted_from: None,
@@ -149,7 +154,14 @@ fn archive(state: &PersistedBlockState, now: &str) -> PersistedBlockPass {
         pass.activity = None;
         pass.waiting_until = None;
         pass.interrupted_from = state.waiting_on.clone().filter(needs_cleanup);
+        keys.retain(|key| key != "activity" && key != "waitingUntil");
+        for key in ["error", "endedAt", "interruptedFrom"] {
+            if !keys.iter().any(|kept| kept == key) {
+                keys.push(key.into());
+            }
+        }
     }
+    pass.origin = pass.origin.in_order(keys);
     pass
 }
 
@@ -223,6 +235,7 @@ pub fn apply_loop_reset(input: LoopResetInput<'_>) -> LoopReset {
         }
         block.loop_edge_id = Some(edge.id.clone());
         block.loop_feedback = if *id == edge.target { feedback.clone() } else { None };
+        block.note_keys(&[]);
     }
     result
 }

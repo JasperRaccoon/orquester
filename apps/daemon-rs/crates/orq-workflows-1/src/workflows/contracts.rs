@@ -31,6 +31,7 @@ use rt::{Error, LocalBoxFuture, Promise, Result, json};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
@@ -422,9 +423,87 @@ impl From<WorkflowBlockRun> for PersistedBlockState {
     }
 }
 
-/// `outputFile` is written where the engine sets it: right behind `outputTruncated`.
-macro_rules! output_file_in_place {
-    ($($name:ident),+) => {$(
+/// A block's keys in the order the engine sets them, for the ones set in one go; `extra`'s are where they were read.
+#[rustfmt::skip]
+const BLOCK_KEYS: [&str; 32] = [
+    "nodeId", "name", "type", "status", "attempt", "pass", "passes", "passAttemptBase", "loopEdgeId", "loopFeedback", "queuedAt", "startedAt",
+    "selection", "sessionNote", "sessionId", "hops", "activity", "childRunId", "logs", "report", "warnings", "pinned",
+    "output", "outputTruncated", "outputFile", "handle", "error", "waitingOn", "waitingUntil", "gateId", "endedAt",
+    "interruptedFrom",
+];
+
+impl PersistedBlockState {
+    fn has_key(&self, key: &str) -> bool {
+        match key {
+            "nodeId" | "name" | "type" | "status" | "attempt" => true,
+            "pass" => self.pass.is_some(),
+            "passes" => self.passes.is_some(),
+            "passAttemptBase" => self.pass_attempt_base.is_some(),
+            "loopEdgeId" => self.loop_edge_id.is_some(),
+            "loopFeedback" => self.loop_feedback.is_some(),
+            "queuedAt" => self.queued_at.is_some(),
+            "startedAt" => self.started_at.is_some(),
+            "selection" => self.selection.is_some(),
+            "sessionNote" => self.session_note.is_some(),
+            "sessionId" => self.session_id.is_some(),
+            "hops" => self.hops.is_some(),
+            "activity" => self.activity.is_some(),
+            "childRunId" => self.child_run_id.is_some(),
+            "logs" => self.logs.is_some(),
+            "report" => self.report.is_some(),
+            "warnings" => self.warnings.is_some(),
+            "pinned" => self.pinned.is_some(),
+            "output" => self.output.is_some(),
+            "outputTruncated" => self.output_truncated.is_some(),
+            "outputFile" => self.output_file.is_some(),
+            "handle" => self.handle.is_some(),
+            "error" => self.error.is_some(),
+            "waitingOn" => self.waiting_on.is_some(),
+            "waitingUntil" => self.waiting_until.is_some(),
+            "gateId" => self.gate_id.is_some(),
+            "endedAt" => self.ended_at.is_some(),
+            _ => false,
+        }
+    }
+
+    /// The block's keys in the order of TS's object, which has them in the order they were set: the ones it had keep their place, and the
+    /// ones set since follow: `set` first, in that order, then the others in the engine's usual one.
+    pub fn keys_in_order(&self, set: &[&'static str]) -> Vec<Cow<'static, str>> {
+        let had = self.origin.keys();
+        // `waitingUntil` holds its place without a value too, from an executor's `waitingUntil: undefined` until it is deleted.
+        let kept = |key: &str| key == "waitingUntil" || self.has_key(key) || self.extra.contains_key(key) || self.origin.odd(key).is_some();
+        let mut keys: Vec<_> = had.iter().filter(|key| kept(key)).cloned().collect();
+        // What every block has was there from the start, or its record is odd.
+        let (first, usual) = BLOCK_KEYS.split_at(5);
+        let first = if had.is_empty() { first } else { &[] };
+        for key in first.iter().chain(set).chain(usual).filter(|key| self.has_key(key) || (set.contains(key) && **key == "waitingUntil")) {
+            if !keys.iter().any(|kept| kept == key) {
+                keys.push(Cow::Borrowed(*key));
+            }
+        }
+        keys
+    }
+
+    /// Notes where the keys set since the last call stand ([`keys_in_order`](Self::keys_in_order)): called after every change of a run's
+    /// block, and between two changes TS makes in another order than the usual one.
+    pub fn note_keys(&mut self, set: &[&'static str]) {
+        let keys = self.keys_in_order(set);
+        if keys != self.origin.keys() {
+            self.block.origin = self.origin.in_order(keys);
+        }
+    }
+
+    /// TS's `delete block[key]`, beside clearing the field: set again, the key comes last.
+    pub fn drop_key(&mut self, key: &str) {
+        if !self.origin.is_plain() {
+            self.block.origin = self.origin.without(key);
+        }
+    }
+}
+
+/// Written in the order of its keys as noted, else in the engine's; a record's own order is what it was read with.
+macro_rules! keys_in_order {
+    ($($name:ident.$inner:ident),+) => {$(
         impl Serialize for $name {
             fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
                 struct Fields<'a>(&'a $name);
@@ -433,28 +512,34 @@ macro_rules! output_file_in_place {
                         $name::serialize(self.0, serializer)
                     }
                 }
-                if self.output_file.is_none() {
-                    return $name::serialize(self, serializer);
-                }
                 let mut fields = match json::to_value(&Fields(self)) {
                     Value::Object(fields) => fields,
                     other => return other.serialize(serializer),
                 };
-                if let Some(file) = fields.shift_remove("outputFile") {
-                    let at = fields.keys().position(|key| key == "outputTruncated").map_or(fields.len(), |at| at + 1);
-                    fields.shift_insert(at, "outputFile".to_owned(), file);
+                let mut out = Map::new();
+                for key in self.$inner.origin.keys().iter().map(|key| &**key).chain(BLOCK_KEYS) {
+                    if let Some(value) = fields.shift_remove(key) {
+                        out.insert(key.to_owned(), value);
+                    }
                 }
-                fields.serialize(serializer)
+                out.extend(fields);
+                out.serialize(serializer)
             }
         }
         impl<'de> Deserialize<'de> for $name {
             fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-                $name::deserialize(deserializer)
+                let raw = <Value as Deserialize>::deserialize(deserializer)?;
+                let mut read = $name::deserialize(&raw).map_err(serde::de::Error::custom)?;
+                if let Value::Object(object) = &raw {
+                    let keys = object.keys().map(|key| Cow::Owned(key.clone())).collect();
+                    read.$inner.origin = read.$inner.origin.in_order(keys);
+                }
+                Ok(read)
             }
         }
     )+};
 }
-output_file_in_place!(PersistedBlockState, PersistedBlockPass);
+keys_in_order!(PersistedBlockState.block, PersistedBlockPass.pass);
 
 /// One earlier pass of a block, as `run.json` keeps it. Derefs to the wire's pass.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

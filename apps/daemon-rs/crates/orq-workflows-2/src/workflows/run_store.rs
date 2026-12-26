@@ -16,7 +16,7 @@
 //! Writes of one run are serialized and coalesced: a `save` queued while a write of the same run is in flight replaces the content that write
 //! will carry, so the file always ends at the latest state and never goes back. A run deleted (a workflow delete, the retention sweep) is
 //! remembered, so a late `save` or `append_event` never recreates its directory.
-use super::run_context::{json_bytes, sub_workflow_revisions_of, to_run_summary};
+use super::run_context::{json_bytes, public_block, sub_workflow_revisions_of, to_run_summary};
 use super::summary::RunSummaries;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
@@ -107,7 +107,7 @@ pub fn persisted_run_to_wire(run: &PersistedRun) -> WorkflowRun {
             });
             cut.collect()
         });
-        let mut wire = WorkflowBlockRun { passes, ..block.block.clone() };
+        let mut wire = WorkflowBlockRun { passes, ..public_block(block) };
         preview(&mut wire.output, &mut wire.output_truncated, block.output_file.as_ref());
         blocks.insert(node_id.clone(), wire);
     }

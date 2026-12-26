@@ -3,7 +3,7 @@ use super::test_kit::*;
 use super::testing::fakes::{InMemoryRunStore, controlled_executor, edge, edge_on, flush, node, node_with, workflow};
 use super::testing::harness::{Harness, HarnessOptions, ScriptedBehavior, answers, answers_async, create_harness, scripted};
 use orq_api_5::api_pkg::WorkflowNodeType::*;
-use orq_api_5::api_pkg::{Workflow, WorkflowGateState, WorkflowNode, WorkflowNodeType, is_gate_waiting};
+use orq_api_5::api_pkg::{Workflow, WorkflowBlockError, WorkflowBlockErrorKind, WorkflowGateState, WorkflowNode, WorkflowNodeType, is_gate_waiting};
 use orq_config_3::config_pkg::WorkflowLoopSessionMode::{self, Continue, New};
 use orq_workflows_1::workflows::contracts::{NodeExecutor, NodeOutput, NodeResult, RunStore, WaitingOn, WorkflowEngine};
 use orq_workflows_agent_3::workflows::agent::loop_turn::{LoopTurnMode, loop_template, previous_session_id};
@@ -167,6 +167,97 @@ async fn under_its_limit_a_loop_edge_runs_its_reset_set_again() {
     let updates = h.published("workflowRun.updated");
     let last = updates.iter().rfind(|payload| payload.get("loopCounters").is_some()).unwrap();
     assert_eq!(last["loopCounters"], json!({ "Rev-loop-Fix": 2 }));
+}
+
+/// Not in TS: a block's keys stand where the engine sets them, live, on disk and in the passes a loop archives (TS's own, for this run).
+#[rt::test]
+async fn a_blocks_keys_stand_in_the_order_the_engine_sets_them() {
+    let (_, next_fix) = counter();
+    let fix = answers_async(move |ctx| {
+        let fix = next_fix();
+        async move {
+            ctx.update(of(json!({ "selection": { "chosen": null, "reason": "r", "skipped": [] }, "sessionId": "s", "hops": [], "waitingUntil": null })));
+            ctx.update(of(json!({ "activity": "typing", "warnings": ["w"] })));
+            ctx.set_waiting_on(wait_on(json!({ "kind": "timer", "until": "2026-09-28T10:00:01.000Z", "purpose": "wait" }))).await?;
+            ctx.set_waiting_on(None).await?;
+            Ok(if fix == 1 { fail(WorkflowBlockErrorKind::Network, "m") } else { ok(json!({ "n": fix })) })
+        }
+    });
+    let agent = scripted(Agent, [("Fix", fix), ("Rev", reviewing("Rev", &["changes", "changes", "approved"]))]);
+    let too_big = NodeResult::Failed { error: WorkflowBlockError::new(WorkflowBlockErrorKind::ExitCode, "m"), output: Some("o".repeat(100_000).into()) };
+    let code = scripted(Code, [("Bad", answers(move |_| too_big.clone()))]);
+    let nodes = vec![t(), agent_node("Fix", json!({}), json!({ "retry": { "maxTries": 2, "delaySeconds": 30 } })), reviewer(json!({})), code_node("Bad")];
+    let edges =
+        vec![edge("T", "Fix"), edge_on("Rev", "Bad", "outcome:approved"), edge("Fix", "Rev"), loop_edge("Rev", "Fix", "outcome:changes", 1, Continue)];
+    let h = harness(vec![workflow("w1", nodes, edges, None)], execs![agent, code]);
+    let keys = async |run_id: &str, id: &str| {
+        let mut lines = Vec::new();
+        let list = |value: &Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(",");
+        let (wire, disk) = (h.seen(run_id).await, h.stored(run_id).await);
+        let blocks = [("wire", &wire["blocks"][id]), ("disk", &disk["blocks"][id])];
+        lines.extend(blocks.map(|(from, block)| format!("{from} {}", list(block))));
+        for (from, block) in blocks {
+            lines.extend(block["passes"].as_array().into_iter().flatten().map(|pass| format!("{from} pass {}", list(pass))));
+        }
+        lines
+    };
+
+    let run_id = h.begin("w1", json!({})).await;
+    flush().await;
+    assert_eq!(
+        keys(&run_id, "Fix").await,
+        [
+            "wire nodeId,name,type,status,attempt,queuedAt,startedAt,selection,sessionId,hops,activity,warnings,error,waitingUntil",
+            "disk nodeId,name,type,status,attempt,queuedAt,startedAt,selection,sessionId,hops,activity,warnings,error,waitingOn,waitingUntil",
+        ]
+    );
+    h.clock.advance(30_000).await;
+    assert_eq!(
+        keys(&run_id, "Fix").await,
+        [
+            "wire nodeId,name,type,status,attempt,pass,loopFeedback,queuedAt,startedAt,selection,sessionId,hops,activity,warnings,output,handle,endedAt,passes",
+            "disk nodeId,name,type,status,attempt,pass,passes,passAttemptBase,loopEdgeId,loopFeedback,queuedAt,startedAt,selection,sessionId,hops,activity,warnings,output,handle,endedAt",
+            "wire pass status,attempt,queuedAt,startedAt,selection,sessionId,hops,activity,warnings,output,handle,endedAt,pass",
+            "disk pass status,attempt,queuedAt,startedAt,selection,sessionId,hops,activity,warnings,output,handle,endedAt,pass",
+        ]
+    );
+    assert_eq!(
+        keys(&run_id, "Rev").await,
+        [
+            "wire nodeId,name,type,status,attempt,pass,queuedAt,startedAt,output,gateId,passes",
+            "disk nodeId,name,type,status,attempt,pass,passes,passAttemptBase,loopEdgeId,queuedAt,startedAt,output,waitingOn,gateId",
+            "wire pass status,attempt,queuedAt,startedAt,output,handle,endedAt,pass",
+            "disk pass status,attempt,queuedAt,startedAt,output,handle,endedAt,pass",
+        ]
+    );
+    decide_limit(&h, &run_id, "allow").await;
+    h.ended(&run_id).await;
+    assert_eq!(
+        keys(&run_id, "Rev").await,
+        [
+            "wire nodeId,name,type,status,attempt,pass,queuedAt,startedAt,output,handle,endedAt,passes",
+            "disk nodeId,name,type,status,attempt,pass,passes,passAttemptBase,loopEdgeId,queuedAt,startedAt,output,handle,endedAt",
+            "wire pass status,attempt,queuedAt,startedAt,output,handle,endedAt,pass",
+            "wire pass status,attempt,pass,queuedAt,startedAt,output,gateId,handle,endedAt",
+            "disk pass status,attempt,queuedAt,startedAt,output,handle,endedAt,pass",
+            "disk pass status,attempt,pass,queuedAt,startedAt,output,gateId,handle,endedAt",
+        ]
+    );
+    assert_eq!(
+        keys(&run_id, "Bad").await,
+        [
+            "wire nodeId,name,type,status,attempt,queuedAt,startedAt,handle,error,output,outputTruncated,endedAt",
+            "disk nodeId,name,type,status,attempt,loopEdgeId,queuedAt,startedAt,handle,error,output,outputTruncated,outputFile,endedAt",
+        ]
+    );
+    let again = h.run_to_end("w1", json!({ "retryOf": run_id })).await;
+    assert_eq!(
+        keys(&again.run_id, "Fix").await,
+        [
+            "wire nodeId,name,type,status,attempt,handle,startedAt,endedAt,output",
+            "disk nodeId,name,type,status,attempt,handle,startedAt,endedAt,output",
+        ]
+    );
 }
 
 /// a block that ran in an earlier pass but is skipped in the latest reads as skipped, with no output (live and after a restart)

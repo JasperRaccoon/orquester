@@ -74,7 +74,7 @@ use rt::crypto::sha256_hex;
 use rt::date::{self, Date};
 use rt::events::Subscription;
 use rt::json::{self, Map, Value};
-use rt::{Deferred, Error, Origin, Promise, Result, num, path, sort, str16};
+use rt::{Deferred, Error, Promise, Result, num, path, sort, str16};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -165,10 +165,15 @@ impl OwnedBlock {
     }
     /// `f` must not touch `a.run`.
     fn with<R>(&self, a: &ActiveRun, f: impl FnOnce(&mut PersistedBlockState) -> R) -> R {
+        let noted = |block: &mut PersistedBlockState| {
+            let answer = f(block);
+            block.note_keys(&[]);
+            answer
+        };
         if let Some(block) = self.archived.borrow_mut().as_mut() {
-            return f(block);
+            return noted(block);
         }
-        f(a.run.borrow_mut().blocks.entry(self.node.id.clone()).or_insert_with(|| new_block(&self.node)))
+        noted(a.run.borrow_mut().blocks.entry(self.node.id.clone()).or_insert_with(|| new_block(&self.node)))
     }
 }
 
@@ -380,7 +385,7 @@ impl Seed {
         block.started_at = self.started_at;
         block.ended_at = self.ended_at;
         block.pinned = self.pinned;
-        block.origin = keys_last(&["handle", "error", "startedAt", "endedAt", "pinned", "output", "outputTruncated"]);
+        block.note_keys(&["handle", "error", "startedAt", "endedAt", "pinned"]);
         a.apply_output(block, self.prepared);
     }
 }
@@ -543,14 +548,10 @@ fn archived_state(node: &WorkflowNode, pass: WorkflowBlockPass, waiting_on: Wait
     PersistedBlockState { waiting_on: Some(waiting_on), pass_attempt_base: Some(0), ..block.into() }
 }
 
-/// The key order of a block TS gives these keys last, in this order.
-fn keys_last(keys: &[&'static str]) -> Origin {
-    keys.iter().fold(Origin::new(), |origin, key| origin.then(key))
-}
-
 fn clear_wait(block: &mut PersistedBlockState) {
     block.waiting_on = None;
     block.waiting_until = None;
+    block.drop_key("waitingUntil");
 }
 
 fn succeeded_or_failed(status: WorkflowBlockStatus) -> bool {
@@ -668,6 +669,7 @@ impl ActiveRun {
     fn with_block(&self, node_id: &str, f: impl FnOnce(&mut PersistedBlockState)) {
         if let Some(block) = self.run.borrow_mut().blocks.get_mut(node_id) {
             f(block);
+            block.note_keys(&[]);
         }
     }
 
@@ -684,9 +686,13 @@ impl ActiveRun {
     // Outputs
 
     fn apply_output(&self, block: &mut PersistedBlockState, prepared: PreparedOutput) {
+        // Deleted before they are set, as in TS: an output of an earlier attempt does not hold their place.
+        (block.output, block.output_truncated, block.output_file) = (None, None, None);
+        block.note_keys(&[]);
         block.output = prepared.output;
         block.output_truncated = prepared.output_truncated.then_some(true);
         block.output_file = prepared.output_file;
+        block.note_keys(&[]);
         let mut outputs = self.outputs.borrow_mut();
         match prepared.whole {
             Some(whole) => outputs.insert(block.node_id.clone(), whole),
@@ -1036,6 +1042,7 @@ impl NodeExecutionHost for NodeHost {
             } else if block.status == WorkflowBlockStatus::Waiting {
                 block.status = WorkflowBlockStatus::Running;
                 block.waiting_until = None;
+                block.drop_key("waitingUntil");
             }
         });
         if waits {
@@ -1098,8 +1105,12 @@ impl NodeExecutionHost for NodeHost {
             set(&mut block.report, report);
             set(&mut block.gate_id, gate_id);
             set(&mut block.session_note, session_note);
+            // The order the patches' literals name them in.
             if let Some(waiting_until) = waiting_until {
                 block.waiting_until = waiting_until;
+                block.note_keys(&["selection", "sessionId", "hops", "waitingUntil", "activity"]);
+            } else {
+                block.note_keys(&["selection", "sessionId", "hops", "activity"]);
             }
         });
         a.add_warnings(owned, patch.warnings.as_deref().unwrap_or_default());
@@ -1717,7 +1728,6 @@ impl WorkflowRuntimeEngine {
                     block.started_at = Some(now);
                     block.ended_at = None;
                     block.error = None;
-                    block.origin = Origin::new();
                     clear_wait(block);
                     block.handle = None;
                     // A new attempt reports afresh: an earlier attempt's report never finishes this one (§5.2).
@@ -1929,7 +1939,12 @@ impl WorkflowRuntimeEngine {
                     return Ok(());
                 }
                 match prepared {
-                    Err(error) => fail(error),
+                    Err(error) => owned.with(a, |block| {
+                        block.status = WorkflowBlockStatus::Failed;
+                        block.error = Some(error);
+                        block.handle = Some("error".into());
+                        block.note_keys(&["error", "handle"]);
+                    }),
                     Ok(prepared) => owned.with(a, |block| {
                         a.apply_output(block, prepared);
                         block.status = WorkflowBlockStatus::Succeeded;
@@ -1940,7 +1955,6 @@ impl WorkflowRuntimeEngine {
             }
             NodeResult::Failed { error, output } => {
                 fail(a.redact_error(&error));
-                owned.with(a, |block| block.origin = keys_last(&["handle", "error", "output", "outputTruncated", "endedAt"]));
                 if output.is_some() {
                     let prepared = self.prepare_output(&run_id, &node.id, attempt, output, &*redactor).await?;
                     if gone() {
@@ -2665,6 +2679,7 @@ impl WorkflowRuntimeEngine {
                 block.status = if ending.is_some() { WorkflowBlockStatus::Cancelled } else { WorkflowBlockStatus::Skipped };
                 block.ended_at = Some(now.clone());
                 clear_wait(block);
+                block.note_keys(&[]);
                 a.outputs.borrow_mut().shift_remove(id);
                 a.dirty.borrow_mut().insert(id.clone());
             }
