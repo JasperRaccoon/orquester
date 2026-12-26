@@ -3,14 +3,17 @@
 //! Codex adapter, test support (spec §9): a deterministic [`AdapterContext`], so an event stream is byte-stable, and a **scripted mock peer**, a
 //! real child process launched through the same `support/spawn` path as the real CLI, speaking the same NDJSON framing. Lifecycle tests drive that,
 //! never a stubbed method on the session object, so the transport is under test too.
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, RuntimeEventStream};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, Clock, IdGen, LogDetail, RuntimeEventStream};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeEvent, RuntimeEventType};
 use rt::abort::AbortController;
-use rt::{Promise, Result};
+use rt::date::{self, Date};
+use rt::fs::sync;
+use rt::time::Timer;
+use rt::{Deferred, Error, Promise, Result, json, os, path, serde_ext, str16};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-use std::cell::RefCell;
+use serde_json::{Map, Value, json};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 // A deterministic context
@@ -44,12 +47,105 @@ pub struct FakeContext {
     pub logs: Rc<RefCell<Vec<FakeLog>>>,
 }
 
+struct FakeLogger(Rc<RefCell<Vec<FakeLog>>>);
+impl FakeLogger {
+    fn push(&self, level: &'static str, message: &str, detail: Option<LogDetail<'_>>) {
+        let detail = detail.map(|detail| match detail {
+            LogDetail::Value(value) => value,
+            other => Value::String(other.text()),
+        });
+        self.0.borrow_mut().push(FakeLog { level, message: message.to_owned(), detail });
+    }
+}
+impl AdapterLogger for FakeLogger {
+    fn debug(&self, message: &str, detail: Option<LogDetail<'_>>) {
+        self.push("debug", message, detail);
+    }
+    fn info(&self, message: &str, detail: Option<LogDetail<'_>>) {
+        self.push("info", message, detail);
+    }
+    fn warn(&self, message: &str, detail: Option<LogDetail<'_>>) {
+        self.push("warn", message, detail);
+    }
+    fn error(&self, message: &str, detail: Option<LogDetail<'_>>) {
+        self.push("error", message, detail);
+    }
+}
+
+#[derive(Default)]
+struct FakeClock {
+    seconds: Cell<i64>,
+}
+impl Clock for FakeClock {
+    fn now(&self) -> Date {
+        let seconds = self.seconds.get();
+        self.seconds.set(seconds + 1);
+        Date::from_ms(date::utc(2026, 8, 21, 0, 0, seconds, 0))
+    }
+    fn now_iso(&self) -> String {
+        date::iso(date::utc(2026, 8, 21, 0, 0, 0, 0))
+    }
+}
+
+/// `++counter`.
+fn counted(counter: &Cell<i64>) -> i64 {
+    counter.set(counter.get() + 1);
+    counter.get()
+}
+
+#[derive(Default)]
+struct FakeIds {
+    events: Cell<i64>,
+    uuids: Cell<i64>,
+}
+impl IdGen for FakeIds {
+    fn event_id(&self) -> String {
+        format!("ev-{}", counted(&self.events))
+    }
+    fn message_id(&self, prefix: &str) -> String {
+        format!("{prefix}-{}", counted(&self.events))
+    }
+    fn uuid(&self) -> String {
+        format!("uuid-{}", counted(&self.uuids))
+    }
+}
+
 /// A context with a clock that ticks a second at each `now()`, counted ids (`ev-1`, `<prefix>-2` off one counter, `uuid-1` off another), the
 /// process's own PATH, the system temp dir and no binary to resolve.
 ///
 /// `overrides` is TS's `Partial<AdapterContext>`: it replaces fields of the finished context (`|c| c.resolve_bin = …`); `|_| {}` replaces none.
 pub fn create_fake_context(overrides: impl FnOnce(&mut AdapterContext)) -> FakeContext {
-    todo!()
+    let abort = AbortController::new();
+    let raw_frames: Rc<RefCell<Vec<RawFrame>>> = Rc::default();
+    let logs: Rc<RefCell<Vec<FakeLog>>> = Rc::default();
+    let path = || rt::env::get("PATH").unwrap_or_default();
+    let mut context = AdapterContext {
+        logger: Rc::new(FakeLogger(logs.clone())),
+        clock: Rc::new(FakeClock::default()),
+        ids: Rc::new(FakeIds::default()),
+        resolve_attachment_path: Rc::new(|thread_id, attachment_id| {
+            let path = format!("/attachments/{thread_id}/{attachment_id}");
+            Box::pin(async move { Ok(path) })
+        }),
+        attachments_dir: Rc::new(|thread_id| format!("/attachments/{thread_id}")),
+        store_attachment: None,
+        log_raw_frame: {
+            let raw_frames = raw_frames.clone();
+            Rc::new(move |thread_id, frame| raw_frames.borrow_mut().push(RawFrame { thread_id: thread_id.to_owned(), frame: frame.clone() }))
+        },
+        build_env: Rc::new(move |_| Ok([("PATH".to_owned(), path()), ("HOME".to_owned(), os::tmpdir())].into_iter().collect())),
+        resolve_bin: Rc::new(|_| Box::pin(async { Ok(None) })),
+        session_path: Rc::new(path),
+        tmp_dir: Rc::new(os::tmpdir),
+        leftover_work_path: None,
+        signal: abort.signal(),
+        session_tools: None,
+        boxes: None,
+        idle_compaction_mode: None,
+        auto_compact_limits: None,
+    };
+    overrides(&mut context);
+    FakeContext { context, abort, raw_frames, logs }
 }
 
 // The scripted mock peer
@@ -434,42 +530,61 @@ pub struct MockCodexServer {
 impl MockCodexServer {
     /// Queue a notification; the mock sends it at its next `thread/turns/list`, before the answer.
     pub fn notify(&self, method: &str, params: impl Serialize) -> Result<()> {
-        todo!()
+        let line = json::stringify(&json!({ "method": method, "params": json::to_value(&params) }));
+        sync::append_file(&self.notification_path, format!("{line}\n"))
     }
     /// Every frame the mock received so far; none before it ran. Fails on a line cut short by a write in progress.
     pub fn received(&self) -> Result<Vec<MockReceived>> {
-        todo!()
+        let Ok(text) = sync::read_file_to_string(&self.log_path) else {
+            return Ok(Vec::new());
+        };
+        text.split('\n').filter(|line| !str16::trim(line).is_empty()).map(json::parse_as).collect()
     }
 }
 
 /// Write the mock to a fresh temp dir.
 pub fn write_mock_codex_server(config: MockConfig) -> Result<MockCodexServer> {
-    todo!()
+    let dir = sync::mkdtemp(&path::join(&[&os::tmpdir(), "codex-mock-"]))?;
+    let log_path = path::join(&[&dir, "received.ndjson"]);
+    let config_path = path::join(&[&dir, "config.json"]);
+    let notification_path = path::join(&[&dir, "notifications.ndjson"]);
+    sync::write_file(&notification_path, "")?;
+    let mut config = json::to_value(&config);
+    config["logPath"] = json!(log_path);
+    config["notificationPath"] = json!(notification_path);
+    sync::write_file(&config_path, json::stringify(&config))?;
+
+    let bin = path::join(&[&dir, "codex-mock.mjs"]);
+    sync::write_file(&bin, str16::replace(MOCK_SERVER_SOURCE, "__CONFIG_PATH__", &config_path))?;
+    sync::chmod(&bin, 0o755)?;
+
+    Ok(MockCodexServer { bin, dir, log_path, notification_path })
 }
 
-/// A frame the mock received.
+/// A frame the mock received. A field that came as null is `Some(Value::Null)`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MockReceived {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
     /// A number or a string.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "serde_ext::present")]
     pub id: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "serde_ext::present")]
     pub params: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "serde_ext::present")]
     pub result: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "serde_ext::present")]
     pub error: Option<Value>,
 }
 
 // Waiting on events, never on sleeps (§9)
 
+#[derive(Clone)]
 struct EventWaiter {
-    id: u64,
-    matches: Box<dyn Fn(&RuntimeEvent) -> bool>,
-    resolve: Box<dyn FnOnce(Rc<RuntimeEvent>)>,
+    matches: Rc<dyn Fn(&RuntimeEvent) -> bool>,
+    settled: Deferred<Result<Rc<RuntimeEvent>>>,
+    timer: Timer,
 }
 
 /// Collects runtime events and lets a test await a predicate. The pump holds the shared state, so the stream is read to its end even when the
@@ -482,10 +597,42 @@ struct EventCollectorState {
     events: RefCell<Vec<Rc<RuntimeEvent>>>,
     waiters: RefCell<Vec<EventWaiter>>,
 }
+impl EventCollectorState {
+    fn take(&self, event: Rc<RuntimeEvent>, on_event: Option<&dyn Fn()>) {
+        self.events.borrow_mut().push(event.clone());
+        if let Some(on_event) = on_event {
+            on_event();
+        }
+        // Last first, as TS walks them; the list is not borrowed while a test's predicate runs.
+        for index in (0..self.waiters.borrow().len()).rev() {
+            let waiter = self.waiters.borrow()[index].clone();
+            if (waiter.matches)(&event) {
+                self.waiters.borrow_mut().remove(index);
+                waiter.timer.clear();
+                waiter.settled.resolve(Ok(event.clone()));
+            }
+        }
+    }
+}
 impl EventCollector {
     /// Starts reading `source` now. `on_event` runs after an event is kept and before the waiters see it.
     pub fn new(source: Rc<dyn RuntimeEventStream>, on_event: Option<Rc<dyn Fn()>>) -> Self {
-        todo!()
+        let state = Rc::new(EventCollectorState::default());
+        let pump = state.clone();
+        rt::spawn(async move {
+            loop {
+                match source.next().await {
+                    Ok(Some(event)) => pump.take(Rc::new(event), on_event.as_deref()),
+                    Ok(None) => break,
+                    Err(error) => {
+                        rt::tick::uncaught(&error);
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
+        Self { state }
     }
 
     /// Every event so far, in order.
@@ -495,7 +642,19 @@ impl EventCollector {
 
     /// The first (already seen or future) event that `matches`; waits from the call on. Fails after 15 s, naming `label` and what came instead.
     pub fn wait_for(&self, matches: impl Fn(&RuntimeEvent) -> bool + 'static, label: &str) -> Promise<Result<Rc<RuntimeEvent>>> {
-        todo!()
+        if let Some(existing) = self.events().into_iter().find(|event| matches(event)) {
+            return Promise::resolved(Ok(existing));
+        }
+        let settled = Deferred::new();
+        let timer = rt::time::set_timeout(15_000, {
+            let (state, settled, label) = (self.state.clone(), settled.clone(), label.to_owned());
+            move || {
+                let saw = state.events.borrow().iter().map(|event| event.event_type().as_str()).collect::<Vec<_>>().join(", ");
+                settled.reject(Error::new(format!("timed out waiting for {label}; saw: {saw}")));
+            }
+        });
+        self.state.waiters.borrow_mut().push(EventWaiter { matches: Rc::new(matches), settled: settled.clone(), timer });
+        settled.promise()
     }
 
     /// [`Self::wait_for`] the first event of one type.
