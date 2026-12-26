@@ -69,7 +69,7 @@ pub(super) fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 /// `{ a: item.a, b: item.b }`: what the item does not carry is left out, as `undefined` is from JSON.
-fn pick(item: &Value, keys: &[&str]) -> Map<String, Value> {
+pub(super) fn pick(item: &Value, keys: &[&str]) -> Map<String, Value> {
     keys.iter().filter_map(|key| Some(((*key).to_owned(), item.get(*key)?.clone()))).collect()
 }
 

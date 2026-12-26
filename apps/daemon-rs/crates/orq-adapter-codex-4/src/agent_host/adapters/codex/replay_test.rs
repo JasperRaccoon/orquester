@@ -456,3 +456,37 @@ fn reports_a_waiting_thread_as_active() {
     let rows: Value = events.iter().map(|event| json!([type_of(event), payload(event)])).collect();
     assert_eq!(rows, json!([["thread.state.changed", { "state": "active" }]]));
 }
+
+// Frames that lack a member the protocol always sends (not in the TS suite)
+
+/// A usage frame with no `last` still moves the thread's total and the turn's usage.
+#[test]
+fn a_usage_frame_without_last_still_counts() {
+    let normaliser = normaliser();
+    let turn = |status: &str| json!({ "threadId": "t", "turn": { "id": "turn-1", "status": status } });
+    let usage = json!({ "total": { "totalTokens": 7, "inputTokens": 5, "outputTokens": 2 } });
+    notify(&normaliser, "turn/started", &turn("inProgress"));
+    let used = notify(&normaliser, "thread/tokenUsage/updated", &json!({ "threadId": "t", "turnId": "turn-1", "tokenUsage": usage }));
+    assert_eq!(payload(&used[0])["usage"], json!({ "usedTokens": 0, "totalProcessedTokens": 7, "compactsAutomatically": true }));
+    let settled = notify(&normaliser, "turn/completed", &turn("completed"));
+    assert_eq!(payload(&settled[0])["tokenUsage"]["inputTokens"], 5);
+}
+
+/// What a frame does not carry is absent from the row's `detail`, never a `null` the provider did not send.
+#[test]
+fn an_absent_member_is_no_null_in_a_detail() {
+    let normaliser = normaliser();
+    let unknown = notify(&normaliser, "some/futureNotification", &Value::Null);
+    assert_eq!(payload(&unknown[0]), json!({ "message": "Unrecognised codex notification: some/futureNotification" }));
+    let retry = json!({ "error": { "message": "cut" }, "willRetry": true, "threadId": "t", "turnId": "turn-1" });
+    assert_eq!(payload(&notify(&normaliser, "error", &retry)[0]), json!({ "message": "cut", "detail": {} }));
+}
+
+/// A malformed frame fails as TS's property read does: the text goes into the host's log.
+#[test]
+fn a_malformed_frame_fails_as_ts_does() {
+    let failure = |params: Value| normaliser().notification("turn/started", &params).expect_err("a refused frame").message().to_owned();
+    assert_eq!(failure(json!(null)), "Cannot read properties of undefined (reading 'turn')");
+    assert_eq!(failure(json!({})), "Cannot read properties of undefined (reading 'id')");
+    assert_eq!(failure(json!({ "turn": null })), "Cannot read properties of null (reading 'id')");
+}

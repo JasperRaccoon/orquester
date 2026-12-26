@@ -10,7 +10,7 @@
 //!
 //! Everything in this module is pure over its own state, so `raw.ndjson` can be replayed straight back through it in a test (§9).
 use super::child_routing::{CodexChildNotificationRoute, child_item_id, notification_thread_id, route_codex_child_notification};
-use super::items::{ClassifiedItem, CodexThreadItem, classify_item, codex_item_id, codex_item_type, present, text};
+use super::items::{ClassifiedItem, CodexThreadItem, classify_item, codex_item_id, codex_item_type, pick, present, text};
 use indexmap::{IndexMap, IndexSet};
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::ServerNotificationMethod;
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::{
@@ -587,7 +587,7 @@ impl CodexNormaliser {
                 let info = present(error, "codexErrorInfo");
                 *self.last_turn_error.borrow_mut() = Some(provider_message);
                 *self.last_turn_error_info.borrow_mut() = info.cloned();
-                let detail = Some(json!({ "codexErrorInfo": info }));
+                let detail = Some(Value::Object(pick(error, &["codexErrorInfo"])));
                 let turn_id = non_empty_text(params, "turnId");
                 // `willRetry` maps DIRECTLY onto §10's "retryable provider errors are runtime.warning, terminal ones runtime.error": no
                 // heuristic needed (fixtures README observation 13).
@@ -716,7 +716,10 @@ impl CodexNormaliser {
             | Method::ThreadRealtimeClosed => return Ok(Vec::new()),
 
             // A method the generated catalogue does not contain is surfaced as a warning (§10), which never ends the turn.
-            Method::Unrecognized(method) => warning(format!("Unrecognised codex notification: {method}"), Some(params.clone())),
+            Method::Unrecognized(method) => {
+                // A frame with no `params` reads `null` here; it has no detail.
+                warning(format!("Unrecognised codex notification: {method}"), Some(params).filter(|params| !params.is_null()).cloned())
+            }
         };
         Ok(vec![event])
     }
@@ -1474,6 +1477,8 @@ fn raw_notification(method: &str, params: &Value) -> RuntimeEventRaw {
 /// `value[key]` where TS goes on to read `[next]` of it: the `TypeError` it throws on a frame that lacks it.
 fn member<'a>(value: &'a Value, key: &str, next: &str) -> Result<&'a Value> {
     present(value, key).ok_or_else(|| {
+        // A `value` that is no object is a frame without `params`.
+        let next = if value.is_null() { key } else { next };
         let found = if value.get(key).is_some() { "null" } else { "undefined" };
         Error::type_error(format!("Cannot read properties of {found} (reading '{next}')"))
     })
@@ -1493,27 +1498,26 @@ fn item_refs(turn_id: Option<&str>, item_id: Option<&str>) -> ProviderRefs {
     ProviderRefs { provider_turn_id: turn_id.map(str::to_owned), provider_item_id: item_id.map(str::to_owned), provider_request_id: None }
 }
 
-/// `thread/tokenUsage/updated` as the usage tracker takes it.
+/// `thread/tokenUsage/updated` as the usage tracker takes it: a breakdown or a count the frame lacks is zero, not the whole frame lost.
 fn token_usage_notification(params: &Value) -> Result<ThreadTokenUsageUpdatedNotification> {
     let usage = member(params, "tokenUsage", "total")?;
-    let breakdown = |key: &str| -> Result<TokenUsageBreakdown> {
-        let value = member(usage, key, "totalTokens")?;
-        let count = |key: &str| value.get(key).and_then(json::int).unwrap_or(0);
-        Ok(TokenUsageBreakdown {
+    let breakdown = |key: &str| {
+        let count = |name: &str| usage.get(key).and_then(|value| value.get(name)).and_then(json::int).unwrap_or(0);
+        TokenUsageBreakdown {
             total_tokens: count("totalTokens"),
             input_tokens: count("inputTokens"),
             cached_input_tokens: count("cachedInputTokens"),
             cache_write_input_tokens: count("cacheWriteInputTokens"),
             output_tokens: count("outputTokens"),
             reasoning_output_tokens: count("reasoningOutputTokens"),
-        })
+        }
     };
     Ok(ThreadTokenUsageUpdatedNotification {
         thread_id: string(params, "threadId"),
         turn_id: string(params, "turnId"),
         token_usage: ThreadTokenUsage {
-            total: breakdown("total")?,
-            last: breakdown("last")?,
+            total: breakdown("total"),
+            last: breakdown("last"),
             model_context_window: usage.get("modelContextWindow").and_then(json::int),
         },
     })
