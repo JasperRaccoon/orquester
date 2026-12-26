@@ -1,0 +1,153 @@
+//! Port of apps/daemon/src/knowledge/routes-linking.ts
+//!
+//! Knowledge Graph plugin: the linking routes (paths from `knowledge_routes`) and the status event. Both transports, behind the same bearer hook as every
+//! `/api` route. Every refusal is `{ code, message }` with a `KnowledgeErrorCode`.
+//!
+//! - `GET status`: `KnowledgeStatus`: the linking parts (`KnowledgeLinkingService::snapshot`) plus the counts the caller injects (entries, concepts, edges,
+//!   collections, enabled, installed). It, the rebuild and the estimate take `?graph=` (a graph id or name; absent: the default graph).
+//! - `POST rebuild`: asks for a full re-extraction (now, or after the run in flight); answers the status. 409 `KNOWLEDGE_DISABLED` / `KNOWLEDGE_NOT_INSTALLED`.
+//! - `GET rebuildEstimate`: `KnowledgeRebuildEstimate` (information only).
+//! - `POST workerNext` / `POST workerSubmit` `KnowledgeWorkerSubmitRequest`: the worker protocol, on the unix-socket app only (`worker_routes`): in-chat tools
+//!   reach it through the in-process client, and nothing on the remote transport could ever be a worker. The calling session is ONLY the request's agent
+//!   principal (the identity the daemon stamps on an in-chat tool call); a body `sessionId` is never trusted. It must be a session whose `owner` is
+//!   `{kind: "knowledge-indexer"}` for the run in flight, else 403 `KNOWLEDGE_NOT_A_WORKER`. `workerNext` long-polls (see `linking/inbox.rs`); a client that
+//!   goes away ends the wait. `workerNext` with a body `taskId` (`KnowledgeWorkerNextRequest`) answers the task the chat holds at once, for a later part of it,
+//!   or 400 `KNOWLEDGE_INVALID`.
+use async_trait::async_trait;
+use fastify::Fastify;
+use orq_api_5::api_pkg::{KnowledgeRebuildEstimate, KnowledgeStatus, KnowledgeWorkerNextResponse, KnowledgeWorkerSubmitResponse, SessionOwner};
+use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
+use orq_knowledge_linking_2::knowledge::linking::service::{KnowledgeLinkingService, KnowledgeLinkingSnapshot, KnowledgeRebuildRequested};
+use rt::Result;
+use rt::abort::AbortSignal;
+use std::rc::Rc;
+
+/// Largest worker answer accepted, in UTF-16 code units (myKG's own cap is `max_tokens` = 32k).
+pub const KNOWLEDGE_WORKER_ANSWER_MAX: usize = 1_000_000;
+
+/// The counts a status carries besides the linking parts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KnowledgeStatusCounts {
+    pub enabled: bool,
+    pub installed: bool,
+    pub entries: i64,
+    pub concepts: i64,
+    pub edges: i64,
+    pub collections: i64,
+    /// Entries with `linkState: "failed"`.
+    pub failed_entries: i64,
+    /// Whether the embedding model is installed and loadable (`KnowledgeStatus::embedding_model_ready`).
+    pub embedding_model_ready: Option<bool>,
+    /// Automatic concept merges in effect (`KnowledgeStatus::concept_merges`).
+    pub concept_merges: Option<i64>,
+}
+
+/// What the routes call of one linking service ([`KnowledgeLinkingService`] is one).
+#[async_trait(?Send)]
+pub trait KnowledgeLinkingRouteService {
+    fn snapshot(&self) -> KnowledgeLinkingSnapshot;
+    async fn rebuild(&self) -> Result<KnowledgeRebuildRequested>;
+    async fn rebuild_estimate(&self) -> Result<KnowledgeRebuildEstimate>;
+    fn is_active_worker(&self, owner: Option<&SessionOwner>) -> bool;
+    async fn worker_next(&self, session_id: &str, signal: Option<AbortSignal>, task_id: Option<&str>) -> Result<KnowledgeWorkerNextResponse>;
+    async fn worker_submit(&self, session_id: &str, task_id: &str, answer: &str, signal: Option<AbortSignal>) -> Result<KnowledgeWorkerSubmitResponse>;
+}
+#[async_trait(?Send)]
+impl KnowledgeLinkingRouteService for KnowledgeLinkingService {
+    fn snapshot(&self) -> KnowledgeLinkingSnapshot {
+        KnowledgeLinkingService::snapshot(self)
+    }
+    async fn rebuild(&self) -> Result<KnowledgeRebuildRequested> {
+        KnowledgeLinkingService::rebuild(self).await
+    }
+    async fn rebuild_estimate(&self) -> Result<KnowledgeRebuildEstimate> {
+        KnowledgeLinkingService::rebuild_estimate(self).await
+    }
+    fn is_active_worker(&self, owner: Option<&SessionOwner>) -> bool {
+        KnowledgeLinkingService::is_active_worker(self, owner)
+    }
+    async fn worker_next(&self, session_id: &str, signal: Option<AbortSignal>, task_id: Option<&str>) -> Result<KnowledgeWorkerNextResponse> {
+        KnowledgeLinkingService::worker_next(self, session_id, signal, task_id).await
+    }
+    async fn worker_submit(&self, session_id: &str, task_id: &str, answer: &str, signal: Option<AbortSignal>) -> Result<KnowledgeWorkerSubmitResponse> {
+        KnowledgeLinkingService::worker_submit(self, session_id, task_id, answer, signal).await
+    }
+}
+
+/// Linking as the routes reach it: the status and rebuild routes name a graph (`?graph=`, an id or a name; `None`: the default graph; one there is not is an
+/// error), and the worker routes find the graph a worker chat's run belongs to. Every [`KnowledgeLinkingRouteService`] is one (it ignores the graph).
+#[async_trait(?Send)]
+pub trait KnowledgeLinkingRoutePort {
+    fn snapshot(&self, graph: Option<&str>) -> Result<KnowledgeLinkingSnapshot>;
+    async fn rebuild(&self, graph: Option<&str>) -> Result<()>;
+    async fn rebuild_estimate(&self, graph: Option<&str>) -> Result<KnowledgeRebuildEstimate>;
+    fn is_active_worker(&self, owner: Option<&SessionOwner>) -> bool;
+    async fn worker_next(&self, session_id: &str, signal: Option<AbortSignal>, task_id: Option<&str>) -> Result<KnowledgeWorkerNextResponse>;
+    async fn worker_submit(&self, session_id: &str, task_id: &str, answer: &str, signal: Option<AbortSignal>) -> Result<KnowledgeWorkerSubmitResponse>;
+}
+#[async_trait(?Send)]
+impl<T: KnowledgeLinkingRouteService> KnowledgeLinkingRoutePort for T {
+    fn snapshot(&self, _graph: Option<&str>) -> Result<KnowledgeLinkingSnapshot> {
+        Ok(KnowledgeLinkingRouteService::snapshot(self))
+    }
+    async fn rebuild(&self, _graph: Option<&str>) -> Result<()> {
+        KnowledgeLinkingRouteService::rebuild(self).await.map(|_| ())
+    }
+    async fn rebuild_estimate(&self, _graph: Option<&str>) -> Result<KnowledgeRebuildEstimate> {
+        KnowledgeLinkingRouteService::rebuild_estimate(self).await
+    }
+    fn is_active_worker(&self, owner: Option<&SessionOwner>) -> bool {
+        KnowledgeLinkingRouteService::is_active_worker(self, owner)
+    }
+    async fn worker_next(&self, session_id: &str, signal: Option<AbortSignal>, task_id: Option<&str>) -> Result<KnowledgeWorkerNextResponse> {
+        KnowledgeLinkingRouteService::worker_next(self, session_id, signal, task_id).await
+    }
+    async fn worker_submit(&self, session_id: &str, task_id: &str, answer: &str, signal: Option<AbortSignal>) -> Result<KnowledgeWorkerSubmitResponse> {
+        KnowledgeLinkingRouteService::worker_submit(self, session_id, task_id, answer, signal).await
+    }
+}
+
+/// What the linking routes need.
+#[derive(Clone)]
+pub struct KnowledgeLinkingRoutesDeps {
+    pub linking: Rc<dyn KnowledgeLinkingRoutePort>,
+    /// An error is the refusal answered (no such graph).
+    pub counts: Rc<dyn Fn(Option<&str>) -> Result<KnowledgeStatusCounts>>,
+    /// The whole status of a graph; `None`: built from `linking.snapshot` and `counts`.
+    pub status: Option<Rc<dyn Fn(Option<&str>) -> Result<KnowledgeStatus>>>,
+    /// The session's `owner` (`SessionSummary::owner`), or `None` for no such session.
+    pub session_owner: Rc<dyn Fn(&str) -> Option<SessionOwner>>,
+    /// Register the worker routes (the unix-socket app; TS's default). The remote app passes false.
+    pub worker_routes: bool,
+    /// Nothing is logged when `None`; only `error` is used.
+    pub logger: Option<Rc<dyn KnowledgeLogger>>,
+}
+
+/// The linking parts and the counts as one status (no `graph_id`).
+pub fn build_knowledge_status(snapshot: KnowledgeLinkingSnapshot, counts: KnowledgeStatusCounts) -> KnowledgeStatus {
+    KnowledgeStatus {
+        graph_id: None,
+        enabled: counts.enabled,
+        installed: counts.installed,
+        entries: counts.entries,
+        concepts: counts.concepts,
+        edges: counts.edges,
+        collections: counts.collections,
+        failed_entries: counts.failed_entries,
+        linking: snapshot.linking,
+        last_run: snapshot.last_run,
+        recent_runs: snapshot.recent_runs,
+        workers: snapshot.workers,
+        tokens: snapshot.tokens,
+        last_error: snapshot.last_error,
+        embedding_model_ready: counts.embedding_model_ready,
+        relink: snapshot.relink,
+        concept_merges: counts.concept_merges,
+    }
+}
+
+/// Declares the linking routes on `app` itself.
+pub fn register_knowledge_linking_routes(app: &Fastify, deps: KnowledgeLinkingRoutesDeps) {
+    let _ = (app, deps);
+    todo!()
+}
