@@ -259,3 +259,20 @@ async fn an_over_long_line_is_skipped_and_counted() {
     assert_eq!(later.skipped_lines, Some(2));
     assert_eq!(later.rows.iter().find(|row| row.model == "grök-4").unwrap().turns, 2, "the line after it counts, once");
 }
+
+/// (Rust only) token counts no agent can mean saturate the sums instead of stopping the scan
+#[rt::test]
+async fn absurd_token_counts_do_not_stop_the_scan() {
+    let w = World::grok();
+    let turn = || {
+        let usage = json!({ "inputTokens": 1e300, "outputTokens": 1e300, "cachedInputTokens": 1e300, "cacheCreationTokens": 1e300, "reasoningTokens": 1e300 });
+        line(json!({ "type": "thread.session-set", "occurredAt": "2026-10-14T10:00:00Z", "payload": { "turn": { "tokenUsage": usage } } }))
+    };
+    let text = [created("grok", "grok-4"), turn(), turn()].concat();
+    w.thread("g1", &text);
+    w.thread("g2", &text);
+    let row = w.first().await;
+    assert_eq!((row.turns, row.input_tokens, row.output_tokens, row.cached_input_tokens), (4, i64::MAX, i64::MAX, i64::MAX));
+    let records = w.scanner.history_records().unwrap();
+    assert_eq!(records.iter().map(|r| (r.input, r.cache_read, r.cache_write)).collect::<Vec<_>>(), [(0, i64::MAX, i64::MAX); 2]);
+}

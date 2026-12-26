@@ -109,6 +109,7 @@ fn apply_line(entry: &mut ThreadEntry, line: &str) {
     let Some(turn) = json::record(payload.get("turn")) else { return };
     let Some(at) = event.get("occurredAt").and_then(Value::as_str).and_then(rt::date::parse_ms) else { return };
     let usage = json::record(turn.get("tokenUsage"));
+    // The sums below saturate: a count no agent can mean (1e300) must not stop the scan.
     let field = |name: &str| finite(usage.and_then(|usage| usage.get(name))).map_or(0, |n| n as i64);
     // A token count as the ledger sums it: never below 0.
     let count = |name: &str| field(name).max(0);
@@ -116,9 +117,9 @@ fn apply_line(entry: &mut ThreadEntry, line: &str) {
 
     let sums = entry.rows.entry((rt::date::iso(at).chars().take(10).collect(), entry.model.clone())).or_default();
     sums.turns += 1;
-    sums.input_tokens += field("inputTokens");
-    sums.output_tokens += field("outputTokens");
-    sums.cached_input_tokens += field("cachedInputTokens");
+    sums.input_tokens = sums.input_tokens.saturating_add(field("inputTokens"));
+    sums.output_tokens = sums.output_tokens.saturating_add(field("outputTokens"));
+    sums.cached_input_tokens = sums.cached_input_tokens.saturating_add(field("cachedInputTokens"));
     if let Some(cost) = cost {
         sums.costed_turns += 1;
         sums.cost_usd += cost;
@@ -127,11 +128,11 @@ fn apply_line(entry: &mut ThreadEntry, line: &str) {
     let hourly = entry.hours.entry((at.div_euclid(HOUR_MS), entry.model.clone())).or_default();
     let (cache_read, cache_write) = (count("cachedInputTokens"), count("cacheCreationTokens"));
     hourly.requests += 1;
-    hourly.input += (count("inputTokens") - cache_read - cache_write).max(0);
-    hourly.cache_read += cache_read;
-    hourly.cache_write += cache_write;
-    hourly.output += count("outputTokens");
-    hourly.reasoning += count("reasoningTokens");
+    hourly.input = hourly.input.saturating_add(count("inputTokens").saturating_sub(cache_read).saturating_sub(cache_write).max(0));
+    hourly.cache_read = hourly.cache_read.saturating_add(cache_read);
+    hourly.cache_write = hourly.cache_write.saturating_add(cache_write);
+    hourly.output = hourly.output.saturating_add(count("outputTokens"));
+    hourly.reasoning = hourly.reasoning.saturating_add(count("reasoningTokens"));
     if let Some(cost) = cost {
         hourly.reported_requests += 1;
         hourly.reported_cost_usd += cost;
@@ -204,9 +205,9 @@ impl ChatThreadUsageScanner {
                     .or_insert_with(|| ChatThreadUsageRow { day: key.0.clone(), model: key.1.clone(), ..Default::default() });
                 row.turns += sums.turns;
                 row.costed_turns += sums.costed_turns;
-                row.input_tokens += sums.input_tokens;
-                row.output_tokens += sums.output_tokens;
-                row.cached_input_tokens += sums.cached_input_tokens;
+                row.input_tokens = row.input_tokens.saturating_add(sums.input_tokens);
+                row.output_tokens = row.output_tokens.saturating_add(sums.output_tokens);
+                row.cached_input_tokens = row.cached_input_tokens.saturating_add(sums.cached_input_tokens);
                 if sums.costed_turns > 0 {
                     row.cost_usd = Some(row.cost_usd.unwrap_or(0.0) + sums.cost_usd);
                 }

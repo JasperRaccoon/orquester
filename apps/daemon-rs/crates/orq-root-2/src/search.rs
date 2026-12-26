@@ -929,7 +929,7 @@ pub async fn run_ripgrep(
         let run = run.clone();
         move |chunk| {
             let stderr = &mut run.borrow_mut().stderr;
-            if stderr.len() < 8192 {
+            if str16::len(stderr) < 8192 {
                 stderr.push_str(chunk);
             }
         }
@@ -1194,7 +1194,7 @@ pub async fn run_path_lister(
         let run = run.clone();
         move |chunk| {
             let stderr = &mut run.borrow_mut().stderr;
-            if stderr.len() < 8192 {
+            if str16::len(stderr) < 8192 {
                 stderr.push_str(chunk);
             }
         }

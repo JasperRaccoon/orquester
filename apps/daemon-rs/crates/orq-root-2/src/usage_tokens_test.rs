@@ -699,3 +699,51 @@ async fn a_transcript_read_in_small_chunks_sums_the_same() {
     let rows = chunked.scan().await;
     assert_eq!((total(&rows, "claude", input), total(&rows, "codex", input)), (78, 35));
 }
+
+/// (Rust only) token counts no agent can mean saturate the sums instead of stopping the scan
+#[rt::test]
+async fn absurd_token_counts_do_not_stop_the_scan() {
+    let w = World::new();
+    let usage = || json!({ "input_tokens": 1e300, "output_tokens": 1e300, "cache_read_input_tokens": 1e300, "cache_creation_input_tokens": 1e300, "cache_creation": { "ephemeral_1h_input_tokens": 1e300 } });
+    let turns = ["a", "b"].map(|id| Turn::new(id, "2026-07-07T08:00:00Z", usage()).event());
+    // The same model, day and hour again at another speed: one more slice for the row to add.
+    let mut fast = Turn::new("c", "2026-07-07T08:00:00Z", usage()).event();
+    fast["message"]["usage"]["speed"] = "fast".into();
+    w.claude("a.jsonl", &jsonl(&[turns.as_slice(), &[fast]].concat()));
+    let codex = json!({ "input_tokens": 5, "output_tokens": 1, "reasoning_output_tokens": 1e300 });
+    w.codex("s.jsonl", &jsonl(&[codex_count("2026-07-07T08:00:00Z", 10, codex.clone()), codex_count("2026-07-07T08:00:01Z", 20, codex)]));
+    let rows = w.scan().await;
+    let claude = rows.iter().find(|row| row.agent == "claude").unwrap();
+    assert_eq!((claude.input_tokens, claude.output_tokens, claude.cache_read_tokens, claude.cache_write_tokens), (i64::MAX, i64::MAX, i64::MAX, i64::MAX));
+    assert_eq!(total(&rows, "codex", input), 10);
+    assert_eq!(w.history().iter().map(|record| record.requests).sum::<i64>(), 5);
+}
+
+/// (Rust only) a numeric timestamp outside the range of a date is no date: the file's time, and not in the history
+#[rt::test]
+async fn a_number_no_date_can_hold_is_undated() {
+    let w = World::new();
+    let turn = |id: &str, at: Value| {
+        let mut event = Turn::new(id, "", json!({ "input_tokens": 1, "output_tokens": 1 })).event();
+        event["timestamp"] = at;
+        event
+    };
+    let file = w.claude("a.jsonl", &jsonl(&[turn("far", json!(8.65e15)), turn("epoch", json!(at("2026-07-07T08:00:00Z")))]));
+    let modified = rt::date::iso(sync::stat(&file).unwrap().mtime_ms() as i64);
+    let rows = w.scan().await;
+    let days: Vec<_> = rows.iter().map(|row| row.day.as_str()).collect();
+    assert_eq!(days, [&modified[..10], "2026-07-07"]);
+    assert_eq!(w.history().iter().map(|r| r.hour).collect::<Vec<_>>(), [hour_of("2026-07-07T08:00:00Z")]);
+}
+
+/// (Rust only) one odd row in the cache file does not cost the others
+#[rt::test]
+async fn an_odd_cached_row_does_not_cost_the_others() {
+    let w = World::new();
+    let row = |model: &str, source: &str| json!({ "agent": "claude", "model": model, "day": "2026-07-07", "inputTokens": 3, "costSource": source });
+    w.home.write("c.json", &json::stringify(&json!({ "rows": [row("odd", "from-the-future"), row("kept", "api_equivalent")], "asOf": "2026-07-07T00:00:00.000Z" })));
+    w.scanner.init().await;
+    let cached = w.scanner.snapshot(false).await.unwrap();
+    assert_eq!(cached.rows.iter().map(|row| (row.model.as_str(), row.input_tokens)).collect::<Vec<_>>(), [("kept", 3)]);
+    assert_eq!(cached.as_of, "2026-07-07T00:00:00.000Z");
+}

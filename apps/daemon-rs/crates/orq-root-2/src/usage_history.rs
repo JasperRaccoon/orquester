@@ -648,7 +648,7 @@ impl UsageHistory {
         let row = |agent: &str, source: Source, hour: Option<i64>| UsageHistorySource {
             agent: agent.to_owned(),
             scope: scope_of(source),
-            oldest_at: hour.map(|hour| date::iso(hour * HOUR_MS)),
+            oldest_at: hour.map(|hour| date::iso(hour.saturating_mul(HOUR_MS))),
         };
         let mut out: Vec<_> =
             KNOWN_SOURCES.iter().map(|(agent, source)| row(agent, *source, oldest.shift_remove(&((*agent).to_owned(), *source)))).collect();

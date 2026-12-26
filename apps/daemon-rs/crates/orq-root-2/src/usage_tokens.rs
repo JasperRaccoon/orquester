@@ -27,6 +27,8 @@ const READ_CHUNK_BYTES: usize = 32 * 1024 * 1024;
 /// A fork's copied history arrives as a burst: a token count closer than this to the previous one is a copy.
 const FORK_COPY_MAX_GAP_MS: f64 = 1000.0;
 const RECOMPUTE_INTERVAL_MS: i64 = 30_000;
+/// The last time a `Date` can hold (the first is its negative); past it `getTime()` is NaN.
+const MAX_DATE_MS: f64 = 8.64e15;
 
 rt::string_enum! {
     /// An agent whose transcripts are scanned.
@@ -78,12 +80,13 @@ struct RawRow {
     sub: Option<Rc<str>>,
 }
 
+/// Saturating, like every sum of token counts here: a count no agent can mean (1e300) must not stop the scan.
 fn add_tokens(sum: &mut SliceTokens, tokens: &SliceTokens) {
-    sum.input += tokens.input;
-    sum.cache_read += tokens.cache_read;
-    sum.cache_write += tokens.cache_write;
-    sum.cache_write1h += tokens.cache_write1h;
-    sum.output += tokens.output;
+    sum.input = sum.input.saturating_add(tokens.input);
+    sum.cache_read = sum.cache_read.saturating_add(tokens.cache_read);
+    sum.cache_write = sum.cache_write.saturating_add(tokens.cache_write);
+    sum.cache_write1h = sum.cache_write1h.saturating_add(tokens.cache_write1h);
+    sum.output = sum.output.saturating_add(tokens.output);
 }
 
 /// Token sums of one agent, model, UTC day and speed tier: what the Cost tab's rows are priced from.
@@ -108,11 +111,11 @@ fn price_slices(slices: &[DaySlice]) -> Vec<UsageTokenRow> {
             cost_breakdown: Some(priced.as_ref().map(|_| UsageCostBreakdown::default())),
             ..Default::default()
         });
-        row.input_tokens += s.tokens.input;
-        row.output_tokens += s.tokens.output;
-        row.cache_read_tokens += s.tokens.cache_read;
-        row.cache_write_tokens += s.tokens.cache_write;
-        row.cache_write1h_tokens = Some(row.cache_write1h_tokens.unwrap_or(0) + s.tokens.cache_write1h);
+        row.input_tokens = row.input_tokens.saturating_add(s.tokens.input);
+        row.output_tokens = row.output_tokens.saturating_add(s.tokens.output);
+        row.cache_read_tokens = row.cache_read_tokens.saturating_add(s.tokens.cache_read);
+        row.cache_write_tokens = row.cache_write_tokens.saturating_add(s.tokens.cache_write);
+        row.cache_write1h_tokens = Some(row.cache_write1h_tokens.unwrap_or(0).saturating_add(s.tokens.cache_write1h));
         // A model has a price at every tier or at none, so a row's parts are all of its slices'.
         if let (Some(priced), Some(Some(sum))) = (&priced, &mut row.cost_breakdown) {
             sum.input += priced.parts.input;
@@ -195,12 +198,12 @@ fn aggregate(files: &HashMap<String, FileEntry>) -> Aggregates {
                     out.history.len() - 1
                 });
                 if let Some(record) = out.history.get_mut(record) {
-                    record.input += r.tokens.input;
-                    record.cache_read += r.tokens.cache_read;
-                    record.cache_write += r.tokens.cache_write;
-                    record.cache_write1h += r.tokens.cache_write1h;
-                    record.output += r.tokens.output;
-                    record.reasoning += r.reasoning;
+                    record.input = record.input.saturating_add(r.tokens.input);
+                    record.cache_read = record.cache_read.saturating_add(r.tokens.cache_read);
+                    record.cache_write = record.cache_write.saturating_add(r.tokens.cache_write);
+                    record.cache_write1h = record.cache_write1h.saturating_add(r.tokens.cache_write1h);
+                    record.output = record.output.saturating_add(r.tokens.output);
+                    record.reasoning = record.reasoning.saturating_add(r.reasoning);
                     record.requests += 1;
                 }
             }
@@ -333,7 +336,7 @@ impl<'de> Visitor<'de> for Picked {
 fn ts_of(timestamp: Option<&Value>, fallback_ms: f64) -> (i64, bool) {
     let time = match timestamp {
         Some(Value::String(at)) => rt::date::parse_ms(at),
-        Some(Value::Number(at)) => at.as_f64().filter(|at| *at != 0.0).map(|at| at as i64),
+        Some(Value::Number(at)) => at.as_f64().filter(|at| *at != 0.0 && at.abs() <= MAX_DATE_MS).map(|at| at as i64),
         _ => None,
     };
     (time.unwrap_or(fallback_ms as i64), time.is_none())
@@ -648,11 +651,13 @@ impl UsageTokensScanner {
         })
     }
 
-    /// Read the rows of the last run; an unreadable cache file is a first run.
+    /// Read the rows of the last run; an unreadable cache file is a first run. A row another version wrote in a form this one
+    /// can't read is left out, and the others stay.
     pub async fn init(&self) {
-        if let Ok(cache) = fs::read_file_to_string(&self.opts.cache_file).await.and_then(|text| json::parse_as(&text)) {
-            self.cache.replace(cache);
-        }
+        let Ok(cache) = fs::read_file_to_string(&self.opts.cache_file).await.and_then(|text| json::parse(&text)) else { return };
+        let rows = json::get_array(&cache, &["rows"]).into_iter().flatten().filter_map(|row| json::from_ref(row).ok()).collect();
+        let as_of = json::get_str(&cache, &["asOf"]).unwrap_or_default().to_owned();
+        self.cache.replace(UsageTokensResponse { rows, as_of });
     }
 
     /// The Cost tab's rows, after a scan when `force`; repriced from the scanned sums (no transcript is reread) when the prices
