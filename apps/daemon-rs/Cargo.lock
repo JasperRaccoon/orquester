@@ -2856,6 +2856,11 @@ dependencies = [
 name = "orq-boxes-remote-2"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "futures",
+ "indexmap",
+ "mcp-sdk",
  "orq-agent-host-orchestration-1",
  "orq-agent-host-support-2",
  "orq-api-5",

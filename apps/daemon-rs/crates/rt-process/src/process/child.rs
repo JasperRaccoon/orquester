@@ -198,6 +198,11 @@ pub fn spawn(file: &str, args: &[impl AsRef<str>], options: SpawnOptions) -> Res
                 // The guard leaves with the handle: a reaped pid is never signalled.
                 let status = exited(pid, chld).await;
                 c.0.handle.borrow_mut().take();
+                // libuv handles SIGCHLD last in a poll: output already in the pipes is read, and heard, before `exit`.
+                // Each yield polls the I/O driver once and runs what it woke.
+                for _ in 0..4 {
+                    tokio::task::yield_now().await;
+                }
                 c.ended(status, None);
             });
         }
