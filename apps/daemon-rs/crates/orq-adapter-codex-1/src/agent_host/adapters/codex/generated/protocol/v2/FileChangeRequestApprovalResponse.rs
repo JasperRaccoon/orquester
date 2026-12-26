@@ -1,0 +1,9 @@
+//! Port of apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/FileChangeRequestApprovalResponse.ts
+use serde::{Deserialize, Serialize};
+use crate::agent_host::adapters::codex::generated::protocol::v2::FileChangeApprovalDecision;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileChangeRequestApprovalResponse {
+    pub decision: FileChangeApprovalDecision,
+}

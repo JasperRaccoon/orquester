@@ -1,0 +1,10 @@
+//! Port of apps/daemon/src/agent-host/adapters/codex/_generated/protocol/v2/TurnPlanStep.ts
+use serde::{Deserialize, Serialize};
+use crate::agent_host::adapters::codex::generated::protocol::v2::TurnPlanStepStatus;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TurnPlanStep {
+    pub step: String,
+    pub status: TurnPlanStepStatus,
+}
