@@ -5,8 +5,9 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
-serde.workspace = true
 serde_json.workspace = true
+mcp-sdk.workspace = true
+orq-api-agent-chat-13.workspace = true
 orq-mcp-1.workspace = true
 
 [dev-dependencies]

@@ -3784,9 +3784,10 @@ dependencies = [
 name = "orq-session-tools-1"
 version = "0.0.0"
 dependencies = [
+ "mcp-sdk",
+ "orq-api-agent-chat-13",
  "orq-mcp-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
