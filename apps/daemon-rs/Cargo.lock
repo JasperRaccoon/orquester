@@ -2817,6 +2817,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "yaml-js",
 ]
 
 [[package]]

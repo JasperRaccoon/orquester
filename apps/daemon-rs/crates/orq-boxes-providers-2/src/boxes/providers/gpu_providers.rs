@@ -40,3 +40,29 @@ pub fn gpu_provider_adapters() -> Vec<Rc<dyn BoxProviderAdapter>> {
         tensordock_adapter(),
     ]
 }
+
+// The tests of the adapters in `orq-boxes-providers-1` are here: their test doubles are this crate's.
+#[cfg(test)]
+#[path = "cloudrift_test.rs"]
+mod cloudrift_test;
+#[cfg(test)]
+#[path = "gpu_providers_test.rs"]
+mod gpu_providers_test;
+#[cfg(test)]
+#[path = "jarvislabs_test.rs"]
+mod jarvislabs_test;
+#[cfg(test)]
+#[path = "massed_test.rs"]
+mod massed_test;
+#[cfg(test)]
+#[path = "runpod_test.rs"]
+mod runpod_test;
+#[cfg(test)]
+#[path = "tensordock_test.rs"]
+mod tensordock_test;
+#[cfg(test)]
+#[path = "thunder_test.rs"]
+mod thunder_test;
+#[cfg(test)]
+#[path = "vastai_test.rs"]
+mod vastai_test;

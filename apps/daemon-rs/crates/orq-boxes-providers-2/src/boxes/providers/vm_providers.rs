@@ -36,3 +36,27 @@ pub fn vm_provider_adapters() -> Vec<Rc<dyn BoxProviderAdapter>> {
         upcloud_adapter(),
     ]
 }
+
+#[cfg(test)]
+#[path = "vm_test_support.rs"]
+pub(super) mod vm_test_support;
+
+// The adapters live in `orq-boxes-providers-1`; the replay doubles their tests use are here.
+#[cfg(test)]
+#[path = "civo_test.rs"]
+mod civo_test;
+#[cfg(test)]
+#[path = "digitalocean_test.rs"]
+mod digitalocean_test;
+#[cfg(test)]
+#[path = "hetzner_test.rs"]
+mod hetzner_test;
+#[cfg(test)]
+#[path = "linode_test.rs"]
+mod linode_test;
+#[cfg(test)]
+#[path = "morph_test.rs"]
+mod morph_test;
+#[cfg(test)]
+#[path = "vultr_test.rs"]
+mod vultr_test;

@@ -147,3 +147,67 @@ pub fn sample_create_request(box_id: Option<&str>) -> ProviderCreateRequest {
         prepare: None,
     }
 }
+
+/// Shorthands of the adapter tests.
+#[cfg(test)]
+pub(crate) mod shorthand {
+    use super::{Reply, Route, RoutePattern, SeenRequest};
+    use orq_boxes_1::boxes::contracts::{ProviderCredentials, ProviderInstanceRef};
+    use rt::Result;
+    use serde::Serialize;
+    use serde_json::{Value, json};
+    use std::fmt::Debug;
+
+    pub(crate) fn credentials<const N: usize>(fields: [(&str, &str); N]) -> ProviderCredentials {
+        fields.into_iter().map(|(id, value)| (id.to_owned(), value.to_owned())).collect()
+    }
+    pub(crate) fn route(method: &str, path: impl Into<RoutePattern>, replies: impl IntoIterator<Item = Reply>) -> Route {
+        Route { method: Some(method.to_owned()), path: path.into(), replies: replies.into_iter().collect() }
+    }
+    /// A reply with a status and a body.
+    pub(crate) fn answer(status: u16, body: impl Into<String>) -> Reply {
+        Reply { status: Some(status), body: Some(body.into()), ..Default::default() }
+    }
+    pub(crate) fn ok(body: impl Into<String>) -> Reply {
+        answer(200, body)
+    }
+    /// A 429 that may be retried at once.
+    pub(crate) fn throttled(body: &str) -> Reply {
+        Reply { headers: [("retry-after".to_owned(), "0".to_owned())].into(), ..answer(429, body) }
+    }
+    pub(crate) fn plain(status: u16, body: &str) -> Reply {
+        Reply { headers: [("content-type".to_owned(), "text/plain".to_owned())].into(), ..answer(status, body) }
+    }
+    /// The value as JSON, to compare with a `json!` literal.
+    #[track_caller]
+    pub(crate) fn js(value: &(impl Serialize + ?Sized)) -> Value {
+        rt::json::to_value(value)
+    }
+    /// `items.map(row)` as a JSON array.
+    pub(crate) fn rows<T>(items: &[T], row: impl Fn(&T) -> Value) -> Value {
+        let rows: Vec<Value> = items.iter().map(|item| js(&row(item))).collect();
+        json!(rows)
+    }
+    pub(crate) fn instance(fields: Value) -> ProviderInstanceRef {
+        fields.as_object().cloned().unwrap()
+    }
+    /// `{ ...base, ...fields }`.
+    pub(crate) fn with(base: &Value, fields: Value) -> Value {
+        let mut all = base.as_object().cloned().unwrap();
+        rt::json::spread(&mut all, &fields);
+        Value::Object(all)
+    }
+    /// `assert.rejects(result, /…text…/)`.
+    #[track_caller]
+    pub(crate) fn assert_fails<T: Debug>(result: Result<T>, text: &str) {
+        let error = result.unwrap_err();
+        assert!(error.message().contains(text), "{error}");
+    }
+    pub(crate) fn of_method(seen: &[SeenRequest], method: &str) -> Vec<SeenRequest> {
+        seen.iter().filter(|call| call.method == method).cloned().collect()
+    }
+    /// `<METHOD> <pathname>` of every request.
+    pub(crate) fn lines(seen: &[SeenRequest]) -> Vec<String> {
+        seen.iter().map(|call| format!("{} {}", call.method, rt::url::Url::parse(&call.url).unwrap().pathname())).collect()
+    }
+}
