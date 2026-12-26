@@ -17,6 +17,19 @@ orq-api-agent-chat-13.workspace = true
 orq-html-preview-1.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
+claude-sdk.workspace = true
+orq-adapter-claude-3.workspace = true
+orq-adapter-claude-4.workspace = true
+orq-adapter-codex-3.workspace = true
+orq-adapter-opencode-1.workspace = true
+orq-adapter-opencode-2.workspace = true
+orq-adapters-1.workspace = true
+orq-agent-host-1.workspace = true
+orq-agent-host-ingestion-2.workspace = true
+orq-agent-host-orchestration-1.workspace = true
+orq-agent-host-store-1.workspace = true
+orq-mcp-3.workspace = true
 
 [lints]
 workspace = true

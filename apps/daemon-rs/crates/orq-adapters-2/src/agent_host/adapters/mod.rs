@@ -88,3 +88,12 @@ pub fn adapter_factory(id: AgentAdapterId) -> AdapterFactory {
 pub fn is_agent_adapter_id(value: &str) -> bool {
     ADAPTER_IDS.iter().any(|id| id.as_str() == value)
 }
+
+#[cfg(test)]
+mod auth_status_test;
+#[cfg(test)]
+mod claude {
+    mod rollback_test;
+}
+#[cfg(test)]
+mod pending_test;

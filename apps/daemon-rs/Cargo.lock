@@ -1737,6 +1737,7 @@ dependencies = [
  "orq-api-agent-chat-13",
  "orq-github-links-1",
  "orq-session-profiles-1",
+ "orq-session-profiles-3",
  "rt",
  "serde",
  "serde_json",

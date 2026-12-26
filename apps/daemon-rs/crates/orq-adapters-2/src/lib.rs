@@ -2,4 +2,9 @@
 //! `orq-adapters-1`; each provider is in its own crates.
 pub mod agent_host {
     pub mod adapters;
+    /// Tests of `src/agent-host/ingestion/`, here because they need the adapters.
+    #[cfg(test)]
+    mod ingestion {
+        mod fold_integration_test;
+    }
 }
