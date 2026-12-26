@@ -10,9 +10,10 @@
 //! - **Direct**: an internet HTTP server without secret headers, reached from the box as configured.
 //!
 //! Pure: the per-CLI readers turn each config shape into a [`McpServerSpec`] and each adapter writes the plan back in its own format.
-use super::mcp_bridge_registry::McpBridgeTarget;
+use super::mcp_bridge_registry::{McpBridgeHttpTarget, McpBridgeHttpTransport, McpBridgeStdioTarget, McpBridgeTarget, new_mcp_bridge_server_id};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::BoxSysInfo;
+use rt::url::Url;
 use serde_json::Value;
 
 rt::string_enum! {
@@ -58,9 +59,24 @@ pub struct McpBridgePlan {
     pub direct: Vec<McpServerSpec>,
 }
 
+/// The scalar entries of an object as strings, those without a name left out; empty for anything else.
+fn string_record(value: Option<&Value>) -> IndexMap<String, String> {
+    let entries = value.and_then(Value::as_object).into_iter().flatten();
+    entries
+        .filter(|(key, entry)| !key.is_empty() && (entry.is_string() || entry.is_number() || entry.is_boolean()))
+        .map(|(key, entry)| (key.clone(), rt::json::string(entry)))
+        .collect()
+}
+
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    value.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
 /// True for a URL whose host is this machine's loopback (or the any-address).
 pub fn is_loopback_url(url: &str) -> bool {
-    todo!()
+    let Ok(url) = Url::parse(url) else { return false };
+    let host = rt::re!(r"^\[|\]$", "g").replace(url.hostname(), "").to_lowercase();
+    host == "localhost" || host.ends_with(".localhost") || host == "::1" || host == "0.0.0.0" || host.starts_with("127.")
 }
 
 /// What [`mcp_bridge_argv`] answers.
@@ -84,25 +100,127 @@ pub struct PlanMcpBridgesInput<'a> {
     pub sys: &'a BoxSysInfo,
 }
 
+/// What must stay on this machine of `server`; `None` when the box reaches it by itself, or its config cannot express it.
+fn bridge_target(server: &McpServerSpec) -> Option<McpBridgeTarget> {
+    let transport = match server.transport {
+        McpServerTransport::Stdio => {
+            return Some(McpBridgeTarget::Stdio(McpBridgeStdioTarget {
+                command: server.command.clone().filter(|command| !command.is_empty())?,
+                args: server.args.clone().unwrap_or_default(),
+                cwd: server.cwd.clone().filter(|cwd| !cwd.is_empty()),
+                env: server.env.clone().unwrap_or_default(),
+            }));
+        }
+        McpServerTransport::Http => McpBridgeHttpTransport::Http,
+        McpServerTransport::Sse => McpBridgeHttpTransport::Sse,
+    };
+    let url = server.url.clone().filter(|url| rt::re!(r"^https?:\/\/", "i").test(url))?;
+    let headers = server.headers.clone().unwrap_or_default();
+    (is_loopback_url(&url) || !headers.is_empty()).then_some(McpBridgeTarget::Http(McpBridgeHttpTarget { transport, url, headers }))
+}
+
 /// Plan every server. A server the box's config cannot express (a stdio server without a command) is left as it is.
 pub fn plan_mcp_bridges(servers: &[McpServerSpec], input: PlanMcpBridgesInput<'_>) -> McpBridgePlan {
-    todo!()
+    let mut plan = McpBridgePlan::default();
+    for server in servers {
+        if input.run_in_box.contains(&server.name) {
+            plan.in_box.push(server.clone());
+            continue;
+        }
+        let Some(target) = bridge_target(server) else {
+            plan.direct.push(server.clone());
+            continue;
+        };
+        let server_id = new_mcp_bridge_server_id();
+        let McpBridgeArgv { command, args } = mcp_bridge_argv(input.sys, &server_id);
+        plan.bridged.push(McpBridgedServer { name: server.name.clone(), server_id, target, command, args });
+    }
+    plan
 }
 
 // Readers: each CLI's config shape → McpServerSpec
 
 /// A Claude `mcpServers` entry (`.claude.json`, `.mcp.json`, `--mcp-config`).
 pub fn claude_mcp_spec(name: &str, def: &Value) -> Option<McpServerSpec> {
-    todo!()
+    let def = def.as_object()?;
+    let string = |key: &str| def.get(key).and_then(Value::as_str);
+    let kind = string("type");
+    if matches!(kind, Some("sdk" | "claudeai-proxy" | "ws")) {
+        return None;
+    }
+    if matches!(kind, Some("http" | "sse")) || (kind.is_none() && string("url").is_some()) {
+        let transport = if kind == Some("sse") { McpServerTransport::Sse } else { McpServerTransport::Http };
+        return Some(McpServerSpec {
+            url: Some(string("url")?.to_owned()),
+            headers: Some(string_record(def.get("headers"))),
+            ..McpServerSpec::new(name, transport)
+        });
+    }
+    Some(McpServerSpec {
+        command: Some(string("command")?.to_owned()),
+        args: Some(string_list(def.get("args"))),
+        env: Some(string_record(def.get("env"))),
+        cwd: string("cwd").map(str::to_owned),
+        ..McpServerSpec::new(name, McpServerTransport::Stdio)
+    })
 }
 
 /// A Codex / Grok `mcp_servers.<name>` table (`config.toml`, Codex's `config/read`). `env_vars` / `bearer_token_env_var` name
 /// variables of the CLI's own environment, read from `process_env` (TS default: an empty one).
 pub fn toml_mcp_spec(name: &str, entry: &Value, process_env: &IndexMap<String, String>) -> Option<McpServerSpec> {
-    todo!()
+    let entry = entry.as_object().filter(|entry| entry.get("enabled") != Some(&Value::Bool(false)))?;
+    let string = |key: &str| entry.get(key).and_then(Value::as_str);
+    if let Some(url) = string("url") {
+        let mut headers = string_record(entry.get("http_headers"));
+        headers.extend(string_record(entry.get("headers")));
+        for (header, variable) in string_record(entry.get("env_http_headers")) {
+            if let Some(value) = process_env.get(&variable) {
+                headers.insert(header, value.clone());
+            }
+        }
+        if let Some(token) = string("bearer_token_env_var").and_then(|variable| process_env.get(variable)) {
+            headers.insert("Authorization".to_owned(), format!("Bearer {token}"));
+        }
+        let transport = if string("transport") == Some("sse") { McpServerTransport::Sse } else { McpServerTransport::Http };
+        return Some(McpServerSpec { url: Some(url.to_owned()), headers: Some(headers), ..McpServerSpec::new(name, transport) });
+    }
+    let command = string("command")?.to_owned();
+    let mut env = string_record(entry.get("env"));
+    for variable in string_list(entry.get("env_vars")) {
+        if let Some(value) = process_env.get(&variable) {
+            env.entry(variable).or_insert_with(|| value.clone());
+        }
+    }
+    Some(McpServerSpec {
+        command: Some(command),
+        args: Some(string_list(entry.get("args"))),
+        env: Some(env),
+        cwd: string("cwd").map(str::to_owned),
+        ..McpServerSpec::new(name, McpServerTransport::Stdio)
+    })
 }
 
 /// An OpenCode `mcp.<name>` entry (`type: "local" | "remote"`).
 pub fn open_code_mcp_spec(name: &str, entry: &Value) -> Option<McpServerSpec> {
-    todo!()
+    let entry = entry.as_object().filter(|entry| entry.get("enabled") != Some(&Value::Bool(false)))?;
+    let string = |key: &str| entry.get(key).and_then(Value::as_str);
+    let kind = string("type");
+    if kind == Some("remote") {
+        return Some(McpServerSpec {
+            url: Some(string("url")?.to_owned()),
+            headers: Some(string_record(entry.get("headers"))),
+            ..McpServerSpec::new(name, McpServerTransport::Http)
+        });
+    }
+    let command = string_list(entry.get("command"));
+    if kind != Some("local") {
+        return None;
+    }
+    let (program, args) = command.split_first()?;
+    Some(McpServerSpec {
+        command: Some(program.clone()),
+        args: Some(args.to_vec()),
+        env: Some(string_record(entry.get("environment"))),
+        ..McpServerSpec::new(name, McpServerTransport::Stdio)
+    })
 }

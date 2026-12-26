@@ -8,7 +8,8 @@
 //! it still needs: a restart kills them, and they never report back.
 //!
 //! Pure: the orchestrator decides what was stopped (`continuation_policy.rs`).
-use orq_api_agent_chat_13::api_pkg::agent_chat::ContinuationStoppedWork;
+use orq_agent_host_support_1::agent_host::host_protocol::CONTINUATION_PROMPT;
+use orq_api_agent_chat_13::api_pkg::agent_chat::{ContinuationStoppedWork, ContinuationStoppedWorkKind};
 
 rt::string_enum! {
     /// Why the host continues: a restart's handover, an unexpected stop, a missed wake.
@@ -55,17 +56,81 @@ const OPENINGS: [&str; 4] = [RESTART_CUT, CRASH_CUT, RESTART_REVIVAL, CRASH_REVI
 /// The continue prompt. For a wake it is the closing part of the wake prompt, which already says what finished: it starts at "Continue
 /// where you left off."
 pub fn continuation_prompt(input: ContinuationPromptInput<'_>) -> String {
-    todo!()
+    let listed = &input.stopped[..input.stopped.len().min(CONTINUATION_PROMPT_MAX_LISTED)];
+    let unrecorded = input.more_stopped.max(0);
+    let more = (input.stopped.len() - listed.len()) as i64 + unrecorded;
+    let total = listed.len() as i64 + more;
+    // An item counted but never recorded may be of either kind.
+    let stopped = |kind| unrecorded > 0 || input.stopped.iter().any(|item| item.kind == kind);
+    let subagents = stopped(ContinuationStoppedWorkKind::Subagent);
+    let background = stopped(ContinuationStoppedWorkKind::Background);
+    let what = phrase(subagents, background);
+
+    let mut sentences: Vec<String> = Vec::new();
+    if input.cause != ContinuationCause::Wake {
+        let crash = input.cause == ContinuationCause::Crash;
+        if input.revival && total > 0 {
+            sentences.push(format!("{} {what} were still running.", if crash { CRASH_REVIVAL } else { RESTART_REVIVAL }));
+        } else {
+            sentences.push(if crash { CRASH_CUT } else { RESTART_CUT }.to_owned());
+        }
+    }
+    sentences.push(CONTINUATION_PROMPT.to_owned());
+    if input.request_cancelled {
+        sentences.push(REQUEST_CANCELLED.to_owned());
+    }
+    if total == 0 {
+        sentences.push(NOTHING_LISTED.to_owned());
+    } else {
+        let label = |item: &ContinuationStoppedWork| match item.kind {
+            ContinuationStoppedWorkKind::Subagent => format!("\"{}\" (subagent)", item.name),
+            ContinuationStoppedWorkKind::Background => format!("\"{}\" (background command)", item.name),
+        };
+        let mut names: Vec<String> = listed.iter().map(label).collect();
+        if more > 0 {
+            names.push(format!("and {more} more"));
+        }
+        sentences.push(format!("The restart stopped these {what}: {}.", names.join(", ")));
+        sentences.push(relaunch(subagents, background));
+        sentences.push(DO_NOT_WAIT.to_owned());
+    }
+    sentences.push(CHECK_BEFORE_REPEATING.to_owned());
+    sentences.join(" ")
 }
 
 /// Whether `text` is a continue prompt the host sent after a restart: this build's [`continuation_prompt`] of a restart or a crash, or
 /// the literal an older host sent (`CONTINUATION_PROMPT`), which old logs and provider transcripts hold (R10). Never a message the user
 /// wrote around it.
 pub fn is_continuation_prompt(text: &str) -> bool {
-    todo!()
+    let trimmed = rt::str16::trim(text);
+    if trimmed == CONTINUATION_PROMPT {
+        return true;
+    }
+    OPENINGS.iter().any(|opening| trimmed.starts_with(opening)) && ends_like_continuation_prompt(trimmed)
 }
 
 /// Whether `text` ends as every [`continuation_prompt`] does: the wake prompt's recogniser reads it.
 pub fn ends_like_continuation_prompt(text: &str) -> bool {
     rt::str16::trim(text).ends_with(CHECK_BEFORE_REPEATING)
 }
+
+fn phrase(subagents: bool, background: bool) -> &'static str {
+    match (subagents, background) {
+        (true, true) => "subagents and background commands",
+        (false, true) => "background commands",
+        _ => "subagents",
+    }
+}
+
+fn relaunch(subagents: bool, background: bool) -> String {
+    const AGENTS: &str = "Relaunch the subagents whose results you still need, with the same instructions";
+    match (subagents, background) {
+        (true, true) => format!("{AGENTS}, and restart the background commands you still need."),
+        (false, true) => "Restart the background commands you still need.".to_owned(),
+        _ => format!("{AGENTS}."),
+    }
+}
+
+#[cfg(test)]
+#[path = "continuation_prompt_test.rs"]
+mod continuation_prompt_test;
