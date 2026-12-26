@@ -115,6 +115,8 @@ fn skill_names() {
         ("ﬁle", Some("file")),
         ("İx", Some("ix")),
         ("日本", None),
+        ("½ cup", Some("1-2-cup")),
+        ("Ⅷ", Some("viii")),
         ("", None),
         (&format!("{cut}-b"), Some(cut.as_str())),
     ];

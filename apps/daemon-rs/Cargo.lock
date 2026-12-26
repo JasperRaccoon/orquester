@@ -1972,6 +1972,9 @@ dependencies = [
  "orq-adapter-claude-6",
  "orq-adapter-grok-1",
  "orq-adapter-grok-2",
+ "orq-adapter-opencode-1",
+ "orq-adapter-opencode-2",
+ "orq-adapter-opencode-5",
  "orq-adapters-2",
  "orq-agent-chat-2",
  "orq-agent-host-1",
@@ -2004,6 +2007,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlite",
+ "tokio",
  "zod",
 ]
 

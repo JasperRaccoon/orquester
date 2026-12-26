@@ -121,7 +121,7 @@ pub fn parse_git_import_url(input: &str) -> rt::Result<GitImportSource> {
         if path.starts_with('-') {
             return Err(refuse("The Git URL's path may not start with '-'."));
         }
-        let last = path.split('/').filter(|segment| !segment.is_empty()).next_back();
+        let last = path.split('/').rfind(|segment| !segment.is_empty());
         return Ok(GitImportSource { clone_url: url.to_owned(), repo_name: repo_name_of(last), ..GitImportSource::default() });
     }
     // `user:secret@…` without a scheme: refused for its credentials rather than as a scheme.

@@ -14,6 +14,7 @@
 use orq_agent_profile_infra_1::agent_profile::errors::{AgentProfileError, profile_errors};
 use rt::fs::{MkdirOptions, WriteStreamOptions, create_write_stream, mkdir};
 use rt::path::join;
+use rt::promise::Deferred;
 use rt::stream::{Readable, Transform, TransformOptions, pipeline};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -121,11 +122,27 @@ async fn extract_entries(zip: &ZipFile, dest: &str, limits: ZipLimits) -> rt::Re
                 done.push(chunk);
             }
         }));
-        // Before `out`, which TS makes first but opens on a later tick than this read: a file that cannot be made (`EEXIST`) must fail
-        // inside the pipeline, not as an `error` event nobody listens to.
-        let data = Readable::from_stream(zip.open_read_stream(&entry, ReadStreamOptions::default()).await?);
         let mode = if mode & 0o111 != 0 { 0o755 } else { 0o644 };
         let out = create_write_stream(&inside(&segments), WriteStreamOptions { flags: Some("wx"), mode: Some(mode), ..WriteStreamOptions::default() });
+        let opened = Deferred::<rt::Result<()>>::new();
+        let _ready = out.on_ready({
+            let opened = opened.clone();
+            move || _ = opened.resolve(Ok(()))
+        });
+        let _failed = out.on_error({
+            let opened = opened.clone();
+            move |error| _ = opened.resolve(Err(error.clone()))
+        });
+        let data = match zip.open_read_stream(&entry, ReadStreamOptions::default()).await {
+            Ok(data) => Readable::from_stream(data),
+            Err(error) => {
+                out.destroy();
+                return Err(error);
+            }
+        };
+        // A file that cannot be made is refused for that, whatever its data turns out to be. TS leaves this to a race that its open, on its
+        // way before the first byte of data is asked for, wins.
+        opened.promise().await?;
         pipeline(&[&data, &counter, &out]).await?;
     }
     Ok(())

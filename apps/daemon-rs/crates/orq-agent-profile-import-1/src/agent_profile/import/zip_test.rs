@@ -12,6 +12,8 @@ struct Spec {
     declared: Option<u32>,
     encrypted: bool,
     bad_local: bool,
+    /// Bytes that are no deflated data.
+    corrupt: bool,
 }
 
 fn file(name: &'static str, data: &str) -> Spec {
@@ -23,8 +25,10 @@ fn make_zip(entries: &[Spec]) -> Vec<u8> {
     let (mut out, mut directory) = (Vec::new(), Vec::new());
     let (u16, u32) = (|n: usize| (n as u16).to_le_bytes(), |n: u32| n.to_le_bytes());
     for entry in entries {
-        let data = if entry.deflate { rt::zlib::deflate_raw_sync(&entry.data, Default::default()).unwrap().to_vec() } else { entry.data.clone() };
-        let method = if entry.deflate { 8 } else { 0 };
+        let data = if entry.corrupt {
+            vec![0xff; 4]
+        } else if entry.deflate { rt::zlib::deflate_raw_sync(&entry.data, Default::default()).unwrap().to_vec() } else { entry.data.clone() };
+        let method = if entry.deflate || entry.corrupt { 8 } else { 0 };
         let mode = entry.mode.unwrap_or(if entry.name.ends_with('/') { 0o040755 } else { 0o100644 });
         let offset = out.len() as u32;
         let mut common = Vec::new();
@@ -97,6 +101,7 @@ async fn refuses_the_whole_archive_on_any_bad_entry() {
     let cases: Vec<(Vec<Spec>, String)> = vec![
         (vec![file("a", "1"), file("a", "2")], shared.clone()),
         (vec![file("a", "1"), Spec { deflate: true, ..file("a", "2") }], shared.clone()),
+        (vec![file("a", "1"), Spec { corrupt: true, ..file("a", "2") }], shared.clone()),
         (vec![file("a/", ""), file("a", "1")], shared),
         (vec![file("a", "1"), file("a/b", "2")], refused("\"a/b\" clashes with a file of the same name.")),
         (vec![file("a", "1"), file("a/", "")], refused("\"a/\" clashes with a file of the same name.")),
@@ -116,6 +121,8 @@ async fn refuses_the_whole_archive_on_any_bad_entry() {
             broken("too many bytes in the stream. expected 10. got at least 5000"),
         ),
         (many.into(), refused("it has more than 5 entries.")),
+        (vec![Spec { corrupt: true, ..file("b", "x") }], broken("invalid block type")),
+        (vec![Spec { deflate: true, declared: Some(50), ..file("b", "hello") }], broken("not enough bytes in the stream. expected 50. got only 5")),
         (vec![Spec { bad_local: true, ..file("b", "x") }], broken("invalid local file header signature: 0x1")),
     ];
     let dir = temp_dir("orquester-import-zip-");

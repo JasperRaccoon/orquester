@@ -72,23 +72,26 @@ fn description(frontmatter: &Frontmatter) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-/// The first symlink under `dir` (relative), or `None`; never follows one.
-fn first_symlink<'a>(dir: &'a str, rel: &'a str) -> LocalBoxFuture<'a, rt::Result<Option<String>>> {
-    Box::pin(async move {
-        for entry in sorted_entries(dir).await? {
-            let child_rel = child_rel(rel, &entry.name);
-            if entry.is_symbolic_link() {
-                return Ok(Some(child_rel));
-            }
-            if entry.is_directory() {
-                let found = first_symlink(&join(&[dir, &entry.name]), &child_rel).await?;
-                if found.is_some() {
-                    return Ok(found);
-                }
-            }
+/// The first symlink under `dir` (relative), or `None`; never follows one. A loop, not the recursion of TS: a poll of nested futures
+/// takes stack for every level, and a hostile tree is thousands deep.
+async fn first_symlink(dir: &str) -> rt::Result<Option<String>> {
+    let mut levels = vec![(dir.to_owned(), String::new(), sorted_entries(dir).await?.into_iter())];
+    while let Some((dir, rel, entries)) = levels.last_mut() {
+        let Some(entry) = entries.next() else {
+            levels.pop();
+            continue;
+        };
+        let child_rel = child_rel(rel, &entry.name);
+        if entry.is_symbolic_link() {
+            return Ok(Some(child_rel));
         }
-        Ok(None)
-    })
+        if entry.is_directory() {
+            let child = join(&[dir, &entry.name]);
+            let entries = sorted_entries(&child).await?.into_iter();
+            levels.push((child, child_rel, entries));
+        }
+    }
+    Ok(None)
 }
 
 /// The markdown file's frontmatter, or the reason it cannot be imported (the inner `Err`).
@@ -147,7 +150,7 @@ impl Scanner<'_> {
             self.notes.push(format!("Skipped {ref}: its {SKILL_FILE} is {what}."));
             return Ok(());
         }
-        if let Some(link) = first_symlink(dir, "").await? {
+        if let Some(link) = first_symlink(dir).await? {
             self.notes.push(format!("Skipped {ref}: it contains a symlink ({link})."));
             return Ok(());
         }

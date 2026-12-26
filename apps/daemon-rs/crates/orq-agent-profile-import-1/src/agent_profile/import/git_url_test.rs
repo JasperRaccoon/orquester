@@ -32,6 +32,14 @@ fn accepted_forms_and_what_they_clone() {
         ("ssh://git@h/a/tree/b/tree/c", "ssh://git@h/a/tree/b/tree/c", None, None, "c"),
         ("https://h/a%20b/c/tree/m", "https://h/a%20b/c.git", Some("m"), None, "c"),
         ("ssh://H/a", "ssh://H/a", None, None, "a"),
+        ("https://h/a'(!)*/%C3%BC/tree/v1%2F2/x", "https://h/a'(!)*/%C3%BC.git", Some("v1/2"), Some("x"), "ü"),
+        ("https://bücher.de/a/b/tree/m/💥", "https://xn--bcher-kva.de/a/b.git", Some("m"), Some("💥"), "b"),
+        ("https://h/a/b/tree/m/%2e%2e/%2e%2e/x", "https://h/a/b/x", None, None, "x"),
+        ("https://h/a/.git/tree/m", "https://h/a/.git", Some("m"), None, "repository"),
+        ("ssh://a@b@h//x.git//", "ssh://a%40b@h//x.git//", None, None, "x"),
+        ("a.b_c-d@h.x:ünï/b.GIT/", "a.b_c-d@h.x:ünï/b.GIT/", None, None, "b"),
+        ("https:h\\a", "https://h/a", None, None, "a"),
+        ("https://:@h/a", "https://h/a", None, None, "a"),
     ];
     for (url, clone_url, r#ref, sub_path, repo_name) in cases {
         let expected = GitImportSource {
@@ -88,6 +96,12 @@ fn refused_forms_and_why() {
         ("https://github.com/acme/skills/tree/a..b/x", "\"a..b\" is not a branch or tag name that can be cloned."),
         ("git@github.com:-x/y", path_dash),
         ("https://h/-x/y", path_dash),
+        ("https://h/%2Dx/y", path_dash),
+        ("ssh:foo", UNSUPPORTED),
+        ("git@h://a", UNSUPPORTED),
+        ("https://h/a\u{3000}b", spaces),
+        ("https://h/a/b/tree/r%0A", "\"r\n\" is not a branch or tag name that can be cloned."),
+        ("https://h/%ff", "The Git URL's path is not valid."),
         ("https://h/%zz/x", "The Git URL's path is not valid."),
         (&long, "The Git URL is too long."),
     ];
