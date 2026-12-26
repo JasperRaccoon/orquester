@@ -6,6 +6,7 @@ use ThreadMessageRole::{Assistant, Reasoning, User};
 use ThreadSessionStatus::{Ready, Running, Starting, Stopped};
 use orq_api_agent_chat_2::api_pkg::agent_chat::runtime_events::{ApprovalDecision, ProviderRequestKind};
 use orq_api_agent_chat_3::api_pkg::agent_chat::adapter_types::{AccountHomeKind, InteractionMode, RuntimeMode};
+use orq_api_agent_chat_4::api_pkg::agent_chat::lineage::{ThreadLineage, ThreadLineageRelation};
 use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{CheckpointFile, RuntimeSubagentStatus};
 use orq_api_agent_chat_5::api_pkg::agent_chat::domain_events::{
     ThreadApprovalResponseRequestedPayload, ThreadDeletedPayload, ThreadRevertedPayload, ThreadRuntimeModeSetPayload,
@@ -136,6 +137,22 @@ fn the_agent_profile_follows_created_and_switches() {
     // A value no build writes says nothing rather than breaking the thread.
     let unreadable = DomainEventBody::from_parts("thread.meta-updated", Some(json!({ "profileId": 7 })));
     assert_eq!(profile_of(&[created_with("p1"), ev(unreadable)]).as_deref(), Some("p1"));
+}
+
+/// No TS counterpart (its fold parses what it is given): the lineage of an event built in this process reads as the one its log
+/// line decodes to.
+#[test]
+fn a_created_lineage_is_read_not_copied() {
+    let created_with = |lineage: ThreadLineage| {
+        reset();
+        ev(ThreadCreatedPayload { lineage: Some(lineage), ..created_payload() })
+    };
+    let lineage_of = |event: &DomainEvent| head(&fold(std::slice::from_ref(event))).lineage.clone();
+    let good = ThreadLineage::new("parent", ThreadLineageRelation::Fork, "2026-01-01T00:00:00.000Z");
+    let odd = ThreadLineage { delegation_depth: Some(65), source_model: Some("opus".into()), ..good.clone() };
+    assert_eq!(lineage_of(&created_with(odd)), Some(good.clone()), "a field that does not read is dropped on its own");
+    let blank = created_with(ThreadLineage { parent_thread_id: " ".into(), ..good });
+    assert_eq!(lineage_of(&blank), None, "no readable parent: no lineage, and the thread still folds");
 }
 
 /// an event with seq <= the state's is dropped (overlapping replay windows)

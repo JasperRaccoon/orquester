@@ -36,6 +36,7 @@ use super::turns::started_turns;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_agent_chat_1::api_pkg::agent_chat::goal::{GOAL_ACTIVITY_KIND, ThreadGoal, parse_goal_updated_payload};
 use orq_api_agent_chat_4::api_pkg::agent_chat::compaction::is_compaction_activity;
+use orq_api_agent_chat_4::api_pkg::agent_chat::lineage::parse_thread_lineage;
 use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
     Checkpoint, CheckpointStatus, PendingRequests, RuntimeSubagent, ThreadActivityItem, ThreadHead, ThreadItem, ThreadMessageItem,
     ThreadMessageRole, ThreadSessionState, ThreadSessionStatus, ThreadSnapshotPayload, Turn, TurnState,
@@ -1015,8 +1016,9 @@ fn created_head(event: &DomainEvent, payload: &ThreadCreatedPayload) -> ThreadHe
         auto_continues: None,
         resume_goal_after_restart: false,
         goal_held_for_handover: false,
-        // Lineage (spec 2026-10-14 §6) is additive: one that does not read is no lineage, which decoding the payload applied.
-        lineage: payload.lineage.clone(),
+        // Lineage (spec 2026-10-14 §6) is additive: one that does not read is no lineage, never an unreadable thread. Read here
+        // too, not only by the decoder: an event the host just built must fold to the head its own log line will.
+        lineage: payload.lineage.as_ref().and_then(|lineage| parse_thread_lineage(&serde_json::to_value(lineage).unwrap_or(Value::Null))),
         fork_strategy: None,
         // Agent Profiles: additive too; anything but a non-empty string is Global.
         profile_id: profile_id_of(payload.profile_id.as_deref()).flatten().map(str::to_owned),
