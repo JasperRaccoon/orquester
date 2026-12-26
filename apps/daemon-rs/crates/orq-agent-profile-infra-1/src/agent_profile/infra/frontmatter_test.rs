@@ -66,3 +66,15 @@ async fn yaml_1_1_reads_as_js_yaml_3_and_quotes_what_it_would_misread() {
     assert_eq!(written, "---\nday: \"2024-01-01\"\n\"n\": \"1:30\"\n---\nb");
     assert_eq!(parse_markdown_document(&written, FrontmatterYamlOptions::V1_1).unwrap(), strings);
 }
+
+/// What Node answers for the edges the TS suite leaves out: other line terminators, integer-like keys, a block that is no plain mapping.
+#[rt::test]
+async fn reads_the_edges_as_node_does() {
+    assert_eq!(parse("---\na: x\n---\rrest"), document(&[("a", "x")], "\rrest", true));
+    assert_eq!(parse("---\na: |\n ---\n---\u{2028}x"), document(&[("a", "---\n")], "\u{2028}x", true));
+    assert_eq!(parse(" ---\na: 1\n---"), document(&[], " ---\na: 1\n---", false));
+    assert_eq!(serialize(&parse("---\nb: x\n7: y\n---\n").frontmatter, "q"), "---\n\"7\": y\nb: x\n---\nq");
+    let message = |text: &str| parse_markdown_document(text, FrontmatterYamlOptions::default()).unwrap_err().message().to_owned();
+    assert_eq!(message("---\na: 1\na: 2\n---\n"), "Invalid YAML frontmatter: Map keys must be unique at line 2, column 1:\n\na: 1\na: 2\n^\n");
+    assert_eq!(message("---\n3\n---\n"), "Invalid YAML frontmatter: it must be a mapping of keys to values.");
+}

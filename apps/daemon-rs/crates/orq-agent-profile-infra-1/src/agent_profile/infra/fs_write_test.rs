@@ -175,6 +175,27 @@ async fn a_verified_write_of_a_new_file_that_fails_removes_it_again() {
     assert_eq!(path_kind(&target).await.unwrap(), None);
 }
 
+/// Not in the TS suite: the error says when the previous version could not be put back either.
+#[rt::test]
+async fn a_failed_rollback_is_named_in_the_error() {
+    let s = Scratch::new().await;
+    let target = s.join("cfg");
+    put(&target, "v1").await;
+    let backups = s.join("backups/claude");
+    let removed = backups.clone();
+    let opts = s.opts.verified(move |_| {
+        fs::sync::rm(&removed, fs::RmOptions::RECURSIVE_FORCE)?;
+        Err(rt::Error::new("bad"))
+    });
+    let error = write_profile_file_verified(&target, "v2", &opts).await.unwrap_err();
+    assert_eq!(
+        error.message(),
+        format!(
+            "{target} no longer parsed after the write and was restored (bad; putting the previous version back also failed: Backup {backups}/20260928T000000000Z-cfg no longer exists.)."
+        )
+    );
+}
+
 /// removeProfilePath backs up and deletes files and trees; a symlink loses only the link
 #[rt::test]
 async fn remove_profile_path_backs_up_and_deletes_files_and_trees_a_symlink_loses_only_the_link() {

@@ -1,9 +1,12 @@
 //! Port of apps/daemon/src/agent-profile/infra/markdown-items.test.ts
-use super::{MarkdownItemDraft, MarkdownWriteOptions, ScanCommandsOptions, read_skill_files, scan_commands, scan_skills, write_skill};
+use super::{
+    MarkdownItemDraft, MarkdownWriteOptions, ScanCommandsOptions, read_skill_files, scan_commands, scan_skills, write_command, write_skill,
+};
 use crate::agent_profile::infra::backups::{ProfileBackups, ProfileBackupsOptions};
-use crate::agent_profile::infra::frontmatter::Frontmatter;
+use crate::agent_profile::infra::frontmatter::{Frontmatter, FrontmatterYaml};
+use orq_api_5::api_pkg::MarkdownDocumentDraft;
 use rt::fs::{self, MkdirOptions};
-use rt::testing::temp_dir;
+use rt::testing::{TempDir, temp_dir};
 use std::rc::Rc;
 
 /// scanSkills lists skill dirs, follows and marks symlinks, tolerates broken ones
@@ -104,4 +107,56 @@ async fn write_skill_refuses_to_merge_into_a_broken_file_without_changing_its_by
     let error = write_skill(&root.join("skills"), draft, &MarkdownWriteOptions::new(backups, "claude")).await.unwrap_err();
     assert_eq!(error.code(), Some("CONFIG_UNREADABLE"));
     assert_eq!(fs::read_file_to_string(&file).await.unwrap(), "---\nname: [\n---\n", "left untouched");
+}
+
+fn write_options(root: &TempDir) -> MarkdownWriteOptions {
+    MarkdownWriteOptions::new(Rc::new(ProfileBackups::new(ProfileBackupsOptions { dir: root.join("backups"), now: None })), "claude")
+}
+fn draft(name: &str, frontmatter: &str, body: &str) -> MarkdownDocumentDraft {
+    let frontmatter = rt::json::parse(frontmatter).unwrap().as_object().unwrap().clone();
+    MarkdownDocumentDraft { name: name.to_owned(), frontmatter, body: body.to_owned() }
+}
+
+/// Not in the TS suite; the texts are what the TS `writeSkill` writes.
+#[rt::test]
+async fn write_skill_puts_the_name_first_in_a_new_file_and_merges_into_an_old_one() {
+    let root = temp_dir("orquester-profile-md-");
+    let (skills, options) = (root.join("skills"), write_options(&root));
+    let new = draft("new-one", r#"{"description":"Review: it","2":"two","gone":null,"__proto__":{"x":1}}"#, "b\n");
+    let written = write_skill(&skills, new, &options).await.unwrap();
+    assert_eq!((written.path.as_str(), written.backup), (root.join("skills/new-one/SKILL.md").as_str(), None));
+    assert_eq!(fs::read_file_to_string(&written.path).await.unwrap(), "---\n\"2\": two\nname: new-one\ndescription: \"Review: it\"\n---\nb\n");
+
+    let on_disk = "\u{feff}---\r\ndescription: d\r\nname: other\r\nkeep: &a [1, 2]\r\nalso: *a\r\ndrop: 1\r\nday: 2024-01-01\r\n---\r\nold";
+    let file = root.write("skills/old/SKILL.md", on_disk);
+    let edit = draft("old", r#"{"drop":null,"description":"new","extra":{"a":1.5,"b":[true,"yes","1"]}}"#, "---\nx\n");
+    let backup = write_skill(&skills, edit, &options).await.unwrap().backup.unwrap();
+    assert_eq!(fs::read_file_to_string(&backup).await.unwrap(), on_disk);
+    assert_eq!(
+        fs::read_file_to_string(&file).await.unwrap(),
+        "---\ndescription: new\nname: old\nkeep: &a1\n  - 1\n  - 2\nalso: *a1\nday: 2024-01-01\nextra:\n  a: 1.5\n  b:\n    - true\n    - yes\n    - \"1\"\n---\n---\nx\n"
+    );
+    write_skill(&skills, draft("old", "{}", "z"), &options.with_merge_existing(false)).await.unwrap();
+    assert_eq!(fs::read_file_to_string(&file).await.unwrap(), "---\nname: old\n---\nz");
+}
+
+/// Not in the TS suite; the texts are what the TS `writeCommand` writes.
+#[rt::test]
+async fn write_command_writes_one_folder_deep_and_quotes_for_yaml_1_1() {
+    let root = temp_dir("orquester-profile-md-");
+    let (commands, options) = (root.join("c"), write_options(&root).with_yaml(FrontmatterYaml::V1_1));
+    let created = write_command(&commands, draft("git/pr", r#"{"day":"2024-01-01","on":"yes","n":"1:30"}"#, "go"), &options).await.unwrap();
+    assert_eq!(created.path, root.join("c/git/pr.md"));
+    let text = fs::read_file_to_string(&created.path).await.unwrap();
+    assert_eq!(text, "---\nday: \"2024-01-01\"\n\"on\": \"yes\"\n\"n\": \"1:30\"\n---\ngo");
+    write_command(&commands, draft("git/pr", r#"{"n":null,"day":null,"on":null}"#, "---\nq"), &options).await.unwrap();
+    assert_eq!(fs::read_file_to_string(&created.path).await.unwrap(), "---\n---\n---\nq");
+
+    for name in ["Bad", "a/b/c", "..", "a b"] {
+        let error = write_command(&commands, draft(name, "{}", ""), &options).await.unwrap_err();
+        let expected = format!(
+            "\"{name}\" is not a valid command name: use lowercase letters, digits and single hyphens, with at most one \"/\" folder level."
+        );
+        assert_eq!((error.code(), error.message()), (Some("INVALID_NAME"), expected.as_str()));
+    }
 }

@@ -140,9 +140,11 @@ pub fn serialize_markdown_document(frontmatter: &Frontmatter, body: &str, option
 pub fn merge_frontmatter(existing: &Frontmatter, draft: &Frontmatter) -> Frontmatter {
     let mut merged = existing.clone();
     for (key, value) in draft {
+        // `merged["__proto__"] = value` sets the prototype of an object without such a key of its own: nothing to write.
+        let sets_prototype = key == "__proto__" && !merged.contains_key(key);
         if value.is_null() {
             merged.shift_remove(key);
-        } else if !value.is_undefined() {
+        } else if !value.is_undefined() && !sets_prototype {
             merged.insert(key.clone(), value.clone());
         }
     }
