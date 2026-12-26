@@ -556,6 +556,32 @@ async fn inject_takes_its_turn() {
     assert!(asked.get());
 }
 
+/// What a handler set going without a wait for it ends before whoever asked goes on, as `process.nextTick` has it: a cancelled run is
+/// over in the next answer.
+#[rt::test]
+async fn inject_answers_after_what_the_handler_set_going() {
+    let (app, hops) = (Fastify::default(), Rc::new(Cell::new(0)));
+    let done = hops.clone();
+    app.post("/cancel", move |_, _| {
+        let done = done.clone();
+        rt::spawn(async move {
+            for _ in 0..12 {
+                rt::promise::after_microtasks(1).await;
+                done.set(done.get() + 1);
+            }
+        })
+        .detach();
+        async { Ok("cancelled") }
+    });
+    app.ready().await.unwrap();
+    // A task among the others: the test's own future waits for all of them anyway.
+    let seen = rt::spawn(async move {
+        app.inject(Inject::post("/cancel")).await.unwrap();
+        hops.get()
+    });
+    assert_eq!(seen.await, 12);
+}
+
 #[rt::test]
 async fn inject_says_who_asks() {
     let (say, app) = (Say::default(), Fastify::default());

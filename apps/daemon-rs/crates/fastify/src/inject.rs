@@ -376,28 +376,38 @@ async fn run(dispatch: impl Fn(&IncomingMessage, &ServerResponse) + 'static, opt
         }
     });
 
-    let (raw, finished) = ((req.clone(), res.clone()), answer.clone());
+    let called = Rc::new(Cell::new(false));
+    let (raw, finished, first) = ((req.clone(), res.clone()), answer.clone(), called.clone());
     res.once_finish(move || {
         let response = collect(raw.clone(), chunks.take());
-        let done = finished.clone();
-        next_tick(move || {
-            done.resolve(Ok(response));
-        });
+        if !first.replace(true) {
+            answer_later(&finished, Ok(response));
+        }
     });
-    let failed = answer.clone();
+    let (failed, first) = (answer.clone(), called.clone());
     res.once_error(move |e| {
-        failed.resolve(Err(e.clone()));
+        if !first.replace(true) {
+            answer_later(&failed, Err(e.clone()));
+        }
     });
     let failed = answer.clone();
     res.once_close(move || {
-        // After `finish` it has its answer already, or in the next moment.
-        let failed = failed.clone();
-        next_tick(move || {
-            failed.resolve(Err(Error::new("response destroyed before completion")));
-        });
+        if !called.replace(true) {
+            answer_later(&failed, Err(Error::new("response destroyed before completion")));
+        }
     });
     dispatch(&req, &res);
     Ok(())
+}
+
+/// `process.nextTick(() => onEnd(…))`: what the handler set going, and needs no socket, file or timer, ends before whoever asked goes on.
+fn answer_later(answer: &Deferred<Result<InjectResponse>>, response: Result<InjectResponse>) {
+    let answer = answer.clone();
+    spawn(async move {
+        promise::after_microtasks(24).await;
+        answer.resolve(response);
+    })
+    .detach();
 }
 
 /// `generatePayload`.
