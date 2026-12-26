@@ -20,6 +20,7 @@ pub(crate) enum Text {
     Latin1,
 }
 type Done = Option<Callback>;
+type Tap = Rc<dyn Fn(&Bytes)>;
 
 /// `outgoingData += …`, for the server that counts what waits.
 type OnPending = Rc<dyn Fn(i64)>;
@@ -77,6 +78,8 @@ pub(crate) struct Out {
     pub sent100: Cell<bool>,
     pub expect_continue: Cell<bool>,
     pub req: RefCell<Option<IncomingMessage>>,
+    /// Where `inject` keeps the body.
+    pub tap: RefCell<Option<Tap>>,
     // A client's request.
     pub client: RefCell<Option<Rc<crate::client::Part>>>,
 }
@@ -258,6 +261,7 @@ impl OutgoingMessage {
             sent100: Cell::new(false),
             expect_continue: Cell::new(false),
             req: RefCell::default(),
+            tap: RefCell::default(),
             client: RefCell::default(),
         });
         let w = Writable::legacy(Rc::new(Hook(o.clone())));
@@ -288,6 +292,10 @@ impl OutgoingMessage {
     /// `message.headersSent`.
     pub fn headers_sent(&self) -> bool {
         self.o.header.borrow().is_some()
+    }
+    /// `message._header`: the head as it goes on the wire, once made.
+    pub fn head_text(&self) -> Option<Rc<str>> {
+        self.o.header.borrow().clone()
     }
     pub(crate) fn header_was_sent(&self) -> bool {
         self.o.header_sent.get()
@@ -510,6 +518,13 @@ impl OutgoingMessage {
         }
     }
     fn end_or_fail(&self, chunk: Option<(Bytes, Text)>, done: Done) {
+        let mut chunk = chunk;
+        // `light-my-request` ends with a `write` first, so the head never knows the length.
+        if self.o.tap.borrow().is_some()
+            && let Some((data, text)) = chunk.take()
+        {
+            self.write_or_fail(data, text, None);
+        }
         if let Err(e) = self.end_now(chunk, done) {
             self.destroy_now(Some(e));
         }
@@ -734,6 +749,10 @@ impl OutgoingMessage {
             return Ok(false);
         }
         let len = chunk.len();
+        let tap = o.tap.borrow().clone();
+        if let Some(tap) = tap {
+            tap(&chunk);
+        }
         if o.strict_length.get() {
             let total = o.bytes_written.get() + len;
             let want = o.content_length.get().unwrap_or(0.0);

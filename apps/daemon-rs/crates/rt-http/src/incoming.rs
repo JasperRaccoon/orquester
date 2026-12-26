@@ -148,6 +148,8 @@ impl IncomingMessage {
         i.version.set(init.http_version);
         *i.method.borrow_mut() = Some(init.method);
         *i.url.borrow_mut() = init.url;
+        let raw = init.headers.iter().flat_map(|(k, v)| v.values().flat_map(|v| [k.to_string(), v.to_string()]));
+        *i.raw_headers.borrow_mut() = Rc::new(raw.collect());
         *i.headers.borrow_mut() = Some(Rc::new(init.headers));
         Self { body, i }
     }

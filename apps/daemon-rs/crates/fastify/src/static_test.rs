@@ -1,0 +1,147 @@
+//! The files of `tests/golden/static.json`, sent as `@fastify/static` sent them.
+use crate::golden_test::exchange;
+use crate::*;
+use rt::fs::sync as fs;
+use rt::testing::temp_dir;
+use serde::Deserialize;
+use serde_json::json;
+use std::rc::Rc;
+
+#[derive(Deserialize)]
+struct Golden {
+    at: f64,
+    tree: indexmap::IndexMap<String, String>,
+    setups: indexmap::IndexMap<String, Setup>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Setup {
+    roots: Vec<String>,
+    accept_ranges: Option<bool>,
+    cache_control: Option<bool>,
+    etag: Option<bool>,
+    last_modified: Option<bool>,
+    dotfiles: Option<String>,
+    prefix: Option<String>,
+    redirect: Option<bool>,
+    max_age: Option<i64>,
+    immutable: Option<bool>,
+    extensions: Option<Vec<String>>,
+    index: Option<Vec<String>>,
+    pre_compressed: Option<bool>,
+    wildcard: Option<bool>,
+    allowed: Option<bool>,
+    headers: Option<bool>,
+    page: Option<bool>,
+    wire: Vec<Wire>,
+}
+#[derive(Deserialize)]
+struct Wire {
+    send: String,
+    got: String,
+}
+
+async fn run(name: &str) {
+    let mut golden: Golden = serde_json::from_str(include_str!("../tests/golden/static.json")).unwrap();
+    let setup = golden.setups.shift_remove(name).unwrap();
+    let dir = temp_dir("static");
+    let root = dir.path().to_string();
+    for (file, text) in &golden.tree {
+        let file = dir.write(file, text);
+        fs::utimes(&file, golden.at, golden.at).unwrap();
+    }
+    fs::symlink("../outside.txt", &format!("{root}/live/link.txt")).unwrap();
+
+    let app = Fastify::default();
+    let roots: Vec<String> = setup.roots.iter().map(|r| format!("{root}/{r}")).collect();
+    let second = roots.get(1).cloned();
+    let send = SendOptions {
+        accept_ranges: setup.accept_ranges.unwrap_or(true),
+        cache_control: setup.cache_control.unwrap_or(true),
+        etag: setup.etag.unwrap_or(true),
+        last_modified: setup.last_modified.unwrap_or(true),
+        dotfiles: match setup.dotfiles.as_deref() {
+            Some("deny") => Dotfiles::Deny,
+            Some("ignore") => Dotfiles::Ignore,
+            _ => Dotfiles::Allow,
+        },
+        extensions: setup.extensions.unwrap_or_default(),
+        immutable: setup.immutable.unwrap_or(false),
+        index: setup.index.unwrap_or(vec!["index.html".into()]),
+        max_age: setup.max_age.unwrap_or(0),
+    };
+    app.register_static(StaticOptions {
+        root: roots,
+        prefix: setup.prefix.unwrap_or("/".into()),
+        redirect: setup.redirect.unwrap_or(false),
+        wildcard: setup.wildcard.unwrap_or(true),
+        pre_compressed: setup.pre_compressed.unwrap_or(false),
+        allowed_path: setup.allowed.map(|_| Rc::new(move |path: &str, r: &str, _: &Request| Some(r) != second.as_deref() || path.starts_with("/assets/")) as _),
+        set_headers: setup.headers.map(|_| {
+            Rc::new(|res: &Reply, path: &str, _: &rt::fs::Stats| {
+                if path.contains("/assets/") {
+                    res.header("cache-control", "immutable");
+                }
+            }) as _
+        }),
+        send,
+        ..Default::default()
+    });
+    if setup.page.is_some() {
+        app.set_not_found_handler(|request, reply| async move {
+            if request.method() != "GET" || request.url().starts_with("/secret") {
+                return reply.code(404).send(json!({ "code": "NOT_FOUND" }));
+            }
+            reply.send_file("index.html")
+        });
+    }
+    app.listen((0, "127.0.0.1")).await.unwrap();
+    fs::write_file(&format!("{root}/live/later.txt"), "later").unwrap();
+    let mut failures = vec![];
+    for w in setup.wire {
+        let got = exchange(app.server().port(), &w.send).await.replace(&root, "ROOT");
+        if got != w.got {
+            failures.push(format!("{:?}\n  want {:?}\n  got  {got:?}", w.send, w.got));
+        }
+    }
+    app.close().await.unwrap();
+    assert!(failures.is_empty(), "{} differ:\n{}", failures.len(), failures.join("\n"));
+}
+
+#[rt::test]
+async fn files_ranges_and_conditions() {
+    run("plain").await;
+}
+#[rt::test]
+async fn a_second_root_and_a_page_for_the_rest() {
+    run("fallback").await;
+}
+#[rt::test]
+async fn a_prefix_redirects_and_dotfiles() {
+    run("options").await;
+}
+#[rt::test]
+async fn without_its_headers() {
+    run("off").await;
+}
+#[rt::test]
+async fn compressed_files() {
+    run("compressed").await;
+}
+#[rt::test]
+async fn a_route_for_each_file() {
+    run("listed").await;
+}
+#[rt::test]
+async fn a_root_must_be_an_absolute_directory() {
+    for (root, message) in [
+        (vec![], "\"root\" option is required"),
+        (vec!["x".to_string()], "\"root\" option must be an absolute path"),
+        (vec!["/a".into(), "/a".into()], "\"root\" option array contains one or more duplicate paths"),
+        (vec!["/dev/null".into()], "\"root\" option must point to a directory"),
+    ] {
+        let app = Fastify::default();
+        app.register_static(StaticOptions { root, ..Default::default() });
+        assert_eq!(app.ready().await.unwrap_err().message(), message);
+    }
+}

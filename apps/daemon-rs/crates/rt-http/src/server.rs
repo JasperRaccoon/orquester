@@ -64,6 +64,25 @@ impl ServerResponse {
     pub(crate) fn from_message(m: OutgoingMessage) -> Self {
         Self(m)
     }
+    /// A response no connection carries (`light-my-request`): `on_write` gets every chunk of the body, also one HTTP
+    /// would not send. `finish` and `close` come as on a socket.
+    pub fn in_memory(req: &IncomingMessage, on_write: impl Fn(&Bytes) + 'static) -> Self {
+        let this = Self::new(req);
+        *this.0.o.tap.borrow_mut() = Some(Rc::new(on_write));
+        let o = Rc::downgrade(&this.0.o);
+        *this.0.o.on_done.borrow_mut() = Some(Box::new(move || {
+            next_tick(move || {
+                if let Some(m) = o.upgrade().as_ref().and_then(OutgoingMessage::of) {
+                    m.emit_close(true);
+                }
+            })
+        }));
+        // The headers of `writeHead` show in `getHeaders()`.
+        this.0.o.out_headers.borrow_mut().get_or_insert_default();
+        // A new socket has no response yet.
+        let _ = this.assign_socket(Socket::mock("127.0.0.1"));
+        this
+    }
     /// `a === b`.
     pub fn is_same(&self, other: &ServerResponse) -> bool {
         self.0.is_same(&other.0)
