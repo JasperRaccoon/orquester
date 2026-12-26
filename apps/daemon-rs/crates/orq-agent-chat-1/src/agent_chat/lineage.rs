@@ -202,13 +202,19 @@ impl ReceiverGate {
         let missing = |key: &str| rt::Error::type_error(format!("Cannot read properties of undefined (reading '{key}')"));
         let pending = json::get_object(thread, &["pending"]).ok_or_else(|| missing("approvals"))?;
         let session = json::get_object(thread, &["head", "session"]).ok_or_else(|| missing("status"))?;
-        let recent_turns = json::get_array(thread, &["recentTurns"]).ok_or_else(|| missing("at"))?;
-        let some = |key: &str| pending.get(key).and_then(Value::as_array).is_some_and(|list| !list.is_empty());
+        let list = |key: &str| pending.get(key).and_then(Value::as_array).ok_or_else(|| missing("length"));
+        let has_active_turn = has_active_turn(thread);
+        // As in TS, the turns are only looked at when none is active: until then their absence says nothing.
+        let last_turn_open = match json::get_array(thread, &["recentTurns"]) {
+            Some(turns) => turns.last().is_some_and(|turn| !is_settled(turn)),
+            None if has_active_turn => false,
+            None => return Err(missing("at")),
+        };
         Ok(Self {
-            waits_on_user: some("approvals") || some("userInputs"),
+            waits_on_user: !list("approvals")?.is_empty() || !list("userInputs")?.is_empty(),
             status: session.get("status").and_then(Value::as_str).and_then(ThreadSessionStatus::from_name),
-            has_active_turn: has_active_turn(thread),
-            last_turn_open: recent_turns.last().is_some_and(|turn| !is_settled(turn)),
+            has_active_turn,
+            last_turn_open,
         })
     }
 

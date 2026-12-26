@@ -36,6 +36,8 @@ fn tab(id: &str, link: Option<(&str, &str)>, extra: Value) -> SessionSummary {
 struct Daemon {
     sessions: RefCell<IndexMap<String, SessionSummary>>,
     interrupts: RefCell<Vec<(String, Value)>>,
+    /// What an interrupt answers; the host takes it when `None`.
+    refusal: RefCell<Option<rt::Result<DaemonResponse>>>,
 }
 impl LineageSessions for Daemon {
     fn get(&self, id: &str) -> Option<SessionSummary> {
@@ -53,6 +55,9 @@ impl DaemonApi for Daemon {
         let id = found.str(1);
         if method == DaemonMethod::Post {
             self.interrupts.borrow_mut().push((id.into(), opts.body.unwrap()));
+            if let Some(refusal) = self.refusal.borrow().clone() {
+                return refusal;
+            }
             return Ok(DaemonResponse { status: 200, body: json!({ "seq": 1 }) });
         }
         let Some(summary) = self.get(id) else { return not_found };
@@ -85,18 +90,31 @@ struct World {
     cascade: Rc<DelegateStopCascade>,
     daemon: Rc<Daemon>,
     now: Rc<Cell<i64>>,
+    lines: Rc<Lines>,
+}
+/// What the cascade logged.
+#[derive(Default)]
+struct Lines(RefCell<Vec<String>>);
+impl Logger for Lines {
+    fn info(&self, line: &str) {
+        self.0.borrow_mut().push(line.into());
+    }
+    fn warn(&self, line: &str) {
+        self.0.borrow_mut().push(line.into());
+    }
 }
 fn world(tabs: Vec<SessionSummary>) -> World {
     let sessions = tabs.into_iter().map(|tab| (tab.id.clone(), tab)).collect();
-    let daemon = Rc::new(Daemon { sessions: RefCell::new(sessions), interrupts: RefCell::default() });
+    let daemon = Rc::new(Daemon { sessions: RefCell::new(sessions), interrupts: RefCell::default(), refusal: RefCell::default() });
     let now = Rc::new(Cell::new(1_000_000));
-    let clock = now.clone();
+    let (clock, lines) = (now.clone(), Rc::new(Lines::default()));
     let cascade = DelegateStopCascade::new(DelegateStopCascadeOptions {
         now: Some(Rc::new(move || clock.get())),
+        logger: Some(lines.clone()),
         ..DelegateStopCascadeOptions::new(daemon.clone())
     });
     cascade.attach_api(daemon.clone());
-    World { cascade, daemon, now }
+    World { cascade, daemon, now, lines }
 }
 impl World {
     /// The command route accepted `command`, and all it starts.
@@ -318,4 +336,29 @@ async fn does_nothing_before_the_daemons_api_is_bound_or_once_stopped() {
     unbound.command_accepted("root", DelegateStopCommand::Interrupt, &json!({ "commandId": "x" }));
     unbound.when_idle().await;
     assert_eq!(bound.count(), 0);
+}
+
+// What TS leaves uncovered: the log lines, and that a refused interrupt is tried again by the next stop.
+
+#[rt::test]
+async fn a_refused_interrupt_is_said_and_not_remembered_as_done() {
+    let w = world(vec![tab("root", None, running()), tab("a", Some(("root", "delegate")), running())]);
+    let refused = |status, body| Some(Ok(DaemonResponse { status, body }));
+    let line = "[delegates] a delegated chat refused the cascaded interrupt";
+    w.daemon.refusal.replace(refused(409, json!({ "error": { "code": "COMMAND_REJECTED" } })));
+    w.interrupt("root", json!({ "commandId": "1" })).await;
+    w.daemon.refusal.replace(refused(404, Value::Null));
+    w.interrupt("root", json!({ "commandId": "2" })).await;
+    w.daemon.refusal.replace(Some(Err(rt::Error::new("socket hang up"))));
+    w.interrupt("root", json!({ "commandId": "3" })).await;
+    w.daemon.refusal.take();
+    w.interrupt("root", json!({ "commandId": "4" })).await;
+    w.interrupt("root", json!({ "commandId": "5" })).await;
+    assert_eq!(w.count(), 4, "a taken one is remembered, a refused one is not");
+    let lines = w.lines.0.borrow();
+    assert_eq!(lines[0], format!("{line} {{ sessionId: 'a', status: 409, code: 'COMMAND_REJECTED' }}"));
+    assert_eq!(lines[1], format!("{line} {{ sessionId: 'a', status: 404, code: undefined }}"));
+    assert!(lines[2].starts_with("[delegates] a delegated chat could not be interrupted {"), "{}", lines[2]);
+    assert!(lines[2].contains("socket hang up"));
+    assert_eq!(lines[3..], ["[delegates] interrupting root interrupted 1 delegated chat"]);
 }

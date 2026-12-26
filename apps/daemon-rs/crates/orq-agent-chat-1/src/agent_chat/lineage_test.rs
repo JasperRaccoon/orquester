@@ -826,17 +826,23 @@ fn message(id: &str) -> MergeOutboxEntry {
 struct Router {
     log: RefCell<Vec<String>>,
     veto: RefCell<Option<PostVeto>>,
+    /// Its own record cannot be written.
+    fails: Cell<bool>,
+}
+impl Router {
+    fn heard(&self, line: String) -> rt::Result<()> {
+        self.log.borrow_mut().push(line);
+        if self.fails.get() { Err(rt::Error::new("disk full")) } else { Ok(()) }
+    }
 }
 #[async_trait(?Send)]
 impl DeliveryListener for Router {
     fn attach_api(&self, _api: Rc<dyn DaemonApi>) {}
     async fn posted(&self, entry: &MergeOutboxEntry, command_id: &str, seq: i64) -> rt::Result<()> {
-        self.log.borrow_mut().push(format!("posted {} {command_id} {seq}", entry.merge_id));
-        Ok(())
+        self.heard(format!("posted {} {command_id} {seq}", entry.merge_id))
     }
     async fn discarded(&self, entry: &MergeOutboxEntry, by_session_id: &str) -> rt::Result<()> {
-        self.log.borrow_mut().push(format!("discarded {} {by_session_id}", entry.merge_id));
-        Ok(())
+        self.heard(format!("discarded {} {by_session_id}", entry.merge_id))
     }
     async fn stop(&self) -> rt::Result<()> {
         Ok(())
@@ -898,5 +904,88 @@ async fn a_vetoed_entry_is_held_until_the_user_delivers_it_or_dropped() {
     s.service.kick("parent");
     s.service.when_idle().await;
     assert_eq!(s.world.command_ids(), ["m1", "m3"]);
+    s.cleanup().await;
+}
+
+#[rt::test]
+async fn a_router_that_fails_to_record_holds_up_neither_a_delivery_nor_a_discard() {
+    let s = busy().await;
+    let router = Rc::new(Router::default());
+    router.fails.set(true);
+    s.service.set_delivery_listener(router.clone());
+    assert_eq!(s.service.enqueue(message("m1")).await.unwrap(), EnqueueOutcome::Sent { seq: 9 });
+    s.merge(json!({ "commandId": "m2" })).await.unwrap();
+    s.service.act_on_merge("parent", "m2", &json!({ "action": "discard" })).await.unwrap();
+    assert_eq!(*router.log.borrow(), ["posted m1 m1 9", "discarded m2 parent"]);
+    assert_eq!(s.service.pending(), []);
+    assert_eq!(s.disk().await["entries"], json!([]));
+    s.cleanup().await;
+}
+
+#[rt::test]
+async fn a_refused_reply_stays_failed_and_a_held_one_waits_for_the_user() {
+    let s = idle().await;
+    let reply = |id: &str| MergeOutboxEntry { kind: Some(MergeOutboxEntryKind::Reply), ..message(id) };
+    s.world.refuse(400, "INVALID_COMMAND", "no");
+    assert_eq!(s.service.enqueue(reply("r1")).await.unwrap(), EnqueueOutcome::Queued);
+    let failed = s.only_pending();
+    assert_eq!((state_of(&failed), failed.error.as_deref()), (("failed", 1), Some("no")));
+    assert_eq!(s.world.body(0)["ifIdle"], true, "a reply that may not steer asks for an idle chat");
+    s.service.drop_entry("r1").await;
+    assert_eq!(s.service.pending(), []);
+
+    s.world.set_turn_status(200);
+    s.world.set_thread("parent", snapshot(true));
+    s.service.enqueue(reply("r2")).await.unwrap();
+    s.service.hold("r2", &"x".repeat(2_001)).await;
+    let held = s.only_pending();
+    assert_eq!((state_of(&held), held.held, held.error.as_deref().map(str::len)), (("failed", 0), true, Some(2_000)));
+    s.world.parent_idle(json!({ "title": "Parent" }));
+    s.touched().await;
+    assert_eq!(s.world.command_ids(), ["r1"], "never at the next idle point");
+    // Deliver now does not get past an open question; the message stays.
+    s.world.set_session("parent", json!({ "title": "Parent", "hasPendingUserInput": true }));
+    let deliver = json!({ "action": "deliver" });
+    refused(s.service.act_on_merge("parent", "r2", &deliver).await, LineageErrorCode::TargetBusy, "stays queued");
+    s.world.parent_idle(json!({ "title": "Parent" }));
+    s.service.act_on_merge("parent", "r2", &deliver).await.unwrap();
+    assert_eq!(s.world.last_body()["ifReady"], true);
+    assert_eq!(s.service.pending(), []);
+    s.cleanup().await;
+}
+
+/// A head is read as far as the answer needs it, as TS reads it.
+#[test]
+fn a_head_without_its_turns_still_takes_a_steer() {
+    let tab = summary("p", json!({}));
+    let head = |status: &str, active: Value| {
+        json!({ "head": { "session": { "status": status, "activeTurnId": active } }, "pending": { "approvals": [], "userInputs": [] } })
+    };
+    let steered = ReceiverGate::read(&head("running", json!("t2"))).unwrap();
+    assert!(steered.accepts(&tab, true));
+    assert!(!steered.accepts(&tab, false));
+    assert!(ReceiverGate::read(&head("ready", Value::Null)).is_err());
+    let mut idle = head("a newer status", Value::Null);
+    idle["recentTurns"] = json!([{ "state": "completed" }]);
+    assert!(ReceiverGate::read(&idle).unwrap().accepts(&tab, false));
+    idle["pending"] = json!({ "approvals": [] });
+    assert!(ReceiverGate::read(&idle).is_err(), "what the chat waits on is unknown");
+}
+
+#[rt::test(paused)]
+async fn the_safety_recheck_delivers_without_an_event_and_ends_with_the_queue() {
+    let s = busy().await;
+    let service = LineageService::new(LineageServiceOptions { recheck_ms: Some(30_000), ..s.opts.clone() });
+    service.attach_api(s.world.clone());
+    service.merge_back("child", &json!({ "commandId": "m1" })).await.unwrap();
+    service.when_idle().await;
+    // The parent goes idle, and no event says so.
+    s.world.parent_idle(json!({ "title": "Parent" }));
+    rt::time::sleep(30_001).await;
+    service.when_idle().await;
+    assert_eq!(s.world.command_ids(), ["m1"]);
+    rt::time::sleep(30_001).await;
+    assert!(service.recheck.borrow().is_none(), "nothing left to look at");
+    service.stop().await.unwrap();
     s.cleanup().await;
 }

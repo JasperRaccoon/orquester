@@ -240,3 +240,47 @@ async fn a_fifo_in_an_images_place_never_blocks_the_open() {
     // Without O_NONBLOCK the open waits for a writer forever (and holds a pool thread).
     assert!(open_inside_root(&fifo, project.path()).await.is_none(), "not a regular file");
 }
+
+// What TS leaves uncovered: which references count as local images, and how far the SVG sniffing reads.
+
+#[test]
+fn only_whole_quoted_absolute_paths_and_unquoted_urls_are_local_images() {
+    let found = |html: &str| find_local_images(html).into_iter().map(|image| image.path.to_owned()).collect::<Vec<_>>();
+    let table: [(&str, &[&str]); 6] = [
+        ("😀<img src=\"/a/😀 b.PNG\">", &["/a/😀 b.PNG"]),
+        ("'/it\"s.jpg' `/x.svg`", &["/it\"s.jpg", "/x.svg"]),
+        ("\"//cdn/x.png\" \"rel/x.png\" \"https://h/x.png\"", &[]),
+        ("URL( C:/a.gif ) url(/a b.png) url(/a.webp)", &["C:/a.gif", "/a.webp"]),
+        (r#""C:\\a\\b.ico""#, &[r"C:\\a\\b.ico"]),
+        ("\"/a\n.png\" \"/a.png?x\" \"/a.png.bmp\"", &["/a.png.bmp"]),
+    ];
+    for (html, paths) in table {
+        assert_eq!(found(html), paths, "{html}");
+    }
+    assert_eq!(file_path_for(r"C:\\a\\b.ico"), r"C:\a\b.ico");
+    assert_eq!(file_path_for(r"/a\\b.ico"), r"/a\\b.ico");
+    // The 2048 between the root and the extension are UTF-16 units.
+    let long = |emoji: usize| format!("\"/{}.png\"", "😀".repeat(emoji));
+    assert_eq!((found(&long(1024)).len(), found(&long(1025)).len()), (1, 0));
+}
+
+#[test]
+fn an_svg_root_is_found_past_prologs_and_never_inside_quoted_text() {
+    let doctype = r#"<!DOCTYPE svg PUBLIC "a > b" 'c' [ <!-- " > --> <?p ' > ?> <!ENTITY e "]>"> ]>"#;
+    for (text, svg) in [
+        ("\u{feff} \n<svg>", true),
+        ("<svg/>", true),
+        (&*format!("<?xml version='1.0'?>{doctype}<!-- <html> --><svg\nxmlns='x'>"), true),
+        (&*format!("{doctype}<html>"), false),
+        ("<!DOCTYPE svg [ <svg>", false),
+        ("<!DOCTYPE svg \"><svg>", false),
+        ("<!-- <svg>", false),
+        ("<SVG>", false),
+        ("<svgx>", false),
+        ("<svg", false),
+        ("é<svg>", false),
+        ("", false),
+    ] {
+        assert_eq!(has_svg_root(text), svg, "{text}");
+    }
+}
