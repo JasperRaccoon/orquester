@@ -18,16 +18,20 @@ use orq_agent_host_support_1::agent_host::host_protocol::BoxTokenRequest;
 use orq_api_5::api_pkg::{BoxAgentCapability, BoxChannelSpec, BoxDetachedProcInfo, BoxNic, BoxPathMap, BoxSysInfo};
 use orq_boxes_1::boxes::contracts::{
     AgentTokenGrant, BoxConnection, BoxExecOptions, BoxFileData, BoxForwardToHostOptions, BoxHostForward, BoxProcess, BoxReadFileOptions,
-    BoxReadTarOptions, BoxRequestOptions, BoxSyncScope, BoxTranscriptRequest, BoxWriteFileOptions, BoxWriteTarOptions,
+    BoxExit, BoxProcessEvents, BoxProcessExt, BoxReadTarOptions, BoxRequestOptions, BoxSyncScope, BoxTranscriptRequest, BoxWriteFileOptions,
+    BoxWriteTarOptions,
 };
-use orq_boxes_client_1::boxes::testing::{LocalBoxConnection, LocalBoxConnectionOptions};
+use orq_boxes_client_1::boxes::testing::{LocalBoxConnection, LocalBoxConnectionOptions, LocalRequest, local_box_connection};
 use rt::abort::AbortSignal;
-use rt::events::Subscription;
-use rt::stream::{Duplex, Readable};
-use rt::{Promise, Result};
+use rt::events::{Emitter, Subscription};
+use rt::fs::{MkdirOptions, sync};
+use rt::process::{SIGKILL, SIGTERM, Signal};
+use rt::promise::tick;
+use rt::stream::{Bytes, Duplex, PassThrough, Readable, Writable};
+use rt::{Deferred, Error, Promise, Result, json};
 use serde::Serialize;
-use serde_json::Value;
-use std::cell::RefCell;
+use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
 
@@ -100,6 +104,201 @@ macro_rules! box_connection_over_base {
 
 // Detach and reattach
 
+struct DetachedRecord {
+    real: Rc<dyn BoxProcess>,
+    /// Every output byte so far with whether it went to stdout, both streams in emission order.
+    chunks: RefCell<Vec<(bool, Bytes)>>,
+    exit: RefCell<Option<BoxExit>>,
+    /// The proxy currently attached, if any.
+    proxy: RefCell<Option<Rc<ProxyProcess>>>,
+    /// Set by [`ReattachableBoxConnection::restart_agent`] (`Lose`): the box's `lost` reason.
+    lost: Option<String>,
+}
+impl DetachedRecord {
+    fn text(&self) -> String {
+        let chunks = self.chunks.borrow();
+        rt::buffer::into_utf8(chunks.iter().flat_map(|(_, data)| data.iter().copied()).collect())
+    }
+    fn output_bytes(&self) -> usize {
+        self.chunks.borrow().iter().map(|(_, data)| data.len()).sum()
+    }
+    fn attached(&self) -> Option<Rc<ProxyProcess>> {
+        self.proxy.borrow().clone()
+    }
+}
+
+/// What a caller of `exec` or `attach` holds of a detached process.
+struct ProxyProcess {
+    /// `None`: an attach to a process the box does not hold.
+    record: Option<Rc<DetachedRecord>>,
+    proc_id: String,
+    stdin: PassThrough,
+    stdout: PassThrough,
+    stderr: PassThrough,
+    events: BoxProcessEvents,
+}
+impl ProxyProcess {
+    fn new(record: Option<Rc<DetachedRecord>>, proc_id: &str) -> Rc<Self> {
+        let proxy = Rc::new(ProxyProcess {
+            record,
+            proc_id: proc_id.to_owned(),
+            stdin: PassThrough::new(),
+            stdout: PassThrough::new(),
+            stderr: PassThrough::new(),
+            events: BoxProcessEvents::new(),
+        });
+        let this = Rc::downgrade(&proxy);
+        // The process this proxy is attached to, while it is.
+        let attached = move || {
+            let this = this.upgrade()?;
+            let record = this.record.as_ref()?;
+            record.attached().is_some_and(|current| Rc::ptr_eq(&current, &this)).then(|| record.real.clone())
+        };
+        let to = attached.clone();
+        proxy.stdin.on_data(move |chunk| {
+            if let Some(real) = to() {
+                real.stdin().write(chunk);
+            }
+        });
+        proxy.stdin.on_end(move || {
+            if let Some(real) = attached() {
+                real.stdin().end();
+            }
+        });
+        proxy
+    }
+    fn output(&self, out: bool) -> &PassThrough {
+        if out { &self.stdout } else { &self.stderr }
+    }
+    fn exit(&self) -> Option<BoxExit> {
+        self.record.as_ref()?.exit.borrow().clone()
+    }
+}
+impl BoxProcess for ProxyProcess {
+    fn stdin(&self) -> Writable {
+        self.stdin.clone().into()
+    }
+    fn stdout(&self) -> Readable {
+        self.stdout.clone().into()
+    }
+    fn stderr(&self) -> Readable {
+        self.stderr.clone().into()
+    }
+    fn pid(&self) -> Option<i64> {
+        self.record.as_ref()?.real.pid()
+    }
+    fn proc_id(&self) -> Option<&str> {
+        Some(&self.proc_id)
+    }
+    fn exit_code(&self) -> Option<i64> {
+        self.exit()?.code
+    }
+    fn signal_code(&self) -> Option<String> {
+        self.exit()?.signal
+    }
+    fn killed(&self) -> bool {
+        self.record.as_ref().is_some_and(|record| record.real.killed())
+    }
+    fn kill(&self, signal: Option<Signal>) -> bool {
+        self.record.as_ref().is_some_and(|record| record.real.kill(signal))
+    }
+    fn resize(&self, _cols: i64, _rows: i64) {
+        // No PTY here.
+    }
+    fn events(&self) -> &BoxProcessEvents {
+        &self.events
+    }
+}
+
+/// `queueMicrotask`.
+fn later(task: impl FnOnce() + 'static) {
+    rt::spawn(async move {
+        tick().await;
+        task();
+    })
+    .detach();
+}
+
+/// The output from `from_offset` on, and the end of a process that is over.
+fn feed(record: &Rc<DetachedRecord>, proxy: &Rc<ProxyProcess>, from_offset: i64) {
+    let from = usize::try_from(from_offset).unwrap_or(0);
+    let mut offset = 0;
+    let chunks = record.chunks.borrow().clone();
+    for (out, data) in chunks {
+        let end = offset + data.len();
+        if end > from {
+            proxy.output(out).write(data.slice(from.saturating_sub(offset)..));
+        }
+        offset = end;
+    }
+    let exit = record.exit.borrow().clone();
+    if let Some(exit) = exit {
+        proxy.stdout.end();
+        proxy.stderr.end();
+        let proxy = proxy.clone();
+        later(move || {
+            proxy.events.exit.emit(&exit);
+        });
+    }
+}
+
+/// `procId` → its output so far, on every chunk.
+type OutputEvents = Rc<RefCell<IndexMap<String, Emitter<String>>>>;
+
+fn output_of(output: &OutputEvents, proc_id: &str) -> Emitter<String> {
+    output.borrow_mut().entry(proc_id.to_owned()).or_default().clone()
+}
+
+type DetachedRecords = Rc<RefCell<IndexMap<String, Rc<DetachedRecord>>>>;
+
+/// Wire a started process to its record: every output byte is kept and goes to whatever proxy is attached.
+fn follow(record: &Rc<DetachedRecord>, proc_id: &str, output: &OutputEvents) {
+    let real = &record.real;
+    for (out, stream) in [(true, real.stdout()), (false, real.stderr())] {
+        let (record, told) = (record.clone(), output_of(output, proc_id));
+        stream.on_data(move |data| {
+            record.chunks.borrow_mut().push((out, data.clone()));
+            if let Some(proxy) = record.attached() {
+                proxy.output(out).write(data);
+            }
+            told.emit(&record.text());
+        });
+    }
+    let to = record.clone();
+    real.on_spawn(move || {
+        if let Some(proxy) = to.attached() {
+            proxy.events.emit_spawn();
+        }
+    });
+    let to = record.clone();
+    real.on_error(move |error| {
+        if let Some(proxy) = to.attached() {
+            proxy.events.error.emit(error);
+        }
+    });
+    let to = record.clone();
+    real.on_exit(move |code, signal| {
+        let exit = BoxExit { code, signal: signal.map(str::to_owned) };
+        to.exit.replace(Some(exit.clone()));
+        if let Some(proxy) = to.attached() {
+            proxy.stdout.end();
+            proxy.stderr.end();
+            proxy.events.exit.emit(&exit);
+        }
+    });
+}
+
+/// Send `signal` and wait for the exit it causes.
+async fn end_process(real: &Rc<dyn BoxProcess>, signal: Signal) {
+    let exited = Deferred::new();
+    let ended = exited.clone();
+    real.once_exit(move |_, _| {
+        ended.resolve(());
+    });
+    real.kill(Some(signal));
+    exited.promise().await;
+}
+
 /// One `attach` call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoxAttachCall {
@@ -122,6 +321,10 @@ pub enum RestartAgentMode {
 /// double itself, so a test can still replace any method: `connection.exec.replace(..)`.
 pub struct ReattachableBoxConnection {
     base: Rc<LocalBoxConnection>,
+    detached: DetachedRecords,
+    /// Every process this double started.
+    started: Rc<RefCell<Vec<Rc<dyn BoxProcess>>>>,
+    output: OutputEvents,
     attaches: Rc<RefCell<Vec<BoxAttachCall>>>,
     releases: Rc<RefCell<Vec<String>>>,
 }
@@ -134,11 +337,21 @@ impl Deref for ReattachableBoxConnection {
 impl ReattachableBoxConnection {
     /// The link drops: every attached detached process emits `detached`; the processes run on.
     pub fn drop_link(&self) {
-        todo!()
+        self.base.set_connected(false);
+        let records: Vec<_> = self.detached.borrow().values().cloned().collect();
+        for record in records {
+            if record.exit.borrow().is_some() {
+                continue;
+            }
+            let proxy = record.proxy.take();
+            if let Some(proxy) = proxy {
+                proxy.events.detached.emit(&());
+            }
+        }
     }
     /// The link is back.
     pub fn restore_link(&self) {
-        todo!()
+        self.base.set_connected(true);
     }
     /// `attach` calls made, for assertions.
     pub fn attaches(&self) -> Vec<BoxAttachCall> {
@@ -150,16 +363,66 @@ impl ReattachableBoxConnection {
     }
     /// Resolves once a detached process's whole output so far satisfies `predicate` (attached or not). Listens from the call on.
     pub fn output_seen(&self, proc_id: &str, predicate: impl Fn(&str) -> bool + 'static) -> Promise<()> {
-        todo!()
+        let record = self.detached.borrow().get(proc_id).cloned();
+        if record.is_some_and(|record| predicate(&record.text())) {
+            return Promise::resolved(());
+        }
+        let seen = Deferred::new();
+        let promise = seen.promise();
+        let listening: Rc<Cell<Option<Subscription>>> = Rc::default();
+        let own = listening.clone();
+        listening.set(Some(output_of(&self.output, proc_id).on(move |text| {
+            if !predicate(text) {
+                return;
+            }
+            if let Some(listening) = own.take() {
+                listening.off();
+            }
+            seen.resolve(());
+        })));
+        promise
     }
     /// SIGKILL every process this double started (a test's cleanup).
     pub async fn kill_all(&self) {
-        todo!()
+        let started = self.started.borrow().clone();
+        rt::promise::all_settled(started.into_iter().map(|process| async move {
+            if process.exit_code().is_none() && process.signal_code().is_none() {
+                end_process(&process, SIGKILL).await;
+            }
+        }))
+        .await;
     }
     /// `orq-agent` restarts in the box while the link is down; its detached processes end. `reason`: of [`RestartAgentMode::Lose`]; `None`:
     /// `orq-agent restarted in the box; it was stopped`.
     pub async fn restart_agent(&self, mode: RestartAgentMode, reason: Option<&str>) {
-        todo!()
+        let reason = reason.unwrap_or("orq-agent restarted in the box; it was stopped");
+        let records = self.detached.borrow().clone();
+        for (proc_id, record) in records {
+            let running = record.exit.borrow().is_none();
+            if running {
+                end_process(&record.real, SIGTERM).await;
+            }
+            let ended = |chunks: Vec<(bool, Bytes)>, signal: Option<&str>, lost: Option<&str>| {
+                Rc::new(DetachedRecord {
+                    real: record.real.clone(),
+                    chunks: RefCell::new(chunks),
+                    exit: RefCell::new(Some(BoxExit { code: None, signal: signal.map(str::to_owned) })),
+                    proxy: RefCell::default(),
+                    lost: lost.map(str::to_owned),
+                })
+            };
+            let left = match mode {
+                RestartAgentMode::Forget => None,
+                RestartAgentMode::Unrecorded => Some(ended(record.chunks.borrow().clone(), None, None)),
+                // Its output went with the old orq-agent: nothing to replay.
+                RestartAgentMode::Lose => Some(ended(Vec::new(), Some("SIGTERM"), Some(reason))),
+            };
+            let mut detached = self.detached.borrow_mut();
+            match left {
+                None => detached.shift_remove(&proc_id),
+                Some(record) => detached.insert(proc_id, record),
+            };
+        }
     }
 }
 box_connection_over_base!(ReattachableBoxConnection {
@@ -176,10 +439,134 @@ box_connection_over_base!(ReattachableBoxConnection {
 
 /// A connection to this machine whose detached processes outlive a dropped link.
 pub fn reattachable_box_connection(options: LocalBoxConnectionOptions) -> Rc<ReattachableBoxConnection> {
-    todo!()
+    let base = local_box_connection(options);
+    let detached = DetachedRecords::default();
+    let started: Rc<RefCell<Vec<Rc<dyn BoxProcess>>>> = Rc::default();
+    let output = OutputEvents::default();
+    let attaches: Rc<RefCell<Vec<BoxAttachCall>>> = Rc::default();
+    let releases: Rc<RefCell<Vec<String>>> = Rc::default();
+
+    let base_exec = base.exec.borrow().clone();
+    let (records, running, outputs) = (detached.clone(), started.clone(), output.clone());
+    base.exec.replace(Rc::new(move |options| {
+        let proc_id = options.detach.as_ref().map(|detach| detach.proc_id.clone());
+        let real = base_exec(options)?;
+        running.borrow_mut().push(real.clone());
+        let Some(proc_id) = proc_id else { return Ok(real) };
+        let record = Rc::new(DetachedRecord {
+            real,
+            chunks: RefCell::default(),
+            exit: RefCell::default(),
+            proxy: RefCell::default(),
+            lost: None,
+        });
+        let proxy = ProxyProcess::new(Some(record.clone()), &proc_id);
+        record.proxy.replace(Some(proxy.clone()));
+        records.borrow_mut().insert(proc_id.clone(), record.clone());
+        follow(&record, &proc_id, &outputs);
+        Ok(proxy)
+    }));
+
+    // The link state is the double's own; a `Weak`, since the connection holds this closure.
+    let (records, calls, link) = (detached.clone(), attaches.clone(), Rc::downgrade(&base));
+    base.attach.replace(Rc::new(move |proc_id, from_offset| {
+        calls.borrow_mut().push(BoxAttachCall {
+            proc_id: proc_id.clone(),
+            from_offset,
+        });
+        if !link.upgrade().is_some_and(|base| base.connected()) {
+            return Err(Error::new("Box is not connected").with_code("BOX_NOT_CONNECTED"));
+        }
+        let record = records.borrow().get(&proc_id).cloned();
+        let proxy = ProxyProcess::new(record.clone(), &proc_id);
+        let attached = proxy.clone();
+        let Some(record) = record else {
+            later(move || {
+                attached.events.error.emit(&Error::new(format!("no detached process {}", attached.proc_id)).with_code("NOT_FOUND"));
+            });
+            return Ok(proxy);
+        };
+        if let Some(lost) = record.lost.clone() {
+            later(move || {
+                attached.events.error.emit(&Error::new(lost).with_code("LOST"));
+            });
+            return Ok(proxy);
+        }
+        record.proxy.replace(Some(proxy.clone()));
+        later(move || {
+            attached.events.emit_spawn();
+            feed(&record, &attached, from_offset);
+        });
+        Ok(proxy)
+    }));
+
+    let base_request = base.request.borrow().clone();
+    let (records, released) = (detached.clone(), releases.clone());
+    let request: LocalRequest = Rc::new(move |method, params, options| {
+        let answer = match method.as_str() {
+            "proc.list" => Ok(records.borrow().iter().map(|(proc_id, record)| listed(proc_id, record)).collect()),
+            "proc.signal" => {
+                let record = records.borrow().get(json::get_str(&params, &["procId"]).unwrap_or_default()).cloned();
+                if let Some(record) = record {
+                    record.real.kill(json::get_str(&params, &["signal"]).and_then(Signal::from_name));
+                }
+                Ok(Value::Null)
+            }
+            "proc.release" => {
+                let proc_id = json::get_str(&params, &["procId"]).unwrap_or_default();
+                // As the box agent (`procs.go`): a process that still runs is not released.
+                if records.borrow().get(proc_id).is_some_and(|record| record.exit.borrow().is_none()) {
+                    Err(Error::new("the process is still running; signal it first").with_code("BUSY"))
+                } else {
+                    records.borrow_mut().shift_remove(proc_id);
+                    released.borrow_mut().push(proc_id.to_owned());
+                    Ok(Value::Null)
+                }
+            }
+            _ => return base_request(method, params, options),
+        };
+        Box::pin(async move { answer })
+    });
+    base.request.replace(request);
+
+    Rc::new(ReattachableBoxConnection {
+        base,
+        detached,
+        started,
+        output,
+        attaches,
+        releases,
+    })
+}
+
+/// A detached process's `proc.list` entry.
+fn listed(proc_id: &str, record: &DetachedRecord) -> Value {
+    let exit = record.exit.borrow().clone();
+    let running = exit.is_none();
+    let BoxExit { code, signal } = exit.unwrap_or_default();
+    let mut entry = json!({
+        "procId": proc_id,
+        "pid": record.real.pid(),
+        "running": running,
+        "exitCode": code,
+        "signal": signal,
+        "outputBytes": record.output_bytes(),
+        "bufferStart": 0,
+    });
+    if let Some(lost) = &record.lost {
+        entry["lost"] = lost.as_str().into();
+    }
+    entry
 }
 
 // File writes into the "box", redirected
+
+/// `join(root, boxPath)` without its drive, separators normalised.
+fn under_root(root: &str, box_path: &str) -> String {
+    let drive = matches!(box_path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+    let path = if drive { &box_path[2..] } else { box_path };
+    rt::path::join(&[root, &path.replace('\\', "/")])
+}
 
 /// What [`redirected_box_connection`] makes.
 pub struct RedirectedBoxConnection {
@@ -194,7 +581,7 @@ impl RedirectedBoxConnection {
     }
     /// Where a box path's bytes landed.
     pub fn local_path_of(&self, box_path: &str) -> String {
-        todo!()
+        under_root(&self.root, box_path)
     }
 }
 box_connection_over_base!(RedirectedBoxConnection {
@@ -205,7 +592,10 @@ box_connection_over_base!(RedirectedBoxConnection {
         self.base.read_file(path, options).await
     }
     async fn write_file(&self, path: &str, data: BoxFileData, options: BoxWriteFileOptions) -> Result<()> {
-        todo!()
+        self.writes.borrow_mut().push(path.to_owned());
+        let target = self.local_path_of(path);
+        rt::fs::mkdir(&rt::path::dirname(&target), MkdirOptions::RECURSIVE).await?;
+        self.base.write_file(&target, data, BoxWriteFileOptions { mkdirs: Some(true), ..options }).await
     }
 });
 
@@ -224,10 +614,16 @@ struct RootedReadsBoxConnection {
 }
 box_connection_over_base!(RootedReadsBoxConnection {
     async fn request_value(&self, method: &str, params: Value, options: BoxRequestOptions) -> Result<Value> {
-        todo!()
+        let mut params = params;
+        if (method == "fs.stat" || method == "fs.readdir")
+            && let Some(path) = json::get_str(&params, &["path"])
+        {
+            params["path"] = under_root(&self.root, path).into();
+        }
+        self.base.request_value(method, params, options).await
     }
     async fn read_file(&self, path: &str, options: BoxReadFileOptions) -> Result<Readable> {
-        todo!()
+        self.base.read_file(&under_root(&self.root, path), options).await
     }
     async fn write_file(&self, path: &str, data: BoxFileData, options: BoxWriteFileOptions) -> Result<()> {
         self.base.write_file(path, data, options).await
@@ -403,5 +799,21 @@ process.stdin.on("end", () => process.exit(0));
 
 /// Write the replay peer for the fixture file `fixture` as an executable, in a temp dir of its own.
 pub fn write_replay_peer(fixture: &str, extras: ReplayPeerExtras) -> Result<ReplayPeer> {
-    todo!()
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Config<'a> {
+        fixture: &'a str,
+        log_path: &'a str,
+        #[serde(flatten)]
+        extras: ReplayPeerExtras,
+    }
+    let dir = sync::mkdtemp(&rt::path::join(&[&rt::os::tmpdir(), "box-replay-peer-"]))?;
+    let log_path = rt::path::join(&[&dir, "received.ndjson"]);
+    sync::write_file(&log_path, "")?;
+    let config = Config { fixture, log_path: &log_path, extras };
+    sync::write_file(&rt::path::join(&[&dir, "config.json"]), json::stringify(&config))?;
+    let bin = rt::path::join(&[&dir, "peer.mjs"]);
+    sync::write_file(&bin, REPLAY_PEER_SOURCE)?;
+    sync::chmod(&bin, 0o755)?;
+    Ok(ReplayPeer { bin, log_path, dir })
 }
