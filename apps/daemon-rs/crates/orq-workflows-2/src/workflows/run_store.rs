@@ -70,7 +70,8 @@ impl Serialize for RunFile<'_> {
             let keys = [
                 "version", "id", "workflowId", "workflowName", "status", "trigger", "test", "queuedAt", "definition", "triggerPayload",
                 "blocks", "takenEdges", "deadEdges", "depth", "parentRunId", "retryOf", "fromNodeId", "testNodeOnly", "usePinned", "startedBy",
-                "queuedFor", "subWorkflows", "parentAttempt", "startedAt", "projectPath", "tempProject", "current", "finalOutputNodeId",
+                "queuedFor", "subWorkflows", "parentAttempt", "startedAt", "tempProject", "projectPath", "current", "gates", "gateNotices",
+                "parkedMs", "parkedSince", "loopCounters", "loopLimits", "finalOutputNodeId",
                 "finalOutput", "endedAt", "durationMs", "skipReason", "error", "errorKind",
             ];
             rt::Origin::ordered(&keys)

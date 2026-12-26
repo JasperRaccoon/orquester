@@ -805,9 +805,6 @@ pub struct WorkflowBlockRun {
     /// 1-based pass number of this block in the run; absent = 1 (no loop has run it again).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub pass: Option<i64>,
-    /// Earlier passes of this block, oldest first; the fields above are always the latest pass.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub passes: Option<Vec<WorkflowBlockPass>>,
     /// The feedback the loop edge carried into this pass (`{{ loop.feedback }}`, §7.2).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub loop_feedback: Option<String>,
@@ -815,25 +812,25 @@ pub struct WorkflowBlockRun {
     pub queued_at: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub started_at: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<String>>,
     // agent blocks
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub selection: Option<AccountSelectionDecision>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub hops: Option<Vec<AgentHop>>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-    /// The latest activity line while running, e.g. "Editing src/app.ts".
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub activity: Option<String>,
     /// Set when a loop's `session: "continue"` could not continue this block's previous session and it started a new chat,
     /// e.g. "new chat: previous session unavailable (archived)" (§7.3).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub session_note: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub hops: Option<Vec<AgentHop>>,
+    /// The latest activity line while running, e.g. "Editing src/app.ts".
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
     // wait / wait-for-reset
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub waiting_until: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub warnings: Option<Vec<String>>,
     // gates (§6), also a loop-limit gate opened on a loop edge's source block (§7.2)
     /// The gate this block waits on (a key of `WorkflowRun.gates`).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -864,6 +861,9 @@ pub struct WorkflowBlockRun {
     pub error: Option<WorkflowBlockError>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
+    /// Earlier passes of this block, oldest first; the fields above are always the latest pass.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub passes: Option<Vec<WorkflowBlockPass>>,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
@@ -928,19 +928,19 @@ pub struct WorkflowBlockPass {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub started_at: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub selection: Option<AccountSelectionDecision>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub hops: Option<Vec<AgentHop>>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub activity: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub session_note: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub waiting_until: Option<String>,
+    pub session_id: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub warnings: Option<Vec<String>>,
+    pub hops: Option<Vec<AgentHop>>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub waiting_until: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub gate_id: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
