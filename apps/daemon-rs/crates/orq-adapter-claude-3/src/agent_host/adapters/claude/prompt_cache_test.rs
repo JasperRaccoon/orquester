@@ -183,3 +183,15 @@ fn a_subagents_request_never_moves_the_cache_and_a_compaction_forgets_it() {
     assert_eq!(after.used_tokens, 20_000);
     assert_eq!(after.prompt_cache_expires_at, None);
 }
+
+/// Not in TS: a reading's keys stand in the order in which TS puts each kind of reading together (events.ndjson keeps it).
+#[test]
+fn a_readings_keys_stand_as_ts_sets_them() {
+    let keys = |events: &[RuntimeEvent]| rt::json::to_value(&readings(events)[0]).as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(",");
+    let normalizer = normalizer(MovableClock::new("2026-10-22T10:00:00.000Z"));
+    normalizer.handle_message(&message_start("m1", json!({ "ephemeral_5m_input_tokens": 2_000 })));
+    assert_eq!(keys(&normalizer.handle_message(&message_delta(500))), "usedTokens,promptCacheTtlMs,promptCacheExpiresAt");
+    let answer = json!({ "totalTokens": 300_000, "rawMaxTokens": 1_000_000, "isAutoCompactEnabled": true, "autoCompactThreshold": 900_000 });
+    let asked = normalizer.apply_context_usage(&answer, None);
+    assert_eq!(keys(&asked), "usedTokens,compactsAutomatically,maxTokens,autoCompactAtTokens,promptCacheTtlMs,promptCacheExpiresAt");
+}

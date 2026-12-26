@@ -18,7 +18,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 };
 use rt::date::Date;
 use rt::json::{self, Map, Value};
-use rt::{Error, Result, num, str16};
+use rt::{Error, KeyOrder, Result, num, str16};
 use std::ops::{Deref, DerefMut};
 use std::sync::LazyLock;
 
@@ -105,6 +105,7 @@ fn make_token_usage_snapshot(input: SnapshotInput) -> Option<ClaudeTokenUsageSna
             used_tokens,
             total_processed_tokens: input.total_processed_tokens.filter(|total| *total > used_tokens),
             max_tokens,
+            key_order: KeyOrder::of(&["usedTokens", "totalProcessedTokens", "maxTokens"]),
             ..Default::default()
         },
         last_used_tokens: Some(input.last_used_tokens.unwrap_or(used_tokens)),
@@ -195,6 +196,7 @@ pub fn context_usage_snapshot(
             auto_compact_at_tokens,
             total_processed_tokens: last_known_total_processed_tokens.filter(|total| *total > used_tokens),
             compacts_automatically: Some(compacts_automatically),
+            key_order: KeyOrder::of(&["usedTokens", "compactsAutomatically", "maxTokens", "autoCompactAtTokens", "totalProcessedTokens"]),
             ..Default::default()
         },
         last_used_tokens: Some(used_tokens),

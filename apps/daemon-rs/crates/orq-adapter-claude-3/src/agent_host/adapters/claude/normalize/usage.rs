@@ -118,6 +118,9 @@ impl ClaudeNormalizer {
     fn with_prompt_cache(&self, mut snapshot: ClaudeTokenUsageSnapshot) -> ClaudeTokenUsageSnapshot {
         let request = self.prompt_cache_request.borrow();
         let lifetime = request.as_ref().and_then(|request| Some((request.requested_at_ms, request.ttl_ms?)));
+        // TS takes both out and puts them behind the rest.
+        (snapshot.prompt_cache_ttl_ms, snapshot.prompt_cache_expires_at) = (None, None);
+        snapshot.note_keys();
         snapshot.prompt_cache_ttl_ms = lifetime.map(|(_, ttl_ms)| ttl_ms);
         snapshot.prompt_cache_expires_at = lifetime.map(|(requested_at_ms, ttl_ms)| rt::date::iso(requested_at_ms + ttl_ms));
         snapshot
@@ -140,6 +143,7 @@ impl ClaudeNormalizer {
             }
         }
         let mut last_good = self.last_known_token_usage()?;
+        last_good.note_keys();
         if max_tokens.is_some() {
             last_good.max_tokens = max_tokens;
         }

@@ -762,7 +762,7 @@ rt::as_read!(TurnTokenUsage);
 /// The thread-level context-window snapshot that drives the meter (§7.6). Without `max_tokens` there is no ring and no
 /// percentage, only a bare total.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadTokenUsage {
     #[serde(with = "rt::serde_ext::int")]
     pub used_tokens: i64,
@@ -786,7 +786,14 @@ pub struct ThreadTokenUsage {
     /// from the request, not from its response. Idle compaction schedules from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_cache_expires_at: Option<String>,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(ThreadTokenUsage: [
+    "usedTokens", "maxTokens", "autoCompactAtTokens", "totalProcessedTokens", "compactsAutomatically", "promptCacheTtlMs",
+    "promptCacheExpiresAt",
+]);
 
 // --- Usage limits (§4.1, §4.2) ---
 
