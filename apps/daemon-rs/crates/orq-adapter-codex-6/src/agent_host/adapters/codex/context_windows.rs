@@ -128,3 +128,7 @@ pub fn codex_auto_compact_config(tokens: i64, window: Option<&CodexContextWindow
     let raw = (tokens as f64 * 100.0 / percent).ceil();
     CodexAutoCompact { model_context_window: raw as i64, model_auto_compact_token_limit: (raw * 0.9).floor() as i64 }
 }
+
+#[cfg(test)]
+#[path = "context_windows_test.rs"]
+mod context_windows_test;
