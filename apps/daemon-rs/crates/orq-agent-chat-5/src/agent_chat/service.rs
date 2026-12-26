@@ -4,31 +4,44 @@
 //!
 //! It owns the supervisor (§3.1), the host client, the chat tab records (§5.2), the coarse summary subscription (§6.4) and the route
 //! dependencies of §6.2/§6.3. `index.ts` keeps only the boot order and the `/api/sessions` lifecycle glue.
+//!
+//! Split by concern: `create` (the create body and a plain chat), `forks` (forks and the reconcile of tabs the host has not answered for),
+//! `switches` (account and profile switches, a profile thread's launch), `launch` (what a launch is composed of: account, profile, box, home),
+//! `host_calls` (the supervisor's control calls, provider nudges, leases, deletes), `pages` (attachments and agent pages) and `lineage`.
 use async_trait::async_trait;
 use fastify::{Payload, Reply};
 use indexmap::{IndexMap, IndexSet};
+use orq_adapters_2::agent_host::adapters::is_agent_adapter_id;
 use orq_agent_chat_1::agent_chat::html_render_publish::{LocalImageReader, PublishHtmlRenderInput};
-use orq_agent_chat_2::agent_chat::host_client::HostClient;
+use orq_agent_chat_2::agent_chat::host_client::{HostClient, RoutingHostClient};
 use orq_agent_chat_2::agent_chat::host_directory::HostDirectory;
-use orq_agent_chat_2::agent_chat::supervisor::{AgentHostSupervisor, SupervisorTmux};
-use orq_agent_chat_3::agent_chat::busy_switch::{BusySwitchAccountInput, ChatBusySwitch};
-use orq_agent_chat_3::agent_chat::chat_sessions::ChatSessionManager;
-use orq_agent_chat_3::agent_chat::proxy_routes::{AgentChatRouteDeps, ProfileCatalog, SwitchProfileInput};
-use orq_agent_chat_3::agent_chat::visual_urls::VisualUrlSigner;
-use orq_agent_chat_4::agent_chat::summary::{
-    AgentChatSummaryService, SummaryBroadcaster, SummaryPush, SummarySecretRequests, ThreadUsageReading,
+use orq_agent_chat_2::agent_chat::supervisor::{
+    AgentHostEnvInput, AgentHostState, AgentHostSupervisor, SupervisorAdapters, SupervisorInitOptions, SupervisorOptions, SupervisorTmux,
+    build_agent_host_env,
 };
-use orq_agent_host_support_1::agent_host::host_protocol::{AgentHostCapability, AppendThreadNoticeRequest, HostThreadServerPool, ThreadLaunchProfileResponse};
+use orq_agent_chat_3::agent_chat::busy_switch::{BusySwitchAccountInput, ChatBusySwitch, SwitchState, busy_switch_command_refusal};
+use orq_agent_chat_3::agent_chat::chat_sessions::{ChatSessionManager, ChatSessionManagerOptions};
+use orq_agent_chat_3::agent_chat::proxy_routes::{AgentChatRouteDeps, ProfileCatalog, RestartHostResult, SwitchProfileInput};
+use orq_agent_chat_3::agent_chat::visual_urls::{VisualUrlSigner, create_visual_url_signer};
+use orq_agent_chat_4::agent_chat::summary::{
+    AgentChatSummaryOptions, AgentChatSummaryService, SummaryBroadcaster, SummaryPush, SummarySecretRequests, ThreadUsageReading,
+};
+use orq_agent_host_support_1::agent_host::host_protocol::{
+    AGENT_HOST_HEALTH_INTERVAL_MS, AgentHostCapability, AppendThreadNoticeRequest, HostThreadServerPool, ThreadLaunchProfileResponse,
+    agent_host_auth_value,
+};
+use orq_agent_host_support_1::agent_host::support::code_stamp::read_code_stamp;
 use orq_api_5::api_pkg::{
     AgentAccountsResponse, BoxPathMap, CreateSessionRequest, ForkSessionResponse, RegistryEntry, RegistryInstallState, SessionOwner,
     SessionProfileAgentId, SessionSummary,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AccountCommandBody, AgentAdapterId, CommandReceiptResponse, CreateAgentChatLineage, CreateAgentChatResume, HtmlRenderReference,
-    IdleCompactionCandidate, ModelSelection, RuntimeMode, ThreadLineage, ThreadLineageRelation, ThreadUsageLimitNotice,
+    AccountCommandBody, AgentAdapterId, AgentHostRestartBlocker, AgentHostStatusResponse, AgentProvidersChangedPayload, CommandReceiptResponse,
+    CreateAgentChatLineage, CreateAgentChatResume, HtmlRenderReference, IdleCompactionCandidate, ModelSelection, RuntimeMode, ThreadLineage,
+    ThreadLineageRelation, ThreadUsageLimitNotice,
 };
 use orq_boxes_1::boxes::contracts::{BoxRegistry, BoxToolingProvisioner, ProjectLocation, SessionToolingContribution};
-use orq_config_3::config_pkg::RuntimePlatform;
+use orq_config_3::config_pkg::{RuntimePlatform, SessionRecord, SessionRecordKind, agent_host_socket_path, agent_host_token_path};
 use orq_contracts_1::mcp::daemon_api_contract::{HtmlPreviewRequest, UploadAttachmentResponse};
 use orq_html_preview_1::html_preview::{HtmlPageRenderer, HtmlPreview};
 use orq_root_6::sessions::{SessionExtraEnvContext, SessionIndexContributor};
@@ -41,8 +54,17 @@ use rt::time::Timer;
 use rt::{Env, LocalBoxFuture, Promise, Result};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
+mod create;
+mod forks;
+mod host_calls;
+mod launch;
+mod lineage;
+mod pages;
+mod switches;
+
+pub use lineage::{CreatedChildLink, counts_toward_delegation_depth, created_child_lineage, lineage_delegation_depth, lineage_inherits_workflow_ownership};
 pub use orq_agent_chat_3::agent_chat::chat_sessions::ChatSessionError;
 
 /// One launch-env contribution, mirroring `index.ts`'s `LaunchEnv`.
@@ -168,14 +190,22 @@ pub struct CreateAgentChatRequest {
     pub resume: Option<CreateAgentChatResume>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lineage: Option<CreateAgentChatLineage>,
+    /// Set by [`Self::from_body`]: what `create_session` validates, as the body carried it. Wins over the typed fields.
+    #[serde(skip)]
+    pub body: Option<CreateBodyFields>,
 }
-impl CreateAgentChatRequest {
-    /// A create body as the route received it. TS casts it (`body as CreateAgentChatRequest`), so an odd field is read as `create_session` reads
-    /// it there: ignored, or the same refusal (`profileId` `INVALID_COMMAND`, `resume.conversationId` `RESUME_UNAVAILABLE`, `lineage`
-    /// `INVALID_LINEAGE`, `owner` `INVALID_OWNER`). Fails with a [`ChatSessionError`].
-    pub fn from_body(body: &Value) -> Result<Self> {
-        todo!()
-    }
+
+/// The fields of a create that `create_session` validates itself, each as sent (`None`: absent), the nested `chat` spelling first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CreateBodyFields {
+    pub owner: Option<Value>,
+    /// `req.profileId ?? chat.profileId`.
+    pub profile_id: Option<Value>,
+    pub unattended: Option<Value>,
+    pub model_selection: Option<Value>,
+    pub runtime_mode: Option<Value>,
+    pub resume: Option<Value>,
+    pub lineage: Option<Value>,
 }
 /// A request whose extras, if any, all ride the nested `chat` block.
 impl From<CreateSessionRequest> for CreateAgentChatRequest {
@@ -296,7 +326,131 @@ pub type IdleCompactionListener = Rc<dyn Fn(&str, Option<IdleCompactionCandidate
 impl AgentChatService {
     /// Builds the tab manager, supervisor, routing client and summary poll. Nothing runs until [`Self::init`].
     pub fn new(opts: AgentChatServiceOptions) -> Rc<Self> {
-        todo!()
+        Rc::new_cyclic(|service: &Weak<Self>| {
+            let chat = {
+                let service = service.clone();
+                ChatSessionManager::new(ChatSessionManagerOptions {
+                    request_persist: Rc::new(move || {
+                        if let Some(service) = service.upgrade() {
+                            service.request_persist();
+                        }
+                    }),
+                })
+            };
+            // A closed fork's key never answers with it again (`fork_session`).
+            let forks = service.clone();
+            chat.lifecycle.closed.on(move |closed| {
+                // A fork's own rollback is no close of the user's: its key may fork again.
+                if closed.rolled_back == Some(true) {
+                    return;
+                }
+                let Some(service) = forks.upgrade() else { return };
+                for record in service.fork_records.borrow_mut().values_mut().filter(|record| record.child_id == closed.id) {
+                    record.closed = true;
+                }
+            });
+            let var = |name: &str| opts.env.get(name).cloned();
+            let supervisor = AgentHostSupervisor::new(SupervisorOptions {
+                appdir: opts.base_dir.clone(),
+                token_path: agent_host_token_path(&opts.base_dir, 0),
+                platform: Some(opts.platform.clone()),
+                cwd: opts.cwd.clone(),
+                env: build_agent_host_env(&AgentHostEnvInput {
+                    session_path: opts.session_path.clone(),
+                    tmpdir: var("TMPDIR"),
+                    home: Some(var("HOME").unwrap_or_else(rt::os::homedir)),
+                    npm_config_prefix: var("NPM_CONFIG_PREFIX"),
+                    appdir: opts.base_dir.clone(),
+                    socket_path: agent_host_socket_path(&opts.base_dir, &opts.platform, 0),
+                    daemon_socket_path: opts.daemon_socket_path.clone(),
+                }),
+                node_bin: rt::process::exec_path(),
+                // The host code in the daemon's checkout, stamped at boot; a surviving host reporting a different one is drained and replaced
+                // (see `support/code_stamp.rs`).
+                code_stamp: read_code_stamp(),
+                adapters: Self::supervisor_adapters(service, &opts),
+                pending_wake_cap_ms: None,
+                background_end_grace_ms: None,
+                create_client: None,
+            });
+            // The hosts the daemon talks to (P2.4 R24/R25): the supervisor owns which serves what.
+            let host_directory: Rc<dyn HostDirectory> = supervisor.clone();
+            let client: Rc<dyn HostClient> = Rc::new(RoutingHostClient::new(host_directory.clone()));
+            let summary = AgentChatSummaryService::new(AgentChatSummaryOptions {
+                logger: opts.logger.clone(),
+                // The poll idles while the host is restarting or foreign: every chat route answers 503 then anyway, and a read would only log
+                // noise. A retiring host's threads are still read (`directory`).
+                is_host_healthy: Some({
+                    let supervisor = supervisor.clone();
+                    Rc::new(move || supervisor.is_healthy())
+                }),
+                directory: Some(host_directory.clone()),
+                // A settled turn reopens the §3.1 drain window, so a deploy's version handover happens the moment the host goes quiet, and so does
+                // a subagent fleet or watch loop finishing, which the drain also waits on.
+                on_turn_settled: Some({
+                    let supervisor = supervisor.clone();
+                    Rc::new(move |thread_id| supervisor.handle_turn_settled(Some(thread_id)))
+                }),
+                // ...though not at once: the provider may be about to wake the agent with what just finished (pending wakes).
+                on_background_work_ended: Some({
+                    let supervisor = supervisor.clone();
+                    Rc::new(move |thread_id| supervisor.handle_background_work_ended(Some(thread_id)))
+                }),
+                on_usage_limits: Some({
+                    let service = service.clone();
+                    Rc::new(move |reading| {
+                        let listener = service.upgrade().and_then(|service| service.usage_limits_listener.borrow().clone());
+                        listener.map_or(Ok(()), |listener| listener(reading))
+                    })
+                }),
+                on_usage_limit_notice: Some({
+                    let service = service.clone();
+                    Rc::new(move |thread_id, notice| {
+                        let listener = service.upgrade().and_then(|service| service.usage_limit_notice_listener.borrow().clone());
+                        listener.map_or(Ok(()), |listener| listener(thread_id, notice))
+                    })
+                }),
+                on_idle_compaction_candidate: Some({
+                    let service = service.clone();
+                    Rc::new(move |thread_id, candidate| {
+                        let listener = service.upgrade().and_then(|service| service.idle_compaction_listener.borrow().clone());
+                        listener.map_or(Ok(()), |listener| listener(thread_id, candidate))
+                    })
+                }),
+                ..AgentChatSummaryOptions::new(client.clone(), chat.clone(), opts.broadcaster.clone(), opts.push.clone())
+            });
+            Self {
+                chat,
+                client,
+                host_directory,
+                supervisor,
+                summary,
+                health_timer: RefCell::default(),
+                visual_urls: create_visual_url_signer(),
+                usage_limits_listener: RefCell::default(),
+                usage_limit_notice_listener: RefCell::default(),
+                idle_compaction_listener: RefCell::default(),
+                busy_switch: RefCell::default(),
+                persist: RefCell::default(),
+                stopped: Cell::new(false),
+                session_profiles: RefCell::default(),
+                boxes: RefCell::default(),
+                registry_versions: RefCell::default(),
+                registry_install_states: RefCell::default(),
+                provider_refresh_at: RefCell::default(),
+                provider_refresh_in_flight: RefCell::default(),
+                marked_thread_ids: RefCell::default(),
+                fork_records: RefCell::default(),
+                forks_in_flight: RefCell::default(),
+                fork_children_in_flight: RefCell::default(),
+                forks_confirming: RefCell::default(),
+                fork_refusals: RefCell::default(),
+                creates_in_flight: RefCell::default(),
+                reconciling: RefCell::default(),
+                profile_switches: RefCell::default(),
+                opts,
+            }
+        })
     }
 
     /// The idle compaction (`idle_compaction.rs`): each open chat's candidate on every summary read.
@@ -312,7 +466,7 @@ impl AgentChatService {
     /// One `runtime.warning` row on the chat's timeline (the host's `notice` route): a busy account switch that failed after stopping the work.
     /// Never fails: a host that predates the route, or is away, only costs the row (logged).
     pub async fn append_timeline_notice(&self, id: &str, input: AppendThreadNoticeRequest) {
-        todo!()
+        self.write_timeline_notice(id, input).await;
     }
 
     /// Where each thread's current usage limit goes (`index.ts`: the usage-limit recovery).
@@ -344,17 +498,53 @@ impl AgentChatService {
     /// The §5.2 contributor the session manager writes and reads our records through. `owns` is what keeps a chat record out of the tmux reattach
     /// and out of the orphan reap.
     pub fn index_contributor(&self) -> Rc<dyn SessionIndexContributor> {
-        todo!()
+        Rc::new(ChatIndexContributor(self.chat.clone()))
     }
 
     /// Boot: adopt or spawn the host, then start the coarse subscription.
     pub async fn init(self: &Rc<Self>) -> Result<()> {
-        todo!()
+        // A stale host is updated right after the boot, not inside it: the daemon's transports listen with the old host serving instead of
+        // waiting for its replacement.
+        self.supervisor.init(SupervisorInitOptions { update_after_boot: true }).await?;
+        // Clear the durable delete queue as soon as a host is adopted, and again on every later adoption (a respawn or the drain-restart).
+        self.replay_pending_thread_deletes().await;
+        // ...and settle every fork tab whose host answer was lost the same way.
+        self.reconcile_forks().await;
+        let service = Rc::downgrade(self);
+        self.supervisor.on_change(move |status| {
+            let Some(service) = service.upgrade().filter(|_| status.state == AgentHostState::Healthy) else { return };
+            let replay = service.clone();
+            rt::spawn(async move { replay.replay_pending_thread_deletes().await }).detach();
+            service.reconcile_forks().detach();
+        });
+        self.summary.start();
+        // A supervision failure is logged and retried on the next tick, which is the whole point of the interval.
+        let service = Rc::downgrade(self);
+        let timer = rt::time::set_interval(AGENT_HOST_HEALTH_INTERVAL_MS, move || {
+            let Some(service) = service.upgrade() else { return };
+            let check = service.supervisor.check_health();
+            rt::spawn(async move {
+                if let Err(error) = check.await {
+                    service.log_error(&format!("agent host health check failed {error:?}"));
+                }
+                // A host that stayed healthy but answered a fork too late gets no "healthy" change: its unconfirmed fork tabs are settled on
+                // the next tick. No I/O when there are none.
+                service.reconcile_forks().await;
+            })
+            .detach();
+        });
+        self.health_timer.replace(Some(timer.unref()));
+        Ok(())
     }
 
     /// Stop the health ticks, the summary poll (awaiting a tick in flight) and supervision. The host keeps running.
     pub async fn stop(&self) {
-        todo!()
+        self.stopped.set(true);
+        if let Some(timer) = self.health_timer.take() {
+            timer.clear();
+        }
+        self.summary.stop_and_wait().await;
+        self.supervisor.stop();
     }
 
     /// Pids `/api/system/processes/kill` must refuse (§3.1 "Kill guard").
@@ -390,7 +580,25 @@ impl AgentChatService {
     ///
     /// A first sighting is never a change: the host's own boot probe already owns boot.
     pub fn on_registry_entry_changed(self: &Rc<Self>, entry: &RegistryEntry) {
-        todo!()
+        // §5.3: a row with no chat adapter has no provider to refresh.
+        let Some(adapter) = adapter_of(entry) else { return };
+        // Antigravity's explicit refresh opens a catalog session. Leave install detection to the host's automatic binary and login checks until
+        // the user asks for models.
+        if adapter == AgentAdapterId::Antigravity {
+            return;
+        }
+        let previous_state = self.registry_install_states.borrow_mut().insert(entry.id.clone(), entry.install_state);
+        // No version is "not detected yet" (an install clears it before re-detecting): never a change, nor does it forget the version we knew.
+        let moved = entry.version.as_ref().is_some_and(|version| {
+            let previous = self.registry_versions.borrow_mut().insert(entry.id.clone(), version.clone());
+            previous.is_some_and(|previous| previous != *version)
+        });
+        let installed = previous_state == Some(RegistryInstallState::Installing) && entry.install_state == RegistryInstallState::Idle;
+        if !installed && !moved {
+            return;
+        }
+        let what = if installed { "install/update finished" } else { "version moved" };
+        self.refresh_provider(adapter, format!("{} {what}", entry.id));
     }
 
     /// Agent profile §4.8: ask the agent host to restart OpenCode's idle servers (`POST /opencode/recycle-idle`). `opencode serve` caches its
@@ -402,32 +610,100 @@ impl AgentChatService {
     ///
     /// `pool_key` recycles only the servers started for that keyed pool ([`ChatLaunchEnv::server_pool`]); `None`, every OpenCode server.
     pub async fn recycle_idle_open_code_servers(&self, pool_key: Option<&str>) {
-        todo!()
+        self.request_open_code_recycle(pool_key).await;
     }
 
     /// True only for an agent host's own bearer: the gate on the socket-only session-tool route (design 2026-10-14 §1.1). Constant-time. Every
     /// live host's token, and only those: a retiring host's busy chats call back too (spec 2026-11-01 P2.4).
     pub fn authorize_host_request(&self, authorization: Option<&str>) -> bool {
-        todo!()
+        let Some(actual) = authorization else { return false };
+        let mut authorized = false;
+        for token in self.supervisor.host_tokens() {
+            let expected = agent_host_auth_value(&token);
+            // Every token is compared, so the answer's timing says nothing about which matched.
+            if rt::crypto::timing_safe_equal(expected.as_bytes(), actual.as_bytes()).unwrap_or(false) {
+                authorized = true;
+            }
+        }
+        authorized
     }
 
     /// What a session-tool call's context says about its thread, from the thread's own chat tab (never from the call): its project, its cwd, the
     /// adapter it runs on, the project box its CLI runs in, and, for a Windows project box, that box's path map (how the agent spells paths).
     /// `None` for a thread with no chat tab.
     pub fn session_tool_thread(&self, thread_id: &str) -> Option<SessionToolThread> {
-        todo!()
+        let summary = self.chat.get(thread_id)?;
+        let agent_id = self.adapter_of_ref(&summary.ref_id)?;
+        Some(SessionToolThread {
+            box_paths: self.box_paths_of(&summary.project_path),
+            project_box_id: self.project_box_id_of(&summary.project_path),
+            project_path: summary.project_path,
+            cwd: summary.cwd,
+            agent_id,
+            owner_kind: summary.owner.map(|owner| owner.kind().to_owned()),
+        })
     }
 
     /// What the §6.2/§6.3 proxy routes need, over this service. Its stop-command hooks are `None`: `index.ts` sets them.
     pub fn route_deps(self: &Rc<Self>) -> AgentChatRouteDeps {
-        todo!()
+        // Each closure holds the service: the routes live as long as the daemon.
+        macro_rules! with {
+            (|$service:ident $(, $arg:pat_param)*| $body:expr) => {{
+                let $service = self.clone();
+                Rc::new(move |$($arg),*| $body)
+            }};
+        }
+        AgentChatRouteDeps {
+            client: self.client.clone(),
+            // Any live host: while the primary is briefly down (a restart, an update's switch) a retiring host keeps serving the chats it owns. A
+            // route for any other thread, or a global one, still answers 503: the routing client finds no primary for it.
+            is_host_healthy: with!(|service| service.supervisor.is_healthy() || !service.host_directory.hosts().is_empty()),
+            host_instance_id: Some(with!(|service| service.supervisor.status().host_instance_id)),
+            chat_session: with!(|service, id| service.chat.get(id)),
+            note_seq: with!(|service, id, seq| service.chat.note_seq(id, seq)),
+            agent_run_refusal: Some(with!(|service, id| service.destroyed_box_refusal(id))),
+            switch_account: with!(|service, id, body| {
+                let service = service.clone();
+                Box::pin(async move { service.switch_account(&id, body).await })
+            }),
+            // Spec 2026-11-14 §3: the fence is the persisted busy switch itself (its nonce never leaves here).
+            command_refusal: Some(with!(|service, id, name, body| {
+                let state = service.chat.account_switch_of(id).map(|state| SwitchState { state, nonce: service.chat.account_switch_nonce_of(id) });
+                busy_switch_command_refusal(id, state.as_ref(), name, body)
+            })),
+            switch_profile: Some(with!(|service, id, body| Box::pin(service.switch_profile(&id, body)))),
+            profile_catalog: Some(with!(|service, summary| {
+                let service = service.clone();
+                Box::pin(async move { Ok(service.profile_catalog(&summary).await) })
+            })),
+            host_status: Some(with!(|service| service.titled_host_status())),
+            restart_host: with!(|service| {
+                let service = service.clone();
+                Box::pin(rt::spawn(async move { service.restart_host().await }))
+            }),
+            on_providers_changed: with!(|service, adapter_id| {
+                let adapter_id = Some(adapter_id).filter(|id| is_agent_adapter_id(id)).and_then(AgentAdapterId::from_name);
+                service.summary.publish_providers_changed(AgentProvidersChangedPayload { adapter_id });
+            }),
+            attachment_path: with!(|service, session_id, attachment_id| {
+                let service = service.clone();
+                Box::pin(async move { service.attachment_path(&session_id, &attachment_id).await })
+            }),
+            send_attachment: self.opts.send_attachment.clone(),
+            visual_urls: self.visual_urls.clone(),
+            managed_accounts: self.opts.list_managed_accounts.clone(),
+            on_stop_command: None,
+            before_stop_command: None,
+            logger: self.opts.logger.clone(),
+        }
     }
 
     /// Create a chat tab and its thread (§6.1). **Order is fixed**: the tab record is written first, so a failed first turn leaves an empty thread
     /// the user retries into rather than a half-created tab. A host that refuses the thread rolls the tab back, because a tab pointing at no thread
     /// is worse than none. Fails with a [`ChatSessionError`].
     pub async fn create_session(self: &Rc<Self>, req: CreateAgentChatRequest, order: i64) -> Result<SessionSummary> {
-        todo!()
+        let service = self.clone();
+        rt::spawn(async move { service.create(req, order).await }).await
     }
 
     /// How many agent-made links lie above and including the tab whose `lineage` this is, over the open tabs: [`lineage_delegation_depth`].
@@ -455,7 +731,8 @@ impl AgentChatService {
     /// `req` is a `ForkSessionRequest` as JSON, as the route received it: every field is checked here, with its own refusal. Idempotent by
     /// `commandId`; a fork that started runs to its end even when the caller goes away. Fails with a [`ChatSessionError`].
     pub async fn fork_session(self: &Rc<Self>, parent_id: &str, req: Value, order: i64) -> Result<ForkSessionResponse> {
-        todo!()
+        let (service, parent_id) = (self.clone(), parent_id.to_owned());
+        rt::spawn(async move { service.fork(&parent_id, req, order).await }).await
     }
 
     /// Settle every fork tab the host has not answered for (`fork_unconfirmed`): its answer was lost (the socket went, a 5xx, a timeout) or the
@@ -468,7 +745,7 @@ impl AgentChatService {
     /// Run at host adoption, on every return to healthy and on each health tick; a fork in flight in this daemon is left to its own answer. Runs
     /// whether or not the answer is awaited; a call while one runs shares it.
     pub fn reconcile_forks(self: &Rc<Self>) -> Promise<()> {
-        todo!()
+        self.reconcile_unanswered()
     }
 
     /// Re-point an existing chat thread at another managed account (§3.4's "account changed"), applied on the thread's **next message**.
@@ -478,13 +755,25 @@ impl AgentChatService {
     /// then does the tab record move. A host that refuses leaves the tab exactly as it was. With `while_busy`, the busy switch runs it. Fails with a
     /// [`ChatSessionError`], or as the busy switch does.
     pub async fn switch_account(self: &Rc<Self>, id: &str, input: AccountCommandBody) -> Result<CommandReceiptResponse> {
-        todo!()
+        // Spec 2026-11-14 §3: the user confirmed the busy-switch modal. Everything that can refuse the account itself refuses before anything is
+        // stopped.
+        let busy_switch = self.busy_switch.borrow().clone();
+        if let Some(busy_switch) = busy_switch.filter(|_| input.while_busy) {
+            return self.run_busy_switch(&busy_switch, id, &input).await;
+        }
+        // A busy switch in flight owns the chat's account until it ends.
+        if self.chat.account_switch_of(id).is_some() {
+            return Err(ChatSessionError::with_code("An account switch is already in progress in this chat.", "COMMAND_REJECTED").into());
+        }
+        let AccountCommandBody { command_id, account_id, .. } = input;
+        self.switch_account_now(id, BusySwitchAccountInput { command_id, account_id, busy_switch: false }).await
     }
 
     /// The account switch itself ([`Self::switch_account`]). `busy_switch`: the busy switch's own `switching` step (`busy_switch.rs`), which lifts
     /// only the host's goal refusals.
     pub async fn switch_account_now(self: &Rc<Self>, id: &str, input: BusySwitchAccountInput) -> Result<CommandReceiptResponse> {
-        todo!()
+        let (service, id) = (self.clone(), id.to_owned());
+        rt::spawn(async move { service.apply_account_switch(&id, input).await }).await
     }
 
     /// The composer's profile chip (spec 2026-10-18 §5.3, `POST /api/sessions/:id/profile`): switch a running chat to another Agent Profile (`null`
@@ -494,7 +783,7 @@ impl AgentChatService {
     /// (and the host's receipt answers one this daemon forgot); the same id with another profile is COMMAND_ID_CONFLICT. Runs whether or not the
     /// answer is awaited.
     pub fn switch_profile(self: &Rc<Self>, id: &str, input: SwitchProfileInput) -> Promise<Result<CommandReceiptResponse>> {
-        todo!()
+        self.start_profile_switch(id, input).unwrap_or_else(|refusal| Promise::resolved(Err(refusal)))
     }
 
     /// The refresh before every provider-session start of a profile thread (spec 2026-10-18 §5.6, §6.5;
@@ -507,7 +796,7 @@ impl AgentChatService {
     /// start with. Fails with a [`ChatSessionError`] (`THREAD_NOT_FOUND`, `PROFILES_UNAVAILABLE` while the daemon is still wiring profiles,
     /// `LAUNCH_UNAVAILABLE`, `PROFILE_*`).
     pub async fn thread_launch_profile(&self, thread_id: &str, profile_id: &str, host_account_id: Option<&str>) -> Result<ThreadLaunchProfileResponse> {
-        todo!()
+        self.resolve_thread_launch(thread_id, profile_id, host_account_id).await
     }
 
     /// True while a host is adopted and healthy ([`PreparedDirLeases::available`]).
@@ -519,7 +808,17 @@ impl AgentChatService {
     /// another instance took over), so a GC pass that could not read [`Self::profile_leases`] runs again. Not on every health tick (each one
     /// re-adopts the same healthy host). Until the subscription's `off()`.
     pub fn on_host_healthy(&self, listener: Rc<dyn Fn()>) -> Subscription {
-        todo!()
+        let healthy_instance = |state: AgentHostState, instance: &Option<String>| (state == AgentHostState::Healthy).then(|| instance.clone().unwrap_or_default());
+        let status = self.supervisor.status();
+        let last = RefCell::new(healthy_instance(status.state, &status.host_instance_id));
+        self.supervisor.on_change(move |status| {
+            let now = healthy_instance(status.state, &status.host_instance_id);
+            let edge = now.is_some() && now != *last.borrow();
+            last.replace(now);
+            if edge {
+                listener();
+            }
+        })
     }
 
     /// [`PreparedDirLeases::in_use`] (spec §6.5): the prepared directories the agent host's live provider sessions launched from (`GET
@@ -529,7 +828,7 @@ impl AgentChatService {
     /// The union over EVERY live host (spec 2026-11-01 P2.4 R25): a retiring host's busy chats run from prepared versions too, so one host that
     /// cannot answer leaves every lease unknown.
     pub async fn profile_leases(&self) -> Result<IndexSet<String>> {
-        todo!()
+        self.read_profile_leases().await
     }
 
     /// `DELETE` cascade (§6.1): the host settles pending requests, stops the provider child, prunes every checkpoint ref under the thread's prefix
@@ -540,12 +839,24 @@ impl AgentChatService {
     /// reconcile would then find an orphan with a cursor and a continuation marker and RESUME it, spending tokens on a tab nobody is looking at. The
     /// queue is replayed the moment a host is adopted, and survives the daemon restart in between.
     pub fn delete_thread(self: &Rc<Self>, id: &str) {
-        todo!()
+        self.summary.forget(id);
+        let (service, id) = (self.clone(), id.to_owned());
+        rt::spawn(async move { service.attempt_thread_delete(&id).await }).detach();
     }
 
     /// Replay every queued delete. Called whenever a host becomes healthy: boot adoption, a respawn, or the drain-restart. Never fails.
     pub async fn replay_pending_thread_deletes(&self) {
-        todo!()
+        if !self.supervisor.is_healthy() {
+            return;
+        }
+        let pending = self.chat.pending_thread_deletes();
+        if pending.is_empty() {
+            return;
+        }
+        self.log(&format!("agent chat: replaying {} pending thread delete(s)", pending.len()));
+        for id in pending {
+            self.attempt_thread_delete(&id).await;
+        }
     }
 
     /// A chat attachment (§6.3). The bytes are streamed straight through to the host, which claims the file into the thread's attachment namespace
@@ -557,7 +868,7 @@ impl AgentChatService {
     ///
     /// `body` is never destroyed here: the caller owns it. Fails with an `UploadTooLargeError` past `MAX_UPLOAD_BYTES`, or a `HostUnavailableError`.
     pub async fn upload_attachment(&self, session_id: &str, query: UploadAttachmentQuery, body: Readable) -> Result<UploadAttachmentResponse> {
-        todo!()
+        self.forward_upload(session_id, query, body).await
     }
 
     /// Publish an agent's HTML page into its thread (spec 2026-10-14 §2.1, §2.2): the `orquester` server's `html_render` handler calls this. The
@@ -567,14 +878,14 @@ impl AgentChatService {
     ///
     /// `input.measure` is this service's own: what the caller sets is ignored.
     pub async fn publish_html_render(self: &Rc<Self>, input: PublishHtmlRenderInput) -> Result<HtmlRenderReference> {
-        todo!()
+        self.publish_page(input).await
     }
 
     /// Screenshot an agent's page as a reader would see it (`html_preview`, spec 2026-10-14 §2.1), local images inlined from the thread's project
     /// only. Fails with an `HtmlPreviewError` (no browser, timeout, cancelled) or an `HtmlRenderPublishError` (an image or the page too large), both
     /// with agent-facing messages.
     pub async fn preview_html_render(&self, input: HtmlPreviewRequest) -> Result<HtmlPreview> {
-        todo!()
+        self.preview_page(input).await
     }
 
     /// Resolve an attachment id to its absolute host path (§6.3 read-back); `None` when the host does not name one.
@@ -583,7 +894,7 @@ impl AgentChatService {
     /// attachments live under `<appdir>/daemon/agent/threads/<id>/attachments`. So the host resolves the id (it owns the namespace and the traversal
     /// guard) and the daemon streams what it names.
     pub async fn attachment_path(&self, session_id: &str, attachment_id: &str) -> Result<Option<String>> {
-        todo!()
+        self.read_attachment_path(session_id, attachment_id).await
     }
 
     /// `PUT` rename (§6.1): the host appends `thread.meta-updated`. Starts it and returns; a failure is logged.
@@ -591,7 +902,7 @@ impl AgentChatService {
     /// `seed` (TS `opts.seed`) forwards §7.7's "this is the client's auto-seed, not a rename" so the host leaves the title replaceable by a provider
     /// retitle.
     pub fn rename_thread(self: &Rc<Self>, id: &str, title: &str, seed: bool) {
-        todo!()
+        self.send_rename(id, title, seed);
     }
 }
 
@@ -609,50 +920,124 @@ impl PreparedDirLeases for AgentChatService {
     }
 }
 
-/// How many agent-made links lie above and including the tab whose `lineage` this is (spec 2026-10-14 §5 "Delegation"; unified MCP design
-/// 2026-10-15 §5.6, §13 c, [`counts_toward_delegation_depth`]): its recorded `delegation_depth`, else (a record from before the field) counted up
-/// through the open tabs (`tabs`) its lineage names.
-pub fn lineage_delegation_depth(lineage: Option<&ThreadLineage>, tabs: &dyn Fn(&str) -> Option<SessionSummary>) -> i64 {
-    todo!()
+/// The §5.2 contributor over the chat tabs.
+struct ChatIndexContributor(Rc<ChatSessionManager>);
+impl SessionIndexContributor for ChatIndexContributor {
+    fn records(&self) -> Result<Vec<SessionRecord>> {
+        Ok(self.0.records())
+    }
+    fn adopt(&self, records: &[SessionRecord]) {
+        self.0.adopt(records);
+    }
+    fn owns(&self, record: &SessionRecord) -> bool {
+        record.kind == SessionRecordKind::AgentChat
+    }
+    fn pending_thread_deletes(&self) -> Vec<String> {
+        self.0.pending_thread_deletes()
+    }
+    fn adopt_pending_thread_deletes(&self, ids: &[String]) {
+        self.0.adopt_pending_deletes(ids);
+    }
 }
 
-/// Whether a chat created from the tab with this `owner` and `lineage` (its delegate, opened chat or fork) inherits workflow ownership (unified MCP
-/// design 2026-10-15 §5.4): the creator or an ancestor over the open tabs is owned by a workflow, or carries the inherited marker
-/// (`ThreadLineage::workflow_owned`). Only proven ownership is stamped: the marker is permanent; a walk that meets a closed ancestor stops here, and
-/// the gate's own walk (fail-closed behind agent-made links) still applies.
-pub fn lineage_inherits_workflow_ownership(
-    owner: Option<&SessionOwner>,
-    lineage: Option<&ThreadLineage>,
-    tabs: &dyn Fn(&str) -> Option<SessionSummary>,
-) -> bool {
-    todo!()
+// Internals
+
+impl AgentChatService {
+    fn log(&self, line: &str) {
+        if let Some(logger) = &self.opts.logger {
+            logger.log(line);
+        }
+    }
+    fn warn(&self, line: &str) {
+        if let Some(logger) = &self.opts.logger {
+            logger.warn(line);
+        }
+    }
+    fn log_error(&self, line: &str) {
+        if let Some(logger) = &self.opts.logger {
+            logger.error(line);
+        }
+    }
+
+    fn request_persist(&self) {
+        let persist = self.persist.borrow().clone();
+        if let Some(persist) = persist {
+            persist();
+        }
+    }
+
+    /// The clock of a fork reconcile's backoff.
+    fn now(&self) -> i64 {
+        self.opts.now.as_ref().map_or_else(rt::time::now_ms, |now| now())
+    }
+
+    /// The chat adapter of the registry entry `ref_id`.
+    fn adapter_of_ref(&self, ref_id: &str) -> Option<AgentAdapterId> {
+        adapter_of(&(self.opts.registry_entry)(ref_id)?)
+    }
+
+    /// HOST_UNAVAILABLE, worded for what the supervisor is doing about it.
+    fn host_unavailable(&self) -> rt::Error {
+        let message = match self.supervisor.status().state {
+            AgentHostState::Starting => "The agent host is restarting. Try again in a moment.",
+            AgentHostState::Healthy => "The agent host is not responding. Try again in a moment.",
+            _ => "The agent host is not running.",
+        };
+        ChatSessionError::with_code(message, "HOST_UNAVAILABLE").into()
+    }
+
+    /// The supervisor's status with each chat's title.
+    fn titled_host_status(&self) -> AgentHostStatusResponse {
+        let mut status = self.supervisor.restart_status();
+        let title = |thread_id: &str, thread_title: &mut Option<String>| {
+            let title = self.chat.get(thread_id).map(|tab| tab.title);
+            if let Some(title) = title.filter(|title| !rt::str16::trim(title).is_empty()) {
+                *thread_title = Some(title);
+            }
+        };
+        let title_blockers = |blockers: &mut Vec<AgentHostRestartBlocker>| blockers.iter_mut().for_each(|b| title(&b.thread_id, &mut b.thread_title));
+        if let Some(pending) = &mut status.pending_restart {
+            title_blockers(&mut pending.blockers);
+        }
+        for host in status.retiring_hosts.iter_mut().flatten() {
+            host.threads.iter_mut().for_each(|thread| title(&thread.thread_id, &mut thread.thread_title));
+            title_blockers(&mut host.blockers);
+        }
+        status.stuck_adoptions.iter_mut().flatten().for_each(|stuck| title(&stuck.thread_id, &mut stuck.thread_title));
+        status
+    }
+
+    /// "Restart now", with the threads marked for continuation (§3.3).
+    async fn restart_host(&self) -> Result<RestartHostResult> {
+        let marked = Rc::<RefCell<Vec<String>>>::default();
+        self.marked_thread_ids.replace(Some(marked.clone()));
+        let restarted = self.supervisor.restart_now().await;
+        let current = self.marked_thread_ids.borrow().as_ref().is_some_and(|current| Rc::ptr_eq(current, &marked));
+        if current {
+            self.marked_thread_ids.take();
+        }
+        let marked_thread_ids = marked.take().into_iter().collect::<IndexSet<_>>().into_iter().collect();
+        Ok(RestartHostResult { host_instance_id: restarted?, marked_thread_ids })
+    }
+
+    /// A profile chat's composer fallback (`GET .../catalog`, source `profile`): the profile's own items for the chat's agent. `None` for a Global
+    /// chat, an agent no profile serves, or a profile that cannot be read (gone: its next start falls back to Global).
+    async fn profile_catalog(&self, summary: &SessionSummary) -> Option<ProfileCatalog> {
+        let catalog = self.profiles()?.catalog?;
+        let profile_id = summary.profile_id.clone().flatten().filter(|id| !id.is_empty())?;
+        let agent = SessionProfileAgentId::from_name(self.adapter_of_ref(&summary.ref_id)?.as_str())?;
+        catalog(profile_id, agent).await.ok()
+    }
 }
 
-/// The link [`created_child_lineage`] records.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CreatedChildLink {
-    /// `Delegate` or `Opened`; a fork's lineage is the host's.
-    pub relation: ThreadLineageRelation,
-    pub agent_created: bool,
+/// The chat adapter of a registry entry; `None` for a row that cannot open a chat tab (§5.3).
+fn adapter_of(entry: &RegistryEntry) -> Option<AgentAdapterId> {
+    entry.chat.as_ref().map(|chat| chat.adapter)
 }
 
-/// The lineage the daemon records for a `delegate` or `opened` child of `parent` (spec 2026-10-14 §6; unified MCP design 2026-10-15 §4.1, §5.4,
-/// §5.6, §13 c): its depth (recorded even at 0, so no later read walks the chain for this link), `agent_created` when a chat tool made it (the
-/// route's principal gate already removed a forged one), and the inherited workflow-ownership marker.
-pub fn created_child_lineage(
-    parent: &SessionSummary,
-    link: CreatedChildLink,
-    tabs: &dyn Fn(&str) -> Option<SessionSummary>,
-    created_at: &str,
-) -> ThreadLineage {
-    todo!()
-}
-
-/// Whether a lineage link counts toward `delegation_depth` (unified MCP design 2026-10-15 §5.6, §13 c; D-15): a chat tool's `opened` child
-/// (`agent_created`) and every `delegate`: only the delegation tools make delegates, and a delegate from a build before `agent_created` carries no
-/// flag, so counting every one keeps that older chain's cap. A fork never counts, nor does an `opened` chat the user or an external client made.
-pub fn counts_toward_delegation_depth(relation: ThreadLineageRelation, agent_created: bool) -> bool {
-    relation == ThreadLineageRelation::Delegate || (relation == ThreadLineageRelation::Opened && agent_created)
+/// `error instanceof ChatSessionError ? error : new ChatSessionError(error.message)`.
+fn as_chat_error(error: rt::Error) -> rt::Error {
+    if error.is::<ChatSessionError>() { error } else { ChatSessionError::new(error.message()).into() }
 }
 
 /// A fork the host keeps refusing to confirm (other than "no such thread") is asked again after this, doubling.
@@ -661,3 +1046,10 @@ pub const FORK_CONFIRM_FIRST_BACKOFF_MS: i64 = 15_000;
 pub const FORK_CONFIRM_MAX_BACKOFF_MS: i64 = 10 * 60_000;
 /// …and taken back after this many refusals (about half an hour of asking).
 pub const FORK_CONFIRM_MAX_REFUSALS: i64 = 8;
+
+#[cfg(test)]
+#[path = "service_boxes_test.rs"]
+mod service_boxes_test;
+#[cfg(test)]
+#[path = "service_profiles_test.rs"]
+mod service_profiles_test;

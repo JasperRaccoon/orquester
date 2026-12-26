@@ -31,6 +31,7 @@ orq-root-6.workspace = true
 orq-session-profiles-3.workspace = true
 
 [dev-dependencies]
+orq-boxes-client-1.workspace = true
 
 [lints]
 workspace = true
