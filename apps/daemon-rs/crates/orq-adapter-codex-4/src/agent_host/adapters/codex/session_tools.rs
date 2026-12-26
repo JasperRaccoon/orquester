@@ -31,10 +31,12 @@
 //!   only when it points at this daemon (the manifest says so); otherwise it is left alone. Rows name which server is ours
 //!   (`data.sessionToolsServer`), and the instruction block says the chat's name for it.
 use indexmap::{IndexMap, IndexSet};
-use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::AdditionalContextEntry;
+use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::{AdditionalContextEntry, AdditionalContextKind};
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::{McpBridgeArgv, McpServerSpec, McpServerTransport};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{CODEX_SESSION_TOOLS_ALTERNATE_NAME, SESSION_TOOLS_SERVER_NAME};
-use serde_json::Value;
+use orq_agent_host_session_tools_2::agent_host::session_tools::mention_hint::session_mention_hint;
+use orq_session_tools_1::session_tools::contract::SESSION_TOOL_CALL_TIMEOUT_MS;
+use serde_json::{Value, json};
 
 /// The child env var the credential rides in. Its `_TOKEN` suffix also gets it masked in stderr.
 pub const CODEX_SESSION_TOOLS_TOKEN_ENV: &str = "ORQUESTER_SESSION_TOOLS_TOKEN";
@@ -90,6 +92,70 @@ pub fn codex_session_tools_server_name(configured: &IndexSet<String>) -> String 
     name
 }
 
+/// The `mcp_servers` entries a thread's config overrides: ours, and `{enabled: false}` per denial.
+fn codex_server_overrides(
+    launch: Option<&CodexSessionToolsLaunch>,
+    deny: &[String],
+    ours: &str,
+    configured: Option<&IndexSet<String>>,
+) -> IndexMap<String, CodexConfigValue> {
+    let mut entries = IndexMap::new();
+    if let Some(launch) = launch {
+        // boxes: a box CLI reaches ours through the bridge; its credential stays on the host.
+        let mut entry = match &launch.bridge {
+            Some(bridge) => json!({ "command": bridge.command, "args": bridge.args }),
+            None => json!({ "url": launch.url, "bearer_token_env_var": CODEX_SESSION_TOOLS_TOKEN_ENV }),
+        };
+        entry["default_tools_approval_mode"] = json!("approve");
+        // Codex gives up on an MCP call after 60 s by default; a session tool that waits for the user (`request_secret`) ends its own wait
+        // first.
+        entry["tool_timeout_sec"] = json!(SESSION_TOOL_CALL_TIMEOUT_MS / 1000);
+        entries.insert(ours.to_owned(), entry);
+    }
+    for name in deny {
+        // Ours is never denied. Under `orquester` it replaces a user's same-named one (there is none: the session renamed ours when the config
+        // has one); a user's `orquester` beside ours, under its alternate name, is denied like any server when it points at this daemon.
+        if name == ours || name.is_empty() {
+            continue;
+        }
+        // A name the thread's config does not define gets a complete, disabled stub (a valid transport, never contacted): `enabled = false`
+        // alone would fail the thread ("invalid transport", probed). A defined one is merged with `enabled = false` (keeps its transport).
+        let undefined = configured.is_some_and(|configured| !configured.contains(name));
+        entries.insert(
+            name.clone(),
+            if undefined { json!({ "url": CODEX_DENIED_STUB_URL, "enabled": false }) } else { json!({ "enabled": false }) },
+        );
+    }
+    entries
+}
+
+/// The thread `config` for `launch` (none: no server of ours) and the denials (§12.1): dotted keys `mcp_servers.<name>` while every name can be
+/// one, else ONE `mcp_servers` table holding them all (see the module header), never a denial dropped.
+fn codex_thread_config(
+    launch: Option<&CodexSessionToolsLaunch>,
+    deny: &[String],
+    ours: &str,
+    configured: Option<&IndexSet<String>>,
+    extra: Option<&IndexMap<String, CodexConfigValue>>,
+) -> CodexThreadConfig {
+    let mut entries = codex_server_overrides(launch, deny, ours, configured);
+    // boxes: the bridged replacements of the thread's own servers; ours and a denial win a name.
+    for (name, entry) in extra.into_iter().flatten() {
+        entries.entry(name.clone()).or_insert_with(|| entry.clone());
+    }
+    if entries.keys().any(|name| name.contains('.')) {
+        return IndexMap::from([("mcp_servers".to_owned(), json!(entries))]);
+    }
+    let keyed = entries.into_iter().map(|(name, entry)| {
+        // Only a bare `{enabled: false}` becomes the one dotted key; any other entry (boxes: a "Run in box" server's `{env}` alone) is a table
+        // merged whole.
+        let disable_only = entry.as_object().is_some_and(|entry| entry.len() == 1 && entry.get("enabled") == Some(&Value::Bool(false)));
+        let whole = (name == ours && launch.is_some()) || !disable_only;
+        if whole { (format!("mcp_servers.{name}"), entry) } else { (format!("mcp_servers.{name}.enabled"), Value::Bool(false)) }
+    });
+    keyed.collect()
+}
+
 /// The thread `config` that switches the denied servers off, also without our own server (no grant: `ours` empty, so a daemon-pointing
 /// `orquester` of the config is denied like any other). `configured`: the servers the thread's config defines, when read. `extra`: the box
 /// overrides ([`codex_box_mcp_overrides`]); a denial wins a name.
@@ -99,12 +165,13 @@ pub fn codex_deny_config(
     configured: Option<&IndexSet<String>>,
     extra: Option<&IndexMap<String, CodexConfigValue>>,
 ) -> CodexThreadConfig {
-    todo!()
+    codex_thread_config(None, deny, ours, configured, extra)
 }
 
 /// The thread `config` overrides that attach the server (and switch the denied ones off). Names an env var, never the credential.
 pub fn codex_session_tools_config(launch: &CodexSessionToolsLaunch, extra: Option<&IndexMap<String, CodexConfigValue>>) -> CodexThreadConfig {
-    todo!()
+    let ours = launch.server_name.as_deref().unwrap_or(SESSION_TOOLS_SERVER_NAME);
+    codex_thread_config(Some(launch), launch.deny.as_deref().unwrap_or_default(), ours, launch.configured.as_ref(), extra)
 }
 
 /// One bridged server of [`codex_box_mcp_overrides`].
@@ -130,16 +197,56 @@ pub struct CodexBridgedMcpServer {
 /// of its config has every env and header value blanked by the sync: its `env` / `http_headers` values from the host's definition are merged
 /// back here, in the thread's config, which reaches the app-server over its stdio and never a file in the box.
 pub fn codex_box_mcp_overrides(bridged: &[CodexBridgedMcpServer], in_box: &[McpServerSpec]) -> IndexMap<String, CodexConfigValue> {
-    todo!()
+    let mut entries = IndexMap::new();
+    for server in in_box {
+        let stdio = server.transport == McpServerTransport::Stdio;
+        let values = if stdio { &server.env } else { &server.headers };
+        let Some(values) = values.as_ref().filter(|values| !values.is_empty()) else { continue };
+        entries.insert(server.name.clone(), if stdio { json!({ "env": values }) } else { json!({ "http_headers": values }) });
+    }
+    for server in bridged {
+        let bridge = json!({ "command": server.command, "args": server.args });
+        if server.transport == McpServerTransport::Stdio {
+            let blanked: IndexMap<&String, &str> = server.env_keys.iter().map(|key| (key, "")).collect();
+            let mut bridge = bridge;
+            bridge["env"] = json!(blanked);
+            bridge["env_vars"] = json!([]);
+            entries.insert(server.name.clone(), bridge);
+        } else {
+            entries.insert(server.name.clone(), json!({ "enabled": false }));
+            entries.insert(format!("{}_host", server.name), bridge);
+        }
+    }
+    entries
+}
+
+/// One `application` context fragment under `key`.
+fn application_context(key: &str, value: String) -> CodexAdditionalContext {
+    IndexMap::from([(key.to_owned(), AdditionalContextEntry { value, kind: AdditionalContextKind::Application })])
 }
 
 /// `turn/start`'s `additionalContext` for the instruction block, or `None` for none.
 pub fn codex_session_tools_context(launch: Option<&CodexSessionToolsLaunch>) -> Option<CodexAdditionalContext> {
-    todo!()
+    let launch = launch.filter(|launch| !launch.instructions.is_empty())?;
+    let instructions = &launch.instructions;
+    let value = match launch.server_name.as_deref().unwrap_or(SESSION_TOOLS_SERVER_NAME) {
+        SESSION_TOOLS_SERVER_NAME => instructions.clone(),
+        name => {
+            let denied = launch.deny.iter().flatten().any(|denied| denied == SESSION_TOOLS_SERVER_NAME);
+            let other = if denied {
+                "The Codex config also has a server named `orquester` that points at Orquester; it is switched off in this chat."
+            } else {
+                "The Codex config also has a server named `orquester`: that one is the user's own, not Orquester's."
+            };
+            format!("{instructions}\n\nIn this chat Orquester's MCP server is named `{name}`: the tools above are that server's. {other}")
+        }
+    };
+    Some(application_context(CODEX_SESSION_TOOLS_CONTEXT_KEY, value))
 }
 
 /// `turn/start`'s `additionalContext` for a turn that refers to another chat, while `search_sessions` is advertised: Orquester's hint beside
 /// the user's input, never in it (`session_tools/mention_hint.rs`). `None` for any other turn.
 pub fn codex_turn_hint_context(launch: Option<&CodexSessionToolsLaunch>, text: &str) -> Option<CodexAdditionalContext> {
-    todo!()
+    launch?.names.as_ref().filter(|names| names.contains("search_sessions"))?;
+    session_mention_hint(text).map(|hint| application_context(CODEX_TURN_HINT_CONTEXT_KEY, hint.to_owned()))
 }

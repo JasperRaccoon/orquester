@@ -15,6 +15,12 @@ pub mod agent_host {
             pub mod items;
             pub mod normalise;
             pub mod session_tools;
+            #[cfg(test)]
+            pub mod test_support;
         }
+    }
+    #[cfg(test)]
+    mod ingestion {
+        mod assistant_phase_test;
     }
 }

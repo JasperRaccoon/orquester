@@ -99,3 +99,7 @@ pub fn notification_thread_id<'a>(method: &str, params: &'a Value) -> Option<&'a
     let id = if method == "thread/started" { params.get("thread")?.get("id") } else { params.get("threadId") };
     id?.as_str().filter(|id| !id.is_empty())
 }
+
+#[cfg(test)]
+#[path = "child_routing_test.rs"]
+mod child_routing_test;
