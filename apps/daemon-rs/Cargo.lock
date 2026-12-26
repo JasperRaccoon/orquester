@@ -3635,7 +3635,6 @@ version = "0.0.0"
 dependencies = [
  "futures",
  "indexmap",
- "mcp-sdk",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-config-3",
