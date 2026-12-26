@@ -1484,6 +1484,7 @@ dependencies = [
 name = "orq-adapter-grok-1"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-agent-host-support-2",
  "orq-api-agent-chat-13",
  "rt",
@@ -2641,6 +2642,7 @@ dependencies = [
  "orq-agent-chat-2",
  "orq-api-5",
  "orq-boxes-1",
+ "orq-boxes-client-1",
  "orq-boxes-temporary-1",
  "rt",
  "serde",
@@ -3272,6 +3274,7 @@ dependencies = [
 name = "orq-mcp-4"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-agent-chat-2",
  "orq-api-5",
  "orq-api-agent-chat-13",
@@ -3408,6 +3411,7 @@ dependencies = [
 name = "orq-mcp-tools-1"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-agent-profile-infra-1",
  "orq-api-5",
  "orq-api-agent-chat-13",
@@ -3420,6 +3424,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]

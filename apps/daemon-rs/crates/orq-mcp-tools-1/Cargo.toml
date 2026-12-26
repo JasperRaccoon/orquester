@@ -5,8 +5,10 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
+indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+zod.workspace = true
 orq-agent-profile-infra-1.workspace = true
 orq-api-5.workspace = true
 orq-api-agent-chat-13.workspace = true
