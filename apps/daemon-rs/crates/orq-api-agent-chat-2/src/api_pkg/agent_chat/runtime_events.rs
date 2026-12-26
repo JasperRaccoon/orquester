@@ -137,7 +137,7 @@ impl<'de> Deserialize<'de> for RuntimeEventRawSource {
 /// True for an event the host replayed out of a provider's own history rather than observing live: it is what the
 /// conversation contained, but it is not news. Takes a [`RuntimeEvent`] by deref (`is_historical_runtime_event(&event)`).
 pub fn is_historical_runtime_event(event: &RuntimeEventBase) -> bool {
-    event.raw.as_ref().is_some_and(|raw| raw.source == RuntimeEventRawSource::Historical)
+    event.raw.as_ref().is_some_and(|raw| raw.source.as_str() == HISTORICAL_RAW_SOURCE)
 }
 
 /// The untranslated provider frame an event was decoded from (§4.2).
