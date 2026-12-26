@@ -4426,6 +4426,7 @@ dependencies = [
 name = "orq-workflows-nodes-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "orq-api-5",
  "orq-chat-client-1",
  "orq-root-3",
