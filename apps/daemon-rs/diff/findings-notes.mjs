@@ -73,15 +73,9 @@ export const NOTES = [
   },
   {
     what: "A deleted chat's folder is still there 20 seconds later", kind: "timing", file: daemon("agent-host/store/index.ts"), fn: "deleteThread",
-    why: "Seen once, on a loaded machine, and not again in 40 runs of the scenario alone: `control_session close` right after a rewind left `agent/threads/<id>` in place. Either the deletion never came to its `rm`, or something wrote to the thread after it (the log, the raw log and a checkpoint all make the folder).",
+    why: "TypeScript has this race too: a run of ts against ts failed the same way on a loaded machine. When a rewound session is closed at once, an event still queued behind `thread.deleted` is written after the `rm` and makes the folder again. Neither side checks `deleted` before that write; the port keeps it as it is.",
     scenario: /^mcp$/, step: /./,
     example: { scenario: "mcp", step: "control_session {\"action\":\"close\"}", path: "", why: "timed out", left: "the thread's folder is gone", right: "it is there" }
-  },
-  {
-    what: "The first program of a new desktop may open its window before the window manager runs", kind: "timing", file: daemon("desktops/manager.ts"), fn: "startHost, then launchApp; `ready` is written by assets/desktop-host.sh just before it starts Openbox",
-    why: "The window is then never listed (`windows: []`) and cannot be focused, though the program runs. The gap is in the script, so TypeScript has it too, but Rust starts the program sooner after `ready`: seen on 3 of 8 Rust desktops and 2 of about 50 TypeScript ones on a loaded machine. The scenario now lets its program wait for the window manager.",
-    scenario: /^desktops$/, step: /the scenario did not finish/, right: /window Notes/,
-    example: { scenario: "desktops", step: "a running desktop", path: ".json[0].windows", why: "timed out", left: "[{\"title\":\"Notes\",…}]", right: "[]" }
   },
   // -- key order ---------------------------------------------------------------------------------
   ...[
