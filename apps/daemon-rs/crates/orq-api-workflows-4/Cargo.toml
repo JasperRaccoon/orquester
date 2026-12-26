@@ -5,12 +5,14 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
+indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 orq-api-workflows-1.workspace = true
 orq-api-workflows-2.workspace = true
 orq-api-workflows-3.workspace = true
 orq-config-3.workspace = true
+zod.workspace = true
 
 [dev-dependencies]
 

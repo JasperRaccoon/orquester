@@ -11,7 +11,9 @@
 //! against one still runs. Matching stays exact (`validate_workflow`).
 //!
 //! TS's inputs are structural; here a caller fills these structs from its own shapes.
-use super::validate::WorkflowAgentCatalog;
+use rt::{sort, str16};
+
+use super::validate::{WorkflowAgentCatalog, WorkflowAgentCatalogEntry};
 
 /// One chat agent as the catalogue reads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -34,7 +36,16 @@ pub fn provider_models_are_live(status: Option<&str>) -> bool {
 
 /// The catalogue of `agents`, by the module's rule. Empty slugs are left out.
 pub fn to_workflow_agent_catalog(agents: &[WorkflowCatalogAgentSource]) -> WorkflowAgentCatalog {
-    todo!()
+    WorkflowAgentCatalog {
+        agents: agents
+            .iter()
+            .map(|agent| {
+                let models: Vec<String> = agent.models.iter().flatten().filter(|slug| !slug.is_empty()).cloned().collect();
+                let loaded = !models.is_empty() && provider_models_are_live(agent.status.as_deref());
+                WorkflowAgentCatalogEntry { id: agent.id.clone(), enabled: agent.enabled, models: loaded.then_some(models) }
+            })
+            .collect(),
+    }
 }
 
 /// [`WorkflowCatalogRegistryEntry::chat`].
@@ -71,11 +82,39 @@ pub fn workflow_agent_catalog_from_snapshots(
     registry_agents: &[WorkflowCatalogRegistryEntry],
     providers: &[WorkflowCatalogProviderSnapshot],
 ) -> WorkflowAgentCatalog {
-    todo!()
+    let mut sources = Vec::new();
+    for entry in registry_agents {
+        let Some(adapter) = entry.chat.as_ref().map(|chat| chat.adapter.as_str()).filter(|adapter| !adapter.is_empty()) else {
+            continue;
+        };
+        let snapshot = providers
+            .iter()
+            .find(|provider| provider.id == adapter)
+            .or_else(|| providers.iter().find(|provider| provider.ref_ids.as_ref().is_some_and(|ids| ids.contains(&entry.id))));
+        sources.push(WorkflowCatalogAgentSource {
+            id: entry.id.clone(),
+            enabled: Some(entry.enabled),
+            status: Some(snapshot.and_then(|snapshot| snapshot.status.clone()).unwrap_or_else(|| "unknown".into())),
+            models: Some(snapshot.and_then(|snapshot| snapshot.models.clone()).unwrap_or_default()),
+        });
+    }
+    to_workflow_agent_catalog(&sources)
 }
 
 /// A stable fingerprint of a catalogue (or of none), for caches keyed on what validation reads: agents by id, each with its
 /// enabled flag and its models in order ("?" while not loaded).
 pub fn workflow_agent_catalog_key(catalog: Option<&WorkflowAgentCatalog>) -> String {
-    todo!()
+    let Some(catalog) = catalog else { return "-".into() };
+    let mut agents: Vec<_> = catalog.agents.iter().collect();
+    sort::sort_by(&mut agents, |a, b| str16::compare(&a.id, &b.id));
+    let key = |agent: &WorkflowAgentCatalogEntry| {
+        let enabled = if agent.enabled == Some(false) { "off" } else { "on" };
+        let models = agent.models.as_ref().map_or_else(|| "?".into(), |models| models.join("\u{3}"));
+        format!("{}\u{2}{enabled}\u{2}{models}", agent.id)
+    };
+    agents.into_iter().map(key).collect::<Vec<_>>().join("\u{1}")
 }
+
+#[cfg(test)]
+#[path = "agent_catalog_test.rs"]
+mod agent_catalog_test;
