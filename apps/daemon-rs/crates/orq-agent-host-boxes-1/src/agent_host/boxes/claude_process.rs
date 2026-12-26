@@ -18,12 +18,14 @@
 //!   `spawn({signal})`.
 //!
 //! [`spawn_box_child`]: orq_agent_host_orchestration_1::agent_host::boxes::remote_child::spawn_box_child
-use claude_sdk::{OnExit, SpawnClaudeCodeProcess, SpawnedProcess};
-use orq_agent_host_orchestration_1::agent_host::boxes::remote_child::BoxProviderChild;
+use claude_sdk::{OnExit, SpawnClaudeCodeProcess, SpawnOptions, SpawnedProcess};
+use orq_agent_host_orchestration_1::agent_host::boxes::remote_child::{BoxProviderChild, SpawnBoxChildOptions, spawn_box_child};
+use orq_agent_host_session_tools_1::agent_host::support::spawn::ChildExitReason;
+use orq_api_5::api_pkg::BoxDetachSpec;
 use orq_boxes_1::boxes::contracts::BoxConnection;
 use rt::Error;
 use rt::events::{Emitter, Subscription};
-use rt::process::Signal;
+use rt::process::{SIGTERM, Signal};
 use rt::stream::{Readable, Writable};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -61,7 +63,38 @@ pub struct BoxClaudeProcess {
 impl BoxClaudeProcess {
     /// Wires `child`'s stderr to `stderr` and its end to `exit` / `error`. The child's own end keeps the process alive until it is told.
     pub fn new(child: BoxProviderChild, stderr: Option<Rc<dyn Fn(&str)>>) -> Rc<Self> {
-        todo!()
+        child.stderr.on_text(move |text| {
+            if let Some(stderr) = &stderr {
+                stderr(text);
+            }
+        });
+        let this = Rc::new(Self {
+            child,
+            killed: Cell::new(false),
+            code: Cell::new(None),
+            signal: Cell::new(None),
+            exit: Emitter::new(),
+            error: Emitter::new(),
+        });
+        let (process, exited) = (this.clone(), this.child.exited.clone());
+        rt::spawn(async move {
+            // A child that could not start has already ended: the caller gets to listen first.
+            rt::promise::tick().await;
+            match exited.await {
+                ChildExitReason::SpawnError { error } => {
+                    let code = error.code().unwrap_or("ESPAWN");
+                    // Heard only by a listener: nobody listening is not an uncaught error.
+                    process.error.emit(&Error::new(error.message()).with_prop("syscall", "spawn claude").with_code(code));
+                }
+                reason => {
+                    process.code.set(reason.code());
+                    process.signal.set(reason.signal());
+                    process.exit.emit(&(process.code.get(), process.signal.get()));
+                }
+            }
+        })
+        .detach();
+        this
     }
 }
 impl SpawnedProcess for BoxClaudeProcess {
@@ -81,7 +114,14 @@ impl SpawnedProcess for BoxClaudeProcess {
         self.signal.get()
     }
     fn kill(&self, signal: Signal) -> bool {
-        todo!()
+        if self.child.has_exited() {
+            return false;
+        }
+        let sent = self.child.signal(signal);
+        if sent {
+            self.killed.set(true);
+        }
+        sent
     }
     fn on_exit(&self, f: OnExit) -> Subscription {
         self.exit.on(move |(code, signal)| f(*code, *signal))
@@ -94,5 +134,32 @@ impl SpawnedProcess for BoxClaudeProcess {
 /// The `spawn_claude_code_process` option for one box launch. `command`, `args`, `cwd` and `env` arrive already box-shaped: the adapter
 /// handed the SDK the box's `claude`, the box cwd and the box env (`box_env.rs`).
 pub fn box_claude_spawner(options: BoxClaudeSpawnOptions) -> SpawnClaudeCodeProcess {
-    todo!()
+    Rc::new(move |spawn: SpawnOptions| {
+        let SpawnOptions { command, args, cwd, env, signal } = spawn;
+        let cwd = cwd.unwrap_or_else(|| options.connection.sys().home.clone());
+        let child = spawn_box_child(SpawnBoxChildOptions {
+            env_unset: options.env_unset.iter().filter(|name| !env.contains_key(*name)).cloned().collect(),
+            env,
+            detach: Some(BoxDetachSpec { proc_id: (options.proc_id)(), buffer_bytes: None }),
+            on_notice: options.on_notice.clone(),
+            reattach_timeout_ms: options.reattach_timeout_ms,
+            ..SpawnBoxChildOptions::new(options.connection.clone(), command, args, cwd)
+        });
+        let exited = child.exited.clone();
+        let process = BoxClaudeProcess::new(child, options.stderr.clone());
+        if signal.aborted() {
+            process.kill(SIGTERM);
+        } else {
+            let killed = process.clone();
+            let listener = signal.on_abort(move |_| {
+                killed.kill(SIGTERM);
+            });
+            rt::spawn(async move {
+                exited.await;
+                signal.off(listener);
+            })
+            .detach();
+        }
+        Ok(process as Rc<dyn SpawnedProcess>)
+    })
 }

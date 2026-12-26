@@ -14,9 +14,13 @@
 //!   `NODE_OPTIONS` (§10), all in the box's path syntax;
 //! - Claude Code's auto-updater off: its plugin updates would come back from every box as changes to approve (config sync), and it has no
 //!   plugin-only switch, so the box's CLI keeps the version it was installed with.
+use indexmap::IndexSet;
+use orq_agent_host_orchestration_1::agent_host::boxes::launch_info::{box_path_syntax, map_host_value};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
+use orq_agent_host_support_2::agent_host::support::env::account_home_env_var;
+use orq_api_5::api_pkg::BoxOs;
 use orq_api_agent_chat_13::api_pkg::agent_chat::AgentAdapterId;
-use rt::Env;
+use rt::{Env, json};
 
 /// Never forwarded into a box: the host's own, or meaningless there.
 const HOST_ONLY_VARS: &[&str] = &["PATH", "Path", "TMPDIR", "TEMP", "TMP", "HOME", "USERPROFILE", "NODE_OPTIONS"];
@@ -62,5 +66,39 @@ pub struct BuildBoxProviderEnvInput<'a> {
 
 /// The box-shaped environment of one CLI launch.
 pub fn build_box_provider_env(input: BuildBoxProviderEnvInput<'_>) -> BoxEnvResult {
-    todo!()
+    let BuildBoxProviderEnvInput { host_env, adapter, box_, box_path } = input;
+    let windows = box_.sys.os == BoxOs::Win32;
+    let delimiter = box_path_syntax(box_.sys.os).delimiter;
+    let stripped = |key: &str| HOST_ONLY_VARS.contains(&key) || BOX_STRIPPED_CREDENTIAL_VARS.contains(&key);
+    let kept = host_env.iter().filter(|(key, _)| !stripped(key));
+    let mut env: Env = kept.map(|(key, value)| (key.clone(), map_host_value(&box_.paths, value))).collect();
+    // The account home is a path by contract; map it even when the generic rule would not.
+    let home_var = account_home_env_var(adapter);
+    if let Some(account_home) = host_env.get(home_var).filter(|home| home.starts_with('/')) {
+        env.insert(home_var.to_owned(), map_host_value(&box_.paths, account_home));
+    }
+    // Tooling (§10): already in the box's own syntax.
+    for (key, value) in box_.tooling.env.iter().filter(|(key, _)| !stripped(key)) {
+        env.insert(key.clone(), value.clone());
+    }
+    // The host's Claude updates the shared plugins; config sync brings them to the box.
+    if adapter == AgentAdapterId::Claude {
+        env.insert("DISABLE_AUTOUPDATER".to_owned(), "1".to_owned());
+    }
+    let entries = box_.tooling.path_prepend.iter().map(String::as_str).chain(box_path.split(delimiter));
+    let path: IndexSet<&str> = entries.filter(|entry| !entry.is_empty()).collect();
+    let path = path.into_iter().collect::<Vec<_>>().join(delimiter);
+    env.insert(if windows { "Path" } else { "PATH" }.to_owned(), path);
+    if !windows {
+        env.insert("HOME".to_owned(), box_.sys.home.clone());
+    }
+    let mut unset: Vec<String> = BOX_STRIPPED_CREDENTIAL_VARS.iter().map(|name| (*name).to_owned()).collect();
+    if box_.tooling.node_require.is_empty() {
+        unset.push("NODE_OPTIONS".to_owned());
+    } else {
+        let requires: Vec<String> = box_.tooling.node_require.iter().map(|file| format!("--require {}", json::quote(file))).collect();
+        env.insert("NODE_OPTIONS".to_owned(), requires.join(" "));
+    }
+    unset.retain(|name| !env.contains_key(name));
+    BoxEnvResult { env, unset }
 }
