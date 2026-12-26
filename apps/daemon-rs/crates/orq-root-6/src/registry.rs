@@ -287,7 +287,7 @@ impl RegistryService {
             }
             let def = this.defs.borrow().get(&id).cloned();
             let bin = def.as_ref().and_then(|def| resolve_bin(&candidates_for(def), None));
-            let enabled = def.map_or(false, |def| compute_enabled(&def, bin.as_deref()));
+            let enabled = def.is_some_and(|def| compute_enabled(&def, bin.as_deref()));
             this.patch(&id, |entry| {
                 entry.resolved_bin = bin;
                 entry.enabled = enabled;

@@ -655,10 +655,10 @@ impl AccountsService {
         }
         // Best-effort: an expired/revoked token or an offline instance must not block the local disconnect. The remote key stays then; the
         // user can delete it in the provider UI.
-        if let (Some(key_id), Some(_)) = (truthy(&account.remote_key_id), truthy(&account.token)) {
-            if let Ok(provider) = provider_of(&account) {
-                let _ = provider.remove_ssh_key(&self.creds_of(&account), &self.identity_of(&account), key_id).await;
-            }
+        if let (Some(key_id), Some(_)) = (truthy(&account.remote_key_id), truthy(&account.token))
+            && let Ok(provider) = provider_of(&account)
+        {
+            let _ = provider.remove_ssh_key(&self.creds_of(&account), &self.identity_of(&account), key_id).await;
         }
         remove_file(&account.key_path).await;
         remove_file(&format!("{}.pub", account.key_path)).await;
