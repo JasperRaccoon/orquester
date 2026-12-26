@@ -3,7 +3,7 @@
 //! Cancellation of the box-side listers and searches: the request's signal kills the process IN the box.
 use crate::boxes::remote::fs::test_box::{BoxDiskConnection, BoxDiskOptions, box_disk_connection};
 use orq_api_5::api_pkg::FsSearchTool;
-use orq_boxes_1::boxes::contracts::{BoxProcess, BoxProcessExt};
+use orq_boxes_1::boxes::contracts::{BoxExecOptions, BoxProcess, BoxProcessExt};
 use orq_boxes_remote_1::boxes::remote::fs::project_fs::BoxProjectFs;
 use orq_boxes_remote_1::boxes::remote::fs::search::{BoxSearchOptions, list_box_project_files, search_box_project_files};
 use orq_root_2::archive::on_path;
@@ -30,12 +30,14 @@ fn setup(files: usize) -> (TempDir, BoxProjectFs, Rc<BoxDiskConnection>) {
     (dir, BoxProjectFs::new(connection.clone()), connection)
 }
 
-/// Aborts `controller` the moment `command` starts in the box; the processes it saw.
+/// Aborts `controller` the moment `command` starts in the box; the processes it saw. A `sleep` runs in its place: the real one may
+/// end by itself before the abort reaches it.
 fn abort_on_spawn(connection: &BoxDiskConnection, command: &'static str, controller: &AbortController) -> Rc<RefCell<Vec<Rc<dyn BoxProcess>>>> {
     let started: Rc<RefCell<Vec<Rc<dyn BoxProcess>>>> = Rc::default();
     let (seen, below, controller) = (started.clone(), connection.exec.borrow().clone(), controller.clone());
     connection.exec.replace(Rc::new(move |options| {
         let ours = options.command == command;
+        let options = if ours { BoxExecOptions { command: "sleep".into(), args: vec!["600".into()], ..options } } else { options };
         let process = below(options)?;
         if ours {
             seen.borrow_mut().push(process.clone());
