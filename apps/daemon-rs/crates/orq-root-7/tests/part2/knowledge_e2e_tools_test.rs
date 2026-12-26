@@ -786,7 +786,7 @@ async fn knowledge_tools_end_to_end() {
     // Each chat's invalid first answer was refused through the tool and redone. A chat that came when the others had taken every task answered
     // nothing (the tasks come from another process, so how many chats find one left is not fixed): it is not counted.
     let answering = workers.iter().filter(|worker| !worker.seen_instructions.borrow().is_empty());
-    let refusals: Vec<i64> = answering.map(|worker| i64::from(worker.refused.get())).collect();
+    let refusals: Vec<i64> = answering.map(|worker| worker.refused.get()).collect();
     assert!(refusals.iter().all(|&refused| refused == 1), "{refusals:?}");
     assert_eq!(h.worker_tools.refused.get(), refusals.len());
     assert!(workers[0].seen_instructions.borrow()[1..].iter().any(Option::is_none), "instructions are sent once per step and chat");
