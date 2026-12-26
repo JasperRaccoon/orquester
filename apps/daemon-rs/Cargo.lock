@@ -2948,6 +2948,7 @@ dependencies = [
  "orq-root-5",
  "orq-root-6",
  "orq-workflows-1",
+ "parquet-js",
  "rt",
  "serde",
  "serde_json",
@@ -3420,6 +3421,8 @@ dependencies = [
 name = "orq-knowledge-linking-2"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-api-5",
  "orq-chat-client-1",
  "orq-config-3",
@@ -3428,6 +3431,7 @@ dependencies = [
  "orq-knowledge-search-3",
  "orq-mcp-7",
  "orq-session-profiles-1",
+ "orq-session-profiles-3",
  "orq-workflows-1",
  "orq-workflows-agent-1",
  "orq-workflows-agent-2",
@@ -4360,6 +4364,8 @@ dependencies = [
 name = "orq-workflows-agent-3"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-chat-client-1",
