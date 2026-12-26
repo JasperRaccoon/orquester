@@ -17,6 +17,8 @@ orq-api-agent-chat-13.workspace = true
 orq-session-tools-1.workspace = true
 
 [dev-dependencies]
+orq-mcp-catalog-1.workspace = true
+orq-mcp-catalog-2.workspace = true
 
 [lints]
 workspace = true

@@ -39,11 +39,15 @@
 //!
 //! Instructions ride the per-turn `system` addendum (`session.rs`), which OpenCode keeps on the message's `system` field, never in its
 //! parts.
-use super::http::OpenCodeClient;
-use super::ruleset::OpenCodePermissionRuleset;
+use super::http::{OpenCodeClient, OpenCodeRequestOptions};
+use super::routes::open_code_routes;
+use super::ruleset::{OpenCodePermissionAction, OpenCodePermissionRule, OpenCodePermissionRuleset};
 use indexmap::IndexSet;
-use rt::Result;
-use serde_json::Value;
+use orq_agent_host_session_tools_2::agent_host::session_tools::mention_hint::session_mention_hint;
+use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
+use orq_session_tools_1::session_tools::contract::SESSION_TOOL_CALL_TIMEOUT_MS;
+use rt::{Result, crypto};
+use serde_json::{Value, json};
 use std::rc::Rc;
 
 /// [`OpenCodeSessionToolsLaunch::bridge`].
@@ -82,13 +86,21 @@ impl OpenCodeSessionToolsLaunch {
 
 /// A server name as OpenCode spells it inside tool ids (`[a-zA-Z0-9_-]`, anything else `_`).
 pub fn open_code_server_rule_name(server: &str) -> String {
-    todo!()
+    let kept = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    // One `_` per UTF-16 unit.
+    server.chars().flat_map(|c| std::iter::repeat_n(if kept(c) { c } else { '_' }, c.len_utf16())).collect()
 }
 
 /// The thread's own server name on a shared OpenCode server.
 pub fn open_code_session_tools_server_name(thread_id: &str) -> String {
-    todo!()
+    format!("orquester-{:.16}", crypto::sha256_hex(thread_id))
 }
+
+/// The deny that hides every thread's session tools: exactly the per-thread naming, `orquester-` + 16 characters + `_` + the tool
+/// (OpenCode's wildcard maps `?` to ONE character of any kind; it has no character classes). A user's own server whose name merely starts
+/// with `orquester-` keeps every tool whose id does not put a `_` exactly there, which some may; so `docs/orquester-mcp.md` suggests
+/// `orquester_remote` for the external `/mcp`, a name the literal `orquester-` prefix can never match.
+const OPENCODE_SESSION_TOOLS_DENY: &str = "orquester-????????????????_*";
 
 /// What [`with_session_tool_rules`] keeps a thread to.
 #[derive(Clone, Copy, Debug, Default)]
@@ -105,29 +117,102 @@ pub struct SessionToolIsolation<'a> {
 /// grant failed must still be kept off its co-tenants' servers) and the allow of the thread's own server when it has one. Without
 /// session tools at all (`isolate` false and no server) and no denial, the ruleset is returned untouched.
 pub fn with_session_tool_rules(ruleset: OpenCodePermissionRuleset, isolation: SessionToolIsolation<'_>) -> OpenCodePermissionRuleset {
-    todo!()
+    use OpenCodePermissionAction::{Allow, Deny};
+    let SessionToolIsolation { isolate, own, deny } = isolation;
+    let denied: IndexSet<String> = deny.iter().map(|name| open_code_server_rule_name(name)).filter(|name| !name.is_empty()).collect();
+    let mut rules = ruleset;
+    if isolate || own.is_some() {
+        rules.push(OpenCodePermissionRule::new(OPENCODE_SESSION_TOOLS_DENY, "*", Deny));
+    }
+    rules.extend(own.map(|own| OpenCodePermissionRule::new(format!("{own}_*"), "*", Allow)));
+    // §12.1, last so nothing above re-allows them: every tool of a denied server.
+    rules.extend(denied.iter().map(|name| OpenCodePermissionRule::new(format!("{name}_*"), "*", Deny)));
+    rules
+}
+
+/// Of `deny`, the names whose `<name>_*` rule would also hide ANOTHER configured server's tools.
+fn overlapping_denials<'a>(deny: &IndexSet<&'a str>, configured: &[String]) -> IndexSet<&'a str> {
+    let overlaps = |name: &str| {
+        let prefix = format!("{}_", open_code_server_rule_name(name));
+        configured.iter().any(|other| other != name && open_code_server_rule_name(other).starts_with(&prefix))
+    };
+    deny.iter().copied().filter(|name| overlaps(name)).collect()
 }
 
 /// Deny `deny` on the session's instance (§12.1): disconnect each (best effort, bounded) and answer which names take the `<name>_*`
 /// rule: every one, except an overlapping name whose disconnect worked (the rule would hide another server's tools; the disconnect
 /// alone is exact). Never fails. `warn` is the host's logger: `(message, detail)`.
 pub async fn resolve_open_code_denials(client: &OpenCodeClient, deny: &[String], warn: Option<&dyn Fn(&str, Option<&Value>)>) -> Vec<String> {
-    todo!()
+    let names: IndexSet<&str> = deny.iter().map(String::as_str).filter(|name| !name.is_empty()).collect();
+    if names.is_empty() {
+        return vec![];
+    }
+    let bounded = || OpenCodeRequestOptions::new(AGENT_HOST_DEADLINES.probe_ms);
+    let configured: Vec<String> = match client.get::<Value>(open_code_routes::MCP, bounded()).await {
+        Ok(Value::Object(status)) => status.keys().cloned().collect(),
+        _ => vec![],
+    };
+    let overlapping = overlapping_denials(&names, &configured);
+    let mut ruled = vec![];
+    for name in names {
+        let disconnected = client.post::<Value>(&open_code_routes::mcp_disconnect(name), bounded()).await.is_ok();
+        let overlaps = overlapping.contains(name);
+        if !overlaps || !disconnected {
+            ruled.push(name.to_owned());
+        }
+        if let (true, false, Some(warn)) = (overlaps, disconnected, warn) {
+            let message = "opencode: a denied MCP server could not be disconnected; its deny rule also hides a server whose name extends it";
+            warn(message, Some(&json!({ "name": name })));
+        }
+    }
+    ruled
 }
 
 /// `POST /mcp`: register (or re-register) the thread's server on its directory's instance.
 pub async fn register_open_code_session_tools(client: &OpenCodeClient, launch: &OpenCodeSessionToolsLaunch) -> Result<()> {
-    todo!()
+    let config = match &launch.bridge {
+        // boxes: a local server in the box; the bridge's host side carries the credential.
+        Some(bridge) => json!({ "type": "local", "command": bridge.command, "enabled": true, "timeout": SESSION_TOOL_CALL_TIMEOUT_MS }),
+        None => json!({
+            "type": "remote",
+            "url": launch.url,
+            "headers": { "Authorization": launch.authorization },
+            // Never probe the loopback endpoint for OAuth: the bearer is the auth.
+            "oauth": false,
+            "enabled": true,
+            // Per-request timeout, tool calls included (OpenCode 1.18.34: the server's own `timeout`, else `experimental.mcp_timeout`,
+            // else the MCP SDK's 60 s). A session tool that waits for the user (`request_secret`) ends its own wait first.
+            "timeout": SESSION_TOOL_CALL_TIMEOUT_MS,
+        }),
+    };
+    let options = OpenCodeRequestOptions::new(AGENT_HOST_DEADLINES.session_open_ms);
+    client.post::<Value>(open_code_routes::MCP, options.body(&json!({ "name": launch.server_name, "config": config }))).await?;
+    Ok(())
 }
 
 /// `POST /mcp/{name}/disconnect`: best-effort, bounded, never fails. Awaited by the session's stop: a relaunch of the thread
 /// re-registers the SAME name, and only the ordering (stop, then start) keeps a late disconnect from disabling the fresh registration.
 pub async fn disconnect_open_code_session_tools(client: &OpenCodeClient, server_name: &str) {
-    todo!()
+    // The credential is already revoked; a server that cannot be told only keeps a dead connection until it is recycled.
+    let options = OpenCodeRequestOptions::new(AGENT_HOST_DEADLINES.probe_ms);
+    let _ = client.post::<Value>(&open_code_routes::mcp_disconnect(server_name), options).await;
 }
 
 /// The per-turn `system` addendum with the instruction block appended, then, for a turn whose `text` refers to another chat while
 /// `search_sessions` is advertised, Orquester's hint (`session_tools/mention_hint.rs`): beside the user's parts, never in them.
 pub fn with_session_tool_instructions(system: &str, launch: Option<&OpenCodeSessionToolsLaunch>, text: &str) -> String {
-    todo!()
+    let mut addendum = system.to_owned();
+    let Some(launch) = launch else { return addendum };
+    if !launch.instructions.is_empty() {
+        addendum = format!("{addendum}\n\n{}", launch.instructions);
+    }
+    let advertised = launch.names.as_ref().is_some_and(|names| names.contains("search_sessions"));
+    match advertised.then(|| session_mention_hint(text)).flatten() {
+        Some(hint) => format!("{addendum}\n\n{hint}"),
+        None => addendum,
+    }
 }
+
+#[cfg(test)]
+#[path = "session_tools_test.rs"]
+mod session_tools_test;
