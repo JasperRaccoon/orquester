@@ -1457,9 +1457,12 @@ dependencies = [
  "indexmap",
  "orq-adapter-codex-3",
  "orq-adapters-1",
+ "orq-agent-host-1",
  "orq-agent-host-boxes-1",
+ "orq-agent-host-ingestion-1",
  "orq-agent-host-ingestion-2",
  "orq-agent-host-orchestration-1",
+ "orq-agent-host-orchestration-2",
  "orq-agent-host-session-tools-2",
  "orq-agent-host-support-2",
  "orq-api-agent-chat-13",
@@ -3883,6 +3886,8 @@ dependencies = [
 name = "orq-root-6"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-agent-host-orchestration-1",
  "orq-api-5",
  "orq-config-3",
@@ -3891,9 +3896,11 @@ dependencies = [
  "orq-root-1",
  "orq-root-3",
  "orq-root-5",
+ "pty",
  "rt",
  "serde",
  "serde_json",
+ "ws",
 ]
 
 [[package]]
