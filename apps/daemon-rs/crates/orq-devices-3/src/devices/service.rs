@@ -771,6 +771,8 @@ impl DeviceService {
         let (this, running, signal, finished) = (self.rc(), job.clone(), abort.signal(), publish.clone());
         let done = rt::spawn(async move {
             let result = host.ensure_ready(&signal, on_progress, actions.as_deref()).await;
+            // A host that was ready at once ends the job after it was answered and published as running, as an await does in TS.
+            rt::promise::tick().await;
             {
                 let mut job = running.borrow_mut();
                 match &result {
@@ -1034,8 +1036,11 @@ impl DeviceService {
 
     /// The panel's Take over / Give back.
     pub fn set_controller(&self, lease_id: &str, controller: DeviceController) -> rt::Result<DeviceLeaseSummary> {
-        let next = with_controller(&self.require_lease(lease_id)?, controller, &self.iso());
-        self.commit(next.clone());
+        let lease = self.require_lease(lease_id)?;
+        let next = with_controller(&lease, controller, &self.iso());
+        if next != lease {
+            self.commit(next.clone());
+        }
         self.summary(&next).ok_or_else(|| unknown_platform(&next))
     }
 
@@ -1280,7 +1285,10 @@ impl DeviceService {
         if host.state().status != DeviceHostStatus::Ready || watched().is_empty() {
             return None;
         }
-        let devices = host.list_devices(Some(&AbortSignal::timeout(30_000))).await.ok()?;
+        let devices = host.list_devices(Some(&AbortSignal::timeout(30_000))).await;
+        // Never within the host's own change event, even when it lists at once.
+        rt::promise::tick().await;
+        let devices = devices.ok()?;
         let present = |id: &str| devices.iter().any(|device| device.id == id);
         let gone = |lease: &StoredDeviceLease| {
             let param = lease.stream.as_ref().and_then(Option::as_ref).map(|stream| stream.device_param.as_str()).filter(|param| !param.is_empty());
@@ -1620,7 +1628,10 @@ impl DeviceService {
                 this.set_progress(&lease_id, &progress.step, &progress.label);
             }
         });
-        let booted = match host.boot(boot, signal, Some(on_progress)).await {
+        let booted = host.boot(boot, signal, Some(on_progress)).await;
+        // A host that booted at once does so after its `starting` lease was answered, as an await does in TS.
+        rt::promise::tick().await;
+        let booted = match booted {
             Ok(booted) => booted,
             Err(error) => {
                 // Read before the release below: releasing aborts this very signal.

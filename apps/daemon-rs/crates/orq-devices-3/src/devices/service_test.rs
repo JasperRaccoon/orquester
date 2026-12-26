@@ -576,3 +576,60 @@ async fn a_hidden_machines_host_does_not_exist_for_devices() {
     assert_eq!(code_of(named("t4", "box:jasper").await), Some("HOST_NOT_FOUND"));
     t.cleanup().await.unwrap();
 }
+
+/// Not in the TS suite: a host that is ready at once, or boots at once, still answers and publishes the running job and the `starting`
+/// lease first.
+#[rt::test]
+async fn an_immediate_host_still_answers_running_and_starting_first() {
+    let host = FakeDeviceHost::local();
+    needs_setup(&host, json!({ "id": "android-sdk", "label": "Android SDK", "state": "missing", "detail": null, "fixActionId": "install-android-sdk" }));
+    let t = start(local(&host), android_on()).await;
+    let done = t.next_event(|kind, payload| kind == DevicesEventType::Setup && payload["job"]["state"] == "done");
+    let job = t.service.start_setup(ANDROID, None, None).unwrap();
+    assert_eq!((job.state, job.finished_at), (DeviceSetupJobState::Running, None));
+    done.await;
+    let states: Vec<Value> = of_type(&t, DevicesEventType::Setup).iter().map(|payload| payload["job"]["state"].clone()).collect();
+    assert_eq!(states, ["running", "running", "done"], "the check's progress, the job, its end");
+
+    let ready = next_lease(&t, None, "ready");
+    let lease = t.service.open_queued(OpenLeaseRequest::new("t1", ANDROID, DeviceActor::User, true)).await.unwrap();
+    assert_eq!(lease.state, DeviceLeaseState::Starting);
+    assert_eq!(lease.progress.unwrap().label, "Starting Pixel 9");
+    ready.await;
+    t.cleanup().await.unwrap();
+}
+
+/// Not in the TS suite: handing control to who has it already, with nothing else new, writes and publishes nothing.
+#[rt::test]
+async fn an_unchanged_controller_publishes_nothing() {
+    let host = FakeDeviceHost::local();
+    let now = Rc::new(Cell::new(rt::date::parse_ms("2026-10-27T10:00:00.000Z").unwrap()));
+    let clock = now.clone();
+    let options = TestDeviceServiceOptions::new(local(&host)).settings(android_on()).deps(move |deps| deps.now = Some(Rc::new(move || clock.get())));
+    let t = start_test_device_service(options).await.unwrap();
+    let lease = open_android(&t, "t1").await.unwrap().lease;
+    let published = || of_type(&t, DevicesEventType::Lease).len();
+    let before = published();
+    let same = t.service.set_controller(&lease.id, DeviceController::Agent).unwrap();
+    assert_eq!(same.controller, DeviceController::Agent);
+    assert_eq!(published(), before);
+    now.set(now.get() + 1);
+    t.service.set_controller(&lease.id, DeviceController::Agent).unwrap();
+    assert_eq!(published(), before + 1);
+    t.cleanup().await.unwrap();
+}
+
+/// Not in the TS suite: a change event only starts the device check; the lease is lost after it, not within it.
+#[rt::test]
+async fn a_change_event_loses_a_vanished_device_after_it() {
+    let host = FakeDeviceHost::local();
+    let t = start(local(&host), android_on()).await;
+    let lease = open_android(&t, "t1").await.unwrap().lease;
+    host.running.borrow_mut().clear();
+    let gone = next_lease(&t, Some(&lease.id), "lost");
+    host.changed();
+    assert_eq!(state_of(&t, &lease.id), Some(DeviceLeaseState::Ready));
+    gone.await;
+    assert_eq!(state_of(&t, &lease.id), Some(DeviceLeaseState::Lost));
+    t.cleanup().await.unwrap();
+}

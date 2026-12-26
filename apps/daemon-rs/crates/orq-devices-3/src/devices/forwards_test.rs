@@ -162,3 +162,54 @@ async fn the_projects_own_machine_needs_no_forward_and_a_lost_host_closes_them()
     assert!(other.listens.borrow()[0].closed.get());
     u.cleanup().await.unwrap();
 }
+
+/// Not in the TS suite: this host's own loopback listener pipes both ways past a half close, takes another port only when it may, and
+/// drops its connections when it closes.
+#[rt::test]
+async fn a_loopback_listener_pipes_and_closes() {
+    let link = create_device_forward_link(DeviceForwardLinkInput { boxes: Rc::new(|| None), thread_project: Rc::new(|_| Some("/p".into())) });
+    assert_eq!(link.project_machine("t1"), DeviceMachine::Host, "no box wiring: this host");
+    let boxed = DeviceMachine::Box { box_id: "b".into() };
+    assert_eq!(link.connect(&boxed, 1).await.err().unwrap().message(), "Ephemeral AI VMs is unavailable");
+
+    // The project's server answers once the request ended.
+    let project = create_server(ServerOptions { allow_half_open: true, ..Default::default() }, |client| {
+        let (client, asked) = (client.clone(), Rc::new(RefCell::new(Vec::new())));
+        let request = asked.clone();
+        client.on_data(move |chunk| request.borrow_mut().extend_from_slice(chunk));
+        let answering = client.clone();
+        client.once_end(move || answering.end_with([b"got ".as_slice(), asked.borrow().as_slice()].concat()));
+    });
+    project.listen((0, "127.0.0.1")).await.unwrap();
+    let (to, connecting) = (project.port(), link.clone());
+    let upstream: DeviceUpstream = Rc::new(move || {
+        let link = connecting.clone();
+        Box::pin(async move { link.connect(&DeviceMachine::Host, to).await })
+    });
+    // The project's own port is taken: refused when it must be that one, else another.
+    assert!(link.listen(&DeviceMachine::Host, to, upstream.clone(), DeviceListenOptions { exact: true }).await.is_err());
+    let listener = link.listen(&DeviceMachine::Host, to, upstream, DeviceListenOptions { exact: false }).await.unwrap();
+    assert_ne!(listener.port(), to);
+    assert!(listener.alive().await.unwrap());
+
+    let device = link.connect(&DeviceMachine::Host, listener.port()).await.unwrap();
+    device.end_with("hello");
+    assert_eq!(device.as_readable().collect_bytes().await.unwrap(), b"got hello"[..]);
+
+    let open = link.connect(&DeviceMachine::Host, listener.port()).await.unwrap();
+    open.on_error(|_| {});
+    let closed = Deferred::new();
+    let ended = closed.clone();
+    open.once_close(move || {
+        ended.resolve(());
+    });
+    open.as_readable().resume();
+    open.write("x");
+    listener.close().await.unwrap();
+    open.end();
+    closed.promise().await;
+    assert!(!listener.alive().await.unwrap());
+    listener.close().await.unwrap();
+    assert!(link.connect(&DeviceMachine::Host, listener.port()).await.is_err());
+    project.close().await.ok();
+}
