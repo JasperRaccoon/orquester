@@ -102,3 +102,57 @@ async fn a_cancelled_notification_aborts_only_its_own_grants_call() {
     assert!(endpoint.in_flight.borrow().is_empty());
     endpoint.close().await;
 }
+
+struct Warnings(Deferred<String>);
+impl SessionToolsLogger for Warnings {
+    fn warn(&self, message: &str, detail: Option<&Value>) {
+        self.0.resolve(format!("{message} {}", json::stringify(&detail)));
+    }
+}
+
+/// A client that leaves: during a call, which is aborted and unfiled; within its body, which is logged. And a body too large.
+#[rt::test]
+async fn a_client_that_leaves_aborts_its_call() {
+    let credentials = Rc::new(SessionToolCredentials::new());
+    let token = credentials.issue("thread-a").token;
+    let (waiting, aborted, warned) = (Deferred::new(), Deferred::new(), Deferred::new());
+    let (running, ended) = (waiting.clone(), aborted.clone());
+    let endpoint = start_session_tools_endpoint(SessionToolsEndpointOptions {
+        credentials,
+        list_for: Rc::new(|_| Rc::new(OneTool)),
+        invoke: Rc::new(move |_, call| {
+            let (running, ended) = (running.clone(), ended.clone());
+            Box::pin(async move {
+                running.resolve(());
+                ended.resolve(call.signal.wait().await.to_string());
+                Ok(CallToolResult::text("unheard"))
+            })
+        }),
+        logger: Some(Rc::new(Warnings(warned.clone()))),
+    })
+    .await
+    .unwrap();
+    let send = |body: &str, length: usize| {
+        let port = endpoint.server.port();
+        let client = rt::net::connect((port, "127.0.0.1"));
+        let head = "Content-Type: application/json\r\nAccept: application/json, text/event-stream";
+        client.write(format!("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n{head}\r\nContent-Length: {length}\r\n\r\n{body}"));
+        client
+    };
+
+    let body = call(1, "greet", json!({}));
+    let client = send(&body, body.len());
+    waiting.promise().await;
+    assert_eq!(endpoint.in_flight.borrow().len(), 1);
+    client.destroy();
+    assert_eq!(aborted.promise().await, "AbortError: This operation was aborted");
+
+    let client = send("{", 50);
+    client.end();
+    assert_eq!(warned.promise().await, r#"session-tools endpoint: request failed {"error":"Error: aborted"}"#);
+    assert!(endpoint.in_flight.borrow().is_empty());
+
+    let large = post(&endpoint.url, Some(&token), &"a".repeat(MAX_BODY_BYTES + 1)).await;
+    assert_eq!(large.status(), 413);
+    endpoint.close().await;
+}

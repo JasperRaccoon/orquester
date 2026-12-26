@@ -380,3 +380,14 @@ fn facts_about_this_process() {
     assert!(node_path().ends_with("node"));
     assert!(node_version().starts_with('v'), "{}", node_version());
 }
+
+/// Node 24: `spawn` with `cwd: ""` stays where it is; `spawnSync` fails with ENOENT.
+#[test]
+fn an_empty_cwd_is_none_for_spawn_only() {
+    run_test(false, async {
+        let child = spawn("/bin/pwd", &[""; 0], SpawnOptions { cwd: Some(String::new()), ..Default::default() }).unwrap();
+        assert_eq!(child.close_event().await.unwrap().code, Some(0));
+        let failed = spawn_sync("/bin/pwd", &[""; 0], SpawnSyncOptions { cwd: Some(String::new()), ..Default::default() }).unwrap();
+        assert_eq!(failed.error.unwrap().code(), Some("ENOENT"));
+    });
+}

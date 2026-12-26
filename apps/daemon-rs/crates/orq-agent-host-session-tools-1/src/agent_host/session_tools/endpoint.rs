@@ -73,6 +73,9 @@ pub trait SessionToolsLogger {
     fn warn(&self, message: &str, detail: Option<&Value>);
 }
 
+/// The current list of the scope's thread.
+pub type ListForThread = Rc<dyn Fn(&SessionToolGrantScope) -> Rc<dyn SessionToolsListSource>>;
+
 /// Runs one call as the scope's thread.
 pub type InvokeAsThread = Rc<dyn Fn(SessionToolGrantScope, SessionToolInvocation) -> LocalBoxFuture<'static, Result<CallToolResult>>>;
 
@@ -81,7 +84,7 @@ pub type InvokeAsThread = Rc<dyn Fn(SessionToolGrantScope, SessionToolInvocation
 pub struct SessionToolsEndpointOptions {
     pub credentials: Rc<SessionToolCredentials>,
     /// The thread's current list, read per request.
-    pub list_for: Rc<dyn Fn(&SessionToolGrantScope) -> Rc<dyn SessionToolsListSource>>,
+    pub list_for: ListForThread,
     /// Run one call as the scope's thread.
     pub invoke: InvokeAsThread,
     pub logger: Option<Rc<dyn SessionToolsLogger>>,

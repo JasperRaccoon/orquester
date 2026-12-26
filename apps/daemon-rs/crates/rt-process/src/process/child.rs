@@ -120,7 +120,9 @@ pub struct ChildParts {
 /// `spawn EPERM`, `spawn E2BIG`); a missing or non-executable program is an `error` event instead.
 pub fn spawn(file: &str, args: &[impl AsRef<str>], options: SpawnOptions) -> Result<ChildProcess> {
     let args: Vec<String> = args.iter().map(|a| a.as_ref().to_string()).collect();
-    let mut n = normalize(file, &args, options.cwd.as_deref(), options.env.as_ref(), &options.shell, options.argv0.as_deref())?;
+    // An empty `cwd` is none here; `spawnSync` tries it and fails.
+    let cwd = options.cwd.as_deref().filter(|c| !c.is_empty());
+    let mut n = normalize(file, &args, cwd, options.env.as_ref(), &options.shell, options.argv0.as_deref())?;
     check_timeout(options.timeout)?;
     n.launch.detached = options.detached;
     n.launch.uid = options.uid;
