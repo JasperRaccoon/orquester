@@ -19,6 +19,7 @@ orq-config-3.workspace = true
 orq-root-1.workspace = true
 
 [dev-dependencies]
+toml-patch.workspace = true
 
 [lints]
 workspace = true

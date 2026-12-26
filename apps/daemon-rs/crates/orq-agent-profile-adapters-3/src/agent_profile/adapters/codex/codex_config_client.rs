@@ -16,12 +16,24 @@
 //!
 //! The request and result types are the subset of the app-server's v2 protocol this module calls, checked against the installed
 //! 0.155.1 binary. TS only casts the results, so they are read tolerantly: a missing field is its default.
+use async_trait::async_trait;
 use indexmap::IndexMap;
-use orq_agent_profile_infra_2::agent_profile::infra::RedactCliOutputOptions;
+use orq_adapter_codex_3::agent_host::adapters::codex::generated::ClientNotificationMethod;
+use orq_adapter_codex_3::agent_host::adapters::codex::protocol::{
+    CodexPeer, CodexPeerHandlers, CodexPeerOptions, CodexRequestRefusal, CodexRpcError, CodexServerRequest,
+};
+use orq_agent_host_session_tools_1::agent_host::support::spawn::{ChildExitReason, ProviderChild, SpawnProviderChildOptions, spawn_provider_child};
+use orq_agent_host_support_2::agent_host::support::deadline::{DeadlineExceededError, DeadlineOptions, with_deadline};
+use orq_agent_profile_infra_1::agent_profile::errors::{AgentProfileError, profile_errors};
+use orq_agent_profile_infra_2::agent_profile::infra::{AgentCliEnvOptions, RedactCliOutputOptions, build_agent_cli_env, redact_cli_output};
 use rt::json::{self, Map, Value};
-use rt::{Error, Promise, Result};
+use rt::time::{Timer, set_timeout};
+use rt::{Error, Promise, Result, num, str16};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
 /// Close the app-server after this long with no call pending.
@@ -541,6 +553,49 @@ impl From<CodexConfigClientOptions> for CodexAppServerClientOptions {
     }
 }
 
+/// The last [`STDERR_TAIL_BYTES`] of the child's stderr, by whole chunks (the newest one always stays).
+#[derive(Default)]
+struct StderrTail {
+    chunks: VecDeque<String>,
+    bytes: usize,
+}
+impl StderrTail {
+    fn push(&mut self, chunk: &[u8]) {
+        self.chunks.push_back(String::from_utf8_lossy(chunk).into_owned());
+        self.bytes += chunk.len();
+        while self.bytes > STDERR_TAIL_BYTES && self.chunks.len() > 1 {
+            let Some(dropped) = self.chunks.pop_front() else { return };
+            self.bytes = self.bytes.saturating_sub(dropped.len());
+        }
+    }
+    fn text(&self) -> String {
+        self.chunks.iter().map(String::as_str).collect()
+    }
+}
+
+/// The app-server child calls go to.
+struct Running {
+    child: Rc<ProviderChild>,
+    peer: Rc<CodexPeer>,
+    /// The handshake.
+    ready: Promise<Result<()>>,
+    stderr: Rc<RefCell<StderrTail>>,
+}
+
+/// The config API raises no server→client requests; any that arrive are refused. Notifications and the rest are ignored.
+struct ConfigPeerHandlers;
+#[async_trait(?Send)]
+impl CodexPeerHandlers for ConfigPeerHandlers {
+    async fn on_request(&self, request: CodexServerRequest) -> Result<Value> {
+        Err(CodexRequestRefusal::method_not_found(request.method.as_str()).into())
+    }
+    fn on_notification(&self, _method: &str, _params: Option<&Value>) -> Result<()> {
+        Ok(())
+    }
+    fn on_unknown_frame(&self, _frame: &Value, _reason: &str) {}
+    fn on_malformed_line(&self, _line: &str, _error: &Error) {}
+}
+
 /// The real client: one `codex app-server` child at a time, started by the first call.
 pub struct CodexAppServerClient {
     /// The calls, the child's exit and the idle timer outlive a borrow of `self`.
@@ -548,6 +603,11 @@ pub struct CodexAppServerClient {
     options: CodexAppServerClientOptions,
     idle_ms: i64,
     call_timeout_ms: i64,
+    running: RefCell<Option<Rc<Running>>>,
+    /// Kills in flight (idle close, a missed deadline, `close`), until each child is gone.
+    stopping: RefCell<Vec<Promise<ChildExitReason>>>,
+    pending: Cell<usize>,
+    idle_handle: RefCell<Option<Timer>>,
 }
 
 impl CodexAppServerClient {
@@ -558,17 +618,178 @@ impl CodexAppServerClient {
             idle_ms: options.idle_ms.unwrap_or(CODEX_CONFIG_IDLE_MS),
             call_timeout_ms: options.call_timeout_ms.unwrap_or(CODEX_CONFIG_CALL_TIMEOUT_MS),
             options,
+            running: RefCell::default(),
+            stopping: RefCell::default(),
+            pending: Cell::default(),
+            idle_handle: RefCell::default(),
         })
+    }
+
+    /// Sends the request once the handshake is done, both within the deadline; missing it stops the child.
+    fn run(self: &Rc<Self>, current: Rc<Running>, method: CodexConfigMethod, params: Value, timeout_ms: i64) -> Promise<Result<Value>> {
+        let (me, late) = (self.clone(), current.clone());
+        let options = DeadlineOptions::new(format!("codex app-server {method}"), timeout_ms)
+            .on_timeout(move || me.stop(&late, &format!("{method} timed out")));
+        let work = async move {
+            current.ready.clone().await?;
+            current.peer.request_raw(method.as_str(), Some(params)).await
+        };
+        with_deadline(work, options)
+    }
+
+    fn is_current(&self, running: &Rc<Running>) -> bool {
+        self.running.borrow().as_ref().is_some_and(|current| Rc::ptr_eq(current, running))
+    }
+
+    fn ensure_running(self: &Rc<Self>) -> Result<Rc<Running>> {
+        if let Some(running) = &*self.running.borrow() {
+            return Ok(running.clone());
+        }
+        let options = &self.options;
+        let mut extra = options.extra_env.clone().unwrap_or_default();
+        extra.insert("CODEX_HOME".to_owned(), options.codex_home.clone());
+        let mut process_env = rt::env::all();
+        process_env.insert("HOME".to_owned(), options.home.clone());
+        let env = build_agent_cli_env(AgentCliEnvOptions { bin: Some(&options.bin), extra: Some(&extra) }, Some(&process_env))?;
+        let child = spawn_provider_child(SpawnProviderChildOptions {
+            command: options.bin.clone(),
+            args: options.args.clone().unwrap_or_else(|| vec!["app-server".to_owned()]),
+            env,
+            cwd: options.home.clone(),
+            kill_grace_ms: options.kill_grace_ms,
+        })?;
+        let stderr = Rc::new(RefCell::new(StderrTail::default()));
+        let tail = stderr.clone();
+        child.stderr.on_data(move |chunk| tail.borrow_mut().push(chunk));
+        let peer = CodexPeer::new(CodexPeerOptions {
+            stdin: child.stdin.clone(),
+            stdout: child.stdout.clone(),
+            handlers: Rc::new(ConfigPeerHandlers),
+            on_frame: None,
+        });
+        let shaking = peer.clone();
+        let ready = rt::spawn(async move {
+            let params = json!({
+                "clientInfo": { "name": "orquester", "title": "Orquester", "version": "1" },
+                "capabilities": { "experimentalApi": false, "requestAttestation": false },
+            });
+            shaking.request_raw("initialize", Some(params)).await?;
+            // `initialized` takes no params; the server rejects an explicit null.
+            shaking.notify(ClientNotificationMethod::Initialized, None);
+            Ok(())
+        });
+        let running = Rc::new(Running { child, peer, ready, stderr });
+        let (me, ended) = (self.clone(), running.clone());
+        rt::spawn(async move {
+            let detail = match ended.child.exited.clone().await {
+                ChildExitReason::SpawnError { error } => error.message().to_owned(),
+                ChildExitReason::Signal { signal } => format!("killed by {signal}"),
+                ChildExitReason::Exit { code } => format!("exited with code {code}"),
+            };
+            ended.peer.close(&detail);
+            if me.is_current(&ended) {
+                me.running.replace(None);
+                me.cancel_idle();
+            }
+        })
+        .detach();
+        self.running.replace(Some(running.clone()));
+        Ok(running)
+    }
+
+    fn stop(self: &Rc<Self>, running: &Rc<Running>, reason: &str) {
+        running.peer.close(reason);
+        if self.is_current(running) {
+            self.running.replace(None);
+        }
+        let gone = running.child.kill();
+        self.stopping.borrow_mut().push(gone.clone());
+        let me = self.clone();
+        rt::spawn(async move {
+            gone.clone().await;
+            me.stopping.borrow_mut().retain(|other| !other.ptr_eq(&gone));
+        })
+        .detach();
+    }
+
+    fn arm_idle(self: &Rc<Self>) {
+        self.cancel_idle();
+        let me = self.clone();
+        let timer = set_timeout(self.idle_ms, move || {
+            me.idle_handle.replace(None);
+            let running = me.running.borrow().clone();
+            if let Some(running) = running.filter(|_| me.pending.get() == 0) {
+                me.stop(&running, "idle");
+            }
+        });
+        self.idle_handle.replace(Some(timer));
+    }
+
+    fn cancel_idle(&self) {
+        if let Some(timer) = self.idle_handle.take() {
+            timer.clear();
+        }
+    }
+
+    /// A server answer passes through; anything else becomes a redacted `AGENT_CLI_FAILED`.
+    fn describe_failure(&self, method: CodexConfigMethod, error: Error, stderr: &str) -> Error {
+        if error.is::<CodexRpcError>() || error.is::<AgentProfileError>() {
+            return error;
+        }
+        let lines: Vec<&str> = str16::trim(stderr).split('\n').collect();
+        let tail = lines[lines.len().saturating_sub(5)..].join("\n");
+        let base = match error.downcast_ref::<DeadlineExceededError>() {
+            Some(late) => format!("timed out after {} s", num::to_string(num::round(late.timeout_ms as f64 / 100.0) / 10.0)),
+            None => error.message().to_owned(),
+        };
+        let text = if tail.is_empty() { base } else { format!("{base}: {tail}") };
+        let detail = redact_cli_output(&text, &RedactCliOutputOptions { home_dirs: Some(vec![self.options.home.clone()]), ..Default::default() });
+        profile_errors::cli_failed(&format!("codex app-server {method}"), &str16::slice(str16::trim(&detail), 0, 2000)).into()
     }
 }
 
 impl CodexConfigClient for CodexAppServerClient {
     fn call_raw(&self, method: CodexConfigMethod, params: Value, options: CodexConfigCallOptions) -> Promise<Result<Value>> {
-        todo!()
+    // `self` is only ever built inside its `Rc`.
+    let Some(me) = self.me.upgrade() else { return Promise::resolved(Err(Error::new("The Codex app-server client is gone."))) };
+    rt::spawn(async move {
+        me.cancel_idle();
+        me.pending.set(me.pending.get() + 1);
+        let timeout_ms = options.timeout_ms.unwrap_or(me.call_timeout_ms);
+        let mut running = None;
+        let answered = match me.ensure_running() {
+            Err(error) => Err(error),
+            Ok(current) => {
+                running = Some(current.clone());
+                me.run(current, method, params, timeout_ms).await
+            }
+        };
+        let answered = answered.map_err(|error| {
+            let stderr = running.as_ref().map(|running| running.stderr.borrow().text()).unwrap_or_default();
+            me.describe_failure(method, error, &stderr)
+        });
+        me.pending.set(me.pending.get() - 1);
+        if me.pending.get() == 0 && me.running.borrow().is_some() {
+            me.arm_idle();
+        }
+        answered
+    })
     }
 
     fn close(&self) -> Promise<Result<()>> {
-        todo!()
+    let Some(me) = self.me.upgrade() else { return Promise::resolved(Ok(())) };
+    rt::spawn(async move {
+        me.cancel_idle();
+        let running = me.running.borrow().clone();
+        if let Some(running) = running {
+            me.stop(&running, "closed");
+        }
+        let stopping = me.stopping.borrow().clone();
+        for gone in stopping {
+            gone.await;
+        }
+        Ok(())
+    })
     }
 }
 
@@ -582,10 +803,36 @@ pub fn create_codex_app_server_client(options: CodexConfigClientOptions) -> Rc<d
 /// `AGENT_CLI_FAILED`; an error that is no `CodexRpcError` comes back as it is. The message is redacted (`literals`: secret values the
 /// caller just sent).
 pub fn to_profile_error(method: &str, error: Error, redact: &RedactCliOutputOptions) -> Error {
-    todo!()
+    let Some(answer) = error.downcast_ref::<CodexRpcError>() else { return error };
+    let code = config_write_error_code(answer);
+    let message = redact_cli_output(&answer.provider_message, redact);
+    let message = str16::trim(&message);
+    match code {
+        Some("configVersionConflict") => profile_errors::conflict(),
+        Some("configValidationError") => profile_errors::invalid_item(format!("Codex refused the change: {message}")),
+        _ => profile_errors::cli_failed(&format!("codex app-server {method}"), &str16::slice(message, 0, 2000)),
+    }
+    .into()
+}
+
+/// `error.data.config_write_error_code` of a `config/*` write refusal, when there is one.
+fn config_write_error_code(error: &CodexRpcError) -> Option<&str> {
+    json::get_str(error.data.as_ref()?, &["config_write_error_code"])
+}
+
+/// A config key path segment: bare when it can be, else a TOML basic string.
+fn key_segment(segment: &str) -> String {
+    if rt::re!(r"^[A-Za-z0-9_-]+$").test(segment) {
+        return segment.to_owned();
+    }
+    format!("\"{}\"", segment.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// `key_path(&["mcp_servers", "jira"])` → `mcp_servers.jira`; `key_path(&["plugins", "a@b", "enabled"])` → `plugins."a@b".enabled`.
 pub fn key_path(segments: &[&str]) -> String {
-    todo!()
+    segments.iter().map(|segment| key_segment(segment)).collect::<Vec<_>>().join(".")
 }
+
+#[cfg(test)]
+#[path = "codex_config_client_test.rs"]
+mod codex_config_client_test;
