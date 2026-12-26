@@ -653,11 +653,14 @@ impl Core {
         // (`repeats_host_closure`).
         self.remember_host_closures(runtime, &[approvals.as_slice(), questions.as_slice()].concat());
         let Some(adapter) = adapter else { return Ok(()) };
+        // An answer that settled at once still takes a turn of the loop, as an `await` does, and so does the return to the caller: that is
+        // the head start an adapter has to put its answers on the wire before the interrupt or the stop that follows.
         for request_id in &approvals {
             let answered = adapter.respond_to_approval(&runtime.id, request_id, ApprovalDecision::Cancel, ApprovalResponseOptions::default());
             if let Err(error) = answered.await {
                 self.logger.warn("agent-host: failed to cancel a pending approval", Some((&error).into()));
             }
+            rt::promise::after_microtasks(1).await;
         }
         for request_id in &questions {
             // Flagged as the host's cancel: `{}` alone is also what a user's empty answer looks like, and a provider with a cancel of its own (Grok)
@@ -666,7 +669,9 @@ impl Core {
             if let Err(error) = answered.await {
                 self.logger.warn("agent-host: failed to cancel a pending question", Some((&error).into()));
             }
+            rt::promise::after_microtasks(1).await;
         }
+        rt::promise::after_microtasks(1).await;
         Ok(())
     }
 

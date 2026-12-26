@@ -659,6 +659,34 @@ async fn settles_every_pending_request_before_interrupting() {
     stop(&host).await;
 }
 
+/// A settled answer is written by the adapter's transport a moment after the call that settled it returned: the interrupt leaves it that moment, or
+/// the CLI hears the cancel first and ends the question itself.
+#[rt::test]
+async fn a_cancelled_question_is_on_the_wire_before_the_interrupt() {
+    let host = test_host();
+    let id = thread(&host).await;
+    let wire: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let (written, adapter) = (wire.clone(), Rc::downgrade(&host.adapter));
+    host.adapter.overrides.respond_to_user_input.set(Rc::new(move |_, _| {
+        let (written, adapter) = (written.clone(), adapter.clone());
+        rt::spawn(async move {
+            // The request's handler resumes, then the peer that awaits it writes.
+            rt::promise::after_microtasks(2).await;
+            written.borrow_mut().push(kinds(&adapter.upgrade().unwrap()).contains(&InterruptTurn));
+        })
+        .detach();
+        Promise::resolved(Ok(()))
+    }));
+    send(&host, &id, "turn", json!({ "input": "go" })).await;
+    open_question(&host, "q-1", false, None, &id).await;
+    settle(&host).await;
+    send(&host, &id, "interrupt", json!({ "turnId": turn_id(&host.adapter, 0) })).await;
+    settle(&host).await;
+    assert_eq!(*wire.borrow(), [false], "answered once, and not after the interrupt");
+    assert!(kinds(&host.adapter).contains(&InterruptTurn));
+    stop(&host).await;
+}
+
 /// "is valid with no running turn and stops background work"
 #[rt::test]
 async fn is_valid_with_no_running_turn() {

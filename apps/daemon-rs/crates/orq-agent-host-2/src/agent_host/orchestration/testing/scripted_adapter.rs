@@ -121,6 +121,7 @@ pub struct ScriptedAdapterOverrides {
     pub rollback_thread: Override<dyn Fn(&str, i64, Option<RollbackTarget>) -> Promise<Result<Option<ProviderSession>>>>,
     pub background_task_live: Override<dyn Fn(&str, &str) -> Option<bool>>,
     pub wants_session_restart: Override<dyn Fn(&str) -> bool>,
+    pub respond_to_user_input: Override<dyn Fn(&str, &str) -> Promise<Result<()>>>,
     pub stop_session: Override<dyn Fn(&str, StopSessionOptions) -> Promise<Result<()>>>,
     pub recycle_idle_servers: Override<dyn Fn(Option<&str>) -> Promise<Result<RecycleIdleServersResult>>>,
     pub mcp_apps: Override<dyn AdapterMcpApps>,
@@ -344,7 +345,10 @@ impl AgentAdapter for ScriptedAdapter {
             detail["cancel"] = json!(true);
         }
         self.record(ScriptedCallKind::RespondToUserInput, Some(thread_id), Some(detail));
-        Promise::resolved(Ok(()))
+        match self.overrides.respond_to_user_input.get() {
+            Some(respond) => respond(thread_id, request_id),
+            None => Promise::resolved(Ok(())),
+        }
     }
     fn compact(&self, thread_id: &str) -> Promise<Result<()>> {
         if let Some(compact) = self.overrides.compact.get() {
