@@ -93,7 +93,7 @@ pub struct MergeOutboxContextRecord {
 
 /// A turn queued for a busy chat.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct MergeOutboxEntry {
     pub merge_id: String,
     pub parent_session_id: String,
@@ -132,7 +132,14 @@ pub struct MergeOutboxEntry {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(MergeOutboxEntry: [
+    "mergeId", "parentSessionId", "childSessionId", "input", "queuedAt", "state", "attempts", "kind", "steer", "causedBy", "subscriptionId", "context",
+    "interactionMode", "attachments", "held", "error",
+]);
 
 /// A read merge outbox. Not serialised as is: `serialize_merge_outbox`.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -340,7 +347,7 @@ pub struct ReplyExchangeRecord {
 
 /// `ReplySubscriptionRecord["posted"]`: the post that landed.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ReplyPostedRecord {
     pub command_id: String,
     /// The host receipt's `seq`.
@@ -354,11 +361,17 @@ pub struct ReplyPostedRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(ReplyPostedRecord: [
+    "commandId", "seq", "at", "inputHash", "messageId", "steerMessageId",
+]);
 
 /// One reply subscription.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ReplySubscriptionRecord {
     pub id: String,
     /// The requester: the chat whose tool sent the message and gets the reply.
@@ -399,11 +412,18 @@ pub struct ReplySubscriptionRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(ReplySubscriptionRecord: [
+    "id", "fromThreadId", "toThreadId", "commandId", "state", "interactionMode", "exchange", "origin", "idempotencyKey", "queueEntryId", "createdAt",
+    "toTitle", "released", "posted", "turnId", "stopHold", "ended", "updatedAt",
+]);
 
 /// A delivery to the requester, persisted before it is handed to the delivery queue.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ReplyDeliveryRecord {
     pub id: String,
     pub subscription_id: String,
@@ -434,7 +454,14 @@ pub struct ReplyDeliveryRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(ReplyDeliveryRecord: [
+    "id", "subscriptionId", "toThreadId", "fromThreadId", "commandId", "queueEntryId", "turnId", "outcome", "input", "steer", "interactionMode",
+    "causedBy", "state", "createdAt", "notice", "held", "stopped", "deliveredAt",
+]);
 
 /// One "your delegated task is blocked on its user" notice to the parent: one per child request id, persisted before it is
 /// handed to the delivery queue (kind `reply`, a fixed command id) so a restart neither loses nor repeats it. `Dropped`: it did

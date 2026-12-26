@@ -775,6 +775,7 @@ impl SessionProfileStore {
                 settings: merge_settings(SessionProfileSettingsRecord::default(), input.settings)?,
                 managed: None,
                 extra: Map::new(),
+                key_order: Default::default(),
             };
             let file = SessionProfileManifestFile { manifest, items: Vec::new() };
             this.materialize(&id, async |tmp: &str| write_manifest(&profile_layout(tmp), &file).await).await?;
@@ -807,6 +808,8 @@ impl SessionProfileStore {
                 }
                 let manifest = &mut state.file.manifest;
                 if let Some(icon) = icon {
+                    manifest.icon = None;
+                    manifest.note_keys();
                     manifest.icon = icon_field(icon)?;
                 }
                 if let Some(description) = description {
@@ -1113,6 +1116,7 @@ impl SessionProfileStore {
                     settings,
                     managed: Some(managed),
                     extra: Map::new(),
+                    key_order: Default::default(),
                 };
                 let file = SessionProfileManifestFile { manifest, items: Vec::new() };
                 let build = async |tmp: &str| {
@@ -1443,6 +1447,7 @@ impl SessionProfileStore {
             updated_at: Some(state.now.clone()),
             body: SessionProfileItemRecordBody::Skill,
             extra: existing.map(|record| record.extra.clone()).unwrap_or_default(),
+            key_order: order_without(existing.map(|record| &record.key_order), &["mcp", "hook", "plugin", "description"]),
         };
         // Another kind's own keys (a hand edit) are not unknown ones: they go.
         for other in ["mcp", "hook", "plugin"] {
@@ -1503,6 +1508,7 @@ impl SessionProfileStore {
                     env: env.clone(),
                     headers: headers.clone(),
                     extra: current.map(|current| current.extra.clone()).unwrap_or_default(),
+                    key_order: order_without(current.map(|current| &current.key_order), &["env", "headers"]),
                 };
                 if entry.env.is_some() || entry.headers.is_some() || !entry.extra.is_empty() {
                     secrets.items.insert(id.to_owned(), entry);
@@ -1531,6 +1537,10 @@ impl SessionProfileStore {
                         // boxes: "Run in box" (absent in the draft: the stored switch stays).
                         run_in_box: draft.run_in_box.or(previous.and_then(|previous| previous.run_in_box)),
                         extra: previous.map(|previous| previous.extra.clone()).unwrap_or_default(),
+                        key_order: order_without(
+                            previous.map(|previous| &previous.key_order),
+                            &["transport", "command", "args", "cwd", "envKeys", "url", "headerKeys", "advanced"],
+                        ),
                     },
                 };
             }
@@ -1547,6 +1557,7 @@ impl SessionProfileStore {
                 if has_control_chars(&name) || str16::len(&name) > 200 {
                     return Err(errors::invalid_name("A hook's name must be one line of at most 200 characters.").into());
                 }
+                let previous = existing.and_then(SessionProfileItemRecord::hook);
                 record.name = name;
                 record.body = SessionProfileItemRecordBody::Hook {
                     hook: SessionProfileHookRecord {
@@ -1554,7 +1565,8 @@ impl SessionProfileStore {
                         matcher: hook.matcher.filter(|matcher| !matcher.is_empty()),
                         command: hook.command,
                         timeout_sec: hook.timeout_sec,
-                        extra: existing.and_then(SessionProfileItemRecord::hook).map(|previous| previous.extra.clone()).unwrap_or_default(),
+                        extra: previous.map(|previous| previous.extra.clone()).unwrap_or_default(),
+                        key_order: order_without(previous.map(|previous| &previous.key_order), &["event", "matcher", "command", "timeoutSec"]),
                     },
                 };
             }
@@ -1594,6 +1606,7 @@ impl SessionProfileStore {
                         version: plugin.version,
                         source: previous.and_then(|previous| previous.source.clone()),
                         extra: previous.map(|previous| previous.extra.clone()).unwrap_or_default(),
+                        key_order: order_without(previous.map(|previous| &previous.key_order), &["marketplace", "version"]),
                     },
                 };
             }
@@ -1610,6 +1623,11 @@ impl SessionProfileReader for SessionProfileStore {
     async fn read(&self, profile_id: &str) -> rt::Result<StoredSessionProfile> {
         SessionProfileStore::read(self, profile_id).await
     }
+}
+
+/// The key order of `{ ...without(record, gone), … }`.
+fn order_without(record: Option<&rt::KeyOrder>, gone: &[&str]) -> rt::KeyOrder {
+    record.map(|order| order.without(gone)).unwrap_or_default()
 }
 
 /// Orquester owns this profile (`manifest.managed`): hidden from users, edited only by [`SessionProfileStore::ensure_managed`].

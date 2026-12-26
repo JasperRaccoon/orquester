@@ -206,7 +206,7 @@ rt::string_enum! {
 
 /// The `mcp` part of an MCP item.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SessionProfileMcpRecord {
     pub transport: SessionProfileMcpTransport,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -230,11 +230,14 @@ pub struct SessionProfileMcpRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(SessionProfileMcpRecord: ["transport", "command", "args", "cwd", "envKeys", "url", "headerKeys", "advanced", "runInBox"]);
 
 /// The `hook` part of a hook item.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SessionProfileHookRecord {
     pub event: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -245,11 +248,14 @@ pub struct SessionProfileHookRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(SessionProfileHookRecord: ["event", "matcher", "command", "timeoutSec"]);
 
 /// The `plugin` part of a plugin item.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SessionProfilePluginRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marketplace: Option<String>,
@@ -261,7 +267,10 @@ pub struct SessionProfilePluginRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(SessionProfilePluginRecord: ["marketplace", "version", "source"]);
 
 rt::string_enum! {
     /// Where a plugin came from.
@@ -318,8 +327,8 @@ pub enum SessionProfileItemRecordBody {
 }
 
 /// `z.infer<typeof sessionProfileItemRecordSchema>`: one item of a profile.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", from = "RawItemRecord")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SessionProfileItemRecord {
     pub id: String,
     pub name: String,
@@ -337,8 +346,15 @@ pub struct SessionProfileItemRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(SessionProfileItemRecord: ["id", "enabled", "agents", "createdAt", "updatedAt", "kind", "name", "description", "mcp", "hook", "plugin"]);
 impl SessionProfileItemRecord {
+    /// What a derived `Deserialize` with `remote` would make.
+    fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        RawItemRecord::deserialize(from).map(Self::from)
+    }
     /// `record.kind`.
     pub fn kind(&self) -> SessionProfileItemRecordKind {
         match self.body {
@@ -387,7 +403,7 @@ fn enabled() -> bool {
 impl From<RawItemRecord> for SessionProfileItemRecord {
     fn from(raw: RawItemRecord) -> Self {
         let RawItemRecord { id, name, enabled, agents, description, created_at, updated_at, body, extra } = raw;
-        let mut record = Self { id, name, enabled, agents, description, created_at, updated_at, body, extra };
+        let mut record = Self { id, name, enabled, agents, description, created_at, updated_at, body, extra, key_order: Default::default() };
         rt::json::delete(&mut record.extra, "kind");
         let kind = record.kind();
         if !matches!(kind, SessionProfileItemRecordKind::Skill | SessionProfileItemRecordKind::Command) {
@@ -399,7 +415,7 @@ impl From<RawItemRecord> for SessionProfileItemRecord {
 
 /// `z.infer<typeof sessionProfileSettingsRecordSchema>`: every value raw, absent = the default.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SessionProfileSettingsRecord {
     /// Normally an object of agent → boolean.
     #[serde(default, deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
@@ -419,11 +435,17 @@ pub struct SessionProfileSettingsRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(SessionProfileSettingsRecord: [
+    "hideBuiltinSkills", "claudeWorkflowTool", "knowledgeCollections", "knowledgeGraphs", "claudeBuiltinTools",
+]);
 
 /// The manifest's fields (unknown ones included, kept for the rewrite) without its items.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SessionProfileManifestRecord {
     #[serde(with = "rt::serde_ext::int")]
     pub version: i64,
@@ -445,7 +467,13 @@ pub struct SessionProfileManifestRecord {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+#[rustfmt::skip]
+rt::keys_as_set!(SessionProfileManifestRecord: [
+    "version", "id", "name", "icon", "description", "revision", "createdAt", "updatedAt", "settings", "managed",
+]);
 
 /// One `items` entry as read.
 #[derive(Clone, Debug, PartialEq)]
@@ -534,7 +562,7 @@ pub fn serialize_session_profile_manifest(file: &SessionProfileManifestFile) -> 
 
 /// One MCP item's secret values, by env variable and header name.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SessionProfileItemSecrets {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub env: Option<IndexMap<String, String>>,
@@ -543,7 +571,10 @@ pub struct SessionProfileItemSecrets {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(SessionProfileItemSecrets: ["env", "headers"]);
 
 /// A read `secrets.json`.
 #[derive(Clone, Debug, PartialEq)]
@@ -596,7 +627,7 @@ pub fn serialize_session_profile_secrets(file: &SessionProfileSecretsFile) -> St
 
 /// One deleted profile: its name when it was deleted.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SessionProfileDeletedEntry {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -604,7 +635,10 @@ pub struct SessionProfileDeletedEntry {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(SessionProfileDeletedEntry: ["name", "deletedAt"]);
 
 /// A read `deleted.json`.
 #[derive(Clone, Debug, PartialEq)]

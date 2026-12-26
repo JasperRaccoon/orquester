@@ -10,6 +10,7 @@ pub mod crypto;
 pub mod date;
 pub mod intl;
 pub mod json;
+pub mod key_order;
 pub mod num;
 pub mod origin;
 pub mod regex;
@@ -20,5 +21,6 @@ pub mod str16;
 pub mod uri;
 pub mod url;
 
+pub use key_order::KeyOrder;
 pub use origin::Origin;
 pub use regex::Regex;

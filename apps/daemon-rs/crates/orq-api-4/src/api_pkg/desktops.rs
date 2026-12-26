@@ -384,8 +384,6 @@ pub struct DesktopActionResponse {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopActionEntry {
-    pub id: String,
-    pub at: String,
     pub actor: DesktopActor,
     pub kind: DesktopActionKind,
     pub summary: String,
@@ -411,6 +409,9 @@ pub struct DesktopActionEntry {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    // TS's log stamps the draft: these two follow it.
+    pub id: String,
+    pub at: String,
 }
 
 /// GET `desktop_routes::action_log`.

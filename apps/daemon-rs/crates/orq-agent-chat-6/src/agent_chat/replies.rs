@@ -686,6 +686,7 @@ impl ReplyRouter {
             created_at: created_at.clone(),
             updated_at: None,
             extra: Map::new(),
+            key_order: Default::default(),
         });
         self.subs.borrow_mut().push(sub.clone());
         // Persisted BEFORE the message goes anywhere (§8.3).
@@ -1047,6 +1048,7 @@ impl ReplyRouter {
             let mut sub = shared.borrow_mut();
             let lost = count(&sub.extra, "lostHandOuts").unwrap_or(0).saturating_add(1);
             set(&mut sub.extra, "lostHandOuts", lost);
+            sub.note_keys();
             lost < count(&sub.extra, "handOuts").unwrap_or(1) || flag(&sub.extra, "released")
         };
         if held {
@@ -2014,6 +2016,7 @@ impl ReplyRouter {
             sub.state = ReplySubscriptionState::ClaimedByRouter;
             sub.updated_at = Some(self.stamp());
             if matches!(result, ReplyResult::Closed { .. }) {
+                sub.note_keys();
                 sub.ended = Some(ReplySubscriptionEnding::Closed.as_str().to_owned());
             }
         }
@@ -2088,6 +2091,7 @@ impl ReplyRouter {
             created_at: self.stamp(),
             delivered_at: None,
             extra,
+            key_order: Default::default(),
         }
     }
 
@@ -2134,6 +2138,7 @@ impl ReplyRouter {
             caused_by: Some(delivery.caused_by),
             subscription_id: Some(delivery.subscription_id),
             interaction_mode: plan_only(delivery.interaction_mode),
+            key_order: if held { rt::KeyOrder::of(&["mergeId", "parentSessionId", "childSessionId", "input", "queuedAt", "state", "error", "held"]) } else { Default::default() },
             ..Default::default()
         };
         match self.opts.queue.clone().enqueue(entry).await {
@@ -2386,6 +2391,8 @@ impl ReplyRouter {
         prune(&self.subs, |sub| sub.state == ReplySubscriptionState::Done);
         prune(&self.outbox_deliveries, |delivery| !undelivered(delivery.state));
         prune(&self.notices, |notice| !undelivered(notice.state));
+        self.subs.borrow().iter().for_each(|sub| sub.borrow().note_keys());
+        self.outbox_deliveries.borrow().iter().for_each(|delivery| delivery.borrow().note_keys());
         let snapshot = serialize_reply_outbox(&ReplyOutbox {
             subscriptions: self.subs.borrow().iter().map(copy).collect(),
             deliveries: self.outbox_deliveries.borrow().iter().map(copy).collect(),
@@ -2479,6 +2486,7 @@ impl DeliveryListener for ReplyRouter {
                 message_id: binding.message_id,
                 steer_message_id: binding.steer_message_id,
                 extra,
+                key_order: Default::default(),
             });
             if binding.turn_id.is_some() {
                 sub.turn_id = binding.turn_id;

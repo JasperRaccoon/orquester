@@ -888,6 +888,9 @@ async fn a_vetoed_entry_is_held_until_the_user_delivers_it_or_dropped() {
     s.service.when_idle().await;
     let held = s.only_pending();
     assert_eq!((state_of(&held), held.held, held.error.as_deref()), (("failed", 0), true, Some("stopped")));
+    let entry = &s.disk().await["entries"][0];
+    let keys = entry.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(",");
+    assert_eq!(keys, "mergeId,parentSessionId,childSessionId,input,queuedAt,state,attempts,kind,subscriptionId,held,error");
     assert_eq!(s.world.turn_count(), 0);
     s.service.act_on_merge("child", "m1", &json!({ "action": "deliver" })).await.unwrap();
     assert_eq!(s.world.command_ids(), ["m1"]);

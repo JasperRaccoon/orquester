@@ -1108,6 +1108,32 @@ async fn a_reply_the_waiter_took_and_released_is_redelivered_once() {
     w.stop().await;
 }
 
+/// Not in TS: a record's keys stand in the file in the order the router sets them.
+#[rt::test]
+async fn a_records_keys_stand_where_the_router_sets_them() {
+    let w = fresh().await;
+    let on_disk = |list: &str, at: usize| json::parse(&sync::read_file_to_string(&w.reply_file).unwrap()).unwrap()[list][at].clone();
+    let keys = |record: &Value| record.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(",");
+    let made = "id,fromThreadId,toThreadId,commandId,state,interactionMode,exchange,queueEntryId,createdAt,toTitle,posted,updatedAt,turnId,ended";
+    let id = taken(&w, request("wait"), "Took it.").await;
+    w.idle().await;
+    let sub = on_disk("subscriptions", 0);
+    assert_eq!(keys(&sub), format!("{made},handOuts"));
+    assert_eq!(keys(&sub["posted"]), "commandId,seq,at,inputHash,messageId");
+    w.release(&id).await;
+    w.idle().await;
+    assert_eq!(keys(&on_disk("subscriptions", 0)), format!("{made},handOuts,lostHandOuts,released"));
+    let delivery = "id,subscriptionId,toThreadId,fromThreadId,commandId,queueEntryId,turnId,outcome,input,interactionMode,causedBy,state,createdAt";
+    assert_eq!(keys(&on_disk("deliveries", 0)), format!("{delivery},deliveredAt"));
+    w.subscribe("tgt", request("notify")).await;
+    w.idle().await;
+    w.host.close("tgt");
+    w.idle().await;
+    assert_eq!(keys(&on_disk("subscriptions", 1)), made);
+    assert_eq!(keys(&on_disk("deliveries", 1)), format!("{},notice", delivery.replace("turnId,", "")));
+    w.stop().await;
+}
+
 /// The queue's entries that carry a reply.
 fn queued_replies(w: &World) -> usize {
     w.queue.pending().iter().filter(|entry| json::to_value(entry)["kind"] == "reply").count()

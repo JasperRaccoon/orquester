@@ -594,6 +594,7 @@ impl LineageService {
             attempts: 0,
             interaction_mode: mode.filter(|mode| *mode == InteractionModeRecord::Plan),
             caused_by,
+            key_order: rt::KeyOrder::of(&["mergeId", "parentSessionId", "childSessionId", "input", "queuedAt", "state", "attempts", "interactionMode"]),
             ..Default::default()
         });
         let (this, parent_id, touched) = (self.clone(), parent.id.clone(), [parent.id.clone(), child_id.to_owned()]);
@@ -1267,6 +1268,7 @@ impl LineageService {
         if self.read_only.borrow().is_some() {
             return Promise::resolved(false);
         }
+        self.entries.borrow().iter().for_each(|entry| entry.borrow().note_keys());
         let entries = self.entries.borrow().iter().map(copy).collect();
         let snapshot = serialize_merge_outbox(&MergeOutbox { entries, ..self.outbox_rest.borrow().clone() });
         let before = self.writes.borrow().clone();

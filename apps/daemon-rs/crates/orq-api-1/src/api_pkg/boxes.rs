@@ -316,11 +316,11 @@ pub struct BoxLentAccount {
     pub created_at: String,
     /// When the lend ends by itself.
     pub expires_at: String,
-    /// Expiry of the token on the box right now (ISO); null when unknown.
-    pub token_expires_at: Option<String>,
     pub status: BoxLentAccountStatus,
     /// One line explaining a status other than `active`; never a secret.
     pub status_message: Option<String>,
+    /// Expiry of the token on the box right now (ISO); null when unknown.
+    pub token_expires_at: Option<String>,
     /// The account home on the box: its `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
     pub home: String,
 }
