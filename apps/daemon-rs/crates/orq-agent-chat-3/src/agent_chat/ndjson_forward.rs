@@ -12,18 +12,45 @@
 //!   a cold thread.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AGENT_CHAT_DAEMON_HEARTBEAT_MS, AGENT_CHAT_HEARTBEAT_LINE};
 use rt::http::HeaderValue;
-use rt::stream::{AnyStream, Stream, Transform};
-use std::cell::Cell;
+use rt::str16;
+use rt::stream::{AnyStream, Bytes, Stream, Transform, TransformCallback, TransformOptions};
+use rt::zlib::{Zlib, ZlibOptions, constants, create_gzip};
+use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
 
 /// How long a forwarded stream may stay silent before the daemon writes a `:hb` line.
 pub const DAEMON_STREAM_HEARTBEAT_MS: i64 = AGENT_CHAT_DAEMON_HEARTBEAT_MS;
 
+const NEWLINE: u8 = 0x0a;
+
 /// Whether an `Accept-Encoding` header admits gzip (RFC 9110 §12.5.3): listed by name, or through `*`, with a non-zero quality. An explicit
 /// `gzip;q=0` refuses it whatever `*` says.
 pub fn accepts_gzip(header: Option<&HeaderValue>) -> bool {
-    todo!()
+    let Some(header) = header else { return false };
+    let value = header.to_string();
+    let (mut gzip, mut wildcard) = (None, None);
+    for part in value.split(',') {
+        let mut fields = part.split(';');
+        let name = str16::trim(fields.next().unwrap_or_default()).to_lowercase();
+        if name.is_empty() {
+            continue;
+        }
+        let mut quality = 1.0;
+        for param in fields {
+            let mut sides = param.split('=');
+            if str16::trim(sides.next().unwrap_or_default()).to_lowercase() == "q" {
+                let parsed = rt::num::parse_float(str16::trim(sides.next().unwrap_or_default()));
+                quality = if parsed.is_finite() { parsed } else { 0.0 };
+            }
+        }
+        if name == "gzip" || name == "x-gzip" {
+            gzip = Some(quality);
+        } else if name == "*" {
+            wildcard = Some(quality);
+        }
+    }
+    gzip.or(wildcard).is_some_and(|quality| quality > 0.0)
 }
 
 /// What the transform and [`NdjsonForwarder::heartbeat_if_idle`] share.
@@ -48,12 +75,29 @@ impl NdjsonForwarder {
     }
     /// `new NdjsonForwarder(now)`: `now` answers epoch ms.
     pub fn with_clock(now: Rc<dyn Fn() -> i64>) -> Self {
-        todo!()
+        let state = Rc::new(ForwardState { at_line_start: Cell::new(true), last_forward_at: Cell::new(now()), now });
+        let shared = state.clone();
+        let transform = Transform::new(TransformOptions::new().transform(move |_, bytes, callback| {
+            if let Some(last) = bytes.last() {
+                shared.at_line_start.set(*last == NEWLINE);
+                shared.last_forward_at.set((shared.now)());
+            }
+            callback.push(bytes);
+        }));
+        Self { transform, state }
     }
     /// Write a `:hb` line when the stream has been quiet for `idle_ms` and sits between two lines; whether it did. Mid-line (a long
     /// `snapshot` still crossing) it waits: bytes are flowing anyway, and a comment there would corrupt the line.
     pub fn heartbeat_if_idle(&self, idle_ms: i64) -> bool {
-        todo!()
+        if !self.state.at_line_start.get() || self.transform.destroyed() || self.transform.writable_ended() {
+            return false;
+        }
+        if (self.state.now)() - self.state.last_forward_at.get() < idle_ms {
+            return false;
+        }
+        self.state.last_forward_at.set((self.state.now)());
+        self.transform.push(format!("{AGENT_CHAT_HEARTBEAT_LINE}\n"));
+        true
     }
 }
 impl Deref for NdjsonForwarder {
@@ -70,5 +114,51 @@ impl AnyStream for NdjsonForwarder {
 
 /// A gzip encoder that flushes every write (`Z_SYNC_FLUSH`), so a stream's lines leave at once.
 pub fn create_streaming_gzip() -> Transform {
-    todo!()
+    // The encoder is out of its cell while a step runs on the thread pool; the stream hands over one chunk at a time.
+    let encoder = Rc::new(RefCell::new(None::<Zlib>));
+    let (writing, ending) = (encoder.clone(), encoder);
+    Transform::new(
+        TransformOptions::new()
+            .transform(move |this, chunk, callback| compress(this, &writing, callback, chunk.len(), move |zlib| zlib.write(&chunk)))
+            .flush(move |this, callback| compress(this, &ending, callback, 0, |zlib| zlib.end([]))),
+    )
 }
+
+/// One step of the encoder, its output pushed to `this`: a large chunk (a cold snapshot is megabytes) on the thread pool, as Node does.
+fn compress(
+    this: &Transform,
+    encoder: &Rc<RefCell<Option<Zlib>>>,
+    callback: TransformCallback,
+    length: usize,
+    step: impl FnOnce(&mut Zlib) -> rt::Result<Vec<Bytes>> + Send + 'static,
+) {
+    const INLINE: usize = 4096;
+    let (this, encoder) = (this.clone(), encoder.clone());
+    let held = encoder.borrow_mut().take();
+    let run = move || {
+        let mut zlib = match held {
+            Some(zlib) => zlib,
+            None => create_gzip(ZlibOptions::flush(constants::Z_SYNC_FLUSH))?,
+        };
+        let output = step(&mut zlib)?;
+        Ok((zlib, output))
+    };
+    let answer = move |result: rt::Result<(Zlib, Vec<Bytes>)>| match result {
+        Ok((zlib, output)) => {
+            *encoder.borrow_mut() = Some(zlib);
+            for chunk in output {
+                this.push(chunk);
+            }
+            callback.ok();
+        }
+        Err(error) => callback.err(error),
+    };
+    if length <= INLINE {
+        return answer(run());
+    }
+    rt::spawn(async move { answer(rt::blocking(run).await) }).detach();
+}
+
+#[cfg(test)]
+#[path = "ndjson_forward_test.rs"]
+mod ndjson_forward_test;
