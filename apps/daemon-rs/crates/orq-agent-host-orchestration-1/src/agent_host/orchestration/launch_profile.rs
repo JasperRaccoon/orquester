@@ -200,3 +200,7 @@ pub fn create_daemon_launch_profile_client(options: DaemonLaunchProfileClientOpt
         Box::pin(answer)
     })
 }
+
+#[cfg(test)]
+#[path = "launch_profile_test.rs"]
+mod launch_profile_test;

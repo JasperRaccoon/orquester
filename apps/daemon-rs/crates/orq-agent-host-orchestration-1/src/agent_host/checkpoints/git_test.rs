@@ -233,3 +233,14 @@ async fn only_lock_or_enoent_noise_is_transient() {
         assert_eq!(exit_error(runner.run(input(&["exit", "1", stderr])).await).0.retryable, retryable, "{stderr}");
     }
 }
+
+/// Not in the TS suite: a git that cannot start settles, with Node's own reason.
+#[rt::test]
+async fn a_git_that_cannot_start_says_why() {
+    let dir = temp_dir("orq-nogit-");
+    let git_env = Env::from([("PATH".to_owned(), dir.path().to_owned())]);
+    let runner = create_git_runner(GitRunnerOptions { git_env, ..Default::default() });
+    let error = runner.run(input(&["env"])).await.unwrap_err();
+    assert!(GitError::is(&error));
+    assert_eq!((error.name(), error.message()), ("GitSpawnError", "git failed to start (test): spawn git ENOENT"));
+}
