@@ -11,6 +11,7 @@ use bytes::Bytes;
 use futures::StreamExt;
 use futures::stream::LocalBoxStream;
 use rt_core::events::Subscription;
+use rt_core::promise::after_microtasks;
 use rt_core::time::{Timer, set_timeout};
 use rt_core::{Deferred, Error, Promise, Result, next_tick, spawn};
 use rt_js::url::Url;
@@ -720,7 +721,11 @@ impl Connection {
         let client = self.client.clone();
         if self.client.pipelining == 1 {
             // The socket gets a chance to say it was closed.
-            immediate(move || client.resume(false));
+            spawn(async move {
+                after_microtasks(8).await;
+                client.resume(false);
+            })
+            .detach();
         } else {
             client.resume(false);
         }

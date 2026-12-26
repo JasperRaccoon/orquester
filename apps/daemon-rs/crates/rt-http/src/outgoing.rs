@@ -21,6 +21,8 @@ pub(crate) enum Text {
 }
 type Done = Option<Callback>;
 
+/// `outgoingData += …`, for the server that counts what waits.
+type OnPending = Rc<dyn Fn(i64)>;
 /// `kOutHeaders`: by lower-case name, the name as given and its value.
 type OutHeaders = IndexMap<String, (String, HeaderValue)>;
 pub(crate) struct Out {
@@ -55,7 +57,7 @@ pub(crate) struct Out {
     pub out_headers: RefCell<Option<OutHeaders>>,
     pub keep_alive_timeout: Cell<i64>,
     pub max_requests_per_socket: Cell<i64>,
-    pub on_pending_data: RefCell<Option<Rc<dyn Fn(i64)>>>,
+    pub on_pending_data: RefCell<Option<OnPending>>,
     /// `resOnFinish`: the server's own, which runs even for a message destroyed before its turn.
     pub on_done: RefCell<Option<Box<dyn FnOnce()>>>,
     /// `onServerResponseClose` on the socket.

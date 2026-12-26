@@ -238,8 +238,8 @@ impl Handler for RequestHandler {
 
 /// `undici.request(url, options)`: the answer's head at once, its body as it comes. Redirects are answers like any other.
 /// It runs whether or not it is awaited.
-pub fn request(url: impl AsRef<str>, options: RequestOptions) -> Promise<Result<ResponseData>> {
-    let url = match parse_url(url.as_ref()) {
+pub fn request(url: impl ToString, options: RequestOptions) -> Promise<Result<ResponseData>> {
+    let url = match parse_url(&url.to_string()) {
         Ok(u) => u,
         Err(e) => return Promise::resolved(Err(e)),
     };

@@ -6,6 +6,7 @@ use crate::string_decoder::StringDecoder;
 use bytes::Bytes;
 use rt_core::events::Subscription;
 use rt_core::tick::uncaught;
+use rt_core::promise::after_microtasks;
 use rt_core::{Error, next_tick};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -73,6 +74,8 @@ const PREFINISHED: u64 = 1 << 38;
 const CORKED: u64 = 1 << 39;
 const EXPECT_WRITE_CB: u64 = 1 << 40;
 const AFTER_WRITE_PENDING: u64 = 1 << 41;
+/// 'close' comes from a handle that is closed: after the loop turned.
+pub(crate) const HANDLE_CLOSE: u64 = 1 << 42;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Ev {
@@ -292,7 +295,7 @@ impl Core {
     pub fn any(&self, flag: u64) -> bool {
         self.r.as_ref().is_some_and(|r| r.f.has(flag)) || self.w.as_ref().is_some_and(|w| w.f.has(flag))
     }
-    fn set_both(&self, flag: u64) {
+    pub(crate) fn set_both(&self, flag: u64) {
         if let Some(r) = &self.r {
             r.f.set(flag);
         }
@@ -542,7 +545,13 @@ impl Core {
                 if let Some(e) = err {
                     c.emit_error(&e);
                 }
-                c.emit_close();
+                if !c.any(HANDLE_CLOSE) {
+                    return c.emit_close();
+                }
+                tokio::task::spawn_local(async move {
+                    after_microtasks(12).await;
+                    c.emit_close();
+                });
             });
         });
         let destroy = self.methods.borrow().destroy.clone();

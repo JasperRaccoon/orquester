@@ -146,3 +146,20 @@ pub async fn race<T: Clone + 'static>(futs: impl IntoIterator<Item = impl Future
 pub async fn tick() {
     tokio::task::yield_now().await;
 }
+
+/// Lets settled promises run their course before what comes next, without a look at any socket or timer: where Node
+/// runs `setImmediate` and the callbacks of closed handles. In each round every task that is ready takes a step; what
+/// takes fewer of them comes first.
+pub async fn after_microtasks(rounds: usize) {
+    for _ in 0..rounds {
+        let mut stepped = false;
+        std::future::poll_fn(|cx| {
+            if std::mem::replace(&mut stepped, true) {
+                return std::task::Poll::Ready(());
+            }
+            cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        })
+        .await;
+    }
+}

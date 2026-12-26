@@ -10,20 +10,16 @@ rt-fs.workspace = true
 rt-process.workspace = true
 rt-zlib.workspace = true
 tokio.workspace = true
-tokio-util.workspace = true
 futures.workspace = true
 bytes.workspace = true
 rustls.workspace = true
-tokio-rustls.workspace = true
-rustls-pki-types.workspace = true
 webpki-roots.workspace = true
-rustls-native-certs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
-url.workspace = true
 
 [dev-dependencies]
+tokio-rustls.workspace = true
 
 [lints]
 workspace = true

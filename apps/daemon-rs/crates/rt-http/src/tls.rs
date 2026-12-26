@@ -139,6 +139,7 @@ impl TlsSocket {
             .destroy(move |_, error, done| d.close(error, done));
         o.no_half_open = true;
         let duplex = Duplex::new(o);
+        duplex.close_with_handle();
         *i.duplex.borrow_mut() = Some(duplex.downgrade());
         let this = Self { duplex, i };
         if let Some(e) = failed {

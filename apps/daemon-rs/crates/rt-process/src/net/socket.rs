@@ -249,6 +249,7 @@ impl Socket {
         o.high_water_mark = options.high_water_mark;
         o.signal = options.signal;
         let socket = Socket { duplex: Duplex::new(o), inner };
+        socket.duplex.close_with_handle();
         if let Some(stream) = stream {
             socket.inner.adopt(stream);
             if options.pause_on_create {

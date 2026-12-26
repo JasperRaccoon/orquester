@@ -70,7 +70,14 @@ fn closed(s: &Socket) -> Promise<()> {
     let d = Deferred::new();
     let p = d.promise();
     if s.closed() {
-        d.resolve(());
+        // Its event is due by the next turn of the loop, if it has not come yet.
+        let d = d.clone();
+        rt_core::spawn(async move {
+            tokio::task::yield_now().await;
+            rt_core::time::sleep(1).await;
+            d.resolve(());
+        })
+        .detach();
     }
     s.once_close(move || {
         d.resolve(());

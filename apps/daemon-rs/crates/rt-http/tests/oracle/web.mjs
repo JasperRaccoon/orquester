@@ -5,12 +5,14 @@ import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 import zlib from "node:zlib";
 import { createHash } from "node:crypto";
+import { fetchPrograms } from "./web-fetch.mjs";
 
 process.env.CI = "1"; // MockAgent's table without colours
 
 const root = new URL("../../../../../../", import.meta.url);
-// `request` is the npm package's, as the daemon has it; fetch is Node's own.
-const undici = createRequire(new URL("apps/daemon/package.json", root))("undici");
+const require = createRequire(new URL("apps/daemon/package.json", root));
+// `request` is the npm package's, as the daemon has it; fetch is Node's own, and so are its agents.
+const npm = require("undici"), own = require(new URL("node_modules/.pnpm/undici@7.30.1/node_modules/undici/index.js", root).pathname);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const clean = (s) => String(s).replace(/:\d{4,5}(?!\d)/g, ":PORT");
 const shape = (e, depth = 0) => (e === undefined || e === null || depth > 4 ? e ?? null : {
@@ -32,7 +34,7 @@ function whole(text) {
 /** Answers the requests of each connection with its replies, in turn; more requests than replies are left waiting. */
 function serve(connections, wire) {
   const open = new Set();
-  const server = net.createServer({ allowHalfOpen: false }, (s) => {
+  const server = net.createServer({ noDelay: true }, (s) => {
     const replies = connections[Math.min(wire.length, connections.length - 1)] ?? [];
     const got = [];
     wire.push(got);
@@ -42,7 +44,7 @@ function serve(connections, wire) {
     let text = "", turn = Promise.resolve();
     const play = (reply) => (turn = turn.then(async () => {
       for (const step of reply ?? []) {
-        if (typeof step === "string") s.write(Buffer.from(step, "latin1"));
+        if (typeof step === "string") s.write(Buffer.from(step.replaceAll(":PORT", `:${s.localPort}`), "latin1"));
         else if (step[0] === "repeat") s.write(step[1].repeat(step[2]));
         else if (step[0] === "base64") s.write(Buffer.from(step[1], "base64"));
         else if (step[0] === "wait") await wait(step[1]);
@@ -88,7 +90,7 @@ function signalOf(s) {
 const calls = {
   async request(o, base, dispatcher) {
     const { op, path, body, signal, read, after, ...rest } = o;
-    const r = await undici.request(path.startsWith("/") ? base + path : path, { dispatcher, ...rest, body: asBody(body, pieces), signal: signalOf(signal) });
+    const r = await npm.request(path.startsWith("/") ? base + path : path, { dispatcher, ...rest, body: asBody(body, pieces), signal: signalOf(signal) });
     const out = { status: r.statusCode, headers: Object.entries(r.headers) };
     r.body.on("error", () => {});
     if (after) await wait(after);
@@ -126,6 +128,7 @@ export async function run(p) {
   const wire = [], results = [];
   const server = await serve(p.server, wire);
   const base = `http://127.0.0.1:${server.port}`;
+  const undici = p.ops.some((o) => o.op === "fetch") && !p.mocks ? own : npm;
   const { pin, through, connectTimeout, ...options } = p.agent ?? {};
   if (pin) {
     const lookup = (host, o, cb) => {
@@ -296,10 +299,15 @@ function answer(redirects) {
   else if (how < 11 && http === "HTTP/1.1") { lines.push("Transfer-Encoding: chunked"); data = chunked(data); if (rnd(25) === 0) data = data.slice(0, -2); }
   else end = true;
   if (rnd(10) === 0) end = true;
-  if (data.length && rnd(30) === 0) { data = data.slice(0, rnd(data.length)); end = true; }
+  const redirect = status > 300 && status < 309 && status !== 304;
+  if (redirect && how < 11) end = false;
+  if (!redirect && data.length && rnd(30) === 0) { data = data.slice(0, rnd(data.length)); end = true; }
   const text = `${http} ${status} ${pick(["OK", "OK", "", "Not \xc3\xa9"])}\r\n${lines.map((l) => l + "\r\n").join("")}\r\n${data}`;
-  // Cut into pieces far enough apart that both sides get them so.
-  for (let at = 0; at < text.length; ) { const n = rnd(3) ? text.length - at : 1 + rnd(Math.min(400, text.length - at)); out.push(text.slice(at, at + n)); at += n; if (at < text.length && out.length < 6) out.push(["wait", 4]); }
+  // Cut into pieces far enough apart that both sides get them so; never within the status text, of which undici
+  // would keep the last piece only, nor within the body of a redirect: whether its connection is free for the next
+  // request would be a race.
+  const line = text.indexOf("\n"), whole = redirect ? text.indexOf("\r\n\r\n") : text.length;
+  for (let at = 0; at < text.length; ) { let n = Math.max(rnd(3) ? text.length - at : 1 + rnd(Math.min(400, text.length - at)), at ? 0 : line); if (at + n > whole) n = text.length - at; out.push(text.slice(at, at + n)); at += n; if (at < text.length && out.length < 6) out.push(["wait", 4]); }
   if (end) out.push(["wait", 8], ["end"]);
   return out;
 }
@@ -322,8 +330,9 @@ function program(kind) {
   const p = { agent: {}, server: [], ops: [] };
   if (rnd(3) === 0) p.agent.connections = 1;
   if (rnd(8) === 0) p.agent.pipelining = pick([0, 2]);
-  if (rnd(10) === 0) p.agent.maxResponseSize = 100;
-  p.agent.headersTimeout = p.agent.bodyTimeout = 700;
+  if (kind === "request" && rnd(10) === 0) p.agent.maxResponseSize = 100;
+  p.agent.headersTimeout = 600;
+  p.agent.bodyTimeout = 800;
   for (let i = 1 + rnd(3); i > 0; i--) p.server.push(Array.from({ length: 1 + rnd(4) }, () => answer(kind === "fetch")));
   for (let i = 1 + rnd(4); i > 0; i--) { p.ops.push(call(kind)); p.ops.push({ op: "wait", ms: 15 }); }
   return p;
@@ -333,9 +342,9 @@ if (process.argv[2] === "one") {
   console.log(JSON.stringify(await run(JSON.parse(readFileSync(process.argv[3], "utf8"))), null, 1));
   process.exit();
 }
-const { fetchPrograms } = await import("./web-fetch.mjs").catch(() => ({ fetchPrograms: {} }));
-const all = [...Object.entries({ ...named, ...fetchPrograms }).map(([name, p]) => [name, p])];
+
 const kinds = (process.env.KINDS ?? "request,fetch").split(",");
+const all = Object.entries({ ...(kinds.includes("request") ? named : {}), ...(kinds.includes("fetch") ? fetchPrograms : {}) });
 for (let i = 0; i < Number(process.argv[2] ?? 300); i++) all.push([`random ${i}`, program(pick(kinds))]);
 const out = [];
 let next = 0;

@@ -2,6 +2,7 @@
 pub mod agent;
 pub mod client;
 mod common;
+pub mod fetch;
 mod glue;
 mod incoming;
 mod outgoing;
@@ -11,6 +12,7 @@ pub mod server;
 mod socket;
 pub mod tls;
 pub mod undici;
+mod web_stream;
 
 /// `node:http`.
 pub mod http {
@@ -40,5 +42,7 @@ mod http_test;
 mod net_test;
 #[cfg(test)]
 mod tls_test;
+#[cfg(test)]
+mod web_api_test;
 #[cfg(test)]
 mod web_test;

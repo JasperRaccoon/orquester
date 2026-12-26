@@ -697,6 +697,11 @@ impl std::fmt::Debug for Duplex {
 }
 writable_methods!(Duplex);
 impl Duplex {
+    /// Its 'close' is a handle's, as a socket's is: it comes once the event loop turned, when what the destruction
+    /// set off in microtasks and ticks already ran.
+    pub fn close_with_handle(&self) {
+        self.0.set_both(core::HANDLE_CLOSE);
+    }
     fn core(&self) -> &Rc<Core> {
         &self.r.0
     }

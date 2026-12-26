@@ -242,15 +242,22 @@ impl Agent {
                 if e.count.get() <= 0 {
                     a.clients.borrow_mut().shift_remove(&key);
                     if !e.origin.base().destroyed.get() {
-                        e.origin.close().detach();
+                        // Kept until its connections are gone, for they are still counted.
+                        spawn(async move {
+                            let _ = e.origin.close().await;
+                        })
+                        .detach();
                     }
                 }
             }
         };
         let (gone, failed) = (unused(true), unused(false));
-        let opened = Rc::downgrade(&entry);
+        // Counted for whichever has the origin by then, which may be another one: as undici does it.
+        let (agent, of) = (Rc::downgrade(&self.0), key.to_string());
         made.base().connect.on(move |()| {
-            if let Some(e) = opened.upgrade() {
+            if let Some(a) = agent.upgrade()
+                && let Some(e) = a.clients.borrow().get(&of)
+            {
                 e.count.set(e.count.get() + 1);
             }
         });
