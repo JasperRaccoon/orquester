@@ -1,8 +1,11 @@
 //! Port of apps/daemon/src/desktops/store.ts
 use indexmap::IndexMap;
-use orq_config_3::config_pkg::{DesktopRecord, DesktopsFile, RecentLaunchRecord};
-use rt::Promise;
+use orq_config_3::config_pkg::{
+    DesktopRecord, DesktopsFile, RecentLaunchRecord, create_default_desktops_file, parse_desktops_file, serialize_desktops_file,
+};
+use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use rt::console::{Logger, console};
+use rt::{Promise, date, fs, json};
 use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -74,12 +77,46 @@ impl DesktopStore {
 
     /// Read the index; never fails. The records returned are the usable ones.
     pub async fn load(&self) -> DesktopsFile {
-        todo!()
+        self.rejected.take();
+        self.extra.take();
+        self.recent_rejected.take();
+        self.read_only_reason.take();
+        self.loaded.set(false);
+        let text = match fs::read_file_to_string(&self.file).await {
+            Ok(text) => text,
+            Err(error) if error.code() == Some("ENOENT") => {
+                self.loaded.set(true);
+                return create_default_desktops_file();
+            }
+            Err(error) => {
+                let reason = format!("desktops.json could not be read ({})", error.code().unwrap_or("unknown error"));
+                self.read_only_reason.replace(Some(reason.clone()));
+                self.logger.error(&format!("{reason}; desktops are read-only until the next start. {error:?}"));
+                return create_default_desktops_file();
+            }
+        };
+        let parsed = match json::parse(&text).and_then(|raw| parse_desktops_file(&raw)) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                self.quarantine(error.message()).await;
+                return create_default_desktops_file();
+            }
+        };
+        let rejected = parsed.rejected.len();
+        self.rejected.replace(parsed.rejected.clone());
+        self.extra.replace(parsed.extra.clone());
+        self.recent_rejected.replace(parsed.recent_rejected.clone().unwrap_or_default());
+        self.loaded.set(true);
+        if rejected > 0 {
+            self.logger.warn(&format!("desktops.json: {rejected} desktop record(s) this build cannot read are kept in the file untouched."));
+        }
+        parsed
     }
 
     /// Ids of the records kept verbatim because this build cannot read them.
     pub fn rejected_ids(&self) -> Vec<String> {
-        todo!()
+        let rejected = self.rejected.borrow();
+        rejected.iter().filter_map(|entry| entry.get("id")?.as_str()).filter(|id| !id.is_empty()).map(str::to_owned).collect()
     }
 
     /// The state every write serializes (set once by the manager; hold only a `Weak` of it there).
@@ -89,11 +126,51 @@ impl DesktopStore {
 
     /// Queue a write of the current snapshot. Never fails (a failure is logged); it runs even when the promise is dropped.
     pub fn persist(self: &Rc<Self>) -> Promise<()> {
-        todo!()
+        let (this, previous) = (self.clone(), self.flush());
+        let write = rt::spawn(async move {
+            previous.await;
+            // Never within the caller's own step: the snapshot carries what it still changes after this call.
+            rt::promise::after_microtasks(1).await;
+            this.write().await;
+        });
+        self.writes.replace(write.clone());
+        write
+    }
+
+    async fn write(&self) {
+        let snapshot = self.snapshot.borrow().clone();
+        let Some(snapshot) = snapshot.filter(|_| self.read_only_reason.borrow().is_none()) else { return };
+        let DesktopsSnapshot { desktops, recent } = snapshot();
+        let data = serialize_desktops_file(&DesktopsFile {
+            version: 1,
+            desktops,
+            recent,
+            recent_rejected: Some(self.recent_rejected.borrow().clone()),
+            rejected: self.rejected.borrow().clone(),
+            extra: self.extra.borrow().clone(),
+        });
+        let text = format!("{}\n", json::stringify_pretty(&data, 2));
+        if let Err(error) = write_file_atomic(&self.file, &text, 0o600, false, WriteFileAtomicOptions::default()).await {
+            self.logger.error(&format!("Failed to persist desktops {error:?}"));
+        }
     }
 
     /// Resolves once every queued write has run.
     pub fn flush(&self) -> Promise<()> {
         self.writes.borrow().clone()
     }
+
+    async fn quarantine(&self, detail: &str) {
+        let aside = format!("{}.corrupt-{}", self.file, rt::re!(r"[:.]", "g").replace(&date::now_iso(), "-"));
+        let reason = match fs::rename(&self.file, &aside).await {
+            Ok(()) => format!("desktops.json was corrupt ({detail}) and was moved to {aside}"),
+            Err(error) => format!("desktops.json is corrupt ({detail}) and could not be moved aside ({})", error.code().unwrap_or("unknown error")),
+        };
+        self.read_only_reason.replace(Some(reason.clone()));
+        self.logger.error(&format!("{reason}; desktops are read-only until the next start."));
+    }
 }
+
+#[cfg(test)]
+#[path = "store_test.rs"]
+mod store_test;

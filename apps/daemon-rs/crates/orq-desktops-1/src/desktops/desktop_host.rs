@@ -5,18 +5,26 @@
 //! [`LocalDesktopHost`] is this machine (the behaviour desktops always had), a box's host (boxes/remote/desktop) is the same operations over
 //! the box link.
 use super::audio::DesktopAudioSpawn;
-use super::host_env::{DESKTOP_APP_SCRIPT, DESKTOP_HOST_SCRIPT, DesktopLayout};
+use super::host_env::{
+    AppEnvOptions, DESKTOP_APP_SCRIPT, DESKTOP_HOST_SCRIPT, DesktopLayout, FallbackSocketHost, build_app_env, fallback_socket_dir,
+};
+use super::host_status::has_render_node;
 use super::manager::DesktopTmux;
 use super::voxl::{ReadVoxlStatus, VOXL_SCRIPT};
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{DesktopHostStatus, DesktopVoxlStatus};
 use orq_config_3::config_pkg::desktop_runtime_dir;
 use orq_desktops_x11_1::desktops::windows::DesktopWindowTrackerOptions;
+use orq_html_preview_1::plugins::session_env::session_node_options;
+use orq_root_5::tmux::{session_env_base, session_path};
 use rt::env::Env;
 use rt::events::Subscription;
-use rt::process::Signal;
+use rt::fs::{self, FsWatcher, MkdirOptions, RmOptions, WatchOptions, WriteFileOptions};
+use rt::process::{self, Signal};
 use rt::stream::Duplex;
-use rt::{Error, LocalBoxFuture, Promise, Result};
+use rt::time::{Timer, set_timeout};
+use rt::{Deferred, Error, LocalBoxFuture, Promise, Result};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// A directory watch; `close()` ends it (dropping it does not).
@@ -185,43 +193,93 @@ impl DesktopHost for LocalDesktopHost {
         desktop_runtime_dir(&self.options.base_dir, desktop_id)
     }
     async fn socket_fallback(&self, dir: &str, desktop_id: &str) -> Result<Option<String>> {
-        todo!()
+        let host = FallbackSocketHost { tmp_dir: self.options.tmp_dir.clone().unwrap_or_else(rt::os::tmpdir), uid: process::getuid() };
+        Ok(fallback_socket_dir(dir, desktop_id, &host))
     }
     async fn scripts(&self) -> Result<DesktopScripts> {
         Ok(DesktopScripts { host: DESKTOP_HOST_SCRIPT.clone(), app: DESKTOP_APP_SCRIPT.clone(), voxl: VOXL_SCRIPT.clone() })
     }
     async fn prepare_dirs(&self, dirs: &[String]) -> Result<()> {
-        todo!()
+        for dir in dirs {
+            fs::mkdir(dir, MkdirOptions::RECURSIVE.mode(0o700)).await?;
+            // The socket fallback lives in the shared tmp dir under a recorded name: refuse one someone else created (or a symlink) rather than
+            // put our sockets in it.
+            let info = fs::lstat(dir).await?;
+            if !info.is_directory() || info.uid != process::getuid() {
+                return Err(Error::new(format!("{dir} is not a directory owned by the daemon's user")));
+            }
+            fs::chmod(dir, 0o700).await?;
+        }
+        Ok(())
     }
     async fn read_text(&self, path: &str) -> Result<Option<String>> {
-        todo!()
+        Ok(fs::read_file_to_string(path).await.ok())
     }
     async fn read_tail(&self, path: &str, bytes: i64) -> Result<String> {
-        todo!()
+        let Ok(handle) = fs::open(path, "r").await else { return Ok(String::new()) };
+        let tail = async {
+            let size = handle.stat().await?.size;
+            let length = size.min(bytes);
+            let mut buffer = vec![0; usize::try_from(length).unwrap_or(0)];
+            handle.read(&mut buffer, Some(size - length)).await?;
+            Ok(String::from_utf8_lossy(&buffer).into_owned())
+        }
+        .await;
+        handle.close().await?;
+        tail
     }
     async fn write_file(&self, path: &str, data: &[u8], mode: u32) -> Result<()> {
-        todo!()
+        fs::write_file_with(path, data, WriteFileOptions::new().mode(i64::from(mode))).await
     }
     async fn rm(&self, path: &str, options: DesktopRmOptions) -> Result<()> {
-        todo!()
+        fs::rm(path, RmOptions::FORCE.recursive(options.recursive)).await
     }
     async fn exists(&self, path: &str) -> Result<bool> {
-        todo!()
+        Ok(fs::sync::exists(path))
     }
     async fn readdir(&self, path: &str) -> Result<Vec<String>> {
-        todo!()
+        Ok(fs::readdir(path).await.unwrap_or_default())
     }
     fn watch(&self, dir: &str, on_change: DesktopWatchChange, on_error: DesktopWatchError) -> Result<Rc<dyn DesktopWatch>> {
-        todo!()
+        let watcher = fs::watch(dir, WatchOptions::default(), move |event| on_change(Some(&event.filename)))?;
+        watcher.on_error(move |error| on_error(error));
+        Ok(Rc::new(watcher))
     }
     async fn signal_group(&self, pgid: i64, signal: Signal, _owner: Option<DesktopGroupOwner>) -> Result<()> {
-        todo!()
+        // > 1: never the caller's own group (0) or init's.
+        if pgid > 1 {
+            // An error: already gone.
+            _ = process::kill(-pgid, signal);
+        }
+        Ok(())
     }
     async fn leader_belongs_to(&self, pid: i64, xauthority: &str) -> Result<bool> {
-        todo!()
+        let Ok(environ) = fs::read_file_to_string(&format!("/proc/{pid}/environ")).await else { return Ok(false) };
+        Ok(environ.split('\0').any(|entry| entry.strip_prefix("XAUTHORITY=") == Some(xauthority)))
     }
     async fn app_env(&self, options: DesktopAppEnvOptions) -> Result<Env> {
-        todo!()
+        let base = match &self.options.base_env {
+            Some(base_env) => base_env(),
+            None => {
+                let mut base = session_env_base();
+                base.insert("PATH".to_owned(), session_path());
+                base
+            }
+        };
+        let mut env = build_app_env(&AppEnvOptions {
+            base,
+            layout: options.layout,
+            display: options.display,
+            render_node: self.options.render_node.as_ref().map_or_else(has_render_node, |render_node| render_node()),
+            render_threads: options.render_threads,
+            user: options.user,
+        });
+        // An app is a user command like a terminal's: the plugins' NODE_OPTIONS preload (plugins spec §3.3) goes after the app's own
+        // NODE_OPTIONS.
+        if let Some(node_options) = session_node_options(env.get("NODE_OPTIONS").map(String::as_str)) {
+            env.insert("NODE_OPTIONS".to_owned(), node_options);
+        }
+        Ok(env)
     }
     fn tracker_options(&self, options: DesktopWindowTrackerOptions) -> DesktopWindowTrackerOptions {
         options
@@ -236,7 +294,12 @@ impl DesktopHost for LocalDesktopHost {
         super::voxl::allocate_loopback_port().await
     }
     async fn connect_tcp(&self, port: u16) -> Result<Duplex> {
-        todo!()
+        rt::net::connected((port, "127.0.0.1")).await.map(Duplex::from)
+    }
+}
+impl DesktopWatch for FsWatcher {
+    fn close(&self) {
+        FsWatcher::close(self);
     }
 }
 
@@ -246,7 +309,84 @@ pub type WaitCondition = Rc<dyn Fn() -> LocalBoxFuture<'static, Result<bool>>>;
 /// Resolve true once `done()` holds, re-checked on every watch event in `dir` (one check at a time), or false after `timeout_ms` (or when
 /// `dir` cannot be watched and the condition is not already true). No polling. The wait starts at once.
 pub fn wait_for(machine: &Rc<dyn DesktopHost>, dir: &str, done: WaitCondition, timeout_ms: i64) -> Promise<bool> {
-    todo!()
+    let wait = Rc::new(Wait {
+        done,
+        result: Deferred::new(),
+        timer: RefCell::default(),
+        watcher: RefCell::default(),
+        checking: Cell::new(false),
+        again: Cell::new(false),
+    });
+    let promise = wait.result.promise();
+    let expired = wait.clone();
+    *wait.timer.borrow_mut() = Some(set_timeout(timeout_ms, move || expired.last_look()));
+    let (changed, failed) = (wait.clone(), wait.clone());
+    match machine.watch(dir, Rc::new(move |_| changed.check()), Rc::new(move |_| failed.last_look())) {
+        Ok(watcher) if wait.result.is_settled() => watcher.close(),
+        Ok(watcher) => *wait.watcher.borrow_mut() = Some(watcher),
+        Err(_) => {
+            wait.last_look();
+            return promise;
+        }
+    }
+    wait.check();
+    promise
+}
+
+/// One [`wait_for`] under way.
+struct Wait {
+    done: WaitCondition,
+    result: Deferred<bool>,
+    timer: RefCell<Option<Timer>>,
+    watcher: RefCell<Option<Rc<dyn DesktopWatch>>>,
+    checking: Cell<bool>,
+    /// Something changed while it was checking.
+    again: Cell<bool>,
+}
+impl Wait {
+    async fn holds(&self) -> bool {
+        (self.done)().await.unwrap_or(false)
+    }
+    fn finish(&self, value: bool) {
+        if self.result.is_settled() {
+            return;
+        }
+        if let Some(timer) = self.timer.take() {
+            timer.clear();
+        }
+        if let Some(watcher) = self.watcher.take() {
+            watcher.close();
+        }
+        self.result.resolve(value);
+    }
+    /// The answer is whatever holds now.
+    fn last_look(self: &Rc<Self>) {
+        let wait = self.clone();
+        rt::spawn(async move { wait.finish(wait.holds().await) }).detach();
+    }
+    fn check(self: &Rc<Self>) {
+        if self.result.is_settled() {
+            return;
+        }
+        if self.checking.replace(true) {
+            self.again.set(true);
+            return;
+        }
+        let wait = self.clone();
+        rt::spawn(async move {
+            loop {
+                wait.again.set(false);
+                if wait.holds().await {
+                    wait.finish(true);
+                }
+                if !wait.again.get() || wait.result.is_settled() {
+                    break;
+                }
+            }
+            wait.checking.set(false);
+        })
+        .detach();
+    }
 }
 
 /// What the manager needs from Ephemeral AI VMs to run desktops in Linux boxes (implemented in boxes/remote/desktop; absent: every desktop is
@@ -259,7 +399,7 @@ pub trait DesktopBoxes {
     async fn status(&self, box_id: &str) -> Result<DesktopHostStatus>;
     /// Install what the box is missing (once per box), then its status; `on_progress` gets its output's lines. Fails with a `DesktopError`
     /// (409 DESKTOP_UNAVAILABLE, with a hint) when it cannot.
-    async fn ensure(&self, box_id: &str, on_progress: Rc<dyn Fn(&str)>) -> Result<DesktopHostStatus>;
+    async fn ensure(&self, box_id: &str, on_progress: Rc<dyn for<'l> Fn(&'l str)>) -> Result<DesktopHostStatus>;
     /// A box connected, dropped its link, or changed state (destroyed included): `listener(box_id)`. The subscription's `off()` ends it.
     fn on_change(&self, listener: Rc<dyn Fn(&str)>) -> Subscription;
 }

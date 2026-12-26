@@ -11,6 +11,7 @@
 //! capture pattern.
 use bytes::Bytes;
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 
 const CAPTURE: &[u8] = b"OggS";
 const HEADER_BYTES: usize = 27;
@@ -47,6 +48,106 @@ impl OggOpusSplitter {
 
     /// The next bytes of the stream, split anywhere.
     pub fn push(&self, chunk: &Bytes) {
-        todo!()
+        let kept = self.buffer.take();
+        let buffer = if kept.is_empty() { chunk.clone() } else { Bytes::from([kept.as_ref(), chunk.as_ref()].concat()) };
+        let mut offset = 0;
+        loop {
+            let Some(found) = index_of(&buffer, CAPTURE, offset) else {
+                // Keep a possible partial capture pattern at the tail for the next chunk.
+                offset = offset.max(buffer.len().saturating_sub(CAPTURE.len() - 1));
+                break;
+            };
+            if found != offset {
+                self.drop_partial(); // skipped garbage: the packet in flight is lost
+            }
+            offset = found;
+            if buffer.len() - offset < HEADER_BYTES {
+                break;
+            }
+            if buffer[offset + 4] != 0 {
+                // Not a version-0 page: a stray "OggS" inside garbage. Resync past it.
+                self.drop_partial();
+                offset += 1;
+                continue;
+            }
+            let table_end = offset + HEADER_BYTES + usize::from(buffer[offset + 26]);
+            if buffer.len() < table_end {
+                break;
+            }
+            let body_bytes: usize = buffer[offset + HEADER_BYTES..table_end].iter().map(|value| usize::from(*value)).sum();
+            if buffer.len() < table_end + body_bytes {
+                break;
+            }
+            self.page(&buffer, buffer[offset + 5], offset + HEADER_BYTES..table_end);
+            offset = table_end + body_bytes;
+        }
+        // Copy the unparsed tail so the (possibly large) consumed prefix can be freed.
+        *self.buffer.borrow_mut() = Bytes::copy_from_slice(buffer.get(offset..).unwrap_or_default());
+    }
+
+    /// One whole page of `buffer`: its segment table is at `lacing`, its body follows.
+    fn page(&self, buffer: &Bytes, flags: u8, lacing: Range<usize>) {
+        if flags & FLAG_BOS != 0 {
+            // A new logical stream (e.g. a restarted encoder): its headers come first.
+            self.drop_partial();
+            self.headers_remaining.set(HEADER_PACKETS);
+        }
+        // Without the continued flag, any packet in flight was truncated by a lost page; with it, but nothing in flight, the leading segments
+        // belong to a packet whose start we never saw.
+        let mut skip_continuation = false;
+        if flags & FLAG_CONTINUED != 0 {
+            if !self.in_packet.get() {
+                skip_continuation = true;
+            }
+        } else {
+            self.drop_partial();
+        }
+        let mut position = lacing.end;
+        for value in buffer[lacing].iter().map(|value| usize::from(*value)) {
+            let segment = buffer.slice(position..position + value);
+            position += value;
+            if skip_continuation {
+                if value < 255 {
+                    skip_continuation = false;
+                }
+                continue;
+            }
+            if self.partial_bytes.get() + value > MAX_PACKET_BYTES {
+                self.drop_partial();
+                skip_continuation = value == 255;
+                continue;
+            }
+            self.partial.borrow_mut().push(segment);
+            self.partial_bytes.set(self.partial_bytes.get() + value);
+            self.in_packet.set(true);
+            if value < 255 {
+                self.finish_packet();
+            }
+        }
+    }
+
+    fn finish_packet(&self) {
+        let packet = Bytes::from(self.partial.borrow().concat());
+        self.drop_partial();
+        if self.headers_remaining.get() > 0 {
+            self.headers_remaining.set(self.headers_remaining.get() - 1);
+            return;
+        }
+        (self.on_packet)(packet);
+    }
+
+    fn drop_partial(&self) {
+        self.partial.borrow_mut().clear();
+        self.partial_bytes.set(0);
+        self.in_packet.set(false);
     }
 }
+
+/// `data.indexOf(needle, from)`.
+fn index_of(data: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    data.get(from..)?.windows(needle.len()).position(|window| window == needle).map(|at| from + at)
+}
+
+#[cfg(test)]
+#[path = "ogg_opus_test.rs"]
+mod ogg_opus_test;
