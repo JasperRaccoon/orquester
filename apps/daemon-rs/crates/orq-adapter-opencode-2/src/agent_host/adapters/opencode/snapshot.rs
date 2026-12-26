@@ -86,7 +86,8 @@ fn start_list(client: &OpenCodeClient, path: &str) -> Promise<Result<Value>> {
 /// The rows of a list route's answer: an answer that is no array has none, and an entry that is no row is dropped.
 fn rows<T: DeserializeOwned>(answer: Value) -> Vec<T> {
     match answer {
-        Value::Array(rows) => rows.into_iter().filter_map(|row| serde_json::from_value(row).ok()).collect(),
+        // Serde reads a list as a struct's fields in order: only an object is a row.
+        Value::Array(rows) => rows.into_iter().filter(Value::is_object).filter_map(|row| serde_json::from_value(row).ok()).collect(),
         _ => vec![],
     }
 }
