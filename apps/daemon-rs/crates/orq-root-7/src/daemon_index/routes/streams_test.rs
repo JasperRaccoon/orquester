@@ -1,12 +1,12 @@
 //! The event stream and the WebSockets over a loopback port of the test's own: the token check, what goes each way, and what ends them.
 use crate::daemon_index::testing::{remote, test_server};
-use crate::daemon_index::{BrowserTabs, Services};
+use crate::daemon_index::{BrowserTabs, EventBus, Services};
 use async_trait::async_trait;
 use fastify::{Fastify, Inject};
 use orq_api_5::api_pkg::{BrowserPointerButton, BrowserPointerKind};
 use orq_auth_1::auth::testing::{TestAuthSessions, test_auth_sessions};
 use orq_root_2::browsers::{BrowserSink, DevtoolsEndpoint};
-use orq_root_3::broadcaster::Broadcaster;
+use orq_root_3::broadcaster::{Broadcaster, Sink};
 use rt::events::Subscription;
 use rt::fetch::RequestInit;
 use rt::json::{self, Value};
@@ -47,6 +47,31 @@ impl BrowserTabs for OneTab {
     }
 }
 
+/// The event bus, telling when a client was added and when it was removed.
+#[derive(Default)]
+struct WatchedBus {
+    bus: Rc<Broadcaster>,
+    added: Deferred<()>,
+    removed: Deferred<()>,
+}
+
+impl EventBus for WatchedBus {
+    fn broadcaster(self: Rc<Self>) -> Rc<Broadcaster> {
+        self.bus.clone()
+    }
+    fn add(&self, sink: Rc<dyn Sink>) {
+        self.bus.add(sink);
+        self.added.resolve(());
+    }
+    fn remove(&self, sink: &Rc<dyn Sink>) {
+        self.bus.remove(sink);
+        self.removed.resolve(());
+    }
+    fn publish(&self, channel: &str, r#type: &str, payload: Value) {
+        self.bus.publish(channel, r#type, payload);
+    }
+}
+
 struct Listening {
     app: Fastify,
     auth: TestAuthSessions,
@@ -80,24 +105,28 @@ async fn next_json(client: &WebSocket) -> Value {
 
 #[rt::test]
 async fn an_event_reaches_the_stream_until_its_session_is_revoked() {
-    let bus = Rc::new(Broadcaster::new());
+    let bus = Rc::new(WatchedBus::default());
     let h = listening(Services { broadcaster: Some(bus.clone()), ..Services::default() }).await;
     assert_eq!(h.app.inject(Inject::get("/events")).await.unwrap().status_code, 401);
 
     let init = RequestInit { headers: [("authorization", h.auth.bearer.as_str())].into(), ..Default::default() };
-    let response = rt::fetch(format!("http://127.0.0.1:{}/events", h.port), init).await.unwrap();
-    assert_eq!(response.status(), 200);
-    assert_eq!(response.header("content-type"), Some("application/x-ndjson"));
-    let reader = response.body().unwrap().get_reader().unwrap();
+    let response = rt::fetch(format!("http://127.0.0.1:{}/events", h.port), init);
+    bus.added.promise().await;
     // Another project's git status is not for a stream that watches none.
     bus.publish("git", "project.git.changed", json!({ "projectPath": "/elsewhere" }));
     bus.publish("todos", "todo.created", json!({ "id": "t1" }));
+    // The head goes out with the first line.
+    let response = response.await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.header("content-type"), Some("application/x-ndjson"));
+    let reader = response.body().unwrap().get_reader().unwrap();
     let line = reader.read().await.unwrap().unwrap();
     let event = json::parse(std::str::from_utf8(&line).unwrap().trim_end()).unwrap();
     assert_eq!((&event["type"], &event["payload"]), (&json!("todo.created"), &json!({ "id": "t1" })));
 
     h.revoke().await;
     assert!(reader.read().await.is_err(), "the revoked session's stream is destroyed");
+    bus.removed.promise().await;
     h.app.close().await.unwrap();
 }
 
