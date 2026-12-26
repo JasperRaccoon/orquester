@@ -3612,6 +3612,8 @@ dependencies = [
 name = "orq-root-4"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-adapter-claude-1",
  "orq-api-5",
  "orq-boxes-1",
@@ -3621,21 +3623,30 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
 name = "orq-root-5"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "futures",
+ "indexmap",
  "orq-agent-host-support-2",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-config-3",
  "orq-mcp-1",
  "orq-root-3",
+ "orq-workflows-1",
+ "parquet-js",
  "rt",
  "serde",
  "serde_json",
+ "tokio",
+ "web-push-js",
 ]
 
 [[package]]
@@ -3882,6 +3893,9 @@ dependencies = [
 name = "orq-workflows-2"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-config-3",
@@ -3891,6 +3905,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
