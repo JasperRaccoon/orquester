@@ -19,7 +19,7 @@
 //! Reachable from the catalog, which the agent host loads: it reaches the daemon only through [`DaemonApi`].
 use indexmap::{IndexMap, IndexSet};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AttachmentRef, ChatImageMimeType, ChatImageSource, MAX_TURN_IMAGE_BYTES, THREAD_HISTORY_MAX_TURNS, ThreadItem, ThreadMessageRole, agent_chat_routes,
+    ChatImageMimeType, ChatImageSource, MAX_TURN_IMAGE_BYTES, THREAD_HISTORY_MAX_TURNS, ThreadItem, ThreadMessageRole, agent_chat_routes,
     image_tool_reference_of_activity_payload, parse_chat_image_source,
 };
 use orq_config_3::config_pkg::{agent_chat_pending_attachments_dir, agent_chat_threads_dir};
@@ -285,11 +285,9 @@ fn images_of_item(item: &ThreadItem) -> Vec<ChatImageAt> {
     match item {
         ThreadItem::Message(message) if message.role != ThreadMessageRole::User => Vec::new(),
         ThreadItem::Message(message) => {
-            let images = message.attachments.iter().flatten().filter_map(|attachment| match attachment {
-                AttachmentRef::Image(image) => Some(ChatImageAt { attachment_id: image.id.clone(), name: Some(image.name.clone()) }),
-                _ => None,
-            });
-            images.collect()
+            // By its `type` as spelled: an image missing another field is still this chat's image.
+            let images = message.attachments.iter().flatten().filter(|attachment| attachment.attachment_type() == "image");
+            images.map(|image| ChatImageAt { attachment_id: image.id().to_owned(), name: Some(image.name().to_owned()) }).collect()
         }
         ThreadItem::Activity(activity) => {
             let images = image_tool_reference_of_activity_payload(&activity.payload).map(|reference| reference.images).unwrap_or_default();

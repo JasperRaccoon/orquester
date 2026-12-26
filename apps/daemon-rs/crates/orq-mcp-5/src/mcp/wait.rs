@@ -18,7 +18,7 @@ use rt::promise::Deferred;
 use rt::time::{Timer, monotonic_ms, set_timeout};
 use rt::{Promise, Result, date, json, str16};
 use serde::ser::{Serialize, SerializeMap, Serializer};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::rc::Rc;
@@ -84,6 +84,18 @@ fn attention_stamp(activity: Option<&SessionActivity>) -> f64 {
 /// `activity.needsAttentionAt` when it names an instant.
 fn needs_attention_at(activity: &SessionActivity) -> Option<&str> {
     json::non_empty(activity.needs_attention_at.as_ref()?.as_deref())
+}
+
+/// An activity off the bus. TS only casts it, so a field that does not read (a state another build knows) never loses the attention
+/// beside it.
+fn read_activity(activity: &Value) -> SessionActivity {
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    SessionActivity {
+        state: activity.get("state").and_then(|state| json::from_ref(state).ok()).unwrap_or_default(),
+        attention: activity.get("attention").and_then(|attention| json::from_ref(attention).ok()),
+        last_output_at: activity.get("lastOutputAt").and_then(text),
+        needs_attention_at: activity.get("needsAttentionAt").map(text),
+    }
 }
 
 /// Ends the subscription with the wait, however it ends (`finally { off(); }`).
@@ -212,7 +224,7 @@ impl<T: Clone + 'static> Watch<T> {
             }
             "session.activity" => {
                 let Some(id) = id else { return Ok(()) };
-                let activity: Option<SessionActivity> = event.payload.get("activity").and_then(|activity| json::from_ref(activity).ok());
+                let activity = event.payload.get("activity").filter(|activity| activity.is_object()).map(read_activity);
                 if let Some(heard) = &mut *self.heard.borrow_mut() {
                     heard.insert(id.to_owned(), activity.clone());
                 }

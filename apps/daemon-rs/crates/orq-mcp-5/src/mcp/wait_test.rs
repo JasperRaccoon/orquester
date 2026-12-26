@@ -352,6 +352,20 @@ async fn activity_published_during_the_initial_read_is_preserved() {
     assert_eq!(r.cursor, stamp(9));
 }
 
+/// Not in the TS suite: TS only casts the event, so a state this build does not know never hides the attention beside it.
+#[rt::test(paused)]
+async fn an_activity_with_an_unknown_state_keeps_its_attention() {
+    time::mock_now(0);
+    let api = listing([running(same)]);
+    let p = wait_attention(&api, WatchScope::all(), &stamp(5), 5_000.0);
+    immediate().await;
+    api.on(DaemonMethod::Get, SESSIONS, list([chat(|s| s.activity = None)]));
+    let activity = json!({ "state": "compacting", "attention": "finished", "lastOutputAt": null, "needsAttentionAt": stamp(7) });
+    api.emit(&bus_event("session.activity", json!({ "id": "c1", "activity": activity })));
+    let r = elapse(p, 300).await.unwrap();
+    assert_eq!((ids(&r), r.cursor.clone(), r.timed_out), (vec!["c1"], stamp(7), false));
+}
+
 /// a sibling stamped while the settle window's re-read is in flight is still collected
 #[rt::test(paused)]
 async fn a_sibling_stamped_during_the_settle_re_read_is_collected() {

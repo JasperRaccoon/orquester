@@ -356,6 +356,22 @@ async fn recent_counts_this_chats_images_newest_first() {
     refused(resolve(&["recent:5"]).await, "INVALID_ARGUMENT", r"^images\[0\]: this chat has only 4 images", "past the oldest");
 }
 
+/// Not in the TS suite: TS tells an attachment by its `type` alone, so a row an older host wrote without a size still counts.
+#[rt::test]
+async fn recent_counts_an_image_attachment_that_misses_a_field() {
+    let s = layout();
+    let path = write(&s.own, "t1-a.png", png(7, 7));
+    s.attachments.borrow_mut().insert("t1-a-png".into(), path);
+    let mut row = message("m1", &[("t1-a-png", "image")]);
+    rt::json::delete(row["attachments"][0].as_object_mut().unwrap(), "sizeBytes");
+    let mut thread = rt::json::to_value(&orq_mcp_3::mcp::fixtures::snapshot());
+    thread["items"] = json!([row]);
+    let body = json!({ "kind": "snapshot", "thread": thread });
+    s.api.on(DaemonMethod::Get, &agent_chat_routes::thread(THREAD), DaemonResponse { status: 200, body });
+    let images = resolve_ref(&s.api, "recent:1").await.unwrap();
+    assert_eq!((images[0].attachment_id.as_deref(), images[0].name.as_str()), (Some("t1-a-png"), "t1-a-png.png"));
+}
+
 /// in a box chat a path is the box's, read there under the same image checks
 #[rt::test]
 async fn in_a_box_chat_a_path_is_the_boxs() {
