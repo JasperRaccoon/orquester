@@ -1,5 +1,5 @@
 // The routes around an agent chat, with a fake Claude: history, rewind, forks, merges, schedules, limits.
-import { Chat, atGate, bare, fakeLog, forChats, openGate, providerReady } from "../lib/chat.mjs";
+import { Chat, atGate, bare, fakeLog, forChats, openGate, providerReady, timeless } from "../lib/chat.mjs";
 import { seedProject } from "../lib/seed.mjs";
 import { until } from "../lib/side.mjs";
 import { claudeLogin } from "./kits.mjs";
@@ -150,7 +150,8 @@ async function around(d) {
   const attachment = (upload.json?.attachment ?? upload.json)?.id;
   await chat.record("a turn with an attachment");
   await d.all([["GET", `${at}/attachments/${encodeURIComponent(attachment)}`], ["GET", `${at}/attachments/none`], ["GET", `${at}/attachments/..%2F..%2Fmeta.json`], ["POST", `${at}/visuals/none/url`, {}], ["GET", `/api/agent-visuals/${chat.id}/none?exp=1&sig=x`], ["POST", `${at}/mcp-apps/none/call-tool`, {}], ["POST", `${at}/mcp-apps/none/unknown`, {}]]);
-  // A usage limit, an error, a CLI that dies.
+  // A usage limit, an error, a CLI that dies. The limit's text is the CLI's own until the daemon's notice has replaced it.
+  d.pick = (json) => timeless(JSON.parse(JSON.stringify(json), (key, value) => (key === "usageLimit" && value && /limit/.test(value.message) ? { ...value, message: "<the CLI's notice or the daemon's>" } : value)));
   await chat.ask("do: limit");
   await chat.record("at the usage limit");
   await d.all([["POST", `${at}/usage-limit/auto-resume`, { armed: true }], ["POST", `${at}/usage-limit/auto-resume`, { armed: "yes" }], ["POST", `${at}/usage-limit/auto-resume`, { armed: false }], ["POST", `${at}/usage-limit/switch`, { commandId: "u1", accountId: "none" }], ["POST", `${at}/usage-limit/switch`, { accountId: 3 }], ["POST", `${at}/usage-limit/dismiss-failover`, {}]]);

@@ -50,7 +50,8 @@ The machine may run a live daemon. Every daemon the harness starts:
 The guard works on dynamically linked programs that use libc; both daemons and their children do. Do not
 point `--rs-cmd` at a static binary.
 
-Run at most one harness at a time, with at most 4 jobs. It lowers its own priority.
+Run at most one harness at a time, with at most 4 jobs; it lowers its own priority. Several people or agents on
+one machine take turns with a lock: `flock /tmp/plan/harness.lock node run.mjs …` (`coverage.mjs` too).
 
 ## What is compared
 

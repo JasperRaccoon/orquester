@@ -18,10 +18,17 @@ async function open(d, refId, options) {
 /** The end of every chat scenario: what the CLI was asked, the appdir, the project and the log. */
 async function close(d, refId, chat) {
   chat.recordLog("at the end");
+  await until("the list says what the chat does", async () => {
+    const { json } = await d.get(`${chat.at}/thread`, { quiet: true });
+    const row = (await d.get("/api/sessions", { quiet: true })).json.find((session) => session.id === chat.id);
+    return row.chatSessionStatus === json.thread.head.session.status;
+  });
   await d.get("/api/sessions");
   d.recordEvents("bus events");
   d.record("what the CLI was asked", fakeLog(d, refId));
-  await d.get("/api/usage/history?range=24h&refresh=1", { step: "the usage history" });
+  // How many of the turns the scan of the CLI's files has seen by now is timing: what is there counts, not how much.
+  const amounts = (json) => JSON.parse(JSON.stringify(json, (key, value) => (typeof value === "number" ? "<number>" : value)));
+  await d.get("/api/usage/history?range=24h&refresh=1", { step: "the usage history", pick: amounts });
   await d.stop();
   // Codex's use is read from its own session files, which the fake does not write: no ledger.
   const file = join(d.daemonDir, "usage-history.json");
