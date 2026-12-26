@@ -340,3 +340,7 @@ fn error_detail(body: Option<&Value>) -> Option<String> {
         .or_else(|| said(body.get("data")?.get("message")))
         .or_else(|| body.get("name")?.as_str().map(str::to_owned))
 }
+
+#[cfg(test)]
+#[path = "http_test.rs"]
+mod http_test;

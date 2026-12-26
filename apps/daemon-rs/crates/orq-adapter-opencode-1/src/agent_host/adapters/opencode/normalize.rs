@@ -1894,7 +1894,7 @@ fn emit_context_window(
     let mut used_tokens = 0;
     for step in counted {
         used_tokens = step_total_tokens(&step.tokens);
-        state.processed_tokens += used_tokens;
+        state.processed_tokens = state.processed_tokens.saturating_add(used_tokens);
     }
     if used_tokens <= 0 {
         return;
@@ -2278,3 +2278,7 @@ pub fn emit_terminal_question(
         RuntimeEventBody::UserInputResolved(UserInputResolvedPayload { answers: resolved, withdrawn }),
     );
 }
+
+#[cfg(test)]
+#[path = "normalize_test.rs"]
+mod normalize_test;

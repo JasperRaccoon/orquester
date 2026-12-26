@@ -218,12 +218,17 @@ impl<'de> Deserialize<'de> for OpenCodeMessageWithParts {
     }
 }
 
-/// One session's entry in [`SessionStatusMap`].
+/// One session's entry in [`SessionStatusMap`]. Reading one never fails: its type is `""` where it has none.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Value")]
 pub struct OpenCodeStatusRow {
     /// `idle`, `busy`, `retry`, …
-    #[serde(default, deserialize_with = "lenient")]
     pub r#type: String,
+}
+impl From<Value> for OpenCodeStatusRow {
+    fn from(entry: Value) -> Self {
+        Self { r#type: rt::json::get_str(&entry, &["type"]).unwrap_or_default().to_owned() }
+    }
 }
 
 /// `GET /session/status`, by session id. A session that is not in it is idle.
@@ -240,7 +245,7 @@ pub struct OpenCodeCommandRow {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// Present on every row in 1.18.5, but one optional field from throwing.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_strings", skip_serializing_if = "Option::is_none")]
     pub hints: Option<Vec<String>>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
@@ -341,7 +346,8 @@ pub struct ProviderListResponse {
     /// Login is inferred from this being non-empty: there is no `auth list`.
     #[serde(default, deserialize_with = "lenient_vec")]
     pub connected: Vec<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    /// By the provider's id. An entry that names no model costs itself, not the others.
+    #[serde(default, deserialize_with = "string_values", skip_serializing_if = "Option::is_none")]
     pub default: Option<IndexMap<String, String>>,
 }
 
@@ -352,3 +358,19 @@ fn lenient_map<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) 
         _ => None,
     })
 }
+
+/// The strings of an object's values; anything that is no object is `None`.
+fn string_values<'de, D: Deserializer<'de>>(d: D) -> Result<Option<IndexMap<String, String>>, D::Error> {
+    let values = lenient_map(d)?;
+    Ok(values.map(|values| values.into_iter().filter_map(|(key, value)| Some((key, value?))).collect()))
+}
+
+/// The strings of an array; anything that is no array is `None`.
+fn lenient_strings<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+    let value = Value::deserialize(d)?;
+    Ok(value.as_array().map(|list| list.iter().filter_map(Value::as_str).map(str::to_owned).collect()))
+}
+
+#[cfg(test)]
+#[path = "routes_test.rs"]
+mod routes_test;

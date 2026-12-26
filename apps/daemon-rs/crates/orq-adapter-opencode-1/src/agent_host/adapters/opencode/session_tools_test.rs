@@ -182,3 +182,30 @@ fn turn_naming_another_chat_gets_the_hint_while_search_sessions_is_advertised() 
     assert_eq!(system("search_sessions", "Fix the chat composer"), "RUNTIME\n\n## Orquester");
     assert_eq!(system("send_message", "the other chat already fixed it"), "RUNTIME\n\n## Orquester");
 }
+
+/// Not in the TS suite: an overlapping name takes the deny rule only when its disconnect failed, and the host is told.
+#[rt::test]
+async fn overlapping_denial_is_ruled_only_when_its_disconnect_failed() {
+    for (disconnect_status, expected, warnings) in [(200, vec!["other"], 0), (500, vec!["git", "other"], 1)] {
+        let fetch_impl = rt::fetch::fetch_fn(move |url: String, _| async move {
+            if url.contains("/disconnect") {
+                return rt::fetch::Response::from_json(&json!(true), disconnect_status);
+            }
+            rt::fetch::Response::from_json(&json!({ "git": {}, "git_hub": {}, "other": {} }), 200)
+        });
+        let client = OpenCodeClient::new(super::super::http::OpenCodeClientOptions {
+            base_url: "http://opencode.test".to_owned(),
+            directory: "/repo".to_owned(),
+            fetch_impl: Some(fetch_impl),
+            ..Default::default()
+        });
+        let warned = std::cell::Cell::new(0);
+        let warn = |_: &str, detail: Option<&Value>| {
+            assert_eq!(detail, Some(&json!({ "name": "git" })));
+            warned.set(warned.get() + 1);
+        };
+        let deny = ["git", "", "other", "git"].map(str::to_owned);
+        assert_eq!(resolve_open_code_denials(&client, &deny, Some(&warn)).await, expected);
+        assert_eq!(warned.get(), warnings);
+    }
+}
