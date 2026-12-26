@@ -2044,6 +2044,7 @@ dependencies = [
 name = "orq-agent-host-orchestration-3"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-adapters-1",
  "orq-adapters-2",
  "orq-agent-host-1",

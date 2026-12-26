@@ -1,1 +1,13 @@
 //! orq-agent-host-orchestration-3: port of 6 TypeScript modules (see plan/PORTMAP.tsv).
+/// `src/agent-host/orchestration/`: what the orchestrator decides by (restart, continuation, slash commands, the snapshot's window), the
+/// chunked fold and the provider snapshot registry.
+pub mod agent_host {
+    pub mod orchestration {
+        pub mod continuation_policy;
+        pub mod fold_ops;
+        pub mod provider_snapshots;
+        pub mod session_policy;
+        pub mod slash;
+        pub mod wire_window;
+    }
+}
