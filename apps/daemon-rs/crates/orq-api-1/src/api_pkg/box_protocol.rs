@@ -164,22 +164,47 @@ pub const BOX_WINDOWS_PATH_PREFIX: &str = "C:\\orq";
 
 /// The path map of a box with that OS.
 pub fn box_path_map_for(os: BoxOs) -> BoxPathMap {
-    todo!()
+    if os == BoxOs::Win32 { BoxPathMap::WindowsPrefix { prefix: BOX_WINDOWS_PATH_PREFIX.to_owned() } } else { BoxPathMap::Identity }
+}
+
+/// `prefix.replace(/[\\/]+$/, "")`.
+fn trim_trailing_separators(prefix: &str) -> &str {
+    prefix.trim_end_matches(['\\', '/'])
 }
 
 /// Map an absolute POSIX host path to the box's path. Errors on a relative path.
 pub fn host_to_box_path(map: &BoxPathMap, host_path: &str) -> rt::Result<String> {
-    todo!()
+    if !host_path.starts_with('/') {
+        return Err(rt::Error::new(format!("Not an absolute host path: {host_path}")));
+    }
+    let BoxPathMap::WindowsPrefix { prefix } = map else { return Ok(host_path.to_owned()) };
+    let mut path = trim_trailing_separators(prefix).to_owned();
+    for segment in host_path.split('/').filter(|segment| !segment.is_empty()) {
+        path.push('\\');
+        path.push_str(segment);
+    }
+    Ok(path)
 }
 
 /// Inverse of [`host_to_box_path`]; `None` when the box path is outside the mapping.
 pub fn box_to_host_path(map: &BoxPathMap, box_path: &str) -> Option<String> {
-    todo!()
+    let BoxPathMap::WindowsPrefix { prefix } = map else { return box_path.starts_with('/').then(|| box_path.to_owned()) };
+    let prefix = trim_trailing_separators(prefix);
+    let normalized = box_path.replace('/', "\\");
+    let (lower, lower_prefix) = (normalized.to_lowercase(), prefix.to_lowercase());
+    if lower == lower_prefix {
+        return Some("/".to_owned());
+    }
+    if !lower.starts_with(&format!("{lower_prefix}\\")) {
+        return None;
+    }
+    let rest = rt::str16::slice_from(&normalized, rt::str16::len(prefix) as i64 + 1);
+    Some(format!("/{}", rest.split('\\').filter(|segment| !segment.is_empty()).collect::<Vec<_>>().join("/")))
 }
 
 /// The executable name for a platform in `box_routes::agent_binary`: `linux-x64`, `linux-arm64-musl`, `win32-x64`, …
 pub fn box_agent_platform(os: BoxOs, arch: BoxArch, libc: Option<BoxLibc>) -> String {
-    todo!()
+    if os == BoxOs::Linux && libc == Some(BoxLibc::Musl) { format!("{os}-{arch}-musl") } else { format!("{os}-{arch}") }
 }
 
 pub const BOX_AGENT_PLATFORMS: &[&str] = &["linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl", "darwin-arm64", "darwin-x64", "win32-x64"];
@@ -312,10 +337,36 @@ pub const BOX_NICS_EVENT: &str = "sys.nics";
 /// A MAC address as [`BoxNic::mac`] spells it: six lowercase hex pairs joined by `:`.
 pub static BOX_NIC_MAC_PATTERN: LazyLock<&'static Regex> = LazyLock::new(|| rt::re!(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$"));
 
+const BOX_NIC_IPV4_PATTERN: &str = r"^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$";
+
 /// A NIC list from `hello.nics` or a [`BOX_NICS_EVENT`], read leniently: malformed entries are dropped; an address
 /// with a malformed companion field reads as no address. `None` when `value` is not a list (not reported).
 pub fn parse_box_nics(value: &Value) -> Option<Vec<BoxNic>> {
-    todo!()
+    let entries = value.as_array()?;
+    let is_ipv4 = |text: &&str| rt::re!(BOX_NIC_IPV4_PATTERN).test(text);
+    let mut nics = Vec::new();
+    for raw in entries {
+        let Some(raw) = raw.as_object() else { continue };
+        let text = |key: &str| raw.get(key).and_then(Value::as_str);
+        let mac = text("mac").unwrap_or_default().to_lowercase();
+        if !BOX_NIC_MAC_PATTERN.test(&mac) {
+            continue;
+        }
+        let ipv4 = text("ipv4").filter(is_ipv4);
+        let prefix = raw.get("prefixLength").and_then(rt::json::int).filter(|prefix| (0..=32).contains(prefix));
+        let (ipv4, prefix_length) = ipv4.zip(prefix).unzip();
+        let broadcast = text("broadcast").filter(|broadcast| ipv4.is_some() && is_ipv4(broadcast));
+        nics.push(BoxNic {
+            name: rt::str16::slice(text("name").unwrap_or_default(), 0, 64).into_owned(),
+            mac,
+            ipv4: ipv4.map(str::to_owned),
+            prefix_length,
+            broadcast: broadcast.map(str::to_owned),
+            wired: raw.get("wired") == Some(&Value::Bool(true)),
+            wol_enabled: raw.get("wolEnabled").and_then(Value::as_bool),
+        });
+    }
+    Some(nics)
 }
 
 /// `net.wake` params (`wake-sender` capability): send the standard magic packet as an IPv4 UDP broadcast.
@@ -1146,18 +1197,35 @@ pub struct BoxDataFrame<'a> {
 
 /// Encode a binary frame. `RangeError` on a channel id that is no u32, or a payload over [`BOX_MAX_FRAME_PAYLOAD`].
 pub fn encode_data_frame(channel: i64, stream: BoxStream, payload: &[u8]) -> rt::Result<Vec<u8>> {
-    todo!()
+    let Ok(id) = u32::try_from(channel) else { return Err(rt::Error::range_error(format!("Bad channel id {channel}"))) };
+    if payload.len() > BOX_MAX_FRAME_PAYLOAD {
+        return Err(rt::Error::range_error(format!("Frame payload of {} bytes exceeds {BOX_MAX_FRAME_PAYLOAD}", payload.len())));
+    }
+    let mut frame = Vec::with_capacity(BOX_DATA_FRAME_HEADER_BYTES + payload.len());
+    frame.extend_from_slice(&id.to_be_bytes());
+    frame.push(stream.into());
+    frame.extend_from_slice(payload);
+    Ok(frame)
 }
 
 /// Decode a binary frame. `RangeError` when it is shorter than its header or names a bad stream.
 pub fn decode_data_frame(frame: &[u8]) -> rt::Result<BoxDataFrame<'_>> {
-    todo!()
+    let Some((&[a, b, c, d, stream], payload)) = frame.split_first_chunk::<BOX_DATA_FRAME_HEADER_BYTES>() else {
+        return Err(rt::Error::range_error("Data frame shorter than its header"));
+    };
+    let stream = BoxStream::try_from(stream).map_err(rt::Error::range_error)?;
+    Ok(BoxDataFrame { channel: u32::from_be_bytes([a, b, c, d]).into(), stream, payload })
 }
 
 /// Parse a text frame; `None` when it is not a well-formed control message (the peer then closes with 1002): only not
 /// JSON, no object, or no string `t`. An unknown or malformed one is [`BoxControlMessage::Other`].
 pub fn parse_control_message(text: &str) -> Option<BoxControlMessage> {
-    todo!()
+    let value = rt::json::parse(text).ok()?;
+    let object = value.as_object()?;
+    if !object.get("t").is_some_and(Value::is_string) {
+        return None;
+    }
+    Some(rt::json::from_ref(&value).unwrap_or_else(|_| BoxControlMessage::Other(object.clone())))
 }
 
 #[cfg(test)]

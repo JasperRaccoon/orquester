@@ -80,3 +80,107 @@ fn foreign_frames_are_tolerated() {
     assert_eq!(hello.capabilities, Some(vec![BoxAgentCapability::SshServer, BoxAgentCapability::Other("x".into())]));
     assert!(matches!(read(r#"{"t":"hello","protocol":1,"sys":null}"#), BoxControlMessage::Other(_)));
 }
+
+/// The constants the Go side checks against its own.
+#[test]
+fn constants_match_the_shared_fixture() {
+    let expected = serde_json::json!({
+        "protocolVersion": BOX_PROTOCOL_VERSION,
+        "channelWindowBytes": BOX_CHANNEL_WINDOW_BYTES,
+        "maxFramePayload": BOX_MAX_FRAME_PAYLOAD,
+        "heartbeatMs": BOX_HEARTBEAT_MS,
+        "detachBufferBytes": BOX_DETACH_BUFFER_BYTES,
+        "windowsPathPrefix": BOX_WINDOWS_PATH_PREFIX,
+        "platforms": BOX_AGENT_PLATFORMS,
+    });
+    assert_eq!(fixture("constants.json"), expected);
+}
+
+/// Binary frames encode and decode as the fixture's bytes; the bounds refuse with TS's texts.
+#[test]
+fn data_frames_match_the_shared_fixture() {
+    let hex = |text: &str| (0..text.len()).step_by(2).map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap()).collect::<Vec<u8>>();
+    for case in fixture("frames.json").as_array().unwrap() {
+        let (channel, stream) = (case["channel"].as_i64().unwrap(), BoxStream::try_from(case["stream"].as_u64().unwrap() as u8).unwrap());
+        let (payload, frame) = (hex(case["payloadHex"].as_str().unwrap()), hex(case["frameHex"].as_str().unwrap()));
+        assert_eq!(encode_data_frame(channel, stream, &payload).unwrap(), frame);
+        assert_eq!(decode_data_frame(&frame).unwrap(), BoxDataFrame { channel, stream, payload: &payload });
+    }
+    let refused = |error: rt::Error| (error.name().to_owned(), error.message().to_owned());
+    let range = |message: &str| ("RangeError".to_owned(), message.to_owned());
+    assert_eq!(refused(encode_data_frame(-1, BOX_STREAM_TO_BOX, &[]).unwrap_err()), range("Bad channel id -1"));
+    assert_eq!(refused(encode_data_frame(1 << 32, BOX_STREAM_TO_BOX, &[]).unwrap_err()), range("Bad channel id 4294967296"));
+    assert!(encode_data_frame(2, BOX_STREAM_TO_BOX, &vec![0; BOX_MAX_FRAME_PAYLOAD]).is_ok());
+    assert_eq!(refused(encode_data_frame(2, BOX_STREAM_TO_BOX, &vec![0; BOX_MAX_FRAME_PAYLOAD + 1]).unwrap_err()), range("Frame payload of 262145 bytes exceeds 262144"));
+    assert_eq!(refused(decode_data_frame(&[0, 0, 0, 2]).unwrap_err()), range("Data frame shorter than its header"));
+    assert_eq!(refused(decode_data_frame(&[0, 0, 0, 2, 3]).unwrap_err()), range("Bad stream 3"));
+}
+
+/// Host paths map to a Windows box's prefix and back; POSIX boxes use them unchanged.
+#[test]
+fn paths_map_both_ways() {
+    let (posix, windows) = (box_path_map_for(BoxOs::Linux), box_path_map_for(BoxOs::Win32));
+    assert_eq!(box_path_map_for(BoxOs::Darwin), BoxPathMap::Identity);
+    assert_eq!(host_to_box_path(&posix, "/var//x/").unwrap(), "/var//x/");
+    assert_eq!(host_to_box_path(&windows, "/var//lib/x/").unwrap(), r"C:\orq\var\lib\x");
+    assert_eq!(host_to_box_path(&windows, "/").unwrap(), r"C:\orq");
+    for map in [&posix, &windows] {
+        assert_eq!(host_to_box_path(map, "var/x").unwrap_err().message(), "Not an absolute host path: var/x");
+    }
+    assert_eq!(box_to_host_path(&posix, "/a").as_deref(), Some("/a"));
+    assert_eq!(box_to_host_path(&posix, "a"), None);
+    for (path, expected) in [(r"C:\orq\var\lib\x", Some("/var/lib/x")), (r"c:/ORQ/Var\\x\", Some("/Var/x")), (r"c:\orq", Some("/")), (r"C:\orq\", Some("/")), (r"C:\orquester\x", None), (r"D:\orq\x", None)] {
+        assert_eq!(box_to_host_path(&windows, path).as_deref(), expected, "{path}");
+    }
+    assert_eq!(box_to_host_path(&BoxPathMap::WindowsPrefix { prefix: r"D:\b\/".into() }, r"d:\B\x").as_deref(), Some("/x"));
+}
+
+/// Every platform an `orq-agent` build exists for is one the helper names.
+#[test]
+fn agent_platforms() {
+    assert_eq!(box_agent_platform(BoxOs::Linux, BoxArch::Arm64, Some(BoxLibc::Musl)), "linux-arm64-musl");
+    assert_eq!(box_agent_platform(BoxOs::Linux, BoxArch::X64, Some(BoxLibc::Glibc)), "linux-x64");
+    assert_eq!(box_agent_platform(BoxOs::Linux, BoxArch::X64, None), "linux-x64");
+    assert_eq!(box_agent_platform(BoxOs::Win32, BoxArch::X64, Some(BoxLibc::Musl)), "win32-x64");
+}
+
+/// A NIC list is read leniently: malformed entries go, an address without its prefix reads as none.
+#[test]
+fn nics_are_read_leniently() {
+    let read = |value: Value| parse_box_nics(&value).map(|nics| rt::json::to_value(&nics));
+    assert_eq!(read(serde_json::json!({ "0": {} })), None);
+    let mac = "aa:bb:cc:dd:ee:ff";
+    assert_eq!(
+        read(serde_json::json!([
+            null, 1, [], {}, { "mac": "aa:bb:cc:dd:ee" }, { "mac": "aa-bb-cc-dd-ee-ff" },
+            { "name": "é".repeat(70), "mac": "AA:BB:CC:DD:EE:FF", "ipv4": "192.168.1.9", "prefixLength": 24, "broadcast": "192.168.1.255", "wired": true, "wolEnabled": false },
+            { "mac": mac, "ipv4": "192.168.1.9", "prefixLength": 33, "broadcast": "192.168.1.255", "wired": 1, "wolEnabled": "yes" },
+            { "mac": mac, "ipv4": "192.168.1.256", "prefixLength": 24, "broadcast": "192.168.1.255" },
+            { "mac": mac, "ipv4": "10.0.0.1", "prefixLength": 8, "broadcast": "10.255.255" },
+            { "mac": mac, "ipv4": "10.0.0.1", "prefixLength": 8.5 }
+        ])),
+        Some(serde_json::json!([
+            { "name": "é".repeat(64), "mac": mac, "ipv4": "192.168.1.9", "prefixLength": 24, "broadcast": "192.168.1.255", "wired": true, "wolEnabled": false },
+            { "name": "", "mac": mac, "ipv4": null, "prefixLength": null, "broadcast": null, "wired": false, "wolEnabled": null },
+            { "name": "", "mac": mac, "ipv4": null, "prefixLength": null, "broadcast": null, "wired": false, "wolEnabled": null },
+            { "name": "", "mac": mac, "ipv4": "10.0.0.1", "prefixLength": 8, "broadcast": null, "wired": false, "wolEnabled": null },
+            { "name": "", "mac": mac, "ipv4": null, "prefixLength": null, "broadcast": null, "wired": false, "wolEnabled": null }
+        ]))
+    );
+}
+
+/// Only text that is not JSON, no object, or has no string `t` is refused.
+#[test]
+fn control_messages_parse() {
+    for text in ["", "{", "null", "1", "\"ping\"", "[]", "{}", r#"{"t":1}"#, r#"{"t":null,"id":1}"#] {
+        assert_eq!(parse_control_message(text), None, "{text}");
+    }
+    assert_eq!(parse_control_message(r#"{"t":"ping","id":7}"#), Some(BoxControlMessage::Ping { id: 7 }));
+    assert!(matches!(parse_control_message(r#"{"t":"later","ch":3}"#), Some(BoxControlMessage::Other(_))));
+    assert!(matches!(parse_control_message(r#"{"t":"ping"}"#), Some(BoxControlMessage::Other(_))));
+    for (_, frames) in entries(&fixture("control.json")) {
+        for frame in frames {
+            assert_eq!(parse_control_message(&rt::json::stringify(frame)), Some(rt::json::from_ref(frame).unwrap()));
+        }
+    }
+}

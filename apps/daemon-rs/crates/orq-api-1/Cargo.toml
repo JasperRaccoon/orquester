@@ -10,6 +10,7 @@ serde_json.workspace = true
 indexmap.workspace = true
 
 [dev-dependencies]
+nix.workspace = true
 
 [lints]
 workspace = true
