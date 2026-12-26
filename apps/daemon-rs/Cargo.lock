@@ -2162,6 +2162,8 @@ dependencies = [
 name = "orq-agent-profile-adapters-4"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-agent-profile-adapters-1",
  "orq-agent-profile-adapters-2",
  "orq-agent-profile-adapters-3",
@@ -2172,6 +2174,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "toml-patch",
 ]
 
 [[package]]
