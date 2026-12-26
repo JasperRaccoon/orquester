@@ -2793,6 +2793,11 @@ dependencies = [
 name = "orq-boxes-sync-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "futures",
+ "indexmap",
+ "jsonc",
  "orq-agent-chat-2",
  "orq-agent-profile-adapters-4",
  "orq-api-5",
@@ -3484,6 +3489,7 @@ dependencies = [
  "orq-contracts-1",
  "orq-mcp-1",
  "orq-mcp-2",
+ "orq-mcp-3",
  "orq-mcp-4",
  "orq-mcp-catalog-1",
  "orq-session-tools-1",
@@ -3894,6 +3900,8 @@ dependencies = [
 name = "orq-session-profiles-3"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-adapter-claude-1",
  "orq-adapter-codex-3",
  "orq-agent-host-support-1",
@@ -3915,6 +3923,8 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "toml-patch",
+ "zod",
 ]
 
 [[package]]

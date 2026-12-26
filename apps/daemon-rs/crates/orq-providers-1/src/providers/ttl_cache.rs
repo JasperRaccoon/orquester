@@ -34,3 +34,7 @@ impl<T: Clone> TtlCache<T> {
         self.entries.borrow_mut().shift_remove(key);
     }
 }
+
+#[cfg(test)]
+#[path = "ttl_cache_test.rs"]
+mod ttl_cache_test;

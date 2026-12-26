@@ -60,6 +60,10 @@ fn mocked_now_moves_with_the_clock() {
         time::mock_now(1_000);
         time::advance(250).await;
         assert_eq!(time::now_ms(), 1_250);
+        // 1.001 s is 1000.9999… ms as a float.
+        time::mock_now(0);
+        time::advance(1_001).await;
+        assert_eq!(time::now_ms(), 1_001);
     });
 }
 

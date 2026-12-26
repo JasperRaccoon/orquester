@@ -11,8 +11,10 @@ use orq_api_5::api_pkg::{OwnerSummary, RepoSummary, RepoVisibility};
 use orq_root_5::account_error::AccountError;
 use rt::ErrorClass;
 use rt::json::{Map, Value};
+use rt::uri::encode_uri_component;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::ops::Deref;
 use std::rc::Rc;
 
 /// Per-call credentials + instance coordinates read from the stored account.
@@ -220,12 +222,11 @@ rt::string_enum! {
     }
 }
 
-/// `class GitRemoteError extends AccountError`: routes map `status` as for an [`AccountError`]. `downcast_ref::<AccountError>()`
-/// does not see it: where TS tests `instanceof AccountError`, use [`as_account_error`].
+/// `class GitRemoteError extends AccountError`: routes map `status` as for an [`AccountError`], which it also downcasts to;
+/// `status` and `message` read through it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GitRemoteError {
-    pub status: i64,
-    pub message: String,
+    pub account: AccountError,
     pub kind: GitRemoteErrorKind,
     /// The upstream HTTP status, when the failure was an HTTP answer.
     pub http_status: Option<i64>,
@@ -235,7 +236,7 @@ pub struct GitRemoteError {
 impl GitRemoteError {
     /// `new GitRemoteError(status, message, kind)`; the other two are [`Self::with_http_status`] and [`Self::with_retry_after_ms`].
     pub fn new(status: i64, message: impl Into<String>, kind: GitRemoteErrorKind) -> Self {
-        Self { status, message: message.into(), kind, http_status: None, retry_after_ms: None }
+        Self { account: AccountError::new(status, message), kind, http_status: None, retry_after_ms: None }
     }
     /// The constructor's `httpStatus`.
     pub fn with_http_status(self, http_status: impl Into<Option<i64>>) -> Self {
@@ -246,12 +247,21 @@ impl GitRemoteError {
         Self { retry_after_ms: retry_after_ms.into(), ..self }
     }
 }
+impl Deref for GitRemoteError {
+    type Target = AccountError;
+    fn deref(&self) -> &AccountError {
+        &self.account
+    }
+}
 impl ErrorClass for GitRemoteError {
     fn name(&self) -> Cow<'static, str> {
         "GitRemoteError".into()
     }
     fn message(&self) -> String {
-        self.message.clone()
+        self.account.message.clone()
+    }
+    fn base(&self) -> Option<&dyn ErrorClass> {
+        Some(&self.account)
     }
     fn props(&self) -> Map<String, Value> {
         let mut props = Map::from_iter([("status".to_owned(), self.status.into()), ("kind".to_owned(), self.kind.as_str().into())]);
@@ -265,21 +275,20 @@ impl ErrorClass for GitRemoteError {
     }
 }
 
-/// `error instanceof AccountError`, which in TS a [`GitRemoteError`] is too: its status and message, else `None`.
-pub fn as_account_error(error: &rt::Error) -> Option<AccountError> {
-    if let Some(remote) = error.downcast_ref::<GitRemoteError>() {
-        return Some(AccountError::new(remote.status, remote.message.clone()));
-    }
-    error.downcast_ref::<AccountError>().cloned()
-}
-
 /// The longest a provider's Retry-After is honoured, by the git-trigger poller and the per-host rate gate alike: a huge value
 /// (or an HTTP date far ahead; DC limits are admin-configured) must not stall a host until the daemon restarts.
 pub const MAX_RETRY_AFTER_MS: f64 = 60.0 * 60_000.0;
 
 /// Parse a `Retry-After` header (seconds or an HTTP date) into ms; `None` when absent/unreadable. `now` defaults to the clock.
 pub fn retry_after_ms(value: Option<&str>, now: Option<i64>) -> Option<f64> {
-    todo!()
+    let now = now.unwrap_or_else(rt::time::now_ms);
+    let value = value.filter(|value| !value.is_empty())?;
+    let seconds = rt::num::number(value);
+    if seconds.is_finite() && seconds >= 0.0 {
+        return Some(seconds * 1000.0);
+    }
+    let at = rt::date::parse(value);
+    (!at.is_nan()).then(|| (at - now as f64).max(0.0))
 }
 
 /// One git-hosting provider. All methods are pure or REST-only (no fs/git).
@@ -327,5 +336,23 @@ pub trait GitProvider {
 
 /// One git-credential-store line; username+token percent-encoded.
 pub fn build_credential_file_line(spec: &CredentialSpec, token: &str) -> String {
-    todo!()
+    format!("https://{}:{}@{}\n", encode_uri_component(&spec.username), encode_uri_component(token), spec.host)
 }
+
+/// `value && typeof value === "object"`: arrays are too.
+pub(super) fn is_object(value: &Value) -> bool {
+    value.is_object() || value.is_array()
+}
+
+/// The first two fields of an OpenSSH public key ("<type> <base64>"): the form the forges store.
+pub(super) fn key_body(public_key: &str) -> String {
+    rt::re!(r"\s+").split_limit(rt::str16::trim(public_key), 2).join(" ")
+}
+
+/// V8's `TypeError` for `null.<property>`.
+pub(super) fn read_of_null(property: &str) -> rt::Error {
+    rt::Error::type_error(format!("Cannot read properties of null (reading '{property}')"))
+}
+#[cfg(test)]
+#[path = "credential_line_test.rs"]
+mod credential_line_test;

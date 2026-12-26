@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::Instant;
 
-thread_local!(static EPOCH: Cell<Option<(Instant, f64)>> = const { Cell::new(None) });
+thread_local!(static EPOCH: Cell<Option<(Instant, i64)>> = const { Cell::new(None) });
 
 fn system_ms() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
@@ -14,13 +14,13 @@ fn system_ms() -> f64 {
 /// `Date.now()`.
 pub fn now_ms() -> i64 {
     match EPOCH.get() {
-        Some((at, base)) if tokio::runtime::Handle::try_current().is_ok() => (base + at.elapsed().as_secs_f64() * 1000.0) as i64,
+        Some((at, base)) if tokio::runtime::Handle::try_current().is_ok() => base + at.elapsed().as_millis() as i64,
         _ => system_ms() as i64,
     }
 }
 /// `mock.timers.enable({ now })` in a paused test: `now_ms` starts at `now` and moves with `advance`.
 pub fn mock_now(now: i64) {
-    EPOCH.set(Some((Instant::now(), now as f64)));
+    EPOCH.set(Some((Instant::now(), now)));
 }
 /// `mock.timers.tick(ms)`: fires what falls due, in order, and lets it run.
 pub async fn advance(ms: u64) {
