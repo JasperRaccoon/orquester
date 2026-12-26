@@ -470,8 +470,15 @@ impl CodexPeer {
         // Forked off the read loop on purpose: an approval parks for as long as the user takes, and the loop must keep delivering
         // notifications meanwhile.
         let (peer, id) = (self.clone(), id.clone());
+        let reading = Rc::new(Cell::new(true));
+        let on_read_loop = reading.clone();
         rt::spawn(async move {
-            match peer.handlers.on_request(request).await {
+            let answer = peer.handlers.on_request(request).await;
+            if on_read_loop.get() {
+                // An answer that was ready at once is still written after the rest of the chunk was read, as `await` does.
+                rt::promise::after_microtasks(1).await;
+            }
+            match answer {
                 Ok(result) => peer.respond_result(&id, result),
                 // The wait on it has ended: nothing is written (see the class).
                 Err(error) if error.is::<CodexRequestWithdrawn>() => {}
@@ -484,6 +491,7 @@ impl CodexPeer {
             peer.release_settled_waiters();
         })
         .detach();
+        reading.set(false);
     }
 
     fn handle_notification(&self, frame: &Value, record: &Map<String, Value>, method: &str) {

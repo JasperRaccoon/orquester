@@ -99,7 +99,7 @@ pub fn advance_output_mark(mark: &str, value: &str) -> AdvancedOutputMark {
         return answer(mark, "");
     }
     let Some(body) = value.strip_prefix(OUTPUT_WINDOW_HEAD) else { return answer(value, "") };
-    let overlap = suffix_prefix_overlap(mark, body);
+    let overlap = window_overlap(mark, body);
     answer(value, if overlap > 0 { &body[overlap..] } else { value })
 }
 
@@ -181,10 +181,24 @@ fn after_anchor<'a>(mark: &str, r#final: &'a str) -> Option<&'a str> {
     }
 }
 
-/// The length in bytes of the longest suffix of `left` that is a prefix of `right`, by Knuth-Morris-Pratt: linear in the window
-/// whatever the output. TS first tries `lastIndexOf` on the mark's end, which answers the same and is only faster in V8. An overlap
-/// starts and ends on a character of both, so the byte offset cuts none.
-fn suffix_prefix_overlap(left: &str, right: &str) -> usize {
+/// How many bytes of the window `body` the end of `mark` already showed.
+///
+/// The window is cut in UTF-16 units, so it may open with the second half of a surrogate pair, which reads as U+FFFD here: the mark
+/// then holds the whole character where the overlap begins.
+fn window_overlap(mark: &str, body: &str) -> usize {
+    let whole = suffix_prefix_overlap(mark, body, |_| true);
+    let Some(rest) = body.strip_prefix(char::REPLACEMENT_CHARACTER) else { return whole };
+    let after_pair = |overlap: usize| mark[..mark.len() - overlap].chars().next_back().is_some_and(|before| before.len_utf16() == 2);
+    match suffix_prefix_overlap(mark, rest, after_pair) {
+        0 => whole,
+        overlap => whole.max(body.len() - rest.len() + overlap),
+    }
+}
+
+/// The length in bytes of the longest suffix of `left` that is a prefix of `right` and that `accept` takes, 0 for none, by
+/// Knuth-Morris-Pratt: linear in the window whatever the output. TS first tries `lastIndexOf` on the mark's end, which answers the
+/// same and is only faster in V8. An overlap starts and ends on a character of both, so the byte offset cuts none.
+fn suffix_prefix_overlap(left: &str, right: &str, accept: impl Fn(usize) -> bool) -> usize {
     let (left, right) = (left.as_bytes(), right.as_bytes());
     let size = left.len().min(right.len());
     if size == 0 {
@@ -210,6 +224,9 @@ fn suffix_prefix_overlap(left: &str, right: &str) -> usize {
         if *byte == right[matched] {
             matched += 1;
         }
+    }
+    while matched > 0 && !accept(matched) {
+        matched = border[matched - 1];
     }
     matched
 }
@@ -270,6 +287,11 @@ pub fn make_turn_token_usage_accumulator() -> OpenCodeTurnTokenUsageAccumulator 
     }
 }
 
+/// `sum += count`; a count no sum can hold stops at the end of the range, where JS goes on in floats.
+fn add(sum: &mut i64, count: i64) {
+    *sum = sum.saturating_add(count);
+}
+
 /// `input + cache.read + cache.write` into input, `output + reasoning` into output (§4.5). `false` when this part was counted
 /// already.
 pub fn accumulate_step_usage(accumulator: &mut OpenCodeTurnTokenUsageAccumulator, part: &OpenCodeStepUsage, cost_usd: Option<f64>) -> bool {
@@ -277,11 +299,11 @@ pub fn accumulate_step_usage(accumulator: &mut OpenCodeTurnTokenUsageAccumulator
         return false;
     }
     let tokens = &part.tokens;
-    accumulator.input_tokens += tokens.input + tokens.cache.read + tokens.cache.write;
-    accumulator.cached_input_tokens += tokens.cache.read;
-    accumulator.cache_creation_tokens += tokens.cache.write;
-    accumulator.output_tokens += tokens.output + tokens.reasoning;
-    accumulator.reasoning_tokens += tokens.reasoning;
+    add(&mut accumulator.input_tokens, tokens.input_total());
+    add(&mut accumulator.cached_input_tokens, tokens.cache.read);
+    add(&mut accumulator.cache_creation_tokens, tokens.cache.write);
+    add(&mut accumulator.output_tokens, tokens.output_total());
+    add(&mut accumulator.reasoning_tokens, tokens.reasoning);
     if let Some(cost_usd) = cost_usd.filter(|cost_usd| cost_usd.is_finite()) {
         accumulator.cost_usd += cost_usd;
     }
@@ -296,7 +318,7 @@ pub fn step_total_tokens(tokens: &OpenCodeTokens) -> i64 {
     if let Some(total) = tokens.total.filter(|total| *total > 0) {
         return total;
     }
-    (tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write).max(0)
+    tokens.input_total().saturating_add(tokens.output_total()).max(0)
 }
 
 /// Takes the turn's accumulator out of the state. Settles `complete` only when the turn completed *and* every step resolved;
@@ -454,13 +476,12 @@ pub fn child_agent_usage(agent: &OpenCodeChildAgent) -> Option<RuntimeTaskUsage>
     let steps = agent.step_tokens.as_ref().filter(|steps| !steps.is_empty())?;
     let (mut total_tokens, mut input_tokens, mut cached_input_tokens, mut output_tokens, mut reasoning_output_tokens) = (0, 0, 0, 0, 0);
     for tokens in steps.values() {
-        let input = tokens.input + tokens.cache.read + tokens.cache.write;
-        let output = tokens.output + tokens.reasoning;
-        total_tokens += tokens.total.unwrap_or(input + output);
-        input_tokens += input;
-        cached_input_tokens += tokens.cache.read;
-        output_tokens += output;
-        reasoning_output_tokens += tokens.reasoning;
+        let (input, output) = (tokens.input_total(), tokens.output_total());
+        add(&mut total_tokens, tokens.total.unwrap_or(input.saturating_add(output)));
+        add(&mut input_tokens, input);
+        add(&mut cached_input_tokens, tokens.cache.read);
+        add(&mut output_tokens, output);
+        add(&mut reasoning_output_tokens, tokens.reasoning);
     }
     Some(RuntimeTaskUsage {
         total_tokens,
@@ -734,3 +755,7 @@ pub fn add_related_session(state: &mut OpenCodeSessionState, session_id: &str) {
 pub fn message_role_for_part(state: &OpenCodeSessionState, message_id: &str) -> Option<OpenCodeMessageRole> {
     state.message_role_by_id.get(message_id).copied()
 }
+
+#[cfg(test)]
+#[path = "state_test.rs"]
+mod state_test;

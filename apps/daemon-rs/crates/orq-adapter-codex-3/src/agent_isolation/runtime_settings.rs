@@ -14,8 +14,8 @@
 //! `Config` bindings and the binary's config strings), Grok 1.0.46 (`config.toml` as it writes it, the binary's config reference)
 //! and the OpenCode SDK's v2 `Config` type.
 //!
-//! The JSON configs (Claude, OpenCode) are `serde_json` maps; the TOML ones (Codex, Grok) stay `TomlTable`s, so their dates and big
-//! integers survive to the file that is written.
+//! The JSON configs (Claude, OpenCode) are `serde_json` maps; the TOML ones (Codex, Grok) stay `TomlTable`s, so their big integers
+//! survive to the file that is written, and their dates are written as the instants they are read as ([`structured_clone`]).
 use orq_agent_isolation_1::agent_isolation::claude_names::Doc;
 use serde_json::Value;
 use toml_patch::{TomlTable, TomlValue};
@@ -25,9 +25,20 @@ fn without(doc: &Doc, drop: &[&str]) -> Doc {
     doc.iter().filter(|(key, _)| !drop.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect()
 }
 
-/// [`without`] for a TOML document.
+/// [`without`] for a TOML document, its values [`structured_clone`]s.
 fn without_toml(doc: &TomlTable, drop: &[&str]) -> TomlTable {
-    doc.iter().filter(|(key, _)| !drop.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect()
+    doc.iter().filter(|(key, _)| !drop.contains(&key.as_str())).map(|(key, value)| (key.clone(), structured_clone(value))).collect()
+}
+
+/// `structuredClone(value)`: a deep copy in which a TOML date is a plain `Date`. A local date, a local time and an offset are lost with
+/// their class, so `1979-05-27` is written back as `1979-05-27T00:00:00.000Z`.
+pub(super) fn structured_clone(value: &TomlValue) -> TomlValue {
+    match value {
+        TomlValue::Date(date) => date.to_plain().into(),
+        TomlValue::Array(items) => TomlValue::Array(items.iter().map(structured_clone).collect()),
+        TomlValue::Table(table) => table.iter().map(|(key, value)| (key.clone(), structured_clone(value))).collect::<TomlTable>().into(),
+        other => other.clone(),
+    }
 }
 
 // --- Claude: user `settings.json` → SDK `settings` (flag tier) ---
@@ -162,3 +173,8 @@ const OPENCODE_DROPPED: [&str; 10] = [
 pub fn opencode_runtime_config(config: &Doc) -> Doc {
     without(config, &OPENCODE_DROPPED)
 }
+
+// runtime-settings.test.ts itself is ported in orq-agent-profile-adapters-4.
+#[cfg(test)]
+#[path = "toml_dates_test.rs"]
+mod toml_dates_test;

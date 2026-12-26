@@ -143,6 +143,17 @@ pub struct OpenCodeTokens {
     pub total: Option<i64>,
 }
 
+impl OpenCodeTokens {
+    /// What went in: the fresh input and both sides of the cache.
+    pub(super) fn input_total(&self) -> i64 {
+        self.input.saturating_add(self.cache.read).saturating_add(self.cache.write)
+    }
+    /// What came out, reasoning included.
+    pub(super) fn output_total(&self) -> i64 {
+        self.output.saturating_add(self.reasoning)
+    }
+}
+
 fn count<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
     Ok(count_opt(d)?.unwrap_or(0))
 }
@@ -451,7 +462,7 @@ pub struct OpenCodePermissionRequest {
     pub metadata: Option<Map<String, Value>>,
     /// The pattern list an `always` reply would persist: directory-wide, across every session on this server (fixtures README
     /// observation 9/10). It is what the "Allow for workspace" warning names.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "strings_opt", skip_serializing_if = "Option::is_none")]
     pub always: Option<Vec<String>>,
     /// Links the ask to the exact tool part, so the card needs no text match.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -708,6 +719,12 @@ pub fn as_handled_event(raw: &OpenCodeRawEvent) -> Option<OpenCodeHandledEvent> 
     })
 }
 
+/// [`strings`] of an array, `None` for anything else.
+fn strings_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+    let value = Value::deserialize(d)?;
+    Ok(value.is_array().then(|| strings(&value)))
+}
+
 /// The strings of an array.
 fn strings(value: &Value) -> Vec<String> {
     value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
@@ -727,3 +744,7 @@ pub fn event_session_id(raw: &OpenCodeRawEvent) -> Option<&str> {
 pub fn is_request_event_type(r#type: &str) -> bool {
     matches!(r#type, "permission.asked" | "permission.replied" | "question.asked" | "question.replied" | "question.rejected")
 }
+
+#[cfg(test)]
+#[path = "protocol_test.rs"]
+mod protocol_test;

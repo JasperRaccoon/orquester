@@ -14,7 +14,7 @@
 //!   `.claude/skills` is lost too (and `[skills] paths` cannot bring it back), so it stays on and the user path is ignored instead.
 //!   The same cells are also forced off by env ([`GROK_PROFILE_ENV`]), never `GROK_CLAUDE_SKILLS_ENABLED`.
 //! - Grok rewrites its `config.toml` itself: render it at every spawn.
-use super::runtime_settings::grok_runtime_config;
+use super::runtime_settings::{grok_runtime_config, structured_clone};
 use indexmap::IndexSet;
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{SpawnProviderChildOptions, describe_exit, spawn_provider_child};
 use orq_agent_host_support_2::agent_host::support::deadline::{DeadlineOptions, with_deadline};
@@ -183,7 +183,8 @@ pub fn parse_plugin_names(stdout: &str) -> GrokPluginNamesResult {
 /// The compat cells the profile config writes (all off except `claude.skills`).
 const GROK_COMPAT_CELLS: [&str; 5] = ["skills", "rules", "agents", "mcps", "hooks"];
 
-/// What the profile `config.toml` is made of. TOML tables, not JSON: a carried-over date or big integer is written back as one.
+/// What the profile `config.toml` is made of. TOML tables, not JSON: a carried-over big integer is written back whole, a date as its
+/// instant.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GrokProfileConfigInput {
     /// The global `config.toml`, parsed; filtered with `grok_runtime_config` here again.
@@ -216,7 +217,7 @@ fn grok_profile_config(input: &GrokProfileConfigInput) -> TomlTable {
     doc.insert("skills", TomlTable::from_iter([("ignore", strings(&input.skills_ignore))]));
     doc.insert("plugins", TomlTable::from_iter([("disabled", strings(&input.plugins_disabled))]));
     if !input.mcp_servers.is_empty() {
-        doc.insert("mcp_servers", input.mcp_servers.clone());
+        doc.insert("mcp_servers", structured_clone(&input.mcp_servers.clone().into()));
     }
     doc
 }

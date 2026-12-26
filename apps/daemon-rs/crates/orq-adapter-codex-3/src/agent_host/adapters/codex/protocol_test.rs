@@ -342,3 +342,34 @@ async fn a_notification_after_close_is_ignored() {
     tick().await;
     assert_eq!(h.sent.borrow().len(), before);
 }
+
+// --- not in protocol.test.ts ---
+
+/// An answer that is ready at once is awaited in TS all the same: the rest of the chunk is read before it is written, and its slot is
+/// taken until then.
+#[rt::test]
+async fn a_ready_answer_is_written_after_the_rest_of_its_chunk_was_read() {
+    let h = harness_with(Some(Box::new(|| Ok(json!({ "decision": "accept" })))));
+    let mut chunk = String::new();
+    for id in 0..33 {
+        chunk += &format!("{}\n", json!({ "id": id, "method": "item/fileChange/requestApproval", "params": {} }));
+    }
+    h.stdout.write(chunk);
+    h.peer.when_server_requests_settled().await;
+    tick().await;
+    let sent = h.sent.borrow();
+    assert_eq!(sent.len(), 33);
+    assert_eq!((&sent[0]["id"], &sent[0]["error"]["code"]), (&json!(32), &json!(-32001)));
+    assert_eq!(sent[1], json!({ "id": 0, "result": { "decision": "accept" } }));
+}
+
+/// TS only casts what the server sends: an odd member costs itself, not the object that carries it.
+#[test]
+fn an_odd_member_of_a_wire_object_costs_only_itself() {
+    use crate::agent_host::adapters::codex::generated::protocol::{ServerNotification, v2::RemoteControlEnableResponse};
+    let reply = json!({ "status": null, "serverName": "host", "installationId": 7, "environmentId": "env" });
+    let reply: RemoteControlEnableResponse = json::from_value(reply).unwrap();
+    assert_eq!((reply.server_name.as_str(), reply.installation_id.as_str(), reply.environment_id.as_deref()), ("host", "", Some("env")));
+    let notification: ServerNotification = json::from_value(json!({ "method": "warning", "params": null })).unwrap();
+    assert!(matches!(notification, ServerNotification::Warning { .. }), "{notification:?}");
+}
