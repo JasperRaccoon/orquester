@@ -1833,9 +1833,13 @@ dependencies = [
  "async-trait",
  "fastify",
  "indexmap",
+ "orq-adapter-grok-1",
+ "orq-adapter-grok-2",
+ "orq-adapter-grok-3",
  "orq-agent-chat-1",
  "orq-agent-chat-2",
  "orq-agent-host-index-1",
+ "orq-agent-host-ingestion-1",
  "orq-agent-host-support-1",
  "orq-api-5",
  "orq-api-agent-chat-13",
@@ -1843,6 +1847,7 @@ dependencies = [
  "orq-boxes-github-1",
  "orq-config-3",
  "orq-contracts-1",
+ "orq-html-preview-1",
  "orq-mcp-4",
  "orq-root-1",
  "orq-root-4",
@@ -3007,6 +3012,7 @@ dependencies = [
  "orq-desktops-x11-1",
  "orq-html-preview-1",
  "orq-mcp-catalog-1",
+ "orq-mcp-catalog-2",
  "orq-providers-1",
  "orq-root-3",
  "orq-root-4",
@@ -3016,6 +3022,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ws",
+ "zod",
 ]
 
 [[package]]
@@ -4156,6 +4163,9 @@ dependencies = [
 name = "orq-secrets-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-boxes-1",
@@ -4312,6 +4322,8 @@ dependencies = [
 name = "orq-workflows-3"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-boxes-remote-2",
