@@ -15,7 +15,11 @@
 //! [`DomainEventBody`], the `type`/`payload` union; match on `event.body`. TS's `Extract<DomainEvent, { type:
 //! "thread.message-sent" }>` is [`ThreadMessageSentEvent`], a borrowed view: `event.as_message_sent()`. An event type this
 //! build does not know, or a payload it cannot read, is [`DomainEventBody::Unknown`]: it decodes, advances `seq`, is relayed
-//! as it was read, and the fold ignores it. An odd OPTIONAL field reads as absent, never losing the event.
+//! as it was read, and the fold ignores it.
+//!
+//! TS only casts a payload, so a missing or odd field never loses the event: an optional one reads as absent, a required one
+//! as empty, 0, `false` or the value of its enum that promises least. What must read is `thread.created`'s `adapter` and a
+//! `runtimeMode` (as on `ThreadHead`), and the `session` and `activity` objects.
 
 use super::thread_tools::parse_caused_by;
 use indexmap::IndexMap;
@@ -28,6 +32,7 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
     CausedBy, CheckpointFile, CheckpointStatus, ThreadActivityItem, ThreadMessageKind, ThreadMessageRole, ThreadMessageSentBy, ThreadReasoningKind,
     ThreadSessionState, TurnState,
 };
+use rt::serde_ext::{lenient, lenient_vec};
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
@@ -42,6 +47,27 @@ fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<
         _ => None,
     })
 }
+
+/// [`lenient`] for a count: also reads `1.0`; any other shape is 0.
+fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    Ok(rt::json::int(&Value::deserialize(d)?).unwrap_or_default())
+}
+
+/// A required field of an enum without a default of its own: the value of a missing one, and the reader that takes it for a
+/// spelling this build does not know.
+macro_rules! lenient_enum {
+    ($fallback:ident, $read:ident: $name:ident::$variant:ident) => {
+        const fn $fallback() -> $name {
+            $name::$variant
+        }
+        fn $read<'de, D: Deserializer<'de>>(d: D) -> Result<$name, D::Error> {
+            Ok(lenient::<D, Option<$name>>(d)?.unwrap_or($name::$variant))
+        }
+    };
+}
+lenient_enum! { system_home, read_home: AccountHomeKind::System }
+lenient_enum! { default_mode, read_interaction_mode: InteractionMode::Default }
+lenient_enum! { cancel, read_decision: ApprovalDecision::Cancel }
 
 fn read_lineage<'de, D: Deserializer<'de>>(d: D) -> Result<Option<ThreadLineage>, D::Error> {
     Ok(parse_thread_lineage(&Value::deserialize(d)?))
@@ -58,15 +84,15 @@ fn read_caused_by<'de, D: Deserializer<'de>>(d: D) -> Result<Option<CausedBy>, D
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DomainEventMetadata {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub provider_turn_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub provider_item_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub adapter_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub ingested_at: Option<String>,
     /// Another build's keys, kept (the stored envelope's schema passes them through).
     #[serde(flatten)]
@@ -93,13 +119,20 @@ pub struct DomainEventBase {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadCreatedPayload {
+    #[serde(default, deserialize_with = "lenient")]
     pub project_path: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub cwd: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub title: String,
     pub adapter: AgentAdapterId,
+    #[serde(default, deserialize_with = "lenient")]
     pub ref_id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub account_id: String,
+    #[serde(default = "system_home", deserialize_with = "read_home")]
     pub home: AccountHomeKind,
+    #[serde(default, deserialize_with = "lenient")]
     pub model_selection: ModelSelection,
     pub runtime_mode: RuntimeMode,
     /// The thread this one was forked from or delegated by (spec 2026-10-14 §6). Additive (§8 rollback boundary): an older
@@ -109,10 +142,10 @@ pub struct ThreadCreatedPayload {
     /// The Agent Profile the thread launches with; the fold puts it on `ThreadHead::profile_id`. Absent (or `""`) = Global,
     /// as on every log an older build wrote. What a launch actually reads is the thread's `launch.json`
     /// (`HostThreadProfile`); this is the durable record of WHICH profile.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
     /// The profile revision the thread was created with. Informational: no fold reads it.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub profile_revision: Option<String>,
 }
 
@@ -122,26 +155,26 @@ pub struct ThreadCreatedPayload {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadMetaUpdatedPayload {
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub model_selection: Option<ModelSelection>,
     /// The managed account the thread now runs under, written by the daemon's `POST /api/sessions/:id/account` (§3.4). The
     /// empty string is the system identity, exactly as on [`ThreadCreatedPayload`]. Additive on purpose (§8): an older build
     /// ignores the field, keeping the identity `thread.created` recorded, which is the launch environment the older host
     /// would relaunch under anyway, since `launch.json` is what it actually reads.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
     /// The home KIND for that account.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub home: Option<AccountHomeKind>,
     /// The Agent Profile the thread now runs with, written beside the profile switch (the host's identity switch, which the
     /// daemon's `POST /api/sessions/:id/profile` and its account route call). The empty string is Global (no profile), as
     /// `accountId: ""` is the system identity; absent leaves the profile as it was.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
     /// The revision of the profile switched to (absent for Global). Informational: no fold reads it.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub profile_revision: Option<String>,
 }
 
@@ -158,32 +191,35 @@ pub struct ThreadRuntimeModeSetPayload {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadMessageSentPayload {
+    #[serde(default, deserialize_with = "lenient")]
     pub message_id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub role: ThreadMessageRole,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub streaming: bool,
+    #[serde(default, deserialize_with = "lenient")]
     pub turn_id: Option<String>,
     #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<AttachmentRef>>,
     #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub context: Option<Vec<ComposerContextRecord>>,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     /// `ThreadMessageItem::reasoning_kind` (§7.3). Not recoverable from the text, and only ingestion knows it (from the
     /// content stream kind), so it rides the event that creates the message. Only meaningful on a `reasoning` message; absent
     /// means unknown, and the row then renders without a badge rather than guessing.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub reasoning_kind: Option<ThreadReasoningKind>,
     /// `ThreadMessageItem::message_kind`: as `reasoning_kind`, from the provider's message phase, on an `assistant` message.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub message_kind: Option<ThreadMessageKind>,
     /// `ThreadMessageItem::interaction_mode`: a user message's own interaction mode, when the host records it.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub interaction_mode: Option<InteractionMode>,
     /// `ThreadMessageItem::sent_by`: who sent a user message nobody typed.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub sent_by: Option<ThreadMessageSentBy>,
 }
 
@@ -211,12 +247,14 @@ impl ThreadMessageSentPayload {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadTurnStartSettled {
+    #[serde(default, deserialize_with = "lenient")]
     pub state: TurnState,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub token_usage: Option<TurnTokenUsage>,
+    #[serde(default, deserialize_with = "lenient")]
     pub completed_at: String,
     /// The turn's answer, for the §5.5 "rewind to here" anchor.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub assistant_message_id: Option<String>,
 }
 
@@ -225,13 +263,16 @@ pub struct ThreadTurnStartSettled {
 #[serde(rename_all = "camelCase")]
 pub struct ThreadTurnStartRequestedPayload {
     /// `None` until the provider mints one; the turn exists as a pending row (§5.1).
+    #[serde(default, deserialize_with = "lenient")]
     pub turn_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     pub message_id: String,
+    #[serde(default = "default_mode", deserialize_with = "read_interaction_mode")]
     pub interaction_mode: InteractionMode,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub model_selection: Option<ModelSelection>,
     /// §3.3 recovery. Validated against `promptlessTurnContinuation` (§4.1).
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub continuation: Option<bool>,
     /// A turn REPLAYED from the provider's own transcript (`AgentAdapter::project_history`), which is already over.
     ///
@@ -239,7 +280,7 @@ pub struct ThreadTurnStartRequestedPayload {
     /// at all: letting it move the live session would settle whatever turn is actually running. So the settlement rides the
     /// event that creates the row: the fold builds it settled rather than `running`, and nothing else in the thread moves. An
     /// older build renders the row as `running` (§8).
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub settled: Option<ThreadTurnStartSettled>,
     /// The agent exchange the turn belongs to, when another chat caused it (unified MCP design 2026-10-15 §8.4;
     /// `TurnCommandBody.causedBy`). Folded onto `Turn::caused_by`. Absent on a user-authored turn and on every event written
@@ -269,6 +310,7 @@ impl ThreadTurnStartRequestedPayload {
 pub struct ThreadTurnInterruptRequestedPayload {
     /// `None` whenever the session is not `running`: an interrupt with no turn id stops every live subagent, background shell
     /// and watch loop (§6.2).
+    #[serde(default, deserialize_with = "lenient")]
     pub turn_id: Option<String>,
 }
 
@@ -276,7 +318,9 @@ pub struct ThreadTurnInterruptRequestedPayload {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadApprovalResponseRequestedPayload {
+    #[serde(default, deserialize_with = "lenient")]
     pub request_id: String,
+    #[serde(default = "cancel", deserialize_with = "read_decision")]
     pub decision: ApprovalDecision,
 }
 
@@ -284,11 +328,12 @@ pub struct ThreadApprovalResponseRequestedPayload {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadUserInputResponseRequestedPayload {
+    #[serde(default, deserialize_with = "lenient")]
     pub request_id: String,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient")]
     pub answers: Map<String, Value>,
     /// Persisted so an answered card renders without the original request (§4.3).
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub question_text_by_id: Option<IndexMap<String, String>>,
 }
 
@@ -296,10 +341,11 @@ pub struct ThreadUserInputResponseRequestedPayload {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSessionSetTurn {
+    #[serde(default, deserialize_with = "lenient")]
     pub turn_id: String,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub token_usage: Option<TurnTokenUsage>,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub total_cost_usd: Option<f64>,
 }
 
@@ -314,7 +360,7 @@ pub struct ThreadSessionSetPayload {
     /// the per-turn usage and cost off `turn.completed` can reach `Turn` without inventing a second settlement event that
     /// could disagree with this one. Present only on the event that settles a named turn; the fold matches it by `turn_id`
     /// and never lets it resurrect an already-settled turn.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub turn: Option<ThreadSessionSetTurn>,
 }
 
@@ -329,14 +375,19 @@ pub struct ThreadActivityAppendedPayload {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadTurnDiffCompletedPayload {
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "lenient_int")]
     pub turn_count: i64,
+    #[serde(default, deserialize_with = "lenient")]
     pub turn_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     pub r#ref: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub status: CheckpointStatus,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub files: Vec<CheckpointFile>,
+    #[serde(default, deserialize_with = "lenient")]
     pub assistant_message_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     pub completed_at: String,
 }
 
@@ -344,7 +395,7 @@ pub struct ThreadTurnDiffCompletedPayload {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadCheckpointRevertRequestedPayload {
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "lenient_int")]
     pub target_turn_count: i64,
 }
 
@@ -352,7 +403,7 @@ pub struct ThreadCheckpointRevertRequestedPayload {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadRevertedPayload {
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "lenient_int")]
     pub turn_count: i64,
 }
 
@@ -360,7 +411,7 @@ pub struct ThreadRevertedPayload {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadDeletedPayload {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub deleted_at: String,
 }
 
@@ -552,15 +603,20 @@ impl<'de> Deserialize<'de> for DomainEvent {
         struct Flat {
             #[serde(with = "rt::serde_ext::int")]
             seq: i64,
+            #[serde(default, deserialize_with = "lenient")]
             event_id: String,
+            #[serde(default, deserialize_with = "lenient")]
             thread_id: String,
             r#type: String,
             #[serde(default, deserialize_with = "rt::serde_ext::present")]
             payload: Option<Value>,
+            #[serde(default, deserialize_with = "lenient")]
             occurred_at: String,
+            #[serde(default, deserialize_with = "lenient")]
             command_id: Option<String>,
+            #[serde(default, deserialize_with = "lenient")]
             causation_event_id: Option<String>,
-            #[serde(default)]
+            #[serde(default, deserialize_with = "lenient")]
             metadata: DomainEventMetadata,
         }
         let flat = Flat::deserialize(d)?;

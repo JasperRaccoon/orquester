@@ -394,7 +394,7 @@ pub const MAX_EXCHANGE_HOPS: i64 = 8;
 /// has none (user-authored, or an external client's), a new exchange (`new_exchange_id`) at hop 1. A delivery takes the hop
 /// after the turn whose reply it carries (pass that turn's `caused_by` as `running`).
 pub fn next_caused_by(caller_thread_id: &str, running: Option<&CausedBy>, new_exchange_id: &str) -> CausedBy {
-    let (exchange_id, hop) = running.map_or((new_exchange_id, 1), |running| (running.exchange_id.as_str(), running.hop + 1));
+    let (exchange_id, hop) = running.map_or((new_exchange_id, 1), |running| (running.exchange_id.as_str(), running.hop.saturating_add(1)));
     CausedBy { thread_id: caller_thread_id.to_owned(), exchange_id: exchange_id.to_owned(), hop }
 }
 

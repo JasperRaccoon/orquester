@@ -4214,6 +4214,11 @@ dependencies = [
 name = "orq-root-8"
 version = "0.0.0"
 dependencies = [
+ "orq-adapter-claude-4",
+ "orq-agent-chat-2",
+ "orq-agent-host-2",
+ "orq-boxes-lends-1",
+ "orq-root-3",
  "orq-root-7",
  "rt",
  "serde",
