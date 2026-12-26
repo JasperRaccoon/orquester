@@ -2169,6 +2169,7 @@ dependencies = [
  "orq-agent-host-index-1",
  "orq-agent-host-orchestration-1",
  "orq-agent-host-orchestration-4",
+ "orq-agent-host-store-1",
  "orq-agent-host-support-1",
  "orq-agent-host-support-2",
  "orq-api-agent-chat-13",
