@@ -9,7 +9,7 @@
 use super::errors::ToolError;
 use super::result::{MAX_ECHO_CHARS, clip_text};
 use orq_api_5::api_pkg::{
-    CreateTodoRequest, TodoItemRef, TodoListRecord, TodoScope, ToggleTodoItemRequest, ToggleTodoItemResponse, UpdateTodoRequest, todo_toggle_route,
+    CreateTodoRequest, TodoItemRef, TodoScope, ToggleTodoItemRequest, UpdateTodoRequest, todo_toggle_route,
 };
 use orq_config_3::config_pkg::is_valid_name;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
@@ -65,15 +65,29 @@ async fn is_directory(path: &str) -> bool {
     fs::stat(path).await.is_ok_and(|stats| stats.is_directory())
 }
 
-fn project_todo(record: TodoListRecord) -> TodoProjection {
-    TodoProjection {
-        id: record.id,
-        name: record.name,
-        scope: record.scope,
-        body: record.body,
-        created_at: record.created_at,
-        updated_at: record.updated_at,
+/// `record.<key>` of an answer TS only casts to its type: a missing or odd field is no error (`None`), a `null` answer is.
+fn field<'a>(record: &'a Value, key: &str) -> rt::Result<Option<&'a Value>> {
+    if record.is_null() {
+        return Err(rt::Error::type_error(format!("Cannot read properties of null (reading '{key}')")));
     }
+    Ok(record.get(key))
+}
+
+/// [`field`] as a text; empty when it is none.
+fn text(record: &Value, key: &str) -> rt::Result<String> {
+    Ok(field(record, key)?.and_then(Value::as_str).unwrap_or_default().into())
+}
+
+/// `record`: a `TodoListRecord`, as the routes answer it.
+fn project_todo(record: &Value) -> rt::Result<TodoProjection> {
+    Ok(TodoProjection {
+        id: text(record, "id")?,
+        name: text(record, "name")?,
+        scope: TodoScope::from_name(&text(record, "scope")?).unwrap_or_default(),
+        body: text(record, "body")?,
+        created_at: text(record, "createdAt")?,
+        updated_at: text(record, "updatedAt")?,
+    })
 }
 
 /// A caller's value as a refusal quotes it: capped, quoted and escaped onto one line.
@@ -133,38 +147,41 @@ pub async fn todo_list_ref(api: &dyn DaemonApi, sel: &TodoSelector) -> rt::Resul
     Ok(TodoListRef { scope: TodoScope::Project, ref_key: project_path })
 }
 
-async fn list_records(api: &dyn DaemonApi, list_ref: TodoListRef) -> rt::Result<Vec<TodoListRecord>> {
+async fn list_records(api: &dyn DaemonApi, list_ref: TodoListRef) -> rt::Result<Vec<Value>> {
     let query = [("scope".to_string(), list_ref.scope.as_str().to_string()), ("refKey".to_string(), list_ref.ref_key)];
     let opts = DaemonRequestOptions { query: Some(query.into()), ..DaemonRequestOptions::default() };
     let res = api.request(DaemonMethod::Get, "/api/todos", opts).await?;
     if res.status >= 400 {
         return Err(todo_error(&res, None).into());
     }
-    if res.body.is_array() { json::from_value(res.body) } else { Ok(Vec::new()) }
+    Ok(if let Value::Array(records) = res.body { records } else { Vec::new() })
 }
 
-/// The list `id` among the selector's lists (`NOT_FOUND` when that scope has none by that id).
-async fn find_record(api: &dyn DaemonApi, sel: &TodoSelector, id: &str) -> rt::Result<TodoListRecord> {
-    let records = list_records(api, todo_list_ref(api, sel).await?).await?;
-    records.into_iter().find(|todo| todo.id == id).ok_or_else(|| missing_list(id).into())
+/// The list `id` is among the selector's lists (`NOT_FOUND` when that scope has none by that id).
+async fn find_record(api: &dyn DaemonApi, sel: &TodoSelector, id: &str) -> rt::Result<()> {
+    for todo in &list_records(api, todo_list_ref(api, sel).await?).await? {
+        if field(todo, "id")?.and_then(Value::as_str) == Some(id) {
+            return Ok(());
+        }
+    }
+    Err(missing_list(id).into())
 }
 
 fn with_body<T: Serialize>(body: &T) -> DaemonRequestOptions {
     DaemonRequestOptions { body: Some(json::to_value(body)), ..DaemonRequestOptions::default() }
 }
 
-async fn put_record(api: &dyn DaemonApi, id: &str, patch: UpdateTodoRequest) -> rt::Result<TodoListRecord> {
+async fn put_record(api: &dyn DaemonApi, id: &str, patch: UpdateTodoRequest) -> rt::Result<Value> {
     let res = api.request(DaemonMethod::Put, &format!("/api/todos/{}", encode_uri_component(id)), with_body(&patch)).await?;
     if res.status >= 400 {
         return Err(todo_error(&res, Some(id)).into());
     }
-    json::from_value(res.body)
+    Ok(res.body)
 }
 
 /// The selector's lists, oldest first (the store's order).
 pub async fn list_todo_lists(api: &dyn DaemonApi, sel: &TodoSelector) -> rt::Result<Vec<TodoProjection>> {
-    let records = list_records(api, todo_list_ref(api, sel).await?).await?;
-    Ok(records.into_iter().map(project_todo).collect())
+    list_records(api, todo_list_ref(api, sel).await?).await?.iter().map(project_todo).collect()
 }
 
 /// Create an empty list called `name` in the selector's scope.
@@ -175,13 +192,13 @@ pub async fn create_todo_list(api: &dyn DaemonApi, sel: &TodoSelector, name: &st
     if res.status >= 400 {
         return Err(todo_error(&res, None).into());
     }
-    json::from_value(res.body).map(project_todo)
+    project_todo(&res.body)
 }
 
 /// Rename and/or replace the whole body of the selector's list `id`.
 pub async fn update_todo_list(api: &dyn DaemonApi, sel: &TodoSelector, id: &str, patch: UpdateTodoRequest) -> rt::Result<TodoProjection> {
     find_record(api, sel, id).await?;
-    put_record(api, id, patch).await.map(project_todo)
+    project_todo(&put_record(api, id, patch).await?)
 }
 
 /// Delete the selector's list `id`.
@@ -206,6 +223,15 @@ pub async fn toggle_todo_item(api: &dyn DaemonApi, sel: &TodoSelector, id: &str,
     if res.status >= 400 {
         return Err(todo_error(&res, Some(id)).into());
     }
-    let answer: ToggleTodoItemResponse = json::from_value(res.body)?;
-    Ok(TodoToggleResult { id: answer.id, item: answer.item, checked: answer.checked, body: answer.body })
+    let answer = &res.body;
+    Ok(TodoToggleResult {
+        id: text(answer, "id")?,
+        item: text(answer, "item")?,
+        checked: field(answer, "checked")?.and_then(Value::as_bool).unwrap_or_default(),
+        body: text(answer, "body")?,
+    })
 }
+
+#[cfg(test)]
+#[path = "todo_tools_test.rs"]
+mod todo_tools_test;
