@@ -4283,6 +4283,7 @@ dependencies = [
  "orq-knowledge-1",
  "orq-knowledge-linking-1",
  "orq-knowledge-linking-2",
+ "orq-knowledge-search-3",
  "orq-machines-1",
  "orq-mcp-6",
  "orq-mcp-7",

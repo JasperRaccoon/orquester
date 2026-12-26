@@ -305,3 +305,14 @@ fn an_agent_without_a_ttl_never_expires() {
     assert_eq!(registry.liveness("t1"), Some(Working));
     assert_eq!(registry.live_agent_count("t1"), 1, "the Grok agent expired, the other did not");
 }
+
+/// A bound past what an `i64` clock can hold is a bound that never comes, not an overflow (no TS test of its own: a JS number has the room).
+#[test]
+fn a_ttl_past_the_clocks_range_never_expires() {
+    let (clock, registry) = clocked(None);
+    clock.0.set(HOUR);
+    registry.observe(&event("task.started", json!({ "taskId": "a1", "taskType": "subagent", "livenessTtlMs": 1e300 })));
+    assert_eq!(registry.liveness("t1"), Some(Working));
+    clock.0.set(48 * HOUR);
+    assert_eq!(registry.liveness("t1"), Some(Working));
+}

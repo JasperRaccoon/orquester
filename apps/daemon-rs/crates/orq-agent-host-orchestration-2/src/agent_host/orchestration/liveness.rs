@@ -247,7 +247,7 @@ impl Registry {
         let entry = TaskEntry {
             since,
             last_seen_at: now,
-            expires_at: if monitor { None } else { input.liveness_ttl_ms.map(|ttl| now + ttl) },
+            expires_at: if monitor { None } else { input.liveness_ttl_ms.map(|ttl| now.saturating_add(ttl)) },
             task_type: task_type.map(str::to_owned).or(previous_type),
             title: input.title.map(str::to_owned).or(previous_title),
         };

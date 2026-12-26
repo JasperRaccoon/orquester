@@ -120,3 +120,7 @@ pub fn cancelled_request_activity(input: CancelledRequestInput) -> ThreadActivit
 pub fn describe_failure(error: &Error) -> String {
     error.message().to_owned()
 }
+
+#[cfg(test)]
+#[path = "events_test.rs"]
+mod events_test;
