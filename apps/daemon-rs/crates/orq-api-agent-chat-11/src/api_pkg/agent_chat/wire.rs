@@ -24,6 +24,7 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
 };
 use orq_api_agent_chat_5::api_pkg::agent_chat::domain_events::DomainEvent;
 use orq_api_agent_chat_8::api_pkg::agent_chat::mcp_app::McpAppCallToolResult;
+use rt::json;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::rc::Rc;
@@ -797,22 +798,31 @@ pub const REMOTE_STRIPPED_MERGE_BACK_FIELDS: &[&str] = &["causedBy"];
 /// The [`InterruptCommandBody`] fields only the daemon may set: removed from every remote body.
 pub const REMOTE_STRIPPED_INTERRUPT_FIELDS: &[&str] = &["cause", "cascade"];
 
+fn strip_fields(mut body: Value, fields: &[&str]) -> Value {
+    if let Value::Object(record) = &mut body {
+        for field in fields {
+            json::delete(record, field);
+        }
+    }
+    body
+}
+
 /// A turn body without its socket-trusted fields: what the remote transport forwards. A body that is no object, or carries none
 /// of them, comes back as it was.
-pub fn strip_remote_turn_fields(_body: Value) -> Value {
-    todo!()
+pub fn strip_remote_turn_fields(body: Value) -> Value {
+    strip_fields(body, REMOTE_STRIPPED_TURN_FIELDS)
 }
 
 /// A merge-back body without its socket-trusted fields: what the remote transport forwards. A body that is no object, or carries
 /// none of them, comes back as it was.
-pub fn strip_remote_merge_back_fields(_body: Value) -> Value {
-    todo!()
+pub fn strip_remote_merge_back_fields(body: Value) -> Value {
+    strip_fields(body, REMOTE_STRIPPED_MERGE_BACK_FIELDS)
 }
 
 /// An interrupt body without its socket-trusted fields: what the remote transport forwards. A body that is no object, or carries
 /// none of them, comes back as it was.
-pub fn strip_remote_interrupt_fields(_body: Value) -> Value {
-    todo!()
+pub fn strip_remote_interrupt_fields(body: Value) -> Value {
+    strip_fields(body, REMOTE_STRIPPED_INTERRUPT_FIELDS)
 }
 
 /// Settle pending requests, then interrupt. With no running turn it stops the thread's live background work: the client omits
@@ -1113,8 +1123,15 @@ pub const DEADLINE_REFUSAL_REASON: &str = "deadline";
 
 /// Whether a §6.2 error (an envelope's `error`, raw; `Value::Null` for none) is the host's post-gate deadline refusal
 /// ([`DEADLINE_REFUSAL_REASON`]), by its `detail`, or by the host's own wording when it has none.
-pub fn is_deadline_refusal(_error: &Value) -> bool {
-    todo!()
+pub fn is_deadline_refusal(error: &Value) -> bool {
+    if json::get_str(error, &["code"]) != Some("COMMAND_REJECTED") {
+        return false;
+    }
+    if json::get_str(error, &["detail", "reason"]) == Some(DEADLINE_REFUSAL_REASON) {
+        return true;
+    }
+    // The host's own wording of a deadline (`DeadlineExceededError`), for an answer with no `detail`.
+    json::get_str(error, &["message"]).is_some_and(|message| rt::re!(r"timed out after \d+ms$").test(message))
 }
 
 /// Commands answered with 409 for a thread in `error`, **except** `session/stop` and `revert` (§6.2): without that carve-out a
@@ -1328,8 +1345,12 @@ pub struct AgentChatStreamErrorLine {
 
 /// Whether a stream's error line says the thread does not exist on the host, by its code, or by the host's own wording when it
 /// has none.
-pub fn is_thread_gone_stream_error(_line: &AgentChatStreamErrorLine) -> bool {
-    todo!()
+pub fn is_thread_gone_stream_error(line: &AgentChatStreamErrorLine) -> bool {
+    if let Some(code) = &line.code {
+        return *code == AgentChatErrorCode::ThreadNotFound;
+    }
+    // The host's own wording of a missing thread (`thread_not_found`), for a line with no `code`.
+    rt::re!(r"^Thread '.+' was not found\.$").test(&line.message)
 }
 
 rt::string_enum! {
@@ -1544,10 +1565,25 @@ pub struct ThreadItemOutputWindowResponse {
     pub truncated: bool,
 }
 
+/// A whole number in `0..=Number.MAX_SAFE_INTEGER`.
+fn is_byte_count(value: &Value) -> bool {
+    json::int(value).is_some_and(|n| (0..=9_007_199_254_740_991).contains(&n))
+}
+
 /// Whether a body is shaped like [`ThreadItemOutputWindowResponse`] (it then deserialises as one). The whole join
 /// ([`ThreadItemOutputResponse`]) never is: it carries `output`, no `text` and no offsets.
-pub fn is_thread_item_output_window(_body: &Value) -> bool {
-    todo!()
+pub fn is_thread_item_output_window(body: &Value) -> bool {
+    let Some(value) = body.as_object() else {
+        return false;
+    };
+    let has = |key: &str, test: fn(&Value) -> bool| value.get(key).is_some_and(test);
+    has("toolUseId", Value::is_string)
+        && has("text", Value::is_string)
+        && has("offset", is_byte_count)
+        && has("totalBytes", is_byte_count)
+        && value.get("nextOffset").is_none_or(is_byte_count)
+        && has("complete", Value::is_boolean)
+        && has("truncated", Value::is_boolean)
 }
 
 /// `GET /api/agent/providers` (§6.3).

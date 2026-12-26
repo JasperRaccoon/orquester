@@ -10,7 +10,10 @@
 //! the same family, and publishes both on `SessionSummary` (`usageLimit`, `limitFailover`) so every surface marks the chat
 //! without a thread stream.
 
-use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{ThreadItem, Turn};
+use orq_api_agent_chat_4::api_pkg::agent_chat::compaction::is_agent_owned_activity;
+use orq_api_agent_chat_4::api_pkg::agent_chat::failure_reason::{AccountFailureReason, failure_reason_of_activity, overload_of_activity};
+use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{ThreadItem, ThreadMessageRole, Turn, TurnState};
+use rt::{date, str16};
 use serde::{Deserialize, Serialize};
 
 /// What the daemon sends into a chat when its limit has reset, automatically or on "Resume now": a limit stops the agent's
@@ -21,8 +24,9 @@ pub const USAGE_LIMIT_CONTINUE_MESSAGE: &str = "Continue where you left off. If 
 pub const LEGACY_USAGE_LIMIT_CONTINUE_MESSAGE: &str = "Continue where you left off.";
 
 /// Whether a prompt is the daemon's usage-limit continue message, this build's or an older one's.
-pub fn is_usage_limit_continue_message(_text: &str) -> bool {
-    todo!()
+pub fn is_usage_limit_continue_message(text: &str) -> bool {
+    let trimmed = str16::trim(text);
+    trimmed == USAGE_LIMIT_CONTINUE_MESSAGE || trimmed == LEGACY_USAGE_LIMIT_CONTINUE_MESSAGE
 }
 
 /// How long after the provider's reset the automatic resume goes out: a reset stamp is the provider's own clock, and a message
@@ -40,6 +44,9 @@ rt::string_enum! {
     /// (Codex "Selected model is at capacity"), retried shortly, with no account cooldown and no account switch.
     pub enum UsageLimitKind { Overloaded = "overloaded" }
 }
+
+/// How many of a thread's newest rows [`usage_limit_notice_of`] looks through.
+const NOTICE_SCAN_ROWS: usize = 500;
 
 /// The thread's current usage limit, as the host reports it on `GET …/summary` (`AgentHostThreadSummary.usageLimit`). `null`
 /// there: the thread is not limited now.
@@ -78,8 +85,61 @@ pub struct ThreadUsageLimitNotice {
 /// subagent's own new message after the reset. What clears the limit is the user's next message, or the main agent's own next
 /// row. An auth failure is not a limit. A provider's capacity failure (`reason: "overloaded"`) is reported the same way, with
 /// `kind` `Overloaded`.
-pub fn usage_limit_notice_of(_items: &[ThreadItem], _turns: &[Turn]) -> Option<ThreadUsageLimitNotice> {
-    todo!()
+pub fn usage_limit_notice_of(items: &[ThreadItem], turns: &[Turn]) -> Option<ThreadUsageLimitNotice> {
+    let mut progress_after = false;
+    for item in items.iter().rev().take(NOTICE_SCAN_ROWS) {
+        let activity = match item {
+            ThreadItem::Message(message) => {
+                if message.agent_id.is_some() {
+                    continue;
+                }
+                match message.role {
+                    ThreadMessageRole::User => return None,
+                    ThreadMessageRole::Assistant => progress_after = true,
+                    _ => {}
+                }
+                continue;
+            }
+            ThreadItem::Activity(activity) => activity,
+        };
+        if is_agent_owned_activity(activity) {
+            continue;
+        }
+        let (message, resets_at, kind) = if let Some(message) = overload_of_activity(activity) {
+            (message, None, Some(UsageLimitKind::Overloaded))
+        } else if let Some(failure) = failure_reason_of_activity(activity) {
+            if failure.reason != AccountFailureReason::UsageLimit {
+                continue;
+            }
+            (failure.message, failure.resets_at, None)
+        } else {
+            if activity.activity_kind.starts_with("tool.") {
+                progress_after = true;
+            }
+            continue;
+        };
+        if progress_after {
+            return None;
+        }
+        let latest = turns.last();
+        if let Some(latest) = latest.filter(|latest| latest.turn_id != activity.turn_id)
+            && let (Some(requested), Some(at)) = (date::parse_ms(&latest.requested_at), date::parse_ms(&activity.created_at))
+            && requested > at
+        {
+            return None;
+        }
+        let own = if activity.turn_id.is_none() { latest } else { turns.iter().rev().find(|turn| turn.turn_id == activity.turn_id) };
+        return Some(ThreadUsageLimitNotice {
+            activity_id: activity.id.clone(),
+            turn_id: activity.turn_id.clone(),
+            resets_at,
+            message: str16::slice(&message, 0, 500).into_owned(),
+            at: activity.created_at.clone(),
+            parked: own.is_some_and(|turn| matches!(turn.state, TurnState::Running | TurnState::Pending)),
+            kind,
+        });
+    }
+    None
 }
 
 rt::string_enum! {
@@ -210,3 +270,7 @@ pub struct UsageLimitActionResponse {
     pub usage_limit: Option<ChatUsageLimitState>,
     pub limit_failover: Option<ChatLimitFailover>,
 }
+
+#[cfg(test)]
+#[path = "usage_limit_test.rs"]
+mod usage_limit_test;
