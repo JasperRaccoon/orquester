@@ -3528,10 +3528,15 @@ dependencies = [
 name = "orq-machines-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-boxes-1",
+ "orq-boxes-client-1",
  "orq-boxes-lends-1",
+ "orq-boxes-remote-1",
  "orq-boxes-service-1",
  "orq-boxes-service-2",
  "orq-boxes-temporary-1",
@@ -4258,6 +4263,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "zip-js",
 ]
 
 [[package]]
