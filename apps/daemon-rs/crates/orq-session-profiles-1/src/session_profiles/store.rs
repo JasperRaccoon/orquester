@@ -1444,6 +1444,10 @@ impl SessionProfileStore {
             body: SessionProfileItemRecordBody::Skill,
             extra: existing.map(|record| record.extra.clone()).unwrap_or_default(),
         };
+        // Another kind's own keys (a hand edit) are not unknown ones: they go.
+        for other in ["mcp", "hook", "plugin"] {
+            json::delete(&mut record.extra, other);
+        }
         let layout = state.layout.clone();
 
         match draft.content {
@@ -1893,3 +1897,7 @@ fn validate_hook_draft(draft: &HookDraft, agent: &str) -> rt::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "store_test.rs"]
+mod store_test;
