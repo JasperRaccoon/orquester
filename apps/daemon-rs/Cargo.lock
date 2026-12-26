@@ -3722,9 +3722,11 @@ dependencies = [
  "orq-mcp-3",
  "orq-root-3",
  "orq-root-5",
+ "orq-workflows-1",
  "rt",
  "serde",
  "serde_json",
+ "web-push-js",
 ]
 
 [[package]]

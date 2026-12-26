@@ -18,6 +18,7 @@ orq-root-3.workspace = true
 orq-root-5.workspace = true
 
 [dev-dependencies]
+orq-config-3.workspace = true
 
 [lints]
 workspace = true
