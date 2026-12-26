@@ -62,9 +62,86 @@ const KNOWLEDGE_LINE_SUFFIX: &str = ". Search it (knowledge_search) before decid
 /// A name is clipped to this many code points in the line (collection names are ≤ 60 already).
 const KNOWLEDGE_NAME_MAX_CHARS: usize = 60;
 
+/// `… (+N more)` after what is listed, and the line around it.
+fn knowledge_line_of(clean: &[String], shown: usize) -> String {
+    let mut listed: Vec<String> = clean.iter().take(shown).cloned().collect();
+    if shown < clean.len() {
+        listed.push(format!("… (+{} more)", clean.len() - shown));
+    }
+    format!("{KNOWLEDGE_LINE_PREFIX}{}{KNOWLEDGE_LINE_SUFFIX}", listed.join(", "))
+}
+
+/// The knowledge line for a chat that can see these collections (names only, in the order given; blank ones skipped), or `None` for none. At most
+/// [`KNOWLEDGE_LINE_MAX_BYTES`]: the names that do not fit become "… (+N more)": the chat finds them with knowledge_collections.
+fn knowledge_line(names: &[String]) -> Option<String> {
+    let clean: Vec<String> = names.iter().map(|name| clean_knowledge_name(name)).filter(|name| !name.is_empty()).collect();
+    if clean.is_empty() {
+        return None;
+    }
+    let fitting = (1..=clean.len()).rev().map(|shown| knowledge_line_of(&clean, shown)).find(|text| text.len() <= KNOWLEDGE_LINE_MAX_BYTES);
+    Some(fitting.unwrap_or_else(|| knowledge_line_of(&clean, 0)))
+}
 const KNOWLEDGE_GRAPHS_LINE_PREFIX: &str = "Knowledge graphs: ";
 const KNOWLEDGE_GRAPHS_LINE_SUFFIX: &str = ". Search the one that covers the topic (knowledge_search, `graph`) before deciding on it.";
 
+/// A name on one line, clipped to [`KNOWLEDGE_NAME_MAX_CHARS`]; empty for a blank one.
+fn clean_knowledge_name(name: &str) -> String {
+    let clean = rt::re!(r"[\u0000-\u001f\u007f\s]+", "g").replace(name, " ");
+    let clean = rt::str16::trim(&clean);
+    if clean.chars().count() > KNOWLEDGE_NAME_MAX_CHARS {
+        clean.chars().take(KNOWLEDGE_NAME_MAX_CHARS - 1).chain(['…']).collect()
+    } else {
+        clean.to_string()
+    }
+}
+
+/// The knowledge line for a chat that can search in several graphs: each graph by name with the collections the chat sees in it:
+/// `Main (SEO, Ads); Legal (Contracts)`. At most [`KNOWLEDGE_GRAPHS_LINE_MAX_BYTES`]: collections that do not fit become "+N more" (the longest
+/// list gives one up first), then graphs do: the chat finds the rest with knowledge_collections. `None` for no graph.
+fn knowledge_graphs_line(graphs: &[KnowledgeGraphNames]) -> Option<String> {
+    let clean: Vec<KnowledgeGraphNames> = graphs
+        .iter()
+        .map(|graph| KnowledgeGraphNames {
+            name: clean_knowledge_name(&graph.name),
+            collections: graph.collections.iter().map(|name| clean_knowledge_name(name)).filter(|name| !name.is_empty()).collect(),
+        })
+        .filter(|graph| !graph.name.is_empty())
+        .collect();
+    if clean.is_empty() {
+        return None;
+    }
+    // Each listed graph with how many of its collections are named.
+    let mut listed: Vec<(&KnowledgeGraphNames, usize)> = clean.iter().map(|graph| (graph, graph.collections.len())).collect();
+    loop {
+        let mut parts: Vec<String> = listed
+            .iter()
+            .map(|(graph, shown)| {
+                let mut names: Vec<String> = graph.collections.iter().take(*shown).cloned().collect();
+                let hidden = graph.collections.len() - names.len();
+                if hidden > 0 {
+                    names.push(format!("+{hidden} more"));
+                }
+                if names.is_empty() { graph.name.clone() } else { format!("{} ({})", graph.name, names.join(", ")) }
+            })
+            .collect();
+        if listed.len() < clean.len() {
+            parts.push(format!("… (+{} more)", clean.len() - listed.len()));
+        }
+        let text = format!("{KNOWLEDGE_GRAPHS_LINE_PREFIX}{}{KNOWLEDGE_GRAPHS_LINE_SUFFIX}", parts.join("; "));
+        if text.len() <= KNOWLEDGE_GRAPHS_LINE_MAX_BYTES {
+            return Some(text);
+        }
+        // The first of the longest lists.
+        let longest = listed.iter_mut().rev().filter(|(_, shown)| *shown > 0).max_by_key(|(_, shown)| *shown);
+        if let Some((_, shown)) = longest {
+            *shown -= 1;
+        } else if listed.len() > 1 {
+            listed.pop();
+        } else {
+            return Some(text);
+        }
+    }
+}
 /// The whole block of a Knowledge Graph worker session (`owner.kind === "knowledge-indexer"`): it is advertised only the two worker tools, so the
 /// chat block (which names tools it does not have) is replaced by this one line (token efficiency; its profile's instructions carry the task).
 pub const KNOWLEDGE_WORKER_INSTRUCTIONS: &str = r#"## Orquester
@@ -102,5 +179,23 @@ pub struct OrquesterInstructionsInput {
 
 /// Compose the block for one thread.
 pub fn compose_orquester_instructions(input: &OrquesterInstructionsInput) -> String {
-    todo!()
+    let mut lines = vec![ORQUESTER_INSTRUCTIONS_FIXED.to_string()];
+    let optional = [
+        (input.workflow_owned, WORKFLOW_OWNED_LINE),
+        (input.boxes, BOXES_LINE),
+        (input.devices, DEVICES_LINE),
+        (input.images, IMAGES_LINE),
+        (input.machines, MACHINES_LINE),
+        (input.secrets, SECRETS_LINE),
+    ];
+    lines.extend(optional.into_iter().filter(|(on, _)| *on).map(|(_, line)| line.to_string()));
+    lines.extend(match &input.knowledge_graphs {
+        Some(graphs) if graphs.len() > 1 => knowledge_graphs_line(graphs),
+        _ => knowledge_line(&input.knowledge_collections),
+    });
+    lines.join("\n")
 }
+
+#[cfg(test)]
+#[path = "instructions_test.rs"]
+mod instructions_test;

@@ -2,19 +2,25 @@
 //!
 //! Fakes for the box service's tests: a provider adapter whose "cloud" is a map, a hub whose boxes connect on demand (a [`LocalBoxConnection`] each), and a
 //! service factory wiring them with fake accounts. Nothing here touches the network or a real provider.
-use super::{BoxService, BoxServiceDeps};
+use super::{BoxService, BoxServiceDeps, create_box_service};
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{BoxChannelKind, BoxForwardSpec, BoxKind, BoxProviderCredentialField, BoxProviderId, BoxSizeOffer};
-use orq_boxes_1::boxes::contracts::{
-    BoxChannelHandler, BoxConnection, BoxForwardOutcome, BoxHub, BoxProviderAdapter, BoxRawRequestHandler, BoxSetForwardsOptions, BoxWaitConnectedOptions,
-    BuildBootstrap, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
-    ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
+use orq_api_5::api_pkg::{
+    AccountSummary, BoxChannelKind, BoxForwardSpec, BoxKind, BoxPriceSource, BoxProviderCredentialField, BoxProviderId, BoxRegionOffer, BoxSizeOffer, GitProviderId,
 };
-use orq_boxes_client_1::boxes::testing::LocalBoxConnection;
-use orq_boxes_service_1::boxes::service::lifecycle::BoxClock;
+use orq_boxes_1::boxes::contracts::{
+    BoxBootstrap, BoxChannelHandler, BoxConnection, BoxExecOptions, BoxForwardOutcome, BoxHub, BoxProviderAdapter, BoxRawRequestHandler, BoxSetForwardsOptions, BoxWaitConnectedOptions,
+    BuildBootstrap, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
+    ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers, TailscaleKeys, TailscaleMintAuthKeyOptions, TailscaleRemoveNodeOptions,
+};
+use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, LocalBoxConnection, LocalBoxConnectionOptions, local_box_connection};
+use orq_boxes_remote_2::boxes::remote::git_auth::BoxGitEndpoint;
+use orq_boxes_service_1::boxes::service::git_setup::BoxGitIdentity;
+use orq_boxes_service_1::boxes::service::lifecycle::{BoxClock, BoxGitAccess};
+use orq_boxes_service_1::boxes::service::settings::{BoxHostingAccounts, CreateBoxRepoOptions, ResolvedBoxClone};
+use rt::abort::AbortSignal;
 use rt::events::{Emitter, Subscription};
-use rt::{Error, Promise, Result};
+use rt::{Deferred, Error, Promise, Result};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -128,6 +134,10 @@ impl FakeAdapter {
         })
     }
 }
+fn ref_id(ref_: &ProviderInstanceRef) -> String {
+    ref_.get("id").map_or_else(|| "undefined".into(), rt::json::string)
+}
+
 #[async_trait(?Send)]
 impl BoxProviderAdapter for FakeAdapter {
     fn id(&self) -> BoxProviderId {
@@ -155,22 +165,81 @@ impl BoxProviderAdapter for FakeAdapter {
         self.max_lifetime_minutes
     }
     async fn validate(&self, credentials: &ProviderCredentials, _options: &ProviderCallOptions) -> Result<OkOrMessage> {
-        todo!()
+        let key = credentials.get("apiKey").map_or("", String::as_str);
+        let known = [Self::VALID_KEY, Self::ROTATED_KEY, Self::OTHER_ACCOUNT_KEY].contains(&key);
+        Ok(if known { Ok(()) } else { Err("invalid token".into()) })
     }
     async fn offers(&self, _credentials: &ProviderCredentials, _kind: BoxKind, _options: &ProviderCallOptions) -> Result<ProviderOffers> {
-        todo!()
+        self.offers_calls.set(self.offers_calls.get() + 1);
+        let region = |id: &str, label: &str, country: &str| BoxRegionOffer { id: id.into(), label: label.into(), country: Some(country.into()) };
+        Ok(ProviderOffers {
+            sizes: self.sizes.clone(),
+            regions: vec![region("fsn1", "Falkenstein", "DE"), region("ash", "Ashburn", "US")],
+            images: vec![],
+            price_source: BoxPriceSource::Table,
+        })
     }
     async fn create(&self, _credentials: &ProviderCredentials, request: &ProviderCreateRequest, options: &ProviderCallOptions) -> Result<ProviderCreateResult> {
-        todo!()
+        let on_create = self.on_create.borrow().clone();
+        if let Some(on_create) = on_create {
+            on_create(request);
+        }
+        self.creates.borrow_mut().push(request.clone());
+        if let Some(error) = self.fail_create.borrow().clone() {
+            return Err(error);
+        }
+        let hold = self.hold_create.borrow().clone();
+        if let Some(hold) = hold {
+            hold.await;
+        }
+        let id = format!("i-{}", self.next.replace(self.next.get() + 1));
+        let instance = FakeInstance {
+            id: id.clone(),
+            name: request.name.clone(),
+            box_id: Some(request.box_id.clone()),
+            state: ProviderInstanceState::Running,
+            created_at: rt::date::now_iso(),
+        };
+        let ref_ = instance.ref_();
+        self.instances.borrow_mut().insert(id, instance);
+        if let Some(error) = self.fail_create_after_accept.borrow().clone() {
+            return Err(error);
+        }
+        // An aborted request loses the answer, not the instance the provider already made.
+        options.signal.throw_if_aborted()?;
+        Ok(ProviderCreateResult { ref_, ..Default::default() })
     }
     async fn status(&self, credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, _options: &ProviderCallOptions) -> Result<ProviderInstanceStatus> {
-        todo!()
+        if self.fail_status_times.get() > 0 {
+            self.fail_status_times.set(self.fail_status_times.get() - 1);
+            return Err(Error::new("status: 502 Bad Gateway"));
+        }
+        let other = credentials.get("apiKey").is_some_and(|key| key == Self::OTHER_ACCOUNT_KEY);
+        let state = if other { None } else { self.instances.borrow().get(&ref_id(ref_)).map(|instance| instance.state) };
+        Ok(ProviderInstanceStatus {
+            state: state.unwrap_or(ProviderInstanceState::Gone),
+            detail: state.is_none().then(|| "Not found".into()),
+            public_ip: None,
+            hourly_usd: None,
+        })
     }
     async fn destroy(&self, _credentials: &ProviderCredentials, ref_: &ProviderInstanceRef, _options: &ProviderCallOptions) -> Result<()> {
-        todo!()
+        if let Some(error) = self.fail_destroy.borrow().clone() {
+            return Err(error);
+        }
+        let id = ref_id(ref_);
+        self.instances.borrow_mut().shift_remove(&id);
+        self.destroyed.borrow_mut().push(id);
+        Ok(())
     }
     async fn list_managed(&self, credentials: &ProviderCredentials, _options: &ProviderCallOptions) -> Result<Vec<ProviderManagedInstance>> {
-        todo!()
+        if let Some(error) = self.fail_list.borrow().clone() {
+            return Err(error);
+        }
+        if credentials.get("apiKey").is_some_and(|key| key == Self::OTHER_ACCOUNT_KEY) {
+            return Ok(vec![]);
+        }
+        Ok(self.instances.borrow().values().map(FakeInstance::managed).collect())
     }
 }
 
@@ -192,11 +261,17 @@ impl FakeHub {
     }
     /// The box connects.
     pub fn connect(&self, box_id: &str, connection: Rc<LocalBoxConnection>) -> Rc<LocalBoxConnection> {
-        todo!()
+        self.connections.borrow_mut().insert(box_id.into(), connection.clone());
+        self.events.emit(&(box_id.into(), true));
+        connection
     }
     /// The box's link drops.
     pub fn disconnect(&self, box_id: &str) {
-        todo!()
+        let connection = self.connections.borrow().get(box_id).cloned();
+        if let Some(connection) = connection {
+            connection.set_connected(false);
+        }
+        self.events.emit(&(box_id.into(), false));
     }
 }
 #[async_trait(?Send)]
@@ -205,7 +280,32 @@ impl BoxHub for FakeHub {
         self.connections.borrow().get(box_id).map(|connection| connection.clone() as Rc<dyn BoxConnection>)
     }
     async fn wait_connected(&self, box_id: &str, options: BoxWaitConnectedOptions) -> Result<Rc<dyn BoxConnection>> {
-        todo!()
+        if let Some(existing) = self.get(box_id).filter(|existing| existing.connected()) {
+            return Ok(existing);
+        }
+        if let Some(error) = self.refuse_connect.borrow().clone() {
+            return Err(error);
+        }
+        let auto_connect = self.auto_connect.borrow().clone();
+        if let Some(auto_connect) = auto_connect {
+            return Ok(self.connect(box_id, auto_connect(box_id)));
+        }
+        let change = Deferred::<Result<()>>::new();
+        let (connected, id) = (change.clone(), box_id.to_owned());
+        let listener = self.events.on(move |(changed, up)| {
+            if *changed == id && *up {
+                connected.resolve(Ok(()));
+            }
+        });
+        let aborted = change.clone();
+        let aborting = options.signal.as_ref().map(|signal| signal.on_abort(move |reason| _ = aborted.reject(reason.clone())));
+        let changed = change.promise().await;
+        listener.off();
+        if let (Some(signal), Some(aborting)) = (&options.signal, aborting) {
+            signal.off(aborting);
+        }
+        changed?;
+        self.get(box_id).ok_or_else(|| Error::new("the box is connected without a connection"))
     }
     async fn issue_bootstrap_token(&self, box_id: &str, _ttl_ms: i64) -> Result<String> {
         let token = format!("boot-{box_id}");
@@ -228,17 +328,48 @@ impl BoxHub for FakeHub {
 
 /// A [`BuildBootstrap`] whose scripts do nothing.
 pub fn fake_bootstrap() -> BuildBootstrap {
-    todo!()
+    Rc::new(|input| {
+        Ok(BoxBootstrap {
+            posix_script: format!("#!/bin/sh\n# box {}\n", input.box_id),
+            powershell_script: "# windows".into(),
+            container_command: vec!["/bin/sh".into(), "-c".into(), "true".into()],
+            env: IndexMap::new(),
+            cloud_init: "#cloud-config\n".into(),
+            staged_posix_script: None,
+        })
+    })
+}
+
+struct TestClock(Rc<dyn Fn() -> i64>);
+#[async_trait(?Send)]
+impl BoxClock for TestClock {
+    fn now(&self) -> i64 {
+        (self.0)()
+    }
+    async fn wait(&self, _ms: i64, _signal: AbortSignal) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// A clock whose `wait` resolves at once (provider polls in tests); `now` is real unless set.
 pub fn test_clock(now: Option<Rc<dyn Fn() -> i64>>) -> Rc<dyn BoxClock> {
-    todo!()
+    Rc::new(TestClock(now.unwrap_or_else(|| Rc::new(rt::time::now_ms))))
 }
 
 /// A local "box" whose git and HOME are confined to `home` (setup writes the box user's global git config).
 pub fn isolated_box_connection(box_id: &str, home: &str) -> Rc<LocalBoxConnection> {
-    todo!()
+    let sys = BoxSysInfoOverrides { home: Some(home.into()), ..Default::default() };
+    let connection = local_box_connection(LocalBoxConnectionOptions { box_id: Some(box_id.into()), sys, ..Default::default() });
+    let exec = connection.exec.borrow().clone();
+    let home = home.to_owned();
+    connection.exec.replace(Rc::new(move |options: BoxExecOptions| {
+        let mut env = options.env.clone().unwrap_or_default();
+        env.insert("HOME".into(), home.clone());
+        env.insert("GIT_CONFIG_GLOBAL".into(), rt::path::join(&[&home, ".gitconfig"]));
+        env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
+        exec(BoxExecOptions { env: Some(env), ..options })
+    }));
+    connection
 }
 
 /// Options of [`test_box_service`]: [`Self::new`], then the optional fields.
@@ -282,9 +413,106 @@ impl TestService {
     }
 }
 
+struct FakeTailscale;
+#[async_trait(?Send)]
+impl TailscaleKeys for FakeTailscale {
+    async fn mint_auth_key(&self, _options: TailscaleMintAuthKeyOptions) -> Result<String> {
+        Ok("tskey-auth-test".into())
+    }
+    async fn remove_node(&self, _options: TailscaleRemoveNodeOptions) -> Result<()> {
+        Ok(())
+    }
+}
+
+struct FakeAccounts;
+#[async_trait(?Send)]
+impl BoxHostingAccounts for FakeAccounts {
+    async fn list(&self) -> Result<Vec<AccountSummary>> {
+        Ok(vec![AccountSummary {
+            id: "acct".into(),
+            label: "Work".into(),
+            provider: GitProviderId::Github,
+            login: "octo".into(),
+            github_login: "octo".into(),
+            host: "github.com".into(),
+            git_name: "Octo Cat".into(),
+            git_email: "octo@example.com".into(),
+            public_key: "ssh-ed25519 AAAA".into(),
+            repo_access: true,
+            token_expires_at: None,
+            key_pending: None,
+            manual_key_url: None,
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+        }])
+    }
+    async fn token(&self, _account_id: &str) -> Result<Option<String>> {
+        Ok(Some("ghp_testtoken".into()))
+    }
+    async fn resolve_clone(&self, _account_id: &str, input: &str) -> Result<ResolvedBoxClone> {
+        let last = input.rsplit('/').next().unwrap_or_default();
+        Ok(ResolvedBoxClone { url: input.into(), name: last.strip_suffix(".git").unwrap_or(last).into() })
+    }
+    async fn create_repo(&self, _account_id: &str, repo: CreateBoxRepoOptions) -> Result<String> {
+        Ok(format!("git@github.com:{}/{}.git", repo.owner, repo.name))
+    }
+}
+
+struct FakeGit;
+#[async_trait(?Send)]
+impl BoxGitAccess for FakeGit {
+    async fn identity(&self, account_id: &str) -> Result<Option<BoxGitIdentity>> {
+        Ok((account_id == "acct").then(|| BoxGitIdentity { name: "Octo Cat".into(), email: "octo@example.com".into() }))
+    }
+    async fn endpoint(&self, account_id: &str) -> Result<Option<BoxGitEndpoint>> {
+        Ok((account_id == "acct").then(|| BoxGitEndpoint { provider: orq_config_3::config_pkg::GitProviderId::Github, login: "octo".into(), ..Default::default() }))
+    }
+    async fn known_hosts(&self, _host: &str, _port: Option<u16>) -> Result<String> {
+        Ok("github.com ssh-ed25519 AAAAtest\n".into())
+    }
+}
+
 /// A service over the fakes, not started.
 pub fn test_box_service(options: TestServiceOptions) -> TestService {
-    todo!()
+    let TestServiceOptions { base_dir, adapters, hub, enabled, overrides } = options;
+    let hub = hub.unwrap_or_default();
+    let published: Rc<RefCell<Vec<PublishedEvent>>> = Rc::default();
+    let switch: Emitter<bool> = Emitter::default();
+    let enabled = Rc::new(Cell::new(enabled.unwrap_or(true)));
+    let (is_enabled, changes, events) = (enabled.clone(), switch.clone(), published.clone());
+    let mut deps = BoxServiceDeps {
+        base_dir,
+        providers: Rc::new(adapters.into_iter().map(|adapter| (adapter.id(), adapter)).collect()),
+        hub: hub.clone(),
+        build_bootstrap: fake_bootstrap(),
+        tailscale: Rc::new(|_| Rc::new(FakeTailscale)),
+        config_sync: None,
+        tooling: None,
+        accounts: Rc::new(FakeAccounts),
+        git: Rc::new(FakeGit),
+        managed_agent_homes: Rc::new(Vec::new),
+        agent_clis: None,
+        blacksmith: None,
+        agent_builds: None,
+        plugin_enabled: Rc::new(move || {
+            let enabled = is_enabled.get();
+            Box::pin(async move { Ok(enabled) })
+        }),
+        on_plugin_change: Rc::new(move |listener| changes.on(move |enabled| listener(*enabled))),
+        publish: Rc::new(move |_channel, type_, payload| events.borrow_mut().push(PublishedEvent { type_: type_.into(), payload })),
+        public_origin: Rc::new(|| Some("https://orq.example.test".into())),
+        local_tailscale: None,
+        daemon_http: None,
+        clock: Some(test_clock(None)),
+        logger: Some(rt::console::silent()),
+    };
+    if let Some(overrides) = overrides {
+        overrides(&mut deps);
+    }
+    let set_enabled: Rc<dyn Fn(bool)> = Rc::new(move |next| {
+        enabled.set(next);
+        switch.emit(&next);
+    });
+    TestService { service: create_box_service(deps), hub, published, set_enabled }
 }
 
 /// Store a provider's credentials straight through the service (validated by the fake adapter).

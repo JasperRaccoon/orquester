@@ -13,11 +13,15 @@
 //!   token and nothing else. Every refusal is the same 404 (or 429), so it says nothing about which codes exist; the code is never logged.
 //!
 //! Requires the websocket plugin registered at the root (the daemon's index does).
-use crate::boxes::service::byo::{ByoMachines, PairingScriptOutcome};
+use crate::boxes::service::byo::{ByoMachines, PairingRefusal, PairingScriptOutcome};
 use async_trait::async_trait;
-use fastify::Fastify;
-use orq_api_5::api_pkg::box_routes;
+use fastify::{Fastify, Payload, Reply};
+use orq_api_5::api_pkg::{BOX_AGENT_PLATFORMS, box_routes};
 use orq_boxes_service_1::boxes::hub::hub::BoxHubServer;
+use orq_boxes_temporary_1::boxes::bootstrap::bootstrap::bootstrap_second_stage;
+use rt::Result;
+use rt::fs::{ReadStreamOptions, create_read_stream};
+use serde_json::json;
 use std::rc::Rc;
 
 const AGENT_BINARY_ROUTE: &str = "/api/boxes/agent/:platform";
@@ -49,5 +53,88 @@ pub struct BoxHubRoutesOptions {
 
 /// Registers them in a scope of their own.
 pub fn register_box_hub_routes(app: &Fastify, hub: Rc<dyn BoxHubServer>, options: BoxHubRoutesOptions) {
-    todo!()
+    app.register(move |instance| async move {
+        let connect_hub = hub.clone();
+        instance.get_ws(box_routes::CONNECT, move |socket, _| {
+            connect_hub.accept_web_socket(socket);
+            async { Ok(()) }
+        });
+
+        let binary_hub = hub.clone();
+        instance.get(AGENT_BINARY_ROUTE, move |request, reply| {
+            let hub = binary_hub.clone();
+            async move {
+                let Some(box_id) = hub.authorize_download(&request.headers()).await else { return unauthorized(&reply) };
+                let platform = request.param("platform");
+                if !BOX_AGENT_PLATFORMS.contains(&platform) {
+                    return reply.code(404).send(json!({ "code": "UNKNOWN_PLATFORM", "message": format!("No orq-agent platform {platform}") }));
+                }
+                let build = match hub.builds() {
+                    Some(builds) => builds.resolve(platform).await?,
+                    None => None,
+                };
+                let Some(build) = build else {
+                    return reply.code(404).send(json!({ "code": "NO_BUILD", "message": format!("No orq-agent build for {platform}") }));
+                };
+                request.log().info_with(json!({ "boxId": box_id, "platform": platform }), "serving orq-agent");
+                reply
+                    .header("content-type", "application/octet-stream")
+                    .header("content-length", build.size)
+                    .header("cache-control", "no-store")
+                    .header("x-orq-agent-sha256", build.sha256)
+                    .header("x-orq-agent-version", build.version)
+                    .send(create_read_stream(&build.path, ReadStreamOptions::default()))
+            }
+        });
+
+        instance.get(BOOTSTRAP_SCRIPT_ROUTE, move |request, reply| {
+            let hub = hub.clone();
+            async move {
+                let Some(box_id) = hub.authorize_download(&request.headers()).await else { return unauthorized(&reply) };
+                let variant = request.param("variant");
+                let Some(script) = bootstrap_second_stage(variant) else {
+                    return reply.code(404).send(json!({ "code": "UNKNOWN_VARIANT", "message": format!("No bootstrap variant {variant}") }));
+                };
+                request.log().info_with(json!({ "boxId": box_id, "variant": variant }), "serving the bootstrap's second stage");
+                reply.header("content-type", "text/x-shellscript").header("cache-control", "no-store").send(script)
+            }
+        });
+
+        instance.get(BYO_PAIR_ROUTE, move |request, reply| {
+            let pairing = options.pairing.clone();
+            async move {
+                let outcome = match pairing {
+                    Some(pairing) => pairing.pairing_script(request.param("code"), &request.ip().unwrap_or_default()).await,
+                    None => PairingScriptOutcome::Refused(PairingRefusal {
+                        status: 404,
+                        code: "PAIRING_NOT_FOUND".into(),
+                        message: "Pairing is not available.".into(),
+                        retry_after_seconds: None,
+                    }),
+                };
+                reply.header("cache-control", "no-store");
+                match outcome {
+                    PairingScriptOutcome::Refused(refusal) => {
+                        if let Some(seconds) = refusal.retry_after_seconds {
+                            reply.header("retry-after", seconds);
+                        }
+                        reply.code(refusal.status.into()).send(json!({ "code": refusal.code, "message": refusal.message }))
+                    }
+                    PairingScriptOutcome::Script { script, content_type } => {
+                        request.log().info("serving a pairing script");
+                        reply.header("content-type", content_type).send(script)
+                    }
+                }
+            }
+        });
+        Ok(())
+    });
 }
+
+fn unauthorized(reply: &Reply) -> Result<Payload> {
+    reply.code(401).send(json!({ "code": "UNAUTHORIZED", "message": "Box authentication is required for this route." }))
+}
+
+#[cfg(test)]
+#[path = "pair_route_test.rs"]
+mod pair_route_test;

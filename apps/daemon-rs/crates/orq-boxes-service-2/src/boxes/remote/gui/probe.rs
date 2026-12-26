@@ -3,9 +3,13 @@
 //! What a Linux box has for the Browser and Desktop tabs, read by one POSIX shell script run in the box (`key=value` lines, plus `>>> name` …
 //! `<<< name` sections for ffmpeg's listings), and the desktop status computed from it by the host's own rules (`evaluate_desktop_host`). Pure: the
 //! installer runs the script and hands its stdout to [`parse_gui_probe`].
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{DesktopHostStatus, DesktopHostTool};
-use orq_desktops_1::desktops::host_status::{DESKTOP_TOOLS, DesktopHostEvaluation};
+use orq_desktops_1::desktops::host_status::{
+    DESKTOP_TOOLS, DesktopHostEvaluation, DesktopHostFacts, EvaluateDesktopHostOptions, evaluate_desktop_host, parse_ffmpeg_opus_encoder,
+    parse_ffmpeg_pulse_input,
+};
+use orq_root_5::tmux::tmux_version_output_ok;
 use std::sync::LazyLock;
 
 rt::string_enum! {
@@ -95,7 +99,67 @@ pub struct GuiProbeParts {
 
 /// The probe script. `desktop` adds the desktop tools and checks, `browser` the Chrome lookup.
 pub fn gui_probe_script(parts: GuiProbeParts) -> String {
-    todo!()
+    let mut lines: Vec<String> = vec![
+        format!("PATH={PROBE_PATH}"),
+        "LC_ALL=C".into(),
+        "export PATH LC_ALL".into(),
+        r#"kv() { printf '%s=%s\n' "$1" "$2"; }"#.into(),
+        "if [ -r /etc/os-release ]; then".into(),
+        r#"  kv os-id "$(. /etc/os-release && printf '%s' "${ID:-}")""#.into(),
+        r#"  kv os-like "$(. /etc/os-release && printf '%s' "${ID_LIKE:-}")""#.into(),
+        r#"  kv os-version "$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")""#.into(),
+        "fi".into(),
+        r#"kv machine "$(uname -m)""#.into(),
+        r#"kv uid "$(id -u)""#.into(),
+        r#"if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then kv sudo 1; else kv sudo 0; fi"#.into(),
+        r#"pm=; for c in apt-get dnf yum zypper pacman apk; do if command -v "$c" >/dev/null 2>&1; then pm=$c; break; fi; done; kv pm "$pm""#.into(),
+        "if id -un >/dev/null 2>&1; then kv passwd 1; else kv passwd 0; fi".into(),
+    ];
+    if parts.desktop {
+        lines.extend([
+            format!(r#"for t in {}; do kv "tool:$t" "$(command -v "$t" 2>/dev/null)"; done"#, GUI_PROBE_TOOLS.join(" ")),
+            r#"if command -v tmux >/dev/null 2>&1; then kv tmux-version "$(tmux -V 2>/dev/null | head -n 1)"; fi"#.into(),
+            "if f=$(command -v ffmpeg 2>/dev/null); then".into(),
+            r#"  echo '>>> ffmpeg-devices'; "$f" -hide_banner -devices 2>/dev/null </dev/null; echo '<<< ffmpeg-devices'"#.into(),
+            r#"  echo '>>> ffmpeg-encoders'; "$f" -hide_banner -encoders 2>/dev/null </dev/null; echo '<<< ffmpeg-encoders'"#.into(),
+            "fi".into(),
+            r#"render=0; for n in /dev/dri/renderD*; do if [ -e "$n" ]; then render=1; break; fi; done; kv render "$render""#.into(),
+            // Mesa's software rasterizer in any multiarch lib dir (host_status.rs has_mesa_dri).
+            r#"mesa=0; for f in /usr/lib/dri/swrast_dri.so /usr/lib/*/dri/swrast_dri.so /usr/lib64/dri/swrast_dri.so /usr/lib64/*/dri/swrast_dri.so; do if [ -r "$f" ]; then mesa=1; break; fi; done; kv mesa "$mesa""#.into(),
+            "if grep -q '[^[:space:]]' /etc/machine-id 2>/dev/null; then kv machine-id 1; else kv machine-id 0; fi".into(),
+            "fonts=0; for d in /usr/share/fonts /usr/local/share/fonts; do".into(),
+            r#"  if [ -d "$d" ] && [ -n "$(find "$d" -type f \( -name '*.ttf' -o -name '*.otf' -o -name '*.pcf*' \) 2>/dev/null | head -n 1)" ]; then fonts=1; break; fi"#.into(),
+            r#"done; kv fonts "$fonts""#.into(),
+            // voxl's libraries in any (multiarch) lib dir.
+            format!("for l in {}; do", VOXL_LIBRARIES.iter().map(|lib| lib.soname).collect::<Vec<_>>().join(" ")),
+            r#"  f=0; for d in /usr/lib /usr/lib64 /usr/lib/*-linux-gnu /lib /lib64 /lib/*-linux-gnu; do if [ -e "$d/$l" ]; then f=1; break; fi; done"#.into(),
+            r#"  kv "lib:$l" "$f""#.into(),
+            "done".into(),
+        ]);
+    }
+    if parts.browser {
+        lines.extend([
+            // fontconfig answers when it is there (Chrome depends on it); file names otherwise.
+            "if command -v fc-list >/dev/null 2>&1; then".to_string(),
+            r#"  if [ -n "$(fc-list :lang=zh family 2>/dev/null | head -n 1)" ]; then kv cjk-fonts 1; else kv cjk-fonts 0; fi"#.into(),
+            r#"  if [ -n "$(fc-list ':charset=1f600' family 2>/dev/null | head -n 1)" ]; then kv emoji-font 1; else kv emoji-font 0; fi"#.into(),
+            "else".into(),
+            r#"  if [ -n "$(find /usr/share/fonts /usr/local/share/fonts -type f \( -iname '*cjk*' -o -iname '*wqy*' -o -iname '*droidsansfallback*' \) 2>/dev/null | head -n 1)" ]; then kv cjk-fonts 1; else kv cjk-fonts 0; fi"#.into(),
+            r#"  if [ -n "$(find /usr/share/fonts /usr/local/share/fonts -type f -iname '*emoji*' 2>/dev/null | head -n 1)" ]; then kv emoji-font 1; else kv emoji-font 0; fi"#.into(),
+            "fi".into(),
+            format!("for c in {}; do", CHROME_CANDIDATES.join(" ")),
+            r#"  case $c in /*) p=$c ;; *) p=$(command -v "$c" 2>/dev/null) || continue ;; esac"#.into(),
+            r#"  [ -n "$p" ] && [ -f "$p" ] && [ -x "$p" ] || continue"#.into(),
+            r#"  real=$(readlink -f "$p" 2>/dev/null) || real=$p"#.into(),
+            r#"  case $real in /snap/*) kv chrome-skip "$p"; continue ;; esac"#.into(),
+            r#"  if [ "$(head -c 2 "$real" 2>/dev/null)" = '#!' ] && grep -q snap "$real" 2>/dev/null; then kv chrome-skip "$p"; continue; fi"#.into(),
+            r#"  v=$("$p" --version 2>/dev/null </dev/null | head -n 1)"#.into(),
+            r#"  if [ -z "$v" ]; then kv chrome-skip "$p"; continue; fi"#.into(),
+            r#"  kv chrome "$p"; kv chrome-version "$v"; break"#.into(),
+            "done".into(),
+        ]);
+    }
+    lines.join("\n")
 }
 
 /// The package manager the installer drives for these facts, or `None` (none, or one it does not support).
@@ -115,7 +179,67 @@ pub fn can_install(facts: &BoxGuiFacts) -> bool {
 
 /// Reads [`gui_probe_script`]'s stdout.
 pub fn parse_gui_probe(stdout: &str) -> BoxGuiFacts {
-    todo!()
+    let mut facts = BoxGuiFacts::default();
+    let mut sections: IndexMap<&str, Vec<&str>> = IndexMap::new();
+    let mut section: Option<&str> = None;
+    let mut chrome_path: Option<String> = None;
+    let mut chrome_version = String::new();
+    for line in rt::re!(r"\r?\n").split(stdout) {
+        if let Some(name) = section {
+            if line.strip_prefix("<<< ") == Some(name) {
+                section = None;
+            } else {
+                sections.entry(name).or_default().push(line);
+            }
+            continue;
+        }
+        if let Some(open) = rt::re!(r"^>>> (\S+)$").exec(line) {
+            let name = open.str(1);
+            section = Some(name);
+            sections.insert(name, vec![]);
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=').filter(|(key, _)| !key.is_empty()) else { continue };
+        let value = rt::str16::trim(value);
+        if let Some(soname) = key.strip_prefix("lib:") {
+            facts.libraries.insert(soname.into(), value == "1");
+            continue;
+        }
+        if let Some(tool) = key.strip_prefix("tool:") {
+            // `command -v` prints a bare name for builtins and functions; only absolute paths count.
+            facts.tools.insert(tool.into(), value.starts_with('/').then(|| value.into()));
+            continue;
+        }
+        let filled = || (!value.is_empty()).then(|| value.to_string());
+        match key {
+            "os-id" => facts.os_id = value.to_lowercase(),
+            "os-like" => {
+                facts.os_like = rt::re!(r"\s+").split(&value.to_lowercase()).into_iter().filter(|word| !word.is_empty()).map(str::to_owned).collect()
+            }
+            "os-version" => facts.os_version = value.into(),
+            "machine" => facts.machine = value.into(),
+            "uid" => facts.uid = if rt::re!(r"^\d+$").test(value) { value.parse().ok() } else { None },
+            "sudo" => facts.sudo = value == "1",
+            "pm" => facts.package_command = filled(),
+            "passwd" => facts.passwd_entry = value == "1",
+            "tmux-version" => facts.tmux_version = filled(),
+            "render" => facts.render_node = value == "1",
+            "mesa" => facts.mesa_dri = value == "1",
+            "machine-id" => facts.machine_id = value == "1",
+            "fonts" => facts.fonts = value == "1",
+            "cjk-fonts" => facts.cjk_fonts = value == "1",
+            "emoji-font" => facts.emoji_font = value == "1",
+            "chrome" => chrome_path = value.starts_with('/').then(|| value.into()),
+            "chrome-version" => chrome_version = value.into(),
+            "chrome-skip" => facts.chrome_skipped.push(value.into()),
+            _ => {}
+        }
+    }
+    let text = |name: &str| sections.get(name).map(|lines| lines.join("\n")).unwrap_or_default();
+    facts.ffmpeg_devices = text("ffmpeg-devices");
+    facts.ffmpeg_encoders = text("ffmpeg-encoders");
+    facts.chrome = chrome_path.map(|path| BoxGuiChrome { path, version: chrome_version });
+    facts
 }
 
 // Desktop packages
@@ -182,7 +306,14 @@ pub const BROWSER_FONT_PACKAGES: &[BrowserFontPackage] = &[
 
 /// The browser fonts this box lacks, in the package manager's names.
 pub fn browser_font_choices(facts: &BoxGuiFacts, manager: BoxPackageManager) -> Vec<PackageChoice> {
-    todo!()
+    BROWSER_FONT_PACKAGES
+        .iter()
+        .filter(|pkg| match pkg.for_ {
+            BrowserFontFact::CjkFonts => !facts.cjk_fonts,
+            BrowserFontFact::EmojiFont => !facts.emoji_font,
+        })
+        .map(|pkg| if manager == BoxPackageManager::Apt { vec![pkg.apt] } else { pkg.rpm.to_vec() })
+        .collect()
 }
 
 /// A package to install: its alternatives in the box's package manager naming, first preferred.
@@ -199,17 +330,54 @@ pub struct DesktopInstallPlan {
 
 /// The box's desktop status by the host's rules, without the install hint (`None`).
 pub fn evaluate_box_desktop(facts: &BoxGuiFacts) -> DesktopHostEvaluation {
-    todo!()
+    let tool_paths: IndexMap<String, Option<String>> =
+        DESKTOP_TOOLS.iter().map(|tool| (tool.name.to_string(), facts.tools.get(tool.name).cloned().flatten())).collect();
+    let ffmpeg = tool_paths.get("ffmpeg").is_some_and(Option::is_some);
+    evaluate_desktop_host(
+        &DesktopHostFacts {
+            tool_paths,
+            ffmpeg_pulse: ffmpeg && parse_ffmpeg_pulse_input(&facts.ffmpeg_devices),
+            ffmpeg_opus: ffmpeg && parse_ffmpeg_opus_encoder(&facts.ffmpeg_encoders),
+            tmux_version_ok: facts.tmux_version.as_deref().is_some_and(tmux_version_output_ok),
+            render_node: facts.render_node,
+            mesa_dri: facts.mesa_dri,
+            machine_id: facts.machine_id,
+            passwd_entry: facts.passwd_entry,
+        },
+        &EvaluateDesktopHostOptions { user_label: Some("The box user".into()) },
+    )
 }
 
 /// What to install for a desktop in this box, in the package manager's names.
 pub fn desktop_install_plan(facts: &BoxGuiFacts, missing_packages: &[String], manager: BoxPackageManager) -> DesktopInstallPlan {
-    todo!()
+    let mut missing: IndexSet<&str> = missing_packages.iter().map(String::as_str).collect();
+    if facts.tools.get("xterm").cloned().flatten().is_none() {
+        missing.insert("xterm");
+    }
+    if !facts.fonts {
+        missing.insert("fonts-dejavu-core");
+    }
+    for lib in VOXL_LIBRARIES {
+        if facts.libraries.get(lib.soname) == Some(&false) {
+            missing.insert(lib.apt);
+        }
+    }
+    let mut plan = DesktopInstallPlan::default();
+    for pkg in DESKTOP_PACKAGES.iter().filter(|pkg| missing.contains(pkg.apt)) {
+        plan.missing.push(pkg.apt.into());
+        let choice = if manager == BoxPackageManager::Apt { vec![pkg.apt] } else { pkg.rpm.to_vec() };
+        if pkg.required { plan.required.push(choice) } else { plan.optional.push(choice) }
+    }
+    plan
 }
 
 /// The one-line install command an owner would type for `choices` (first alternatives).
 pub fn manual_install_command(manager: BoxPackageManager, choices: &[PackageChoice]) -> String {
-    todo!()
+    let names = choices.iter().filter_map(|choice| choice.first().copied()).collect::<Vec<_>>().join(" ");
+    match manager {
+        BoxPackageManager::Apt => format!("sudo apt-get install -y {names}"),
+        manager => format!("sudo {} install -y {names}", manager.as_str()),
+    }
 }
 
 /// Whether a desktop opening in this box installs what is missing by itself (a package manager, root or passwordless sudo).
@@ -222,7 +390,28 @@ pub fn box_desktop_installs_on_open(facts: &BoxGuiFacts, missing_packages: &[Str
 
 /// The status' `install_hint` for a box: what Orquester will install, or why it cannot.
 pub fn box_desktop_install_hint(facts: &BoxGuiFacts, missing_packages: &[String], user: &str) -> Option<String> {
-    todo!()
+    let Some(manager) = package_manager_of(facts) else {
+        if missing_packages.is_empty() {
+            return None;
+        }
+        return Some(format!(
+            "Orquester installs desktop packages only with apt or dnf/yum; install {} (Ubuntu names) in the box yourself.",
+            missing_packages.join(", ")
+        ));
+    };
+    let plan = desktop_install_plan(facts, missing_packages, manager);
+    if plan.missing.is_empty() {
+        return None;
+    }
+    let choices = [plan.required, plan.optional].concat();
+    let names = choices.iter().filter_map(|choice| choice.first().copied()).collect::<Vec<_>>().join(" ");
+    if !can_install(facts) {
+        return Some(format!(
+            "Orquester cannot install {names}: the box user {user} has no root access or passwordless sudo. Install them in the box ({}).",
+            manual_install_command(manager, &choices)
+        ));
+    }
+    Some(format!("Orquester installs {names} in the box when a desktop opens."))
 }
 
 /// The status a non-Linux box reports: nothing found, and why.
@@ -250,3 +439,7 @@ pub fn chrome_arch(machine: &str) -> Option<ChromeArch> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "probe_test.rs"]
+mod probe_test;
