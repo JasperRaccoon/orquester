@@ -160,3 +160,50 @@ async fn an_apps_exit_is_never_seen_without_its_code() {
     // Watchers and index writes end before the directory goes.
     manager.shutdown().await;
 }
+
+fn in_project(project: &str) -> CreateDesktopInput {
+    CreateDesktopInput { project_path: project.into(), project_real_path: project.into(), ..Default::default() }
+}
+
+/// Not in the TS suite: there the queued write itself keeps the manager alive.
+#[rt::test]
+async fn an_index_write_still_queued_when_the_manager_goes_writes_the_records() {
+    let temp = temp_dir("orq-desktop-manager-");
+    let manager = DesktopManager::new(options(temp.path(), Rc::new(ScriptedTmux)));
+    manager.load().await;
+    let id = manager.create(in_project("/ws/p")).await.unwrap().id;
+    manager.flush().await;
+    // The second one waits for the first one's file.
+    manager.persist();
+    manager.persist();
+    let written = manager.flush();
+    drop(manager);
+    written.await;
+    let index = rt::json::parse(&rt::fs::read_file_to_string(&desktops_index_path(temp.path())).await.unwrap()).unwrap();
+    assert_eq!(index["desktops"][0]["id"], id);
+}
+
+/// Not in the TS suite: a promise nobody awaits any more still runs to its end.
+#[rt::test]
+async fn a_project_close_whose_caller_went_away_closes_every_desktop() {
+    let temp = temp_dir("orq-desktop-manager-");
+    let manager = DesktopManager::new(options(temp.path(), Rc::new(ScriptedTmux)));
+    manager.load().await;
+    for project in ["/ws/p", "/ws/p/sub", "/ws/other"] {
+        manager.create(in_project(project)).await.unwrap();
+    }
+    let (closed, both) = (Cell::new(0), Deferred::new());
+    let gone = both.promise();
+    manager.events.closed.on(move |_| {
+        closed.set(closed.get() + 1);
+        if closed.get() == 2 {
+            both.resolve(());
+        }
+    });
+    let mut closing = Box::pin(manager.close_for_project("/ws/p"));
+    assert!(futures::poll!(closing.as_mut()).is_pending());
+    drop(closing);
+    assert!(rt::time::timeout(5_000, gone).await.is_some(), "both desktops of the project are closed");
+    assert_eq!(manager.list(None, None).iter().map(|desktop| desktop.project_path.as_str()).collect::<Vec<_>>(), ["/ws/other"]);
+    manager.shutdown().await;
+}

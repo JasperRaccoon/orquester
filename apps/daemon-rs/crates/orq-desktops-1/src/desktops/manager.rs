@@ -893,11 +893,17 @@ impl DesktopManager {
             let record = desk.record.borrow();
             [real_project_path(&record), &record.project_path].iter().any(|candidate| *candidate == path || candidate.starts_with(&prefix))
         });
-        for id in doomed.map(|desk| desk.id()).collect::<Vec<_>>() {
-            if let Err(error) = self.close(&id).await {
-                self.logger.error(&format!("Failed to close desktop {id} {error:?}"));
+        let doomed: Vec<_> = doomed.map(|desk| desk.id()).collect();
+        let this = self.rc();
+        // Every one of them is closed, also when the caller goes away meanwhile.
+        rt::spawn(async move {
+            for id in doomed {
+                if let Err(error) = this.close(&id).await {
+                    this.logger.error(&format!("Failed to close desktop {id} {error:?}"));
+                }
             }
-        }
+        })
+        .await;
     }
 
     // Apps and windows
@@ -2189,7 +2195,13 @@ impl DesktopManager {
         }
     }
     fn persist(&self) {
-        self.store.persist().detach();
+        // A queued write reads the live records: they stay until it has run.
+        let (this, write) = (self.rc(), self.store.persist());
+        rt::spawn(async move {
+            write.await;
+            drop(this);
+        })
+        .detach();
     }
     fn now_iso(&self) -> Result<String> {
         (self.now)().to_iso_string()
