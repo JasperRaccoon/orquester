@@ -1978,7 +1978,9 @@ dependencies = [
 name = "orq-agent-host-session-tools-1"
 version = "0.0.0"
 dependencies = [
+ "claude-sdk",
  "indexmap",
+ "libc",
  "mcp-sdk",
  "orq-adapter-claude-1",
  "orq-agent-host-support-1",
@@ -2039,6 +2041,8 @@ dependencies = [
 name = "orq-agent-host-support-2"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-agent-host-session-tools-1",
  "orq-agent-host-support-1",
  "orq-api-5",
