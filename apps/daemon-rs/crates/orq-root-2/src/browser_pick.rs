@@ -1,0 +1,259 @@
+//! Port of apps/daemon/src/browser-pick.ts: the in-page element picker and focus watcher, and the daemon-side clamp of what
+//! the picker reports.
+use orq_api_5::api_pkg::BrowserPickPayload;
+use rt::json::Value;
+
+// Hard budgets: the page is hostile, so everything it reports is clamped again here whatever the in-page script promised.
+const HTML_SNIPPET_MAX: i64 = 4096;
+const TEXT_SNIPPET_MAX: i64 = 400;
+const SELECTOR_MAX: i64 = 512;
+const ELEMENT_PATH_MAX: i64 = 512;
+const ATTR_VALUE_MAX: i64 = 256;
+const MAX_CLASSES: usize = 24;
+const MAX_REACT_COMPONENTS: usize = 8;
+/// Bytes of the PNG a pick may carry.
+pub const SCREENSHOT_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+const ATTR_ALLOW: &[&str] =
+    &["id", "class", "name", "type", "role", "href", "src", "alt", "title", "placeholder", "for", "action", "method"];
+
+const STYLE_PROPS: &[&str] = &[
+    "display",
+    "position",
+    "width",
+    "height",
+    "margin",
+    "padding",
+    "color",
+    "background-color",
+    "border",
+    "border-radius",
+    "font-family",
+    "font-size",
+    "font-weight",
+    "line-height",
+    "text-align",
+    "z-index",
+];
+
+/// Re-validate a raw payload reported by the in-page picker script. A fresh object built field by field, or `None` when the
+/// shape is not salvageable. The screenshot is attached later by the manager (it comes from CDP, not from the page).
+pub fn clamp_browser_pick_payload(raw: &Value) -> Option<BrowserPickPayload> {
+    todo!()
+}
+
+/// In-page focus watcher: reports whether the active element is text-editable through the CDP binding
+/// `window.__orquesterFocus` ("1"/"0"). Installed for the page's whole life (new-document and current document); it drives the
+/// mobile client's automatic soft keyboard. The payload is page-controlled, but only ever compared to the literal "1".
+pub const FOCUS_WATCH_SCRIPT: &str = r###"
+(() => {
+  if (window.__orqFocusWatch) return;
+  window.__orqFocusWatch = 1;
+  const NON_TEXT = /^(button|checkbox|radio|submit|reset|file|image|range|color|hidden)$/i;
+  function editable(el) {
+    if (!el) return false;
+    if (el.isContentEditable) return true;
+    const tag = el.tagName;
+    if (tag === "TEXTAREA") return !el.disabled && !el.readOnly;
+    if (tag === "INPUT") return !el.disabled && !el.readOnly && !NON_TEXT.test(el.type || "text");
+    return false;
+  }
+  let last = null, timer = null;
+  function check() {
+    const v = editable(document.activeElement) ? "1" : "0";
+    if (v === last) return;
+    last = v;
+    try { window.__orquesterFocus(v); } catch (e) {}
+  }
+  function queue() {
+    clearTimeout(timer);
+    timer = setTimeout(check, 50);
+  }
+  document.addEventListener("focusin", queue, true);
+  document.addEventListener("focusout", queue, true);
+})();
+"###;
+
+/// Expression evaluated to arm or disarm the picker after [`PICKER_SCRIPT`] is installed.
+pub fn arm_picker_expression(on: bool) -> String {
+    format!("window.__orqPicker && window.__orqPicker.{}()", if on { "arm" } else { "disarm" })
+}
+
+/// In-page picker: a shadow-DOM overlay that catches clicks; on a click it extracts a budgeted payload and reports it through
+/// the CDP binding `window.__orquesterPick`. Installing twice is a no-op. Runs in the page's main world. The two numbers are
+/// `HTML_SNIPPET_MAX` and `TEXT_SNIPPET_MAX`.
+pub const PICKER_SCRIPT: &str = concat!(
+    r###"
+(() => {
+  if (window.__orqPicker) return;
+  const MAXH = "###,
+    4096,
+    r###", MAXT = "###,
+    400,
+    r###";
+  let host = null, box = null, label = null, current = null, armed = false;
+
+  function ensureOverlay() {
+    if (host) return;
+    host = document.createElement("div");
+    host.style.cssText = "position:fixed;inset:0;z-index:2147483647;cursor:crosshair;";
+    const root = host.attachShadow({ mode: "open" });
+    box = document.createElement("div");
+    box.style.cssText = "position:fixed;pointer-events:none;border:2px solid #38bdf8;background:rgba(56,189,248,.15);";
+    label = document.createElement("div");
+    label.style.cssText = "position:fixed;pointer-events:none;background:#0c4a6e;color:#e0f2fe;font:11px monospace;padding:2px 6px;border-radius:3px;max-width:60vw;overflow:hidden;white-space:nowrap;";
+    root.append(box, label);
+    host.addEventListener("mousemove", onMove, true);
+    host.addEventListener("click", onClick, true);
+    host.addEventListener("contextmenu", (e) => { e.preventDefault(); disarm(); }, true);
+  }
+
+  function under(x, y) {
+    host.style.pointerEvents = "none";
+    const el = document.elementFromPoint(x, y);
+    host.style.pointerEvents = "all";
+    return el && el !== document.documentElement && el !== document.body ? el : null;
+  }
+
+  function onMove(e) {
+    current = under(e.clientX, e.clientY);
+    if (!current) { box.style.display = label.style.display = "none"; return; }
+    const r = current.getBoundingClientRect();
+    box.style.display = "block";
+    box.style.left = r.left + "px"; box.style.top = r.top + "px";
+    box.style.width = r.width + "px"; box.style.height = r.height + "px";
+    // Self-calibrate against page zoom / root scale. Apps that set a global
+    // "zoom:" (or transform scale) on html/body/#root put the overlay's
+    // styling space and getBoundingClientRect space out of sync, so the
+    // highlight lands offset and mis-sized. Both the target rect r and the
+    // just-placed box are measured with the SAME API in the SAME space, so
+    // the discrepancy is a linear map: fix scale first, then any residual
+    // translation. No-ops (0 extra style writes) on unzoomed pages.
+    let f = 1;
+    const b1 = box.getBoundingClientRect();
+    if (r.width > 0 && b1.width > 0 && Math.abs(b1.width - r.width) > 0.5) {
+      f = b1.width / r.width;
+      box.style.left = r.left / f + "px"; box.style.top = r.top / f + "px";
+      box.style.width = r.width / f + "px"; box.style.height = r.height / f + "px";
+    }
+    const b2 = box.getBoundingClientRect();
+    if (Math.abs(b2.left - r.left) > 0.5 || Math.abs(b2.top - r.top) > 0.5) {
+      box.style.left = (parseFloat(box.style.left) + (r.left - b2.left) / f) + "px";
+      box.style.top = (parseFloat(box.style.top) + (r.top - b2.top) / f) + "px";
+    }
+    const boxLeft = parseFloat(box.style.left);
+    const boxTop = parseFloat(box.style.top);
+    label.style.display = "block";
+    label.style.left = boxLeft + "px";
+    label.style.top = (boxTop > 24 ? boxTop - 22 : boxTop + r.height / f + 4) + "px";
+    label.textContent = current.tagName.toLowerCase()
+      + (current.id ? "#" + current.id : "")
+      + " " + Math.round(r.width) + "×" + Math.round(r.height);
+  }
+
+  function cssPath(el) {
+    // Bottom-up unique selector: prefer #id; else tag:nth-of-type, verified unique.
+    if (el.id) return "#" + CSS.escape(el.id);
+    const parts = [];
+    let node = el;
+    while (node && node.nodeType === 1 && node !== document.body) {
+      let part = node.tagName.toLowerCase();
+      const parent = node.parentElement;
+      if (parent) {
+        const same = Array.from(parent.children).filter((c) => c.tagName === node.tagName);
+        if (same.length > 1) part += ":nth-of-type(" + (same.indexOf(node) + 1) + ")";
+      }
+      parts.unshift(part);
+      const sel = parts.join(" > ");
+      try { if (document.querySelectorAll(sel).length === 1) return sel; } catch {}
+      node = parent;
+    }
+    return parts.join(" > ");
+  }
+
+  function readable(el) {
+    const parts = [];
+    let node = el;
+    for (let i = 0; node && node.nodeType === 1 && i < 8; i++, node = node.parentElement) {
+      parts.unshift(node.tagName.toLowerCase()
+        + (node.id ? "#" + node.id : "")
+        + (node.classList.length ? "." + node.classList[0] : ""));
+    }
+    return parts.join(" > ");
+  }
+
+  function react(el) {
+    // Walk React fiber for component names + _debugSource (dev builds only).
+    const key = Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
+    if (!key) return {};
+    const names = []; let source;
+    let fiber = el[key];
+    for (let i = 0; fiber && i < 30; i++, fiber = fiber.return) {
+      const t = fiber.type;
+      const name = typeof t === "function" ? (t.displayName || t.name) : null;
+      if (name && names.length < 8 && names[names.length - 1] !== name) names.push(name);
+      const d = fiber._debugSource;
+      if (!source && d && d.fileName) source = d.fileName + ":" + d.lineNumber + ":" + (d.columnNumber ?? 0);
+    }
+    return { reactSource: source, reactComponents: names.length ? names : undefined };
+  }
+
+  function extract(el) {
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const styles = {};
+    for (const p of ["display","position","width","height","margin","padding","color",
+                     "background-color","border","border-radius","font-family","font-size",
+                     "font-weight","line-height","text-align","z-index"]) {
+      styles[p] = cs.getPropertyValue(p);
+    }
+    const attrs = {};
+    for (const a of el.attributes) attrs[a.name] = a.value;
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll && clone.querySelectorAll("script,style").forEach((n) => n.remove());
+    const rx = react(el);
+    return {
+      page: {
+        url: location.href, title: document.title,
+        viewport: { width: innerWidth, height: innerHeight }
+      },
+      target: {
+        tagName: el.tagName, selector: cssPath(el), elementPath: readable(el),
+        cssClasses: Array.from(el.classList).slice(0, 24),
+        attributes: attrs, computedStyles: styles,
+        rectViewport: { x: r.left, y: r.top, width: r.width, height: r.height },
+        accessibility: {
+          role: el.getAttribute("role") || "",
+          name: el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("title") || ""
+        },
+        textSnippet: (el.innerText || "").slice(0, MAXT),
+        htmlSnippet: (clone.outerHTML || "").slice(0, MAXH),
+        ...rx
+      }
+    };
+  }
+
+  function onClick(e) {
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    if (!current) return;
+    let payload;
+    try { payload = extract(current); } catch (err) { payload = { error: String(err) }; }
+    disarm();
+    try { window.__orquesterPick(JSON.stringify(payload)); } catch {}
+  }
+
+  function arm() {
+    if (armed) return; armed = true;
+    ensureOverlay();
+    document.documentElement.appendChild(host);
+  }
+  function disarm() {
+    armed = false; current = null;
+    if (host && host.parentNode) host.parentNode.removeChild(host);
+    if (box) box.style.display = "none";
+    if (label) label.style.display = "none";
+  }
+  window.__orqPicker = { arm, disarm };
+})();
+"###
+);

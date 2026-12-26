@@ -2015,6 +2015,7 @@ dependencies = [
 name = "orq-agent-host-support-1"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-boxes-1",
@@ -2250,6 +2251,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "ws",
 ]
 
 [[package]]
@@ -2875,6 +2877,9 @@ dependencies = [
 name = "orq-devices-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-config-3",
@@ -3512,6 +3517,11 @@ dependencies = [
 name = "orq-root-2"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "cdp",
+ "fastify",
+ "futures",
+ "indexmap",
  "orq-api-5",
  "orq-config-1",
  "orq-config-3",
@@ -3673,6 +3683,9 @@ dependencies = [
 name = "orq-secret-files-2"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-config-3",
