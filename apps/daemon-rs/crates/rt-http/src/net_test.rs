@@ -215,8 +215,11 @@ fn broken_connections() {
         .await;
         let port = s.port();
         log.say(ask(alone(to(port)), None).await);
+        // Taken by a socket that does not listen, or another test's server might get it.
+        let held = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        log.say(ask(alone(to(held.local_addr().unwrap().port())), None).await);
+        drop(held);
         s.close().await.unwrap();
-        log.say(ask(alone(to(port)), None).await);
         let cut = plain(|c| {
             c.on_error(|_| {});
             let k = c.clone();

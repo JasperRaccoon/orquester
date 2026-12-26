@@ -92,10 +92,15 @@ fn what_is_no_tls_is_refused() {
     run_test(false, async {
         let plain = net::create_server(net::ServerOptions::default(), |c| {
             c.on_error(|_| {});
-            c.end_with("HTTP/1.1 400 Bad Request\r\n\r\n");
+            let k = c.clone();
+            c.once_data_fn(move |_| k.end_with("HTTP/1.1 400 Bad Request\r\n\r\n"));
         });
         plain.listen((0, "127.0.0.1")).await.unwrap();
-        let gone = net::create_server(net::ServerOptions::default(), |c| c.destroy());
+        // What it was sent is read first, or the end would be a reset.
+        let gone = net::create_server(net::ServerOptions::default(), |c| {
+            let k = c.clone();
+            c.once_data_fn(move |_| k.destroy());
+        });
         gone.listen((0, "127.0.0.1")).await.unwrap();
         let ask = async |port: u16| {
             let at = RequestOptions { host: Some("127.0.0.1".into()), port: Some(port), agent: AgentChoice::New, ..Default::default() };
