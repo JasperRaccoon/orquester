@@ -349,8 +349,10 @@ async fn stale_signals_only_this_knowledge_bases_mykg() {
     let ours = FakeProcess::new(&clock, |p| p.cmdline = "/venv/bin/python /venv/bin/mykg extract-graph /in --session s --update");
     assert_eq!(clock.drive(stopping(stale(None, Some("/in")), ours.options())).await, StaleMykgOutcome::Stopped);
     // TS also passes 1.5, which an i64 pid cannot be; a pid that is no child's is refused the same way.
+    let running = FakeProcess::new(&clock, |p| p.cmdline = "/venv/bin/mykg extract-graph /in");
     let init = StaleMykgChild { pid: Some(1), ..stale(None, Some("/in")) };
-    assert_eq!(stopping(init, ours.options()).await, StaleMykgOutcome::None);
+    assert_eq!(stopping(init, running.options()).await, StaleMykgOutcome::None);
+    assert!(running.signalled().is_empty());
 }
 
 /// A stand-in `mykg` package at `version`: its own normalization refuses to run, its LLM call answers only once three are in flight.

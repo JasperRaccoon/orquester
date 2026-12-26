@@ -346,6 +346,7 @@ async fn a_rejected_config_fails_the_smoke_test() {
     let message = error.message();
     assert!(message.starts_with("myKG 0.4.11 rejected the generated config (profile agent-claude-code): "), "{message}");
     assert!(message.ends_with("KeyError: 'per_file_token_target'"), "{message}");
+    assert!(!message.contains('\n'), "one line: {message}");
     fails_at::<()>(Err(error), KnowledgeInstallStep::SmokeTest, "");
     // Exit 0 without the report is no pass either.
     h.host.config_check.replace(Some(CommandResult { exit_code: Some(0), ..Default::default() }));
