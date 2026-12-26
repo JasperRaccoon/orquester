@@ -36,6 +36,15 @@ orq-root-4.workspace = true
 orq-root-6.workspace = true
 
 [dev-dependencies]
+orq-agent-chat-4.workspace = true
+orq-agent-profile-1.workspace = true
+orq-agent-profile-adapters-2.workspace = true
+orq-agent-profile-import-1.workspace = true
+orq-agent-profile-infra-1.workspace = true
+orq-agent-profile-infra-2.workspace = true
+orq-session-profiles-1.workspace = true
+orq-session-profiles-2.workspace = true
+orq-session-profiles-3.workspace = true
 tokio.workspace = true
 
 [lints]
