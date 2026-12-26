@@ -50,6 +50,9 @@ impl ErrorClass for YAMLError {
         }
         props
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["name", "code", "pos"]
+    }
 }
 /// `String(error)`.
 impl fmt::Display for YAMLError {

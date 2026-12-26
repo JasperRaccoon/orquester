@@ -98,6 +98,9 @@ impl ErrorClass for ToolApprovalAnswerRefusal {
     fn props(&self) -> Map<String, Value> {
         Map::from_iter(self.status.map(|status| ("status".to_owned(), status.into())))
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["code", "status", "name"]
+    }
 }
 
 const READ_ONLY_MESSAGE: &str = "Agent tool settings are read-only until agent-tools.json is fixed and Orquester restarts, so this approval cannot be saved. Approve without a grant, or deny.";

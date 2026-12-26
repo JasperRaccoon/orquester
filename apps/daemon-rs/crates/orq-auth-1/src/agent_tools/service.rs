@@ -73,6 +73,9 @@ impl ErrorClass for AgentToolsError {
     fn props(&self) -> Map<String, Value> {
         Map::from_iter([("status".to_owned(), self.status.into())])
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code", "name"]
+    }
 }
 
 /// What the thread routes know of a chat (its agent and trait), resolved by the daemon.

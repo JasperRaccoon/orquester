@@ -154,9 +154,9 @@ impl Native {
             let code = errno_code(errno).unwrap_or("UNKNOWN");
             let text = if errno == libc::ENOSPC { "System limit for number of file watchers reached" } else { uv_message(code) };
             Error::new(format!("{code}: {text}, watch '{path}'"))
-                .with_code(code)
                 .with_prop("errno", -errno)
                 .with_prop("syscall", "watch")
+                .with_code(code)
                 .with_prop("path", path)
                 .with_prop("filename", path)
         })

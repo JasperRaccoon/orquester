@@ -43,7 +43,7 @@ pub struct Target {
 impl Stream {
     /// Connects as `net.connect` does: a name is looked up and its addresses tried in turn, alternating families.
     /// Fails with `connect ECONNREFUSED 127.0.0.1:80`, `connect ENOENT /x.sock`, `getaddrinfo ENOTFOUND x`, or an
-    /// `AggregateError` (code of the first, `errors` prop) when several addresses failed. Dropping the future gives up.
+    /// `AggregateError` (code of the first) when several addresses failed. Dropping the future gives up.
     pub async fn connect(target: &Target) -> Result<Stream> {
         if let Some(path) = &target.path {
             return connect_unix(path).await;
@@ -283,17 +283,7 @@ fn timed_out(address: &str, port: u16) -> Error {
 }
 /// `new NodeAggregateError(errors)`: no message, the first error's code.
 fn aggregate(errors: &[Error]) -> Error {
-    let list: Vec<serde_json::Value> = errors
-        .iter()
-        .map(|e| {
-            let mut o = serde_json::Map::new();
-            o.insert("message".into(), e.message().into());
-            o.insert("code".into(), e.code().into());
-            o.extend(e.props().clone());
-            serde_json::Value::Object(o)
-        })
-        .collect();
-    let e = Error::named("AggregateError", "").with_prop("errors", list);
+    let e = Error::aggregate(errors.to_vec(), "");
     match errors.first().and_then(Error::code) {
         Some(c) => e.with_code(c),
         None => e,

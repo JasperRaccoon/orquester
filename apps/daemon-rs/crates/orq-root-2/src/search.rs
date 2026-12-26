@@ -86,6 +86,12 @@ impl ErrorClass for FsSearchError {
         }
         props
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "FsSearchError".into()
+    }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code", "field"]
+    }
 }
 
 /// The parts of a spawned rg or git process the listers and the rg engine use (a [`ChildProcess`] fits).

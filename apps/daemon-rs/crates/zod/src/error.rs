@@ -477,6 +477,9 @@ impl rt::ErrorClass for ZodError {
     fn props(&self) -> Map<String, Value> {
         Map::from_iter([("issues".to_string(), json::to_value(&self.issues))])
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["issues", "addIssue()", "addIssues()", "name"]
+    }
 }
 
 /// `error.flatten()`: `{ formErrors, fieldErrors }`.

@@ -142,26 +142,31 @@ impl Headers {
         }
         self.map.shift_remove(&key);
     }
-    /// `HeadersList.entries`: as they are sent.
+    /// `HeadersList.entries`: as they are sent. Node puts them in an object, which has names that are array indexes first
+    /// and takes no `__proto__`.
     pub(super) fn sent(&self) -> HeadersInit {
-        HeadersInit::List(self.map.values().map(|(name, value)| (name.clone(), value.as_str().into())).collect())
+        let all = self.map.values().filter(|(name, _)| name != "__proto__").map(|(name, value)| (name.clone(), value.as_str().into()));
+        let mut all: Vec<(String, HeaderValue)> = all.collect();
+        all.sort_by_key(|(name, _)| rt_js::json::array_index(name).unwrap_or(u32::MAX));
+        HeadersInit::List(all)
     }
 }
-/// `Object.fromEntries(headers)`, with every `set-cookie`.
-impl From<&Headers> for HttpHeaders {
+/// `HeadersList.entriesList`, which `new Headers(headers)`, `fetch(url, { headers })` and `new Response(body, { headers })`
+/// read: names as they were given, in the order they were, each `set-cookie` by itself.
+impl From<&Headers> for HeadersInit {
     fn from(h: &Headers) -> Self {
-        let mut all = Self::new();
-        for (name, value) in h.iter() {
-            if name == "set-cookie" {
-                all.set(name, h.cookies.clone());
+        let mut all = vec![];
+        for (key, (name, value)) in &h.map {
+            if key == "set-cookie" {
+                all.extend(h.cookies.iter().map(|c| (name.clone(), c.as_str().into())));
             } else {
-                all.set(name, value);
+                all.push((name.clone(), value.as_str().into()));
             }
         }
-        all
+        Self::List(all)
     }
 }
-impl From<Headers> for HttpHeaders {
+impl From<Headers> for HeadersInit {
     fn from(h: Headers) -> Self {
         (&h).into()
     }

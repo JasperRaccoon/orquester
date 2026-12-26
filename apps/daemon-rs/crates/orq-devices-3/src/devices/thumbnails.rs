@@ -48,6 +48,9 @@ impl ErrorClass for ThumbnailError {
     fn message(&self) -> String {
         self.message.clone()
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "ThumbnailError".into()
+    }
 }
 
 /// The constructor argument of [`DeviceThumbnails`].

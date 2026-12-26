@@ -69,6 +69,9 @@ impl ErrorClass for BoxError {
         }
         props
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code", "commands", "name"]
+    }
 }
 
 /// One line from a thrown value, for a `stateReason` or a setup step message; "Unknown error" when it says nothing.

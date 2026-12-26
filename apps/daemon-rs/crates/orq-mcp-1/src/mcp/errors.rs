@@ -39,6 +39,9 @@ impl ErrorClass for ToolError {
     fn props(&self) -> Map<String, Value> {
         Map::from_iter(self.detail.iter().map(|detail| ("detail".to_string(), detail.clone())))
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["code", "detail", "name"]
+    }
 }
 
 /// The code a bare status stands for: the table, else INVALID_ARGUMENT for a 4xx and INTERNAL for the rest.

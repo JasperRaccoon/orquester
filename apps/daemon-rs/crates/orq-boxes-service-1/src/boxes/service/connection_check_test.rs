@@ -13,10 +13,8 @@ fn sys_error_with(code: &str, message: &str) -> Error {
 fn sys_error(code: &str) -> Error {
     sys_error_with(code, code)
 }
-/// rt's `AggregateError`: its members are objects.
 fn aggregate_error(codes: &[&str]) -> Error {
-    let errors: Vec<Value> = codes.iter().map(|code| json!({ "message": code, "code": code })).collect();
-    Error::named("AggregateError", "").with_prop("errors", errors)
+    Error::aggregate(codes.iter().map(|code| sys_error(code)).collect(), "")
 }
 
 fn local() -> BoxLocalTailscale {

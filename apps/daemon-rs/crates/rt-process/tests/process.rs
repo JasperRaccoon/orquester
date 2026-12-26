@@ -416,3 +416,41 @@ fn exec_path_outlives_the_file_it_names() {
     let said = String::from_utf8_lossy(&ran.stdout);
     assert!(ran.status.success() && said.contains("1 passed"), "{said}");
 }
+
+/// Recorded with `util.inspect` on Node 24.22.1; the line that ends its stack frames is `at <anonymous>` here.
+#[test]
+fn a_failed_command_prints_as_nodes() {
+    run_test(false, async {
+        let of = |file: &'static str, args: &[&str]| exec_file(file, args, ExecFileOptions::default());
+        let failed = of("sh", &["-c", "echo out; echo no >&2; exit 2"]).await.unwrap_err();
+        assert_eq!(
+            format!("{failed:?}"),
+            "Error: Command failed: sh -c echo out; echo no >&2; exit 2
+no
+
+    at <anonymous> {
+  code: 2,
+  killed: false,
+  signal: null,
+  cmd: 'sh -c echo out; echo no >&2; exit 2',
+  stdout: 'out\\n',
+  stderr: 'no\\n'
+}"
+        );
+        let missing = of("nope", &["a b"]).await.unwrap_err();
+        assert_eq!(
+            format!("{missing:?}"),
+            "Error: spawn nope ENOENT
+    at <anonymous> {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'spawn nope',
+  path: 'nope',
+  spawnargs: [ 'a b' ],
+  cmd: 'nope a b',
+  stdout: '',
+  stderr: ''
+}"
+        );
+    });
+}

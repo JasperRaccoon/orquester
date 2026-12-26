@@ -64,6 +64,9 @@ impl ErrorClass for ChatSessionError {
     fn props(&self) -> rt::json::Map<String, rt::json::Value> {
         self.owner_session_id.iter().map(|id| ("ownerSessionId".to_owned(), id.as_str().into())).collect()
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["code", "ownerSessionId", "name"]
+    }
 }
 
 /// The argument of [`ChatSessionManager::create`].

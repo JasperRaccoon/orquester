@@ -30,6 +30,9 @@ impl rt::ErrorClass for ZodError {
     fn prints_message(&self) -> bool {
         true
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["issues", "addIssue()", "addIssues()", "name"]
+    }
 }
 
 impl Schema {

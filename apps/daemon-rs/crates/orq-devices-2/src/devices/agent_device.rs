@@ -184,8 +184,14 @@ impl ErrorClass for AgentDeviceError {
         let mut props = self.error.props();
         props.insert("cliCode".into(), self.cli_code.clone().into());
         props.insert("reason".into(), self.reason.clone().into());
-        props.insert("details".into(), self.details.clone().map_or(Value::Null, Value::Object));
+        props.extend(self.details.iter().map(|details| ("details".to_owned(), details.clone().into())));
         props
+    }
+    fn class_name(&self) -> Cow<'static, str> {
+        "AgentDeviceError".into()
+    }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["code", "status", "name", "cliCode", "reason", "details"]
     }
 }
 

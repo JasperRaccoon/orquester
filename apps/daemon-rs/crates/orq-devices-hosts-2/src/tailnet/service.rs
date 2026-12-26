@@ -105,6 +105,12 @@ impl ErrorClass for TailnetError {
         props.extend(self.users.as_ref().map(|users| ("users".to_owned(), rt::json::to_value(users))));
         props
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "TailnetError".into()
+    }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code", "problem", "users"]
+    }
 }
 
 /// Whether something accepts a TCP connection at the target (its `host` and `port`; the `url` is not read).

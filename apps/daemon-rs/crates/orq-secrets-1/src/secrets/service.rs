@@ -66,6 +66,9 @@ impl ErrorClass for SecretsError {
     fn props(&self) -> Map<String, Value> {
         Map::from_iter([("status".into(), self.status.into())])
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code", "name"]
+    }
 }
 
 /// `warn` and `error` are used.

@@ -65,6 +65,9 @@ impl ErrorClass for StreamableHTTPError {
     fn props(&self) -> json::Map<String, Value> {
         json::Map::from_iter([("code".to_string(), self.code.into())])
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "StreamableHTTPError".into()
+    }
 }
 
 #[derive(Clone, Default)]

@@ -43,4 +43,7 @@ impl ErrorClass for PluginsError {
     fn props(&self) -> Map<String, Value> {
         Map::from_iter([("status".to_owned(), self.status.into())])
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code", "name"]
+    }
 }

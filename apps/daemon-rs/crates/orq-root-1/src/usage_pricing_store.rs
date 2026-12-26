@@ -41,6 +41,9 @@ impl ErrorClass for UsagePricingValidationError {
     fn code(&self) -> Option<String> {
         Some(Self::CODE.into())
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "UsagePricingValidationError".into()
+    }
 }
 
 /// The prices file could not be read at boot: an edit would replace the user's prices, so none is saved.
@@ -65,6 +68,9 @@ impl ErrorClass for UsagePricingUnavailableError {
     }
     fn code(&self) -> Option<String> {
         Some(Self::CODE.into())
+    }
+    fn class_name(&self) -> Cow<'static, str> {
+        "UsagePricingUnavailableError".into()
     }
 }
 

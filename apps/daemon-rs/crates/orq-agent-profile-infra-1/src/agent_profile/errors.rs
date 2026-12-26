@@ -32,6 +32,9 @@ impl ErrorClass for AgentProfileError {
     fn props(&self) -> Map<String, Value> {
         [("status".to_owned(), Value::from(self.status))].into_iter().collect()
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code", "name"]
+    }
 }
 
 /// TS `profileErrors`: one constructor per refusal (`return Err(profile_errors::not_found(id).into())`).

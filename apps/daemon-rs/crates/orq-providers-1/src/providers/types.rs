@@ -273,6 +273,9 @@ impl ErrorClass for GitRemoteError {
         }
         props
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "name", "kind", "httpStatus", "retryAfterMs"]
+    }
 }
 
 /// The longest a provider's Retry-After is honoured, by the git-trigger poller and the per-host rate gate alike: a huge value

@@ -65,7 +65,7 @@ pub async fn lookup_with(host: &str, options: LookupOptions) -> Result<Vec<Looku
 }
 
 fn lookup_error(code: &str, errno: i64, host: &str) -> Error {
-    Error::new(format!("getaddrinfo {code} {host}")).with_code(code).with_prop("errno", errno).with_prop("syscall", "getaddrinfo").with_prop("hostname", host)
+    Error::new(format!("getaddrinfo {code} {host}")).with_prop("errno", errno).with_code(code).with_prop("syscall", "getaddrinfo").with_prop("hostname", host)
 }
 
 fn getaddrinfo(name: &CString, options: LookupOptions) -> std::result::Result<Vec<LookupAddress>, (&'static str, i64)> {

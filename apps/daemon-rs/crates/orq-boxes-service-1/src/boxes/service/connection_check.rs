@@ -6,7 +6,6 @@ use orq_api_5::api_pkg::{BoxConnectionMode, BoxLocalTailscale};
 use orq_root_4::boxes::service::errors::error_line;
 use rt::url::Url;
 use rt::{Error, Regex, re};
-use serde_json::Value;
 use std::collections::VecDeque;
 
 rt::string_enum! {
@@ -24,62 +23,18 @@ const CERTIFICATE_CODES: &[&str] = &[
 ];
 const TIMEOUT_CODES: &[&str] = &["ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "ABORT_ERR"];
 
-/// A link of an error's cause chain. The members of rt's `AggregateError` are plain objects with the error's fields.
-enum Link {
-    Error(Error),
-    Value(Value),
-}
-impl Link {
-    /// TS `===`: two objects are the same only when they are one.
-    fn same(&self, other: &Link) -> bool {
-        match (self, other) {
-            (Link::Error(a), Link::Error(b)) => a.same(b),
-            (Link::Value(a), Link::Value(b)) => !a.is_object() && !a.is_array() && a == b,
-            _ => false,
-        }
-    }
-    fn code(&self) -> Option<&str> {
-        match self {
-            Link::Error(error) => error.code(),
-            Link::Value(value) => value.get("code").and_then(Value::as_str),
-        }
-    }
-    fn name(&self) -> Option<&str> {
-        match self {
-            Link::Error(error) => Some(error.name()),
-            Link::Value(value) => value.get("name").and_then(Value::as_str),
-        }
-    }
-    fn message(&self) -> &str {
-        match self {
-            Link::Error(error) => error.message(),
-            Link::Value(value) => value.as_str().or_else(|| value.get("message").and_then(Value::as_str)).unwrap_or_default(),
-        }
-    }
-    fn line(&self) -> String {
-        match self {
-            Link::Error(error) => error_line(error),
-            Link::Value(_) => error_line(&Error::new(self.message())),
-        }
-    }
-}
-
 /// Every error in `error`'s cause chain (and an AggregateError's members), outermost first.
-fn chain(error: &Error) -> Vec<Link> {
-    let mut seen: Vec<Link> = Vec::new();
-    let mut queue = VecDeque::from([Link::Error(error.clone())]);
+fn chain(error: &Error) -> Vec<Error> {
+    let mut seen: Vec<Error> = Vec::new();
+    let mut queue = VecDeque::from([error.clone()]);
     while seen.len() < 16
         && let Some(next) = queue.pop_front()
     {
-        if matches!(next, Link::Value(Value::Null)) || seen.iter().any(|link| link.same(&next)) {
+        if seen.iter().any(|known| known.same(&next)) {
             continue;
         }
-        let (cause, errors) = match &next {
-            Link::Error(error) => (error.cause().cloned().map(Link::Error), error.prop("errors")),
-            Link::Value(value) => (value.get("cause").cloned().map(Link::Value), value.get("errors")),
-        };
-        queue.extend(cause);
-        queue.extend(errors.and_then(Value::as_array).into_iter().flatten().cloned().map(Link::Value));
+        queue.extend(next.cause().cloned());
+        queue.extend(next.errors().unwrap_or_default().iter().cloned());
         seen.push(next);
     }
     seen
@@ -92,13 +47,13 @@ pub struct ClassifiedFetchError {
     pub detail: String,
 }
 
-/// What went wrong under a failed fetch, from the codes, names and messages of its causes (and of an `AggregateError`'s `errors` prop).
+/// What went wrong under a failed fetch, from the codes, names and messages of its causes (and of an `AggregateError`'s members).
 pub fn classify_fetch_error(error: &Error) -> ClassifiedFetchError {
     let errors = chain(error);
-    let detail = errors.last().map_or_else(|| error_line(error), Link::line);
-    let has = |test: &dyn Fn(&str) -> bool| errors.iter().filter_map(Link::code).any(test);
-    let said = |pattern: &Regex| errors.iter().map(Link::message).any(|message| !message.is_empty() && pattern.test(message));
-    let named = |name: &str| errors.iter().filter_map(Link::name).any(|known| known == name);
+    let detail = error_line(errors.last().unwrap_or(error));
+    let has = |test: &dyn Fn(&str) -> bool| errors.iter().filter_map(Error::code).any(test);
+    let said = |pattern: &Regex| errors.iter().map(Error::message).any(|message| !message.is_empty() && pattern.test(message));
+    let named = |name: &str| errors.iter().map(Error::name).any(|known| known == name);
     let kind = if has(&|code| matches!(code, "ENOTFOUND" | "EAI_AGAIN" | "EAI_NONAME")) {
         CheckFailureKind::Dns
     } else if has(&|code| CERTIFICATE_CODES.contains(&code) || code.starts_with("ERR_SSL_") || code.starts_with("ERR_TLS_CERT")) || said(re!(r"certificate", "i")) {

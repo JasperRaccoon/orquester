@@ -231,7 +231,7 @@ impl Dir {
     pub(crate) async fn open(path: &str) -> Result<Self> {
         sync::valid(path, "path")?;
         let name = path.to_owned();
-        let open = move || sys::entries(OsStr::new(&name)).map_err(|e| rt_core::error::system_error(e, "opendir", Some(&name), None));
+        let open = move || sys::entries(OsStr::new(&name)).map_err(|e| rt_core::error::system_error(e, "opendir", Some(&name), None).frameless());
         let entries: Entries = Box::new(blocking(open).await?);
         Ok(Self { path: path.to_owned(), entries: Arc::new(Mutex::new(Some(entries))), buffer: Default::default(), closed: false })
     }
@@ -250,7 +250,7 @@ impl Dir {
             let more = blocking(move || {
                 let mut entries = entries.lock().unwrap_or_else(PoisonError::into_inner);
                 let next = entries.iter_mut().flatten().take(32);
-                let named = |e| rt_core::error::system_error(e, "scandir", Some(&path), None);
+                let named = |e| rt_core::error::system_error(e, "scandir", Some(&path), None).frameless();
                 next.map(|e| e.map(|(name, kind)| sync::dirent(&path, name, kind)).map_err(named)).collect::<Result<Vec<_>>>()
             });
             self.buffer.extend(more.await?);

@@ -552,13 +552,13 @@ pub fn rm(path: &str, o: RmOptions) -> Result<()> {
         libc::EACCES => (libc::EACCES, "Permission denied"),
         e => {
             let text = unsafe { CStr::from_ptr(libc::strerror(e)) }.to_string_lossy();
-            let e = Error::new(format!(", Unknown error: {text} '{path}'")).with_code("");
-            return Err(e.with_prop("errno", -4094).with_prop("path", path).with_prop("syscall", "rm"));
+            let e = Error::new(format!(", Unknown error: {text} '{path}'"));
+            return Err(e.with_prop("errno", -4094).with_code("").with_prop("path", path).with_prop("syscall", "rm"));
         }
     };
     let code = rt_core::error::errno_code(errno).unwrap_or_default();
-    let e = Error::new(format!("{code}, {what}: '{path}'")).with_code(code);
-    Err(e.with_prop("errno", errno).with_prop("path", path).with_prop("syscall", "rm"))
+    let e = Error::new(format!("{code}, {what}: '{path}'"));
+    Err(e.with_prop("errno", errno).with_code(code).with_prop("path", path).with_prop("syscall", "rm"))
 }
 /// `std::filesystem::remove_all`, or `remove`.
 fn remove_all(path: &OsStr, recursive: bool) -> Sys<()> {

@@ -5,7 +5,7 @@ use serde_json::json;
 
 macro_rules! errors {
     ($($(#[$doc:meta])* $f:ident $name:literal $code:literal $text:literal;)*) => {
-        $($(#[$doc])* pub fn $f() -> Error { Error::node($name, $code, $text) })*
+        $($(#[$doc])* pub fn $f() -> Error { Error::named($name, $text).with_code($code) })*
     };
 }
 errors! {
@@ -22,23 +22,23 @@ errors! {
 }
 /// `new InvalidArgumentError(message)`.
 pub fn invalid_argument(message: impl Into<String>) -> Error {
-    Error::node("InvalidArgumentError", "UND_ERR_INVALID_ARG", message)
+    Error::named("InvalidArgumentError", message).with_code("UND_ERR_INVALID_ARG")
 }
 /// `new NotSupportedError(message)`.
 pub fn not_supported(message: &str) -> Error {
-    Error::node("NotSupportedError", "UND_ERR_NOT_SUPPORTED", message)
+    Error::named("NotSupportedError", message).with_code("UND_ERR_NOT_SUPPORTED")
 }
 /// `new InformationalError(message)`.
 pub fn informational(message: &str) -> Error {
-    Error::node("InformationalError", "UND_ERR_INFO", message)
+    Error::named("InformationalError", message).with_code("UND_ERR_INFO")
 }
 /// `new ConnectTimeoutError(message)`.
 pub fn connect_timeout(message: String) -> Error {
-    Error::node("ConnectTimeoutError", "UND_ERR_CONNECT_TIMEOUT", message)
+    Error::named("ConnectTimeoutError", message).with_code("UND_ERR_CONNECT_TIMEOUT")
 }
 /// `new MockNotMatchedError(message)`.
 pub fn mock_not_matched(message: String) -> Error {
-    Error::node("MockNotMatchedError", "UND_MOCK_ERR_MOCK_NOT_MATCHED", message)
+    Error::named("MockNotMatchedError", message).with_code("UND_MOCK_ERR_MOCK_NOT_MATCHED")
 }
 /// `new SocketError(message, getSocketInfo(socket))`.
 pub fn socket(message: &str, socket: &Socket) -> Error {
@@ -53,5 +53,5 @@ pub fn socket(message: &str, socket: &Socket) -> Error {
         "bytesWritten": net.map(|s| s.bytes_written()),
         "bytesRead": net.map(|s| s.bytes_read()),
     });
-    Error::node("SocketError", "UND_ERR_SOCKET", message).with_prop("socket", info)
+    Error::named("SocketError", message).with_code("UND_ERR_SOCKET").with_prop("socket", info)
 }

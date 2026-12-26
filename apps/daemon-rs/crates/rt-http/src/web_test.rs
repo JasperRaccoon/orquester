@@ -591,3 +591,31 @@ fn parser_errors_of_the_own_agent_have_no_code() {
         server.close();
     });
 }
+
+/// A `Headers` as `headers`: its names go out as they were given and in the order they were, before those `fetch` adds.
+/// Recorded with Node 24.22.1.
+#[test]
+fn a_headers_object_is_sent_in_its_own_order() {
+    run_test(false, async {
+        let wire = Wire::default();
+        let ok = json!(["HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"]);
+        let (server, _open) = serve(vec![json!([ok])], wire.clone()).await;
+        let mut headers = fetch::Headers::default();
+        for (name, value) in [("Zed", "2"), ("a", "1"), ("X-Key", "k"), ("__proto__", "x"), ("zed", " 3 "), ("Set-Cookie", "c"), ("set-cookie", "d"), ("7", "s")] {
+            headers.append(name, value).unwrap();
+        }
+        headers.set("content-type", "text/csv").unwrap();
+        let init = RequestInit { method: Some("POST".into()), headers: headers.into(), body: "x".into(), ..Default::default() };
+        fetch::fetch(format!("http://127.0.0.1:{}/", server.port()), init).await.unwrap();
+        let sent = wire.borrow()[0].borrow()[0].clone();
+        let names: Vec<&str> = sent.split("\r\n").skip(1).take_while(|l| !l.is_empty()).filter(|l| !l.starts_with("host")).collect();
+        assert_eq!(
+            names,
+            [
+                "connection: keep-alive", "7: s", "Zed: 2, 3", "a: 1", "X-Key: k", "Set-Cookie: c, d", "content-type: text/csv", "accept: */*",
+                "accept-language: *", "sec-fetch-mode: cors", "user-agent: node", "accept-encoding: gzip, deflate", "content-length: 1"
+            ]
+        );
+        server.close();
+    });
+}

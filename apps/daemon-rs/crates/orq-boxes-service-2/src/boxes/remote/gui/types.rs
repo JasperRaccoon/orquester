@@ -47,7 +47,10 @@ impl ErrorClass for BoxGuiUnavailableError {
         Some(Self::CODE.into())
     }
     fn props(&self) -> Map<String, Value> {
-        Map::from_iter([("hint".to_string(), Value::from(self.hint.clone()))])
+        self.hint.iter().map(|hint| ("hint".to_string(), hint.as_str().into())).collect()
+    }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["hint", "code", "name"]
     }
 }
 

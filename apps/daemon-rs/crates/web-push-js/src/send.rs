@@ -53,6 +53,9 @@ impl ErrorClass for WebPushError {
         m.insert("endpoint".into(), self.endpoint.as_str().into());
         m
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["name", "statusCode", "headers", "body", "endpoint"]
+    }
 }
 
 type Sent = Pin<Box<dyn Future<Output = Result<SendResult>>>>;

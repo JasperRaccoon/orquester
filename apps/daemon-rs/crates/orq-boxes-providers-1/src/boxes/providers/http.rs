@@ -42,6 +42,9 @@ impl ErrorClass for ProviderHttpError {
             ("body".to_owned(), self.body.clone()),
         ])
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "body", "provider", "name"]
+    }
 }
 
 rt::string_enum! {

@@ -158,7 +158,15 @@ impl ErrorClass for PoolRefusal {
         Some(self.code.as_str().into())
     }
     fn props(&self) -> Map<String, Value> {
-        Map::from_iter([("platform".to_string(), self.platform.as_str().into()), ("detail".to_string(), self.detail.clone().into())])
+        let mut props = Map::from_iter([("platform".to_string(), Value::from(self.platform.as_str()))]);
+        props.extend(self.detail.iter().map(|detail| ("detail".to_string(), detail.as_str().into())));
+        props
+    }
+    fn class_name(&self) -> Cow<'static, str> {
+        "PoolRefusal".into()
+    }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["code", "platform", "detail"]
     }
 }
 

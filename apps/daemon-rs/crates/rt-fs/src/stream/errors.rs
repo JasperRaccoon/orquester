@@ -42,11 +42,11 @@ pub(crate) fn not_a_source(class: &str) -> Error {
 pub(crate) fn aggregate(inner: Option<Error>, outer: Option<Error>) -> Option<Error> {
     match (inner, outer) {
         (Some(i), Some(o)) if !i.same(&o) => {
-            let mut e = Error::named("AggregateError", o.message());
+            let mut e = Error::aggregate(vec![o.clone(), i], o.message());
             if let Some(code) = o.code() {
                 e = e.with_code(code);
             }
-            Some(e.with_cause(o))
+            Some(e)
         }
         (i, o) => i.or(o),
     }

@@ -95,7 +95,7 @@ impl State {
         let state = self.clone();
         tokio::task::spawn_local(async move {
             let path = state.path.clone();
-            match blocking(move || sync::open_with_mode(&path, OpenFlags::Text(flags), mode)).await {
+            match blocking(move || sync::open_with_mode(&path, OpenFlags::Text(flags), mode).map_err(Error::frameless)).await {
                 Err(e) => done.err(e),
                 Ok(fd) => {
                     state.fd.set(Some(fd));
@@ -139,7 +139,7 @@ impl State {
         tokio::task::spawn_local(async move {
             let flushed = match &state.handle {
                 Some(h) => h.sync().await,
-                None => blocking(move || sync::fsync(fd)).await,
+                None => blocking(move || sync::fsync(fd).map_err(Error::frameless)).await,
             };
             state.close_file(fd, error.or(flushed.err()), done);
         });
@@ -153,7 +153,7 @@ impl State {
         tokio::task::spawn_local(async move {
             let closed = match closing {
                 Some(closing) => closing.await,
-                None => blocking(move || sync::close(fd)).await,
+                None => blocking(move || sync::close(fd).map_err(Error::frameless)).await,
             };
             done.call(closed.err().or(error));
         });
@@ -279,7 +279,7 @@ impl ReadStream {
                 None => {
                     blocking(move || {
                         let mut buffer = vec![0; n];
-                        let n = sync::read(fd, &mut buffer, pos)?;
+                        let n = sync::read(fd, &mut buffer, pos).map_err(Error::frameless)?;
                         buffer.truncate(n);
                         Ok(buffer)
                     })
@@ -358,7 +358,7 @@ impl WriteStream {
                 let (fd, rest) = (state.fd.get().unwrap_or(-1), data.clone());
                 let written = match &state.handle {
                     Some(h) => h.write(rest, pos).await,
-                    None => blocking(move || sync::write(fd, rest, pos)).await,
+                    None => blocking(move || sync::write(fd, rest, pos).map_err(Error::frameless)).await,
                 };
                 let n = match written {
                     // Nothing can be written now: try again.

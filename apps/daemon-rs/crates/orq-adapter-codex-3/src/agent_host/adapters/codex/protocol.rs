@@ -85,6 +85,9 @@ impl ErrorClass for CodexRpcError {
         props.insert("providerMessage".into(), self.provider_message.clone().into());
         props
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["code", "method", "data", "providerMessage", "name"]
+    }
 }
 
 /// Does this rejection mean "there was nothing left to interrupt"?

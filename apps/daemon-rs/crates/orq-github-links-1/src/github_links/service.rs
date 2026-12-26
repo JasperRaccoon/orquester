@@ -98,6 +98,9 @@ impl ErrorClass for GitHubLinkPreviewError {
         props.insert("status".into(), self.status.into());
         props
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["code", "retryAfterMs", "status", "name"]
+    }
 }
 
 /// What [`ResolveGitHubCredential`] is asked.
@@ -170,6 +173,18 @@ impl ErrorClass for RefusalError {
             Refusal::Upstream { .. } => "upstream",
         }
         .into()
+    }
+    fn props(&self) -> Map<String, Value> {
+        let mut refusal = Map::from_iter([("kind".to_owned(), self.message().into())]);
+        match self.0 {
+            Refusal::RateLimited { wait_ms: Some(wait_ms) } => _ = refusal.insert("waitMs".into(), json::number(wait_ms)),
+            Refusal::Upstream { status: Some(status) } => _ = refusal.insert("status".into(), status.into()),
+            _ => {}
+        }
+        Map::from_iter([("refusal".to_owned(), refusal.into())])
+    }
+    fn class_name(&self) -> Cow<'static, str> {
+        "RefusalError".into()
     }
 }
 

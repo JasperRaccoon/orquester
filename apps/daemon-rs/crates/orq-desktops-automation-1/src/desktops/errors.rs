@@ -34,6 +34,11 @@ impl ErrorClass for DesktopError {
         Some(self.code.clone())
     }
     fn props(&self) -> Map<String, Value> {
-        Map::from_iter([("status".to_string(), Value::from(self.status)), ("hint".to_string(), Value::from(self.hint.clone()))])
+        let mut props = Map::from_iter([("status".to_string(), Value::from(self.status))]);
+        props.extend(self.hint.iter().map(|hint| ("hint".to_string(), hint.as_str().into())));
+        props
+    }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code", "hint", "name"]
     }
 }

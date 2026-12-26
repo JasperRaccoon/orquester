@@ -50,6 +50,9 @@ impl ErrorClass for OpenCodeHttpError {
         props.extend([("method".to_owned(), self.method.clone().into()), ("path".to_owned(), self.path.clone().into())]);
         props
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "body", "method", "path", "name"]
+    }
 }
 
 /// A transport failure: the server went away, DNS, a reset socket.
@@ -75,6 +78,9 @@ impl ErrorClass for OpenCodeTransportError {
     }
     fn props(&self) -> Map<String, Value> {
         Map::from_iter([("method".to_owned(), self.method.clone().into()), ("path".to_owned(), self.path.clone().into())])
+    }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["method", "path", "name", "cause"]
     }
 }
 

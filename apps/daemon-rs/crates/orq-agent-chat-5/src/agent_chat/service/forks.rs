@@ -39,10 +39,13 @@ const MAX_FORK_MODEL_OPTIONS: usize = 32;
 struct ForkOutcomeUnknown;
 impl ErrorClass for ForkOutcomeUnknown {
     fn name(&self) -> Cow<'static, str> {
-        "ForkOutcomeUnknown".into()
+        "Error".into()
     }
     fn message(&self) -> String {
         "The agent host did not answer the fork.".to_owned()
+    }
+    fn class_name(&self) -> Cow<'static, str> {
+        "ForkOutcomeUnknown".into()
     }
 }
 

@@ -118,6 +118,9 @@ impl ErrorClass for CloneFileError {
         }
         props
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["refusal", "parentMissing", "exists", "name"]
+    }
 }
 
 /// The last argument of [`write_clone_file`].

@@ -143,8 +143,8 @@ async fn run(program: &Value) -> Value {
                 call.unwrap().answer.reject(match (s["aborted"].as_bool(), s["many"].as_array(), s["cause"].as_str()) {
                     (Some(_), ..) => abort_error(),
                     (_, Some(many), _) => {
-                        let errors: Vec<Value> = many.iter().map(|m| json!({ "message": m })).collect();
-                        failed.with_cause(Error::named("AggregateError", "").with_prop("errors", errors))
+                        let errors = many.iter().map(|m| Error::new(m.as_str().unwrap_or_default())).collect();
+                        failed.with_cause(Error::aggregate(errors, ""))
                     }
                     (.., Some(cause)) => failed.with_cause(Error::new(cause)),
                     _ => failed,

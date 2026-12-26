@@ -48,6 +48,9 @@ impl ErrorClass for BrowserError {
     fn props(&self) -> Map<String, Value> {
         Map::from_iter([("statusCode".to_owned(), Value::from(self.status_code))])
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "BrowserError".into()
+    }
 }
 
 /// A Chromium launch failure that a `--no-sandbox` retry can plausibly recover: an explicit sandbox error, or an immediate crash

@@ -73,6 +73,9 @@ impl ErrorClass for DesktopWindowNotFoundError {
     fn message(&self) -> String {
         self.message.clone()
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "DesktopWindowNotFoundError".into()
+    }
 }
 
 /// The tracker's events, one emitter each: `tracker.events().change.on(|snapshot| …)`.

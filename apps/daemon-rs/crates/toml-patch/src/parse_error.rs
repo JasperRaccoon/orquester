@@ -43,6 +43,9 @@ impl ErrorClass for ParseError {
         m.insert("column".into(), self.column.into());
         m
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "ParseError".into()
+    }
 }
 
 pub(crate) fn err<T>(input: &[u16], position: Position, message: impl AsRef<str>) -> rt_core::Result<T> {

@@ -23,6 +23,9 @@ impl ErrorClass for SqliteError {
     fn code(&self) -> Option<String> {
         Some(self.code.clone())
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["code"]
+    }
 }
 
 /// The error a failed call left on the connection.

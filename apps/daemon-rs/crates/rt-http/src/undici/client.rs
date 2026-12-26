@@ -597,7 +597,7 @@ impl Connection {
         if !length.is_empty() && length.parse() != Ok(self.bytes_read.get()) {
             return errors::response_length_mismatch();
         }
-        Error::node("HTTPParserError", code, format!("Response does not match the HTTP/1.1 protocol ({reason})"))
+        Error::named("HTTPParserError", format!("Response does not match the HTTP/1.1 protocol ({reason})")).with_code(code)
             .with_prop("data", String::from_utf8_lossy(data).into_owned())
     }
     fn bad(&self, message: &str) -> Next {

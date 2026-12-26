@@ -35,13 +35,13 @@ impl Drop for Dir {
 
 fn shown(e: &Error) -> Value {
     let mut out = json!({ "name": e.name(), "message": e.message(), "code": e.code() });
-    for k in ["errno", "syscall", "address", "port", "errors"] {
+    for k in ["errno", "syscall", "address", "port"] {
         if let Some(v) = e.prop(k) {
             out[k] = v.clone();
         }
     }
-    if let Some(Value::Array(all)) = out.get_mut("errors") {
-        all.iter_mut().for_each(|e| *e = e["message"].take());
+    if let Some(all) = e.errors() {
+        out["errors"] = all.iter().map(Error::message).collect();
     }
     out
 }

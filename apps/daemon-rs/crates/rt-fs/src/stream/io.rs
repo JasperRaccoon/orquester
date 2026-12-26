@@ -22,7 +22,7 @@ pub fn io_error(e: io::Error, syscall: &str) -> Error {
         return inner.clone();
     }
     match e.raw_os_error().and_then(|n| Some((n, errno_code(n)?))) {
-        Some((errno, code)) => Error::new(format!("{syscall} {code}")).with_code(code).with_prop("errno", -errno).with_prop("syscall", syscall),
+        Some((errno, code)) => Error::new(format!("{syscall} {code}")).with_prop("errno", -errno).with_code(code).with_prop("syscall", syscall),
         None => e.into(),
     }
 }

@@ -333,7 +333,7 @@ impl Inner {
         }
         // `onConnectEnd`.
         self.ended.set(true);
-        let mut e = Error::node("Error", "ECONNRESET", "Client network socket disconnected before secure TLS connection was established");
+        let mut e = Error::new("Client network socket disconnected before secure TLS connection was established").with_code("ECONNRESET");
         if let Some(p) = &self.path {
             e = e.with_prop("path", p.clone());
         }
@@ -351,7 +351,7 @@ fn tls_error(e: &rustls::Error) -> Error {
     use rustls::InvalidMessage;
     let ssl = |reason: &str| {
         let code = format!("ERR_SSL_{}", reason.to_uppercase().replace([' ', '/'], "_"));
-        Error::node("Error", code, format!("error:SSL routines::{reason}")).with_prop("library", "SSL routines").with_prop("reason", reason)
+        Error::new(format!("error:SSL routines::{reason}")).with_prop("library", "SSL routines").with_prop("reason", reason).with_code(code)
     };
     match e {
         rustls::Error::InvalidMessage(InvalidMessage::InvalidContentType | InvalidMessage::UnknownProtocolVersion) => ssl("wrong version number"),

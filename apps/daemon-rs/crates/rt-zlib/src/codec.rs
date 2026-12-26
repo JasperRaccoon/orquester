@@ -28,7 +28,7 @@ pub(crate) enum Codec {
 }
 
 fn coded(message: &str, code: &str, errno: i32) -> Error {
-    Error::new(message).with_code(code).with_prop("errno", errno)
+    Error::new(message).with_prop("errno", errno).with_code(code)
 }
 fn unexpected_end() -> Error {
     coded("unexpected end of file", "Z_BUF_ERROR", Z_BUF_ERROR)

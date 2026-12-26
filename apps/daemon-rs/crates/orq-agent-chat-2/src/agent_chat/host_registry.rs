@@ -50,6 +50,9 @@ impl ErrorClass for HostRegistryUnreadableError {
     fn cause(&self) -> Option<Error> {
         self.cause.clone()
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["cause", "name"]
+    }
 }
 
 /// The registry at `path`, or `None` when there is none: the single-host layout, generation 0 the primary. Fails with

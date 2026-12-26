@@ -65,6 +65,9 @@ impl ErrorClass for HostUnavailableError {
     fn cause(&self) -> Option<Error> {
         self.cause.clone()
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["cause", "code", "name"]
+    }
 }
 
 /// An answer whose headers are in. The caller owns `body` and MUST either consume it or call [`HostStream::abort`].

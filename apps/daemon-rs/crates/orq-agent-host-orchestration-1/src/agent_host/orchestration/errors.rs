@@ -60,6 +60,9 @@ impl ErrorClass for AgentChatCommandError {
     fn props(&self) -> Map<String, Value> {
         self.detail.iter().map(|detail| ("detail".to_owned(), detail.clone())).collect()
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["code", "detail", "name"]
+    }
 }
 
 /// `error instanceof AgentChatCommandError`; `error.downcast_ref::<AgentChatCommandError>()` reads its fields.

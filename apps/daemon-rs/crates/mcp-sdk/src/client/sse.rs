@@ -43,6 +43,9 @@ impl ErrorClass for SseError {
     fn props(&self) -> json::Map<String, Value> {
         self.code.map(|code| ("code".to_string(), code.into())).into_iter().collect()
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "SseError".into()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -252,8 +255,8 @@ impl SSEClientTransport {
     }
 }
 fn flatten_error(e: &Error) -> String {
-    if let Some(Value::Array(errors)) = e.prop("errors") {
-        return errors.iter().filter_map(|e| e["message"].as_str()).collect::<Vec<_>>().join(", ");
+    if let Some(errors) = e.errors() {
+        return errors.iter().map(flatten_error).collect::<Vec<_>>().join(", ");
     }
     match e.cause() {
         Some(cause) => format!("{e}: {}", flatten_error(cause)),

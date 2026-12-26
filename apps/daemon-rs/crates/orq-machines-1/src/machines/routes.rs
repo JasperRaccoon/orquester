@@ -73,6 +73,15 @@ impl ErrorClass for MachineRouteError {
     fn code(&self) -> Option<String> {
         Some(self.code.as_str().to_owned())
     }
+    fn props(&self) -> Map<String, Value> {
+        Map::from_iter([("status".to_owned(), self.status.into())])
+    }
+    fn class_name(&self) -> Cow<'static, str> {
+        "MachineRouteError".into()
+    }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code"]
+    }
 }
 
 fn not_found() -> MachineRouteError {

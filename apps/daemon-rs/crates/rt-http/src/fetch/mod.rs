@@ -136,7 +136,7 @@ fn cancel(stream: Option<&ReadableStream>, reason: &Error) {
 }
 /// `new DOMException("The operation was aborted.", "AbortError")`.
 fn aborted() -> Error {
-    Error::node("AbortError", "ABORT_ERR", "The operation was aborted.")
+    Error::dom_exception("AbortError", "The operation was aborted.").with_code("ABORT_ERR")
 }
 
 /// Why there is no response: `makeNetworkError(reason)`.

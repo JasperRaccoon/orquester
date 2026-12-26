@@ -154,7 +154,7 @@ pub async fn mkdtemp(prefix: &str) -> Result<String> {
 pub async fn rm(path: &str, options: RmOptions) -> Result<()> {
     on(path, move |p| {
         sync::valid(p, "path")?;
-        sync::rm_promise(p, &options)
+        sync::rm_promise(p, &options).map_err(Error::frameless)
     })
     .await
 }

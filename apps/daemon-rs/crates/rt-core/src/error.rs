@@ -1,5 +1,6 @@
 //! The JS thrown value. Cheap to clone (JS errors are shared references), `Send + Sync` so a
 //! blocking task can return one.
+use crate::inspect::inspect_error;
 use serde_json::{Map, Value};
 use std::any::Any;
 use std::borrow::Cow;
@@ -34,6 +35,33 @@ pub trait ErrorClass: Any + Send + Sync {
     fn props(&self) -> Map<String, Value> {
         Map::new()
     }
+    /// `error.constructor.name`, for a class whose errors keep another `name` (its parent's, or `Error`).
+    fn class_name(&self) -> Cow<'static, str> {
+        self.name()
+    }
+    /// The class's own enumerable keys, as `Object.keys(error)` has them: its fields in the order they are declared (a
+    /// constructor's `readonly x` first), then `name` where the constructor sets it. One that is neither in [`props`](Self::props)
+    /// nor [`code`](Self::code) nor [`cause`](Self::cause) is `undefined`; `f()` is a function. Consoles and request logs print
+    /// these. Empty: `code`, the `props`, `name`.
+    fn own_keys(&self) -> &'static [&'static str] {
+        &[]
+    }
+}
+
+/// The names JavaScript's own errors get from their prototype: no property of the error itself.
+const INHERITED_NAMES: [&str; 11] = [
+    "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "URIError", "EvalError", "AggregateError", "AbortError", "AssertionError",
+    "SystemError",
+];
+
+/// The value of an own property of an error.
+#[derive(Clone, Debug)]
+pub enum Own<'a> {
+    Undefined,
+    Function,
+    Error(&'a Error),
+    Errors(&'a [Error]),
+    Value(Cow<'a, Value>),
 }
 
 #[derive(Clone)]
@@ -44,8 +72,20 @@ struct Inner {
     name: Cow<'static, str>,
     message: String,
     code: Option<String>,
-    /// A `NodeError` (`ERR_…`): `String(error)` shows the code.
+    /// How many `props` were there before the `code`.
+    code_at: usize,
+    /// `String(error)` shows the code.
     node: bool,
+    /// So does the first line of `error.stack`: a `NodeError` (`ERR_…`).
+    stack_code: bool,
+    /// The constructor's name, when it is not `name`.
+    class: Option<Cow<'static, str>>,
+    /// `code`, `name` and `props` are read from the prototype.
+    inherited: bool,
+    /// Its stack has no frame.
+    frameless: bool,
+    /// `errors` of an `AggregateError`.
+    errors: Option<Vec<Error>>,
     /// `String(error)` is the message alone.
     bare: bool,
     cause: Option<Error>,
@@ -60,7 +100,22 @@ impl Error {
     }
     /// `new TypeError(..)`, `new RangeError(..)`, or any error known only by its name.
     pub fn named(name: impl Into<Cow<'static, str>>, message: impl Into<String>) -> Self {
-        Self(Arc::new(Inner { name: name.into(), message: message.into(), code: None, node: false, bare: false, cause: None, props: Map::new(), payload: None }))
+        Self(Arc::new(Inner {
+            name: name.into(),
+            message: message.into(),
+            code: None,
+            code_at: 0,
+            node: false,
+            stack_code: false,
+            class: None,
+            inherited: false,
+            frameless: false,
+            errors: None,
+            bare: false,
+            cause: None,
+            props: Map::new(),
+            payload: None,
+        }))
     }
     pub fn type_error(message: impl Into<String>) -> Self {
         Self::named("TypeError", message)
@@ -68,13 +123,38 @@ impl Error {
     pub fn range_error(message: impl Into<String>) -> Self {
         Self::named("RangeError", message)
     }
-    /// `Object.assign(new Error(message), { code })`, and every Node system error.
+    /// `Object.assign(new Error(message), { code })`, and every Node system error (whose `errno` comes before the `code`).
     pub fn with_code(self, code: impl Into<String>) -> Self {
-        self.edit(|i| i.code = Some(code.into()))
+        self.edit(|i| {
+            if i.code.is_none() {
+                i.code_at = i.props.len();
+            }
+            i.code = Some(code.into());
+        })
     }
     /// One of Node's own `ERR_…` errors: `String(error)` is `Name [CODE]: message`.
     pub fn node(name: impl Into<Cow<'static, str>>, code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self::named(name, message).with_code(code).edit(|i| i.node = true)
+        Self::named(name, message).with_code(code).edit(|i| (i.node, i.stack_code) = (true, true))
+    }
+    /// A class whose `toString()` is `Name [CODE]: message` (`@fastify/error`): unlike in [`node`](Self::node)'s, the stack is without the code.
+    pub fn code_in_string(self) -> Self {
+        self.edit(|i| i.node = true)
+    }
+    /// `new DOMException(message, name)`.
+    pub fn dom_exception(name: &'static str, message: impl Into<String>) -> Self {
+        Self::named(name, message).edit(|i| i.class = Some("DOMException".into())).inherited()
+    }
+    /// What it carries is on its prototype or not enumerable (`http-errors`): no own property of it is seen.
+    pub fn inherited(self) -> Self {
+        self.edit(|i| i.inherited = true)
+    }
+    /// Made where no JavaScript runs, by an `fs` call that takes a callback (file streams have those): consoles print it in brackets.
+    pub fn frameless(self) -> Self {
+        self.edit(|i| i.frameless = true)
+    }
+    /// `new AggregateError(errors, message)`.
+    pub fn aggregate(errors: Vec<Error>, message: impl Into<String>) -> Self {
+        Self::named("AggregateError", message).edit(|i| i.errors = Some(errors))
     }
     pub fn with_cause(self, cause: Error) -> Self {
         self.edit(|i| i.cause = Some(cause))
@@ -109,6 +189,64 @@ impl Error {
     pub fn props(&self) -> &Map<String, Value> {
         &self.0.props
     }
+    /// `error.errors` of an `AggregateError`.
+    pub fn errors(&self) -> Option<&[Error]> {
+        self.0.errors.as_deref()
+    }
+    /// What an [`inherited`](Self::inherited) error carries: `for (key in error)` finds it.
+    pub fn prototype(&self) -> Option<&Map<String, Value>> {
+        self.0.inherited.then_some(&self.0.props)
+    }
+    /// Whether it is [`frameless`](Self::frameless).
+    pub fn is_frameless(&self) -> bool {
+        self.0.frameless
+    }
+    /// `error.constructor.name`.
+    pub fn class_name(&self) -> Cow<'_, str> {
+        self.0.payload.as_ref().map(|p| p.class_name()).or_else(|| self.0.class.clone()).unwrap_or_else(|| Cow::Borrowed(self.name()))
+    }
+    /// The first line (as many as the message has) of `error.stack`.
+    pub fn head(&self) -> String {
+        let i = &*self.0;
+        match (&i.name, &i.message, &i.code) {
+            (n, m, Some(code)) if i.stack_code || i.errors.is_some() && m.is_empty() => format!("{n} [{code}]: {m}"),
+            (n, m, _) if n.is_empty() => m.clone(),
+            (n, m, _) if m.is_empty() => n.to_string(),
+            (n, m, _) => format!("{n}: {m}"),
+        }
+    }
+    /// `Object.entries(error)`: its own enumerable properties, in their order.
+    pub fn own(&self) -> Vec<(&str, Own<'_>)> {
+        let i = &*self.0;
+        let value = |v: Value| Own::Value(Cow::Owned(v));
+        let mut own: Vec<(&str, Own<'_>)> = vec![];
+        if i.inherited {
+            return own;
+        }
+        let keys = i.payload.as_ref().map_or(&[][..], |p| p.own_keys());
+        for key in keys {
+            let found = match *key {
+                "name" => value(i.name.as_ref().into()),
+                key if key.ends_with("()") => Own::Function,
+                key => match (i.props.get(key), &i.code, &i.cause) {
+                    (Some(v), ..) => Own::Value(Cow::Borrowed(v)),
+                    (None, Some(code), _) if key == "code" => value(code.as_str().into()),
+                    (None, _, Some(cause)) if key == "cause" => Own::Error(cause),
+                    _ => Own::Undefined,
+                },
+            };
+            own.push((key.trim_end_matches("()"), found));
+        }
+        let first = own.len();
+        own.extend(i.props.iter().filter(|(key, _)| !keys.contains(&key.as_str())).map(|(key, v)| (key.as_str(), Own::Value(Cow::Borrowed(v)))));
+        if let Some(code) = i.code.as_ref().filter(|_| !keys.contains(&"code") && !i.props.contains_key("code")) {
+            own.insert((first + i.code_at).min(own.len()), ("code", value(code.as_str().into())));
+        }
+        if keys.is_empty() && !INHERITED_NAMES.contains(&self.name()) && !i.props.contains_key("name") {
+            own.push(("name", value(self.name().into())));
+        }
+        own
+    }
     /// `error instanceof T`, with its fields; a subclass's [`ErrorClass::base`] counts.
     pub fn downcast_ref<T: ErrorClass>(&self) -> Option<&T> {
         let mut class: &dyn ErrorClass = self.0.payload.as_deref()?;
@@ -130,14 +268,22 @@ impl Error {
 
 impl<T: ErrorClass> From<T> for Error {
     fn from(class: T) -> Self {
+        let props = class.props();
         Self(Arc::new(Inner {
             name: class.name(),
             message: class.message(),
             code: class.code(),
+            // Of a system error that got more fields.
+            code_at: usize::from(props.keys().next().is_some_and(|key| key == "errno")),
             node: false,
+            stack_code: false,
+            class: None,
+            inherited: false,
+            frameless: false,
+            errors: None,
             bare: class.prints_message(),
             cause: class.cause(),
-            props: class.props(),
+            props,
             payload: Some(Arc::new(class)),
         }))
     }
@@ -158,16 +304,10 @@ impl fmt::Display for Error {
     }
 }
 
+/// As `console.error("…", error)` prints it: [`inspect_error`].
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self}")?;
-        if let Some(c) = self.0.code.as_ref().filter(|_| !self.0.node) {
-            write!(f, " [code {c}]")?;
-        }
-        if let Some(c) = &self.0.cause {
-            write!(f, " (cause: {c:?})")?;
-        }
-        Ok(())
+        f.write_str(&inspect_error(self))
     }
 }
 
@@ -349,7 +489,7 @@ pub fn system_error(errno: i32, syscall: &str, path: Option<&str>, dest: Option<
     if let Some(d) = dest {
         message.push_str(&format!(" -> '{d}'"));
     }
-    let mut e = Error::new(message).with_code(code).with_prop("errno", -errno).with_prop("syscall", syscall);
+    let mut e = Error::new(message).with_prop("errno", -errno).with_code(code).with_prop("syscall", syscall);
     if let Some(p) = path {
         e = e.with_prop("path", p);
     }
@@ -362,7 +502,7 @@ pub fn system_error(errno: i32, syscall: &str, path: Option<&str>, dest: Option<
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
         match e.raw_os_error().and_then(errno_code) {
-            Some(code) => Error::new(format!("{code}: {}", uv_message(code))).with_code(code).with_prop("errno", -e.raw_os_error().unwrap_or(0)),
+            Some(code) => Error::new(format!("{code}: {}", uv_message(code))).with_prop("errno", -e.raw_os_error().unwrap_or(0)).with_code(code),
             None => Error::new(e.to_string()),
         }
     }

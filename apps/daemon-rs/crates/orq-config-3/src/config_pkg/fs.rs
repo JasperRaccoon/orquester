@@ -22,6 +22,9 @@ impl ErrorClass for FsSandboxError {
     fn message(&self) -> String {
         self.message.clone()
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "FsSandboxError".into()
+    }
 }
 
 /// Resolve `target` to a realpath and confirm it is inside `root` (also a realpath). Rejects `..` traversal and symlink escapes.

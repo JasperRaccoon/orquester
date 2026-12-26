@@ -23,7 +23,7 @@ pub struct AbortController {
 
 /// The `DOMException` an `abort()` without a reason carries.
 pub fn abort_error() -> Error {
-    Error::named("AbortError", "This operation was aborted").with_code("ABORT_ERR")
+    Error::dom_exception("AbortError", "This operation was aborted").with_code("ABORT_ERR")
 }
 
 /// The `AbortError` Node's own APIs (streams, fs, timers, child processes) reject with when `signal` aborts.
@@ -75,7 +75,7 @@ impl AbortSignal {
     pub fn timeout(ms: i64) -> Self {
         let c = AbortController::new();
         let signal = c.signal();
-        crate::time::set_timeout(ms, move || c.abort_with(Error::named("TimeoutError", "The operation was aborted due to timeout")));
+        crate::time::set_timeout(ms, move || c.abort_with(Error::dom_exception("TimeoutError", "The operation was aborted due to timeout")));
         signal
     }
     /// `AbortSignal.any(signals)`.

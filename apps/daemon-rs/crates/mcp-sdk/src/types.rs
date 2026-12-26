@@ -247,6 +247,9 @@ impl ErrorClass for McpError {
         props.extend(self.data.clone().map(|d| ("data".into(), d)));
         props
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["code", "data", "name"]
+    }
 }
 
 /// A request to send: `{ method, params }`.

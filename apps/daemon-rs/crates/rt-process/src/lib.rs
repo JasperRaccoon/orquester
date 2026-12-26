@@ -5,6 +5,5 @@ pub mod console;
 pub mod dgram;
 pub mod dns;
 pub mod errors;
-mod inspect;
 pub mod net;
 pub mod process;

@@ -37,6 +37,9 @@ impl ErrorClass for MachineStoreReadOnlyError {
     fn message(&self) -> String {
         self.message.clone()
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "MachineStoreReadOnlyError".into()
+    }
 }
 
 /// Options of [`MachinePolicyStore::new`].

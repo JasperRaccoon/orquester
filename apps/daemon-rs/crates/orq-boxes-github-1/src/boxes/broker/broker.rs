@@ -106,6 +106,9 @@ impl ErrorClass for AgentTokenError {
     fn props(&self) -> Map<String, Value> {
         Map::from_iter([("status".to_owned(), self.status.into())])
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code", "name"]
+    }
 }
 
 /// A request after [`parse_token_request`]: `min_valid_seconds` defaulted. Not `Debug`: it can hold a token.

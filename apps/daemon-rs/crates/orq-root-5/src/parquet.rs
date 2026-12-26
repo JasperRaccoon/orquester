@@ -40,6 +40,9 @@ impl ErrorClass for ParquetRequestError {
     fn message(&self) -> String {
         self.message.clone()
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "ParquetRequestError".into()
+    }
 }
 
 /// The window [`read_parquet_window`] reads.

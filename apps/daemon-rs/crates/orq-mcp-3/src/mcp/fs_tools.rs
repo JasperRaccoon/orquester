@@ -41,6 +41,9 @@ impl ErrorClass for FsDirectoryError {
     fn base(&self) -> Option<&dyn ErrorClass> {
         Some(&*DIRECTORY_REFUSAL)
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["code", "detail", "name"]
+    }
 }
 
 /// `new ToolError("INVALID_ARGUMENT", message)`.
