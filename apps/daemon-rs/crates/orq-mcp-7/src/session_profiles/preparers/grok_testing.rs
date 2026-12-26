@@ -4,9 +4,16 @@
 //! runtime settings AND item sections, shared `sessions/` and `trusted_folders.toml`) and `~/.claude/skills` holding a real, a symlinked and
 //! a dangling entry; a profile source (instructions, a skill, a nested command, a Grok plugin in the profile's cache, MCP servers with secret
 //! values, hooks) and the [`ResolvedAgentProfile`] `resolve_for_agent` would answer for it, plus a prepare context.
-use orq_root_3::session_profiles::resolve::{ResolvedAgentProfile, ResolvedAgentSettings};
+use super::claude_testing::{FixtureLogger, entry, fields, hook, stdio_server, system_homes, write, write_skill_and_command};
+use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
+use orq_api_5::api_pkg::{McpTransport, SessionProfileAgentId};
+use orq_root_3::session_profiles::resolve::{ResolvedAgentProfile, ResolvedAgentSettings, ResolvedMcpServer, ResolvedPlugin};
 use orq_session_profiles_3::session_profiles::preparer::SessionProfilePrepareContext;
 use rt::Result;
+use rt::fs::{self, MkdirOptions};
+use rt::json;
+use rt::path::join;
+use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -62,11 +69,91 @@ pub struct GrokProfileFixture {
 impl GrokProfileFixture {
     /// A prepare context for `resolved` as it is now: the shared account key, the fixture's homes, a logger that fills `warnings`.
     pub fn context(&self, staging_dir: &str, prepared_dir: &str) -> SessionProfilePrepareContext {
-        todo!()
+        SessionProfilePrepareContext {
+            resolved: self.resolved.clone(),
+            agent: SessionProfileAgentId::Grok,
+            account_key: "shared".to_owned(),
+            account_home: None,
+            system_homes: AgentHomes { grok_home: self.global_home.clone(), ..system_homes(&self.home) },
+            staging_dir: staging_dir.to_owned(),
+            prepared_dir: prepared_dir.to_owned(),
+            previous_prepared_dir: None,
+            appdir: self.appdir.clone(),
+            cli_bin: None,
+            logger: Rc::new(FixtureLogger(self.warnings.clone())),
+            signal: None,
+        }
     }
 }
 
 /// Writes the fixture's files under `root`. Every setting a test does not override is [`FIXTURE_SETTINGS`]'s.
 pub async fn make_grok_profile_fixture(root: &str, settings: ResolvedAgentSettings) -> Result<GrokProfileFixture> {
-    todo!()
+    let home = join(&[root, "home"]);
+    let global_home = join(&[&home, ".grok"]);
+    write(&join(&[&global_home, "config.toml"]), GROK_FIXTURE_GLOBAL_CONFIG).await?;
+    fs::mkdir(&join(&[&global_home, "sessions"]), MkdirOptions { recursive: true, ..Default::default() }).await?;
+    write(&join(&[&global_home, "trusted_folders.toml"]), "").await?;
+    // ~/.claude/skills: a real entry, a symlinked one (Grok follows it) and a dangling link.
+    let claude_skills = join(&[&home, ".claude", "skills"]);
+    let linked = join(&[root, "shared-skills", "linked-one"]);
+    write(&join(&[&claude_skills, "real-one", "SKILL.md"]), "---\nname: real-one\n---\n").await?;
+    write(&join(&[&linked, "SKILL.md"]), "---\nname: linked-one\n---\n").await?;
+    fs::symlink(&linked, &join(&[&claude_skills, "linked-one"])).await?;
+    fs::symlink(&join(&[root, "gone"]), &join(&[&claude_skills, "dangling"])).await?;
+
+    let profile_dir = join(&[root, "profile"]);
+    let (skill, command) = write_skill_and_command(&profile_dir).await?;
+    let plugin_cache_dir = join(&[&profile_dir, "plugins", "pl1"]);
+    let manifest = json::stringify(&json!({ "name": "toolbox", "version": "1.2.0" }));
+    write(&join(&[&plugin_cache_dir, ".grok-plugin", "plugin.json"]), &format!("{manifest}\n")).await?;
+    let lint = "---\nname: lint\ndescription: Lint\n---\nLint.\n";
+    write(&join(&[&plugin_cache_dir, "skills", "lint", "SKILL.md"]), lint).await?;
+
+    let resolved = ResolvedAgentProfile {
+        profile_id: "p1".to_owned(),
+        revision: "4".to_owned(),
+        name: "Dev Kit".to_owned(),
+        agent: SessionProfileAgentId::Grok,
+        settings,
+        instructions: "Be brief.\n".to_owned(),
+        skills: vec![skill],
+        commands: vec![command],
+        mcp_servers: vec![
+            ResolvedMcpServer {
+                args: Some(vec!["--fast".to_owned()]),
+                env: entry("API_KEY", GROK_FIXTURE_SECRETS.env),
+                advanced: fields(json!({ "startup_timeout_sec": 20, "unknown_key": 1 })),
+                ..stdio_server("m1", "search", "search-mcp")
+            },
+            ResolvedMcpServer {
+                transport: McpTransport::Sse,
+                command: None,
+                url: Some("https://docs.example/sse".to_owned()),
+                headers: entry("Authorization", GROK_FIXTURE_SECRETS.header),
+                ..stdio_server("m2", "docs", "")
+            },
+            stdio_server("m3", "orquester", "fake"),
+        ],
+        hooks: vec![
+            hook("h1", "pre", "PreToolUse", Some("Bash"), "echo pre", Some(5.0)),
+            hook("h2", "stop", "Stop", None, "echo stop", None),
+        ],
+        plugins: vec![ResolvedPlugin {
+            id: "pl1".to_owned(),
+            name: "toolbox-item".to_owned(),
+            marketplace: Some("mkt".to_owned()),
+            version: None,
+            cache_dir: plugin_cache_dir.clone(),
+        }],
+        skipped: vec![],
+    };
+    Ok(GrokProfileFixture {
+        root: root.to_owned(),
+        home,
+        global_home,
+        appdir: join(&[root, "appdir"]),
+        resolved,
+        plugin_cache_dir,
+        warnings: Rc::default(),
+    })
 }
