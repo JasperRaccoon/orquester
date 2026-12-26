@@ -33,6 +33,7 @@ use rt::json::{Map, Value};
 use rt::stream::Readable;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::rc::Rc;
 
 rt::string_enum! {
@@ -475,12 +476,23 @@ impl DeviceHostRegistry {
 
     /// Add a host (in place of one with the same id).
     pub fn add(&self, host: Rc<dyn DeviceHost>) {
-        todo!()
+        let id = host.id().to_owned();
+        self.remove(&id);
+        let (events, changed) = (self.events.clone(), id.clone());
+        let subscription = host.on_change(Rc::new(move || {
+            events.emit(&changed);
+        }));
+        self.hosts.borrow_mut().insert(id.clone(), RegisteredHost { host, subscription });
+        self.events.emit(&id);
     }
 
     /// Forget a host (its factory disposes it).
     pub fn remove(&self, host_id: &str) {
-        todo!()
+        let Some(subscription) = self.hosts.borrow().get(host_id).map(|entry| entry.subscription.clone()) else { return };
+        subscription.off();
+        let removed = self.hosts.borrow_mut().shift_remove(host_id);
+        drop(removed);
+        self.events.emit(&host_id.to_owned());
     }
 
     pub fn get(&self, host_id: &str) -> Option<Rc<dyn DeviceHost>> {
@@ -489,7 +501,17 @@ impl DeviceHostRegistry {
 
     /// Every host, the local one first, then by id.
     pub fn list(&self) -> Vec<Rc<dyn DeviceHost>> {
-        todo!()
+        let mut hosts: Vec<Rc<dyn DeviceHost>> = self.hosts.borrow().values().map(|entry| entry.host.clone()).collect();
+        rt::sort::sort_by(&mut hosts, |a, b| {
+            if a.kind() == DeviceHostKind::Local {
+                Ordering::Less
+            } else if b.kind() == DeviceHostKind::Local {
+                Ordering::Greater
+            } else {
+                rt::intl::locale_compare(a.id(), b.id())
+            }
+        });
+        hosts
     }
 
     /// A host was added, removed or reported a change. `off()` on the answer unsubscribes.
@@ -498,11 +520,36 @@ impl DeviceHostRegistry {
     }
 
     pub fn clear(&self) {
-        todo!()
+        let ids: Vec<String> = self.hosts.borrow().keys().cloned().collect();
+        for id in ids {
+            self.remove(&id);
+        }
     }
 }
 
 /// A host as `devices.hosts` and the routes show it.
 pub fn device_host_summary(host: &dyn DeviceHost) -> DeviceHostSummary {
-    todo!()
+    let state = host.state();
+    let box_info = host.box_info();
+    let pool = host.pool();
+    let research = host.research();
+    let stream = host.stream_capabilities();
+    let problems = host.problems();
+    DeviceHostSummary {
+        id: host.id().to_owned(),
+        kind: host.kind(),
+        label: host.label().to_owned(),
+        platforms: host.platforms().to_vec(),
+        status: state.status,
+        status_detail: state.detail,
+        readiness: host.readiness(),
+        capacity: host.capacity(),
+        box_: box_info,
+        pool,
+        research: research.as_ref().map(|_| true),
+        notice: research.map(|research| research.notice),
+        stream,
+        machine_id: None,
+        problems: (!problems.is_empty()).then_some(problems),
+    }
 }

@@ -7,11 +7,13 @@
 //! and `/proc` reads for process liveness, CPU time, listening sockets and free memory. Paths are the executor's own (box paths
 //! for a box).
 use super::exec::{ExecFn, exec_file_fn};
-use super::procs::{ProcSource, ProcStat, TcpRow, list_proc_stats, read_cmdline, read_environ, read_mem_available, read_proc_stat};
+use super::procs::{ProcSource, ProcStat, TcpRow, list_proc_stats, parse_proc_net_tcp, read_cmdline, read_environ, read_mem_available, read_proc_stat, signal_group};
 use crate::devices::toolchain::download::{DownloadFn, download_pinned_fn};
 use async_trait::async_trait;
-use rt::process::Signal;
-use rt::{Env, LocalBoxFuture};
+use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
+use rt::net::{ServerOptions, create_server};
+use rt::process::{Signal, SpawnOptions, Stdio};
+use rt::{Env, Error, LocalBoxFuture, path as paths};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -64,12 +66,22 @@ pub trait DeviceExecutor: ProcSource {
 
 /// Whether nothing listens on 127.0.0.1:`port` now (local).
 pub async fn is_local_port_free(port: i64) -> bool {
-    todo!()
+    let Ok(port) = u16::try_from(port) else { return false };
+    let server = create_server(ServerOptions::default(), |_| {});
+    if server.listen((port, "127.0.0.1")).await.is_err() {
+        return false;
+    }
+    let _ = server.close().await;
+    true
 }
 
 /// A free port the OS picks (local).
 pub async fn pick_local_free_port() -> rt::Result<i64> {
-    todo!()
+    let server = create_server(ServerOptions::default(), |_| {});
+    server.listen((0, "127.0.0.1")).await?;
+    let port = i64::from(server.port());
+    let _ = server.close().await;
+    if port > 0 { Ok(port) } else { Err(Error::new("no free port")) }
 }
 
 /// A replacement of [`LocalExecutor`]'s `spawn_detached`: `(command, args, options)` → the pid.
@@ -117,37 +129,76 @@ impl DeviceExecutor for LocalExecutor {
         exec_file_fn()
     }
     async fn spawn_detached(&self, command: &str, args: &[String], options: DetachedSpawn) -> rt::Result<i64> {
-        todo!()
+        let mock = self.spawn_detached.borrow().clone();
+        if let Some(mock) = mock {
+            return mock(command.to_owned(), args.to_vec(), options).await;
+        }
+        let log = fs::sync::open_with_mode(&options.log_path, "a", 0o600)?;
+        let cwd = options.cwd.or_else(|| options.env.get("HOME").cloned());
+        let started = rt::process::spawn(
+            command,
+            args,
+            SpawnOptions { env: Some(options.env), cwd, detached: true, stdio: [Stdio::Ignore, Stdio::Fd(log), Stdio::Fd(log)].into(), ..Default::default() },
+        )
+        .and_then(|child| {
+            let pid = child.pid.ok_or_else(|| Error::new(format!("{command} did not start")))?;
+            child.on_error(|_| {});
+            child.unref();
+            Ok(pid)
+        });
+        fs::sync::close(log)?;
+        started
     }
     async fn read_text(&self, path: &str) -> rt::Result<Option<String>> {
-        todo!()
+        Ok(fs::read_file_to_string(path).await.ok())
     }
     async fn write_text(&self, path: &str, text: &str, mode: Option<u32>) -> rt::Result<()> {
-        todo!()
+        let dir = paths::dirname(path);
+        fs::mkdir(&dir, MkdirOptions::RECURSIVE).await?;
+        let temp = paths::join(&[&dir, &format!(".{}.tmp", &rt::crypto::random_uuid()[..8])]);
+        let written = async {
+            fs::write_file_with(&temp, text, WriteFileOptions::new().mode(i64::from(mode.unwrap_or(0o644)))).await?;
+            fs::rename(&temp, path).await
+        }
+        .await;
+        fs::rm(&temp, RmOptions::FORCE).await?;
+        written
     }
     async fn exists(&self, path: &str) -> rt::Result<bool> {
-        todo!()
+        Ok(fs::sync::exists(path))
     }
     async fn mkdir(&self, path: &str, mode: Option<u32>) -> rt::Result<()> {
-        todo!()
+        let options = match mode {
+            Some(mode) => MkdirOptions::RECURSIVE.mode(i64::from(mode)),
+            None => MkdirOptions::RECURSIVE,
+        };
+        fs::mkdir(path, options).await.map(drop)
     }
     async fn remove(&self, path: &str) -> rt::Result<()> {
-        todo!()
+        fs::rm(path, RmOptions::RECURSIVE_FORCE).await
     }
     async fn rename(&self, from: &str, to: &str) -> rt::Result<()> {
-        todo!()
+        fs::rename(from, to).await
     }
     async fn list(&self, path: &str) -> rt::Result<Vec<String>> {
-        todo!()
+        Ok(fs::readdir(path).await.unwrap_or_default())
     }
     async fn proc_stats(&self) -> rt::Result<Vec<ProcStat>> {
         Ok(list_proc_stats().await)
     }
     async fn signal(&self, pgid: Option<i64>, pid: i64, signal: Signal) -> rt::Result<bool> {
-        todo!()
+        // `pid` ≤ 1: the group only (never `kill(-1)` or `kill(0)`).
+        if pid > 1 {
+            return Ok(signal_group(pgid, pid, signal));
+        }
+        Ok(pgid.is_some_and(|group| group > 1 && signal_group(pgid, group, signal)))
     }
     async fn tcp_rows(&self) -> rt::Result<Vec<TcpRow>> {
-        todo!()
+        let mut rows = Vec::new();
+        for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
+            rows.extend(parse_proc_net_tcp(&fs::read_file_to_string(file).await.unwrap_or_default()));
+        }
+        Ok(rows)
     }
     async fn is_port_free(&self, port: i64) -> rt::Result<bool> {
         Ok(is_local_port_free(port).await)

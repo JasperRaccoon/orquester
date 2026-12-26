@@ -15,7 +15,12 @@
 //! Phase 2 ([`decide_pool`]) adds the wait queue, scale-up ahead of demand, warm minimums, caps and idle teardown; the service
 //! still asks [`choose_placement`] first for what the pool does not decide (a platform that is off, a host it can set up, a
 //! named host).
-use orq_api_5::api_pkg::{DeviceHostKind, DeviceHostStatus, DevicePlatform, DevicePoolWaitReason, DeviceReadinessCheck, DevicesSettings};
+use indexmap::{IndexMap, IndexSet};
+use orq_api_5::api_pkg::{
+    DEVICE_PLATFORMS, DeviceHostKind, DeviceHostStatus, DevicePlacementMode, DevicePlatform, DevicePoolSettings, DevicePoolWaitReason, DeviceReadinessCheck,
+    DeviceReadinessState, DevicesSettings,
+};
+use std::cmp::Ordering;
 
 /// A host as placement sees it.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,7 +64,84 @@ pub struct PlacementInput<'a> {
 
 /// Where one lease request goes now.
 pub fn choose_placement(input: PlacementInput<'_>) -> Placement {
-    todo!()
+    let PlacementInput { platform, settings, .. } = input;
+    if !platform_enabled(settings, platform) {
+        return Placement::Disabled;
+    }
+    let mode = settings.pool.placement;
+    let hosts: Vec<&PlacementHost> = input
+        .hosts
+        .iter()
+        .filter(|host| host.platforms.contains(&platform))
+        .filter(|host| match input.host_id {
+            Some(host_id) => host.id == host_id,
+            None => {
+                !host.research
+                    && match mode {
+                        DevicePlacementMode::PoolOnly => host.kind != DeviceHostKind::Local,
+                        DevicePlacementMode::LocalOnly => host.kind == DeviceHostKind::Local,
+                        DevicePlacementMode::PreferLocal => true,
+                    }
+            }
+        })
+        .collect();
+
+    if let Some(local) = hosts.iter().find(|host| host.kind == DeviceHostKind::Local && has_room(host)) {
+        return Placement::Host { host_id: local.id.clone() };
+    }
+    let mut fits: Vec<&PlacementHost> = hosts.iter().copied().filter(|host| host.kind != DeviceHostKind::Local && has_room(host)).collect();
+    rt::sort::sort_by(&mut fits, |a, b| {
+        ownership_rank(a.kind)
+            .cmp(&ownership_rank(b.kind))
+            .then_with(|| (a.total - a.used).cmp(&(b.total - b.used)))
+            .then_with(|| rt::intl::locale_compare(&a.id, &b.id))
+    });
+    if let Some(fit) = fits.first() {
+        return Placement::Host { host_id: fit.id.clone() };
+    }
+
+    if let Some(coming) = hosts.iter().find(|host| matches!(host.status, DeviceHostStatus::Starting | DeviceHostStatus::Installing)) {
+        return Placement::Wait { host_id: coming.id.clone() };
+    }
+    if let Some(fixable) = hosts.iter().find(|host| host.status == DeviceHostStatus::NeedsSetup && self_fixable(host)) {
+        return Placement::Setup { host_id: fixable.id.clone(), actions: missing_checks(fixable).filter_map(|check| check.fix_action_id.clone()).collect() };
+    }
+    if input.host_id.is_none() && input.can_provision && mode != DevicePlacementMode::LocalOnly {
+        return Placement::Provision { platform };
+    }
+
+    let full: Vec<String> = hosts.iter().filter(|host| host.status == DeviceHostStatus::Ready && host.used >= host.total).map(|host| host.id.clone()).collect();
+    if !full.is_empty() {
+        return Placement::Full { host_ids: full };
+    }
+    let broken = hosts.iter().find(|host| host.status != DeviceHostStatus::Disabled).or_else(|| hosts.first());
+    Placement::NotReady { host_id: broken.map(|host| host.id.clone()), missing: broken.map(|host| missing_checks(host).cloned().collect()).unwrap_or_default() }
+}
+
+const fn platform_enabled(settings: &DevicesSettings, platform: DevicePlatform) -> bool {
+    match platform {
+        DevicePlatform::Android => settings.android.enabled,
+        DevicePlatform::Ios => settings.ios.enabled,
+    }
+}
+
+/// Own machines (paired, free to use) are placed on before rented boxes, which bill by the hour.
+const fn ownership_rank(kind: DeviceHostKind) -> u8 {
+    match kind {
+        DeviceHostKind::Local => 0,
+        DeviceHostKind::Byo => 1,
+        DeviceHostKind::Box => 2,
+    }
+}
+
+fn has_room(host: &PlacementHost) -> bool {
+    host.status == DeviceHostStatus::Ready && !host.draining && host.used < host.total
+}
+fn missing_checks(host: &PlacementHost) -> impl Iterator<Item = &DeviceReadinessCheck> {
+    host.checks.iter().filter(|check| check.state != DeviceReadinessState::Ok)
+}
+fn self_fixable(host: &PlacementHost) -> bool {
+    missing_checks(host).next().is_some() && missing_checks(host).all(|check| check.fix_action_id.is_some() && check.state != DeviceReadinessState::Working)
 }
 
 // Phase 2: the pool scheduler (phase 2 spec goals 3, 4, 5, 8, 10; §4)
@@ -312,15 +394,411 @@ pub const EPSILON: f64 = 1e-9;
 
 /// The capacity a host may use: Android never above the hard cap.
 pub fn host_cap(platform: DevicePlatform, total: i64) -> i64 {
-    todo!()
+    match platform {
+        DevicePlatform::Android => total.min(ANDROID_HOST_HARD_CAP),
+        DevicePlatform::Ios => total,
+    }
 }
 
 /// Devices one new host runs: the learned capacity of the provider + size, else the default.
 pub fn planned_capacity(platform: DevicePlatform, settings: &DevicesSettings, learned: &[PoolLearnedCapacity], provider: Option<&str>, size: Option<&str>) -> i64 {
-    todo!()
+    let hit = match (provider.filter(|provider| !provider.is_empty()), size.filter(|size| !size.is_empty())) {
+        (Some(provider), Some(size)) => learned.iter().find(|entry| entry.platform == platform.as_str() && entry.provider == provider && entry.size == size),
+        _ => None,
+    };
+    let fallback = match platform {
+        DevicePlatform::Android => DEFAULT_ANDROID_POOL_CAPACITY,
+        DevicePlatform::Ios => settings.ios.max_simulators_per_host,
+    };
+    host_cap(platform, hit.map_or(fallback, |entry| entry.capacity)).max(1)
+}
+
+const fn min_warm_hosts(pool: &DevicePoolSettings, platform: DevicePlatform) -> i64 {
+    match platform {
+        DevicePlatform::Android => pool.min_warm_hosts.android,
+        DevicePlatform::Ios => pool.min_warm_hosts.ios,
+    }
+}
+
+fn is_starting(host: &PoolHost) -> bool {
+    host.pending || matches!(host.status, DeviceHostStatus::Starting | DeviceHostStatus::Installing)
+}
+
+/// Ready for a lease now (a pending rental never is).
+fn is_ready(host: &PoolHost) -> bool {
+    host.status == DeviceHostStatus::Ready && !host.pending
+}
+
+/// The worst case of one rental: its $/h over its whole lifetime.
+fn worst_case_usd(offer: &PoolRentalOffer) -> f64 {
+    (offer.hourly_usd.unwrap_or(0.0) * offer.lifetime_minutes as f64) / 60.0
+}
+
+impl PoolInput<'_> {
+    fn in_scope(&self, host: &PoolHost, platform: DevicePlatform) -> bool {
+        host.platforms.contains(&platform)
+            && !host.research
+            && match self.settings.pool.placement {
+                DevicePlacementMode::PoolOnly => host.kind != DeviceHostKind::Local,
+                DevicePlacementMode::LocalOnly => host.kind == DeviceHostKind::Local,
+                DevicePlacementMode::PreferLocal => true,
+            }
+    }
+    fn slots_of(&self, host: &PoolHost, platform: DevicePlatform) -> i64 {
+        let total = if host.total > 0 {
+            host.total
+        } else if is_starting(host) {
+            planned_capacity(platform, self.settings, self.learned, host.provider.as_deref(), host.size.as_deref())
+        } else {
+            0
+        };
+        (host_cap(platform, total) - host.used).max(0)
+    }
+    fn eta(&self, host: &PoolHost, platform: DevicePlatform) -> i64 {
+        rt::num::round_i64((host.started_at.unwrap_or(self.now) + host_start_seconds(platform) * 1000 - self.now) as f64 / 1000.0).max(0)
+    }
+    /// Since when the host has been idle, as far as known.
+    fn idle_from(&self, host: &PoolHost) -> i64 {
+        host.idle_since.or(host.started_at).unwrap_or(self.now)
+    }
+    fn offer_of(&self, platform: DevicePlatform) -> Option<&PoolRentalOffer> {
+        if self.settings.pool.placement == DevicePlacementMode::LocalOnly { None } else { self.offers.get(platform) }
+    }
+}
+
+/// Slots left per host this round.
+struct Slots<'a> {
+    input: &'a PoolInput<'a>,
+    /// Ready hosts, now.
+    free: IndexMap<&'a str, i64>,
+    /// Starting ones, later.
+    future: IndexMap<&'a str, i64>,
+    /// Hosts this decision gave a request to (not idle).
+    busy: IndexSet<&'a str>,
+}
+impl<'a> Slots<'a> {
+    fn room(&mut self, host: &'a PoolHost, platform: DevicePlatform) -> i64 {
+        let input = self.input;
+        *self.free.entry(&host.id).or_insert_with(|| if is_ready(host) { input.slots_of(host, platform) } else { 0 })
+    }
+    fn future_room(&mut self, host: &'a PoolHost, platform: DevicePlatform) -> i64 {
+        let input = self.input;
+        *self.future.entry(&host.id).or_insert_with(|| input.slots_of(host, platform))
+    }
+}
+
+/// New hosts planned for a platform, and their slots left after the demand they take.
+#[derive(Clone, Copy, Default)]
+struct Planned {
+    hosts: i64,
+    spare: i64,
+}
+
+/// The rentals decided so far, against the caps.
+struct Rentals<'a> {
+    pool: &'a DevicePoolSettings,
+    month_spent_usd: f64,
+    host_count: i64,
+    hourly: f64,
+    planned_worst_usd: f64,
+    planned: IndexMap<DevicePlatform, Planned>,
+    per_host_capacity: PoolPerHostCapacity,
+    scale_up: Vec<PoolScaleUp>,
+}
+impl Rentals<'_> {
+    /// The factory's own standing approval (its spend rules: e.g. "Rent Mac hosts without asking" within `ios.monthlyCapUsd`), or
+    /// the pool's ("Rent device hosts without asking" within `pool.monthlyCapUsd`).
+    fn standing(&self, offer: &PoolRentalOffer) -> bool {
+        offer.pre_approved
+            || (offer.hourly_usd.is_some()
+                && self.pool.rent_without_asking
+                && self.month_spent_usd + self.planned_worst_usd + worst_case_usd(offer) <= self.pool.monthly_cap_usd + EPSILON)
+    }
+    /// What blocks one more rental (a hard cap), or `None`.
+    fn cap_block(&self, offer: &PoolRentalOffer) -> Option<Blocked> {
+        if self.host_count + 1 > self.pool.max_hosts {
+            return Some(Blocked::Capacity);
+        }
+        if self.hourly + offer.hourly_usd.unwrap_or(0.0) > self.pool.max_hourly_usd + EPSILON {
+            return Some(Blocked::Budget);
+        }
+        None
+    }
+    fn planned(&self, platform: DevicePlatform) -> Planned {
+        self.planned.get(&platform).copied().unwrap_or_default()
+    }
+    fn rent(&mut self, platform: DevicePlatform, offer: &PoolRentalOffer, reason: PoolScaleUpReason, approved_by: PoolApproval, request_ids: Vec<String>) {
+        self.host_count += 1;
+        self.hourly += offer.hourly_usd.unwrap_or(0.0);
+        self.planned_worst_usd += worst_case_usd(offer);
+        let plan = self.planned(platform);
+        let spare = plan.spare + self.per_host_capacity.get(platform) - request_ids.len() as i64;
+        self.planned.insert(platform, Planned { hosts: plan.hosts + 1, spare });
+        match self.scale_up.last_mut() {
+            Some(last)
+                if approved_by == PoolApproval::Standing && last.platform == platform && last.reason == reason && last.approved_by == PoolApproval::Standing =>
+            {
+                last.count += 1;
+                last.request_ids.extend(request_ids);
+            }
+            _ => self.scale_up.push(PoolScaleUp { platform, count: 1, reason, approved_by, request_ids, hourly_usd: offer.hourly_usd }),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Blocked {
+    Capacity,
+    Budget,
+    Approval,
 }
 
 /// What the pool does now: placements, waits, rentals, teardowns and refusals.
 pub fn decide_pool(input: PoolInput<'_>) -> PoolDecision {
-    todo!()
+    let input = &input;
+    let (settings, now) = (input.settings, input.now);
+    let pool = &settings.pool;
+    let mode = pool.placement;
+    let host_wait_ms = input.host_wait_seconds.unwrap_or(DEFAULT_HOST_WAIT_SECONDS) * 1000;
+    let mut decision = PoolDecision::default();
+    for &platform in DEVICE_PLATFORMS {
+        let offer = input.offers.get(platform);
+        let capacity = planned_capacity(platform, settings, input.learned, offer.map(|offer| offer.provider.as_str()), offer.map(|offer| offer.size.as_str()));
+        decision.per_host_capacity.set(platform, capacity);
+    }
+    let mut slots = Slots { input, free: IndexMap::new(), future: IndexMap::new(), busy: IndexSet::new() };
+
+    // Placement
+    let mut unmet: IndexMap<DevicePlatform, Vec<&PoolRequest>> = IndexMap::new();
+    let mut requests: Vec<&PoolRequest> = input.requests.iter().collect();
+    rt::sort::sort_by(&mut requests, |a, b| a.requested_at.cmp(&b.requested_at).then_with(|| rt::intl::locale_compare(&a.id, &b.id)));
+    for request in requests {
+        let platform = request.platform;
+        if !platform_enabled(settings, platform) {
+            decision.failures.push(PoolFailure { request_id: request.id.clone(), code: PoolFailureCode::Disabled });
+            continue;
+        }
+        let hosts: Vec<&PoolHost> = input.hosts.iter().filter(|host| input.in_scope(host, platform) && !host.draining).collect();
+        let local = if mode == DevicePlacementMode::PoolOnly {
+            None
+        } else {
+            hosts.iter().copied().find(|host| host.kind == DeviceHostKind::Local && slots.room(host, platform) > 0)
+        };
+        let fit = local.or_else(|| {
+            let mut fits: Vec<(&PoolHost, i64)> = Vec::new();
+            for host in hosts.iter().copied().filter(|host| host.kind != DeviceHostKind::Local) {
+                let room = slots.room(host, platform);
+                if room > 0 {
+                    fits.push((host, room));
+                }
+            }
+            first_by(fits, |(a, room_a), (b, room_b)| {
+                ownership_rank(a.kind).cmp(&ownership_rank(b.kind)).then_with(|| room_a.cmp(room_b)).then_with(|| rt::intl::locale_compare(&a.id, &b.id))
+            })
+            .map(|(host, _)| host)
+        });
+        if let Some(host) = fit {
+            let left = slots.room(host, platform) - 1;
+            slots.free.insert(&host.id, left);
+            slots.busy.insert(&host.id);
+            decision.placements.push(PoolPlacement { request_id: request.id.clone(), host_id: host.id.clone() });
+            continue;
+        }
+        let mut starting: Vec<&PoolHost> = Vec::new();
+        for host in hosts.into_iter().filter(|host| is_starting(host)) {
+            if slots.future_room(host, platform) > 0 {
+                starting.push(host);
+            }
+        }
+        let coming = first_by(starting, |a, b| input.eta(a, platform).cmp(&input.eta(b, platform)).then_with(|| rt::intl::locale_compare(&a.id, &b.id)));
+        if let Some(coming) = coming {
+            let left = slots.future_room(coming, platform) - 1;
+            slots.future.insert(&coming.id, left);
+            slots.busy.insert(&coming.id);
+            if now - request.requested_at >= host_wait_ms {
+                decision.failures.push(PoolFailure { request_id: request.id.clone(), code: PoolFailureCode::DeviceCapacity });
+                continue;
+            }
+            decision.queue.push(PoolQueued {
+                request_id: request.id.clone(),
+                reason: DevicePoolWaitReason::HostStarting,
+                host_id: (!coming.pending).then(|| coming.id.clone()),
+                eta_seconds: Some(input.eta(coming, platform)),
+                deadline_at: request.requested_at + host_wait_ms,
+            });
+            continue;
+        }
+        unmet.entry(platform).or_default().push(request);
+    }
+
+    // Scale up
+    let pool_hosts: Vec<&PoolHost> = input.hosts.iter().filter(|host| host.kind == DeviceHostKind::Box).collect();
+    let mut rentals = Rentals {
+        pool,
+        month_spent_usd: input.month_spent_usd,
+        host_count: pool_hosts.len() as i64,
+        hourly: pool_hosts.iter().fold(0.0, |sum, host| sum + host.hourly_usd.unwrap_or(0.0)),
+        planned_worst_usd: 0.0,
+        planned: IndexMap::new(),
+        per_host_capacity: decision.per_host_capacity,
+        scale_up: Vec::new(),
+    };
+
+    for &platform in DEVICE_PLATFORMS {
+        let mut remaining = unmet.get(&platform).cloned().unwrap_or_default();
+        if remaining.is_empty() {
+            continue;
+        }
+        let offer = input.offer_of(platform);
+        let per = decision.per_host_capacity.get(platform) as usize;
+        let mut blocked = if offer.is_some() { None } else { Some(Blocked::Capacity) };
+        while let Some(offer) = offer
+            && !remaining.is_empty()
+        {
+            if let Some(cap) = rentals.cap_block(offer) {
+                blocked = Some(cap);
+                break;
+            }
+            let (group, approved_by) = if rentals.standing(offer) {
+                (remaining.iter().copied().take(per).collect::<Vec<_>>(), PoolApproval::Standing)
+            } else {
+                // One approved card rents one host; the host then serves whoever is next in line too.
+                let Some(approver) = remaining.iter().copied().find(|request| request.rental_approved) else {
+                    blocked = Some(Blocked::Approval);
+                    break;
+                };
+                let others = remaining.iter().copied().filter(|request| !std::ptr::eq(*request, approver));
+                (std::iter::once(approver).chain(others).take(per).collect(), PoolApproval::Request)
+            };
+            rentals.rent(platform, offer, PoolScaleUpReason::Demand, approved_by, group.iter().map(|request| request.id.clone()).collect());
+            for request in &group {
+                decision.queue.push(PoolQueued {
+                    request_id: request.id.clone(),
+                    reason: DevicePoolWaitReason::HostStarting,
+                    host_id: None,
+                    eta_seconds: Some(host_start_seconds(platform)),
+                    deadline_at: request.requested_at + host_wait_ms,
+                });
+            }
+            remaining.retain(|request| !group.iter().any(|taken| std::ptr::eq(*taken, *request)));
+        }
+        // What is left waits for a release (or fails).
+        let could_free = input.hosts.iter().any(|host| {
+            input.in_scope(host, platform)
+                && !host.draining
+                && (host.status == DeviceHostStatus::Ready || is_starting(host))
+                && (host.used > 0 || is_starting(host))
+        });
+        for request in remaining {
+            if blocked == Some(Blocked::Approval) {
+                decision.failures.push(PoolFailure { request_id: request.id.clone(), code: PoolFailureCode::Approval });
+                continue;
+            }
+            let budget = blocked == Some(Blocked::Budget);
+            let deadline_at = request.requested_at + pool.capacity_wait_seconds * 1000;
+            if now >= deadline_at || !could_free {
+                let code = if budget { PoolFailureCode::Budget } else { PoolFailureCode::DeviceCapacity };
+                decision.failures.push(PoolFailure { request_id: request.id.clone(), code });
+                continue;
+            }
+            let reason = if budget { DevicePoolWaitReason::Budget } else { DevicePoolWaitReason::Capacity };
+            decision.queue.push(PoolQueued { request_id: request.id.clone(), reason, host_id: None, eta_seconds: None, deadline_at });
+        }
+    }
+
+    // Ahead of demand: headroom while in use, and the warm minimum (standing approval only).
+    for &platform in DEVICE_PLATFORMS {
+        let Some(offer) = input.offer_of(platform).filter(|_| platform_enabled(settings, platform)) else { continue };
+        let mine: Vec<&PoolHost> = pool_hosts
+            .iter()
+            .copied()
+            .filter(|host| host.platforms.contains(&platform) && !host.draining && (host.status == DeviceHostStatus::Ready || is_starting(host)))
+            .collect();
+        let plan = rentals.planned(platform);
+        let up = mine.len() as i64 + plan.hosts;
+        let in_use = plan.hosts > 0 || mine.iter().any(|host| host.used > 0 || slots.busy.contains(host.id.as_str()));
+        let spare = plan.spare
+            + mine
+                .iter()
+                .map(|host| {
+                    let left = if is_ready(host) { &slots.free } else { &slots.future };
+                    left.get(host.id.as_str()).copied().unwrap_or_else(|| input.slots_of(host, platform))
+                })
+                .sum::<i64>();
+        // ceil(perHostCapacity / 4)
+        let headroom = ((decision.per_host_capacity.get(platform) + 3) / 4).max(1);
+        let want_warm = (min_warm_hosts(pool, platform) - up).max(0);
+        let want_headroom = i64::from(in_use && spare < headroom);
+        for index in 0..want_warm.max(want_headroom) {
+            if rentals.cap_block(offer).is_some() || !rentals.standing(offer) {
+                break;
+            }
+            let reason = if index < want_warm { PoolScaleUpReason::Warm } else { PoolScaleUpReason::Headroom };
+            rentals.rent(platform, offer, reason, PoolApproval::Standing, Vec::new());
+        }
+    }
+
+    // Scale down
+    let mut gone: IndexSet<&str> = IndexSet::new();
+    let unused = |host: &PoolHost| host.used == 0 && !slots.busy.contains(host.id.as_str());
+    for host in &pool_hosts {
+        if host.destroyable && !host.pending && host.draining && unused(host) {
+            decision.scale_down.push(PoolScaleDown { host_id: host.id.clone(), reason: PoolScaleDownReason::Drained });
+            gone.insert(&host.id);
+        }
+    }
+    let idle_ms = pool.idle_teardown_minutes * 60_000;
+    for host in &pool_hosts {
+        // Not ready, not on its way either, and not its factory's to clean up.
+        let settled = matches!(
+            host.status,
+            DeviceHostStatus::Ready | DeviceHostStatus::Starting | DeviceHostStatus::Installing | DeviceHostStatus::Failed | DeviceHostStatus::Stopping
+        );
+        if host.destroyable && !host.pending && !gone.contains(host.id.as_str()) && !settled && unused(host) && now - input.idle_from(host) >= idle_ms {
+            decision.scale_down.push(PoolScaleDown { host_id: host.id.clone(), reason: PoolScaleDownReason::Idle });
+            gone.insert(&host.id);
+        }
+    }
+    for &platform in DEVICE_PLATFORMS {
+        let keep = if mode == DevicePlacementMode::LocalOnly { 0 } else { min_warm_hosts(pool, platform) };
+        let up: Vec<&PoolHost> = pool_hosts
+            .iter()
+            .copied()
+            .filter(|host| {
+                host.platforms.contains(&platform)
+                    && !host.draining
+                    && !gone.contains(host.id.as_str())
+                    && (host.status == DeviceHostStatus::Ready || is_starting(host))
+            })
+            .collect();
+        let mut count = up.len() as i64 + rentals.planned(platform).hosts;
+        let mut idle: Vec<&PoolHost> = up.iter().copied().filter(|host| is_ready(host) && unused(host)).collect();
+        rt::sort::sort_by(&mut idle, |a, b| input.idle_from(a).cmp(&input.idle_from(b)).then_with(|| rt::intl::locale_compare(&a.id, &b.id)));
+        for host in idle {
+            if gone.contains(host.id.as_str()) {
+                continue;
+            }
+            if host.destroyable && now - input.idle_from(host) >= idle_ms && count > keep {
+                decision.scale_down.push(PoolScaleDown { host_id: host.id.clone(), reason: PoolScaleDownReason::Idle });
+                gone.insert(&host.id);
+                count -= 1;
+            } else if !decision.warm_host_ids.contains(&host.id)
+                && (decision.warm_host_ids.iter().filter(|id| up.iter().any(|entry| entry.id == **id)).count() as i64) < keep
+            {
+                decision.warm_host_ids.push(host.id.clone());
+            }
+        }
+    }
+    decision.scale_up = rentals.scale_up;
+    decision
 }
+
+/// `list.sort(compare)[0]`.
+fn first_by<T>(mut list: Vec<T>, compare: impl FnMut(&T, &T) -> Ordering) -> Option<T> {
+    rt::sort::sort_by(&mut list, compare);
+    list.into_iter().next()
+}
+
+#[cfg(test)]
+#[path = "pool_test.rs"]
+mod pool_test;

@@ -9,10 +9,13 @@
 //!
 //! Regenerate a lock after a version bump (`tool-versions.json`): in an empty dir with the package.json below,
 //! `npm install --package-lock-only --ignore-scripts`.
-use super::download::{DownloadFn, PinnedDownload};
-use crate::devices::android::exec::ExecFn;
-use rt::Env;
+use super::download::{DownloadFn, DownloadOptions, PinnedDownload, sha256_file};
+use super::lock::with_lock;
+use crate::devices::android::exec::{ExecFn, ExecOptions, ExecResult, last_line};
 use rt::abort::AbortSignal;
+use rt::fs::{self, MkdirOptions, RmOptions};
+use rt::path::{dirname, join};
+use rt::{Env, Error, json};
 use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -75,12 +78,16 @@ fn read_lock(dir: &str) -> Option<ToolLock> {
 
 /// Whether a lock pins exactly these top-level `(name, version)`s.
 pub fn lock_pins(lock: &ToolLock, pins: &[(&str, &str)]) -> bool {
-    todo!()
+    let (Ok(pkg), Ok(locked)) = (json::parse(&lock.package_json), json::parse(&lock.package_lock)) else { return false };
+    pins.iter().all(|(name, version)| {
+        json::get_str(&pkg, &["dependencies", name]) == Some(version) && json::get_str(&locked, &["packages", &format!("node_modules/{name}"), "version"]) == Some(version)
+    })
 }
 
 /// The shipped lock of `name@version`, or `None` when this build ships none for that version.
 pub fn tool_lock(name: &str, version: &str) -> Option<ToolLock> {
-    todo!()
+    let lock = if rt::re!(r"^[a-z0-9-]+$").test(name) { read_lock(name) } else { None };
+    lock.filter(|lock| lock_pins(lock, &[(name, version)]))
 }
 
 /// Both pinned tools in one npm prefix (a box's tools dir: what the device-tools cache holds).
@@ -129,7 +136,16 @@ pub fn scrcpy_jar_path(hub_dir: &str) -> String {
 
 /// Installed: the sentinel and the entry module exist (and the hub has its jar).
 pub fn is_tool_installed(root: &str, name: &str, version: &str) -> bool {
-    todo!()
+    let dir = tool_dir(root, name, version);
+    if !fs::sync::exists(&join(&[&dir, INSTALL_SENTINEL])) || ToolEntry::of(name).is_some_and(|entry| !fs::sync::exists(&join(&[&dir, entry.entry]))) {
+        return false;
+    }
+    name != "expo-device-hub" || fs::sync::exists(&scrcpy_jar_path(&dir))
+}
+
+/// Why a program failed: its last output line, else its exit code.
+fn failure(result: &ExecResult) -> String {
+    Some(last_line(result)).filter(|line| !line.is_empty()).unwrap_or_else(|| format!("exit {}", result.exit_code))
 }
 
 /// What an install needs. The functions that use a part of it in TS (`Pick<NpmInstallDeps, …>`) take it whole or by field.
@@ -148,26 +164,138 @@ pub struct NpmInstallDeps {
 
 /// Copy the verified scrcpy-server jar into a hub install (downloaded once into `downloads`).
 pub async fn seed_scrcpy_server(hub_dir: &str, download: &DownloadFn, downloads: &str, signal: &AbortSignal) -> rt::Result<()> {
-    todo!()
+    let pinned = SCRCPY_SERVER.download;
+    let cached = join(&[downloads, SCRCPY_SERVER.file_name]);
+    download(pinned.clone(), cached.clone(), DownloadOptions { signal: signal.clone(), on_progress: None }).await?;
+    if sha256_file(&cached).await.is_none_or(|digest| digest != pinned.sha256) {
+        return Err(Error::new("The scrcpy-server download does not match its pinned checksum."));
+    }
+    let target = scrcpy_jar_path(hub_dir);
+    fs::mkdir(&dirname(&target), MkdirOptions::RECURSIVE).await?;
+    fs::copy_file(&cached, &target, 0).await
 }
 
 /// Install `name@version` under `root` unless it is installed; resolves its dir. `on_line` gets npm's output lines.
 pub async fn install_npm_tool(root: &str, name: &str, version: &str, deps: &NpmInstallDeps, signal: &AbortSignal, on_line: Option<Rc<dyn Fn(&str)>>) -> rt::Result<String> {
-    todo!()
+    let dir = tool_dir(root, name, version);
+    fs::mkdir(root, MkdirOptions::RECURSIVE.mode(0o700)).await?;
+    with_lock(&join(&[root, &format!(".{name}.lock")]), signal, async || {
+        if is_tool_installed(root, name, version) {
+            return Ok(dir);
+        }
+        // Installed except the jar (a hub from before pre-seeding, or the jar was removed): repair in place.
+        if name == "expo-device-hub" && fs::sync::exists(&join(&[&dir, INSTALL_SENTINEL])) {
+            seed_scrcpy_server(&dir, &deps.download, &deps.downloads, signal).await?;
+            if is_tool_installed(root, name, version) {
+                return Ok(dir);
+            }
+        }
+        let lock = tool_lock(name, version).ok_or_else(|| Error::new(format!("This build ships no lockfile for {name}@{version}.")))?;
+        let staging = join(&[root, &format!(".staging-{name}@{version}-{}", &rt::crypto::random_uuid()[..8])]);
+        fs::mkdir(&staging, MkdirOptions::RECURSIVE).await?;
+        let installed = async {
+            fs::write_file(&join(&[&staging, "package.json"]), &lock.package_json).await?;
+            fs::write_file(&join(&[&staging, "package-lock.json"]), &lock.package_lock).await?;
+            let args = std::iter::once(deps.npm_cli.as_str()).chain(NPM_CI_ARGS.iter().copied()).chain(["--prefix", &staging]).map(String::from).collect();
+            let options = ExecOptions {
+                env: Some(deps.env.clone()),
+                cwd: Some(staging.clone()),
+                signal: Some(signal.clone()),
+                timeout_ms: Some(15 * 60_000),
+                on_line: on_line.clone(),
+                ..Default::default()
+            };
+            let result = (deps.exec)(deps.node_path.clone(), args, options).await?;
+            signal.throw_if_aborted()?;
+            if result.exit_code != 0 {
+                return Err(Error::new(format!("npm could not install {name}@{version}: {}", failure(&result))));
+            }
+            if let Some(entry) = ToolEntry::of(name).filter(|entry| !fs::sync::exists(&join(&[&staging, entry.entry]))) {
+                return Err(Error::new(format!("{name}@{version} installed without {}.", entry.entry)));
+            }
+            run_native_prebuilds(&staging, &deps.exec, &deps.node_path, &deps.env, signal, on_line.clone()).await?;
+            if name == "expo-device-hub" {
+                seed_scrcpy_server(&staging, &deps.download, &deps.downloads, signal).await?;
+            }
+            #[derive(serde::Serialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Sentinel<'a> {
+                name: &'a str,
+                version: &'a str,
+                installed_at: String,
+            }
+            let sentinel = Sentinel { name, version, installed_at: rt::date::now_iso() };
+            fs::write_file(&join(&[&staging, INSTALL_SENTINEL]), format!("{}\n", json::stringify(&sentinel))).await?;
+            fs::rm(&dir, RmOptions::RECURSIVE_FORCE).await?;
+            fs::rename(&staging, &dir).await
+        }
+        .await;
+        fs::rm(&staging, RmOptions::RECURSIVE_FORCE).await?;
+        installed?;
+        let _ = prune_tool_versions(root, name, version).await;
+        Ok(dir)
+    })
+    .await
 }
 
 /// The explicit build steps of [`NATIVE_PREBUILDS`] present in `prefix` (best effort: a failure is reported, not thrown).
 pub async fn run_native_prebuilds(prefix: &str, exec: &ExecFn, node_path: &str, env: &Env, signal: &AbortSignal, on_line: Option<Rc<dyn Fn(&str)>>) -> rt::Result<()> {
-    todo!()
+    for (pkg, step) in NATIVE_PREBUILDS {
+        let dir = join(&[prefix, pkg]);
+        let script = join(&[prefix, step.script]);
+        if !fs::sync::exists(&join(&[&dir, "package.json"])) || !fs::sync::exists(&script) {
+            continue;
+        }
+        let args = std::iter::once(script.as_str()).chain(step.args.iter().copied()).map(String::from).collect();
+        let options = ExecOptions { env: Some(env.clone()), cwd: Some(dir), signal: Some(signal.clone()), timeout_ms: Some(5 * 60_000), on_line: on_line.clone(), ..Default::default() };
+        let result = exec(node_path.to_owned(), args, options).await?;
+        if result.exit_code != 0
+            && let Some(on_line) = &on_line
+        {
+            on_line(&format!(
+                "warning: the prebuilt binary of {} was not installed ({}); the hub fetches it when WebRTC is first used.",
+                pkg.replacen("node_modules/", "", 1),
+                failure(&result)
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Remove every `<name>@*` except `current` and the most recently installed other one; staging leftovers go too. The entry names
 /// removed.
 pub async fn prune_tool_versions(root: &str, name: &str, current: &str) -> rt::Result<Vec<String>> {
-    todo!()
+    let entries = fs::readdir(root).await.unwrap_or_default();
+    let prefix = format!("{name}@");
+    let mut others: Vec<(String, f64)> = Vec::new();
+    let mut removed = Vec::new();
+    for entry in entries {
+        if entry.starts_with(&format!(".staging-{prefix}")) {
+            fs::rm(&join(&[root, &entry]), RmOptions::RECURSIVE_FORCE).await?;
+            removed.push(entry);
+            continue;
+        }
+        if !entry.starts_with(&prefix) || entry == format!("{prefix}{current}") {
+            continue;
+        }
+        let installed_at = fs::stat(&join(&[root, &entry, INSTALL_SENTINEL])).await.map_or(0.0, |sentinel| sentinel.mtime_ms());
+        others.push((entry, installed_at));
+    }
+    rt::sort::sort_by_num(&mut others, |a, b| b.1 - a.1);
+    let keep = others.iter().position(|(_, installed_at)| *installed_at > 0.0);
+    for (at, (entry, _)) in others.into_iter().enumerate() {
+        if Some(at) == keep {
+            continue;
+        }
+        fs::rm(&join(&[root, &entry]), RmOptions::RECURSIVE_FORCE).await?;
+        removed.push(entry);
+    }
+    Ok(removed)
 }
 
 /// npm's CLI next to the daemon's node (`<prefix>/lib/node_modules/npm/bin/npm-cli.js`).
 pub fn find_npm_cli(node_path: &str) -> Option<String> {
-    todo!()
+    let bin = dirname(node_path);
+    let prefix = dirname(&bin);
+    [join(&[&prefix, "lib", "node_modules", "npm", "bin", "npm-cli.js"]), join(&[&bin, "node_modules", "npm", "bin", "npm-cli.js"])].into_iter().find(|candidate| fs::sync::exists(candidate))
 }

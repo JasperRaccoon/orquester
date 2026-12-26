@@ -36,5 +36,10 @@ pub struct LocalCapacity {
 
 /// The capacity from the settings, the free memory and the threads.
 pub fn local_capacity(input: &CapacityInput) -> LocalCapacity {
-    todo!()
+    let reserved = input.reserved_bytes.unwrap_or(HOST_RESERVED_BYTES);
+    let per_emulator = input.emulator_bytes.unwrap_or(EMULATOR_BYTES);
+    let room_now = input.mem_available_bytes.map_or(f64::INFINITY, |available| ((available as f64 - reserved) / per_emulator).floor());
+    let by_memory = input.running as f64 + rt::num::max(0.0, room_now);
+    let total = rt::num::max(0.0, rt::num::min(input.max_local_devices as f64, by_memory));
+    LocalCapacity { total: total as i64, active: input.threads.div_euclid(THREADS_PER_ACTIVE).max(1) }
 }

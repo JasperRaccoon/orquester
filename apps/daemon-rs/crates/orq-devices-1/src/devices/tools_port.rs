@@ -1,6 +1,7 @@
 //! Port of apps/daemon/src/devices/tools-port.ts: what the `devices` MCP tools reach through `DaemonApi` (devices spec §9), the
 //! device service's agent-facing operations, always for ONE chat: the calling agent's, taken from its principal by the injected
 //! `DaemonApi` (never from arguments).
+use super::errors::{DeviceError, devices_disabled};
 use super::host::{DeviceImageMimeType, DeviceRentalQuote};
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{DeviceActionEntry, DeviceActionInput, DeviceHostSummary, DeviceLeaseSummary, DevicePlatform, DevicePortForward, DeviceProfile};
@@ -223,5 +224,16 @@ where
     F: FnOnce(Rc<dyn DeviceToolsPort>, String, AbortSignal) -> Fut,
     Fut: Future<Output = rt::Result<T>>,
 {
-    todo!()
+    let Some(port) = port else { return Err(DeviceToolRefusal { code: "DEVICES_DISABLED".into(), message: devices_disabled().message }) };
+    let Some(CallerPrincipal::Agent(principal)) = opts.and_then(|opts| opts.principal.as_ref()) else {
+        return Err(DeviceToolRefusal { code: "PERMISSION_DENIED".into(), message: "The device tools are for agent chats only.".into() });
+    };
+    let signal = opts.and_then(|opts| opts.signal.clone()).unwrap_or_else(AbortSignal::never);
+    run(port, principal.thread_id.clone(), signal).await.map_err(|error| {
+        if let Some(refusal) = error.downcast_ref::<DeviceError>() {
+            return DeviceToolRefusal { code: refusal.code.as_str().to_owned(), message: refusal.message.clone() };
+        }
+        rt::console::error(&format!("[devices] a device tool failed {error:?}"));
+        DeviceToolRefusal { code: "INTERNAL".into(), message: "The device operation failed.".into() }
+    })
 }

@@ -7,6 +7,7 @@
 use super::avd_tuning::{self, TuneAvdOptions};
 use super::emulator::EMULATOR_GPU_MODE;
 use indexmap::IndexMap;
+use rt::num;
 use orq_api_5::api_pkg::{DeviceProfile, DeviceScreen};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -59,7 +60,12 @@ pub static AVD_HARDWARE: LazyLock<IndexMap<&'static str, AvdHardware>> = LazyLoc
 
 /// A profile's hardware (by its `id`): the table's, else its `avd_device` at 720×1280 @320.
 pub fn avd_hardware(profile: &DeviceProfile) -> AvdHardware {
-    todo!()
+    AVD_HARDWARE.get(profile.id.as_str()).cloned().unwrap_or_else(|| AvdHardware {
+        device: profile.avd_device.clone().unwrap_or_else(|| "pixel_9".into()),
+        width: 720,
+        height: 1280,
+        density: 320,
+    })
 }
 
 /// The AVD's name (the panel matches `orq-galaxy-…` names to the Samsung models).
@@ -69,12 +75,22 @@ pub fn avd_name(profile_id: &str) -> String {
 
 /// The screen a lease reports: dp and the pixel scale.
 pub fn avd_screen(hardware: &AvdHardware) -> DeviceScreen {
-    todo!()
+    let scale = hardware.density as f64 / 160.0;
+    DeviceScreen { width: num::round(hardware.width as f64 / scale), height: num::round(hardware.height as f64 / scale), scale }
 }
 
 /// Hash of what makes an AVD and its snapshot: a change makes both again.
 pub fn avd_config_hash(profile_id: &str, hardware: &AvdHardware, system_image: &str) -> String {
-    todo!()
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Identity<'a> {
+        v: i64,
+        profile_id: &'a str,
+        hardware: &'a AvdHardware,
+        system_image: &'a str,
+    }
+    let identity = Identity { v: AVD_CONFIG_VERSION, profile_id, hardware, system_image };
+    rt::crypto::sha256_hex(rt::json::stringify(&identity))[..16].to_owned()
 }
 
 /// The options of [`patch_avd_config`].

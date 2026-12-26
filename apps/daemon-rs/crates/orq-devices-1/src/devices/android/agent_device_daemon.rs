@@ -4,11 +4,14 @@
 //! `<AGENT_DEVICE_STATE_DIR>/daemon.json` (0600: port and token); this writes the `--config` file (0600, `daemonBaseUrl` +
 //! `daemonAuthToken`) the agent-device runner passes on every call, so the token never appears in argv. A restarted daemon reuses a
 //! healthy agent-device daemon; a dead one is started again on the next check.
-use super::exec::ExecFn;
+use super::exec::{ExecFn, ExecOptions, last_line};
 use super::executor::{DeviceExecutor, local_executor};
 use rt::abort::AbortSignal;
 use rt::console::Logger;
-use rt::{Env, LocalBoxFuture, Promise};
+use rt::fetch::RequestInit;
+use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
+use rt::path::{dirname, join};
+use rt::{Env, Error, LocalBoxFuture, Promise, json, num};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -45,15 +48,25 @@ pub struct AgentDeviceDaemonDeps {
 
 /// `daemon.json` → the endpoint (HTTP mode: `httpPort`).
 pub fn parse_daemon_info(text: &str) -> Option<AgentDeviceEndpoint> {
-    todo!()
+    let info = json::parse(text).ok()?;
+    let port = json::get_num(&info, &["httpPort"]).filter(|port| num::is_integer(*port) && *port > 0.0)?;
+    let token = json::get_str(&info, &["token"]).filter(|token| !token.is_empty())?;
+    Some(AgentDeviceEndpoint { base_url: format!("http://127.0.0.1:{}", num::to_string(port)), token: token.to_owned() })
 }
 
 /// The `--config` file's content.
 pub fn agent_device_config(endpoint: &AgentDeviceEndpoint) -> String {
-    todo!()
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Config<'a> {
+        daemon_base_url: &'a str,
+        daemon_auth_token: &'a str,
+    }
+    format!("{}\n", json::stringify_pretty(&Config { daemon_base_url: &endpoint.base_url, daemon_auth_token: &endpoint.token }, 2))
 }
 
 /// The base URL a daemon's port is reached at.
+#[derive(Clone)]
 struct Reached {
     port: i64,
     base_url: String,
@@ -87,12 +100,29 @@ impl AgentDeviceDaemon {
     /// Reuse a healthy daemon or start one; writes the config file. It starts now; concurrent calls share one run (and the first
     /// one's signal).
     pub fn ensure(self: &Rc<Self>, signal: Option<&AbortSignal>) -> Promise<rt::Result<()>> {
-        todo!()
+        if let Some(starting) = self.starting.borrow().clone() {
+            return starting;
+        }
+        let (this, signal) = (self.clone(), signal.cloned());
+        let starting = rt::spawn(async move {
+            let result = this.do_ensure(signal).await;
+            this.starting.replace(None);
+            result
+        });
+        if !starting.is_settled() {
+            self.starting.replace(Some(starting.clone()));
+        }
+        starting
     }
 
     /// Whether the known daemon still answers; forgets it when not.
     pub async fn check(&self) -> bool {
-        todo!()
+        let Some(endpoint) = self.endpoint.borrow().clone() else { return false };
+        if self.healthy(&endpoint).await {
+            return true;
+        }
+        self.endpoint.replace(None);
+        false
     }
 
     /// Forget the daemon without stopping it (a box link dropped; the next `ensure` finds it again).
@@ -103,6 +133,83 @@ impl AgentDeviceDaemon {
 
     /// `agent-device daemon stop` for this state dir; the config file goes.
     pub async fn stop(&self) -> rt::Result<()> {
-        todo!()
+        self.forget();
+        if let Some(entry) = (self.deps.entry)() {
+            let args = [entry.as_str(), "daemon", "stop", "--state-dir", &self.deps.state_dir].map(String::from).into();
+            let options = ExecOptions { env: Some(self.deps.env.clone()), timeout_ms: Some(15_000), ..Default::default() };
+            let _ = (self.deps.exec)(self.deps.node_path.clone(), args, options).await;
+        }
+        fs::rm(&self.deps.config_path, RmOptions::FORCE).await
+    }
+
+    fn failed(&self, message: String) -> Error {
+        self.last_error.replace(Some(message.clone()));
+        Error::new(message)
+    }
+
+    async fn do_ensure(&self, signal: Option<AbortSignal>) -> rt::Result<()> {
+        if let Some(existing) = self.read_info().await?
+            && self.healthy(&existing).await
+        {
+            return self.publish(existing).await;
+        }
+        let Some(entry) = (self.deps.entry)() else { return Err(self.failed("agent-device is not installed.".into())) };
+        self.x.mkdir(&self.deps.state_dir, Some(0o700)).await?;
+        let options = ExecOptions { env: Some(self.deps.env.clone()), timeout_ms: Some(90_000), signal, ..Default::default() };
+        let result = (self.deps.exec)(self.deps.node_path.clone(), vec![entry, "devices".into(), "--json".into()], options).await?;
+        if let Some(started) = self.read_info().await?
+            && self.healthy(&started).await
+        {
+            let ready = format!("[devices] agent-device daemon ready ({})", started.base_url);
+            self.publish(started).await?;
+            self.deps.logger.info(&ready);
+            return Ok(());
+        }
+        let mut why = last_line(&result);
+        if why.is_empty() {
+            why = format!("exit {}", result.exit_code);
+        }
+        Err(self.failed(format!("agent-device did not start: {why}")))
+    }
+
+    async fn publish(&self, endpoint: AgentDeviceEndpoint) -> rt::Result<()> {
+        let path = &self.deps.config_path;
+        let content = agent_device_config(&endpoint);
+        let current = fs::read_file_to_string(path).await.unwrap_or_default();
+        if current != content {
+            fs::mkdir(&dirname(path), MkdirOptions::RECURSIVE.mode(0o700)).await?;
+            let temp = format!("{path}.{}.tmp", &rt::crypto::random_uuid()[..8]);
+            fs::write_file_with(&temp, content, WriteFileOptions::new().mode(0o600)).await?;
+            fs::rename(&temp, path).await?;
+        }
+        self.endpoint.replace(Some(endpoint));
+        self.last_error.replace(None);
+        Ok(())
+    }
+
+    /// `daemon.json` where it runs, its port mapped to how this daemon reaches it.
+    async fn read_info(&self) -> rt::Result<Option<AgentDeviceEndpoint>> {
+        let text = self.x.read_text(&join(&[&self.deps.state_dir, "daemon.json"])).await?;
+        let info = parse_daemon_info(&text.unwrap_or_default());
+        let (Some(info), Some(endpoint)) = (&info, &self.deps.endpoint) else { return Ok(info) };
+        // As TS reads it back: "" (0) for port 80, http's own.
+        let port = num::number(rt::url::Url::parse(&info.base_url)?.port()) as i64;
+        let known = self.reached.borrow().clone().filter(|reached| reached.port == port);
+        let base_url = match known {
+            Some(reached) => reached.base_url,
+            None => {
+                let base_url = endpoint(port).await?;
+                self.reached.replace(Some(Reached { port, base_url: base_url.clone() }));
+                base_url
+            }
+        };
+        Ok(Some(AgentDeviceEndpoint { base_url, token: info.token.clone() }))
+    }
+
+    async fn healthy(&self, endpoint: &AgentDeviceEndpoint) -> bool {
+        let init = RequestInit { signal: Some(AbortSignal::timeout(2_000)), ..Default::default() };
+        let Ok(response) = rt::fetch(format!("{}/health", endpoint.base_url), init).await else { return false };
+        let _ = response.bytes().await;
+        response.ok()
     }
 }
