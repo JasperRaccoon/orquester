@@ -26,7 +26,17 @@ pub struct CooldownSubject {
 ///     ("opencode:provider:anthropic"), so one provider's 429 never cools another provider's entries. A model with no prefix is keyed
 ///     by the model itself.
 pub fn cooldown_subject(ref_id: &str, model: &str, account_id: &str) -> CooldownSubject {
-    todo!()
+    match account_family_of(ref_id) {
+        Some(family) => CooldownSubject { family: family.as_str().to_owned(), account: account_id.to_owned() },
+        None => CooldownSubject { family: ref_id.to_owned(), account: accountless_provider(model) },
+    }
+}
+
+fn accountless_provider(model: &str) -> String {
+    match model.split_once('/') {
+        Some((provider, _)) if !provider.is_empty() => format!("provider:{provider}"),
+        _ => format!("model:{model}"),
+    }
 }
 
 /// `<family>:<account_id>`.

@@ -4,8 +4,8 @@
 //! sleeps. `drive(work)` runs a scenario to its end by flushing pending promise work and, whenever everything is waiting on a timer,
 //! jumping to the next one.
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer};
-use rt::Promise;
 use rt::date::Date;
+use rt::{Deferred, Promise};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -22,8 +22,15 @@ pub async fn flush_async() {
 
 /// `flushAsync(rounds)`.
 pub async fn flush_async_rounds(rounds: usize) {
-    todo!()
+    for _ in 0..rounds {
+        // A `setImmediate` runs once every continuation of a continuation has; here each takes a step of its own.
+        rt::promise::after_microtasks(STEPS_PER_ROUND).await;
+        rt::promise::tick().await;
+    }
 }
+
+/// How long a chain of continuations one round runs to its end.
+const STEPS_PER_ROUND: usize = 32;
 
 /// [`FakeClock::drive_with`]'s limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +51,7 @@ impl Default for DriveOptions {
 pub struct FakeClock {
     ms: Cell<i64>,
     seq: Cell<u64>,
-    /// Behind an `Rc`: a timer's `cancel` outlives the borrow of the clock.
+    /// Shared with each timer's `cancel`.
     timers: Rc<RefCell<Vec<FakeTimer>>>,
 }
 
@@ -62,12 +69,29 @@ impl FakeClock {
 
     /// Resolves after `ms` of fake time, counted from this call.
     pub fn sleep(&self, ms: i64) -> Promise<()> {
-        todo!()
+        let done = Deferred::new();
+        let promise = done.promise();
+        self.set_timeout(
+            Box::new(move || {
+                done.resolve(());
+            }),
+            ms,
+        );
+        promise
     }
 
     /// Moves time forward by `ms`, firing every timer that falls due, in order.
     pub async fn advance(&self, ms: i64) {
-        todo!()
+        let target = self.ms.get() + ms;
+        loop {
+            flush_async().await;
+            if self.next_timer_at().is_none_or(|at| at > target) {
+                break;
+            }
+            self.fire_next();
+        }
+        self.ms.set(self.ms.get().max(target));
+        flush_async().await;
     }
 
     /// Starts `work` and runs until it settles: flush, and when nothing is left but timers, jump to the next one. Panics (TS throws)
@@ -79,7 +103,40 @@ impl FakeClock {
 
     /// [`FakeClock::drive`] with other limits.
     pub async fn drive_with<T: Clone + 'static>(&self, work: impl Future<Output = T> + 'static, opts: DriveOptions) -> T {
-        todo!()
+        let work = rt::spawn(work);
+        let start = self.ms.get();
+        for step in 0.. {
+            flush_async().await;
+            if let Some(value) = work.peek() {
+                return value;
+            }
+            let Some(next) = self.next_timer_at() else {
+                panic!("FakeClock.drive: the scenario is stuck — nothing pending and no timer left");
+            };
+            if step >= opts.max_steps || next - start > opts.max_ms {
+                break;
+            }
+            self.fire_next();
+        }
+        panic!("FakeClock.drive: gave up (too many steps or too much fake time)");
+    }
+
+    /// When the next timer falls due (`nextTimer()?.at`).
+    pub fn next_timer_at(&self) -> Option<i64> {
+        self.timers.borrow().iter().map(|timer| timer.at).min()
+    }
+
+    /// Jumps to the next timer (the oldest of those due at once) and runs it.
+    fn fire_next(&self) {
+        let next = {
+            let mut timers = self.timers.borrow_mut();
+            let next = (0..timers.len()).min_by_key(|&i| (timers[i].at, timers[i].id));
+            next.map(|i| timers.remove(i))
+        };
+        if let Some(next) = next {
+            self.ms.set(self.ms.get().max(next.at));
+            (next.f)();
+        }
     }
 }
 
@@ -88,6 +145,18 @@ impl Clock for FakeClock {
         Date::from_ms(self.ms.get())
     }
     fn set_timeout(&self, f: Box<dyn FnOnce()>, ms: i64) -> ClockTimer {
-        todo!()
+        let id = self.seq.get() + 1;
+        self.seq.set(id);
+        self.timers.borrow_mut().push(FakeTimer { id, at: self.ms.get() + ms.max(0), f });
+        let timers = Rc::downgrade(&self.timers);
+        ClockTimer::new(move || {
+            // Dropped outside the borrow: what the callback holds may cancel another timer.
+            let cancelled = timers.upgrade().and_then(|timers| {
+                let mut timers = timers.borrow_mut();
+                let at = timers.iter().position(|timer| timer.id == id)?;
+                Some(timers.remove(at))
+            });
+            drop(cancelled);
+        })
     }
 }

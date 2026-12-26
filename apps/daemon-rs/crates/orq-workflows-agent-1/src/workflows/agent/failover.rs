@@ -19,13 +19,17 @@
 //!
 //! At most 12 hops (`WORKFLOW_LIMITS.max_agent_hops`, the initial one included); an account is tried at most once unless its cooldown
 //! expired meanwhile. A hop never spends a `retry`.
-use super::families::account_family_of;
-use indexmap::IndexMap;
-use orq_api_5::api_pkg::{AccountSelectionDecision, AccountSkip, AgentHop};
+use super::cooldowns::{CooldownInput, build_cooldown};
+use super::families::{account_family_of, cooldown_key, cooldown_subject};
+use super::select::{BurntWindowInput, SelectAccountInput, burnt_window_reset_at, format_duration, select_account};
+use indexmap::{IndexMap, IndexSet};
+use orq_api_5::api_pkg::{
+    AccountSelectionChoice, AccountSelectionDecision, AccountSkip, AgentFailureReason, AgentHop, AgentHopVia, SYSTEM_ACCOUNT_ID, WORKFLOW_LIMITS,
+};
 use orq_config_3::config_pkg::{AccountCooldown, AccountCooldownReason, AgentChainEntry, AgentModelOption};
 use orq_workflows_1::workflows::contracts::{AccountsReader, Clock, CooldownStore, UsageReader};
-use rt::Result;
-use rt::date::Date;
+use rt::date::{self, Date};
+use rt::{Result, json, str16};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -84,9 +88,41 @@ pub fn empty_memory() -> FailoverMemory {
     FailoverMemory { strikes: Some(IndexMap::new()), ..FailoverMemory::default() }
 }
 
+/// Keys the next selection must pass over: unusable ones, and tried ones still cooling down.
+fn excluded_keys(memory: &FailoverMemory, now: Date) -> IndexSet<String> {
+    let mut out: IndexSet<String> = memory.unusable.iter().cloned().collect();
+    let now_ms = now.get_time();
+    for (key, until) in &memory.tried {
+        let t = date::parse(until);
+        if !t.is_finite() || t > now_ms {
+            out.insert(key.clone());
+        }
+    }
+    out
+}
+
+fn candidate_from_choice(choice: &AccountSelectionChoice) -> AgentCandidate {
+    let subject = cooldown_subject(&choice.agent, &choice.model, &choice.account_id);
+    AgentCandidate {
+        chain_index: choice.chain_index,
+        agent: choice.agent.clone(),
+        model: choice.model.clone(),
+        options: choice.options.clone().unwrap_or_default(),
+        account_id: choice.account_id.clone(),
+        account_label: json::non_empty(choice.account_label.as_deref()).map(str::to_owned),
+        family: subject.family,
+        cooldown_account: Some(subject.account),
+    }
+}
+
+/// The account part of the candidate's key.
+fn cooldown_account_of(candidate: &AgentCandidate) -> &str {
+    candidate.cooldown_account.as_deref().unwrap_or(&candidate.account_id)
+}
+
 /// The key of the candidate's cooldowns and exclusions (`cooldown_key`).
 pub fn candidate_key(candidate: &AgentCandidate) -> String {
-    todo!()
+    cooldown_key(&candidate.family, cooldown_account_of(candidate))
 }
 
 /// Does this candidate run under a managed account (so an in-session switch means anything)?
@@ -115,7 +151,56 @@ pub async fn cool_down(
     candidate: &AgentCandidate,
     failure: AccountFailure,
 ) -> Result<AccountCooldown> {
-    todo!()
+    let now = deps.clock.now();
+    // The usage snapshot describes managed accounts and a family's system login only: an accountless launch (OpenCode) has no row of
+    // its own.
+    let usage_reset_at = match account_family_of(&candidate.agent) {
+        Some(family) if failure.reason == AccountCooldownReason::UsageLimit => burnt_window_reset_at(BurntWindowInput {
+            usage: &deps.usage.snapshot(),
+            family: family.as_str(),
+            account_id: &candidate.account_id,
+            now,
+            has_managed_accounts: None,
+        }),
+        _ => None,
+    };
+    let key = candidate_key(candidate);
+    let strikes = memory.borrow().strikes.as_ref().and_then(|strikes| strikes.get(&key).copied()).unwrap_or(0);
+    let detail = failure.message.as_deref().map(|message| str16::slice(message, 0, 500));
+    let cooldown = build_cooldown(CooldownInput {
+        resets_at: failure.resets_at.as_deref(),
+        usage_reset_at: usage_reset_at.as_deref(),
+        now,
+        reason: failure.reason,
+        strikes: Some(strikes),
+        detail: detail.as_deref(),
+    });
+    {
+        let mut memory = memory.borrow_mut();
+        memory.tried.insert(key.clone(), cooldown.until.clone());
+        memory.strikes.get_or_insert_default().insert(key.clone(), strikes + 1);
+        if failure.reason == AccountCooldownReason::Auth && !memory.unusable.contains(&key) {
+            memory.unusable.push(key);
+        }
+    }
+    deps.cooldowns.set(&candidate.family, cooldown_account_of(candidate), cooldown.clone()).await?;
+    Ok(cooldown)
+}
+
+/// Selection over the live readers, for one chain entry.
+fn select_entry(deps: &FailoverDeps, chain: &[AgentChainEntry], memory: &RefCell<FailoverMemory>, index: usize) -> AccountSelectionDecision {
+    let now = deps.clock.now();
+    let (usage, accounts, cooldowns) = (deps.usage.snapshot(), deps.accounts.list(), deps.cooldowns.list());
+    let exclude = excluded_keys(&memory.borrow(), now);
+    select_account(SelectAccountInput {
+        chain,
+        usage: &usage,
+        accounts: &accounts,
+        cooldowns: &cooldowns,
+        now,
+        exclude: Some(&exclude),
+        only_chain_index: Some(index),
+    })
 }
 
 rt::string_enum! {
@@ -158,14 +243,87 @@ pub async fn pick_candidate(
     from: usize,
     check: impl AsyncFn(AgentCandidate) -> Result<CandidateCheck>,
 ) -> Result<PickResult> {
-    todo!()
+    let mut skipped: Vec<AccountSkip> = Vec::new();
+    let mut fallen_from: IndexSet<&str> = IndexSet::new();
+    let mut earliest: Option<i64> = None;
+    let mut usage_as_of: Option<String> = None;
+    let with_extra = |skipped: &[AccountSkip]| -> Vec<AccountSkip> { memory.borrow().extra_skips.iter().chain(skipped).cloned().collect() };
+    for (index, entry) in chain.iter().enumerate().skip(from) {
+        if memory.borrow().bad_chains.contains(&index) {
+            continue;
+        }
+        for _ in 0..64 {
+            let decision = select_entry(deps, chain, memory, index);
+            if let Some(as_of) = json::non_empty(decision.usage_as_of.as_deref())
+                && usage_as_of.as_deref().is_none_or(|newest| date::parse(as_of) > date::parse(newest))
+            {
+                usage_as_of = Some(as_of.to_owned());
+            }
+            let Some(chosen) = &decision.chosen else {
+                skipped.extend(decision.skipped);
+                if let Some(t) = decision.earliest_reset_at.as_deref().and_then(date::parse_ms) {
+                    earliest = Some(earliest.map_or(t, |earliest| earliest.min(t)));
+                }
+                fallen_from.insert(&entry.agent);
+                break;
+            };
+            let candidate = candidate_from_choice(chosen);
+            let checked = match check(candidate.clone()).await? {
+                CandidateCheck::Ok(checked) => checked,
+                CandidateCheck::Refused { scope, skip } => {
+                    let mut memory = memory.borrow_mut();
+                    memory.extra_skips.push(skip);
+                    if scope == CandidateScope::Chain {
+                        memory.bad_chains.push(index);
+                        fallen_from.insert(&entry.agent);
+                        break;
+                    }
+                    let key = candidate_key(&candidate);
+                    if !memory.unusable.contains(&key) {
+                        memory.unusable.push(key);
+                    }
+                    continue;
+                }
+            };
+            let fallback = if fallen_from.is_empty() {
+                String::new()
+            } else {
+                let from = fallen_from.iter().copied().collect::<Vec<_>>().join(", ");
+                format!(" — fallback to {} (chain entry {}): no eligible account for {from}", candidate.agent, index + 1)
+            };
+            let mut choice = chosen.clone();
+            choice.model = checked.model.clone();
+            if !checked.options.is_empty() {
+                choice.options = Some(checked.options.clone());
+            }
+            let decision = AccountSelectionDecision {
+                chosen: Some(choice),
+                reason: format!("{}{fallback}", decision.reason),
+                usage_as_of: decision.usage_as_of.or(usage_as_of).filter(|as_of| !as_of.is_empty()),
+                skipped: with_extra(&skipped).into_iter().chain(decision.skipped).collect(),
+                earliest_reset_at: None,
+            };
+            return Ok(PickResult::Chosen { candidate: checked, decision });
+        }
+    }
+    let now = deps.clock.now().get_time() as i64;
+    let frees_up = earliest.map_or(String::new(), |earliest| format!(" — the earliest frees up in {}", format_duration(earliest - now)));
+    Ok(PickResult::None {
+        decision: AccountSelectionDecision {
+            chosen: None,
+            reason: format!("No eligible account left in the chain{frees_up}."),
+            usage_as_of,
+            skipped: with_extra(&skipped),
+            earliest_reset_at: earliest.map(date::iso),
+        },
+    })
 }
 
 /// The hop cap (§5.4): a block runs on at most this many hops, the initial one included. A hop that RESUMES after a wait for a reset
 /// (`via: "resumed"`) is not counted: it is the same work going on once the quota refilled, and `whenAllBurnt: "wait-for-reset"` bounds
 /// those by `maxWaitHours` already.
 pub fn hop_cap_reached(hops: &[AgentHop]) -> bool {
-    todo!()
+    hops.iter().filter(|hop| hop.via != AgentHopVia::Resumed).count() >= WORKFLOW_LIMITS.max_agent_hops
 }
 
 /// What [`reset_wait_until`] counts from.
@@ -179,10 +337,31 @@ pub struct ResetWaitInput {
 /// `whenAllBurnt: "wait-for-reset"`: until when to wait, or `None` when the earliest reset is unknown or beyond `max_wait_hours` counted
 /// from the block's first wait.
 pub fn reset_wait_until(decision: &AccountSelectionDecision, input: ResetWaitInput) -> Option<Date> {
-    todo!()
+    let earliest = decision.earliest_reset_at.as_deref().map_or(f64::NAN, date::parse);
+    if !earliest.is_finite() {
+        return None;
+    }
+    let limit = input.first_wait_at.get_time() + input.max_wait_hours * 60.0 * 60_000.0;
+    if earliest > limit {
+        return None;
+    }
+    // A reset already past (a stale reading): look again shortly rather than spin.
+    Some(Date::new(earliest.max(input.now.get_time() + 1_000.0)))
 }
 
 /// The hops of an `all_burnt` error, joined: "claude/therealeduard465 → usage limit (resets 22:40)".
 pub fn describe_hops(hops: &[AgentHop]) -> String {
-    todo!()
+    let line = |hop: &AgentHop| {
+        let account = match &hop.account_label {
+            Some(label) => label,
+            None if hop.account_id == SYSTEM_ACCOUNT_ID => "system",
+            None => &hop.account_id,
+        };
+        let who = format!("{}/{account}", hop.agent);
+        let Some(reason) = hop.reason else { return who };
+        let why = if reason == AgentFailureReason::Auth { "sign-in failed" } else { "usage limit" };
+        let resets = json::non_empty(hop.resets_at.as_deref()).map_or(String::new(), |at| format!(" (resets {at})"));
+        format!("{who} → {why}{resets}")
+    };
+    hops.iter().map(line).collect::<Vec<_>>().join(" → ")
 }
