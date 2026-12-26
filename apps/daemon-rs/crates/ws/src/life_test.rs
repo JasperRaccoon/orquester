@@ -155,3 +155,27 @@ fn over_tls() {
     });
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Node 24 with ws 8.21: thirteen `close(callback)` of one server warn at the eleventh, once.
+#[test]
+fn closing_over_and_over_warns_of_the_listeners() {
+    rt::runtime::run_test(false, async {
+        let warnings = Rc::new(RefCell::new(Vec::new()));
+        let heard = warnings.clone();
+        let listening = rt::process::on_warning(move |warning| heard.borrow_mut().push(warning.to_string()));
+        let close = |times: usize| async move {
+            let wss = WebSocketServer::new(ServerOptions { no_server: true, ..Default::default() }).unwrap();
+            let closed: Vec<_> = (0..times).map(|_| wss.close()).collect();
+            for closed in closed {
+                closed.await.unwrap();
+            }
+        };
+        close(10).await;
+        assert_eq!(*warnings.borrow(), Vec::<String>::new());
+        close(13).await;
+        listening.off();
+        let warning = "MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 11 close listeners added to [WebSocketServer]. \
+                       MaxListeners is 10. Use emitter.setMaxListeners() to increase limit";
+        assert_eq!(*warnings.borrow(), [warning]);
+    });
+}

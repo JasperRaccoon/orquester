@@ -99,7 +99,11 @@ struct Inner {
     on_listening: Emitter<()>,
     on_error: Emitter<Error>,
     on_close: Emitter<()>,
+    /// [`WebSocketServer::warn_of_close_listeners`] spoke.
+    warned: Cell<bool>,
 }
+/// `EventEmitter.defaultMaxListeners`.
+const MAX_LISTENERS: usize = 10;
 /// `WebSocketServer`. Clones are the same server.
 #[derive(Clone)]
 pub struct WebSocketServer(Rc<Inner>);
@@ -163,6 +167,7 @@ impl WebSocketServer {
             on_listening: Emitter::new(),
             on_error: Emitter::new(),
             on_close: Emitter::new(),
+            warned: Cell::new(false),
         }));
         let server = this.0.server.borrow().clone();
         if let Some(server) = server {
@@ -235,7 +240,24 @@ impl WebSocketServer {
     }
     /// `on("close")`.
     pub fn on_close(&self, f: impl Fn() + 'static) -> Subscription {
-        self.0.on_close.on(move |()| f())
+        let on = self.0.on_close.on(move |()| f());
+        self.warn_of_close_listeners();
+        on
+    }
+    /// Node's word on more than ten listeners of one event: a `close()` called again and again adds one each time. Said once, until all
+    /// but one are gone.
+    fn warn_of_close_listeners(&self) {
+        let count = self.0.on_close.listener_count();
+        if count <= 2 {
+            self.0.warned.set(false);
+        }
+        if count > MAX_LISTENERS && !self.0.warned.replace(true) {
+            let message = format!(
+                "Possible EventEmitter memory leak detected. {count} close listeners added to [WebSocketServer]. MaxListeners is {MAX_LISTENERS}. \
+                 Use emitter.setMaxListeners() to increase limit"
+            );
+            rt::process::emit_warning(&message, "MaxListenersExceededWarning");
+        }
     }
 
     /// `close(callback)`: takes no more upgrades. The clients stay, and it waits for them to close: `terminate()` or
@@ -247,6 +269,7 @@ impl WebSocketServer {
         i.on_close.once(move |()| {
             done.resolve(if state == State::Closed { Err(Error::new("The server is not running")) } else { Ok(()) });
         });
+        self.warn_of_close_listeners();
         match state {
             State::Closing => return d.promise(),
             State::Closed => self.close_soon(),
