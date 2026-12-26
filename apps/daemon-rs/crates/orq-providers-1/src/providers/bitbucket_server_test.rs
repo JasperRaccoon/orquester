@@ -93,6 +93,21 @@ async fn an_ssh_only_instance_yields_repo_rows() {
     assert_eq!(rows, [("ssh://git@bb.corp.com:7999/PRJ/repo.git", None, "PRJ/repo")]);
 }
 
+/// Not in TS: `values` is spread as it comes, so a string is no failure (an object is), and `null` is an empty page.
+#[rt::test]
+async fn odd_values_read_as_in_js() {
+    let values = Rc::new(RefCell::new(Value::Null));
+    let answer = values.clone();
+    let _guard = stub(move || (json!({ "isLastPage": true, "values": *answer.borrow() }), ().into()));
+    for odd in [json!(null), json!(""), json!("no")] {
+        values.replace(odd);
+        assert_eq!(BITBUCKET_SERVER_PROVIDER.list_repos(&creds("fake")).await.unwrap(), []);
+    }
+    values.replace(json!({}));
+    let error = BITBUCKET_SERVER_PROVIDER.list_repos(&creds("fake")).await.unwrap_err();
+    assert_eq!(error.message(), "Spread syntax requires ...iterable[Symbol.iterator] to be a function");
+}
+
 /// ssh:// URLs parse against the baseUrl host when sshHost was never resolved
 #[test]
 fn ssh_urls_parse_against_the_base_url_host() {

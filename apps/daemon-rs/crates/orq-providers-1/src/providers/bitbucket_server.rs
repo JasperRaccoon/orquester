@@ -204,6 +204,8 @@ async fn dc_all(creds: &ProviderCreds, path: &str) -> rt::Result<Vec<Value>> {
         match page.get_mut("values").map(Value::take) {
             None | Some(Value::Null) => {}
             Some(Value::Array(values)) => out.extend(values),
+            // Spread like any iterable, one character at a time: rows with nothing in them.
+            Some(Value::String(text)) => out.extend(text.chars().map(|c| Value::from(c.to_string()))),
             Some(_) => return Err(rt::Error::type_error("Spread syntax requires ...iterable[Symbol.iterator] to be a function")),
         }
         let next = page.get("nextPageStart").filter(|next| !next.is_null());
