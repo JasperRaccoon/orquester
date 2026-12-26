@@ -27,7 +27,8 @@ const isFloat = (type, key) => FLOATS.has(key) || (type === "McpElicitationNumbe
 // Elicitation field schemas are told apart by their shape alone, so these are read strictly.
 const strict = t => /^McpElicitation/.test(t) && !["McpElicitationSchema", "McpElicitationObjectType"].includes(t);
 // The adapter passes these on as they came, with whatever a newer CLI put in them.
-const EXTRA = new Set(["v2/FileUpdateChange", "v2/PatchChangeKind", "v2/CommandAction", "v2/AsyncUserInputQuestion", "v2/McpToolCallResult", "v2/WebSearchAction"]);
+const EXTRA = new Set(["v2/FileUpdateChange", "v2/PatchChangeKind", "v2/CommandAction", "v2/AsyncUserInputQuestion", "v2/McpToolCallResult", "v2/WebSearchAction",
+  "Tool", "ResourceContent"]); // what an MCP app is given
 // Unions whose members the adapter hands around by themselves (`Extract<ThreadItem, {type: …}>`): a struct per member.
 const MEMBER_STRUCTS = new Set(["v2/ThreadItem"]);
 
@@ -175,9 +176,9 @@ function generate(rel) {
         throw new Error(`${rel}: ${name}: a union member of kind ${K[u.kind]}`);
       };
       const names = n.types.map(nameOf);
-      const plain = names.every(v => v === "String" || v === "Number"), open = name === "McpElicitationPrimitiveSchema";
-      n.types.map(unparen).forEach((t, i) => { if (ts.isTypeLiteralNode(t)) struct(name + names[i], [...t.members], `/// The \`${name}\` with a \`${snake(names[i])}\`.\n`, "", false, true); });
-      const body = n.types.map((t, i) => ts.isTypeLiteralNode(unparen(t)) ? `    ${names[i]}(${name + names[i]}),\n` : `    ${names[i]}(${typeOf(t, name, names[i], name + names[i])}),\n`).join("") + (open ? `    /// A field schema of another shape, as it came.\n    Unrecognized(${value()}),\n` : "");
+      const plain = names.every(v => v === "String" || v === "Number"), open = ["McpElicitationPrimitiveSchema", "ResourceContent"].includes(name);
+      n.types.map(unparen).forEach((t, i) => { if (ts.isTypeLiteralNode(t)) struct(name + names[i], [...t.members], `/// The \`${name}\` with a \`${snake(names[i])}\`.\n`, "", EXTRA.has(key), true); });
+      const body = n.types.map((t, i) => ts.isTypeLiteralNode(unparen(t)) ? `    ${names[i]}(${name + names[i]}),\n` : `    ${names[i]}(${typeOf(t, name, names[i], name + names[i])}),\n`).join("") + (open ? `    /// One of another shape, as it came.\n    Unrecognized(${value()}),\n` : "");
       const fallback = names[0] === "String" && !open && n.types[0].kind === K.StringKeyword ? "Self::String(String::new())" : open ? "Self::Unrecognized(Value::Null)" : null;
       push(`${doc}#[derive(Clone, Debug, PartialEq, ${plain ? "Eq, Hash, " : ""}Serialize, Deserialize)]\n#[serde(untagged)]\npub enum ${name} {\n${body}}\n` + (fallback ? `impl Default for ${name} {\n    fn default() -> Self {\n        ${fallback}\n    }\n}\n` : ""));
       if (plain) push(`/// JavaScript's \`String(value)\`.\nimpl std::fmt::Display for ${name} {\n    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {\n        match self {\n            Self::String(v) => f.write_str(v),\n            Self::Number(v) => write!(f, "{v}"),\n        }\n    }\n}\nimpl From<i64> for ${name} {\n    fn from(v: i64) -> Self {\n        Self::Number(v)\n    }\n}\nimpl From<&str> for ${name} {\n    fn from(v: &str) -> Self {\n        Self::String(v.to_string())\n    }\n}\n`);

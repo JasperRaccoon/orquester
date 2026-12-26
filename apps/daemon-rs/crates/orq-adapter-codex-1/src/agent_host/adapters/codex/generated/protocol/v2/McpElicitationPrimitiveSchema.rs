@@ -10,7 +10,7 @@ pub enum McpElicitationPrimitiveSchema {
     String(McpElicitationStringSchema),
     Number(McpElicitationNumberSchema),
     Boolean(McpElicitationBooleanSchema),
-    /// A field schema of another shape, as it came.
+    /// One of another shape, as it came.
     Unrecognized(Value),
 }
 impl Default for McpElicitationPrimitiveSchema {

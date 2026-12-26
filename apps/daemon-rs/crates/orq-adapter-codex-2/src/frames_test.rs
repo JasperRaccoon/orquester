@@ -116,3 +116,18 @@ fn the_catalogue_agrees_with_itself() {
     assert_eq!(serde_json::to_value(ClientRequestParamsByMethod::<client_request::AccountLogout>::default()).unwrap(), Value::Null);
     assert_eq!(serde_json::to_value(ClientRequestParamsByMethod::<client_request::ServerDiagnostics>::default()).unwrap(), json!({}));
 }
+
+/// An MCP app is given a server's resources and tools as the CLI sent them: no key and no odd item is lost.
+#[test]
+fn what_an_mcp_app_reads_is_passed_on_whole() {
+    let read = json!({ "contents": [
+        { "uri": "ui://a", "mimeType": "text/html", "text": "<p>", "_meta": { "ui": {} }, "size": 3 },
+        { "uri": "ui://b", "blob": "AA==", "annotations": { "priority": 1 } },
+        { "uri": "ui://c" },
+    ], "originCallId": null });
+    let typed: ClientRequestResultsByMethod<client_request::McpServerResourceRead> = serde_json::from_value(read.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&typed).unwrap(), read);
+    let tool = json!({ "name": "t", "inputSchema": {}, "execution": { "taskSupport": "optional" } });
+    let typed: crate::agent_host::adapters::codex::generated::protocol::Tool = serde_json::from_value(tool.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&typed).unwrap(), tool);
+}
