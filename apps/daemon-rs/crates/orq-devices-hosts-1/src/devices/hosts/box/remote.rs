@@ -7,12 +7,19 @@
 //! Neither ever appears in a process argument, an env var the daemon sets, or a log line; the hub's stdout (its startup link carries
 //! the token) goes to /dev/null.
 use orq_api_5::api_pkg::DevicePlatform;
-use orq_boxes_1::boxes::contracts::{BoxConnection, BoxExecOptions};
+use orq_api_5::api_pkg::BoxDetachSpec;
+use orq_boxes_1::boxes::contracts::{BoxConnection, BoxExecOptions, BoxProcess, BoxProcessExt, BoxWriteFileOptions};
 use orq_boxes_github_1::boxes::github::device_cache::{BOX_DEVICES_DIR, DEVICE_TOOL_VERSIONS};
-use orq_devices_1::devices::toolchain::npm_tools::NPM_CI_SCRIPT;
+use orq_devices_1::devices::toolchain::npm_tools::{BOX_TOOLS_LOCK, NPM_CI_SCRIPT, lock_pins};
+use indexmap::IndexMap;
 use rt::abort::AbortSignal;
 use rt::path::posix;
-use rt::{Env, Promise};
+use rt::process::SIGKILL;
+use rt::stream::Readable;
+use rt::string_decoder::StringDecoder;
+use rt::time::{Timer, set_timeout};
+use rt::{Deferred, Env, Error, Promise, json, num, str16};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -118,12 +125,62 @@ pub struct RemoteProbe {
 
 /// Reads [`PROBE_SCRIPT`]'s output.
 pub fn parse_probe(stdout: &str) -> RemoteProbe {
-    todo!()
+    let mut values: IndexMap<&str, &str> = IndexMap::new();
+    for line in rt::re!(r"\r?\n").split(stdout) {
+        if let Some((key, value)) = line.split_once('=').filter(|(key, _)| !key.is_empty()) {
+            values.insert(key, str16::trim(value));
+        }
+    }
+    let raw = |key: &str| values.get(key).copied();
+    let text = |key: &str| raw(key).filter(|value| !value.is_empty()).map(str::to_owned);
+    let flag = |key: &str| match raw(key) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    };
+    let node_version = text("node_version");
+    RemoteProbe {
+        path: text("path").unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".to_owned()),
+        os: text("os").unwrap_or_else(|| "unknown".to_owned()),
+        node_path: text("node"),
+        node_major: node_version.as_deref().and_then(version_major),
+        node_version,
+        npm_path: text("npm"),
+        vm: flag("vm"),
+        xcode: text("xcode"),
+        simctl: raw("simctl") == Some("1"),
+        kvm: flag("kvm"),
+        xcode_path: text("xcode_path"),
+        dev_tools: flag("devtools"),
+        cpus: positive(raw("cpus")).map(|cpus| cpus as i64),
+        mem_free_bytes: positive(raw("mem_free_bytes")).map(|bytes| bytes as i64),
+        disk_free_bytes: kilobytes(raw("disk_free_kb")),
+    }
+}
+
+/// `v22.11.0` → 22; `None` when it is no version.
+pub(super) fn version_major(version: &str) -> Option<i64> {
+    Some(num::number(rt::re!(r"^v?(\d+)\.").exec(version)?.str(1)) as i64)
+}
+
+fn positive(value: Option<&str>) -> Option<f64> {
+    value.filter(|value| !value.is_empty()).map(num::number).filter(|number| number.is_finite() && *number >= 0.0)
+}
+
+/// Kilobytes as bytes; `None` when it is no number of them.
+pub(super) fn kilobytes(value: Option<&str>) -> Option<i64> {
+    positive(value).map(|kb| (kb * 1024.0) as i64)
+}
+
+/// The probed PATH with Node's dir first.
+pub(super) fn probe_path(node_path: Option<&str>, path: &str) -> String {
+    node_path.map_or_else(|| path.to_owned(), |node| format!("{}:{path}", posix::dirname(node)))
 }
 
 /// The env every device command in the box runs with: the probed PATH with Node's dir first.
 pub fn remote_env(probe: &RemoteProbe) -> Env {
-    todo!()
+    let path = probe_path(probe.node_path.as_deref(), &probe.path);
+    [("PATH", path.as_str()), ("FORCE_COLOR", "0"), ("NO_COLOR", "1")].map(|(key, value)| (key.to_owned(), value.to_owned())).into()
 }
 
 // Tools
@@ -139,12 +196,19 @@ pub static INSTALL_TOOLS_SCRIPT: LazyLock<String> = LazyLock::new(|| format!("se
 
 /// Put the shipped `package.json` + `package-lock.json` of both tools into the box's tools dir (before [`INSTALL_TOOLS_SCRIPT`]).
 pub async fn write_box_tool_locks(link: &dyn BoxConnection, tools: &str) -> rt::Result<()> {
-    todo!()
+    let pins: Vec<(&str, &str)> = DEVICE_TOOL_VERSIONS.iter().map(|(name, version)| (name.as_str(), version.as_str())).collect();
+    let Some(lock) = BOX_TOOLS_LOCK.as_ref().filter(|lock| lock_pins(lock, &pins)) else {
+        return Err(Error::new("This build ships no lockfile for the pinned device tools."));
+    };
+    let options = BoxWriteFileOptions { mkdirs: Some(true), mode: Some(0o644) };
+    link.write_file(&posix::join(&[tools, "package.json"]), lock.package_json.clone().into(), options.clone()).await?;
+    link.write_file(&posix::join(&[tools, "package-lock.json"]), lock.package_lock.clone().into(), options).await
 }
 
 /// The installed version of a tool from its `package.json` text.
 pub fn installed_tool_version(package_json: Option<&str>) -> Option<String> {
-    todo!()
+    let parsed = json::parse(package_json.filter(|text| !text.is_empty())?).ok()?;
+    json::get_str(&parsed, &["version"]).map(str::to_owned)
 }
 
 // The hub and the agent-device daemon
@@ -163,7 +227,20 @@ pub struct HubCommandInput<'a> {
 /// `--require-token` (the startup link on stdout carries the token, so stdout is dropped; stderr stays in `orq-agent`'s buffer). iOS
 /// VMs stream MJPEG ([`IOS_VM_STREAM_FLAGS`]).
 pub fn hub_command(input: &HubCommandInput<'_>) -> BoxExecOptions {
-    todo!()
+    let HubCommandInput { node_path, layout, platform, stream_flags, env } = *input;
+    let args = ["-c", "exec \"$@\" > /dev/null", HUB_PROC_ID, node_path, &layout.hub_entry, "--port", "0", "--host", "127.0.0.1"];
+    let rest = ["--require-token", "--hide-sidebar", "--hide-boot-device", "--platform", platform.as_str()];
+    let mut env = env.clone();
+    env.insert("EXPO_DEVICE_HUB_STATE_DIR".to_owned(), layout.hub_state.clone());
+    BoxExecOptions {
+        command: "/bin/sh".to_owned(),
+        args: args.iter().chain(&rest).chain(stream_flags).map(|arg| (*arg).to_owned()).collect(),
+        cwd: Some(layout.root.clone()),
+        env: Some(env),
+        env_unset: Some(vec!["EXPO_DEVICE_HUB_SESSION_TOKEN".to_owned(), "EXPO_DEVICE_HUB_BASE_PATH".to_owned()]),
+        detach: Some(BoxDetachSpec { proc_id: HUB_PROC_ID.to_owned(), buffer_bytes: Some(HUB_BUFFER_BYTES) }),
+        ..Default::default()
+    }
 }
 
 /// A hub state file (`server-<port>.json`).
@@ -182,12 +259,24 @@ impl std::fmt::Debug for HubState {
 
 /// A hub state file's text; `None` when it is not one.
 pub fn parse_hub_state(text: &str) -> Option<HubState> {
-    todo!()
+    let value = json::parse(text).ok()?;
+    let integer = |key: &str| json::get_num(&value, &[key]).filter(|n| num::is_integer(*n)).map(|n| n as i64);
+    Some(HubState { pid: integer("pid")?, port: integer("port")?, token: json::get_str(&value, &["token"]).map(str::to_owned) })
 }
 
 /// The env of every agent-device command in the box: our daemon's state dir, HTTP server, no idle exit.
 pub fn agent_device_env(layout: &RemoteLayout, env: &Env) -> Env {
-    todo!()
+    let mut env = env.clone();
+    for (key, value) in [
+        ("AGENT_DEVICE_STATE_DIR", layout.agent_state.as_str()),
+        ("AGENT_DEVICE_DAEMON_SERVER_MODE", "http"),
+        // The daemon would exit after 5 idle minutes; the device service owns its life instead.
+        ("AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS", "0"),
+        ("AGENT_DEVICE_NO_UPDATE_NOTIFIER", "1"),
+    ] {
+        env.insert(key.to_owned(), value.to_owned());
+    }
+    env
 }
 
 /// Node script (`node -e`, entry in `ORQ_AD_ENTRY`), run in the box: reuse a healthy agent-device daemon of the state dir, else start
@@ -237,7 +326,11 @@ impl std::fmt::Debug for AgentDeviceStart {
 
 /// The last line of [`AGENT_DEVICE_START_SCRIPT`]'s output; `None` when it is not its answer.
 pub fn parse_agent_device_start(stdout: &str) -> Option<AgentDeviceStart> {
-    todo!()
+    let line = str16::trim(stdout).rsplit('\n').next().unwrap_or_default();
+    let value = json::parse(line).ok()?;
+    let http_port = json::get_num(&value, &["httpPort"]).filter(|port| num::is_integer(*port))? as i64;
+    let token = json::get_str(&value, &["token"]).filter(|token| !token.is_empty())?.to_owned();
+    Some(AgentDeviceStart { http_port, token })
 }
 
 // exec
@@ -260,16 +353,150 @@ pub struct ExecRemoteOptions {
     pub on_line: Option<Rc<dyn Fn(&str)>>,
 }
 
+const OUTPUT_MAX: usize = 4 * 1024 * 1024;
+
+/// Output kept so far, and its length in UTF-16 units.
+#[derive(Default)]
+struct Kept {
+    text: RefCell<String>,
+    units: Cell<usize>,
+}
+
+/// One command of [`exec_remote`].
+#[derive(Default)]
+struct RemoteRun {
+    /// Until it is done: its streams and events come from here.
+    proc: RefCell<Option<Rc<dyn BoxProcess>>>,
+    stdout: Kept,
+    stderr: Kept,
+    /// Streams that have not ended.
+    open: Cell<i64>,
+    /// `Some(None)`: killed.
+    exit_code: Cell<Option<Option<i64>>>,
+    timer: RefCell<Option<Timer>>,
+    abort: RefCell<Option<(AbortSignal, u64)>>,
+    on_line: Option<Rc<dyn Fn(&str)>>,
+    done: Deferred<rt::Result<RemoteResult>>,
+}
+impl RemoteRun {
+    fn collect(self: &Rc<Self>, stream: &Readable, sink: fn(&Self) -> &Kept) {
+        let end: Rc<dyn Fn()> = Rc::new({
+            let (run, ended) = (self.clone(), Cell::new(false));
+            move || {
+                if !ended.replace(true) {
+                    run.open.set(run.open.get() - 1);
+                    run.maybe_done();
+                }
+            }
+        });
+        let on_end = end.clone();
+        stream.once_end(move || on_end());
+        let on_close = end.clone();
+        stream.once_close(move || on_close());
+        stream.once_error(move |_| end());
+        let (run, decoder, pending) = (self.clone(), RefCell::new(StringDecoder::new()), RefCell::new(String::new()));
+        stream.on_data(move |chunk| {
+            let text = decoder.borrow_mut().write(chunk);
+            let kept = sink(&run);
+            if kept.units.get() < OUTPUT_MAX {
+                kept.text.borrow_mut().push_str(&text);
+                kept.units.set(kept.units.get() + str16::len(&text));
+            }
+            if let Some(on_line) = &run.on_line {
+                let buffer = pending.take() + &text;
+                let mut lines = rt::re!(r"\r?\n|\r").split(&buffer);
+                pending.replace(lines.pop().unwrap_or_default().to_owned());
+                for line in lines {
+                    if !str16::trim(line).is_empty() {
+                        on_line(line);
+                    }
+                }
+            }
+        });
+    }
+    fn maybe_done(&self) {
+        if self.open.get() == 0
+            && let Some(code) = self.exit_code.get()
+        {
+            let result = RemoteResult { exit_code: code.unwrap_or(-1), stdout: self.stdout.text.borrow().clone(), stderr: self.stderr.text.borrow().clone() };
+            self.finish(Ok(result));
+        }
+    }
+    fn finish(&self, result: rt::Result<RemoteResult>) {
+        if self.done.is_settled() {
+            return;
+        }
+        if let Some(timer) = self.timer.take() {
+            timer.clear();
+        }
+        if let Some((signal, id)) = self.abort.take() {
+            signal.off(id);
+        }
+        self.done.resolve(result);
+        self.proc.take();
+    }
+}
+
+fn abort_reason(signal: &AbortSignal) -> Error {
+    signal.reason().unwrap_or_else(|| Error::named("AbortError", "The operation was aborted."))
+}
+
 /// Run a command in the box to completion (never through a shell unless the caller passes `/bin/sh -c` with constant text). It
 /// starts now, before the answer is awaited. The exit code is -1 when it was killed; rejects when it could not start, timed out or
 /// was aborted (with the signal's reason). `spec`'s own `signal` and `pty` stay unset.
 pub fn exec_remote(connection: &dyn BoxConnection, spec: BoxExecOptions, options: ExecRemoteOptions) -> Promise<rt::Result<RemoteResult>> {
-    todo!()
+    if let Some(signal) = options.signal.as_ref().filter(|signal| signal.aborted()) {
+        return Promise::resolved(Err(abort_reason(signal)));
+    }
+    let label = format!("{} {}", posix::basename(&spec.command), spec.args.first().map_or("", String::as_str));
+    let proc = match connection.exec(spec) {
+        Ok(proc) => proc,
+        Err(error) => return Promise::resolved(Err(error)),
+    };
+    proc.stdin().end();
+    let run = Rc::new(RemoteRun { open: Cell::new(2), on_line: options.on_line, ..Default::default() });
+    run.collect(&proc.stdout(), |run| &run.stdout);
+    run.collect(&proc.stderr(), |run| &run.stderr);
+    if let Some(ms) = options.timeout_ms.filter(|ms| *ms != 0) {
+        let (run, proc) = (run.clone(), proc.clone());
+        let message = format!("{label} timed out after {} s", num::to_string(num::round(ms as f64 / 1000.0)));
+        let message = rt::re!(r"\s+", "g").replace(&message, " ");
+        let this = run.clone();
+        let timer = set_timeout(ms, move || {
+            proc.kill(Some(SIGKILL));
+            run.finish(Err(Error::new(message)));
+        });
+        this.timer.replace(Some(timer.unref()));
+    }
+    if let Some(signal) = options.signal {
+        let (this, proc, reason) = (run.clone(), proc.clone(), signal.clone());
+        let id = signal.on_abort(move |_| {
+            proc.kill(Some(SIGKILL));
+            this.finish(Err(abort_reason(&reason)));
+        });
+        run.abort.replace(Some((signal, id)));
+    }
+    let this = run.clone();
+    proc.once_error(move |error| this.finish(Err(error.clone())));
+    // Resolves once it exited and both streams ended (their last chunks may follow the exit).
+    let this = run.clone();
+    proc.once_exit(move |code, _| {
+        this.exit_code.set(Some(code));
+        this.maybe_done();
+    });
+    run.proc.replace(Some(proc));
+    run.done.promise()
 }
 
 /// The last `lines` (absent: 3) non-empty lines of command output, for an owner-facing message (no secrets reach it).
 pub fn output_tail(text: &str, lines: Option<usize>) -> String {
-    todo!()
+    let kept: Vec<&str> = text.split('\n').map(str16::trim).filter(|line| !line.is_empty()).collect();
+    // `slice(-0)` is `slice(0)`: every line.
+    let from = match lines.unwrap_or(3) {
+        0 => 0,
+        lines => kept.len().saturating_sub(lines),
+    };
+    str16::slice(&kept[from..].join(" · "), 0, 400).into_owned()
 }
 
 /// Why an uploaded archive must not be unpacked, from `bsdtar -tf` (`names`) and `bsdtar -tvf` (`verbose`) of it (bsdtar reads zip,
@@ -277,5 +504,52 @@ pub fn output_tail(text: &str, lines: Option<usize>) -> String {
 /// segment, no control character in a name; links (symbolic, or a tarball's hard links) only to a relative target that resolves
 /// inside; only files, directories and links. Both listings must agree entry by entry (a name with a newline in it does not).
 pub fn archive_listing_problem(names: &str, verbose: &str) -> Option<String> {
-    todo!()
+    let mut entries: Vec<&str> = names.split('\n').collect();
+    let mut lines: Vec<&str> = verbose.split('\n').collect();
+    for list in [&mut entries, &mut lines] {
+        if list.last() == Some(&"") {
+            list.pop();
+        }
+    }
+    if entries.is_empty() {
+        return Some("it is empty".to_owned());
+    }
+    if entries.len() != lines.len() {
+        return Some("its entry list cannot be read".to_owned());
+    }
+    let outside = |path: &str| {
+        if path.starts_with('/') {
+            return true;
+        }
+        let resolved = posix::normalize(path);
+        resolved == ".." || resolved.starts_with("../")
+    };
+    let quoted = |name: &str| json::quote(&str16::slice(name, 0, 120));
+    for (name, line) in entries.into_iter().zip(lines) {
+        if name.is_empty() || rt::re!(r"[\u0000-\u001f\u007f]").test(name) {
+            return Some("an entry has an unreadable name".to_owned());
+        }
+        if name.starts_with('/') || name.split('/').any(|part| part == "..") {
+            return Some(format!("the entry {} points outside the archive", quoted(name)));
+        }
+        let kind = line.chars().next();
+        let marker = match kind {
+            Some('-' | 'd') => continue,
+            Some('l') => format!(" {name} -> "),
+            Some('h') => format!(" {name} link to "),
+            _ => return Some(format!("the entry {} is not a file, directory or link", quoted(name))),
+        };
+        let Some((_, target)) = line.split_once(&marker) else { return Some("its entry list cannot be read".to_owned()) };
+        // A symbolic link resolves from its own directory; a hard link names an entry of the archive.
+        let resolved =
+            if kind == Some('l') && !target.starts_with('/') { posix::join(&[&posix::dirname(name), target]) } else { target.to_owned() };
+        if target.is_empty() || outside(&resolved) {
+            return Some(format!("the link {} points outside the archive", quoted(name)));
+        }
+    }
+    None
 }
+
+#[cfg(test)]
+#[path = "remote_test.rs"]
+mod remote_test;
