@@ -16,7 +16,7 @@
 //! Writes of one run are serialized and coalesced: a `save` queued while a write of the same run is in flight replaces the content that write
 //! will carry, so the file always ends at the latest state and never goes back. A run deleted (a workflow delete, the retention sweep) is
 //! remembered, so a late `save` or `append_event` never recreates its directory.
-use super::run_context::{json_bytes, sub_workflow_revisions_of, to_run_summary};
+use super::run_context::{json_bytes, known_summary, sub_workflow_revisions_of, to_run_summary};
 use super::summary::RunSummaries;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
@@ -236,11 +236,29 @@ impl Inner {
         }
     }
 
-    async fn read_run_file(&self, run_id: &str) -> Option<PersistedRun> {
+    /// run.json as it stands, when it is a run's: TS's own test, which looks no deeper.
+    async fn read_run_json(&self, run_id: &str) -> Option<Value> {
         let run = json::parse(&fs::read_file_to_string(&self.run_file(run_id)).await.ok()?).ok()?;
         let named = run.get("version").and_then(Value::as_f64) == Some(1.0) && run.get("id").and_then(Value::as_str) == Some(run_id);
         let texts = ["workflowId", "status", "queuedAt"].iter().all(|key| run.get(key).is_some_and(Value::is_string));
-        if named && texts { json::from_value(run).ok() } else { None }
+        let blocks = run.get("blocks").is_some_and(|blocks| blocks.is_object() || blocks.is_array());
+        (named && texts && blocks).then_some(run)
+    }
+
+    async fn read_run_file(&self, run_id: &str) -> Option<PersistedRun> {
+        json::from_value(self.read_run_json(run_id).await?).ok()
+    }
+
+    /// The run as the index lists it. A finished run whose frozen definition only another build can read is listed too: unlisted, the
+    /// retention sweep would never take its directory, and nothing would name the temporary project it kept. An unfinished one is not: it
+    /// cannot be resumed here, and would hold its workflow's overlap policy for good.
+    async fn read_summary(&self, run_id: &str) -> Option<WorkflowRunSummary> {
+        let run = self.read_run_json(run_id).await?;
+        if let Ok(run) = json::from_ref::<PersistedRun>(&run) {
+            return Some(to_run_summary(&run));
+        }
+        let summary = json::from_value(run).ok()?;
+        Some(known_summary(&summary)).filter(|summary| !is_run_active(summary.status))
     }
 
     fn index_file(&self) -> String {
@@ -349,10 +367,12 @@ impl FileRunStore {
             let Ok(info) = fs::stat(&inner.run_file(&run_id)).await else { continue };
             let (size, mtime_ms) = (info.size, info.mtime_ms());
             let hit = cached.swap_remove(&run_id).filter(|hit| hit.size == size && hit.mtime_ms == mtime_ms && hit.summary.id == run_id);
+            // An unfinished run is read whatever the cache says: this build must be able to resume what it lists (see `read_summary`).
+            let hit = hit.filter(|hit| !is_run_active(hit.summary.status));
             let entry = match hit {
                 Some(hit) => hit,
-                None => match inner.read_run_file(&run_id).await {
-                    Some(run) => IndexEntry { summary: Rc::new(to_run_summary(&run)), size, mtime_ms },
+                None => match inner.read_summary(&run_id).await {
+                    Some(summary) => IndexEntry { summary: Rc::new(summary), size, mtime_ms },
                     None => {
                         inner.logger.warn(&format!("workflow-runs/{run_id}/run.json is unreadable; the run is not listed."));
                         continue;

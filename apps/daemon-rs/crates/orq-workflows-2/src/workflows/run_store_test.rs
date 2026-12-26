@@ -118,6 +118,64 @@ async fn init_rebuilds_the_index() {
     third.flush().await;
 }
 
+/// Not in the TS suite: TS reads `blocks` as an object or not at all.
+#[rt::test]
+async fn a_run_without_a_blocks_object_is_unreadable() {
+    let dir = temp_dir("orq-wf-runs-");
+    let with_blocks = |id: &str, blocks: Value| {
+        let mut record = json::to_value(&run(id, json!({})));
+        record["blocks"] = blocks;
+        dir.write(&format!("{id}/run.json"), record.to_string());
+    };
+    with_blocks("run-null", Value::Null);
+    with_blocks("run-text", "x".into());
+    with_blocks("run-good", json!({}));
+    let lines = Lines::new();
+    let store = open_logged(&dir, &lines).await;
+    assert_eq!(page(&store, "wf-1", 10, None).await.0, ["run-good"]);
+    for id in ["run-null", "run-text"] {
+        assert!(lines.text().contains(&format!("workflow-runs/{id}/run.json is unreadable; the run is not listed.")));
+        assert_eq!(store.load(id).await.unwrap(), None);
+    }
+    store.flush().await;
+}
+
+/// Not in the TS suite: TS never looks into the frozen definition, so a finished run is listed and swept whatever build wrote it. One still
+/// active cannot be resumed here, and must not hold its workflow's overlap policy, not even when the cached index names it.
+#[rt::test]
+async fn a_finished_run_with_a_foreign_definition_is_listed_and_swept() {
+    rt::time::mock_now(NOON);
+    let dir = temp_dir("orq-wf-runs-");
+    let foreign = |id: &str, over: Value| {
+        let mut record = json::to_value(&run(id, over));
+        record["definition"] = json!({ "id": "wf-1", "project": { "kind": "cloud" } });
+        dir.write(&format!("{id}/run.json"), record.to_string())
+    };
+    const DAY: i64 = 24 * 60;
+    let kept = json!({ "path": "/w/ws/wf-kept", "deleted": false });
+    foreign("run-new", json!({ "queuedAt": at(5), "error": "boom", "futureKey": 1 }));
+    foreign("run-kept", json!({ "queuedAt": at(40 * DAY), "status": "failed", "tempProject": kept }));
+    foreign("run-old", json!({ "queuedAt": at(41 * DAY) }));
+    let active = foreign("run-active", json!({ "status": "running" }));
+    let stat = sync::stat(&active).unwrap();
+    let summary = json!({ "id": "run-active", "workflowId": "wf-1", "queuedAt": at(1), "status": "running" });
+    let entry = json!({ "size": stat.size, "mtimeMs": stat.mtime_ms(), "summary": summary });
+    dir.write("index.json", json!({ "version": 1, "runs": { "run-active": entry } }).to_string());
+
+    let lines = Lines::new();
+    let store = open_logged(&dir, &lines).await;
+    assert_eq!(page(&store, "wf-1", 10, None).await.0, ["run-new", "run-kept", "run-old"]);
+    let listed = json::to_value(&store.summary_of("run-new").unwrap());
+    assert_eq!(listed["error"], "boom");
+    has_none(&listed, &["definition", "blocks", "futureKey"]);
+    assert!(store.active_for_workflow("wf-1").is_empty());
+    assert!(lines.text().contains("workflow-runs/run-active/run.json is unreadable; the run is not listed."));
+    store.sweep().await.unwrap();
+    assert_eq!(page(&store, "wf-1", 10, None).await.0, ["run-new", "run-kept"]);
+    assert!(!names_in(&dir).contains(&"run-old".to_owned()));
+    store.flush().await;
+}
+
 /// paging: `before` is a run id cursor, newest first; an unknown cursor is a first page
 #[rt::test]
 async fn paging_by_run_id_cursor() {
