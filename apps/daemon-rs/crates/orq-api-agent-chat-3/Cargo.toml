@@ -10,6 +10,7 @@ serde_json.workspace = true
 orq-api-agent-chat-2.workspace = true
 
 [dev-dependencies]
+orq-api-agent-chat-1.workspace = true
 
 [lints]
 workspace = true

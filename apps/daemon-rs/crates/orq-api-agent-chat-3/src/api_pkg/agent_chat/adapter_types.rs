@@ -612,8 +612,16 @@ pub const GOAL_ACTIONS: &[GoalAction] = GoalAction::ALL;
 /// build knows. A snapshot is not trusted input just because our own host sent it: a surviving host runs older code.
 /// For TS's `undefined` pass `Value::Null`: the same answer.
 pub fn parse_goal_support(value: &Value) -> Option<AdapterGoalSupport> {
-    let _ = value;
-    todo!()
+    let value = rt::json::record(Some(value))?;
+    let command = AdapterGoalCommand::from_name(value.get("command")?.as_str()?)?;
+    let actions = value.get("actions")?.as_array()?;
+    let continues_across_turns = value.get("continuesAcrossTurns")?.as_bool()?;
+    let known = |action: &GoalAction| actions.iter().any(|value| value.as_str() == Some(action.as_str()));
+    Some(AdapterGoalSupport {
+        command,
+        actions: GOAL_ACTIONS.iter().copied().filter(known).collect(),
+        continues_across_turns,
+    })
 }
 
 string_enum! {

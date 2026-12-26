@@ -150,6 +150,13 @@ pub struct ScheduledPromptCancelResponse {
 
 /// The summary's light view of a prompt.
 pub fn scheduled_prompt_view(prompt: &ScheduledPrompt) -> ScheduledPromptView {
-    let _ = prompt;
-    todo!()
+    ScheduledPromptView {
+        id: prompt.id.clone(),
+        created_at: prompt.created_at.clone(),
+        send_at: prompt.send_at.clone(),
+        state: prompt.state,
+        preview: rt::str16::slice(&prompt.input, 0, SCHEDULED_PROMPT_PREVIEW_CHARS as i64).into_owned(),
+        attachment_count: prompt.attachments.as_ref().map_or(0, |attachments| attachments.len() as i64),
+        error: prompt.error.clone(),
+    }
 }
