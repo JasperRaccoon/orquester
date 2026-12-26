@@ -134,7 +134,9 @@ export default [
         ["DELETE", `${files}/vault?${vault}`], ["DELETE", `${files}/vault?${vault}`, undefined, { step: "deleting the vault again" }],
         ["PUT", plugin, { enabled: false }], ["GET", "/api/secrets", undefined, { step: "secrets with the plugin off" }]
       ]);
-      d.recordEvents("events after the restart", { collapse: ["secret-files.changed"] });
+      // The look at the clones at the start may be over before the bus is listened to.
+      d.dropEvent = (item) => item.type === "secretFiles.changed" && item.payload.vault !== undefined;
+      d.recordEvents("events after the restart");
       await d.stop();
       d.recordAppdir();
       d.recordLogs();

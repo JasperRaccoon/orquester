@@ -41,8 +41,15 @@ async function owner(d) {
   for (const [what, auth, hello] of [
     ["a wrong token", { kind: "bootstrap", token: `${id}.${"A".repeat(43)}` }], ["no such machine", { kind: "credential", boxId: "none", credential: "x" }], ["another protocol", { kind: "bootstrap", token: machine.token }, { protocol: 9 }], ["GitHub's word", { kind: "github-oidc", boxId: id, jwt: "a.b.c" }]
   ]) { const refused = new Machine(d, "stranger"); d.record(`hello with ${what}`, await refused.connect(auth, hello)); refused.ws.close(); }
+  // A machine that is ready is given the daemon's SSH key next: each link gets it before the next step.
+  let links = 0;
+  const settledSsh = async () => {
+    links++;
+    await state(d, id, "ready");
+    await until("the machine has the daemon's key", () => machine.asked.filter((entry) => entry.request === "ssh.keys").length >= links);
+  };
   d.record("the welcome", await machine.connect({ kind: "bootstrap", token: machine.token }));
-  await state(d, id, "ready");
+  await settledSsh();
   const again = new Machine(d, "stranger");
   d.record("the spent token again", await again.connect({ kind: "bootstrap", token: machine.token }));
   again.ws.close();
@@ -68,7 +75,7 @@ async function owner(d) {
   await d.events();
   await d.get(`/api/boxes/${id}`, { step: "after a restart" });
   d.record("the welcome with its credential", await machine.connect(machine.auth));
-  await state(d, id, "ready");
+  await settledSsh();
   await d.get("/api/boxes/agent/linux-x64", { headers: { authorization: `Bearer ${machine.auth.credential}` }, auth: null, step: "the agent with the credential" });
   // A build of the agent for the machine, and one that is not what its manifest says.
   const sum = (text) => ({ sha256: createHash("sha256").update(text).digest("hex"), size: text.length });
@@ -79,12 +86,12 @@ async function owner(d) {
     await state(d, id, "offline");
     machine.noUpdate = refusal;
     d.record(`it comes back and ${refusal ? `cannot be updated: ${refusal}` : "is updated"}`, await machine.connect(machine.auth));
-    if (refusal === "BUSY") await state(d, id, "ready");
+    if (refusal === "BUSY") await settledSsh();
     else d.record(`how its link ended: ${refusal ?? "updated"}`, await machine.gone);
   }
   await state(d, id, "offline");
   d.record("the new version says hello", await machine.connect(machine.auth));
-  await state(d, id, "ready");
+  await settledSsh();
   await d.get(`/api/boxes/${id}`, { step: "the updated machine" });
   await d.get(`/api/boxes/${id}/setup-log`);
   await d.delete(at, { step: "remove the machine" });

@@ -79,9 +79,9 @@ async function owner(d) {
   // Another chat: a question to it, a fork, and what the fork sends back.
   await chat.tools([["create_session", { agent: "grok", prompt: "do: say A child", title: "Child" }], ["list_agents"], ["list_projects"], ["get_git_state", { project: "acme/demo", view: "status" }], ["read_file", { path: "README.md" }], ["share_preview", { port: 4321 }], ["unshare_preview", { port: 4321 }], ["list_devices"], ["get_desktops", { host: true }]], "around the project");
   const child = (await d.get("/api/sessions", { quiet: true })).json.find((row) => row.id !== chat.id).id;
-  await until("the child has answered", async () => (await d.get("/api/sessions", { quiet: true })).json.find((row) => row.id === child)?.latestTurn?.state === "completed");
+  await until("the child has answered", async () => (await d.get("/api/sessions", { quiet: true })).json.find((row) => row.id === child && row.latestTurn?.state === "completed")?.activity?.attention === "finished");
   await chat.tools([["send_message", { sessionId: child, text: "do: say An answer", reply: "wait", timeoutSeconds: 30 }], ["get_session", { sessionId: child }], ["read_transcript", { sessionId: child }], ["wait_for_session", { sessionId: child, timeoutSeconds: 5 }], ["control_session", { sessionId: child, action: "close" }]], "ask another chat");
-  await chat.tools([["report_step_result", { summary: "Not in a workflow" }], ["list_conversations", { project: "acme/demo" }], ["search_sessions", { query: "answer" }]], "what only a workflow's agent has");
+  await chat.tools([["report_step_result", { summary: "Not in a workflow" }], ["list_conversations", { project: "acme/demo" }], ["search_sessions", { query: "child" }]], "what only a workflow's agent has");
   const fork = await d.post(`${chat.at}/fork`, { commandId: "f1", title: "A side quest" }, { pick: (value) => ({ ...value, ...(value.session ? { session: bare(value.session) } : {}) }) });
   const side = new Chat(d, fork.json.session ?? fork.json, "grok");
   await until("the fork has the parent's rows", async () => (await d.get(`${side.at}/thread`, { quiet: true })).json?.thread.items.length > 0);

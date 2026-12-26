@@ -82,6 +82,12 @@ export const NOTES = [
     why: "The event holds the workflow as it is when it is published; now and then Rust publishes one edit later. The last event is the same.",
     scenario: /^workflows-editor$/, step: /^events$/
   },
+  {
+    what: "The first program of a new desktop may open its window before the window manager runs", kind: "timing", file: daemon("desktops/manager.ts"), fn: "startHost, then launchApp; `ready` is written by assets/desktop-host.sh just before it starts Openbox",
+    why: "The window is then never listed (`windows: []`) and cannot be focused, though the program runs. The gap is in the script, so TypeScript has it too, but Rust starts the program sooner after `ready`: seen on 3 of 8 Rust desktops and 2 of about 50 TypeScript ones on a loaded machine. The scenario now lets its program wait for the window manager.",
+    scenario: /^desktops$/, step: /the scenario did not finish/, right: /window Notes/,
+    example: { scenario: "desktops", step: "a running desktop", path: ".json[0].windows", why: "timed out", left: "[{\"title\":\"Notes\",…}]", right: "[]" }
+  },
   // -- key order ---------------------------------------------------------------------------------
   ...[
     [/^(nodeId,name,type,)?status,attempt/, "workflows/engine.ts", "the blocks of a run (`WorkflowRunBlock`)", "fields are added as the block goes through its states; also in run.json"],
@@ -113,6 +119,10 @@ export const NOTES = [
     [/^engine,lastCheckAt/, "plugins/plugins-service.ts", "a plugin's state in plugins.json", ""],
     [/^(supported,found|pid,ppid)/, "system-status.ts", "a process and its detail", ""],
     [/^repoKey/, "secret-files/vault-store.ts", "a repository in the secret files' index", ""],
+    [/^actor,kind,summary/, "desktops/action-log.ts", "an entry of a desktop's action log", "`id` and `at` come last; in answers and in `desktop.action`"],
+    [/^id,accountId,agent,label,threadId/, "boxes/lends/service.ts", "an account lent to a machine", "`status` and `statusMessage` come before `tokenExpiresAt`"],
+    [/^id,enabled,agents,createdAt/, "session-profiles/imports.ts", "an item imported into an Agent Profile", "`kind`, `name` and `description` come last; in profile.json"],
+    [/^commandId,seq,at/, "agent-chat/replies.ts", "a posted message in agent-reply-outbox.json", "`messageId` comes last"],
     [/^name,current/, "git.ts", "a branch", ""],
     [/^id,name,kind,bin/, "registry.ts", "a registry entry", "`resolvedBin`, `version`, `chat` and `installError` are patched in"]
   ].map(([keys, file, what, why]) => ({ keys, file: file.startsWith("packages/") ? file : daemon(file), what: why === null ? what : `Key order of ${what}`, why: why ?? HEADER_WHY, kind: why === null ? "behaviour" : "order" }))

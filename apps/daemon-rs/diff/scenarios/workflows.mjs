@@ -160,7 +160,8 @@ async function runs(d) {
 
     const temp = await create(d, dir, "Temporary", [node("Where", "shell", { script: "basename \"$PWD\" | cut -c1-3; echo file > made.txt; ls" }), node("No", "shell", { script: "exit 1" })], [edge("Start", "Where"), edge("Where", "No")], { body: { project: { kind: "temp", workspace: "acme", source: { kind: "empty" } } } });
     const kept = await run(d, temp, "in a temporary project");
-    await d.post(`/api/workflow-runs/${kept.id}/delete-temp-project`, {});
+    // The engine lets go of a run a moment after it is over, and refuses until then.
+    d.record("its project is deleted", await until("the project may be deleted", async () => { const { status, json } = await d.post(`/api/workflow-runs/${kept.id}/delete-temp-project`, {}, { quiet: true }); return json?.deleted !== false && { status, json }; }));
     d.recordTree("the workspace after the temporary project", join(d.workspaces, "acme"), { content: false, skip: (path) => /^demo\/./.test(path) });
 
     const slow = await create(d, dir, "Slow", [node("Sleep", "shell", { script: "touch started; sleep 60" })], [edge("Start", "Sleep")]);
