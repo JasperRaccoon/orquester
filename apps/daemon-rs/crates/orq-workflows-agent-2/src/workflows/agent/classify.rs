@@ -36,7 +36,7 @@ pub struct AgentBaseline {
     pub session_status: Option<String>,
 }
 
-/// `errored` is written only when true: nothing reads it back ([`parse_baseline`] drops it).
+/// A summary's turn baseline is written whole, `errored: false` included; a snapshot's and a parsed one have no `errored`.
 fn serialize_turn<S: Serializer>(turn: &TurnBaseline, serializer: S) -> Result<S::Ok, S::Error> {
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -44,8 +44,8 @@ fn serialize_turn<S: Serializer>(turn: &TurnBaseline, serializer: S) -> Result<S
         turn_id: Option<&'a str>,
         completed_at: Option<&'a str>,
         running: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        errored: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        errored: Option<bool>,
     }
     Turn { turn_id: turn.turn_id.as_deref(), completed_at: turn.completed_at.as_deref(), running: turn.running, errored: turn.errored }
         .serialize(serializer)
@@ -62,7 +62,7 @@ pub fn take_baseline(summary: Option<&SessionSummary>, snap: Option<&ThreadSnaps
             completed_at: last.completed_at.clone(),
             running: matches!(last.state, TurnState::Running | TurnState::Pending)
                 || matches!(snap.head.session.status, ThreadSessionStatus::Running | ThreadSessionStatus::Starting),
-            errored: false,
+            errored: None,
         };
     }
     let session_status = snap.map(|snap| snap.head.session.status).or_else(|| summary?.chat_session_status);
@@ -84,7 +84,7 @@ pub fn parse_baseline(value: &Value) -> Option<AgentBaseline> {
             turn_id: text(turn, "turnId"),
             completed_at: text(turn, "completedAt"),
             running: json::get_bool(turn, &["running"]) == Some(true),
-            errored: false,
+            errored: None,
         },
         last_item_id: text(value, "lastItemId"),
         session_status: text(value, "sessionStatus"),
@@ -197,3 +197,7 @@ fn trimmed(text: Option<&str>) -> Option<&str> {
 fn clip_line(line: &str) -> String {
     if str16::len(line) > 160 { format!("{}…", str16::slice(line, 0, 157)) } else { line.to_owned() }
 }
+
+#[cfg(test)]
+#[path = "classify_test.rs"]
+mod classify_test;

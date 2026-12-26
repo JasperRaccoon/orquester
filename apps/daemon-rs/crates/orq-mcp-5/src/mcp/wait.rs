@@ -351,8 +351,8 @@ pub struct TurnBaseline {
     pub turn_id: Option<String>,
     pub completed_at: Option<String>,
     pub running: bool,
-    /// The session read `error` already (a start that failed earlier): only a latest turn that moves counts then.
-    pub errored: bool,
+    /// The session read `error` already (a start that failed earlier): only a latest turn that moves counts then. Absent is no.
+    pub errored: Option<bool>,
 }
 
 /// The baseline of a session as its summary reads now.
@@ -362,7 +362,7 @@ pub fn turn_baseline(s: &SessionSummary) -> TurnBaseline {
         turn_id: lt.and_then(|lt| lt.turn_id.clone()),
         completed_at: lt.and_then(|lt| lt.completed_at.clone()),
         running: turn_busy(s),
-        errored: s.chat_session_status == Some(ThreadSessionStatus::Error),
+        errored: Some(s.chat_session_status == Some(ThreadSessionStatus::Error)),
     }
 }
 
@@ -414,7 +414,7 @@ fn turn_outcome(s: &SessionSummary, baseline: &TurnBaseline) -> Option<TurnOutco
     let moved = lt.is_some_and(|lt| {
         SETTLED_TURN_STATES.contains(&lt.state) && (lt.turn_id != baseline.turn_id || lt.completed_at != baseline.completed_at)
     });
-    if s.chat_session_status == Some(ThreadSessionStatus::Error) && (!baseline.errored || moved) {
+    if s.chat_session_status == Some(ThreadSessionStatus::Error) && (baseline.errored != Some(true) || moved) {
         return Some(TurnOutcome::Failed);
     }
     let state = lt.filter(|_| is_new)?.state;

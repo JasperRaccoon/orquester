@@ -45,7 +45,7 @@ fn snap(items: Vec<Value>, turns: Vec<Value>) -> ThreadSnapshotPayload {
     .unwrap()
 }
 fn baseline(last_item_id: &str) -> AgentBaseline {
-    let turn = TurnBaseline { turn_id: None, completed_at: None, running: false, errored: false };
+    let turn = TurnBaseline { turn_id: None, completed_at: None, running: false, errored: None };
     AgentBaseline { turn, last_item_id: Some(last_item_id.into()), at: t(1), session_status: None }
 }
 
@@ -82,7 +82,7 @@ fn the_baseline_takes_the_threads_latest_turn() {
     let mut summary = SessionSummary::default();
     summary.chat.latest_turn = Some(Some(latest("t5", TurnState::Running, t(0), None)));
     let base = take_baseline(Some(&summary), Some(&s), Date::parse(&t(9)));
-    let expected = TurnBaseline { turn_id: Some("t5".into()), completed_at: Some(t(5)), running: false, errored: false };
+    let expected = TurnBaseline { turn_id: Some("t5".into()), completed_at: Some(t(5)), running: false, errored: None };
     assert_eq!(base.turn, expected);
     let caught_up = latest("t5", TurnState::Completed, t(0), Some(t(5)));
     assert!(!is_new_turn(Some(&caught_up), &base.turn), "the lagging summary catching up is no new turn");
