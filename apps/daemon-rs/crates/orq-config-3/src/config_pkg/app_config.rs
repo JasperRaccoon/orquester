@@ -109,17 +109,46 @@ pub struct ResolveDaemonPathsInput {
 
 /// The daemon's paths: the appdir layout, with the env overrides of the config file and the socket.
 pub fn resolve_daemon_paths(input: &ResolveDaemonPathsInput) -> DaemonPaths {
-    todo!()
+    let env = &input.env;
+    let base_dir = resolve_base_dir(&input.home_dir, input.appdir.as_deref());
+    let user = env.get("USER").or_else(|| env.get("USERNAME")).cloned().unwrap_or_else(|| last_segment(&input.home_dir));
+    DaemonPaths {
+        home_dir: input.home_dir.clone(),
+        daemon_dir: daemon_config_dir(&base_dir),
+        config_path: env.get("ORQUESTER_DAEMON_CONFIG").cloned().unwrap_or_else(|| daemon_config_path(&base_dir)),
+        socket_path: env.get("ORQUESTER_UNIX_SOCKET").cloned().unwrap_or_else(|| default_socket_path(&base_dir, &input.platform)),
+        vars: ConfigVars { user, userhome: input.home_dir.clone(), cwd: input.cwd.clone(), appdir: base_dir.clone() },
+        base_dir,
+    }
 }
 
 /// The config of a fresh install, with the `ORQUESTER_HTTP_*` values of `env`. An error when one does not fit the schema.
 pub fn create_default_daemon_config(env: &Env) -> rt::Result<DaemonConfig> {
-    todo!()
+    let mut http = json!({
+        "enabled": env.get("ORQUESTER_HTTP_ENABLED").is_some_and(|enabled| enabled == "true"),
+        "host": env.get("ORQUESTER_HTTP_HOST").map_or(DEFAULT_HTTP_HOST, String::as_str),
+        "port": env.get("ORQUESTER_HTTP_PORT").cloned().unwrap_or_else(|| DEFAULT_HTTP_PORT.to_string()),
+    });
+    for (key, name) in [("username", "ORQUESTER_HTTP_USERNAME"), ("password", "ORQUESTER_HTTP_PASSWORD")] {
+        if let Some(value) = env.get(name) {
+            http[key] = value.as_str().into();
+        }
+    }
+    parse_daemon_config(&json!({
+        "version": 1,
+        "workspacesDir": "$userhome/workspaces",
+        "logsDir": "$appdir/daemon/logs",
+        "transports": { "http": http },
+    }))
 }
 
 /// `daemon.json`, validated; a `ZodError` otherwise.
 pub fn parse_daemon_config(value: &Value) -> rt::Result<DaemonConfig> {
     DAEMON_CONFIG_SCHEMA.parse_as(value)
+}
+
+fn last_segment(path: &str) -> String {
+    path.split(['\\', '/']).rfind(|part| !part.is_empty()).unwrap_or_default().to_owned()
 }
 
 // Connections
@@ -417,6 +446,21 @@ pub fn parse_app_config(value: &Value) -> rt::Result<AppConfig> {
     APP_CONFIG_SCHEMA.parse_as(value)
 }
 
+/// The `app.json` groups a client writes as a whole object, which an update merges field-wise.
+const APP_CONFIG_GROUPS: [&str; 2] = ["usage", "agents"];
+
+/// `{ ...current, ...value }` when both are objects, else `value`.
+fn over(current: Option<&Value>, value: &Value) -> Value {
+    match (current, value) {
+        (Some(Value::Object(current)), Value::Object(_)) => {
+            let mut fields = current.clone();
+            json::spread(&mut fields, value);
+            fields.into()
+        }
+        _ => value.clone(),
+    }
+}
+
 /// What `apply_app_config_update` gives.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppConfigUpdate {
@@ -434,7 +478,18 @@ pub struct AppConfigUpdate {
 /// still replaced whole, so removing a key works), and every field this build does not know is kept in the file. An error
 /// when the merged config is invalid.
 pub fn apply_app_config_update(stored_raw: &Value, update: &Value) -> rt::Result<AppConfigUpdate> {
-    todo!()
+    let mut merged = stored_raw.as_object().cloned().unwrap_or_default();
+    for (key, value) in update.as_object().into_iter().flatten() {
+        let value = if APP_CONFIG_GROUPS.contains(&key.as_str()) { over(merged.get(key), value) } else { value.clone() };
+        merged.insert(key.clone(), value);
+    }
+    let merged = Value::Object(merged);
+    let parsed = APP_CONFIG_SCHEMA.parse(&merged)?;
+    let mut stored = merged.as_object().cloned().unwrap_or_default();
+    for (key, value) in parsed.as_object().into_iter().flatten() {
+        stored.insert(key.clone(), over(merged.get(key), value));
+    }
+    Ok(AppConfigUpdate { config: json::from_value(parsed)?, stored })
 }
 
 // remotes.json (user-added remote servers; local is implicit)

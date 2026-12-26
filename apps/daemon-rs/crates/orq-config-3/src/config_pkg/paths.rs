@@ -12,7 +12,7 @@
 use super::KNOWLEDGE_ROOT_GRAPH_ID;
 use orq_config_1::config_pkg::secret_files::SECRET_BLOBS_DIR_NAME;
 use rt::date::Date;
-use rt::{Error, re, str16};
+use rt::{Error, num, re, str16};
 
 pub const ORQUESTER_DIR_NAME: &str = ".orquester";
 pub const DEFAULT_HTTP_HOST: &str = "127.0.0.1";
@@ -711,7 +711,7 @@ pub fn agent_tools_file(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "agent-tools.json"])
 }
 
-/// The ids of Orquester approval cards open right now.4, §13), so a daemon that died with cards pending resolves each
+/// The ids of Orquester approval cards open right now, so a daemon that died with cards pending resolves each
 /// as `cancelled` at its next boot. Only ids, kinds and times — never a title, preview, argument or value. 0600,
 /// beside `agent-tools.json`.
 pub fn agent_tool_approvals_journal_file(base_dir: &str) -> String {
@@ -819,7 +819,7 @@ pub fn agent_chat_index_path(base_dir: &str) -> String {
     join_path(&[&agent_chat_dir(base_dir), "index.sqlite"])
 }
 
-/// The agent host's control socket (named pipe on Windows). Host updates.2): every host instance has a
+/// The agent host's control socket (named pipe on Windows). Every host instance has a
 /// **generation**; generation 0 keeps the legacy names so a host started before generations existed stays adoptable,
 /// and a retiring host and its replacement never share a socket.
 pub fn agent_host_socket_path(base_dir: &str, platform: &str, generation: i64) -> String {
@@ -839,13 +839,13 @@ pub fn agent_host_token_path(base_dir: &str, generation: i64) -> String {
     join_path(&[&daemon_config_dir(base_dir), &name])
 }
 
-/// Host updates.2): the daemon's record of every live agent host generation and its role. A missing file means
+/// The daemon's record of every live agent host generation and its role. A missing file means
 /// "generation 0 is the primary", the single-host layout from before generations existed.
 pub fn agent_host_registry_path(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "agent-hosts.json"])
 }
 
-/// Host updates.3 R15): the `{ "threadIds": string[] }` file a host of `generation` boots with, naming the threads
+/// The `{ "threadIds": string[] }` file a host of `generation` boots with, naming the threads
 /// other live hosts own — threads it must never touch until it adopts them.
 pub fn agent_host_foreign_threads_path(base_dir: &str, generation: i64) -> String {
     join_path(&[&daemon_config_dir(base_dir), &format!("agent-host-{generation}.foreign.json")])
@@ -853,7 +853,7 @@ pub fn agent_host_foreign_threads_path(base_dir: &str, generation: i64) -> Strin
 
 /// `yyyy-mm-dd` in local time. TS's default argument is `Date::now()`.
 pub fn local_date_stamp(date: &Date) -> String {
-    todo!()
+    format!("{}-{:02}-{:02}", date.get_full_year(), date.get_month() + 1, date.get_date())
 }
 
 /// Days of daemon logs kept besides today's: older daily files are deleted.
@@ -862,7 +862,8 @@ pub const DAILY_LOG_RETENTION_DAYS: i64 = 14;
 /// The daemon log for a local day: `<yyyy-mm-dd>.log`, then `<yyyy-mm-dd>.<part>.log` (part ≥ 1) for each later file of the
 /// same day once one reaches its size cap.
 pub fn daily_log_file(logs_dir: &str, date: &Date, part: i64) -> String {
-    todo!()
+    let suffix = if part > 0 { format!(".{part}") } else { String::new() };
+    join_path(&[logs_dir, &format!("{}{suffix}.log", local_date_stamp(date))])
 }
 
 /// The local day and part a daily log file name stands for.
@@ -874,7 +875,9 @@ pub struct DailyLogFileName {
 
 /// What a daily log file name stands for, or `None` for any other file.
 pub fn parse_daily_log_file_name(name: &str) -> Option<DailyLogFileName> {
-    todo!()
+    let found = re!(r"^(\d{4}-\d{2}-\d{2})(?:\.([1-9]\d{0,5}))?\.log$").exec(name)?;
+    let part = found.get(2).map_or(0, |part| num::number(part) as i64);
+    Some(DailyLogFileName { day: found.str(1).to_owned(), part })
 }
 
 /// Reject names that would escape the workspaces directory (`undefined` in TS: pass `""`, which is refused too).

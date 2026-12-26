@@ -7,10 +7,12 @@
 //! second secret of one name in one scope) is kept VERBATIM in `rejected`; an allowed command it cannot read stays in its secret's
 //! `allowed_rejected`. A bad outer shape is an error, so the daemon moves the file aside. Any change to an existing field's TYPE or MEANING
 //! must bump the file `version`.
+use super::auth_sessions::{other_version, read_records, with_unread, without_keys};
 use rt::json::{self, Value};
-use rt::{Regex, re};
+use rt::{Error, Regex, re};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashSet;
 use std::sync::LazyLock;
 use zod::{DatetimeOptions, Schema, z};
 
@@ -146,12 +148,62 @@ pub fn secret_scope_key(project_path: Option<&str>, repo_key: Option<&str>) -> S
     }
 }
 
+/// One secret, its `allowed` list read item by item; `None` when the record does not read.
+fn read_secret(entry: &Value) -> Option<StoredSecret> {
+    let mut shape = STORED_SECRET_SHAPE.safe_parse(entry).ok()?;
+    let items = shape.as_object_mut()?.insert("allowed".into(), json!([]));
+    let mut secret: StoredSecret = json::from_value(shape).ok()?;
+    let mut ids = HashSet::new();
+    let (allowed, unread) =
+        read_records(items.as_ref(), &STORED_SECRET_ALLOWED_COMMAND_SCHEMA, |command: &StoredSecretAllowedCommand| ids.insert(command.id.clone()));
+    // A record that itself has an `allowedRejected` list: it is this list, unless there is one of this read.
+    let stored = json::delete(&mut secret.extra, "allowedRejected");
+    secret.allowed = allowed;
+    secret.allowed_rejected = if unread.is_empty() { stored.and_then(|list| list.as_array().cloned()) } else { Some(unread) };
+    Some(secret)
+}
+
 /// An error on a foreign version or shape (the daemon moves the file aside); tolerant per record.
 pub fn parse_secrets_file(raw: &Value) -> rt::Result<SecretsFile> {
-    todo!()
+    let refused = || Error::new("Not a version-1 secrets file");
+    let record = raw.as_object().ok_or_else(refused)?;
+    if other_version(record, SECRETS_STORE_VERSION).is_some() || record.get("secrets").is_some_and(|secrets| !secrets.is_array()) {
+        return Err(refused());
+    }
+    let mut ids = HashSet::new();
+    let mut scoped = HashSet::new();
+    let mut secrets = vec![];
+    let mut rejected = vec![];
+    for entry in json::get_array(raw, &["secrets"]).into_iter().flatten() {
+        let Some(secret) = read_secret(entry).filter(|secret| !ids.contains(&secret.id)) else {
+            rejected.push(entry.clone());
+            continue;
+        };
+        let scope = secret_scope_key(secret.project_path.as_deref(), secret.repo_key.as_ref().and_then(|key| key.as_deref()));
+        if !scoped.insert(format!("{}\0{scope}", secret.name)) {
+            rejected.push(entry.clone());
+            continue;
+        }
+        ids.insert(secret.id.clone());
+        secrets.push(secret);
+    }
+    Ok(SecretsFile { version: 1, secrets, rejected, extra: without_keys(record, &["version", "secrets"]) })
 }
 
 /// The file as written: the accepted records, then what this build could not read, verbatim.
 pub fn serialize_secrets_file(file: &SecretsFile) -> Map {
-    todo!()
+    let secret = |secret: &StoredSecret| {
+        let mut out = json::to_value(secret);
+        out["allowed"] = with_unread(&secret.allowed, secret.allowed_rejected.as_deref().unwrap_or_default());
+        out
+    };
+    let secrets: Vec<Value> = file.secrets.iter().map(secret).chain(file.rejected.iter().cloned()).collect();
+    let mut out = file.extra.clone();
+    out.insert("version".into(), 1.into());
+    out.insert("secrets".into(), secrets.into());
+    out
 }
+
+#[cfg(test)]
+#[path = "secrets_test.rs"]
+mod secrets_test;

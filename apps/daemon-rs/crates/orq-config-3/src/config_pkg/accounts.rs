@@ -1,7 +1,7 @@
 //! Port of packages/config/src/index.ts: `agent-accounts.json`, `accounts.json` and `workspaces.json`.
 use super::paths::{daemon_config_dir, join_path};
 use rt::json::{self, Value};
-use rt::string_enum;
+use rt::{num, re, string_enum};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zod::{Val, z};
@@ -158,7 +158,12 @@ zod::schema! {
 
 /// Migrates pre-provider records: `githubLogin` → `login`, `githubKeyId` → `remoteKeyId` (as text).
 fn migrate_legacy_account(value: Val) -> Val {
-    let Some(mut record) = value.as_object().cloned() else { return value };
+    let mut record = match value.as_ref() {
+        Some(Value::Object(record)) => record.clone(),
+        // `{ ...value }` of a list: its items under their indexes, so the fields are what is missing.
+        Some(Value::Array(items)) => items.iter().enumerate().map(|(i, item)| (i.to_string(), item.clone())).collect(),
+        _ => return value,
+    };
     if let (Some(Value::String(login)), false) = (record.get("githubLogin").cloned(), record.get("login").is_some_and(Value::is_string)) {
         record.insert("login".into(), login.into());
     }
@@ -246,7 +251,17 @@ pub fn parse_accounts_config(value: &Value) -> rt::Result<AccountsConfig> {
 /// it is only mirrored when `remote_key_id` is numeric. `parse_accounts_config` strips the mirrors again. Bitbucket records
 /// get none: an old daemon cannot represent them.
 pub fn serialize_accounts_config(config: &AccountsConfig) -> Value {
-    todo!()
+    let accounts = config.accounts.iter().map(|account| {
+        let mut record = json::to_value(account);
+        if let (GitProviderId::Github, Some(fields)) = (account.provider, record.as_object_mut()) {
+            fields.insert("githubLogin".into(), account.login.as_str().into());
+            if let Some(key_id) = account.remote_key_id.as_deref().filter(|id| re!(r"^\d+$").test(id)) {
+                fields.insert("githubKeyId".into(), json::number(num::number(key_id)));
+            }
+        }
+        record
+    });
+    json!({ "version": config.version, "accounts": accounts.collect::<Vec<_>>() })
 }
 
 // workspaces.json (daemon-side per-workspace metadata; keyed by workspace NAME)

@@ -4,8 +4,10 @@
 //! unchanged, never dropped, and unknown fields of a good entry survive a rewrite.
 use super::sessions::{InteractionModeRecord, flag, or_absent};
 use rt::json::{self, Value};
-use rt::string_enum;
+use rt::{Error, string_enum};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use zod::{Schema, z};
 
 type Map = json::Map<String, Value>;
@@ -142,15 +144,42 @@ pub struct MergeOutbox {
     pub extra: Option<Map>,
 }
 
+/// Every key of `record` but `known`, exactly as found.
+fn keys_but(record: &Map, known: &[&str]) -> Map {
+    record.iter().filter(|(key, _)| !known.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect()
+}
+/// A list as written: the readable entries, then the unreadable ones as they came.
+fn written<T: Serialize>(good: &[T], bad: &[Value]) -> Value {
+    good.iter().map(json::to_value).chain(bad.iter().cloned()).collect::<Vec<_>>().into()
+}
+
 /// The merge outbox. An error on anything that is not a version-1 outbox (another `version`, a non-object, `entries` not a
 /// list), so the caller moves it aside instead of overwriting it.
 pub fn parse_merge_outbox(value: &Value) -> rt::Result<MergeOutbox> {
-    todo!()
+    let Some(record) = value.as_object() else { return Err(Error::new("Not a merge outbox (not an object)")) };
+    if let Some(version) = record.get("version").filter(|version| version.as_f64() != Some(1.0)) {
+        return Err(Error::new(format!("Not a version-1 merge outbox (version {})", json::stringify(version))));
+    }
+    if record.get("entries").is_some_and(|entries| !entries.is_array()) {
+        return Err(Error::new("Not a merge outbox (entries is not a list)"));
+    }
+    let mut outbox = MergeOutbox::default();
+    for entry in record.get("entries").and_then(Value::as_array).into_iter().flatten() {
+        match MERGE_OUTBOX_ENTRY_SCHEMA.safe_parse_as(entry) {
+            Ok(entry) => outbox.entries.push(entry),
+            Err(_) => outbox.unreadable.push(entry.clone()),
+        }
+    }
+    outbox.extra = Some(keys_but(record, &["version", "entries"]));
+    Ok(outbox)
 }
 
 /// The outbox as written: unknown top-level keys, then readable entries, then the unreadable ones as they came.
 pub fn serialize_merge_outbox(outbox: &MergeOutbox) -> String {
-    todo!()
+    let mut document = outbox.extra.clone().unwrap_or_default();
+    document.insert("version".into(), 1.into());
+    document.insert("entries".into(), written(&outbox.entries, &outbox.unreadable));
+    json::stringify_pretty(&document, 2)
 }
 
 // Reply subscriptions: `agent-reply-outbox.json`.
@@ -458,13 +487,58 @@ pub fn create_default_reply_outbox() -> ReplyOutbox {
     ReplyOutbox::default()
 }
 
+/// The entries of a list that read, and the others as found: a repeated id is one of those (the first keeps it).
+fn read_entries<T: DeserializeOwned>(list: Option<&Value>, schema: &Schema, id: impl Fn(&T) -> &String) -> (Vec<T>, Vec<Value>) {
+    let (mut good, mut bad, mut ids) = (vec![], vec![], HashSet::new());
+    for entry in list.and_then(Value::as_array).into_iter().flatten() {
+        match schema.safe_parse_as::<T>(entry) {
+            Ok(parsed) if ids.insert(id(&parsed).clone()) => good.push(parsed),
+            _ => bad.push(entry.clone()),
+        }
+    }
+    (good, bad)
+}
+
 /// The reply outbox, entry-wise tolerant (a repeated id is set aside too). An error on anything that is not a version-1 outbox
 /// (not an object, another `version`, a list that is not a list), so the caller moves it aside instead of overwriting it.
 pub fn parse_reply_outbox(value: &Value) -> rt::Result<ReplyOutbox> {
-    todo!()
+    let Some(record) = value.as_object() else { return Err(Error::new("Not a reply outbox (not an object)")) };
+    if let Some(version) = record.get("version").filter(|version| version.as_f64() != Some(1.0)) {
+        return Err(Error::new(format!("Not a version-1 reply outbox (version {})", json::stringify(version))));
+    }
+    for key in ["subscriptions", "deliveries", "attentionNotices"] {
+        if record.get(key).is_some_and(|list| !list.is_array()) {
+            return Err(Error::new(format!("Not a reply outbox ({key} is not a list)")));
+        }
+    }
+    let (subscriptions, unreadable_subscriptions) =
+        read_entries(record.get("subscriptions"), &REPLY_SUBSCRIPTION_SCHEMA, |entry: &ReplySubscriptionRecord| &entry.id);
+    let (deliveries, unreadable_deliveries) = read_entries(record.get("deliveries"), &REPLY_DELIVERY_SCHEMA, |entry: &ReplyDeliveryRecord| &entry.id);
+    let notices = record.get("attentionNotices");
+    let notices = notices.map(|list| read_entries(Some(list), &REPLY_ATTENTION_NOTICE_SCHEMA, |entry: &ReplyAttentionNoticeRecord| &entry.id));
+    let (attention_notices, unreadable_attention_notices) = notices.unzip();
+    let extra = keys_but(record, &["version", "subscriptions", "deliveries", "attentionNotices"]);
+    Ok(ReplyOutbox {
+        subscriptions,
+        deliveries,
+        unreadable_subscriptions,
+        unreadable_deliveries,
+        attention_notices,
+        unreadable_attention_notices,
+        extra: (!extra.is_empty()).then_some(extra),
+    })
 }
 
 /// The outbox as written: unknown top-level keys, then the readable entries, then the unreadable ones as they came.
 pub fn serialize_reply_outbox(outbox: &ReplyOutbox) -> String {
-    todo!()
+    let mut document = outbox.extra.clone().unwrap_or_default();
+    document.insert("version".into(), 1.into());
+    document.insert("subscriptions".into(), written(&outbox.subscriptions, &outbox.unreadable_subscriptions));
+    document.insert("deliveries".into(), written(&outbox.deliveries, &outbox.unreadable_deliveries));
+    let notices = outbox.attention_notices.as_deref().unwrap_or_default();
+    let unreadable_notices = outbox.unreadable_attention_notices.as_deref().unwrap_or_default();
+    if !(notices.is_empty() && unreadable_notices.is_empty()) {
+        document.insert("attentionNotices".into(), written(notices, unreadable_notices));
+    }
+    json::stringify_pretty(&document, 2)
 }

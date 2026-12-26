@@ -8,9 +8,13 @@
 //! A record this build cannot read is kept VERBATIM and written back unchanged; unknown top-level keys are kept. A bad outer shape
 //! (a `version` other than 1 included) is an error: the daemon then leaves the file alone and makes no merges. Any change to an
 //! existing field's TYPE or MEANING must bump the file `version`.
+use super::auth_sessions::{first_problem, read_records, with_unread, without_keys};
 use super::sessions::or_absent;
+use rt::Error;
 use rt::json::{self, Value};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::HashSet;
 use zod::z;
 
 type Map = json::Map<String, Value>;
@@ -51,6 +55,14 @@ zod::schema! {
         ("inputVersion", or_absent(z::number().int().min(1))),
     ])
     .passthrough();
+
+    static KNOWLEDGE_CONCEPT_MERGES_OUTER_SCHEMA = z::object([
+        ("version", z::literal(KNOWLEDGE_CONCEPT_MERGES_VERSION)),
+        ("merges", z::array(z::unknown()).default(json!([]))),
+        ("rejected", z::array(z::unknown()).default(json!([]))),
+        // An older build of this version kept `checks` among its unknown keys: anything but a list reads as none.
+        ("checks", z::array(z::unknown()).catch(json!([])).default(json!([]))),
+    ]);
 }
 
 /// One merge: `merged` concepts folded into `into` (all of concept type `type`).
@@ -143,10 +155,42 @@ pub fn empty_knowledge_concept_merges_file() -> KnowledgeConceptMergesFile {
 
 /// Record-wise tolerant; a bad outer shape (a `version` other than 1 included) is an error.
 pub fn parse_knowledge_concept_merges_file(raw: &Value) -> rt::Result<KnowledgeConceptMergesFile> {
-    todo!()
+    let outer = KNOWLEDGE_CONCEPT_MERGES_OUTER_SCHEMA.safe_parse(raw).map_err(|error| {
+        Error::new(format!("Not a version-{KNOWLEDGE_CONCEPT_MERGES_VERSION} knowledge concept merges file ({})", first_problem(&error)))
+    })?;
+    let mut ids = HashSet::new();
+    let (merges, unread_merges) =
+        read_records(outer.get("merges"), &KNOWLEDGE_CONCEPT_MERGE_RECORD_SCHEMA, |merge: &KnowledgeConceptMergeRecord| ids.insert(merge.id.clone()));
+    let (rejected, unread_rejected) = read_records(outer.get("rejected"), &KNOWLEDGE_CONCEPT_MERGE_REJECTION_SCHEMA, |_| true);
+    let (checks, unread_checks) = read_records(outer.get("checks"), &KNOWLEDGE_CONCEPT_MERGE_CHECK_SCHEMA, |_| true);
+    // A `checks` that is not a list is kept as it was (an unknown key's value).
+    let known: &[&str] =
+        if json::get_array(raw, &["checks"]).is_some() { &["version", "merges", "rejected", "checks"] } else { &["version", "merges", "rejected"] };
+    Ok(KnowledgeConceptMergesFile {
+        version: 1,
+        merges,
+        rejected,
+        checks,
+        unreadable: KnowledgeConceptMergesUnreadable { merges: unread_merges, rejected: unread_rejected, checks: unread_checks },
+        extra: raw.as_object().map(|record| without_keys(record, known)).unwrap_or_default(),
+    })
 }
 
 /// The file as written, with its final newline: what this build read, then what it could not read and the unknown keys, verbatim.
 pub fn serialize_knowledge_concept_merges_file(file: &KnowledgeConceptMergesFile) -> String {
-    todo!()
+    let mut out = Map::from_iter([
+        ("version".to_owned(), KNOWLEDGE_CONCEPT_MERGES_VERSION.into()),
+        ("merges".to_owned(), with_unread(&file.merges, &file.unreadable.merges)),
+        ("rejected".to_owned(), with_unread(&file.rejected, &file.unreadable.rejected)),
+    ]);
+    out.extend(file.extra.clone());
+    // Written only once there are some (a file without checks reads exactly as before).
+    if !file.checks.is_empty() || !file.unreadable.checks.is_empty() {
+        out.insert("checks".to_owned(), with_unread(&file.checks, &file.unreadable.checks));
+    }
+    format!("{}\n", json::stringify_pretty(&out, 2))
 }
+
+#[cfg(test)]
+#[path = "knowledge_concept_merges_test.rs"]
+mod knowledge_concept_merges_test;

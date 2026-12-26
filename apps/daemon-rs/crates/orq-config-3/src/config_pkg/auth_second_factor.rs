@@ -7,9 +7,11 @@
 //! treats the factor as on and unusable (fail closed). Unknown keys are kept and written back unchanged; a recovery-code record
 //! that does not read is kept verbatim and never accepted. Any change to an existing field's TYPE or MEANING must bump the file
 //! `version`.
+use super::auth_sessions::{read_records, with_unread, without_keys};
 use rt::json::{self, Value};
-use rt::re;
+use rt::{Error, re};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use zod::z;
 
 type Map = json::Map<String, Value>;
@@ -86,10 +88,52 @@ pub fn create_default_auth_second_factor_file() -> AuthSecondFactorFile {
 /// Read `auth-second-factor.json`. An error on anything that is not a version-1 file: the caller must then treat the factor as
 /// on and unusable. A `lastFailedChallenge` that does not read is dropped (a notice, not a credential).
 pub fn parse_auth_second_factor_file(raw: &Value) -> rt::Result<AuthSecondFactorFile> {
-    todo!()
+    let Some(record) = raw.as_object() else {
+        return Err(Error::new("Not a second-factor file (not an object)"));
+    };
+    let version = record.get("version");
+    if version.and_then(json::num) != Some(1.0) {
+        let version = version.map_or_else(|| "undefined".into(), json::stringify);
+        return Err(Error::new(format!("Not a version-1 second-factor file (version {version})")));
+    }
+    let totp = match record.get("totp") {
+        None => None,
+        Some(totp) => {
+            let parsed = AUTH_TOTP_RECORD_SCHEMA.safe_parse_as(totp);
+            Some(parsed.map_err(|_| Error::new("Not a second-factor file (totp does not read)"))?)
+        }
+    };
+    if record.get("recoveryCodes").is_some_and(|codes| !codes.is_array()) {
+        return Err(Error::new("Not a second-factor file (recoveryCodes is not a list)"));
+    }
+    let mut digests = HashSet::new();
+    let (recovery_codes, unreadable_recovery_codes) =
+        read_records(record.get("recoveryCodes"), &AUTH_RECOVERY_CODE_RECORD_SCHEMA, |code: &AuthRecoveryCodeRecord| digests.insert(code.digest.clone()));
+    let extra = without_keys(record, &["version", "totp", "recoveryCodes", "lastFailedChallenge"]);
+    Ok(AuthSecondFactorFile {
+        version: 1,
+        totp,
+        recovery_codes,
+        unreadable_recovery_codes,
+        last_failed_challenge: AUTH_FAILED_CHALLENGE_RECORD_SCHEMA.safe_parse_as(record.get("lastFailedChallenge")).ok(),
+        extra: (!extra.is_empty()).then_some(extra),
+    })
 }
 
 /// The file as written: unknown keys first, then the known ones; unreadable codes after the readable ones.
 pub fn serialize_auth_second_factor_file(file: &AuthSecondFactorFile) -> String {
-    todo!()
+    let mut out = file.extra.clone().unwrap_or_default();
+    out.insert("version".into(), 1.into());
+    if let Some(totp) = &file.totp {
+        out.insert("totp".into(), json::to_value(totp));
+    }
+    out.insert("recoveryCodes".into(), with_unread(&file.recovery_codes, &file.unreadable_recovery_codes));
+    if let Some(failed) = &file.last_failed_challenge {
+        out.insert("lastFailedChallenge".into(), json::to_value(failed));
+    }
+    json::stringify_pretty(&out, 2)
 }
+
+#[cfg(test)]
+#[path = "auth_second_factor_test.rs"]
+mod auth_second_factor_test;

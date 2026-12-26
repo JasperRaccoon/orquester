@@ -6,8 +6,10 @@
 //! A record this build cannot read is kept verbatim and written back; unknown top-level keys too. A file of a newer version is
 //! read for what this build knows and never written. Anything that is not an object reads as empty. Any change to an existing
 //! field's TYPE or MEANING must bump the file `version`.
+use super::auth_sessions::{read_records, with_unread, without_keys};
 use rt::json::{self, Value};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use zod::z;
 
 type Map = json::Map<String, Value>;
@@ -59,10 +61,29 @@ pub fn empty_knowledge_cluster_labels_file() -> KnowledgeClusterLabelsFile {
 
 /// Reads a `cluster-labels.json` value; anything that is not an object reads as an empty file. A key's first readable record wins.
 pub fn read_knowledge_cluster_labels_file(value: &Value) -> KnowledgeClusterLabelsFile {
-    todo!()
+    let Some(record) = value.as_object() else {
+        return empty_knowledge_cluster_labels_file();
+    };
+    let version = record.get("version").and_then(json::int).unwrap_or(KNOWLEDGE_CLUSTER_LABELS_VERSION);
+    let mut seen = HashSet::new();
+    let (labels, unreadable) =
+        read_records(record.get("labels"), &KNOWLEDGE_CLUSTER_LABEL_RECORD_SCHEMA, |item: &KnowledgeClusterLabelRecord| seen.insert(item.key.clone()));
+    KnowledgeClusterLabelsFile {
+        version: version.max(KNOWLEDGE_CLUSTER_LABELS_VERSION),
+        labels,
+        unreadable,
+        extra: without_keys(record, &["version", "labels"]),
+        read_only: version > KNOWLEDGE_CLUSTER_LABELS_VERSION,
+    }
 }
 
 /// The file as written, with its final newline.
 pub fn serialize_knowledge_cluster_labels_file(file: &KnowledgeClusterLabelsFile) -> String {
-    todo!()
+    let mut out = Map::from_iter([("version".to_owned(), file.version.into()), ("labels".to_owned(), with_unread(&file.labels, &file.unreadable))]);
+    out.extend(file.extra.clone());
+    format!("{}\n", json::stringify_pretty(&out, 2))
 }
+
+#[cfg(test)]
+#[path = "knowledge_cluster_labels_test.rs"]
+mod knowledge_cluster_labels_test;

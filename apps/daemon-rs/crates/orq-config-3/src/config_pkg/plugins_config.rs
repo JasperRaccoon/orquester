@@ -193,7 +193,20 @@ pub struct StoredKnowledgeSettings {
 /// The knowledge-graph record's `settings`, field by field: a field of the wrong type (or a `settings` that is not an
 /// object) reads as absent. Range checks and the legacy `accountId` → policy mapping are the caller's.
 pub fn stored_knowledge_settings(state: &PluginState) -> StoredKnowledgeSettings {
-    todo!()
+    let Some(record) = state.settings.as_ref().and_then(Value::as_object) else { return StoredKnowledgeSettings::default() };
+    // `null`, or a string that is not blank.
+    let nullable_string = |key: &str| match record.get(key)? {
+        Value::Null => Some(None),
+        Value::String(text) if !str16::trim(text).is_empty() => Some(Some(text.clone())),
+        _ => None,
+    };
+    StoredKnowledgeSettings {
+        account_id: nullable_string("accountId"),
+        account_policy: read_account_policy(record.get("accountPolicy")),
+        model: nullable_string("model"),
+        concurrency: record.get("concurrency").and_then(json::int),
+        relink: record.get("relink").and_then(Value::as_bool),
+    }
 }
 
 /// Mirrors `GptImageSaveTo` in `@orquester/api`; a project save whose folder does not read has none (the caller uses its
@@ -224,13 +237,30 @@ const GPT_IMAGE_FOLDER_MAX_LENGTH: usize = 200;
 /// Whether `folder` is a project-relative folder GPT Image may write into: POSIX separators, no leading `/`, no `.` or `..`
 /// segment, no empty segment, no control character or backslash, at most 200 characters. A trailing `/` is allowed.
 pub fn is_safe_gpt_image_folder(folder: &str) -> bool {
-    todo!()
+    if folder.is_empty() || str16::len(folder) > GPT_IMAGE_FOLDER_MAX_LENGTH {
+        return false;
+    }
+    if re!(r"[\u0000-\u001f\u007f\\:]").test(folder) || folder.starts_with('/') {
+        return false;
+    }
+    let path = folder.strip_suffix('/').unwrap_or(folder);
+    path.split('/').all(|segment| !matches!(segment, "" | "." | "..") && str16::trim(segment) == segment)
 }
 
 /// The GPT Image record's `settings` (only `state.settings` is read), field by field: a field that does not read is absent;
 /// a project folder that is not a safe relative path is dropped from its save. Unknown fields are left in the record.
 pub fn stored_gpt_image_settings(state: &PluginState) -> StoredGptImageSettings {
-    todo!()
+    let Some(record) = state.settings.as_ref().and_then(Value::as_object) else { return StoredGptImageSettings::default() };
+    let account = record.get("account").and_then(Value::as_str).filter(|id| !str16::trim(id).is_empty() && str16::len(id) <= 200);
+    let save_to = record.get("saveTo").and_then(Value::as_object).and_then(|save_to| match save_to.get("kind")?.as_str()? {
+        "chat" => Some(StoredGptImageSaveTo::Chat),
+        "project" => {
+            let folder = save_to.get("folder").and_then(Value::as_str).filter(|folder| is_safe_gpt_image_folder(folder));
+            Some(StoredGptImageSaveTo::Project { folder: folder.map(str::to_owned) })
+        }
+        _ => None,
+    });
+    StoredGptImageSettings { account: account.map(str::to_owned), save_to }
 }
 
 /// The engine a ts-rust record names, or `None` when it names none this build knows.

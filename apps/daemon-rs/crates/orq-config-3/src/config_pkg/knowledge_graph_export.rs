@@ -135,5 +135,14 @@ pub enum KnowledgeGraphExportMarkerRead {
 
 /// Reads a marker's JSON.
 pub fn read_knowledge_graph_export_marker(raw: &Value) -> KnowledgeGraphExportMarkerRead {
-    todo!()
+    if json::get_str(raw, &["format"]) != Some(KNOWLEDGE_GRAPH_EXPORT_FORMAT) {
+        return KnowledgeGraphExportMarkerRead::Foreign;
+    }
+    if let Some(version) = json::get_int(raw, &["version"]).filter(|version| *version > KNOWLEDGE_GRAPH_EXPORT_VERSION) {
+        return KnowledgeGraphExportMarkerRead::Newer { version };
+    }
+    match KNOWLEDGE_GRAPH_EXPORT_MARKER_SCHEMA.safe_parse_as(raw) {
+        Ok(marker) => KnowledgeGraphExportMarkerRead::Marker { marker },
+        Err(_) => KnowledgeGraphExportMarkerRead::Foreign,
+    }
 }

@@ -7,10 +7,13 @@
 //! A field a newer build added survives this build's rewrite; a collection this build cannot read is kept VERBATIM in `rejected`; a bad
 //! outer shape is an error, so the daemon moves the file aside. A bare array is read as version 1. Any change to an existing field's
 //! TYPE or MEANING must bump the file `version`.
+use super::auth_sessions::{first_problem, read_records, with_unread, without_keys};
 use rt::json::{self, Value};
-use rt::{Regex, re, string_enum};
+use rt::{Error, Regex, re, str16, string_enum};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::LazyLock;
 use zod::{DatetimeOptions, Schema, Val, z};
 
@@ -90,6 +93,11 @@ zod::schema! {
     .passthrough();
 }
 
+zod::schema! {
+    static KNOWLEDGE_COLLECTIONS_OUTER_SCHEMA =
+        z::object([("version", z::literal(1).default(1)), ("collections", z::array(z::unknown()).default(json!([])))]);
+}
+
 /// One stored collection.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,12 +128,32 @@ pub struct KnowledgeCollectionsFile {
 /// Entry-wise tolerant (a repeated id, or a name that differs only in case or outer blanks, is set aside); a bad outer shape (a `version`
 /// other than 1 included) is an error.
 pub fn parse_knowledge_collections_config(raw: &Value) -> rt::Result<KnowledgeCollectionsFile> {
-    todo!()
+    let source = if raw.is_array() { Cow::Owned(json!({ "version": 1, "collections": raw })) } else { Cow::Borrowed(raw) };
+    let outer = KNOWLEDGE_COLLECTIONS_OUTER_SCHEMA
+        .safe_parse(source.as_ref())
+        .map_err(|error| Error::new(format!("Not a version-1 knowledge collections file ({})", first_problem(&error))))?;
+    let mut ids = HashSet::new();
+    let mut names = HashSet::new();
+    let (collections, rejected) =
+        read_records(outer.get("collections"), &KNOWLEDGE_COLLECTION_RECORD_SCHEMA, |collection: &KnowledgeCollectionRecordConfig| {
+            let name = str16::trim(&collection.name).to_lowercase();
+            let fresh = !ids.contains(&collection.id) && !names.contains(&name);
+            if fresh {
+                ids.insert(collection.id.clone());
+                names.insert(name);
+            }
+            fresh
+        });
+    let extra = source.as_object().map(|record| without_keys(record, &["version", "collections"])).unwrap_or_default();
+    Ok(KnowledgeCollectionsFile { version: 1, collections, rejected, extra })
 }
 
 /// The file as written: the collections, then the records this build could not read and the unknown keys, verbatim.
 pub fn serialize_knowledge_collections_file(file: &KnowledgeCollectionsFile) -> Map {
-    todo!()
+    let mut out = Map::from_iter([("version".to_owned(), 1.into()), ("collections".to_owned(), with_unread(&file.collections, &file.rejected))]);
+    out.extend(file.extra.clone());
+    json::order_keys(&mut out);
+    out
 }
 
 string_enum! {
@@ -200,3 +228,7 @@ pub const KNOWLEDGE_ENTRY_FRONTMATTER_KEYS: &[&str] = &[
     "contentHash",
     "linkState",
 ];
+
+#[cfg(test)]
+#[path = "knowledge_store_test.rs"]
+mod knowledge_store_test;

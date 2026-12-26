@@ -6,10 +6,11 @@
 //! paired box and Wake-on-LAN details. Discovered facts (hostname, OS, online) are never stored here: they come live from Tailscale.
 //! Records are read one by one; a record this build cannot read is kept verbatim, and unknown keys survive a rewrite. Enum-like fields are
 //! plain strings so a newer build's values are not dropped; `resolve_machine_policy` narrows them.
+use super::auth_sessions::{other_version, without_keys};
 use super::sessions::readable_entries;
 use indexmap::IndexMap;
 use rt::json::{self, Value};
-use rt::string_enum;
+use rt::{Error, string_enum};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zod::z;
@@ -106,7 +107,14 @@ pub fn migrated_byo_machine_policy(r#box: ByoMachineBox) -> MachinePolicy {
 /// - a stored `visibility` this build does not know reads as `Hidden` with everything off: never more open than the owner chose;
 /// - no record: a paired box (`byo` given) gets `migrated_byo_machine_policy`; anything else `NEW_TAILNET_PEER_POLICY`.
 pub fn resolve_machine_policy(stored: Option<&StoredMachine>, byo: Option<ByoMachineBox>) -> MachinePolicy {
-    todo!()
+    let Some((stored, visibility)) = stored.and_then(|stored| Some((stored, stored.visibility.as_deref()?))) else {
+        return byo.map_or(NEW_TAILNET_PEER_POLICY, migrated_byo_machine_policy);
+    };
+    let Some(visibility) = MachineVisibility::from_name(visibility) else {
+        return NEW_TAILNET_PEER_POLICY;
+    };
+    let on = |flag: fn(&StoredMachineCapabilities) -> Option<bool>| stored.capabilities.as_ref().and_then(flag) == Some(true);
+    MachinePolicy { visibility, capabilities: MachineCapabilities { devices: on(|c| c.devices), commands: on(|c| c.commands), chats: on(|c| c.chats) } }
 }
 
 // Records
@@ -265,10 +273,43 @@ pub fn create_default_machines_file() -> MachinesFile {
 /// Record-wise tolerant read. The OUTER shape is an error (not an object, `machines` not an object, a `version` other than 1): the daemon
 /// then moves the file aside.
 pub fn parse_machines_file(raw: &Value) -> rt::Result<MachinesFile> {
-    todo!()
+    let Some(record) = raw.as_object() else {
+        return Err(Error::new("Not a machines file (the file is not a JSON object)"));
+    };
+    if let Some(version) = other_version(record, MACHINES_STORE_VERSION) {
+        return Err(Error::new(format!("Not a version-{MACHINES_STORE_VERSION} machines file (version {version})")));
+    }
+    let entries = record.get("machines");
+    if entries.is_some_and(|machines| !machines.is_object()) {
+        return Err(Error::new("Not a machines file (machines: expected an object)"));
+    }
+    let mut machines = IndexMap::new();
+    let mut rejected = Map::new();
+    // `__proto__` never becomes an own key of the plain object TS fills.
+    for (id, entry) in entries.and_then(Value::as_object).into_iter().flatten().filter(|(id, _)| *id != "__proto__") {
+        match STORED_MACHINE_SCHEMA.safe_parse_as::<StoredMachine>(entry) {
+            Ok(machine) if !id.is_empty() => {
+                machines.insert(id.clone(), machine);
+            }
+            _ => {
+                rejected.insert(id.clone(), entry.clone());
+            }
+        }
+    }
+    Ok(MachinesFile { version: MACHINES_STORE_VERSION, machines, rejected, extra: without_keys(record, &["version", "machines"]) })
 }
 
 /// The on-disk JSON. A readable record replaces an unreadable one under the same id.
 pub fn serialize_machines_file(file: &MachinesFile) -> Map {
-    todo!()
+    let mut machines = file.rejected.clone();
+    machines.extend(file.machines.iter().map(|(id, machine)| (id.clone(), json::to_value(machine))));
+    json::order_keys(&mut machines);
+    let mut out = file.extra.clone();
+    out.insert("version".into(), MACHINES_STORE_VERSION.into());
+    out.insert("machines".into(), machines.into());
+    out
 }
+
+#[cfg(test)]
+#[path = "machines_test.rs"]
+mod machines_test;

@@ -7,9 +7,10 @@
 //! A field a newer build added survives this build's rewrite. A record this build cannot read is an error: the daemon moves the file
 //! aside and brings the graph back private (it fails closed) rather than writing over it. Any change to an existing field's TYPE or
 //! MEANING must bump the record `version`.
+use super::auth_sessions::first_problem;
 use super::sessions::or_absent;
 use rt::json::{self, Value};
-use rt::{Regex, re};
+use rt::{Error, Regex, re};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 use zod::{DatetimeOptions, Schema, z};
@@ -102,5 +103,7 @@ pub struct KnowledgeGraphRecordConfig {
 
 /// The record in a graph's `graph.json`; an error when this build cannot read it.
 pub fn parse_knowledge_graph_record(raw: &Value) -> rt::Result<KnowledgeGraphRecordConfig> {
-    todo!()
+    KNOWLEDGE_GRAPH_RECORD_SCHEMA
+        .safe_parse_as(raw)
+        .map_err(|error| Error::new(format!("Not a version-1 knowledge graph record ({})", first_problem(&error))))
 }

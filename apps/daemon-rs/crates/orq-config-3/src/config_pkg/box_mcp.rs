@@ -41,10 +41,29 @@ pub struct BoxMcpSettings {
 
 /// The server names `agent` runs in the box; an unreadable entry runs on the host.
 pub fn run_in_box_server_names(settings: &Value, agent: &str) -> IndexSet<String> {
-    todo!()
+    let Ok(parsed) = BOX_MCP_SETTINGS_SCHEMA.safe_parse(settings) else {
+        return IndexSet::new();
+    };
+    let servers = json::get_object(&parsed, &["agents", agent]).into_iter().flatten();
+    let in_box = |value: &Value| BOX_MCP_SERVER_SETTING_SCHEMA.safe_parse(value).is_ok_and(|entry| json::get_bool(&entry, &["runInBox"]) == Some(true));
+    servers.filter(|(_, value)| in_box(value)).map(|(name, _)| name.clone()).collect()
 }
 
 /// `settings` with one server's switch set (others, and unknown fields, kept).
 pub fn with_run_in_box(settings: &Value, agent: &str, server: &str, run_in_box: bool) -> BoxMcpSettings {
-    todo!()
+    let mut extra = match BOX_MCP_SETTINGS_SCHEMA.safe_parse(settings) {
+        Ok(Value::Object(base)) => base,
+        _ => Map::new(),
+    };
+    json::delete(&mut extra, "version");
+    let agents = json::delete(&mut extra, "agents");
+    let mut agents: IndexMap<String, Map> = agents.and_then(|agents| json::from_value(agents).ok()).unwrap_or_default();
+    let servers = agents.entry(agent.to_owned()).or_default();
+    let mut setting = match BOX_MCP_SERVER_SETTING_SCHEMA.safe_parse(servers.get(server)) {
+        Ok(Value::Object(current)) => current,
+        _ => Map::new(),
+    };
+    setting.insert("runInBox".into(), run_in_box.into());
+    servers.insert(server.to_owned(), setting.into());
+    BoxMcpSettings { version: Some(BOX_MCP_SETTINGS_VERSION), agents: Some(agents), extra }
 }

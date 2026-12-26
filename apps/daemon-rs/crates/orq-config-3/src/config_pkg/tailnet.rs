@@ -3,7 +3,9 @@
 //! `tailnet.json`: what Orquester itself set up with `tailscale serve` on the daemon host. The daemon removes or repairs only routes recorded
 //! here, so this is its proof of ownership. Ports, targets and ids only: nothing here is secret. A record this version cannot read is kept as
 //! it was on rewrite, and unknown keys survive.
+use super::auth_sessions::{other_version, without_keys};
 use indexmap::IndexMap;
+use rt::Error;
 use rt::json::{self, Value};
 use serde::{Deserialize, Serialize};
 use zod::{Schema, z};
@@ -99,10 +101,51 @@ pub fn create_default_tailnet_file() -> TailnetFile {
 
 /// Parse `tailnet.json`; an error only when the file is not a version-1 tailnet file at all.
 pub fn parse_tailnet_file(raw: &Value) -> rt::Result<TailnetFile> {
-    todo!()
+    let Some(record) = raw.as_object() else {
+        return Err(Error::new("Not a tailnet file (the file is not a JSON object)"));
+    };
+    if let Some(version) = other_version(record, TAILNET_STORE_VERSION) {
+        return Err(Error::new(format!("Not a version-{TAILNET_STORE_VERSION} tailnet file (version {version})")));
+    }
+    let previews = record.get("previews");
+    if previews.is_some_and(|previews| !previews.is_object()) {
+        return Err(Error::new("Not a tailnet file (previews: expected an object)"));
+    }
+    let mut file = create_default_tailnet_file();
+    if let Some(https) = record.get("https").filter(|https| !https.is_null()) {
+        match STORED_TAILNET_HTTPS_SCHEMA.safe_parse_as(https) {
+            Ok(https) => file.https = Some(https),
+            Err(_) => file.rejected_https = Some(https.clone()),
+        }
+    }
+    // `__proto__` never becomes an own key of the plain object TS fills.
+    for (key, entry) in previews.and_then(Value::as_object).into_iter().flatten().filter(|(key, _)| *key != "__proto__") {
+        match STORED_TAILNET_PREVIEW_SCHEMA.safe_parse_as::<StoredTailnetPreview>(entry) {
+            Ok(preview) if preview.port.to_string() == *key => {
+                file.previews.insert(key.clone(), preview);
+            }
+            _ => {
+                file.rejected.insert(key.clone(), entry.clone());
+            }
+        }
+    }
+    file.extra = without_keys(record, &["version", "https", "previews"]);
+    Ok(file)
 }
 
 /// The on-disk JSON. A preview this version wrote replaces an unreadable one under the same port.
 pub fn serialize_tailnet_file(file: &TailnetFile) -> Map {
-    todo!()
+    let https = file.https.as_ref().map(json::to_value).or_else(|| file.rejected_https.clone()).unwrap_or(Value::Null);
+    let mut previews = file.rejected.clone();
+    previews.extend(file.previews.iter().map(|(port, preview)| (port.clone(), json::to_value(preview))));
+    json::order_keys(&mut previews);
+    let mut out = file.extra.clone();
+    out.insert("version".into(), TAILNET_STORE_VERSION.into());
+    out.insert("https".into(), https);
+    out.insert("previews".into(), previews.into());
+    out
 }
+
+#[cfg(test)]
+#[path = "tailnet_test.rs"]
+mod tailnet_test;

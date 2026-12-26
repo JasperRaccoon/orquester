@@ -3,7 +3,9 @@
 //! The baseline of a copied graph: what an imported graph received from its source the last time (the import, or the last update).
 //! One file in the copy's own directory (`knowledge_graph_baseline_path`), never exported. A file this build cannot read is an
 //! error: the copy is then treated as one without a baseline, never rewritten from a guess.
+use super::auth_sessions::first_problem;
 use indexmap::IndexMap;
+use rt::Error;
 use rt::json::{self, Value};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -50,7 +52,9 @@ pub struct KnowledgeGraphBaselineRecord {
 
 /// The baseline; an error when this build cannot read it.
 pub fn parse_knowledge_graph_baseline(raw: &Value) -> rt::Result<KnowledgeGraphBaselineRecord> {
-    todo!()
+    KNOWLEDGE_GRAPH_BASELINE_SCHEMA
+        .safe_parse_as(raw)
+        .map_err(|error| Error::new(format!("Not a version-{KNOWLEDGE_GRAPH_BASELINE_VERSION} graph baseline ({})", first_problem(&error))))
 }
 
 /// The file as written, with its final newline.

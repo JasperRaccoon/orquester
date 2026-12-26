@@ -5,8 +5,10 @@
 //! writer was shown, the neutral text and each entry's own position.
 //!
 //! Tolerance as `cluster-labels.json`. Any change to an existing field's TYPE or MEANING must bump the file `version`.
+use super::auth_sessions::{read_records, with_unread, without_keys};
 use rt::json::{self, Value};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use zod::z;
 
 type Map = json::Map<String, Value>;
@@ -93,10 +95,29 @@ pub fn empty_knowledge_concept_summaries_file() -> KnowledgeConceptSummariesFile
 /// Reads a `concept-summaries.json` value; anything that is not an object reads as an empty file. A concept's first readable
 /// record wins.
 pub fn read_knowledge_concept_summaries_file(value: &Value) -> KnowledgeConceptSummariesFile {
-    todo!()
+    let Some(record) = value.as_object() else {
+        return empty_knowledge_concept_summaries_file();
+    };
+    let version = record.get("version").and_then(json::int).unwrap_or(KNOWLEDGE_CONCEPT_SUMMARIES_VERSION);
+    let mut seen = HashSet::new();
+    let (summaries, unreadable) =
+        read_records(record.get("summaries"), &KNOWLEDGE_CONCEPT_SUMMARY_RECORD_SCHEMA, |item: &KnowledgeConceptSummaryRecord| seen.insert(item.concept_id.clone()));
+    KnowledgeConceptSummariesFile {
+        version: version.max(KNOWLEDGE_CONCEPT_SUMMARIES_VERSION),
+        summaries,
+        unreadable,
+        extra: without_keys(record, &["version", "summaries"]),
+        read_only: version > KNOWLEDGE_CONCEPT_SUMMARIES_VERSION,
+    }
 }
 
 /// The file as written, with its final newline.
 pub fn serialize_knowledge_concept_summaries_file(file: &KnowledgeConceptSummariesFile) -> String {
-    todo!()
+    let mut out = Map::from_iter([("version".to_owned(), file.version.into()), ("summaries".to_owned(), with_unread(&file.summaries, &file.unreadable))]);
+    out.extend(file.extra.clone());
+    format!("{}\n", json::stringify_pretty(&out, 2))
 }
+
+#[cfg(test)]
+#[path = "knowledge_concept_summaries_test.rs"]
+mod knowledge_concept_summaries_test;

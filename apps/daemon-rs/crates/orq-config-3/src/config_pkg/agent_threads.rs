@@ -563,10 +563,19 @@ pub fn create_default_agent_receipts_file() -> AgentReceiptsFile {
     AgentReceiptsFile { version: 1, receipts: vec![] }
 }
 
+zod::schema! {
+    static AGENT_RECEIPTS_FILE_OUTER_SCHEMA =
+        z::object([("version", z::literal(1).default(1)), ("receipts", z::array(z::unknown()).default(json!([])))]);
+}
+
 /// Entry-wise tolerant, and empty on an unusable file: a receipt ring is a de-duplication cache, so losing it costs at most
 /// one replayed command, never a thread.
 pub fn parse_agent_receipts_file(value: &Value) -> AgentReceiptsFile {
-    todo!()
+    let Ok(outer) = AGENT_RECEIPTS_FILE_OUTER_SCHEMA.safe_parse(value) else { return create_default_agent_receipts_file() };
+    let entries = outer.get("receipts").and_then(Value::as_array).into_iter().flatten();
+    let mut receipts: Vec<AgentCommandReceipt> = entries.filter_map(|entry| AGENT_COMMAND_RECEIPT_SCHEMA.safe_parse_as(entry).ok()).collect();
+    receipts.drain(..receipts.len().saturating_sub(AGENT_RECEIPTS_RING_SIZE));
+    AgentReceiptsFile { version: 1, receipts }
 }
 
 // events.ndjson

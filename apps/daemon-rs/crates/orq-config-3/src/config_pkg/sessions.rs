@@ -563,8 +563,20 @@ pub fn create_default_sessions_config() -> SessionsConfig {
     SessionsConfig { version: 1, sessions: vec![], pending_thread_deletes: vec![] }
 }
 
+zod::schema! {
+    static SESSIONS_CONFIG_OUTER_SCHEMA = z::object([
+        ("version", z::literal(1).default(1)),
+        ("sessions", z::array(z::unknown()).default(json!([]))),
+        ("pendingThreadDeletes", z::array(z::unknown()).default(json!([]))),
+    ]);
+}
+
 /// Entry-wise tolerant: a record (or a pending delete) that fails its schema drops alone and the rest of the index survives.
 /// The OUTER shape is still an error, because the session manager reads one as "index unreadable, skip orphan reaping".
 pub fn parse_sessions_config(value: &Value) -> rt::Result<SessionsConfig> {
-    todo!()
+    let outer = SESSIONS_CONFIG_OUTER_SCHEMA.parse(value)?;
+    let list = |key: &str| outer.get(key).and_then(Value::as_array).into_iter().flatten();
+    let sessions = list("sessions").filter_map(|entry| SESSION_RECORD_SCHEMA.safe_parse_as(entry).ok()).collect();
+    let deletes = list("pendingThreadDeletes").filter_map(Value::as_str).filter(|id| !id.is_empty());
+    Ok(SessionsConfig { version: 1, sessions, pending_thread_deletes: deletes.map(str::to_owned).collect() })
 }
