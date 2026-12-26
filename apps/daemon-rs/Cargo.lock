@@ -2439,6 +2439,8 @@ dependencies = [
 name = "orq-api-workflows-2"
 version = "0.0.0"
 dependencies = [
+ "croner-js",
+ "indexmap",
  "orq-api-3",
  "orq-api-workflows-1",
  "orq-config-3",
