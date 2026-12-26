@@ -379,11 +379,12 @@ impl Core {
                 None => Err(invalid_command(format!("Thread '{thread_id}' already exists.")).into()),
             };
         }
-        let (turns, items, activities) = {
+        // The cut's own reading. The parent may be running: what the native attempt's waits let it write is read again below.
+        let (turns, cut_items) = {
             let state = parent.state.borrow();
-            (state.turns.clone(), state.items.clone(), state.activities.clone())
+            (state.turns.clone(), state.items.clone())
         };
-        let cut = resolve_fork_cut(&turns, &items, &request.fork).map_err(|refusal| command_rejected(refusal.message))?;
+        let cut = resolve_fork_cut(&turns, &cut_items, &request.fork).map_err(|refusal| command_rejected(refusal.message))?;
         if cross_agent && request.model_selection.is_none() {
             return Err(invalid_command("modelSelection is required to continue in another agent.").into());
         }
@@ -430,7 +431,7 @@ impl Core {
         };
 
         let retained_turn_ids: Vec<String> = cut.retained.iter().map(|turn| turn.turn_id.to_owned()).collect();
-        let parent_box = parent_launch.as_ref().and_then(|launch| launch.box_.clone());
+        let parent_box = || parent.launch.borrow().as_ref().and_then(|launch| launch.box_.clone());
         let mut strategy = ThreadForkStrategy::Empty;
         let mut resume_cursor = None;
         let mut native_failure = None;
@@ -461,7 +462,7 @@ impl Core {
                     server_pool: child_launch.server_pool,
                     profile: child_profile.clone(),
                     // boxes: a box parent's conversation lives in its box; the fork is made there.
-                    box_: child_launch.box_.or_else(|| parent_box.clone()),
+                    box_: child_launch.box_.or_else(parent_box),
                     cut: ForkCut { retained_turn_ids: retained_turn_ids.clone(), first_removed_turn_id: cut.first_removed_turn_id.clone() },
                 });
                 Ok(forking.await?.resume_cursor)
@@ -482,6 +483,7 @@ impl Core {
                 }
             }
         }
+        let items = parent.state.borrow().items.clone();
         let mut transcript = None;
         let mut handoff = None;
         let source_snapshot = self.snapshots.get(parent_head.adapter);
@@ -538,7 +540,7 @@ impl Core {
         // name one.
         let mut child_request = request.fields.clone();
         if child_request.box_.is_none() {
-            child_request.box_ = parent_box;
+            child_request.box_ = parent_box();
         }
         let row = forked_row(ForkedRow {
             parent_thread_id,
@@ -553,7 +555,7 @@ impl Core {
             native_failure: native_failure.as_deref(),
         });
         let after_create = {
-            let (core, runtime, parent_thread_id, thread_id) = (self.clone(), runtime.clone(), parent_thread_id.to_owned(), thread_id.to_owned());
+            let (core, runtime, parent, thread_id) = (self.clone(), runtime.clone(), parent.clone(), thread_id.to_owned());
             let created_at = lineage.created_at.clone();
             effect(move || async move {
                 if let Some(fallback) = fallback {
@@ -571,11 +573,18 @@ impl Core {
                     core.append_activity(&runtime, notice).await?;
                 }
                 if strategy == ThreadForkStrategy::Native {
-                    core.copy_retained_pages(&parent_thread_id, &thread_id, &activities, &retained_turn_ids).await;
+                    let activities = parent.state.borrow().activities.clone();
+                    core.copy_retained_pages(&parent.id, &thread_id, &activities, &retained_turn_ids).await;
                 }
                 if let Some(transcript) = transcript {
-                    let record =
-                        ForkHandoffRecord { version: 1, parent_thread_id, transcript, created_at, delivered_turn_id: None, extra: Default::default() };
+                    let record = ForkHandoffRecord {
+                        version: 1,
+                        parent_thread_id: parent.id.clone(),
+                        transcript,
+                        created_at,
+                        delivered_turn_id: None,
+                        extra: Default::default(),
+                    };
                     core.fork_handoffs.save(&thread_id, &record).await?;
                 }
                 if strategy == ThreadForkStrategy::Native {
