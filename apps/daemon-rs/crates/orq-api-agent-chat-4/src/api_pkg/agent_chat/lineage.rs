@@ -9,6 +9,7 @@
 
 use super::thread::CausedBy;
 use orq_api_agent_chat_3::api_pkg::agent_chat::adapter_types::{InteractionMode, ModelSelection};
+use rt::{json, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::ops::{Deref, DerefMut};
@@ -93,10 +94,39 @@ impl ThreadLineage {
 /// The deepest delegation depth a lineage may record (well past any cap).
 pub const MAX_LINEAGE_DELEGATION_DEPTH: i64 = 64;
 
+/// The longest id a lineage field may carry (UTF-16 units). Thread ids are UUIDs; message ids are host-minted.
+const MAX_LINEAGE_ID_CHARS: usize = 200;
+
+fn lineage_id(value: Option<&Value>) -> Option<String> {
+    let value = value?.as_str()?;
+    (str16::len(value) <= MAX_LINEAGE_ID_CHARS && !str16::trim(value).is_empty()).then(|| value.to_owned())
+}
+
 /// Read a lineage field-wise and tolerantly: `None` for anything that is not one (absent, a newer shape, a hand edit), and
 /// a `forkedFrom` that does not read is dropped on its own. For TS's `undefined` pass `Value::Null`: the same answer.
-pub fn parse_thread_lineage(_value: &Value) -> Option<ThreadLineage> {
-    todo!()
+pub fn parse_thread_lineage(value: &Value) -> Option<ThreadLineage> {
+    let record = value.as_object()?;
+    let parent_thread_id = lineage_id(record.get("parentThreadId"))?;
+    let relation = ThreadLineageRelation::from_name(record.get("relation")?.as_str()?)?;
+    let created_at = record.get("createdAt").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let forked_from = json::record(record.get("forkedFrom")).and_then(|point| {
+        Some(ThreadForkPoint { message_id: lineage_id(point.get("messageId"))?, turn_id: lineage_id(point.get("turnId"))? })
+    });
+    let source_agent = lineage_id(record.get("sourceAgent")).filter(|agent| str16::len(agent) <= 64);
+    let source_model = source_agent.as_ref().and_then(|_| lineage_id(record.get("sourceModel")));
+    let delegation_depth =
+        record.get("delegationDepth").and_then(json::int).filter(|depth| (0..=MAX_LINEAGE_DELEGATION_DEPTH).contains(depth));
+    Some(ThreadLineage {
+        parent_thread_id,
+        relation,
+        forked_from,
+        created_at,
+        delegation_depth,
+        agent_created: record.get("agentCreated") == Some(&Value::Bool(true)),
+        workflow_owned: record.get("workflowOwned") == Some(&Value::Bool(true)),
+        source_agent,
+        source_model,
+    })
 }
 
 // --- Fork ---
@@ -198,14 +228,20 @@ impl DerefMut for ForkSessionRequest {
     }
 }
 
+fn title_or_chat(title: &str) -> &str {
+    json::non_empty(Some(str16::trim(title))).unwrap_or("Chat")
+}
+
 /// The fork tab's default title.
-pub fn fork_title(_parent_title: &str) -> String {
-    todo!()
+pub fn fork_title(parent_title: &str) -> String {
+    let base = title_or_chat(parent_title);
+    if base.ends_with("(fork)") { base.to_owned() } else { format!("{base} (fork)") }
 }
 
 /// A continuation's default title: the parent's, the new agent named: "Fix login (in Codex)".
-pub fn continuation_title(_parent_title: &str, _agent_label: &str) -> String {
-    todo!()
+pub fn continuation_title(parent_title: &str, agent_label: &str) -> String {
+    let base = rt::re!(r" \((?:fork|in [^()]+)\)$").replace(title_or_chat(parent_title), "");
+    format!("{base} (in {agent_label})")
 }
 
 // --- Merge back ---
@@ -347,11 +383,41 @@ pub struct MergeBackActionResponse {
     pub seq: Option<i64>,
 }
 
+const fn merge_back_explanation(relation: ThreadLineageRelation) -> &'static str {
+    match relation {
+        ThreadLineageRelation::Fork => "This conversation was forked earlier; what the fork concluded follows.",
+        ThreadLineageRelation::Delegate => "A task delegated from this conversation finished; its result follows.",
+        ThreadLineageRelation::Opened => "A chat opened from this conversation sent back its result; it follows.",
+    }
+}
+
+const fn header_label(relation: ThreadLineageRelation) -> &'static str {
+    match relation {
+        ThreadLineageRelation::Fork => "fork",
+        ThreadLineageRelation::Delegate => "delegated task",
+        ThreadLineageRelation::Opened => "opened chat",
+    }
+}
+
+/// Quote a title for the header: one line, `"` and `\` escaped.
+fn quote_title(title: &str) -> String {
+    let one_line = rt::re!(r"\s+", "g").replace(title, " ");
+    let one_line = str16::slice(str16::trim(&one_line), 0, 200);
+    let one_line = if one_line.is_empty() { "Untitled" } else { &*one_line };
+    one_line.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 /// The parent's message for a merge back: a header naming the child, one sentence the model reads as context, then the
 /// result. Plain text on purpose: every provider reads it as an ordinary user turn, and the UI recognises it
 /// ([`parse_merge_back_message`]) to show a "From a fork" chip.
-pub fn build_merge_back_message(_child_title: &str, _relation: ThreadLineageRelation, _text: &str) -> String {
-    todo!()
+pub fn build_merge_back_message(child_title: &str, relation: ThreadLineageRelation, text: &str) -> String {
+    format!(
+        "[Merged back from {} \"{}\"]\n{}\n\n{}",
+        header_label(relation),
+        quote_title(child_title),
+        merge_back_explanation(relation),
+        str16::trim(text)
+    )
 }
 
 /// The characters [`build_merge_back_message`] adds around `text`, at most (UTF-16 units).
@@ -367,6 +433,21 @@ pub struct ParsedMergeBackMessage {
 }
 
 /// The inverse of [`build_merge_back_message`], or `None` for any other text.
-pub fn parse_merge_back_message(_text: &str) -> Option<ParsedMergeBackMessage> {
-    todo!()
+pub fn parse_merge_back_message(text: &str) -> Option<ParsedMergeBackMessage> {
+    if !text.starts_with("[Merged back from ") {
+        return None;
+    }
+    let (header, mut rest) = text.split_once('\n').unwrap_or((text, ""));
+    let found =
+        rt::re!(r#"^\[Merged back from (fork|delegated task|opened chat) "((?:[^"\\\n]|\\.)*)"\]$"#).exec(header)?;
+    let relation = match found.str(1) {
+        "delegated task" => ThreadLineageRelation::Delegate,
+        "opened chat" => ThreadLineageRelation::Opened,
+        _ => ThreadLineageRelation::Fork,
+    };
+    let child_title = rt::re!(r"\\(.)", "g").replace(found.str(2), "$1");
+    if let Some(after) = rest.strip_prefix(merge_back_explanation(relation)) {
+        rest = after;
+    }
+    Some(ParsedMergeBackMessage { relation, child_title, body: rest.trim_start_matches('\n').to_owned() })
 }

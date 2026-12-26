@@ -5,14 +5,16 @@
 //! `result`, and `events.ndjson` is never rewritten, so those logs keep the copy. Two readers leave it out, both in the
 //! parent view only: the GUI's timeline and the Orquester MCP (`last_reply`, `reply`, the transcript's rows).
 
-use super::thread::ThreadItem;
-use indexmap::IndexSet;
+use super::thread::{ThreadItem, ThreadMessageItem, ThreadMessageRole};
+use indexmap::{IndexMap, IndexSet};
+use rt::{json, str16};
+use std::collections::HashMap;
 
 /// Whether a thread of this adapter gets the [`re_emitted_assistant_copies`] repair: exactly a Claude thread. Only a
 /// Claude log can hold a re-emitted copy; Codex narration may legitimately repeat itself. The one place that decision
 /// lives. Takes the spelling: `Some(head.adapter.as_str())`.
-pub fn repairs_re_emitted_assistant_copies(_adapter: Option<&str>) -> bool {
-    todo!()
+pub fn repairs_re_emitted_assistant_copies(adapter: Option<&str>) -> bool {
+    adapter == Some("claude")
 }
 
 /// The ids of the re-emitted assistant copies in one view: `owner_agent_id`'s messages, so one author's (`None` is the
@@ -24,6 +26,37 @@ pub fn repairs_re_emitted_assistant_copies(_adapter: Option<&str>) -> bool {
 ///
 /// "Finished" is the message's raw `streaming` flag as the log left it, never its read-side liveness, on purpose: the
 /// rule can then fail to drop a copy, never drop a message that might still be live.
-pub fn re_emitted_assistant_copies(_items: &[ThreadItem], _owner_agent_id: Option<&str>) -> IndexSet<String> {
-    todo!()
+pub fn re_emitted_assistant_copies(items: &[ThreadItem], owner_agent_id: Option<&str>) -> IndexSet<String> {
+    let mut first_finished: HashMap<&str, &ThreadMessageItem> = HashMap::new();
+    let mut last: IndexMap<&str, &ThreadMessageItem> = IndexMap::new();
+    for message in items.iter().filter_map(ThreadItem::as_message) {
+        if message.role != ThreadMessageRole::Assistant {
+            continue;
+        }
+        let Some(turn_id) = message.turn_id.as_deref() else {
+            continue;
+        };
+        if json::non_empty(message.agent_id.as_deref()) != owner_agent_id {
+            continue;
+        }
+        last.insert(turn_id, message);
+        if !message.streaming && !str16::trim(&message.text).is_empty() {
+            first_finished.entry(turn_id).or_insert(message);
+        }
+    }
+    let mut copies = IndexSet::new();
+    for (turn_id, message) in last {
+        if let Some(opening) = first_finished.get(turn_id)
+            && !message.streaming
+            && message.id != opening.id
+            && message.text == opening.text
+        {
+            copies.insert(message.id.clone());
+        }
+    }
+    copies
 }
+
+#[cfg(test)]
+#[path = "re_emitted_test.rs"]
+mod re_emitted_test;

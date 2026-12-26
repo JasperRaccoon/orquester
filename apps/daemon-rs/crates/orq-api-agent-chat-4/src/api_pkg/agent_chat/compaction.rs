@@ -17,6 +17,7 @@
 //! also means bumping `FOLD_SNAPSHOT_VERSION`.
 
 use super::thread::{ThreadActivityItem, ThreadItem};
+use rt::{json, str16};
 
 rt::string_enum! {
     /// The three states a compaction marker comes in (mirrors `RuntimeThreadState`'s compaction arm). `Compacting` is a
@@ -29,32 +30,49 @@ rt::string_enum! {
     }
 }
 
+fn is_non_blank_string(value: Option<&str>) -> bool {
+    value.is_some_and(|value| !str16::trim(value).is_empty())
+}
+
 /// A compaction marker, in any phase and of any owner: both spellings.
-pub fn is_compaction_activity(_activity: &ThreadActivityItem) -> bool {
-    todo!()
+pub fn is_compaction_activity(activity: &ThreadActivityItem) -> bool {
+    if activity.activity_kind == "context-compaction" {
+        return true;
+    }
+    activity.activity_kind == "thread.state.changed" && json::get_str(&activity.payload, &["state"]) == Some("compacted")
 }
 
 /// Which of the three markers this activity is (§7.3). **Anything unreadable is `Compacted`**: an old log only ever
 /// recorded the settled marker, and reading an unknown spelling as an in-flight phase would leave a resumed thread
 /// shimmering "Compacting context…" for ever.
-pub fn compaction_marker_state(_activity: &ThreadActivityItem) -> CompactionMarkerState {
-    todo!()
+pub fn compaction_marker_state(activity: &ThreadActivityItem) -> CompactionMarkerState {
+    match json::get_str(&activity.payload, &["state"]) {
+        Some("compacting") => CompactionMarkerState::Compacting,
+        Some("compaction-failed") => CompactionMarkerState::CompactionFailed,
+        _ => CompactionMarkerState::Compacted,
+    }
 }
 
 /// A row a subagent owns: a non-blank `agentId` on the row or on its payload. The ownership half of the UI's
 /// quiet-timeline rule (§7.2): such a row renders only in its agent's drill-in, never in the parent timeline.
-pub fn is_agent_owned_activity(_activity: &ThreadActivityItem) -> bool {
-    todo!()
+pub fn is_agent_owned_activity(activity: &ThreadActivityItem) -> bool {
+    is_non_blank_string(activity.agent_id.as_deref()) || is_non_blank_string(json::get_str(&activity.payload, &["agentId"]))
 }
 
 /// A compaction marker of the conversation itself, in any phase: the markers the parent timeline shows. The thread index
 /// keeps one `markers` row for each, its kind [`compaction_marker_state`].
-pub fn is_conversation_compaction_activity(_activity: &ThreadActivityItem) -> bool {
-    todo!()
+pub fn is_conversation_compaction_activity(activity: &ThreadActivityItem) -> bool {
+    is_compaction_activity(activity) && !is_agent_owned_activity(activity)
 }
 
 /// The conversation's settled compaction marker: the provider no longer holds anything from before it, so no rewind may
 /// cut across it (§5.5).
-pub fn is_settled_conversation_compaction(_item: &ThreadItem) -> bool {
-    todo!()
+pub fn is_settled_conversation_compaction(item: &ThreadItem) -> bool {
+    item.as_activity().is_some_and(|activity| {
+        is_conversation_compaction_activity(activity) && compaction_marker_state(activity) == CompactionMarkerState::Compacted
+    })
 }
+
+#[cfg(test)]
+#[path = "compaction_test.rs"]
+mod compaction_test;
