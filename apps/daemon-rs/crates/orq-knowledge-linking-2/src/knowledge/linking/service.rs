@@ -2237,19 +2237,16 @@ impl KnowledgeLinkingPort for KnowledgeLinkingService {
                 pending_entries,
             };
         }
-        let state = self.state.borrow();
-        let Some(state) = &*state else {
-            return if pending_entries > 0 {
-                KnowledgeLinkingState::Queued { pending_entries, starts_at: self.now_iso(), behind: None }
-            } else {
-                KnowledgeLinkingState::Idle
-            };
-        };
-        if let Some(pause) = &state.pause {
+        if self.state.borrow().is_none() && pending_entries > 0 {
+            return KnowledgeLinkingState::Queued { pending_entries, starts_at: self.now_iso(), behind: None };
+        }
+        if let Some(pause) = self.state.borrow().as_ref().and_then(|state| state.pause.as_ref()) {
             return paused(api_pause_reason(pause.reason), &pause.message, pause.resumes_at.clone());
         }
-        if pending_entries > 0 || state.rebuild_requested || state.current_run.is_some() {
-            // Another graph links now (one graph does LLM work at a time): this one starts when it is done.
+        let waits = |state: &KnowledgeLinkingStateRecord| pending_entries > 0 || state.rebuild_requested || state.current_run.is_some();
+        let queued = self.state.borrow().as_ref().is_some_and(waits);
+        if queued {
+            // Another graph links now (one graph does LLM work at a time): this one starts when it is done. (It asks the other graph's name: nothing is borrowed.)
             let behind = self.opts.turn.as_ref().and_then(|shared| shared.turn.run_waits_behind(&self.turn_member));
             let starts_at = self.starts_at.get().map_or_else(|| self.now_iso(), date::iso);
             return KnowledgeLinkingState::Queued { pending_entries, starts_at, behind };

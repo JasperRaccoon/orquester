@@ -1623,6 +1623,44 @@ async fn a_newer_state_with_an_unreadable_field_is_never_written_over() {
     stop_all().await;
 }
 
+// Behind another graph's run
+
+/// (Not in TS's tests.) The status names the graph whose run it waits for; asking for that name may call this service back.
+#[rt::test]
+async fn the_status_names_the_graph_it_waits_behind_with_nothing_borrowed() {
+    let turn = Rc::new(KnowledgeLinkingTurn::new());
+    let waiting: Rc<RefCell<Weak<KnowledgeLinkingService>>> = Rc::default();
+    let asked = waiting.clone();
+    let name: Rc<dyn Fn() -> String> = Rc::new(move || {
+        if let Some(service) = asked.borrow().upgrade() {
+            service.entries_changed(&change(KnowledgeEntryChangeKind::Edited, &id(2)));
+        }
+        "Legal".into()
+    });
+    let legal: Rc<dyn KnowledgeLinkingTurnMember> = Rc::new(TurnMember { graph_id: "kg_legal".into(), graph_name: Some(name), service: Weak::new() });
+    assert!(turn.take(&legal, KnowledgeLinkingTurnKind::Run));
+    let children = Children::default();
+    let shared = KnowledgeLinkingSharedTurn { turn: turn.clone(), graph_id: "main".into(), graph_name: Rc::new(|| "Main".into()) };
+    let extra: Extra = Box::new(move |options| options.turn = Some(shared));
+    let h = harness(Setup { spawn: Some(children.spawn()), extra: Some(extra), ..Default::default() });
+    h.service.start().await.unwrap();
+    h.save(&id(1), "one").await;
+    h.debounce().await;
+    flush_async_rounds(20).await;
+    waiting.replace(Rc::downgrade(&h.service));
+    let behind = |state: KnowledgeLinkingState| match state {
+        KnowledgeLinkingState::Queued { pending_entries, behind, .. } => (pending_entries, behind.map(|graph| (graph.graph_id, graph.name))),
+        other => panic!("{other:?}"),
+    };
+    let named = Some(("kg_legal".to_owned(), "Legal".to_owned()));
+    assert_eq!(behind(h.service.status()), (1, named.clone()));
+    assert_eq!(behind(h.service.status()), (2, named), "the change made meanwhile is queued");
+    assert_eq!(children.len(), 0);
+    turn.leave(&legal);
+    children.started(&h, 1).await;
+    stop_all().await;
+}
+
 // Phase 2: neighbour context, automatic re-linking, link gaps, pair checks
 
 /// Search and the concept graph as linking reads them: every entry close to every other, sharing one concept.
