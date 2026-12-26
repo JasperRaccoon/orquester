@@ -257,13 +257,13 @@ impl fmt::Display for UrlSearchParams {
 pub fn file_url_to_path(url: &str) -> Result<String> {
     let url = Url::parse(url)?;
     if url.protocol() != "file:" {
-        return Err(Error::type_error("The URL must be of scheme file").with_code("ERR_INVALID_URL_SCHEME"));
+        return Err(Error::node("TypeError", "ERR_INVALID_URL_SCHEME", "The URL must be of scheme file"));
     }
     if !url.hostname().is_empty() {
-        return Err(Error::type_error(r#"File URL host must be "localhost" or empty on linux"#).with_code("ERR_INVALID_FILE_URL_HOST"));
+        return Err(Error::node("TypeError", "ERR_INVALID_FILE_URL_HOST", r#"File URL host must be "localhost" or empty on linux"#));
     }
     if crate::re!("%2f", "i").test(url.pathname()) {
-        return Err(Error::type_error("File URL path must not include encoded / characters").with_code("ERR_INVALID_FILE_URL_PATH").with_prop("input", url.href()));
+        return Err(Error::node("TypeError", "ERR_INVALID_FILE_URL_PATH", "File URL path must not include encoded / characters").with_prop("input", url.href()));
     }
     crate::uri::decode_uri_component(url.pathname())
 }

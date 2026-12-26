@@ -50,6 +50,7 @@ pub fn socket(message: &str, socket: &Socket) -> Error {
         "remoteAddress": remote.as_ref().map(|r| r.address.clone()),
         "remotePort": remote.as_ref().map(|r| r.port),
         "remoteFamily": remote.as_ref().map(|r| r.family.clone()),
+        "timeout": rt_core::inspect::UNDEFINED,
         "bytesWritten": net.map(|s| s.bytes_written()),
         "bytesRead": net.map(|s| s.bytes_read()),
     });

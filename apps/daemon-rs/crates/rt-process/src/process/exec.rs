@@ -54,6 +54,9 @@ impl ErrorClass for ExecException {
     fn cause(&self) -> Option<Error> {
         self.base.cause().cloned()
     }
+    fn is_node(&self) -> bool {
+        self.base.is_node()
+    }
     fn props(&self) -> Map<String, Value> {
         let mut p = self.base.props().clone();
         let mut set = |k: &str, v: Value| p.insert(k.into(), v);

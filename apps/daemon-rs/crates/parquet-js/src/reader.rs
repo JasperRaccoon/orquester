@@ -135,7 +135,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Rc<str> {
 }
 /// What `TextDecoder.decode` throws for something that is not bytes.
 pub(crate) fn not_bytes() -> Error {
-    Error::type_error("The \"list\" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.").with_code("ERR_INVALID_ARG_TYPE")
+    Error::node("TypeError", "ERR_INVALID_ARG_TYPE", "The \"list\" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.")
 }
 
 /// `ArrayBuffer.slice(start, end)`.

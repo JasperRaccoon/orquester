@@ -100,13 +100,13 @@ fn zstd_code_name(code: i32) -> &'static str {
 }
 
 fn trailing_junk() -> Error {
-    Error::type_error("Trailing junk found after the end of the compressed stream").with_code("ERR_TRAILING_JUNK_AFTER_STREAM_END")
+    Error::node("TypeError", "ERR_TRAILING_JUNK_AFTER_STREAM_END", "Trailing junk found after the end of the compressed stream")
 }
 fn too_large(max: u64) -> Error {
-    Error::range_error(format!("Cannot create a Buffer larger than {max} bytes")).with_code("ERR_BUFFER_TOO_LARGE")
+    Error::node("RangeError", "ERR_BUFFER_TOO_LARGE", format!("Cannot create a Buffer larger than {max} bytes"))
 }
 fn out_of_range(name: &str, range: &str, received: impl std::fmt::Display) -> Error {
-    Error::range_error(format!("The value of \"{name}\" is out of range. It must be {range}. Received {received}")).with_code("ERR_OUT_OF_RANGE")
+    Error::node("RangeError", "ERR_OUT_OF_RANGE", format!("The value of \"{name}\" is out of range. It must be {range}. Received {received}"))
 }
 fn ranged(value: Option<i32>, name: &str, low: i32, high: i32, default: i32) -> Result<i32> {
     match value {
@@ -163,7 +163,7 @@ impl Zlib {
             for (i, (key, _)) in opts.params.iter().enumerate() {
                 if !(0..=max).contains(key) || opts.params[..i].iter().any(|(k, _)| k == key) {
                     let (kind, code) = if brotli { ("Brotli", "ERR_BROTLI_INVALID_PARAM") } else { ("zstd", "ERR_ZSTD_INVALID_PARAM") };
-                    return Err(Error::range_error(format!("{key} is not a valid {kind} parameter")).with_code(code));
+                    return Err(Error::node("RangeError", code, format!("{key} is not a valid {kind} parameter")));
                 }
             }
             // An object with integer keys enumerates them ascending.

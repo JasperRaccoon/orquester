@@ -90,11 +90,11 @@ impl FileReader {
         let owned = path.to_string();
         rt_core::blocking(move || {
             if owned.contains('\0') {
-                return Err(Error::type_error(format!(
-                    "The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '{}'",
-                    owned.replace('\0', "\\x00")
-                ))
-                .with_code("ERR_INVALID_ARG_VALUE"));
+                return Err(Error::node(
+                    "TypeError",
+                    "ERR_INVALID_ARG_VALUE",
+                    format!("The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received '{}'", owned.replace('\0', "\\x00")),
+                ));
             }
             let file = std::fs::File::open(&owned).map_err(|e| io_error(&e, "open", Some(&owned)))?;
             Self::with_size(file)
@@ -109,10 +109,11 @@ impl FileReader {
         const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
         if position > MAX_SAFE_INTEGER {
             let received = separated(position);
-            return Err(Error::range_error(format!(
-                "The value of \"position\" is out of range. It must be >= -1 && <= 9007199254740991. Received {received}"
-            ))
-            .with_code("ERR_OUT_OF_RANGE"));
+            return Err(Error::node(
+                "RangeError",
+                "ERR_OUT_OF_RANGE",
+                format!("The value of \"position\" is out of range. It must be >= -1 && <= 9007199254740991. Received {received}"),
+            ));
         }
         rt_core::blocking(move || {
             let mut buffer = vec![0; length];

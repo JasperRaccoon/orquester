@@ -11,6 +11,8 @@ const COMPACT: usize = 3;
 const MAX_ARRAY_LENGTH: usize = 100;
 /// Where Node lists an error's stack frames, which make it more than one line long. There are none here: [`finish`].
 const FRAMES: &str = "\n    at \u{fdd0}";
+/// Stands in an error's prop for a key that is there and undefined, which JSON cannot say.
+pub const UNDEFINED: &str = "\u{fdd1}";
 
 /// One value of a logged object.
 #[derive(Clone, Debug)]
@@ -123,6 +125,7 @@ fn value_at(value: &Value, depth: usize, indent: usize, deepest: &mut usize) -> 
         Value::Null => "null".into(),
         Value::Bool(flag) => flag.to_string(),
         Value::Number(number) => number.as_f64().map_or_else(|| number.to_string(), |n| if n == 0.0 && n.is_sign_negative() { "-0".into() } else { ryu_js::Buffer::new().format(n).to_owned() }),
+        Value::String(text) if text == UNDEFINED => "undefined".into(),
         Value::String(text) => {
             let length = utf16_len(text);
             if length > 16 && length + indent + 4 > BREAK_LENGTH {

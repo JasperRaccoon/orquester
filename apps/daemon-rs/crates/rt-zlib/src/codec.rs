@@ -34,7 +34,7 @@ fn unexpected_end() -> Error {
     coded("unexpected end of file", "Z_BUF_ERROR", Z_BUF_ERROR)
 }
 fn init_failed(message: &str) -> Error {
-    Error::new(message).with_code("ERR_ZLIB_INITIALIZATION_FAILED")
+    Error::node("Error", "ERR_ZLIB_INITIALIZATION_FAILED", message)
 }
 
 impl Codec {

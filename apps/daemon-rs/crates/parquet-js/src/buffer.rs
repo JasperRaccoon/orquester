@@ -44,7 +44,7 @@ impl AsyncBuffer for FileBuffer {
     async fn slice(&self, start: u64, end: u64) -> Result<Bytes> {
         if start > end {
             let message = format!("The value of \"start\" is out of range. It must be <= \"end\" (here: {end}). Received {start}");
-            return Err(Error::range_error(message).with_code("ERR_OUT_OF_RANGE"));
+            return Err(Error::node("RangeError", "ERR_OUT_OF_RANGE", message));
         }
         let path = self.filename.to_string();
         let length = (end + 1 - start).min(self.byte_length.saturating_sub(start).max(1));

@@ -50,7 +50,7 @@ fn show(n: f64) -> String {
 fn attempt<T: serde::Serialize>(r: rt_core::Result<T>) -> Value {
     match r {
         Ok(v) => json!({ "ok": v }),
-        Err(e) => json!({ "err": e.to_string(), "code": e.code() }),
+        Err(e) => json!({ "err": format!("{}: {}", e.name(), e.message()), "code": e.code() }),
     }
 }
 

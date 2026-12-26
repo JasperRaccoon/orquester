@@ -99,7 +99,7 @@ pub struct Router<T> {
 }
 
 fn assertion(message: &str) -> Error {
-    Error::named("AssertionError", message).with_code("ERR_ASSERTION")
+    Error::node("AssertionError", "ERR_ASSERTION", message)
 }
 
 impl<T: Clone> Router<T> {

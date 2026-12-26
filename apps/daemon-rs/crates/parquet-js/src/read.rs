@@ -89,7 +89,7 @@ fn parquet_plan(metadata: &FileMetaData, options: &ReadOptions) -> Result<(Vec<G
 }
 
 fn out_of_range(name: &str, range: &str, received: impl std::fmt::Display) -> Error {
-    Error::range_error(format!("The value of \"{name}\" is out of range. It must be {range}. Received {received}")).with_code("ERR_OUT_OF_RANGE")
+    Error::node("RangeError", "ERR_OUT_OF_RANGE", format!("The value of \"{name}\" is out of range. It must be {range}. Received {received}"))
 }
 /// What the file is asked for, in the numbers it takes.
 fn checked((start, end): Range) -> Result<(u64, u64)> {

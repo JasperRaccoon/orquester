@@ -452,5 +452,17 @@ no
   stderr: ''
 }"
         );
+        let cut = exec_file("sh", &["-c", "yes"], ExecFileOptions { max_buffer: Some(4), ..ExecFileOptions::default() }).await.unwrap_err();
+        assert_eq!(cut.to_string(), "RangeError [ERR_CHILD_PROCESS_STDIO_MAXBUFFER]: stdout maxBuffer length exceeded");
+        assert_eq!(
+            format!("{cut:?}"),
+            "RangeError [ERR_CHILD_PROCESS_STDIO_MAXBUFFER]: stdout maxBuffer length exceeded
+    at <anonymous> {
+  code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+  cmd: 'sh -c yes',
+  stdout: 'y\\ny\\n',
+  stderr: ''
+}"
+        );
     });
 }

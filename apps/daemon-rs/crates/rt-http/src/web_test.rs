@@ -619,3 +619,43 @@ fn a_headers_object_is_sent_in_its_own_order() {
         server.close();
     });
 }
+
+/// What `fetch` rejects with has no stack frames, so consoles print it in brackets, its cause as usual. The reason of the signal is the same
+/// error still. Recorded with Node 24.22.1.
+#[test]
+fn a_rejection_of_fetch_prints_without_frames() {
+    run_test(false, async {
+        let (server, _open) = serve(vec![json!([[["end"]]])], Wire::default()).await;
+        let url = format!("http://127.0.0.1:{}/", server.port());
+        let e = fetch::fetch(&url, ()).await.unwrap_err();
+        let printed: Vec<String> = format!("{e:?}").lines().map(|l| if l.contains("Port:") || l.contains("bytes") { l.split(": ").next().unwrap().to_owned() } else { l.to_owned() }).collect();
+        assert_eq!(
+            printed,
+            [
+                "[TypeError: fetch failed] {",
+                "  [cause]: SocketError: other side closed",
+                "      at <anonymous> {",
+                "    code: 'UND_ERR_SOCKET',",
+                "    socket: {",
+                "      localAddress: '127.0.0.1',",
+                "      localPort",
+                "      remoteAddress: '127.0.0.1',",
+                "      remotePort",
+                "      remoteFamily: 'IPv4',",
+                "      timeout: undefined,",
+                "      bytesWritten",
+                "      bytesRead",
+                "    }",
+                "  }",
+                "}"
+            ]
+        );
+        let stop = AbortController::new();
+        let init = RequestInit { signal: Some(stop.signal()), ..Default::default() };
+        stop.abort_with(Error::new("mine"));
+        let e = fetch::fetch(&url, init).await.unwrap_err();
+        assert_eq!(format!("{e:?}"), "[Error: mine]");
+        assert!(e.same(&stop.signal().reason().unwrap()));
+        server.close();
+    });
+}

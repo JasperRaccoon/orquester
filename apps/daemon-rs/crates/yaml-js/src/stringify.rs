@@ -455,7 +455,7 @@ fn stringify_scalar(s: &Scalar, tag: &Tag, ctx: &mut Ctx<'_>, on_comment: Call<'
                 _ => {
                     // `Buffer.from(value.buffer)`
                     let message = "The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received undefined";
-                    return Err(Error::type_error(message).with_code("ERR_INVALID_ARG_TYPE"));
+                    return Err(Error::node("TypeError", "ERR_INVALID_ARG_TYPE", message));
                 }
             };
             let mut str = u(&rt_js::base64::encode(&***bytes));

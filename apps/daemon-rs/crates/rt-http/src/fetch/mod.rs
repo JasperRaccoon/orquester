@@ -74,8 +74,13 @@ pub fn fetch(url: impl ToString, init: impl Into<RequestInit>) -> Promise<Result
 pub fn fetch_original(url: impl ToString, init: impl Into<RequestInit>) -> Promise<Result<Response>> {
     match Request::new(url, init) {
         Ok(r) => fetch_request(&r),
-        Err(e) => Promise::resolved(Err(e)),
+        Err(e) => refused(e),
     }
+}
+/// A rejection of `fetch`: Node gives it a stack without frames.
+fn refused(error: Error) -> Promise<Result<Response>> {
+    error.drop_frames();
+    Promise::resolved(Err(error))
 }
 /// `fetch(request)`.
 pub fn fetch_request(request: &Request) -> Promise<Result<Response>> {
@@ -84,7 +89,7 @@ pub fn fetch_request(request: &Request) -> Promise<Result<Response>> {
     let stream = r.body.borrow().clone();
     if let Some(reason) = r.signal.reason() {
         cancel(stream.as_ref(), &reason);
-        return Promise::resolved(Err(reason));
+        return refused(reason);
     }
     let run = Rc::new(Run {
         dispatcher: r.dispatcher.clone().unwrap_or_else(get_global_dispatcher),
@@ -99,6 +104,7 @@ pub fn fetch_request(request: &Request) -> Promise<Result<Response>> {
     let (a, c) = (answer.clone(), run.clone());
     let listener = r.signal.on_abort(move |reason| {
         c.abort(Some(reason.clone()));
+        reason.drop_frames();
         a.reject(reason.clone());
         cancel(stream.as_ref(), reason);
     });
@@ -123,6 +129,9 @@ pub fn fetch_request(request: &Request) -> Promise<Result<Response>> {
         });
         if failed || result.as_ref().is_ok_and(|r| r.0.body.borrow().is_none()) {
             run.over();
+        }
+        if let Err(error) = &result {
+            error.drop_frames();
         }
         a.resolve(result);
     })

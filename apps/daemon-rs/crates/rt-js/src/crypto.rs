@@ -256,7 +256,7 @@ impl EcdhP256 {
     /// `ecdh.computeSecret(peerPublicKey)`.
     pub fn compute_secret(&self, peer: &[u8]) -> Result<Vec<u8>> {
         let peer = p256::PublicKey::from_sec1_bytes(peer)
-            .map_err(|_| Error::new("Public key is not valid for specified curve").with_code("ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY"))?;
+            .map_err(|_| Error::node("Error", "ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY", "Public key is not valid for specified curve"))?;
         Ok(p256::ecdh::diffie_hellman(self.0.to_nonzero_scalar(), peer.as_affine()).raw_secret_bytes().to_vec())
     }
 }
@@ -669,7 +669,7 @@ pub fn sign(algorithm: Option<&str>, data: &[u8], key: &KeyObject) -> Result<Vec
 /// `sign(algorithm, data, { key, dsaEncoding })`.
 pub fn sign_with(algorithm: Option<&str>, data: &[u8], key: &KeyObject, encoding: DsaEncoding) -> Result<Vec<u8>> {
     if !key.is_private() {
-        return Err(Error::type_error("Invalid key object type public, expected private.").with_code("ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE"));
+        return Err(Error::node("TypeError", "ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE", "Invalid key object type public, expected private."));
     }
     let (a, digest) = hash_for(algorithm, data, key)?;
     let failed = |e: String| Error::new(e);

@@ -6,6 +6,7 @@ use std::any::Any;
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -25,6 +26,10 @@ pub trait ErrorClass: Any + Send + Sync {
     }
     /// Whether the class has `toString() { return this.message; }`, as zod's errors do.
     fn prints_message(&self) -> bool {
+        false
+    }
+    /// Whether it is one of Node's own `ERR_…` errors with more fields: see [`Error::node`].
+    fn is_node(&self) -> bool {
         false
     }
     /// The parent class's part, for `class FooError extends BarError`: `downcast_ref::<BarError>()` finds it (`instanceof` holds for both).
@@ -67,6 +72,15 @@ pub enum Own<'a> {
 #[derive(Clone)]
 pub struct Error(Arc<Inner>);
 
+/// Set on the error itself: whoever holds it sees it.
+#[derive(Default)]
+struct Mark(AtomicBool);
+impl Clone for Mark {
+    fn clone(&self) -> Self {
+        Self(self.0.load(Relaxed).into())
+    }
+}
+
 #[derive(Clone)]
 struct Inner {
     name: Cow<'static, str>,
@@ -83,7 +97,7 @@ struct Inner {
     /// `code`, `name` and `props` are read from the prototype.
     inherited: bool,
     /// Its stack has no frame.
-    frameless: bool,
+    frameless: Mark,
     /// `errors` of an `AggregateError`.
     errors: Option<Vec<Error>>,
     /// `String(error)` is the message alone.
@@ -109,7 +123,7 @@ impl Error {
             stack_code: false,
             class: None,
             inherited: false,
-            frameless: false,
+            frameless: Mark::default(),
             errors: None,
             bare: false,
             cause: None,
@@ -150,7 +164,12 @@ impl Error {
     }
     /// Made where no JavaScript runs, by an `fs` call that takes a callback (file streams have those): consoles print it in brackets.
     pub fn frameless(self) -> Self {
-        self.edit(|i| i.frameless = true)
+        self.drop_frames();
+        self
+    }
+    /// `Error.captureStackTrace(error, f)` where no `f` runs, as Node's `fetch` does to what it rejects with, be it the reason of a signal.
+    pub fn drop_frames(&self) {
+        self.0.frameless.0.store(true, Relaxed);
     }
     /// `new AggregateError(errors, message)`.
     pub fn aggregate(errors: Vec<Error>, message: impl Into<String>) -> Self {
@@ -197,9 +216,13 @@ impl Error {
     pub fn prototype(&self) -> Option<&Map<String, Value>> {
         self.0.inherited.then_some(&self.0.props)
     }
+    /// Whether it was made by [`node`](Self::node).
+    pub fn is_node(&self) -> bool {
+        self.0.stack_code
+    }
     /// Whether it is [`frameless`](Self::frameless).
     pub fn is_frameless(&self) -> bool {
-        self.0.frameless
+        self.0.frameless.0.load(Relaxed)
     }
     /// `error.constructor.name`.
     pub fn class_name(&self) -> Cow<'_, str> {
@@ -275,11 +298,11 @@ impl<T: ErrorClass> From<T> for Error {
             code: class.code(),
             // Of a system error that got more fields.
             code_at: usize::from(props.keys().next().is_some_and(|key| key == "errno")),
-            node: false,
-            stack_code: false,
+            node: class.is_node(),
+            stack_code: class.is_node(),
             class: None,
             inherited: false,
-            frameless: false,
+            frameless: Mark::default(),
             errors: None,
             bare: class.prints_message(),
             cause: class.cause(),

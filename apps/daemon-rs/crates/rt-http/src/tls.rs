@@ -392,7 +392,7 @@ impl Refusal {
             }
             Refusal::Name(reason, host) => {
                 let text = format!("Hostname/IP does not match certificate's altnames: {reason}");
-                Error::new(text).with_code("ERR_TLS_CERT_ALTNAME_INVALID").with_prop("reason", reason.clone()).with_prop("host", host.clone())
+                Error::node("Error", "ERR_TLS_CERT_ALTNAME_INVALID", text).with_prop("reason", reason.clone()).with_prop("host", host.clone())
             }
         }
     }
