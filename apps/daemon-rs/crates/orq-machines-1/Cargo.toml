@@ -24,6 +24,7 @@ orq-root-3.workspace = true
 orq-root-4.workspace = true
 
 [dev-dependencies]
+yaml-js.workspace = true
 orq-boxes-client-1.workspace = true
 orq-boxes-remote-1.workspace = true
 

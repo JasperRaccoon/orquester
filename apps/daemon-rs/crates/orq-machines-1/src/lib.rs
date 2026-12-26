@@ -9,3 +9,8 @@ pub mod machines {
     pub mod tailscale_peers;
     pub mod wiring;
 }
+
+/// The one test file here of a module of another crate (`orq-boxes-temporary-1`): it reads the script's probes with `machines::pairing::probe`.
+#[cfg(test)]
+#[path = "boxes/bootstrap/bootstrap_test.rs"]
+mod bootstrap_test;
