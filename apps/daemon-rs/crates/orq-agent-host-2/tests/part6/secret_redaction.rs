@@ -74,7 +74,7 @@ async fn answered_call(thread_id: &str, redactor: &Rc<SessionSecretRedactor>, re
                     thread_id: call.thread_id,
                     project_path: "/work/project".into(),
                     cwd: "/work/project".into(),
-                    agent_id: orq_api_5::api_pkg::AgentAdapterId::Claude,
+                    agent_id: orq_config_3::config_pkg::AgentAdapterId::Claude,
                     call_id: call.call_id,
                     signal,
                     api: FakeDaemonApi::new(),

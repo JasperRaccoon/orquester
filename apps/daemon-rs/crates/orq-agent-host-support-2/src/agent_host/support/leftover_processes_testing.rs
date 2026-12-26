@@ -173,6 +173,48 @@ pub fn mock_proc(initial: impl IntoIterator<Item = (i64, KernelProcess)>) -> Moc
     MockProc { table, signals, reads, hooks, platform, previous: Some(set_kernel(Some(Rc::new(kernel)))) }
 }
 
+/// [`observe_signals`]'s answer. The kernel before it is back when it is dropped.
+pub struct ObservedSignals(Option<Rc<dyn Kernel>>);
+
+impl Drop for ObservedSignals {
+    fn drop(&mut self) {
+        set_kernel(self.0.take());
+    }
+}
+
+/// The kernel in force, with `told` run after each signal it was sent.
+struct ObservingKernel<F> {
+    kernel: Rc<dyn Kernel>,
+    told: F,
+}
+
+#[async_trait(?Send)]
+impl<F: Fn(i64, Signal)> Kernel for ObservingKernel<F> {
+    fn platform(&self) -> &'static str {
+        self.kernel.platform()
+    }
+    async fn readdir(&self, path: &str) -> Result<Vec<String>> {
+        self.kernel.readdir(path).await
+    }
+    async fn read_file(&self, path: &str) -> Result<Vec<u8>> {
+        self.kernel.read_file(path).await
+    }
+    fn kill(&self, pid: i64, signal: Signal) -> Result<()> {
+        let sent = self.kernel.kill(pid, signal);
+        (self.told)(pid, signal);
+        sent
+    }
+}
+
+/// `t.mock.method(process, "kill", …)` over the real one: every signal `leftover_processes` sends on this thread still reaches its
+/// process, and `told` hears of it right after, until the answer is dropped.
+#[must_use = "nothing is observed once this is dropped"]
+pub fn observe_signals(told: impl Fn(i64, Signal) + 'static) -> ObservedSignals {
+    let kernel = set_kernel(None);
+    set_kernel(Some(Rc::new(ObservingKernel { kernel: kernel.clone(), told })));
+    ObservedSignals(Some(kernel))
+}
+
 /// Drain promise continuations after a timer tick or a mocked OS reply (`setImmediate`). No timer advances meanwhile.
 pub async fn drain() {
     for _ in 0..8 {

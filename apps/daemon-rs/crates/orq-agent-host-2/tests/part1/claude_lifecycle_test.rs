@@ -24,7 +24,7 @@ use orq_agent_host_boxes_1::agent_host::adapter::{
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{ChildExitReason, ProviderChild};
 use orq_agent_host_session_tools_2::agent_host::session_tools::SessionToolsHost;
 use orq_agent_host_store_1::agent_host::orchestration::resume::resume_cursor_for;
-use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadProfile, SessionToolsManifest};
+use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AgentAdapterId, ApprovalDecision, AttachmentRef, HISTORICAL_RAW_SOURCE, InteractionMode, ModelSelection,
     ProviderSessionStatus, RuntimeMode,
@@ -35,11 +35,12 @@ use orq_session_profiles_3::session_profiles::manifest::{PreparedManifest, write
 use orq_session_profiles_3::session_profiles::preparer::SessionProfilePreparer;
 use orq_session_profiles_3::session_profiles::preparers::claude::ClaudePreparer;
 use rt::abort::{AbortController, AbortSignal};
+use rt::crypto::random_uuid;
 use rt::date::{self, Date};
 use rt::fs::{MkdirOptions, sync};
 use rt::promise::{after_microtasks, tick};
 use rt::stream::{Readable, Writable};
-use rt::testing::{TempDir, temp_dir};
+use rt::testing::{TempDir, hold_file_calls, temp_dir};
 use rt::time::{monotonic_ms, timeout};
 use rt::{Deferred, Error, Promise, Result, json, path, re};
 use serde_json::{Map, Value, json};
@@ -365,19 +366,14 @@ struct HarnessOptions {
     node_options: Option<&'static str>,
 }
 
-/// The injected clock: 2026-09-21, moving with the timers' own.
-struct TestClock(f64);
-impl TestClock {
-    fn ms(&self) -> i64 {
-        date::utc(2026, 8, 21, 0, 0, 0, 0) + (monotonic_ms() - self.0) as i64
-    }
-}
+/// The injected clock: 2026-09-21, moved by [`Harness::advance`] alone.
+struct TestClock(Cell<i64>);
 impl Clock for TestClock {
     fn now(&self) -> Date {
-        Date::from_ms(self.ms())
+        Date::from_ms(self.0.get())
     }
     fn now_iso(&self) -> String {
-        date::iso(self.ms())
+        date::iso(self.0.get())
     }
 }
 
@@ -390,6 +386,7 @@ struct Harness {
     first_peer: Promise<Rc<ScriptedQuery>>,
     /// Every `logger.debug` message, in order.
     debug: Rc<DebugLines>,
+    clock: Rc<TestClock>,
 }
 
 async fn make_harness(options: HarnessOptions) -> Harness {
@@ -398,6 +395,7 @@ async fn make_harness(options: HarnessOptions) -> Harness {
     let peers: Rc<RefCell<Vec<Rc<ScriptedQuery>>>> = Rc::default();
     let query_options: Rc<RefCell<Vec<Options>>> = Rc::default();
     let debug = Rc::new(DebugLines::default());
+    let clock = Rc::new(TestClock(Cell::new(date::utc(2026, 8, 21, 0, 0, 0, 0))));
     let first_peer = Deferred::new();
     let first = first_peer.promise();
 
@@ -407,7 +405,7 @@ async fn make_harness(options: HarnessOptions) -> Harness {
     let tmp_dir = options.tmp_dir.clone().unwrap_or_else(|| "/tmp".to_owned());
     let context = AdapterContext {
         logger: debug.clone(),
-        clock: Rc::new(TestClock(monotonic_ms())),
+        clock: clock.clone(),
         ids: counting_ids(),
         resolve_attachment_path: Rc::new(move |_, id| {
             let found = path::join(&[&attachments, id]);
@@ -483,7 +481,7 @@ async fn make_harness(options: HarnessOptions) -> Harness {
         }
     })
     .detach();
-    Harness { adapter, events, listeners, peers, query_options, first_peer: first, debug }
+    Harness { adapter, events, listeners, peers, query_options, first_peer: first, debug, clock }
 }
 async fn harness() -> Harness {
     make_harness(HarnessOptions::default()).await
@@ -497,6 +495,11 @@ impl Harness {
     async fn start_with(&self, input: StartSessionInput) -> Rc<ScriptedQuery> {
         self.adapter.start_session(input).await.unwrap();
         self.peers.borrow().last().unwrap().clone()
+    }
+    /// Moves the injected clock, then the timers, so a window expires without a real wait (§9).
+    async fn advance(&self, ms: i64) {
+        self.clock.0.set(self.clock.0.get() + ms);
+        rt::time::advance(ms.unsigned_abs()).await;
     }
     async fn initialized(&self) {
         let peer = self.first_peer.clone().await;
@@ -577,9 +580,9 @@ impl Harness {
 async fn drain() {
     after_microtasks(100).await;
 }
-/// Moves the clock, so a window expires without a real wait (§9).
-async fn advance(ms: u64) {
-    rt::time::advance(ms).await;
+/// Lets the file operations under way finish: a paused clock moves only once nothing is running, so this returns a millisecond of timers later.
+async fn settle_files() {
+    rt::time::sleep(1).await;
 }
 
 const THREAD: &str = "thread-1";
@@ -718,7 +721,7 @@ async fn an_expired_handshake_deadline_kills_the_child() {
     let h = make_harness(HarnessOptions { init_hangs: true, ..Default::default() }).await;
     let starting = h.adapter.start_session(start());
     h.initialized().await;
-    advance(30_000).await;
+    h.advance(30_000).await;
     let refused = starting.await.unwrap_err();
     assert!(refused.message().contains("timed out"), "{refused}");
     let exited = h.wait_for("session.exited").await;
@@ -1717,7 +1720,7 @@ async fn the_watchdog_cancels_a_silent_turn_and_pauses_on_a_pending_request() {
     h.wait_for("request.opened").await;
 
     // The window really has elapsed, and the turn really is silent...
-    advance(11 * 60_000).await;
+    h.advance(11 * 60_000).await;
     drain().await;
     // ...but a turn waiting on a human is not a stalled turn.
     assert!(h.has_session(), "paused, not cancelled");
@@ -1725,7 +1728,7 @@ async fn the_watchdog_cancels_a_silent_turn_and_pauses_on_a_pending_request() {
 
     h.approve("req-w", ApprovalDecision::Decline, Default::default()).await;
     drain().await;
-    advance(11 * 60_000).await;
+    h.advance(11 * 60_000).await;
     drain().await;
     assert!(silent(), "a silent turn is cancelled rather than left 'working'");
     assert!(!h.has_session());
@@ -2198,7 +2201,7 @@ async fn a_compaction_that_never_settles_is_bounded() {
     let compaction = h.adapter.compact(THREAD);
     peer.next_turn().await;
     // The CLI keeps the turn alive and never emits a terminal `result`.
-    advance(10 * 60_000).await;
+    h.advance(10 * 60_000).await;
     let refused = soon("the compaction's refusal", String::new, compaction).await.unwrap_err();
     assert!(refused.message().contains("timed out"), "{refused}");
     drain().await;
@@ -2457,5 +2460,1186 @@ async fn an_unreadable_transcript_degrades_to_an_empty_timeline() {
     let h = make_harness(HarnessOptions { history_stdout: Some(garbled), ..Default::default() }).await;
     h.start_with(resuming()).await;
     assert_eq!(snapshot_turn_ids(&h).await, [] as [&str; 0]);
+    h.close().await;
+}
+
+// Background shells
+
+const SHELL_TASK: &str = "bvf4wz8g5";
+const SHELL_TOOL_USE: &str = "toolu_01St";
+const SHELL_ITEM: &str = "bgshell:bvf4wz8g5";
+/// How often a tail polls its file.
+const POLL_MS: i64 = 750;
+
+/// What a turn that runs the suites in a background shell emits: the call, the task, and the placeholder result naming the output file.
+async fn background_shell(output_file: &str) -> (Harness, Rc<ScriptedQuery>) {
+    let h = harness().await;
+    let peer = h.start().await;
+    h.turn("run the suites in the background").await;
+    peer.emit(json!({
+        "type": "stream_event",
+        "uuid": "u-bash",
+        "session_id": "sess-1",
+        "parent_tool_use_id": null,
+        "event": {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {
+                "type": "tool_use",
+                "id": SHELL_TOOL_USE,
+                "name": "Bash",
+                "input": { "command": "pnpm -r test", "description": "Run the suites", "run_in_background": true }
+            }
+        }
+    }));
+    peer.emit(json!({
+        "type": "system",
+        "subtype": "task_started",
+        "task_id": SHELL_TASK,
+        "tool_use_id": SHELL_TOOL_USE,
+        "description": "Run the suites",
+        "is_backgrounded": true,
+        "task_type": "local_bash",
+        "session_id": "sess-1",
+        "uuid": "u-task"
+    }));
+    let started = h.wait_for("task.started").await;
+    assert_eq!(started["payload"]["isBackgrounded"], true);
+    drain().await;
+    assert!(
+        h.events_of("item.started").iter().any(|event| event["itemId"] == SHELL_ITEM),
+        "the shell gets its own row, or the drill-in has nothing to show"
+    );
+    let placeholder = format!(
+        "Command running in background with ID: {SHELL_TASK}. Output is being written to: {output_file}. You will be notified when it completes. To \
+         check interim output, use Read on that file path."
+    );
+    peer.emit(json!({
+        "type": "user",
+        "uuid": "u-launch",
+        "session_id": "sess-1",
+        "parent_tool_use_id": null,
+        "message": {
+            "role": "user",
+            "content": [{ "type": "tool_result", "tool_use_id": SHELL_TOOL_USE, "is_error": false, "content": placeholder }]
+        }
+    }));
+    drain().await;
+    (h, peer)
+}
+fn shell_completed(output_file: &str) -> Value {
+    json!({
+        "type": "system",
+        "subtype": "task_notification",
+        "task_id": SHELL_TASK,
+        "tool_use_id": SHELL_TOOL_USE,
+        "status": "completed",
+        "output_file": output_file,
+        "summary": "Background command \"Run the suites\" completed (exit code 0)",
+        "session_id": "sess-1",
+        "uuid": "u-note"
+    })
+}
+/// The shell's output among some events.
+fn shell_deltas(events: &[Value]) -> Vec<&str> {
+    let deltas = events.iter().filter(|event| event["type"] == "content.delta" && event["itemId"] == SHELL_ITEM);
+    deltas.map(|event| str_of(&event["payload"]["delta"])).collect()
+}
+fn append(file: &str, text: &str) {
+    sync::append_file(file, text).unwrap();
+}
+
+/// "tails the CLI's output file and drains it BEFORE the completion bookend"
+#[rt::test(paused)]
+async fn a_background_shells_output_is_tailed_and_drained_before_its_completion() {
+    let dir = temp_dir("orq-bgshell-");
+    let output = dir.write("bvf4wz8g5.output", "");
+    let (h, peer) = background_shell(&output).await;
+
+    // The file grows between polls; each poll ships only what was appended.
+    append(&output, "ok 1 - first\n");
+    let seen = h.seen();
+    settle_files().await;
+    h.advance(POLL_MS).await;
+    let first = h.wait_for_after("content.delta", seen).await;
+    assert_eq!(first["itemId"], SHELL_ITEM);
+    assert_eq!(first["agentId"], SHELL_TASK);
+    assert_eq!(first["payload"]["streamKind"], "command_output");
+    assert_eq!(first["payload"]["delta"], "ok 1 - first\n");
+
+    append(&output, "ok 2 - second\n");
+    let seen = h.seen();
+    settle_files().await;
+    h.advance(POLL_MS).await;
+    let second = h.wait_for_after("content.delta", seen).await;
+    assert_eq!(second["payload"]["delta"], "ok 2 - second\n", "only the appended bytes");
+
+    // The last lines land after the final poll and before the notification: without the drain they would arrive after `item.completed`, which is
+    // where ingestion closes the item's output buffer, and be lost.
+    append(&output, "# pass 2\n");
+    let seen = h.seen();
+    peer.emit(shell_completed(&output));
+    let completed = h.wait_for_after("task.completed", seen).await;
+    assert_eq!(completed["payload"]["exitCode"], 0);
+
+    let tail = h.events.borrow()[seen..].to_vec();
+    let kinds = types(&tail);
+    let last_delta = kinds.iter().rposition(|kind| *kind == "content.delta").unwrap_or_else(|| panic!("expected a drained delta, saw {kinds:?}"));
+    let at = |kind: &str| kinds.iter().position(|seen| *seen == kind).unwrap();
+    assert!(at("item.completed") > last_delta, "the drain must precede the item's bookend: {kinds:?}");
+    assert!(at("task.completed") > at("item.completed"));
+    assert_eq!(shell_deltas(&tail)[0], "# pass 2\n");
+
+    // The tail is over: a later poll adds nothing, even if the file grows.
+    append(&output, "late\n");
+    let after = h.seen();
+    settle_files().await;
+    h.advance(POLL_MS).await;
+    settle_files().await;
+    assert_eq!(h.events.borrow()[after..], [] as [Value; 0]);
+    h.close().await;
+}
+
+// Real transcript races: a file operation is held, and does what it does once let go.
+
+/// A held file operation: the `nth` call of a name on a file, counted from when the gate was made.
+struct Gate {
+    file: String,
+    call: &'static str,
+    left: Cell<usize>,
+    parked: Deferred<()>,
+    released: Deferred<Result<()>>,
+}
+impl Gate {
+    /// Resolves once the operation has come.
+    async fn parked(&self) {
+        soon("the held file operation", String::new, self.parked.promise()).await;
+    }
+    fn release(&self) {
+        self.released.resolve(Ok(()));
+    }
+    /// Lets the operation go, to fail.
+    fn fail(&self, error: Error) {
+        self.released.resolve(Err(error));
+    }
+}
+thread_local!(static GATES: RefCell<Vec<Rc<Gate>>> = const { RefCell::new(Vec::new()) });
+
+/// Holds the `nth` opening from now on of a transcript: at its `stat`, which is what every reader of one does first with what it opened.
+fn hold_open(file: &str, nth: usize) -> Rc<Gate> {
+    hold(file, "stat", nth)
+}
+/// Holds the first read from now on of a file, whoever waits for its bytes still waiting.
+fn hold_read(file: &str) -> Rc<Gate> {
+    hold(file, "read", 1)
+}
+fn hold(file: &str, call: &'static str, nth: usize) -> Rc<Gate> {
+    let gate = Rc::new(Gate { file: file.to_owned(), call, left: Cell::new(nth), parked: Deferred::new(), released: Deferred::new() });
+    GATES.with_borrow_mut(|gates| gates.push(gate.clone()));
+    let held = hold_file_calls(|call, fd| {
+        let file = sync::readlink(&format!("/proc/self/fd/{fd}")).unwrap_or_default();
+        let gates = GATES.with_borrow(Clone::clone);
+        let waits: Vec<_> = gates
+            .iter()
+            .filter(|gate| gate.call == call && gate.file == file && gate.left.get() > 0)
+            .filter(|gate| {
+                gate.left.set(gate.left.get() - 1);
+                gate.left.get() == 0
+            })
+            .map(|gate| {
+                gate.parked.resolve(());
+                gate.released.promise()
+            })
+            .collect();
+        async move {
+            for wait in waits {
+                wait.await?;
+            }
+            Ok(())
+        }
+        .boxed_local()
+    });
+    // For the rest of the test, whose thread this is.
+    std::mem::forget(held);
+    gate
+}
+
+/// "a poll whose read is in flight when the shell completes lands its bytes before the completion, once"
+#[rt::test(paused)]
+async fn a_poll_in_flight_when_the_shell_completes_lands_before_the_completion_once() {
+    let dir = temp_dir("orq-bgshell-");
+    let output = dir.write("bvf4wz8g5.output", "");
+    let (h, peer) = background_shell(&output).await;
+
+    // The poll is reading the last lines when the completion frame arrives: held there, its answer still owed.
+    append(&output, "# pass 2\n");
+    let gate = hold_read(&output);
+    h.advance(POLL_MS).await;
+    gate.parked().await;
+    let seen = h.seen();
+    peer.emit(shell_completed(&output));
+    // The message loop runs on meanwhile: the drain must not finish the shell under the poll.
+    drain().await;
+    gate.release();
+    h.wait_for_after("task.completed", seen).await;
+    drain().await;
+
+    let tail = h.events.borrow()[seen..].to_vec();
+    assert_eq!(shell_deltas(&tail), ["# pass 2\n"], "once, never read twice from one offset");
+    let kinds = types(&tail);
+    let last_delta = kinds.iter().rposition(|kind| *kind == "content.delta");
+    assert!(last_delta < kinds.iter().position(|kind| *kind == "item.completed"), "no chunk after the shell's bookend: {kinds:?}");
+    h.close().await;
+}
+
+/// "an unreadable output file says so once and stops, rather than polling forever"
+#[rt::test(paused)]
+async fn an_unreadable_output_file_says_so_once_and_stops() {
+    let dir = temp_dir("orq-bgshell-");
+    let missing = dir.join("never-created.output");
+    let (h, _peer) = background_shell(&missing).await;
+    let seen = h.seen();
+    settle_files().await;
+    h.advance(POLL_MS).await;
+    let notice = h.wait_for_after("content.delta", seen).await;
+    let notice = str_of(&notice["payload"]["delta"]);
+    assert!(notice.contains("ENOENT") && notice.contains(&missing), "{notice}");
+
+    let after = h.seen();
+    settle_files().await;
+    h.advance(POLL_MS).await;
+    settle_files().await;
+    assert_eq!(h.events.borrow()[after..], [] as [Value; 0], "one notice, never a stream of them");
+    h.close().await;
+}
+
+// claude adapter — the context meter asks the CLI for its own /context accounting
+
+/// "reads the window once the session is ready, before any turn has run"
+#[rt::test(paused)]
+async fn the_meter_is_read_once_the_session_is_ready() {
+    let h = harness().await;
+    let peer = h.start().await;
+    let row = h.wait_for("thread.token-usage.updated").await;
+    assert_eq!(peer.context_usage_calls.get(), 1);
+    assert_eq!(
+        peer.calls_of("getContextUsage")[0],
+        json!({ "detail": "summary" }),
+        "summary mode: it answers from the last response and makes no token-count call"
+    );
+    // The denominator used to arrive only with the first `result`, so the opening turn showed a bare count and no ring.
+    let usage = &row["payload"]["usage"];
+    assert_eq!(usage["usedTokens"], 15_868);
+    assert_eq!(usage["maxTokens"], 1_000_000);
+    assert_eq!(usage["autoCompactAtTokens"], 967_000);
+    assert_eq!(usage["compactsAutomatically"], true);
+    h.close().await;
+}
+
+/// "refreshes after a result, attributing the row to the turn it was asked for"
+#[rt::test(paused)]
+async fn the_meter_refreshes_after_a_result_for_its_turn() {
+    let h = harness().await;
+    let peer = h.start().await;
+    h.wait_for("thread.token-usage.updated").await;
+    let turn = h.turn("do the thing").await;
+    drain().await;
+    let before = h.seen();
+    peer.emit(system_init());
+    peer.emit(success_result());
+    h.wait_for("turn.completed").await;
+    drain().await;
+
+    assert_eq!(peer.context_usage_calls.get(), 2, "ready, then once per settled turn");
+    let events = h.events.borrow()[before..].to_vec();
+    let refreshed: Vec<_> = events.iter().filter(|event| event["type"] == "thread.token-usage.updated").collect();
+    assert_eq!(refreshed.len(), 1, "the settled turn produced exactly one fresh reading");
+    assert_eq!(refreshed[0]["payload"]["usage"]["usedTokens"], 16_868);
+    assert_eq!(refreshed[0]["turnId"], turn.turn_id, "the row names the turn it was asked for, never the next one");
+    // The result's `modelUsage[*].contextWindow` must not take the denominator back off the CLI's own resolved window.
+    assert_eq!(refreshed[0]["payload"]["usage"]["maxTokens"], 1_000_000);
+    h.close().await;
+}
+
+/// A turn on a CLI whose meter does not work, settled: it completes all the same.
+async fn turn_without_meter(context_usage: ContextUsage) -> (Harness, Rc<ScriptedQuery>) {
+    let h = make_harness(HarnessOptions { context_usage, ..Default::default() }).await;
+    let peer = h.start().await;
+    h.turn("do the thing").await;
+    peer.emit(success_result());
+    assert_eq!(h.wait_for("turn.completed").await["payload"]["state"], "completed");
+    drain().await;
+    (h, peer)
+}
+
+/// "a CLI that rejects the control request never fails the turn and never warns"
+#[rt::test(paused)]
+async fn a_cli_that_rejects_the_meter_request_never_fails_the_turn() {
+    let (h, peer) = turn_without_meter(ContextUsage::Reject).await;
+    assert!(peer.context_usage_calls.get() >= 1, "it was tried");
+    let rows = [h.events_of("runtime.warning"), h.events_of("runtime.error")].concat();
+    assert_eq!(rows, [] as [Value; 0], "an unavailable meter refresh is a debug line, never a row in the chat");
+    h.close().await;
+}
+
+/// "an unanswered request expires on its own deadline rather than hanging the thread"
+#[rt::test(paused)]
+async fn an_unanswered_meter_request_expires_on_its_own_deadline() {
+    let (h, _peer) = turn_without_meter(ContextUsage::Hang).await;
+    h.advance(5_000).await;
+    drain().await;
+    assert_eq!(h.count("thread.token-usage.updated"), 0, "no answer, no reading, and no invented one");
+    assert_eq!(h.count("runtime.error"), 0);
+    h.close().await;
+}
+
+/// "an SDK with no getContextUsage at all degrades silently"
+#[rt::test(paused)]
+async fn an_sdk_without_the_meter_degrades_silently() {
+    let (h, peer) = turn_without_meter(ContextUsage::Absent).await;
+    assert_eq!(peer.context_usage_calls.get(), 0);
+    assert_eq!(h.count("runtime.error"), 0);
+    h.close().await;
+}
+
+// claude adapter — goals (goals §6.1)
+
+/// The CLI session every goal test's frames name, so its transcript is `<id>.jsonl`.
+const GOAL_SESSION: &str = "5e0c7a1d-2b3f-4c5d-8e9f-0a1b2c3d4e5f";
+
+/// An account home of its own (`CLAUDE_CONFIG_DIR` is the home path in this harness) and, when there is content, the session's transcript in it.
+struct GoalHome {
+    dir: TempDir,
+    transcript: String,
+}
+fn goal_home(content: Option<String>) -> GoalHome {
+    let dir = temp_dir("orq-claude-goals-");
+    let transcript = dir.join(&format!("projects/-work-project/{GOAL_SESSION}.jsonl"));
+    sync::mkdir(&dir.join("projects/-work-project"), MkdirOptions { recursive: true, ..Default::default() }).unwrap();
+    if let Some(content) = content {
+        sync::write_file(&transcript, content).unwrap();
+    }
+    GoalHome { dir, transcript }
+}
+/// One whose session had a turn before.
+fn used_goal_home() -> GoalHome {
+    goal_home(Some(conversation_row("an earlier turn")))
+}
+impl GoalHome {
+    fn start(&self) -> StartSessionInput {
+        StartSessionInput { home: account_home(self.dir.path()), ..start() }
+    }
+    fn append(&self, text: &str) {
+        append(&self.transcript, text);
+    }
+}
+
+fn transcript_row(row: Value) -> String {
+    let named = json!({ "uuid": format!("row-{}", random_uuid()), "sessionId": GOAL_SESSION });
+    format!("{}\n", json::stringify(&with(named, row)))
+}
+fn goal_status(attachment: Value) -> String {
+    transcript_row(json!({ "type": "attachment", "attachment": with(json!({ "type": "goal_status" }), attachment) }))
+}
+/// The row a set goal leaves.
+fn goal_sentinel() -> String {
+    goal_status(json!({ "met": false, "sentinel": true, "condition": "ship the release" }))
+}
+fn goal_met(iterations: i64) -> String {
+    goal_status(json!({ "met": true, "condition": "ship the release", "iterations": iterations }))
+}
+fn conversation_row(text: &str) -> String {
+    transcript_row(json!({ "type": "user", "message": { "role": "user", "content": text } }))
+}
+/// The `/goal` command's own output frame (goals §3.1).
+fn goal_output(text: &str) -> Value {
+    json!({
+        "type": "assistant",
+        "message": {
+            "id": format!("synthetic-{}", random_uuid()),
+            "model": "<synthetic>",
+            "role": "assistant",
+            "type": "message",
+            "stop_reason": "end_turn",
+            "stop_sequence": null,
+            "content": [{ "type": "text", "text": text }]
+        },
+        "parent_tool_use_id": null,
+        "local_command_source": format!("<local-command-stdout>{text}</local-command-stdout>"),
+        "local_command_run": { "command": "goal", "args": text.strip_prefix("Goal set: ").unwrap_or(text) },
+        "session_id": GOAL_SESSION,
+        "uuid": random_uuid()
+    })
+}
+fn goal_task_started() -> Value {
+    with(task_started("task-1", "local_agent"), json!({ "description": "Run the e2e suite", "session_id": GOAL_SESSION }))
+}
+
+fn goal_rows(h: &Harness, from: usize) -> Vec<Value> {
+    h.events.borrow()[from..].iter().filter(|event| event["type"] == "thread.goal.updated").cloned().collect()
+}
+fn goal_changes(h: &Harness, from: usize) -> Vec<String> {
+    goal_rows(h, from).iter().map(|row| str_of(&row["payload"]["change"]).to_owned()).collect()
+}
+async fn settled_goal(h: &Harness, from: usize, change: &str) -> Value {
+    settle_files().await;
+    drain().await;
+    let goal = goal_rows(h, from).into_iter().next().unwrap_or_else(|| panic!("no goal row: {:?}", types(&h.events.borrow()[from..])));
+    assert_eq!(goal["payload"]["change"], change);
+    goal
+}
+/// Ends the running turn; resolves once it is settled.
+async fn end_goal_turn(h: &Harness, peer: &ScriptedQuery) -> usize {
+    let before = h.seen();
+    peer.emit(success_result_of(GOAL_SESSION));
+    h.wait_for_after("turn.completed", before).await;
+    before
+}
+
+/// Starts, opens a turn and sets a goal on it; resolves once the set point is marked.
+async fn goal_turn(h: &Harness, start: StartSessionInput) -> (Rc<ScriptedQuery>, SendTurnResult) {
+    let peer = h.start_with(start).await;
+    let turn = h.turn("/goal ship the release").await;
+    peer.emit(system_init_of(GOAL_SESSION));
+    let before = h.seen();
+    peer.emit(goal_output("Goal set: ship the release"));
+    let set = h.wait_for_after("thread.goal.updated", before).await;
+    assert_eq!(set["payload"]["change"], "set");
+    settle_files().await;
+    (peer, turn)
+}
+
+/// "declares the provider-command goal surface (goals §4.5)"
+#[rt::test(paused)]
+async fn the_goal_surface_is_the_providers_command() {
+    let h = harness().await;
+    assert_eq!(
+        json::to_value(&h.adapter.capabilities().goals),
+        json!({ "command": "provider", "actions": ["continue", "clear"], "continuesAcrossTurns": false })
+    );
+    h.close().await;
+}
+
+/// "reads the transcript after a result: a met goal is `achieved`, after the turn's own events"
+#[rt::test(paused)]
+async fn a_met_goal_is_achieved_after_the_turns_own_events() {
+    let home = used_goal_home();
+    let h = harness().await;
+    let (peer, turn) = goal_turn(&h, home.start()).await;
+
+    // What the CLI writes at the turn end that met the goal: nothing on stdout.
+    let met = json!({
+        "met": true,
+        "condition": "ship the release",
+        "reason": "everything is green",
+        "iterations": 2,
+        "durationMs": 90_000,
+        "tokens": 4_200
+    });
+    home.append(&(goal_sentinel() + &goal_status(met)));
+    let before = h.seen();
+    peer.emit(success_result_of(GOAL_SESSION));
+    let achieved = h.wait_for_after("thread.goal.updated", before).await;
+    let payload = &achieved["payload"];
+    assert_eq!(payload["change"], "achieved");
+    assert_eq!(payload["goal"], Value::Null);
+    assert_eq!(payload["previous"]["status"], "complete");
+    assert_eq!(payload["previous"]["rounds"], 2);
+    assert_eq!(payload["previous"]["elapsedMs"], 90_000);
+    assert_eq!(payload["previous"]["tokensUsed"], 4_200);
+    assert_eq!(achieved["turnId"], turn.turn_id, "the turn that met it");
+    let events = h.events.borrow()[before..].to_vec();
+    let at = |kind: &str| types(&events).iter().position(|seen| *seen == kind).unwrap();
+    assert!(at("turn.completed") < at("thread.goal.updated"), "the turn settles first: {:?}", types(&events));
+    h.close().await;
+}
+
+/// "a row of the goal's previous run, behind the set point, never ends the new run"
+#[rt::test(paused)]
+async fn a_row_of_the_goals_previous_run_never_ends_the_new_one() {
+    let home = goal_home(Some(goal_sentinel() + &goal_met(5)));
+    let h = harness().await;
+    let (peer, _) = goal_turn(&h, home.start()).await;
+    home.append(&goal_sentinel());
+    let before = end_goal_turn(&h, &peer).await;
+    settle_files().await;
+    assert_eq!(goal_rows(&h, before), [] as [Value; 0], "the old met row is behind the set point");
+    h.close().await;
+}
+
+/// "still unmet with background work live at turn end is `waiting-background`; a throttled change is flushed by its timer"
+#[rt::test(paused)]
+async fn an_unmet_goal_waits_for_the_background_and_a_throttled_change_is_flushed() {
+    let home = goal_home(None);
+    let h = harness().await;
+    let (peer, _) = goal_turn(&h, home.start()).await;
+    peer.emit(goal_task_started());
+    h.wait_for("task.started").await;
+
+    let before = end_goal_turn(&h, &peer).await;
+    let waiting = settled_goal(&h, before, "progress").await;
+    assert_eq!(waiting["payload"]["goal"]["phase"], "waiting-background");
+    // The task finishes and its notification turn ends with nothing in the background, inside the 30 s window, so the phase change is deferred.
+    h.turn("go on").await;
+    peer.emit(with(task_ended("task-1", "completed"), json!({ "session_id": GOAL_SESSION })));
+    let deferred_at = monotonic_ms();
+    let before = end_goal_turn(&h, &peer).await;
+    settle_files().await;
+    assert_eq!(goal_rows(&h, before), [] as [Value; 0], "throttled, not dropped");
+    // What settling the files took of the timers' time is part of the window.
+    h.advance(29_999 - (monotonic_ms() - deferred_at) as i64).await;
+    drain().await;
+    assert_eq!(goal_rows(&h, before), [] as [Value; 0], "never before the throttle window ends");
+    h.advance(1).await;
+    let flushed = h.wait_for_after("thread.goal.updated", before).await;
+    assert_eq!(flushed["payload"]["change"], "progress");
+    assert_eq!(flushed["payload"]["goal"].get("phase"), None, "nothing is in the background any more");
+    h.close().await;
+}
+
+/// "a session dying with a goal read parked finishes its teardown before its recovery starts"
+#[rt::test(paused)]
+async fn a_dying_session_finishes_its_teardown_before_its_recovery_starts() {
+    let home = used_goal_home();
+    let h = harness().await;
+    let (peer, _) = goal_turn(&h, home.start()).await;
+    let gate = hold_open(&home.transcript, 1);
+    let before = end_goal_turn(&h, &peer).await;
+    gate.parked().await;
+    // The CLI dies with the turn-end read parked: the teardown waits on it.
+    peer.end_stream();
+    drain().await;
+    assert_eq!(h.event_after("session.exited", before), None, "still tearing down");
+
+    let queries = h.query_options.borrow().len();
+    let sending = h.adapter.send_turn(turn("carry on"));
+    drain().await;
+    assert_eq!(h.query_options.borrow().len(), queries, "no replacement starts while the old one is still exiting");
+
+    gate.release();
+    soon("the recovery", String::new, sending).await.unwrap();
+    drain().await;
+    let events = h.events.borrow()[before..].to_vec();
+    let at = |kind: &str| types(&events).iter().position(|seen| *seen == kind).unwrap_or_else(|| panic!("no {kind}: {:?}", types(&events)));
+    assert!(at("session.exited") < at("session.started"), "old exit first");
+    assert_eq!(
+        last_resume(&h).as_deref(),
+        Some(GOAL_SESSION),
+        "the recovery resumes the cursor the dead session last held: its onClosed ran first"
+    );
+    h.close().await;
+}
+
+/// "a stop on a session already closing waits for all of its teardown"
+#[rt::test(paused)]
+async fn a_stop_on_a_closing_session_waits_for_all_of_its_teardown() {
+    let home = used_goal_home();
+    let h = harness().await;
+    let (peer, _) = goal_turn(&h, home.start()).await;
+    let gate = hold_open(&home.transcript, 1);
+    let before = end_goal_turn(&h, &peer).await;
+    gate.parked().await;
+    peer.end_stream();
+    drain().await;
+
+    let stopping = h.adapter.stop_session(THREAD, StopSessionOptions::default());
+    drain().await;
+    assert!(!stopping.is_settled(), "not while the first teardown is still running");
+    gate.release();
+    soon("the stop", String::new, stopping).await.unwrap();
+    drain().await;
+    assert!(h.event_after("session.exited", before).is_some(), "fully exited when stop resolves");
+    h.close().await;
+}
+
+/// "a met verdict the CLI writes ~100 ms AFTER its result is found by the re-read, stamped with the turn that ended"
+#[rt::test(paused)]
+async fn a_verdict_written_after_the_result_is_found_by_the_re_read() {
+    let home = used_goal_home();
+    let h = harness().await;
+    let (peer, turn) = goal_turn(&h, home.start()).await;
+    let before = end_goal_turn(&h, &peer).await;
+    settle_files().await;
+    assert_eq!(goal_rows(&h, before), [] as [Value; 0], "the walk at the result finds no verdict yet");
+    // An SDK session's transcript write queue drains ~100 ms after `result`.
+    home.append(&goal_status(json!({ "met": true, "condition": "ship the release", "reason": "all green", "iterations": 2 })));
+    h.advance(300).await;
+    let achieved = settled_goal(&h, before, "achieved").await;
+    assert_eq!(achieved["turnId"], turn.turn_id, "stamped with the turn that ended");
+    h.close().await;
+}
+
+/// "an impossible verdict landing only by the second re-read is `failed`"
+#[rt::test(paused)]
+async fn an_impossible_verdict_found_by_the_second_re_read_is_failed() {
+    let home = used_goal_home();
+    let h = harness().await;
+    let (peer, turn) = goal_turn(&h, home.start()).await;
+    let before = end_goal_turn(&h, &peer).await;
+    settle_files().await;
+
+    h.advance(300).await;
+    settle_files().await;
+    assert_eq!(goal_rows(&h, before), [] as [Value; 0], "not there at the first re-read either");
+    let impossible = json!({ "met": false, "failed": true, "condition": "ship the release", "reason": "there is no repo", "iterations": 1 });
+    home.append(&goal_status(impossible));
+    h.advance(1_200).await;
+    let failed = settled_goal(&h, before, "failed").await;
+    assert_eq!(failed["payload"]["previous"]["lastCheck"], "there is no repo");
+    assert_eq!(failed["turnId"], turn.turn_id);
+    h.close().await;
+}
+
+/// "a new turn supersedes a pending re-read"
+#[rt::test(paused)]
+async fn a_new_turn_supersedes_a_pending_re_read() {
+    let home = used_goal_home();
+    let h = harness().await;
+    let (peer, _) = goal_turn(&h, home.start()).await;
+    let before = end_goal_turn(&h, &peer).await;
+    settle_files().await;
+    let next = h.turn("keep going").await;
+    home.append(&goal_met(2));
+    h.advance(1_500).await;
+    settle_files().await;
+    assert_eq!(goal_rows(&h, before), [] as [Value; 0], "the old retry cannot complete the new turn's goal");
+    peer.emit(success_result_of(GOAL_SESSION));
+    let achieved = h.wait_for_after("thread.goal.updated", before).await;
+    assert_eq!(achieved["payload"]["change"], "achieved");
+    assert_eq!(achieved["turnId"], next.turn_id, "the later turn reads the still-unconsumed verdict");
+    h.close().await;
+}
+
+/// "a walk whose epoch moved before it started ends WITHOUT reading: its rows stay for the next walk"
+#[rt::test(paused)]
+async fn a_walk_whose_epoch_moved_ends_without_reading() {
+    let home = used_goal_home();
+    let h = harness().await;
+    let peer = h.start_with(home.start()).await;
+    h.turn("/goal ship the release").await;
+    peer.emit(system_init_of(GOAL_SESSION));
+    // A slow set-point read keeps the following walk queued. (Its place is the size the file had before the read, so what is appended meanwhile is
+    // after it, as when only the closing of the file is slow.)
+    let gate = hold_read(&home.transcript);
+    peer.emit(goal_output("Goal set: ship the release"));
+    h.wait_for("thread.goal.updated").await;
+    gate.parked().await;
+    let before = end_goal_turn(&h, &peer).await;
+    peer.emit(json!({
+        "type": "user",
+        "message": { "role": "user", "content": "Stop hook feedback:\n[ship the release]: not yet" },
+        "parent_tool_use_id": null,
+        "session_id": GOAL_SESSION,
+        "uuid": "u-feedback",
+        "isSynthetic": true
+    }));
+    h.wait_for_after("thread.goal.updated", before).await;
+    home.append(&goal_met(2));
+    gate.release();
+    settle_files().await;
+    assert!(!goal_changes(&h, before).iter().any(|change| change == "achieved"));
+    let next = h.turn("keep going").await;
+    let before = end_goal_turn(&h, &peer).await;
+    let achieved = settled_goal(&h, before, "achieved").await;
+    assert_eq!(achieved["turnId"], next.turn_id);
+    h.close().await;
+}
+
+/// "a read that fails ends its walk and hands off to the next waiting walk"
+///
+/// TS puts a directory in the transcript's place until the first walk's read has failed with EISDIR. Here a held read has the file open already, so
+/// it is made to fail with that very error.
+#[rt::test(paused)]
+async fn a_read_that_fails_hands_off_to_the_next_waiting_walk() {
+    let home = used_goal_home();
+    let h = harness().await;
+    let (peer, _) = goal_turn(&h, home.start()).await;
+    let first = hold_open(&home.transcript, 1);
+    let second = hold_open(&home.transcript, 2);
+    end_goal_turn(&h, &peer).await;
+    first.parked().await;
+    let next = h.turn("keep going").await;
+    let before = end_goal_turn(&h, &peer).await;
+    first.fail(sync::read_file(home.dir.path()).unwrap_err());
+    second.parked().await;
+    home.append(&goal_met(1));
+    second.release();
+    settle_files().await;
+    drain().await;
+    let achieved = goal_rows(&h, before).into_iter().find(|row| row["payload"]["change"] == "achieved");
+    let achieved = achieved.expect("the queued walk reads the next turn's verdict after the first read failed");
+    assert_eq!(achieved["turnId"], next.turn_id);
+    h.close().await;
+}
+
+/// "a stop mid-way through a multi-chunk walk still lands the verdict before session.exited"
+#[rt::test(paused)]
+async fn a_stop_mid_way_through_a_walk_still_lands_the_verdict() {
+    let home = used_goal_home();
+    let h = harness().await;
+    let (peer, _) = goal_turn(&h, home.start()).await;
+    let gate = hold_open(&home.transcript, 2);
+    // A goal run writes well over 1 MiB since its set point: the verdict is in the walk's LAST chunk.
+    home.append(&(conversation_row(&"x".repeat(64 * 1024)).repeat(40) + &goal_met(2)));
+    let before = end_goal_turn(&h, &peer).await;
+    gate.parked().await;
+    // A deploy drain stops the session with chunk 2 of 3 in flight.
+    let stopping = h.adapter.stop_session(THREAD, StopSessionOptions::default());
+    drain().await;
+    gate.release();
+    soon("the stop", String::new, stopping).await.unwrap();
+    h.wait_for_after("session.exited", before).await;
+    let events = h.events.borrow()[before..].to_vec();
+    let verdict = events.iter().position(|event| event["type"] == "thread.goal.updated" && event["payload"]["change"] == "achieved");
+    let exit = events.iter().position(|event| event["type"] == "session.exited");
+    assert!(verdict.is_some() && verdict < exit, "the verdict lands before the exit: {:?}", types(&events));
+    h.close().await;
+}
+
+/// "two turn-end walks never interleave: a verdict keeps the turn that wrote it"
+#[rt::test(paused)]
+async fn two_turn_end_walks_never_interleave() {
+    let home = used_goal_home();
+    let h = harness().await;
+    let (peer, turn) = goal_turn(&h, home.start()).await;
+    let gate = hold_open(&home.transcript, 1);
+    // Turn 1's delta: ~1.5 MiB of tool output, then the met row, in the second chunk of turn 1's walk.
+    home.append(&(conversation_row(&"x".repeat(64 * 1024)).repeat(24) + &goal_met(1)));
+    end_goal_turn(&h, &peer).await;
+    gate.parked().await;
+    // Turn 2 ends while turn 1's walk has not read a byte.
+    let second = h.turn("and update the docs").await;
+    let before = end_goal_turn(&h, &peer).await;
+    gate.release();
+    let achieved = h.wait_for_after("thread.goal.updated", before).await;
+    assert_eq!(achieved["payload"]["change"], "achieved");
+    assert_ne!(turn.turn_id, second.turn_id);
+    assert_eq!(achieved["turnId"], turn.turn_id, "stamped with the turn whose end met it");
+    h.close().await;
+}
+
+/// "a session that ends drops the waiting phase — unthrottled, before session.exited"
+#[rt::test(paused)]
+async fn a_session_that_ends_drops_the_waiting_phase() {
+    let home = goal_home(None);
+    let h = harness().await;
+    let (peer, _) = goal_turn(&h, home.start()).await;
+    peer.emit(goal_task_started());
+    h.wait_for("task.started").await;
+    let before = h.seen();
+    peer.emit(success_result_of(GOAL_SESSION));
+    let waiting = h.wait_for_after("thread.goal.updated", before).await;
+    assert_eq!(waiting["payload"]["goal"]["phase"], "waiting-background");
+
+    // Inside the 30 s window: an ordinary progress would be deferred.
+    let before = h.seen();
+    h.stop_session().await;
+    h.wait_for_after("session.exited", before).await;
+    let events = h.events.borrow()[before..].to_vec();
+    let at = |kind: &str| types(&events).iter().position(|seen| *seen == kind).unwrap_or_else(|| panic!("no {kind}: {:?}", types(&events)));
+    assert!(at("thread.goal.updated") < at("session.exited"));
+    let ended = &events[at("thread.goal.updated")]["payload"];
+    assert_eq!(ended["change"], "progress");
+    assert_eq!(ended["goal"].get("phase"), None, "no background work outlives its process");
+    assert_eq!(ended["goal"]["status"], "active", "the goal itself goes on, in the transcript");
+    h.close().await;
+}
+
+// On resume, the transcript's goal against the thread's (goals §6.1.5)
+
+fn ship() -> Value {
+    json!({ "objective": "ship the release", "status": "active", "rounds": 0 })
+}
+fn knowing_ship(input: StartSessionInput) -> StartSessionInput {
+    StartSessionInput { known_goal: Some(Some(json::from_value(ship()).unwrap())), ..input }
+}
+fn resuming_goal(home: &GoalHome) -> StartSessionInput {
+    StartSessionInput { resume_cursor: Some(json!({ "threadId": THREAD, "resume": GOAL_SESSION })), ..home.start() }
+}
+
+/// "a slow scan never resurrects a goal the user cleared meanwhile"
+#[rt::test(paused)]
+async fn a_slow_scan_never_resurrects_a_goal_cleared_meanwhile() {
+    let home = goal_home(Some(goal_sentinel()));
+    let gate = hold_open(&home.transcript, 1);
+    let h = harness().await;
+    let peer = h.start_with(knowing_ship(resuming_goal(&home))).await;
+    gate.parked().await;
+    let before = h.seen();
+    peer.emit(goal_output("Goal cleared: ship the release"));
+    let cleared = h.wait_for_after("thread.goal.updated", before).await;
+    assert_eq!(cleared["payload"]["change"], "cleared");
+    gate.release();
+    settle_files().await;
+    assert_eq!(goal_changes(&h, before), ["cleared"], "the scan still reads the goal as running, and is moot");
+    h.close().await;
+}
+
+/// "a goal the CLI re-arms but the thread lacks is `restored`"
+#[rt::test(paused)]
+async fn a_goal_the_cli_re_arms_but_the_thread_lacks_is_restored() {
+    let home = goal_home(Some(goal_sentinel()));
+    let h = harness().await;
+    h.start_with(resuming_goal(&home)).await;
+    let restored = h.wait_for("thread.goal.updated").await;
+    assert_eq!(restored["payload"]["change"], "restored");
+    assert_eq!(restored["payload"]["goal"], ship());
+    assert_eq!(restored.get("turnId"), None);
+    h.close().await;
+}
+
+/// "a missing transcript leaves the thread's goal alone, with a debug line"
+#[rt::test(paused)]
+async fn a_missing_transcript_leaves_the_threads_goal_alone() {
+    let home = goal_home(None);
+    let h = harness().await;
+    h.start_with(knowing_ship(resuming_goal(&home))).await;
+    settle_files().await;
+    assert_eq!(goal_rows(&h, 0), [] as [Value; 0]);
+    assert!(h.debug.0.borrow().iter().any(|line| line.contains("not there")), "{:?}", h.debug.0.borrow());
+    h.close().await;
+}
+
+/// "a fresh session holds no goal: the thread's is `cleared`"
+#[rt::test(paused)]
+async fn a_fresh_session_clears_the_threads_goal() {
+    let home = goal_home(None);
+    let h = harness().await;
+    h.start_with(knowing_ship(home.start())).await;
+    settled_goal(&h, 0, "cleared").await;
+    h.close().await;
+}
+
+/// "a lazy recovery compares with the goal the dead session last reported, not the one it started with"
+#[rt::test(paused)]
+async fn a_lazy_recovery_compares_with_the_goal_last_reported() {
+    let home = goal_home(Some(goal_sentinel()));
+    let h = harness().await;
+    let peer = h.start_with(knowing_ship(resuming_goal(&home))).await;
+    settle_files().await;
+    h.turn("/goal fix every flaky test").await;
+    peer.emit(system_init_of(GOAL_SESSION));
+    peer.emit(goal_output("Goal set: fix every flaky test"));
+    let replaced = h.wait_for("thread.goal.updated").await;
+    assert_eq!(replaced["payload"]["change"], "replaced");
+
+    peer.end_stream();
+    h.wait_for("session.exited").await;
+    let before = h.seen();
+    // The transcript still ends on the first goal's sentinel, so the CLI re-arms THAT one, which the thread stopped showing when it was replaced.
+    h.send("carry on").await;
+    let restored = settled_goal(&h, before, "restored").await;
+    assert_eq!(restored["payload"]["goal"]["objective"], "ship the release");
+    h.close().await;
+}
+
+// claude adapter — workflow agents' transcripts
+
+const WF_TASK: &str = "wtask0001";
+const WF_TOOL_USE: &str = "toolu_wf_launch";
+const WF_MEMBER: &str = "wtask0001:wf:1";
+
+fn workflow_snapshot(state: &str, extra: Value) -> Value {
+    let agent = json!({
+        "type": "workflow_agent",
+        "index": 1,
+        "label": "read:a",
+        "phaseIndex": 1,
+        "phaseTitle": "Read",
+        "agentId": "a1b2c3",
+        "state": state,
+        "startedAt": 1,
+        "attempt": 1
+    });
+    json!({
+        "type": "system",
+        "subtype": "task_progress",
+        "task_id": WF_TASK,
+        "tool_use_id": WF_TOOL_USE,
+        "description": "Read: read:a",
+        "summary": "One agent",
+        "last_tool_name": "read:a",
+        "usage": { "total_tokens": 10, "tool_uses": 0, "duration_ms": 5 },
+        "workflow_progress": [{ "type": "workflow_phase", "index": 1, "title": "Read" }, with(agent, extra)],
+        "session_id": "sess-1",
+        "uuid": format!("u-progress-{state}")
+    })
+}
+fn agent_row(record: Value) -> String {
+    format!("{}\n", json::stringify(&with(json!({ "isSidechain": true, "agentId": "a1b2c3", "sessionId": "sess-1" }), record)))
+}
+/// A row in which the agent says or calls something.
+fn agent_said(uuid: &str, message_id: &str, block: Value) -> String {
+    agent_row(json!({ "type": "assistant", "uuid": uuid, "message": { "id": message_id, "role": "assistant", "content": [block] } }))
+}
+
+/// "tails an agent's transcript into its member's drill-in, drained before the row that ends it"
+#[rt::test(paused)]
+async fn a_workflow_agents_transcript_is_tailed_into_its_members_drill_in() {
+    let config_dir = temp_dir("orq-workflow-");
+    let transcript_dir = config_dir.join("projects/-work-project/sess-1/subagents/workflows/wf_test");
+    sync::mkdir(&transcript_dir, MkdirOptions { recursive: true, ..Default::default() }).unwrap();
+    let transcript = path::join(&[&transcript_dir, "agent-a1b2c3.jsonl"]);
+    let h = harness().await;
+    let peer = h.start_with(StartSessionInput { home: account_home(config_dir.path()), ..start() }).await;
+    h.turn("run the workflow").await;
+
+    peer.emit(json!({
+        "type": "system",
+        "subtype": "task_started",
+        "task_id": WF_TASK,
+        "tool_use_id": WF_TOOL_USE,
+        "description": "One agent",
+        "task_type": "local_workflow",
+        "workflow_name": "one-agent",
+        "prompt": "export const meta = { name: 'one-agent', description: 'One agent' }",
+        "session_id": "sess-1",
+        "uuid": "u-wf-start"
+    }));
+    peer.emit(json!({
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": [{ "type": "tool_result", "tool_use_id": WF_TOOL_USE, "content": "Workflow launched in background." }]
+        },
+        "tool_use_result": {
+            "status": "async_launched",
+            "taskId": WF_TASK,
+            "taskType": "local_workflow",
+            "workflowName": "one-agent",
+            "runId": "wf_test",
+            "transcriptDir": transcript_dir
+        },
+        "parent_tool_use_id": null,
+        "session_id": "sess-1",
+        "uuid": "u-wf-result"
+    }));
+    let after_event = |event: &Value| h.events.borrow().iter().position(|seen| seen == event).unwrap() + 1;
+    let coordinator = h.wait_for("task.started").await;
+    assert_eq!(coordinator["payload"]["taskId"], WF_TASK);
+    peer.emit(workflow_snapshot("progress", json!({})));
+    let member = h.wait_for_after("task.started", after_event(&coordinator)).await;
+    assert_eq!(member["payload"]["taskId"], WF_MEMBER);
+
+    // The agent calls a tool: only its transcript says so.
+    let task = "[Workflow harness — computed task] The computed task text follows:\n  read a";
+    let rows = [
+        agent_row(json!({ "type": "user", "uuid": "r0", "message": { "role": "user", "content": task } })),
+        agent_row(json!({ "type": "attachment", "uuid": "r1", "attachment": { "type": "date" } })),
+        agent_said("r2", "m1", json!({ "type": "tool_use", "id": "toolu_read", "name": "Read", "input": { "file_path": "a.txt" } })),
+    ];
+    append(&transcript, &rows.concat());
+    let seen = h.seen();
+    settle_files().await;
+    h.advance(POLL_MS).await;
+    let call = h.wait_for_after("item.started", seen).await;
+    assert_eq!(call["agentId"], WF_MEMBER);
+    assert_eq!(call["itemId"], "toolu_read");
+
+    // The parent's turn ends while the call is open: the run is background work, and its call is still the agent's to finish.
+    let seen = h.seen();
+    peer.emit(success_result());
+    h.wait_for_after("turn.completed", seen).await;
+    assert!(
+        !h.events.borrow()[seen..].iter().any(|event| event["type"] == "item.completed" && event["itemId"] == "toolu_read"),
+        "a parent turn end must not settle a workflow agent's call"
+    );
+
+    let answered = json!([{ "type": "tool_result", "tool_use_id": "toolu_read", "content": "alpha" }]);
+    append(&transcript, &agent_row(json!({ "type": "user", "uuid": "r3", "message": { "role": "user", "content": answered } })));
+    let seen = h.seen();
+    settle_files().await;
+    h.advance(POLL_MS).await;
+    let result = h.wait_for_after("item.completed", seen).await;
+    assert_eq!(result["itemId"], "toolu_read");
+    assert_eq!(result["payload"]["status"], "completed");
+
+    // Its answer lands after the last poll and before the snapshot that ends it: the drain puts it first.
+    append(&transcript, &agent_said("r4", "m2", json!({ "type": "text", "text": "alpha" })));
+    let seen = h.seen();
+    peer.emit(workflow_snapshot("done", json!({ "resultPreview": "alpha", "tokens": 10, "toolCalls": 1 })));
+    let done = h.wait_for_after("task.completed", seen).await;
+    assert_eq!(done["payload"]["taskId"], WF_MEMBER);
+    let tail = h.events.borrow()[seen..].to_vec();
+    let answer = tail
+        .iter()
+        .position(|event| event["type"] == "content.delta" && event["agentId"] == WF_MEMBER && event["payload"]["delta"] == "alpha")
+        .unwrap_or_else(|| panic!("expected the drained answer, saw {:?}", types(&tail)));
+    assert!(answer < tail.iter().position(|event| *event == done).unwrap());
+
+    // A settled agent's transcript is not polled any more.
+    append(&transcript, &agent_said("r4b", "m2b", json!({ "type": "text", "text": "after" })));
+    let seen = h.seen();
+    settle_files().await;
+    h.advance(POLL_MS).await;
+    settle_files().await;
+    assert_eq!(h.events.borrow()[seen..], [] as [Value; 0]);
+
+    peer.emit(json!({
+        "type": "system",
+        "subtype": "task_notification",
+        "task_id": WF_TASK,
+        "tool_use_id": WF_TOOL_USE,
+        "status": "completed",
+        "output_file": "",
+        "summary": "Dynamic workflow \"One agent\" completed",
+        "session_id": "sess-1",
+        "uuid": "u-wf-note"
+    }));
+    h.wait_for_after("task.completed", after_event(&done)).await;
+
+    // The run is over: its transcripts are not read any more.
+    append(&transcript, &agent_said("r5", "m3", json!({ "type": "text", "text": "late" })));
+    let after = h.seen();
+    settle_files().await;
+    h.advance(POLL_MS).await;
+    settle_files().await;
+    assert_eq!(h.events.borrow()[after..], [] as [Value; 0]);
+    h.close().await;
+}
+
+/// "never tails a path outside the account's projects directory"
+#[rt::test(paused)]
+async fn a_path_outside_the_accounts_projects_is_never_tailed() {
+    let outside = temp_dir("orq-workflow-outside-");
+    sync::mkdir(&outside.join("account/projects"), MkdirOptions { recursive: true, ..Default::default() }).unwrap();
+    let call = json!({ "type": "tool_use", "id": "toolu_outside", "name": "Read", "input": {} });
+    outside.write("agent-a1b2c3.jsonl", agent_said("x1", "m1", call));
+    let h = harness().await;
+    let peer = h.start_with(StartSessionInput { home: account_home(&outside.join("account")), ..start() }).await;
+    h.turn("go").await;
+    peer.emit(json!({
+        "type": "user",
+        "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": WF_TOOL_USE, "content": "Workflow launched" }] },
+        "tool_use_result": { "status": "async_launched", "taskId": WF_TASK, "taskType": "local_workflow", "transcriptDir": outside.path() },
+        "parent_tool_use_id": null,
+        "session_id": "sess-1",
+        "uuid": "u-outside"
+    }));
+    peer.emit(workflow_snapshot("progress", json!({})));
+    let member = h.wait_for("task.started").await;
+    assert_eq!(member["payload"]["taskId"], WF_MEMBER);
+    drain().await;
+    settle_files().await;
+    h.advance(POLL_MS).await;
+    settle_files().await;
+    drain().await;
+    assert!(!h.events_of("item.started").iter().any(|event| event["itemId"] == "toolu_outside"));
+    h.close().await;
+}
+
+// Claude adapter — session tools (design 2026-10-14 §1)
+
+fn with_session_tools() -> HarnessOptions {
+    HarnessOptions { session_tools: Some(recording_session_tools(None, Default::default())), ..Default::default() }
+}
+/// The options of the first query that was not a probe.
+fn first_launch(h: &Harness) -> Options {
+    h.query_options.borrow().iter().find(|options| options.persist_session != Some(false)).unwrap().clone()
+}
+
+/// "a session tool is pre-approved in Supervised mode: no card, no event"
+#[rt::test(paused)]
+async fn a_session_tool_is_pre_approved_in_supervised_mode() {
+    let h = make_harness(with_session_tools()).await;
+    let peer = h.start().await;
+    drain().await;
+    let before = h.seen();
+    let input = json!({ "text": "hi" });
+    let decision = peer.ask("mcp__orquester__echo", input.clone(), asked("toolu_st", "req-st"));
+    drain().await;
+    assert_eq!(h.events.borrow()[before..], [] as [Value; 0]);
+    assert_eq!(decision.json().await, json!({ "behavior": "allow", "updatedInput": input }));
+    // The launch carried the server and the allow rule of each of its tools.
+    let options = first_launch(&h);
+    assert_eq!(options.mcp_servers.as_ref().unwrap().keys().collect::<Vec<_>>(), ["orquester"]);
+    let allowed = options.allowed_tools.as_ref().unwrap();
+    assert!(allowed.iter().any(|tool| tool == "mcp__orquester__echo"));
+    assert!(!allowed.iter().any(|tool| tool == "mcp__orquester"), "never the server-wide rule");
+    h.close().await;
+}
+
+/// "a same-named server's OTHER tool is still asked about"
+#[rt::test(paused)]
+async fn a_same_named_servers_other_tool_is_still_asked_about() {
+    let h = make_harness(with_session_tools()).await;
+    let peer = h.start().await;
+    drain().await;
+    let _asking = peer.ask("mcp__orquester__send_message", json!({ "sessionId": "s" }), asked("toolu_ext", "req-ext"));
+    drain().await;
+    assert!(h.event("request.opened").is_some());
+    h.close().await;
+}
+
+/// "without a registered toolkit, an `orquester` tool is no session tool and is asked about"
+#[rt::test(paused)]
+async fn without_a_toolkit_an_orquester_tool_is_asked_about() {
+    let h = harness().await;
+    let peer = h.start().await;
+    drain().await;
+    let _asking = peer.ask("mcp__orquester__echo", json!({ "text": "hi" }), asked("toolu_user", "req-user"));
+    h.wait_for("request.opened").await;
+    assert_eq!(json::to_value(&first_launch(&h).mcp_servers), json!({}));
+    h.close().await;
+}
+
+/// "a fork's child runs its own in-process server, bound to the child — never the parent's (spec §6)"
+#[rt::test(paused)]
+async fn a_forks_child_runs_its_own_in_process_server() {
+    let tools = recording_session_tools(None, Default::default());
+    let (options, _) = history_worker(|_| vec![user_row("user-a", "one"), assistant_row("asst-a")]);
+    let h = make_harness(HarnessOptions { session_tools: Some(tools.clone()), ..options }).await;
+    let peer = h.start().await;
+    run_turn(&h, &peer, "one", CONVERSATION).await;
+
+    let input = ForkConversationInput {
+        source_thread_id: THREAD.to_owned(),
+        source_resume_cursor: Value::Null,
+        thread_id: "child".to_owned(),
+        project_path: start().cwd,
+        cwd: start().cwd,
+        home: start().home,
+        server_pool: None,
+        profile: None,
+        box_: None,
+        cut: ForkCut::default(),
+    };
+    let forked = h.adapter.fork_conversation(input).await.unwrap();
+    assert_eq!(forked.resume_cursor, json!({ "threadId": "child", "resume": FORK_SESSION }));
+    let child = StartSessionInput { thread_id: "child".to_owned(), resume_cursor: Some(forked.resume_cursor), ..start() };
+    h.adapter.start_session(child).await.unwrap();
+
+    let (parent, child) = (first_launch(&h), h.session_options());
+    assert_eq!(child.resume.as_deref(), Some(FORK_SESSION));
+    let instance = |options: &Options| match &options.mcp_servers.as_ref().unwrap()["orquester"] {
+        McpServerConfig::Sdk(server) => server.instance.clone(),
+        _ => panic!("not in process"),
+    };
+    assert!(!Rc::ptr_eq(&instance(&child), &instance(&parent)), "a server of its own");
+    for (options, thread_id) in [(&child, "child"), (&parent, THREAD)] {
+        let client = connect_in_process(&instance(options)).await;
+        let result = client.call_tool("echo", json!({ "text": "hi" })).await.unwrap();
+        assert_eq!(json::to_value(&result.content), json!([{ "type": "text", "text": format!("ran echo for {thread_id}") }]));
+        assert_eq!(tools.calls.borrow().last().unwrap().thread_id, thread_id);
+        client.close().await.unwrap();
+    }
+    h.close().await;
+}
+
+/// "the instruction block rides the system prompt, never the user's turn"
+#[rt::test(paused)]
+async fn the_instruction_block_rides_the_system_prompt_never_the_users_turn() {
+    let tools = recording_session_tools(None, Default::default());
+    let h = make_harness(HarnessOptions { session_tools: Some(tools.clone()), ..Default::default() }).await;
+    let peer = h.start().await;
+    h.turn("hello").await;
+    drain().await;
+    let prompt = json::to_value(&first_launch(&h).system_prompt);
+    assert!(str_of(&prompt["append"]).contains(&tools.instructions));
+    let sent = json::stringify(&peer.content(0));
+    assert!(!sent.contains("## Orquester"), "the provider's user message holds the user's text alone");
+    for event in h.events_of("item.completed").iter().filter(|event| event["payload"]["itemType"] == "user_message") {
+        assert!(!json::stringify(event).contains("## Orquester"), "no user bubble carries the block");
+    }
     h.close().await;
 }

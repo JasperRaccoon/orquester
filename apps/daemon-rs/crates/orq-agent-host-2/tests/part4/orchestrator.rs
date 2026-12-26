@@ -2337,11 +2337,8 @@ fn unique<T: std::hash::Hash + Eq + Clone>(values: &[T]) -> HashSet<T> {
     values.iter().cloned().collect()
 }
 
-/// Every page below `thread`'s window, following each page's own cursor down.
-async fn walk_history(host: &TestHost, thread: &Value, turns: Option<i64>) -> Vec<Value> {
-    walk_from(host, text(&thread["head"]["threadId"]), &thread["history"]["beforeCursor"], turns).await
-}
-async fn walk_from(host: &TestHost, thread_id: &str, before: &Value, turns: Option<i64>) -> Vec<Value> {
+/// Every page below `before` (a page's or a snapshot's `beforeCursor`), following each page's own cursor down.
+async fn walk_history(host: &TestHost, thread_id: &str, before: &Value, turns: Option<i64>) -> Vec<Value> {
     let mut pages: Vec<Value> = vec![];
     let mut cursor = before.as_str().map(str::to_owned);
     while cursor.is_some() {
@@ -2483,7 +2480,7 @@ async fn walks_one_monster_turn_back_in_blocks_of_400() {
     let thread = snapshot(host, &id).await;
     assert_eq!(thread["history"]["hasOlder"], true);
 
-    let pages = walk_history(host, &thread, None).await;
+    let pages = walk_history(host, &id, &thread["history"]["beforeCursor"], None).await;
     assert_eq!(activity_counts(&pages), [400, 400, 200]);
     for page in &pages {
         assert_eq!(pluck(list(&page["turns"]), "/turnId"), ["m-1"], "turns describe the block");
@@ -2528,7 +2525,7 @@ async fn delivers_a_message_streamed_across_a_block_boundary_whole() {
     rows(894, 106).await;
 
     let thread = snapshot(host, &id).await;
-    let pages = walk_history(host, &thread, None).await;
+    let pages = walk_history(host, &id, &thread["history"]["beforeCursor"], None).await;
     let streamed: Vec<&Value> =
         pages.iter().filter_map(|page| list(&page["items"]).iter().find(|item| item["id"] == "streamed")).collect();
     assert_eq!(streamed.len(), 1, "on exactly one page");
@@ -2559,7 +2556,7 @@ async fn walks_back_across_turn_boundaries() {
     // The window holds t-2's last 150 rows and all of t-3's.
     assert_eq!(thread["history"]["oldestRetainedOrdinal"], 2);
 
-    let pages = walk_history(host, &thread, None).await;
+    let pages = walk_history(host, &id, &thread["history"]["beforeCursor"], None).await;
     let turns: Vec<_> = pages.iter().map(turns_of).collect();
     assert_eq!(turns, [vec![("t-1", 1), ("t-2", 2)], vec![("t-1", 1)]], "a block spans the t-1/t-2 boundary");
     assert_eq!(activity_counts(&pages), [400, 150]);
@@ -2569,7 +2566,7 @@ async fn walks_back_across_turn_boundaries() {
     assert_eq!(checkpoints, [[json!("t-2")], [json!("t-1")]]);
 
     // One turn per block: the first stops at t-2's opening prompt.
-    let capped = walk_history(host, &thread, Some(1)).await;
+    let capped = walk_history(host, &id, &thread["history"]["beforeCursor"], Some(1)).await;
     let turns: Vec<_> = capped.iter().map(|page| pluck(list(&page["turns"]), "/turnId")).collect();
     assert_eq!(turns, [[json!("t-2")], [json!("t-1")]]);
     assert!(ids(&capped[0]["items"]).contains(&"user:t-2".to_owned()));
@@ -2625,7 +2622,7 @@ async fn an_old_kept_row_does_not_pull_the_boundary_back() {
     let window_start = indexed.index.item_position(&id, "k-1-bulk-100").unwrap();
     let cut = decode_history_cursor(text(&thread["history"]["beforeCursor"]), &id).unwrap();
     assert_eq!(cut.before_seq, Some(window_start.seq));
-    let pages = walk_history(host, &thread, None).await;
+    let pages = walk_history(host, &id, &thread["history"]["beforeCursor"], None).await;
     assert_eq!(activity_counts(&pages), [101]);
     assert_eq!(pluck(list(&pages[0]["turns"]), "/rewindable"), [false], "the compaction lies after the turn's prompt");
     indexed.finish().await;
@@ -2737,7 +2734,7 @@ async fn a_bounded_snapshot_leaves_the_older_turns_to_load() {
     );
 
     // Load older: exactly the dropped rows, as the full snapshot held them, each once, in order.
-    let pages = walk_history(host, &bounded, None).await;
+    let pages = walk_history(host, &id, &bounded["history"]["beforeCursor"], None).await;
     assert_eq!(pages[0]["page"]["endItemId"], "user:w-6", "the first page ends where the window begins");
     let paged: Vec<Value> = pages.iter().rev().flat_map(|page| list(&page["items"]).to_vec()).collect();
     assert_eq!(paged, older, "no gap, no duplicate, the same content");
@@ -2763,7 +2760,7 @@ async fn where_the_windows_boundary_lies_above_the_cut_its_cursor_stands() {
     assert_eq!(bounded["history"], full["history"], "the window's own bounds");
     let older = dropped(&full, &bounded);
     assert_eq!(row_keys(&older), [1, 2, 3, 4, 5].map(|n| format!("message:user:w-{n}")));
-    let paged: Vec<Value> = walk_history(host, &bounded, None).await.iter().flat_map(|page| list(&page["items"]).to_vec()).collect();
+    let paged: Vec<Value> = walk_history(host, &id, &bounded["history"]["beforeCursor"], None).await.iter().flat_map(|page| list(&page["items"]).to_vec()).collect();
     for item in &older {
         assert!(paged.contains(item), "{} is a page away", item["id"]);
     }
@@ -2793,7 +2790,7 @@ async fn a_page_asked_with_the_windows_cut_never_ends_below_it() {
     assert_eq!(history(host, &id, with_cut("not a cursor")).await, unbounded);
     let mut held = unique(&row_keys(list(&bounded["items"])));
     held.extend(row_keys(list(&first["items"])));
-    for page in walk_from(host, &id, &first["page"]["beforeCursor"], None).await {
+    for page in walk_history(host, &id, &first["page"]["beforeCursor"], None).await {
         held.extend(row_keys(list(&page["items"])));
     }
     let lost: Vec<String> = row_keys(list(&full["items"])).into_iter().filter(|key| !held.contains(key)).collect();

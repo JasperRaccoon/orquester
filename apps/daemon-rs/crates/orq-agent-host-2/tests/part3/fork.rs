@@ -1141,7 +1141,7 @@ impl OnDisk {
     /// The parent gone, and the child swept a year from now.
     async fn delete_the_parent_and_sweep(&self) {
         self.store.delete_thread("parent").await.unwrap();
-        let now = rt::Date::from_ms(rt::date::now() + 365 * 24 * 3_600_000);
+        let now = rt::date::Date::from_ms(rt::date::now() + 365 * 24 * 3_600_000);
         self.store.prune_attachments(PruneAttachmentsInput { thread_id: Some("child".into()), now: Some(now) }).await.unwrap();
     }
     async fn stop(self) {

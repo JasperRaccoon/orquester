@@ -1985,6 +1985,8 @@ dependencies = [
  "orq-adapters-1",
  "orq-adapters-2",
  "orq-agent-chat-2",
+ "orq-agent-chat-3",
+ "orq-agent-chat-4",
  "orq-agent-chat-5",
  "orq-agent-host-1",
  "orq-agent-host-boxes-1",
@@ -3920,6 +3922,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
