@@ -7,5 +7,6 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::Absol
 #[serde(default)]
 pub struct FsReadDirectoryParams {
     /// Absolute directory path to read.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub path: AbsolutePathBuf,
 }

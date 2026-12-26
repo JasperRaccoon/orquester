@@ -7,5 +7,6 @@ use serde::{Deserialize, Serialize};
 pub struct CommandExecTerminateParams {
     /// Client-supplied, connection-scoped `processId` from the original
     /// `command/exec` request.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub process_id: String,
 }

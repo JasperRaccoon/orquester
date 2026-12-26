@@ -6,6 +6,8 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::PlanT
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AccountUpdatedNotification {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub auth_mode: Option<AuthMode>,
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub plan_type: Option<PlanType>,
 }

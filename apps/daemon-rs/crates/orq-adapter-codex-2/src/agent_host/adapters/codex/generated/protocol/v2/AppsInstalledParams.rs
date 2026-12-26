@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase", default)]
 pub struct AppsInstalledParams {
     /// Optional loaded thread id used to evaluate effective app configuration.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<Option<String>>,
     /// When true and Apps are permitted, refresh and publish the hosted connector runtime tool
     /// snapshot first.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field", skip_serializing_if = "Option::is_none")]
     pub force_refresh: Option<bool>,
 }

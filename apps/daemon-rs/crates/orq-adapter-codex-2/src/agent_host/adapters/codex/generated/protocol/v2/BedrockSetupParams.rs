@@ -7,14 +7,14 @@ use ::serde_json::Value;
 pub enum BedrockSetupParams {
     #[serde(rename = "profile")]
     Profile {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "orq_adapter_codex_1::lenient::field")]
         profile: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "orq_adapter_codex_1::lenient::field")]
         region: String,
     },
     #[serde(rename = "environment")]
     Environment {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "orq_adapter_codex_1::lenient::field")]
         region: String,
     },
     /// A `type` this build does not know, or a member that does not read as its own: the object as it came.

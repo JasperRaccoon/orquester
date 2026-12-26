@@ -5,6 +5,8 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::v2::D
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DynamicToolCallResponse {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub content_items: Vec<DynamicToolCallOutputContentItem>,
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub success: bool,
 }

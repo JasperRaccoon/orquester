@@ -6,10 +6,12 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase", default)]
 pub struct ThreadSectionMoveParams {
     /// Thread to move into, within, or out of a section.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub thread_id: String,
     /// Destination section, or `null` to remove the thread from its section.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub section_id: Option<String>,
     /// Existing thread to insert before; omission or null appends to the section.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub before_thread_id: Option<Option<String>>,
 }

@@ -5,9 +5,12 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct PermissionProfileSummary {
     /// Available permission profile identifier.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub id: String,
     /// Optional user-facing description for display in clients.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub description: Option<String>,
     /// Whether the effective requirements allow selecting this profile.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub allowed: bool,
 }

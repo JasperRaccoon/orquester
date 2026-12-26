@@ -4,5 +4,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ThreadUnsubscribeParams {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub thread_id: String,
 }

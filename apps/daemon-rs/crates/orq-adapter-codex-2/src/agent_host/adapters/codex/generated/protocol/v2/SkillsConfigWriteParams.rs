@@ -6,10 +6,11 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::Absol
 #[serde(default)]
 pub struct SkillsConfigWriteParams {
     /// Path-based selector.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub path: Option<Option<AbsolutePathBuf>>,
     /// Name-based selector.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub name: Option<Option<String>>,
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub enabled: bool,
 }

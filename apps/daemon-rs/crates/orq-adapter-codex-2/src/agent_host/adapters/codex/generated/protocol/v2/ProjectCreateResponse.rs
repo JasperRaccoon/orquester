@@ -5,5 +5,6 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::Project;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectCreateResponse {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub project: Project,
 }

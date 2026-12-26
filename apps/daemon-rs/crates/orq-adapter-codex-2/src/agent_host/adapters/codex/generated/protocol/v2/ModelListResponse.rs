@@ -5,8 +5,10 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::v2::M
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ModelListResponse {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub data: Vec<Model>,
     /// Opaque cursor to pass to the next call to continue after the last item.
     /// If None, there are no more items to return.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub next_cursor: Option<String>,
 }

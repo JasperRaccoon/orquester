@@ -5,6 +5,8 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::v2::T
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TurnStartedNotification {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub thread_id: String,
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub turn: Turn,
 }

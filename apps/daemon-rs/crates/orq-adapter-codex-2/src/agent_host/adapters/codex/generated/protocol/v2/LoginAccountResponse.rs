@@ -9,21 +9,21 @@ pub enum LoginAccountResponse {
     ApiKey,
     #[serde(rename = "chatgpt")]
     Chatgpt {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "orq_adapter_codex_1::lenient::field")]
         login_id: String,
         /// URL the client should open in a browser to initiate the OAuth flow.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "orq_adapter_codex_1::lenient::field")]
         auth_url: String,
     },
     #[serde(rename = "chatgptDeviceCode")]
     ChatgptDeviceCode {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "orq_adapter_codex_1::lenient::field")]
         login_id: String,
         /// URL the client should open in a browser to complete device code authorization.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "orq_adapter_codex_1::lenient::field")]
         verification_url: String,
         /// One-time code the user must enter after signing in.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "orq_adapter_codex_1::lenient::field")]
         user_code: String,
     },
     #[serde(rename = "chatgptAuthTokens")]

@@ -5,7 +5,9 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::v2::Q
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ThreadQueueListResponse {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub data: Vec<QueuedSubmission>,
     /// Opaque cursor for the next page, or `null` when no submissions remain.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub next_cursor: Option<String>,
 }

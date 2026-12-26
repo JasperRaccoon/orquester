@@ -6,5 +6,6 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase", default)]
 pub struct EnvironmentStatusParams {
     /// Environment id to inspect.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub environment_id: String,
 }

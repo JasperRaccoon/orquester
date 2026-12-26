@@ -7,7 +7,9 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::v2::P
 #[serde(rename_all = "camelCase", default)]
 pub struct ProcessResizePtyParams {
     /// Client-supplied, connection-scoped `processHandle` from `process/spawn`.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub process_handle: String,
     /// New PTY size in character cells.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub size: ProcessTerminalSize,
 }

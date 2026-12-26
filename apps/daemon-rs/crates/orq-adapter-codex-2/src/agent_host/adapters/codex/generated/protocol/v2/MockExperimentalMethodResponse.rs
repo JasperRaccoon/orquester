@@ -5,5 +5,6 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct MockExperimentalMethodResponse {
     /// Echoes the input `value`.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub echoed: Option<String>,
 }

@@ -6,5 +6,6 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase", default)]
 pub struct ProcessKillParams {
     /// Client-supplied, connection-scoped `processHandle` from `process/spawn`.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub process_handle: String,
 }

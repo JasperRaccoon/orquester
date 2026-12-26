@@ -6,9 +6,12 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase", default)]
 pub struct FsReadDirectoryEntry {
     /// Direct child entry name only, not an absolute or relative path.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub file_name: String,
     /// Whether this entry resolves to a directory.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub is_directory: bool,
     /// Whether this entry resolves to a regular file.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub is_file: bool,
 }

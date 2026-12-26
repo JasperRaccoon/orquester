@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct ThreadIncrementElicitationResponse {
     /// Current out-of-band elicitation count after the increment.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub count: i64,
     /// Whether timeout accounting is paused after applying the increment.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub paused: bool,
 }

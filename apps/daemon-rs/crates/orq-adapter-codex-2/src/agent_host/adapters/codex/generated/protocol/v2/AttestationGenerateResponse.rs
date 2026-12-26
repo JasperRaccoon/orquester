@@ -5,5 +5,6 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct AttestationGenerateResponse {
     /// Opaque client attestation token.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub token: String,
 }

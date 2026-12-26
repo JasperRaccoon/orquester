@@ -6,5 +6,6 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase", default)]
 pub struct ThreadDecrementElicitationParams {
     /// Thread whose out-of-band elicitation counter should be decremented.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub thread_id: String,
 }

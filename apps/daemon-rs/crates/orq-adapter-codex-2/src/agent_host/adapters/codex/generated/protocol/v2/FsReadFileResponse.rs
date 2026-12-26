@@ -6,5 +6,6 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase", default)]
 pub struct FsReadFileResponse {
     /// File contents encoded as base64.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub data_base64: String,
 }

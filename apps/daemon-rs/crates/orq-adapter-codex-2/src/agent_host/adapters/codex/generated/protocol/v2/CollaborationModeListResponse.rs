@@ -6,5 +6,6 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::CollaborationMo
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CollaborationModeListResponse {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub data: Vec<CollaborationModeMask>,
 }

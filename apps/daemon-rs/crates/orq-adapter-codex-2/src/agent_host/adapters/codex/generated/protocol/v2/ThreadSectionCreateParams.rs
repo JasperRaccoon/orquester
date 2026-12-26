@@ -7,7 +7,8 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::v2::T
 #[serde(default)]
 pub struct ThreadSectionCreateParams {
     /// The user-visible name of the section.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub name: String,
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub appearance: Option<Option<ThreadSectionAppearance>>,
 }

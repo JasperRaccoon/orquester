@@ -6,7 +6,8 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::v2::W
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WindowsSandboxSetupStartParams {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub mode: WindowsSandboxSetupMode,
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub cwd: Option<Option<AbsolutePathBuf>>,
 }

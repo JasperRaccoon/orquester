@@ -9,5 +9,6 @@ pub struct ExperimentalFeatureEnablementSetParams {
     ///
     /// Only named features are updated. Omitted features are left unchanged.
     /// Send an empty map for a no-op.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub enablement: IndexMap<String, bool>,
 }

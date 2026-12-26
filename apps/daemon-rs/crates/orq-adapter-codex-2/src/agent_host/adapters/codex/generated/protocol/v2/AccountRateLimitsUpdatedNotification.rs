@@ -10,5 +10,6 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::v2::R
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AccountRateLimitsUpdatedNotification {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub rate_limits: RateLimitSnapshot,
 }

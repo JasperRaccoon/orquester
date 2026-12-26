@@ -5,14 +5,16 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ThreadSearchOccurrencesParams {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub thread_id: String,
     /// Case-insensitive literal substring to find in visible user messages and final assistant
     /// messages.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub search_term: String,
     /// Opaque cursor returned by a previous call for the same thread and search term.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Option<String>>,
     /// Optional occurrence page size.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub limit: Option<Option<i64>>,
 }

@@ -7,5 +7,6 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::FsReadDirectory
 #[serde(default)]
 pub struct FsReadDirectoryResponse {
     /// Direct child entries in the requested directory.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub entries: Vec<FsReadDirectoryEntry>,
 }

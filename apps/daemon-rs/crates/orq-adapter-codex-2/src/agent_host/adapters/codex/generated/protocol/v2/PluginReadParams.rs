@@ -5,9 +5,10 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::Absol
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PluginReadParams {
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub marketplace_path: Option<Option<AbsolutePathBuf>>,
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub remote_marketplace_name: Option<Option<String>>,
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub plugin_name: String,
 }

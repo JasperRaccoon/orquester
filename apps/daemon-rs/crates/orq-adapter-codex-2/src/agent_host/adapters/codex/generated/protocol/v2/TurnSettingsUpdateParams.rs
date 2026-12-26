@@ -10,22 +10,24 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::v2::A
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TurnSettingsUpdateParams {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub thread_id: String,
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub turn_id: String,
     /// Changes the active turn's reviewer without changing future thread settings.
     /// Already captured steps and pending approvals retain their original reviewer.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub approvals_reviewer: Option<Option<ApprovalsReviewer>>,
     /// Omission or `null` leaves the model unchanged.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub model: Option<Option<String>>,
     /// Omission or `null` leaves the effort unchanged.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub effort: Option<Option<ReasoningEffort>>,
     /// Omission or `null` leaves the summary preference unchanged.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub summary: Option<Option<ReasoningSummary>>,
     /// `null` clears the requested tier; omission leaves it unchanged.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub service_tier: Option<Option<String>>,
 }

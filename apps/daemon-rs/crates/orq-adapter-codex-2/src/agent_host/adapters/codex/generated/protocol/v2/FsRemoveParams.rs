@@ -7,11 +7,12 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::Absol
 #[serde(default)]
 pub struct FsRemoveParams {
     /// Absolute path to remove.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub path: AbsolutePathBuf,
     /// Whether directory removal should recurse. Defaults to `true`.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub recursive: Option<Option<bool>>,
     /// Whether missing paths should be ignored. Defaults to `true`.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub force: Option<Option<bool>>,
 }

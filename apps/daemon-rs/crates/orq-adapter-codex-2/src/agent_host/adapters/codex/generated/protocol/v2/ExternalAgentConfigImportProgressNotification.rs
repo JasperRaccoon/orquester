@@ -5,6 +5,8 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::ExternalAgentCo
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ExternalAgentConfigImportProgressNotification {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub import_id: String,
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub item_type_results: Vec<ExternalAgentConfigImportTypeResult>,
 }

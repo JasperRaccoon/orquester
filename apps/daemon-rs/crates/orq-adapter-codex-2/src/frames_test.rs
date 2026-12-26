@@ -131,3 +131,30 @@ fn what_an_mcp_app_reads_is_passed_on_whole() {
     let typed: crate::agent_host::adapters::codex::generated::protocol::Tool = serde_json::from_value(tool.clone()).unwrap();
     assert_eq!(serde_json::to_value(&typed).unwrap(), tool);
 }
+
+/// TS only casts an answer: a missing or odd member costs that member, never the models, the skills or the account beside it.
+#[test]
+fn an_odd_member_costs_only_itself() {
+    fn answer<M: ClientRequestOf>(_: M, value: Value) -> M::Result {
+        serde_json::from_value(value).unwrap()
+    }
+    let models = answer(client_request::ModelList, json!({ "nextCursor": 5, "data": [
+        { "model": "a", "displayName": null, "supportedReasoningEfforts": [{ "reasoningEffort": "high", "description": 1 }], "isDefault": true },
+        { "model": "b", "serviceTiers": null },
+    ] }));
+    assert_eq!(models.data.iter().map(|m| (m.model.as_str(), m.is_default)).collect::<Vec<_>>(), [("a", true), ("b", false)]);
+    assert_eq!((models.data[0].supported_reasoning_efforts[0].reasoning_effort.as_str(), models.next_cursor), ("high", None));
+    let skills = answer(client_request::SkillsList, json!({ "data": [{ "cwd": "/x", "errors": null, "skills": [
+        { "name": "s", "description": null, "path": "/x/s", "scope": 3, "enabled": true, "interface": "odd" },
+    ] }] }));
+    let skill = &skills.data[0].skills[0];
+    assert_eq!((skill.name.as_str(), skill.path.as_str(), skill.enabled, skill.interface.is_none()), ("s", "/x/s", true, true));
+    let account = answer(client_request::AccountRead, json!({ "account": { "type": "apiKey", "later": 1 }, "requiresOpenaiAuth": null }));
+    assert!(account.account.is_some() && !account.requires_openai_auth);
+    let limits = answer(client_request::AccountRateLimitsRead, json!({
+        "rateLimits": { "primary": { "usedPercent": 12.5, "resetsAt": 1.0 }, "secondary": "odd" }, "rateLimitsByLimitId": [], "accountId": "a",
+    }));
+    assert_eq!(limits.rate_limits.primary.map(|w| (w.used_percent, w.resets_at)), Some((12.5, Some(1))));
+    assert_eq!((limits.rate_limits.secondary, limits.account_id), (None, Some("a".into())));
+    assert_eq!(answer(client_request::Initialize, json!({ "userAgent": "codex/1", "platformOs": null })).user_agent, "codex/1");
+}

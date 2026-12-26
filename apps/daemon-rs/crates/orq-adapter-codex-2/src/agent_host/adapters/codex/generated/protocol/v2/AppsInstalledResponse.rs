@@ -6,5 +6,6 @@ use crate::agent_host::adapters::codex::generated::protocol::v2::InstalledApp;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppsInstalledResponse {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub apps: Vec<InstalledApp>,
 }

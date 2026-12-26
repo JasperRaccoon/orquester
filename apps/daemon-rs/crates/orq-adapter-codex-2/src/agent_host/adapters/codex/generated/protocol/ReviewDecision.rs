@@ -10,7 +10,6 @@ pub enum ReviewDecision {
     Approved,
     #[serde(rename = "approved_execpolicy_amendment")]
     ApprovedExecpolicyAmendment {
-        #[serde(default)]
         proposed_execpolicy_amendment: ExecPolicyAmendment,
     },
     #[serde(rename = "approved_for_session")]
@@ -19,12 +18,12 @@ pub enum ReviewDecision {
     ApprovedMcpPolicyAmendment,
     #[serde(rename = "network_policy_amendment")]
     NetworkPolicyAmendment {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "orq_adapter_codex_1::lenient::field")]
         network_policy_amendment: NetworkPolicyAmendment,
     },
     #[serde(rename = "denied")]
     Denied {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "orq_adapter_codex_1::lenient::field")]
         rejection: String,
     },
     #[serde(rename = "timed_out")]

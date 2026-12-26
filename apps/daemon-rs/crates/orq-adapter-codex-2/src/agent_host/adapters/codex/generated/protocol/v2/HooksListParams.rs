@@ -5,6 +5,6 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct HooksListParams {
     /// When empty, defaults to the current session working directory.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field", skip_serializing_if = "Option::is_none")]
     pub cwds: Option<Vec<String>>,
 }

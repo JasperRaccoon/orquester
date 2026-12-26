@@ -5,5 +5,6 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::v2::Q
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ThreadQueueAddResponse {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub queued_submission: QueuedSubmission,
 }

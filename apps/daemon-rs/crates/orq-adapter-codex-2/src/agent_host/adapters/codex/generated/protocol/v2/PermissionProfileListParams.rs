@@ -5,12 +5,12 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct PermissionProfileListParams {
     /// Opaque pagination cursor returned by a previous call.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Option<String>>,
     /// Optional page size; defaults to the full result set.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub limit: Option<Option<i64>>,
     /// Optional working directory to resolve project config layers.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub cwd: Option<Option<String>>,
 }

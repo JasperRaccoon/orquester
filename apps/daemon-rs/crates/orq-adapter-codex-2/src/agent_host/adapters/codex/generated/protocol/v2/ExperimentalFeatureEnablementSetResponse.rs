@@ -6,5 +6,6 @@ use indexmap::IndexMap;
 #[serde(default)]
 pub struct ExperimentalFeatureEnablementSetResponse {
     /// Feature enablement entries updated by this request.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub enablement: IndexMap<String, bool>,
 }

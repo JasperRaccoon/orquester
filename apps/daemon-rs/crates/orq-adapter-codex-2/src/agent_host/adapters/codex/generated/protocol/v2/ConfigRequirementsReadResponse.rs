@@ -6,5 +6,6 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::v2::C
 #[serde(default)]
 pub struct ConfigRequirementsReadResponse {
     /// Null if no requirements are configured (e.g. no requirements.toml/MDM entries).
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub requirements: Option<ConfigRequirements>,
 }

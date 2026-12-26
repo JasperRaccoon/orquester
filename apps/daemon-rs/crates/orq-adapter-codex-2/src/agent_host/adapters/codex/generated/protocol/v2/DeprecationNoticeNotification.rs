@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct DeprecationNoticeNotification {
     /// Concise summary of what is deprecated.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub summary: String,
     /// Optional extra guidance, such as migration steps or rationale.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub details: Option<String>,
 }

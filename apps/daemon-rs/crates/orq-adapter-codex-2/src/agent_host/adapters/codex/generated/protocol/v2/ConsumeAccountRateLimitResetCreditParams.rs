@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 pub struct ConsumeAccountRateLimitResetCreditParams {
     /// Identifies one logical reset attempt. A UUID is recommended; reuse the same value when
     /// retrying that attempt.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub idempotency_key: String,
     /// Opaque reset-credit identifier to redeem. When omitted, the backend selects the next
     /// available credit.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::nullable", skip_serializing_if = "Option::is_none")]
     pub credit_id: Option<Option<String>>,
 }

@@ -5,8 +5,11 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::serde
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct McpServerToolCallParams {
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub thread_id: String,
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub server: String,
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub tool: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arguments: Option<JsonValue>,

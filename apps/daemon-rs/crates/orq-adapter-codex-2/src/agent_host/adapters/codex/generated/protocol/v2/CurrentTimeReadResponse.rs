@@ -5,5 +5,6 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase", default)]
 pub struct CurrentTimeReadResponse {
     /// Current time as whole Unix seconds.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub current_time_at: i64,
 }

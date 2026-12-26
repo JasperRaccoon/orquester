@@ -7,5 +7,6 @@ use orq_adapter_codex_1::agent_host::adapters::codex::generated::protocol::Absol
 #[serde(default)]
 pub struct FsWatchResponse {
     /// Canonicalized path associated with the watch.
+    #[serde(deserialize_with = "orq_adapter_codex_1::lenient::field")]
     pub path: AbsolutePathBuf,
 }
