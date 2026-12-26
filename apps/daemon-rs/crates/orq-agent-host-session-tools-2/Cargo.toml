@@ -9,6 +9,7 @@ serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
 mcp-sdk.workspace = true
+zod.workspace = true
 orq-agent-host-session-tools-1.workspace = true
 orq-agent-host-support-1.workspace = true
 orq-api-agent-chat-13.workspace = true
