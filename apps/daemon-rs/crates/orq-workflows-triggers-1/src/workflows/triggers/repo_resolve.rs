@@ -8,9 +8,9 @@
 //!                          empty has no repository → `None`.
 use async_trait::async_trait;
 use orq_api_5::api_pkg::Workflow;
-use orq_config_3::config_pkg::{GitRepoRef, WorkspaceMeta};
+use orq_config_3::config_pkg::{GitRepoRef, WorkflowProject, WorkflowProjectSource, WorkspaceMeta};
 use orq_root_3::git::GitService;
-use rt::{LocalBoxFuture, Result};
+use rt::{LocalBoxFuture, Result, path, str16};
 use std::rc::Rc;
 
 /// A repository to watch.
@@ -48,7 +48,54 @@ pub struct RepoResolverDeps {
     pub workspaces_dir: Rc<dyn Fn() -> String>,
 }
 
+/// `<workspaces_dir>/<ws>/<project>` → `<ws>`; `None` for any other shape.
+fn workspace_of_project(workspaces_dir: &str, project_path: &str) -> Option<String> {
+    let rel = path::relative(workspaces_dir, project_path);
+    if rel.is_empty() || rel.starts_with("..") || path::is_absolute(&rel) {
+        return None;
+    }
+    let parts: Vec<&str> = rel.split(path::SEP).filter(|part| !part.is_empty()).collect();
+    match parts[..] {
+        [workspace, _] if parts.iter().all(|part| !matches!(*part, "." | "..")) => Some(workspace.to_owned()),
+        _ => None,
+    }
+}
+
+async fn account_of(deps: &RepoResolverDeps, workspace: &str) -> Option<String> {
+    let meta = (deps.read_workspace_meta)(workspace.to_owned()).await.ok()??;
+    meta.git_account_id
+}
+
+/// `url` trimmed; `None` when that leaves nothing.
+fn trimmed(url: &str) -> Option<String> {
+    Some(str16::trim(url)).filter(|url| !url.is_empty()).map(str::to_owned)
+}
+
+async fn resolve(deps: &RepoResolverDeps, workflow: &Workflow, repo: GitRepoRef) -> Option<ResolvedRepo> {
+    if let GitRepoRef::Url { url, account_id, .. } = repo {
+        return Some(ResolvedRepo { url: trimmed(&url)?, account_id });
+    }
+    match &workflow.project {
+        WorkflowProject::Existing { project_path, .. } => {
+            let workspace = workspace_of_project(&(deps.workspaces_dir)(), project_path)?;
+            let url = deps.git.remote_url(project_path).await.ok().flatten().filter(|url| !url.is_empty())?;
+            Some(ResolvedRepo { url, account_id: account_of(deps, &workspace).await })
+        }
+        WorkflowProject::Temp { source: WorkflowProjectSource::Empty { .. }, .. } => None,
+        WorkflowProject::Temp { workspace, source: WorkflowProjectSource::Clone { url, .. }, .. } => {
+            Some(ResolvedRepo { url: trimmed(url)?, account_id: account_of(deps, workspace).await })
+        }
+    }
+}
+
 /// The resolver over these deps. It never fails: a project or a workspace that cannot be read has no URL or no account.
 pub fn create_repo_resolver(deps: RepoResolverDeps) -> ResolveRepo {
-    todo!()
+    Rc::new(move |workflow, repo| {
+        let deps = deps.clone();
+        Box::pin(async move { Ok(resolve(&deps, &workflow, repo).await) })
+    })
 }
+
+#[cfg(test)]
+#[path = "repo_resolve_test.rs"]
+mod repo_resolve_test;
