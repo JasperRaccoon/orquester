@@ -16,7 +16,7 @@
 //! External callers are full trust (no card); their behaviour is the pre-catalog tools' except where §4/§11 changed it.
 use super::workflows_guide::WORKFLOW_AUTHORING_GUIDE;
 use super::{caution, fields, object, object_of, row, set, spread, titled_text, tool_error, with_body, with_query};
-use futures::future::{select, try_join_all};
+use futures::future::select;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
     AdminFamily, ApprovalPreviewFieldRow, ApprovalPreviewFieldState, ApprovalPreviewSection, ApprovalPreviewWarningLevel, EXPRESSION_PREVIEW_LIMITS,
@@ -1185,7 +1185,7 @@ struct CreatePlan {
 async fn plan_create(args: &CreateArgs, ctx: &ScopeContext) -> Result<CreatePlan> {
     let api = &*ctx.api;
     let project = to_workflow_project(api, &args.project, &ctx.caller).await?;
-    let nodes = try_join_all(args.nodes.iter().map(|node| with_resolved_override(api, node, &ctx.caller))).await?;
+    let nodes = rt::promise::finish_all(args.nodes.iter().map(|node| with_resolved_override(api, node, &ctx.caller))).await?;
     let mut request = object(json!({ "name": args.name }));
     if let Some(description) = &args.description {
         set(&mut request, "description", description);

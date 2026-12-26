@@ -361,7 +361,7 @@ pub fn caller_traits_from_daemon(deps: CallerTraitsDeps) -> CallerTraitsFn {
                 if let Ok(response) = read
                     && response.status == 200
                 {
-                    runtime_mode = response.body.pointer("/head/runtimeMode").and_then(Value::as_str).and_then(RuntimeMode::from_name);
+                    runtime_mode = response.body.pointer("/head/runtimeMode").and_then(Value::as_str).map(RuntimeMode::from);
                 }
             }
             Some(CallerTraits { runtime_mode, workflow_owned: workflow_owned_from_tabs(&thread_id, |id| (deps.tab)(id)) })

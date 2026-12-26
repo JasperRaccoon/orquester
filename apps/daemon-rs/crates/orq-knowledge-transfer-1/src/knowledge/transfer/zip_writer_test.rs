@@ -43,6 +43,7 @@ fn too_large(result: Result<()>, max_bytes: i64) {
     assert_eq!(result.unwrap_err().downcast_ref::<ZipTooLargeError>(), Some(&ZipTooLargeError { max_bytes }));
 }
 
+/// "a zip written file by file reads back whole: compressible, incompressible and empty files, nested and non-ASCII names"
 #[rt::test]
 async fn a_zip_written_file_by_file_reads_back_whole() {
     let dir = temp_dir("kg-zip-");
@@ -65,6 +66,7 @@ async fn a_zip_written_file_by_file_reads_back_whole() {
     assert!(files["vacío.json"].is_empty());
 }
 
+/// "a zip of more files than the plain format counts (65,535) still reads back, last file included"
 #[rt::test]
 async fn a_zip_of_more_files_than_the_plain_format_counts_still_reads_back_last_file_included() {
     let dir = temp_dir("kg-zip-");
@@ -81,6 +83,7 @@ async fn a_zip_of_more_files_than_the_plain_format_counts_still_reads_back_last_
     assert_eq!(files[&last], b"last");
 }
 
+/// "a zip that would pass its ceiling refuses the file that takes it there, and the finished zip never weighs more"
 #[rt::test]
 async fn a_zip_that_would_pass_its_ceiling_refuses_the_file_that_takes_it_there_and_never_weighs_more() {
     let dir = temp_dir("kg-zip-");
@@ -99,6 +102,8 @@ fn data(name: &str, data: &[u8]) -> ZipItem {
     ZipItem::Data { name: name.to_owned(), data: data.to_vec() }
 }
 
+/// "many files at once (read from disk or given) land between files added one by one, in order, and read back whole; a file gone
+/// meanwhile is skipped"
 #[rt::test]
 async fn many_files_at_once_land_between_files_added_one_by_one_in_order_and_read_back_whole_a_file_gone_meanwhile_is_skipped() {
     let dir = temp_dir("kg-zip-");

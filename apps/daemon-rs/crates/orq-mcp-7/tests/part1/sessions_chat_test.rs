@@ -400,6 +400,10 @@ async fn update_session_rules() {
     ok(&r.call("update_session", kid()).await);
     // A data change while planning.
     refused(&r.call_as(r.planning(), "update_session", kid()).await, "PERMISSION_DENIED");
+    // A caller mode the catalogue does not know is the narrowest (fail closed): no mode is allowed, not every one.
+    let unknown = ThreadCaller { runtime_mode: "god-mode".into(), ..r.me() };
+    let unknown = r.call_as(unknown, "update_session", json!({ "sessionId": "child", "runtimeMode": "approval-required" })).await;
+    assert_matches_re!(refused(&unknown, "PERMISSION_DENIED"), r"allowed: none");
 }
 
 /// respond_to_request: own children's provider questions only; never a decision, a secret, or an Orquester card

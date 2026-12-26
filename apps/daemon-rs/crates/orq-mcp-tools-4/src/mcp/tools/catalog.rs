@@ -4,7 +4,6 @@
 //! 2026-10-15 §4 rows 1–3, §4.1, §5.5).
 use super::{named_or_own_project, object, object_of, set, spread, tolerate_rows, tool_error, with_query};
 use futures::future::join_all;
-use futures::try_join;
 use orq_api_5::api_pkg::{
     AccountSummary, AgentConversationHome, AgentConversationSummary, AgentConversationsResponse, ProjectSummary, RecentProjectSummary, ToolsetId, WorkspaceGitAccount,
     WorkspaceSummary,
@@ -25,6 +24,7 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{
 use orq_mcp_gate_1::mcp::gate::turn_policy::runtime_modes_up_to;
 use rt::json::{self, Map, Value};
 use rt::path::basename;
+use rt::promise::{finish2, finish4};
 use rt::uri::encode_uri_component;
 use rt::{Result, console, intl, sort};
 use serde::Deserialize;
@@ -137,7 +137,7 @@ async fn run_projects(args: ProjectsArgs, ctx: CallContext) -> Result<Map<String
     let (api, caller) = (&*ctx.api, &ctx.caller);
     let get = |path: &'static str| api.request(DaemonMethod::Get, path, DaemonRequestOptions::default());
     let (mut workspaces, mut recent, sessions, mut accounts) =
-        try_join!(get("/api/workspaces"), get("/api/projects/recent"), list_sessions(api, None), get("/api/accounts"))?;
+        finish4(get("/api/workspaces"), get("/api/projects/recent"), list_sessions(api, None), get("/api/accounts")).await?;
     tolerate_rows::<WorkspaceSummary>(Some(&mut workspaces.body));
     tolerate_rows::<RecentProjectSummary>(Some(&mut recent.body));
     tolerate_rows::<AccountSummary>(Some(&mut accounts.body));
@@ -300,7 +300,7 @@ fn chat_agent_view(agent: &AgentView) -> Map<String, Value> {
 /// This chat's own agent, model, options, permission mode and account: what a chat it opens with the same agent inherits.
 async fn this_thread(api: &dyn DaemonApi, caller: &ThreadCaller) -> Result<Map<String, Value>> {
     let query = ThreadHeadQuery::default();
-    let (sessions, own) = try_join!(list_sessions(api, None), read_thread_head(api, &caller.thread_id, &query))?;
+    let (sessions, own) = finish2(list_sessions(api, None), read_thread_head(api, &caller.thread_id, &query)).await?;
     let Some(tab) = sessions.into_iter().find(|session| session.id == caller.thread_id) else {
         return Err(tool_error("THREAD_NOT_FOUND", "This chat is no longer open."));
     };
@@ -477,10 +477,11 @@ struct ConversationsArgs {
 
 async fn run_conversations(args: ConversationsArgs, ctx: CallContext) -> Result<Map<String, Value>> {
     let project = named_or_own_project(args.project.as_deref(), &ctx).await?;
-    let (registry, mut conversations) = try_join!(
+    let (registry, mut conversations) = finish2(
         ctx.api.request(DaemonMethod::Get, "/api/registry", DaemonRequestOptions::default()),
         ctx.api.request(DaemonMethod::Get, "/api/agents/conversations", with_query([("path", &project.path)])),
-    )?;
+    )
+    .await?;
     // As list_agents: without the registry no row's resumability is known, and `false` on every row would be a lie.
     if registry.status >= 400 {
         return Err(tool_error("INTERNAL", "Could not read the agent registry."));

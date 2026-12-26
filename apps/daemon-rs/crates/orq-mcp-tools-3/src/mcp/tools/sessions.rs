@@ -376,7 +376,7 @@ async fn run_get_session(args: SessionArgs, ctx: CallContext) -> Result<Map<Stri
         Some(caller) => has_content_rights(caller, canonical_project(api, &summary.project_path).await.as_ref(), summary.id == caller.thread_id),
         None => true,
     };
-    let (snap, view, lineage) = futures::try_join!(read_thread(api, &args.session_id), build_view_context(api), read_lineage(api, &args.session_id))?;
+    let (snap, view, lineage) = rt::promise::finish3(read_thread(api, &args.session_id), build_view_context(api), read_lineage(api, &args.session_id)).await?;
     let LineageAnswer { lineage: link, parent, mut children, mut pending_merges } = lineage;
     let mut lineage_view = object_of(&link);
     json::delete(&mut lineage_view, "parentThreadId");

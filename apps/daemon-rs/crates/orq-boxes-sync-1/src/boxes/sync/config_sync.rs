@@ -1698,7 +1698,7 @@ impl BoxConfigSyncService {
     /// Whether the box's `path` (a link) leads to the box's `target` dir.
     async fn same_box_dir(&self, connection: &Connection, path: &str, target: &str, signal: Option<&AbortSignal>) -> Result<bool> {
         let connection_ref = &**connection;
-        let (via, real) = futures::try_join!(box_stat(connection_ref, path, signal), box_stat(connection_ref, target, signal))?;
+        let (via, real) = rt::promise::finish2(box_stat(connection_ref, path, signal), box_stat(connection_ref, target, signal)).await?;
         let (Some(via), Some(real)) = (via, real) else { return Ok(false) };
         if via.kind != BoxFsKind::Dir || real.kind != BoxFsKind::Dir {
             return Ok(false);

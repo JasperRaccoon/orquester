@@ -822,7 +822,7 @@ fn latest_context_window(items: &[ThreadItem]) -> Option<ContextWindowView> {
 /// The full detail of a chat session: the summary, its thread snapshot and the catalogue context.
 pub async fn chat_detail(api: &dyn DaemonApi, session_id: &str) -> Result<SessionDetail> {
     let summary = require_chat_session(api, session_id).await?;
-    let (snap, ctx) = futures::try_join!(read_thread(api, session_id), build_view_context(api))?;
+    let (snap, ctx) = rt::promise::finish2(read_thread(api, session_id), build_view_context(api)).await?;
     Ok(session_detail(&summary, &snap, &ctx))
 }
 

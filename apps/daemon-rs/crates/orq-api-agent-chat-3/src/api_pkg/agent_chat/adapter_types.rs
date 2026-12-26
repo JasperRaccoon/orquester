@@ -63,14 +63,68 @@ rt::string_enum! {
 
 // --- Modes (§4.4) ---
 
-rt::string_enum! {
-    /// Permission mode, expressed as launch configuration by every provider, which is why changing it restarts the
-    /// session (§3.4).
-    pub enum RuntimeMode {
-        ApprovalRequired = "approval-required",
-        AutoAcceptEdits = "auto-accept-edits",
-        Auto = "auto",
-        FullAccess = "full-access",
+/// Permission mode, expressed as launch configuration by every provider, which is why changing it restarts the
+/// session (§3.4). A mode this build does not know (a newer host's) is kept as it came; it ranks as the narrowest caller
+/// and the widest target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RuntimeMode {
+    ApprovalRequired,
+    AutoAcceptEdits,
+    Auto,
+    FullAccess,
+    /// Any other spelling, as read. One copy per spelling lives as long as the process.
+    Other(&'static str),
+}
+
+impl RuntimeMode {
+    /// Every known mode, narrowest first.
+    pub const ALL: &'static [Self] = &[Self::ApprovalRequired, Self::AutoAcceptEdits, Self::Auto, Self::FullAccess];
+    /// The wire spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ApprovalRequired => "approval-required",
+            Self::AutoAcceptEdits => "auto-accept-edits",
+            Self::Auto => "auto",
+            Self::FullAccess => "full-access",
+            Self::Other(mode) => mode,
+        }
+    }
+    /// The known mode spelled exactly `name`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|mode| mode.as_str() == name)
+    }
+}
+
+impl From<&str> for RuntimeMode {
+    /// The mode spelled `name`, known or not: TS only casts what a host says.
+    fn from(name: &str) -> Self {
+        static OTHERS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+        Self::from_name(name).unwrap_or_else(|| {
+            let mut others = OTHERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            Self::Other(others.iter().copied().find(|known| *known == name).unwrap_or_else(|| {
+                let kept: &'static str = Box::leak(name.into());
+                others.push(kept);
+                kept
+            }))
+        })
+    }
+}
+
+impl std::fmt::Display for RuntimeMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for RuntimeMode {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for RuntimeMode {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(String::deserialize(d)?.as_str().into())
     }
 }
 

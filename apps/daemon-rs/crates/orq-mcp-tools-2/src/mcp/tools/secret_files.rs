@@ -33,6 +33,7 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{
 use rt::Result;
 use rt::json::{self, Map, Value};
 use rt::path::basename;
+use rt::promise::{finish_all, finish2};
 use rt::uri::encode_uri_component;
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
@@ -342,7 +343,7 @@ fn secret_files_status() -> AnyOrquesterTool {
 async fn run_status(args: StatusArgs, ctx: CallContext) -> Result<Map<String, Value>> {
     let api = &*ctx.api;
     let target = status_target(args.project.as_deref(), &ctx).await?;
-    let (repo, enabled) = futures::try_join!(project_repo(api, &target), plugin_enabled(api))?;
+    let (repo, enabled) = finish2(project_repo(api, &target), plugin_enabled(api)).await?;
     let off = if enabled == Some(false) { " The Secret files plugin is off: the user turns it on in Settings → Plugins." } else { "" };
     let mut result = Map::new();
     set(&mut result, "project", &target.label);
@@ -380,7 +381,7 @@ async fn run_status(args: StatusArgs, ctx: CallContext) -> Result<Map<String, Va
     let mut note = None;
     if let Some(clone) = focus.map(|index| &vault.clones[index]) {
         let files: Vec<_> = clone.files.iter().filter(|file| COMPARED.contains(&file.state)).collect();
-        let compares = futures::future::try_join_all(files.iter().map(|file| read_compare(api, &vault, clone, &file.path))).await?;
+        let compares = finish_all(files.iter().map(|file| read_compare(api, &vault, clone, &file.path))).await?;
         let rows = files.iter().zip(compares).map(|(file, compared)| {
             let mut row = file_row(&file.path, file.state);
             match compared {
@@ -445,7 +446,7 @@ async fn push_plan(files: Option<&[String]>, ctx: &ScopeContext) -> Result<PushP
     let Some(repo_key) = repo.key else {
         return Err(tool_error("VAULT_NOT_FOUND", format!("{} has no git origin remote, so it has no secret-files vault.", own.label)));
     };
-    let (vault, enabled) = futures::try_join!(read_vault(api, &own.workspace, &repo_key), plugin_enabled(api))?;
+    let (vault, enabled) = finish2(read_vault(api, &own.workspace, &repo_key), plugin_enabled(api)).await?;
     if enabled == Some(false) {
         return Err(tool_error("SECRET_FILES_DISABLED", "The Secret files plugin is off: ask the user to turn it on in Settings → Plugins."));
     }
@@ -495,7 +496,7 @@ async fn push_plan(files: Option<&[String]>, ctx: &ScopeContext) -> Result<PushP
 
 /// Each pushed file's compare against the vault, in the order of [`PushPlan::files`].
 async fn plan_compares(api: &dyn DaemonApi, plan: &PushPlan) -> Result<Vec<Compared>> {
-    futures::future::try_join_all(plan.files.iter().map(|path| read_compare(api, &plan.vault, &plan.clone, path))).await
+    finish_all(plan.files.iter().map(|path| read_compare(api, &plan.vault, &plan.clone, path))).await
 }
 
 /// Each pushed file's content token: the compared copy's, else the vault detail's (absent from older daemons).

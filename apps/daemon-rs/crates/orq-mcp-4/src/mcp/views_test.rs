@@ -340,6 +340,19 @@ async fn build_view_context_tolerates_a_failing_providers_call() {
     );
 }
 
+/// Not in the TS suite: the reads of a `Promise.all` go on when one fails.
+#[rt::test]
+async fn a_chat_that_cannot_be_read_does_not_stop_the_other_reads() {
+    let api = FakeDaemonApi::new()
+        .on(DaemonMethod::Get, "/api/sessions", DaemonResponse { status: 200, body: to_value(&[chat_summary()]) })
+        .on(DaemonMethod::Get, "/api/sessions/c1/thread", DaemonResponse { status: 503, body: json!({}) });
+    assert!(chat_detail(&*api, "c1").await.is_err());
+    let paths: Vec<String> = api.calls.borrow().iter().map(|call| call.path.clone()).collect();
+    for path in ["/api/registry", "/api/agent-accounts", "/api/agent/providers"] {
+        assert!(paths.iter().any(|called| called == path), "{path} was not asked: {paths:?}");
+    }
+}
+
 /// the context meter skips a row without a usable reading, as the host's snapshot drop rule expects
 #[test]
 fn the_context_meter_skips_a_row_without_a_usable_reading() {

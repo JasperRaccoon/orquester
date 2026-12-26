@@ -246,7 +246,7 @@ pub fn emulator_log_failure(log: &str) -> Option<String> {
 /// `Start-Process`, which cannot send stdout and stderr to one file, and the renderer's errors go to stderr).
 pub async fn read_emulator_log(executor: &dyn DeviceExecutor, log_path: &str) -> rt::Result<String> {
     let err_path = format!("{log_path}.err");
-    let (out, err) = futures::future::try_join(executor.read_text(log_path), executor.read_text(&err_path)).await?;
+    let (out, err) = rt::promise::finish2(executor.read_text(log_path), executor.read_text(&err_path)).await?;
     let texts: Vec<String> = [out, err].into_iter().flatten().filter(|text| !text.is_empty()).collect();
     Ok(texts.join("\n"))
 }

@@ -106,13 +106,14 @@ pub struct RuntimeModeTexts {
 }
 
 impl RuntimeModeTexts {
-    /// The mode's text.
+    /// The mode's text; a mode this build does not know has none.
     pub const fn get(&self, mode: RuntimeMode) -> &'static str {
         match mode {
             RuntimeMode::ApprovalRequired => self.approval_required,
             RuntimeMode::AutoAcceptEdits => self.auto_accept_edits,
             RuntimeMode::Auto => self.auto,
             RuntimeMode::FullAccess => self.full_access,
+            RuntimeMode::Other(_) => "",
         }
     }
 }
@@ -125,6 +126,7 @@ impl std::ops::Index<RuntimeMode> for RuntimeModeTexts {
             RuntimeMode::AutoAcceptEdits => &self.auto_accept_edits,
             RuntimeMode::Auto => &self.auto,
             RuntimeMode::FullAccess => &self.full_access,
+            RuntimeMode::Other(_) => &"",
         }
     }
 }

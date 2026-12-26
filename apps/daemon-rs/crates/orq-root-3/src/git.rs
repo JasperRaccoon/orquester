@@ -479,14 +479,15 @@ impl GitService {
         // floor is for stderr, which gets the same allowance: a warning must not
         // be what stops git under a tiny cap.
         let patch_bytes = cap.max(GIT_WORKING_DIFF_DEFAULT_MAX_BYTES) as usize + 1;
-        let (patch, others) = futures::try_join!(
+        let (patch, others) = rt::promise::finish2(
             self.exec(cwd, patch, ExecOptions { max_buffer: Some(patch_bytes), ..ExecOptions::default() }),
             self.exec(
                 cwd,
                 strings(&["ls-files", "--others", "--exclude-standard", "-z", "--full-name", "--", "."]),
                 ExecOptions { max_buffer: Some(UNTRACKED_LIST_READ_BYTES), ..ExecOptions::default() },
             ),
-        )?;
+        )
+        .await?;
         let (diff, truncated) = cut_at_line_boundary(patch.stdout, cap as usize, patch.overflowed);
         // The last NUL field is the empty tail after the final terminator or, when
         // the read was cut, a partial path. Dropped either way.

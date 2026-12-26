@@ -50,6 +50,7 @@ use orq_mcp_catalog_1::mcp::catalog::contract::{
 };
 use rt::intl::{DateTimeFormat, DateTimeFormatOptions};
 use rt::json::{self, Map, Value};
+use rt::promise::finish2;
 use rt::{Result, date, num};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -272,7 +273,7 @@ pub struct PlanBoxArgs<'a> {
 /// limit (default 2 h, capped by the provider). Fails with a refusal naming what to set up when nothing can rent the kind.
 pub async fn plan_box(api: &dyn DaemonApi, args: PlanBoxArgs<'_>) -> Result<BoxPlan> {
     let (kinds, providers) =
-        futures::try_join!(get_json::<BoxKindsResponse>(api, box_routes::KINDS), get_json::<BoxProvidersResponse>(api, box_routes::PROVIDERS))?;
+        finish2(get_json::<BoxKindsResponse>(api, box_routes::KINDS), get_json::<BoxProvidersResponse>(api, box_routes::PROVIDERS)).await?;
     let label = BOX_KIND_LABELS.get(args.kind);
     let availability = kinds.kinds.iter().find(|entry| entry.kind == args.kind);
     let connected = availability.map(|entry| entry.providers.as_slice()).unwrap_or_default();
@@ -676,10 +677,11 @@ struct NoArgs {}
 async fn run_list_boxes(_args: NoArgs, ctx: CallContext) -> Result<Map<String, Value>> {
     thread_caller(&ctx.caller, "list_boxes")?;
     let api = &*ctx.api;
-    let (boxes, lends) = futures::try_join!(
+    let (boxes, lends) = finish2(
         api.request(DaemonMethod::Get, temporary_box_routes::LIST, DaemonRequestOptions::default()),
-        api.request(DaemonMethod::Get, account_lend_routes::ALL, DaemonRequestOptions::default())
-    )?;
+        api.request(DaemonMethod::Get, account_lend_routes::ALL, DaemonRequestOptions::default()),
+    )
+    .await?;
     // No box can be rented, but a chat running in a box may still have lends to see.
     let no_rental = json::get_str(&boxes.body, &["code"]) == Some("BOXES_DISABLED");
     let boxes = if no_rental { None } else { Some(accepted(boxes)?) };

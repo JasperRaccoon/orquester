@@ -128,6 +128,44 @@ pub async fn all<T: Clone + 'static>(futs: impl IntoIterator<Item = impl Future<
     let running: Vec<_> = futs.into_iter().map(spawn).collect();
     futures::future::try_join_all(running).await
 }
+/// Runs `fut` to its end, its failure put in `failed` unless another came first.
+async fn noting<T, E>(fut: impl Future<Output = Result<T, E>>, failed: &RefCell<Option<E>>) -> Option<T> {
+    match fut.await {
+        Ok(value) => Some(value),
+        Err(error) => {
+            failed.borrow_mut().get_or_insert(error);
+            None
+        }
+    }
+}
+/// `Promise.all` over futures that borrow, so [`spawn`] cannot take them: all start now, and all run to their end even
+/// when one failed (`try_join!` would drop the others). The failure that came first is returned once they did.
+pub async fn finish_all<T, E>(futs: impl IntoIterator<Item = impl Future<Output = Result<T, E>>>) -> Result<Vec<T>, E> {
+    let failed = RefCell::new(None);
+    let done = futures::future::join_all(futs.into_iter().map(|fut| noting(fut, &failed))).await;
+    failed.into_inner().map_or_else(|| Ok(done.into_iter().flatten().collect()), Err)
+}
+macro_rules! finish {
+    ($name:ident, $first:ident $(, $rest:ident)+) => {
+        /// [`finish_all`] over futures of different types.
+        #[allow(non_snake_case, clippy::too_many_arguments)]
+        pub async fn $name<$first, $($rest,)+ Failure>(
+            $first: impl Future<Output = Result<$first, Failure>>,
+            $($rest: impl Future<Output = Result<$rest, Failure>>),+
+        ) -> Result<($first, $($rest),+), Failure> {
+            let failed = RefCell::new(None);
+            let done = futures::join!(noting($first, &failed), $(noting($rest, &failed)),+);
+            match (failed.into_inner(), done) {
+                (Some(error), _) => Err(error),
+                (None, (Some($first), $(Some($rest)),+)) => Ok(($first, $($rest),+)),
+                (None, _) => unreachable!("what gave no value failed"),
+            }
+        }
+    };
+}
+finish!(finish2, A, B);
+finish!(finish3, A, B, C);
+finish!(finish4, A, B, C, D);
 /// `Promise.allSettled`, and `Promise.all` over futures that cannot fail.
 pub async fn all_settled<T: Clone + 'static>(futs: impl IntoIterator<Item = impl Future<Output = T> + 'static>) -> Vec<T> {
     let running: Vec<_> = futs.into_iter().map(spawn).collect();

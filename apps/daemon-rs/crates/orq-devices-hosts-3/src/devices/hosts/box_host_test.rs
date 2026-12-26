@@ -398,6 +398,7 @@ fn knows_which_boxes_are_device_hosts() {
     assert_eq!(role(own("e", json!({ "deviceHost": false, "kind": "windows", "os": "win32" }))), None);
 }
 
+/// "an own Windows machine is one Android host, streamed through the daemon (no direct gate)"
 #[rt::test(paused)]
 async fn an_own_windows_machine_is_one_android_host_streamed_through_the_daemon() {
     let world = World::new();
@@ -454,6 +455,7 @@ async fn adopts_rented_device_hosts_and_own_macs_at_start_and_follows_their_boxe
     assert!(boxes.preparer.borrow().is_none());
 }
 
+/// "follows the machines registry: a Hidden machine or one with Device simulators off is no device host, whatever the box's own flag"
 #[rt::test(paused)]
 async fn follows_the_machines_registry_whatever_the_boxs_own_flag() {
     let access = FakeMachineAccess::new();
@@ -476,6 +478,7 @@ async fn follows_the_machines_registry_whatever_the_boxs_own_flag() {
     world.stop().await;
 }
 
+/// "an Apple Silicon Mac is an iOS host and an Android host that share it; an Intel Mac runs iOS only"
 #[rt::test(paused)]
 async fn an_apple_silicon_mac_is_an_ios_and_an_android_host_that_share_it_an_intel_mac_runs_ios_only() {
     let world = World::new();
@@ -516,6 +519,7 @@ async fn an_apple_silicon_mac_is_an_ios_and_an_android_host_that_share_it_an_int
     world.stop().await;
 }
 
+/// "quotes a rental from Settings → Devices and the month's spending"
 #[rt::test(paused)]
 async fn quotes_a_rental_from_settings_and_the_months_spending() {
     let world = World::new();
@@ -589,6 +593,7 @@ async fn one_caller_cancelling_stops_only_its_own_wait_the_shared_rental_goes_on
     world.stop().await;
 }
 
+/// "a failed rented host with no lease goes at once; idle rented hosts are left to the pool (whatever their state)"
 #[rt::test(paused)]
 async fn a_failed_rented_host_with_no_lease_goes_at_once_idle_rented_hosts_are_left_to_the_pool() {
     let world = World::new();
@@ -670,6 +675,7 @@ async fn fails_a_rental_whose_box_is_torn_down() {
     world.stop().await;
 }
 
+/// "never destroys an idle rented host (the pool does); an own Mac's helpers stop after pool.idleTeardownMinutes"
 #[rt::test(paused)]
 async fn never_destroys_an_idle_rented_host_an_own_macs_helpers_stop_after_the_pools_idle_teardown_minutes() {
     let world = World::new();

@@ -268,6 +268,7 @@ async fn dedup_same_url_same_normalized_text_near_identical_text_new_collections
     assert_eq!(fourth.results[0].status, KnowledgeSaveStatus::Saved);
 }
 
+/// "linkContext: absent reads null; recorded in the frontmatter, it survives relabels and a reopen; no change event"
 #[rt::test]
 async fn link_context_absent_reads_none_recorded_it_survives_relabels_and_a_reopen_no_change_event() {
     let env = setup();
@@ -294,6 +295,7 @@ async fn link_context_absent_reads_none_recorded_it_survives_relabels_and_a_reop
     assert_eq!(third.link_context(&id), None);
 }
 
+/// "linkContext: an edit drops it (the entry is linked again, and that run records its own)"
 #[rt::test]
 async fn link_context_an_edit_drops_it() {
     let env = setup();
@@ -324,6 +326,7 @@ fn url_normalization() {
     assert_eq!(normalize_knowledge_url("mailto:x@y"), None);
 }
 
+/// "edits: text edits are `edited` and rewrite the mirror; collection-only edits are `relabelled` and leave it alone"
 #[rt::test]
 async fn text_edits_are_edited_and_rewrite_the_mirror_collection_only_edits_are_relabelled_and_leave_it_alone() {
     let env = setup();
@@ -622,6 +625,7 @@ async fn three_to_merge() -> Three {
     Three { env, store, changes, seo, ads, growth, oldest, middle, newest }
 }
 
+/// "merge: keeps the oldest by default, unions collections (its own first, then the others' in order), deletes the rest"
 #[rt::test(paused)]
 async fn merge_keeps_the_oldest_by_default_unions_collections_deletes_the_rest() {
     let Three { env, store, changes, seo, ads, growth, oldest, middle, newest } = three_to_merge().await;
@@ -730,6 +734,7 @@ async fn merge_refusals_are_checked_before_anything_changes() {
     assert_eq!(store.list_meta(), metas_before);
 }
 
+/// "a retired store (its graph's directory is being replaced) writes nothing more: a write queued behind the retirement is refused busy"
 #[rt::test]
 async fn a_retired_store_writes_nothing_more_a_write_queued_behind_the_retirement_is_refused_busy() {
     let env = setup();

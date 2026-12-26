@@ -183,7 +183,7 @@ pub async fn list_project_files(_fs_root: &str, root: &str, options: ListProject
     let mut parents = None;
     if use_rg {
         let visible = async { if include_ignored { Ok(list_with_ripgrep(&root_path, false, &signal, None).await.ok()) } else { Ok(None) } };
-        match futures::try_join!(list_with_ripgrep(&root_path, include_ignored, &signal, None), visible) {
+        match rt::promise::finish2(list_with_ripgrep(&root_path, include_ignored, &signal, None), visible).await {
             Ok((all, visible)) => (candidates, preferred) = (Some(all), visible),
             Err(error) if error.is::<FsSearchError>() => return Err(error),
             // A spawn or walk failure falls through to the slower sources.

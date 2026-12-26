@@ -211,7 +211,7 @@ async fn install_staged(
         connection.write_file(&archive, source.into(), BoxWriteFileOptions { mode: Some(0o600), mkdirs: Some(true) }).await?;
         let landed = BoxFsStatParams { path: archive, ..Default::default() };
         let landed = connection.request(box_methods::FsStat, landed, BoxRequestOptions::default());
-        let (sent, landed) = futures::try_join!(rt::fs::stat(&options.archive_path), landed)?;
+        let (sent, landed) = rt::promise::finish2(rt::fs::stat(&options.archive_path), landed).await?;
         let landed = landed.map(|landed| landed.size);
         if landed != Some(sent.size) {
             return Err(Error::new(format!("the box received {} of {} bytes", landed.unwrap_or(0), sent.size)));

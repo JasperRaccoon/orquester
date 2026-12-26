@@ -20,7 +20,7 @@ use std::cmp::Ordering;
 /// which makes the adapter answer edit approvals itself.
 pub fn grok_spawn_args(mode: RuntimeMode) -> &'static [&'static str] {
     match mode {
-        RuntimeMode::ApprovalRequired => &["--permission-mode", "default", "agent", "stdio"],
+        RuntimeMode::ApprovalRequired | RuntimeMode::Other(_) => &["--permission-mode", "default", "agent", "stdio"],
         RuntimeMode::AutoAcceptEdits => &["--permission-mode", "acceptEdits", "agent", "stdio"],
         RuntimeMode::Auto => &["--permission-mode", "auto", "agent", "stdio"],
         // `--always-approve` belongs to `agent`, so it goes AFTER it.

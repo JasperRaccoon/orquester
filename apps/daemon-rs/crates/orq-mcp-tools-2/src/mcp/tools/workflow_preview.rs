@@ -918,7 +918,7 @@ pub fn frozen_child_mismatch(pins: &IndexMap<String, String>, parent_id: &str, f
 pub async fn git_identities(api: &dyn DaemonApi) -> IndexMap<String, String> {
     let mut labels = IndexMap::new();
     // A card names what it can.
-    let Ok((workspaces, accounts)) = futures::try_join!(get(api, "/api/workspaces"), get(api, "/api/accounts")) else { return labels };
+    let Ok((workspaces, accounts)) = rt::promise::finish2(get(api, "/api/workspaces"), get(api, "/api/accounts")).await else { return labels };
     let (true, Value::Array(workspaces)) = (workspaces.status < 400, &workspaces.body) else { return labels };
     let mut by_id: HashMap<&str, &Value> = HashMap::new();
     if accounts.status < 400

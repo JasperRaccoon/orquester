@@ -352,6 +352,7 @@ async fn agent_derived_text_is_sanitised_bidi_control_zero_width_stripped_from_l
     h.registry.shutdown().await;
 }
 
+/// "long previews: the summary is cut to 64 KiB and marked fullPreview; the detail has it all; over 1 MiB is PREVIEW_TOO_LARGE"
 #[rt::test]
 async fn long_previews_the_summary_is_cut_to_64_kib_and_marked_full_preview_the_detail_has_it_all_over_1_mib_is_too_large() {
     let h = harness();
@@ -504,6 +505,7 @@ async fn routes_list_detail_answer_only_a_person_answers_agent_and_external_prin
     app.close().await.unwrap();
 }
 
+/// "at most MAX_PENDING_TOOL_APPROVALS_PER_THREAD cards wait per chat (APPROVAL_LIMIT); other chats are not affected"
 #[rt::test]
 async fn at_most_max_pending_tool_approvals_per_thread_cards_wait_per_chat_other_chats_are_not_affected() {
     let h = harness();

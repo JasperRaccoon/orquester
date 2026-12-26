@@ -31,6 +31,31 @@ fn a_blocking_call_is_never_over_before_the_caller_goes_on() {
 }
 
 #[test]
+fn finish_all_starts_and_ends_what_a_failure_would_drop() {
+    run_test(true, async {
+        let done = RefCell::new(Vec::new());
+        let step = |name: &'static str, ms: i64, fails: bool| {
+            let done = &done;
+            async move {
+                done.borrow_mut().push(format!("{name} started"));
+                if ms > 0 {
+                    time::sleep(ms).await;
+                }
+                done.borrow_mut().push(format!("{name} ended"));
+                if fails { Err(name) } else { Ok(name) }
+            }
+        };
+        // `a` fails before `b` was ever polled; `c` fails later.
+        assert_eq!(promise::finish3(step("a", 0, true), step("b", 20, false), step("c", 10, true)).await, Err("a"));
+        assert_eq!(done.take(), ["a started", "a ended", "b started", "c started", "c ended", "b ended"]);
+        // The failure that came first, not the first in the list.
+        assert_eq!(promise::finish_all([step("a", 10, true), step("b", 0, true), step("c", 20, false)]).await, Err("b"));
+        assert_eq!(done.take().len(), 6);
+        assert_eq!(promise::finish2(step("a", 0, false), step("b", 10, false)).await, Ok(("a", "b")));
+    });
+}
+
+#[test]
 fn race_leaves_the_loser_running() {
     run_test(true, async {
         let done = Rc::new(Cell::new(false));

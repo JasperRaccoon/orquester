@@ -56,7 +56,7 @@ use rt::console::Logger;
 use rt::events::{Emitter, Subscription};
 use rt::fs::{MkdirOptions, ReadStreamOptions, RmOptions, WriteStreamOptions};
 use rt::process::{ChildProcess, SIGKILL, SIGTERM, SpawnOptions, Stdio};
-use rt::promise::Deferred;
+use rt::promise::{Deferred, finish_all, finish4};
 use rt::stream::{Bytes, PassThrough, Readable, Transform, TransformOptions, pipeline};
 use rt::time::Timer;
 use rt::{Error, Promise, Result, buffer, fs, path, str16};
@@ -464,7 +464,7 @@ fn git_dir_entry(name: &str) -> Option<GitDirEntry> {
 async fn looks_like_git_dir(dir: &str, fs: &dyn GitMetadataFs, adding: Option<GitDirEntry>) -> Result<bool> {
     let kind_of = async |entry: GitDirEntry| if adding == Some(entry) { Ok(None) } else { fs.kind(&path::join(&[dir, entry.as_str()])).await };
     let (head_kind, objects_kind, refs_kind, commondir_kind) =
-        futures::try_join!(kind_of(GitDirEntry::Head), kind_of(GitDirEntry::Objects), kind_of(GitDirEntry::Refs), kind_of(GitDirEntry::Commondir))?;
+        finish4(kind_of(GitDirEntry::Head), kind_of(GitDirEntry::Objects), kind_of(GitDirEntry::Refs), kind_of(GitDirEntry::Commondir)).await?;
     let present = |entry: GitDirEntry, kind: Option<GitEntryKind>, wanted: GitEntryKind| {
         adding == Some(entry) || kind == Some(wanted) || kind == Some(GitEntryKind::Symlink)
     };
@@ -536,7 +536,7 @@ pub async fn contains_git_metadata(root: &str, fs: Option<&dyn GitMetadataFs>) -
             Ok(false)
         };
         for dirs in level.chunks(GIT_SCAN_PARALLEL) {
-            if futures::future::try_join_all(dirs.iter().map(&scan)).await?.contains(&true) {
+            if finish_all(dirs.iter().map(&scan)).await?.contains(&true) {
                 return Ok(true);
             }
         }

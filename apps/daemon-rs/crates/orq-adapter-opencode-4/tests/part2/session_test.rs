@@ -2002,7 +2002,7 @@ fn hold_child_abort(harness: &Harness) -> Held {
 }
 
 /// the end of a Stop whose abort request failed closes the children, then aborts them: a child's report in between asks the server only once that abort is
-/// over, so a child it ends is never relaunched, by the run's idle or a reconnect's status poll
+/// over, so a child it ends is never relaunched — the run's idle or a reconnect's status poll
 #[rt::test(paused)]
 async fn failed_stops_end_aborts_the_children() {
     for reconnects in [false, true] {
@@ -2037,7 +2037,7 @@ async fn failed_stops_end_aborts_the_children() {
     }
 }
 
-/// the end of a Stop whose abort request failed: a request from a child that end is aborting is judged after that abort, and an ask it ends gets no card
+/// the end of a Stop whose abort request failed: a request from a child that end is aborting is judged after that abort — an ask it ends gets no card
 #[rt::test(paused)]
 async fn request_during_the_childs_abort_is_judged_after_it() {
     let harness = Harness::new();

@@ -912,9 +912,9 @@ async fn create_session_shows_the_mode_the_chat_gets() {
         let rows = card["sections"][0]["rows"].as_array().unwrap();
         rows.iter().find(|row| row["label"] == "Permission mode").unwrap()["value"].as_str().unwrap().to_owned()
     };
-    // The caller's own mode when it names none: the card says so, and so does the launch.
+    // A mode this build does not know (a newer host's) reads as the narrowest: the card says so, and so does the launch.
     let args = json!({ "project": "jaspersito/orquester-3", "prompt": "x", "reply": "none" });
-    ok(&r.call_as("create_session", args, |caller| caller.runtime_mode = RuntimeMode::ApprovalRequired).await);
+    ok(&r.call_as("create_session", args, |caller| caller.runtime_mode = "bypass-everything".into()).await);
     assert_eq!(shown(), "approval-required");
     assert_eq!(creates.borrow().last().unwrap()["chat"]["runtimeMode"], "approval-required");
     // A narrower mode named: shown as named.
@@ -925,16 +925,14 @@ async fn create_session_shows_the_mode_the_chat_gets() {
     let args = json!({ "project": "beta/app", "prompt": "x", "runtimeMode": "full-access" });
     refused(&r.call_as("create_session", args, |caller| caller.runtime_mode = RuntimeMode::Auto).await, "PERMISSION_DENIED");
     assert_eq!(r.cards().len(), cards);
-    // A mode this build does not know (a newer host's) makes no caller here, where the TS daemon made one no wider than the narrowest: see
-    // NOT_PORTED.md. It fails closed: such a chat's calls are refused before any tool.
+    // The head of such a chat is read as it is: it makes a caller with that mode.
     let tab = SessionToolThread::new(r.world.own.clone(), r.world.own.clone(), AgentAdapterId::Claude);
     assert_eq!(build_thread_caller(&*r.api, "me", &tab, "c", None).await.unwrap().runtime_mode, RuntimeMode::FullAccess);
     let path = agent_chat_routes::thread_head("me");
     let mut newer = r.api.default_request(DaemonMethod::Get, &path, Default::default()).await.unwrap();
     newer.body["head"]["runtimeMode"] = json!("bypass-everything");
     r.get(&path, newer);
-    let unknown = build_thread_caller(&*r.api, "me", &tab, "c", None).await.err().unwrap().to_string();
-    assert!(unknown.contains("bypass-everything"), "{unknown}");
+    assert_eq!(build_thread_caller(&*r.api, "me", &tab, "c", None).await.unwrap().runtime_mode, RuntimeMode::from("bypass-everything"));
 }
 
 /// create_session from an external client: project required, full-access by default, no lineage, reply none by default

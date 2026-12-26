@@ -1,6 +1,7 @@
 //! The wire shapes serde alone would not give (no TS counterpart: `thread.ts` has no tests).
 use super::*;
 use crate::api_pkg::agent_chat::lineage::ForkSessionRequest;
+use serde_json::json;
 
 fn round_trip<T: DeserializeOwned + Serialize>(text: &str) -> T {
     let value: T = rt::json::parse_as(text).unwrap();
@@ -80,10 +81,12 @@ fn a_snapshot_survives_missing_and_odd_fields() {
     assert!(snapshot.history.unwrap().has_older);
 }
 
-/// The permission mode is never guessed.
+/// The permission mode is never guessed: one this build does not know stays as it came, and a head without one does not read.
 #[test]
-fn a_head_without_a_readable_runtime_mode_does_not_read() {
-    let head = |mode: &str| rt::json::parse_as::<ThreadHead>(&format!(r#"{{"adapter":"claude","runtimeMode":"{mode}","session":{{}}}}"#));
-    assert!(head("auto").is_ok());
-    assert!(head("wider-than-ever").is_err());
+fn a_heads_runtime_mode_is_never_guessed() {
+    let head = |mode: Value| rt::json::from_value::<ThreadHead>(json!({ "adapter": "claude", "runtimeMode": mode, "session": {} }));
+    for mode in ["auto", "wider-than-ever"] {
+        assert_eq!(rt::json::to_value(&head(mode.into()).unwrap())["runtimeMode"], mode);
+    }
+    assert!(head(Value::Null).is_err());
 }

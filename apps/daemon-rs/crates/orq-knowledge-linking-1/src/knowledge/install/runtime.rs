@@ -62,8 +62,8 @@ impl KnowledgeRuntimeTracker {
             following: RefCell::default(),
         })
     }
-    /// Follow the plugins service and settle the first state (call after `PluginsService::start`). A state that cannot be read is logged: no
-    /// runtime for now.
+    /// Follow the plugins service and settle the first state (call after `PluginsService::start`). A state that cannot be read is logged, and
+    /// leaves no runtime until the service next tells of a change.
     pub async fn start(self: &Rc<Self>) {
         if self.following.borrow().is_none() {
             let tracker = Rc::downgrade(self);

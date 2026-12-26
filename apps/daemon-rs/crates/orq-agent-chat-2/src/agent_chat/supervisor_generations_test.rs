@@ -433,6 +433,7 @@ fn pairs(list: &[(i64, &str)]) -> Vec<(i64, String)> {
     list.iter().map(|(generation, thread)| (*generation, (*thread).to_owned())).collect()
 }
 
+/// "update flow: a busy stale primary retires, keeping its working chats, while the next generation serves the rest"
 #[rt::test(paused)]
 async fn a_busy_stale_primary_retires_keeping_its_working_chats_while_the_next_generation_serves_the_rest() {
     let h = make_harness(false);
@@ -465,6 +466,7 @@ async fn a_busy_stale_primary_retires_keeping_its_working_chats_while_the_next_g
     h.cleanup().await;
 }
 
+/// "update flow, updateAfterBoot: init returns with the stale primary serving; the busy-chat update follows"
 #[rt::test(paused)]
 async fn update_after_boot_init_returns_with_the_stale_primary_serving_the_busy_chat_update_follows() {
     let h = make_harness(false);
@@ -485,6 +487,7 @@ async fn update_after_boot_init_returns_with_the_stale_primary_serving_the_busy_
     h.cleanup().await;
 }
 
+/// "update flow: a replacement that never becomes ready is killed, the old host unretired, the registry restored — then Phase 1"
 #[rt::test(paused)]
 async fn a_replacement_that_never_becomes_ready_is_killed_the_old_host_unretired_the_registry_restored_then_phase_1() {
     let h = make_harness(false);
@@ -524,6 +527,7 @@ fn adopt_on_demand(h: &Harness, order: &Rc<RefCell<Vec<String>>>) -> Rc<RefCell<
     answer
 }
 
+/// "release → adopt: a thread the retiring host releases is adopted by the primary before any request reaches it there"
 #[rt::test(paused)]
 async fn a_thread_the_retiring_host_releases_is_adopted_by_the_primary_before_any_request_reaches_it_there() {
     let h = make_harness(false);
@@ -564,6 +568,7 @@ fn failing_adopts(h: &Harness, failures: usize) -> Rc<Cell<usize>> {
     left
 }
 
+/// "release → adopt: a failed adoption is retried with backoff, never dropped"
 #[rt::test(paused)]
 async fn a_failed_adoption_is_retried_with_backoff_never_dropped() {
     let h = make_harness(false);
@@ -598,6 +603,7 @@ async fn a_409_thread_not_owned_from_the_retiring_host_adopts_the_thread_before_
     h.cleanup().await;
 }
 
+/// "exit: a retiring host that owns nothing is stopped, its session, socket, token and foreign file removed, and its record dropped"
 #[rt::test(paused)]
 async fn a_retiring_host_that_owns_nothing_is_stopped_its_files_removed_and_its_record_dropped() {
     let h = make_harness(false);
@@ -615,6 +621,7 @@ async fn a_retiring_host_that_owns_nothing_is_stopped_its_files_removed_and_its_
     h.cleanup().await;
 }
 
+/// "supervision: a retiring host that dies has its last-known threads adopted by the primary"
 #[rt::test(paused)]
 async fn a_retiring_host_that_dies_has_its_last_known_threads_adopted_by_the_primary() {
     let h = make_harness(false);
@@ -630,6 +637,7 @@ async fn a_retiring_host_that_dies_has_its_last_known_threads_adopted_by_the_pri
     h.cleanup().await;
 }
 
+/// "the cap: a host retiring for 12 h is stopped (its /stop marks what it cuts) and its threads adopted"
 #[rt::test(paused)]
 async fn the_cap_a_host_retiring_for_12_h_is_stopped_and_its_threads_adopted() {
     let h = make_harness(false);
@@ -683,6 +691,7 @@ async fn with_more_than_3_retiring_hosts_the_oldest_is_ended_through_the_cap_pat
     h.cleanup().await;
 }
 
+/// "daemon restart: every recorded host is adopted in its role; threads released or owned by a gone host are adopted"
 #[rt::test(paused)]
 async fn daemon_restart_every_recorded_host_is_adopted_in_its_role_and_orphaned_threads_are_adopted() {
     let h = make_harness(false);
@@ -706,6 +715,7 @@ async fn daemon_restart_every_recorded_host_is_adopted_in_its_role_and_orphaned_
     h.cleanup().await;
 }
 
+/// "daemon restart: a primary gone while a retiring host lives is respawned as a NEW generation that leaves its chats alone"
 #[rt::test(paused)]
 async fn daemon_restart_a_primary_gone_while_a_retiring_host_lives_is_respawned_as_a_new_generation() {
     let h = make_harness(false);
@@ -770,6 +780,7 @@ async fn a_stale_busy_host_without_the_retire_capability_is_never_retired() {
     h.cleanup().await;
 }
 
+/// "update flow, no tmux: the old host is unretired only once the failed replacement is confirmed gone — SIGKILL after SIGTERM"
 #[rt::test(paused)]
 async fn no_tmux_the_old_host_is_unretired_only_once_the_failed_replacement_is_confirmed_gone() {
     let h = make_harness(true);
@@ -792,6 +803,7 @@ async fn no_tmux_the_old_host_is_unretired_only_once_the_failed_replacement_is_c
     h.cleanup().await;
 }
 
+/// "update flow: a /retire that failed on a host that cannot be unretired restarts it (Phase 1), never leaving a retired primary"
 #[rt::test(paused)]
 async fn a_retire_that_failed_on_a_host_that_cannot_be_unretired_restarts_it_never_leaving_a_retired_primary() {
     let h = make_harness(false);
@@ -809,6 +821,7 @@ async fn a_retire_that_failed_on_a_host_that_cannot_be_unretired_restarts_it_nev
     h.cleanup().await;
 }
 
+/// "routing: a request for a chat the old host keeps goes there as soon as /retire answers, not after the switch"
 #[rt::test(paused)]
 async fn a_request_for_a_chat_the_old_host_keeps_goes_there_as_soon_as_retire_answers_not_after_the_switch() {
     let h = make_harness(false);
@@ -838,6 +851,7 @@ async fn a_request_for_a_chat_the_old_host_keeps_goes_there_as_soon_as_retire_an
     h.cleanup().await;
 }
 
+/// "supervision: a silent retiring host whose death tmux cannot confirm keeps its chats until it can"
 #[rt::test(paused)]
 async fn a_silent_retiring_host_whose_death_tmux_cannot_confirm_keeps_its_chats_until_it_can() {
     let h = make_harness(false);
@@ -860,6 +874,7 @@ async fn a_silent_retiring_host_whose_death_tmux_cannot_confirm_keeps_its_chats_
     h.cleanup().await;
 }
 
+/// "daemon restart: a retiring host that misses its first probe is kept — the poll's patience decides, not one timeout"
 #[rt::test(paused)]
 async fn daemon_restart_a_retiring_host_that_misses_its_first_probe_is_kept() {
     let h = make_harness(false);

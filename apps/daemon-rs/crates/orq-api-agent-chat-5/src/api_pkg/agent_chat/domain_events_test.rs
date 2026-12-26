@@ -29,7 +29,7 @@ fn a_known_event_round_trips() {
 /// A newer host's event type, and a payload that does not read, decode (§8) and are relayed as read.
 #[test]
 fn an_unknown_event_is_kept_whole() {
-    for value in [line("thread.newer", json!({"x": [1]})), line("thread.runtime-mode-set", json!({"runtimeMode": "newer"}))] {
+    for value in [line("thread.newer", json!({"x": [1]})), line("thread.runtime-mode-set", json!({"runtimeMode": 5}))] {
         let event: DomainEvent = serde_json::from_value(value.clone()).unwrap();
         assert!(matches!(event.body, DomainEventBody::Unknown(_)) && event.event_type().is_none());
         assert_eq!(serde_json::to_string(&event).unwrap(), value.to_string());
@@ -54,6 +54,9 @@ fn an_odd_required_field_keeps_the_event() {
         assert_eq!(event.event_type(), DomainEventType::from_name(name), "{name} does not read");
         event
     };
+    // A newer host's permission mode is kept as it came.
+    let mode = line("thread.runtime-mode-set", json!({"runtimeMode": "newer"}));
+    assert_eq!(serde_json::to_value(read("thread.runtime-mode-set", mode["payload"].clone())).unwrap(), mode);
     let created = read("thread.created", json!({"cwd": "/p", "adapter": "codex", "home": "newer", "runtimeMode": "auto", "modelSelection": null}));
     let created = created.as_created().unwrap().payload;
     assert_eq!((created.cwd.as_str(), created.title.as_str(), created.home), ("/p", "", AccountHomeKind::System));

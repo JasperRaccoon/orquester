@@ -106,7 +106,7 @@ pub async fn build_thread_caller(
 ) -> Result<ThreadCaller> {
     // The thread's head, never its whole snapshot: this runs on every session-tool call.
     let query = ThreadHeadQuery::default();
-    let (sessions, own_head) = futures::try_join!(list_sessions(api, None), read_thread_head(api, thread_id, &query))?;
+    let (sessions, own_head) = rt::promise::finish2(list_sessions(api, None), read_thread_head(api, thread_id, &query)).await?;
     let Some(tab) = sessions.iter().find(|session| session.id == thread_id) else {
         return Err(ToolError::new("THREAD_NOT_FOUND", "This chat thread is no longer open.").into());
     };

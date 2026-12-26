@@ -78,6 +78,7 @@ async fn rung_5_a_running_session_or_a_running_turn_is_working() {
     assert_eq!(rung(json!({ "chatSessionStatus": "ready", "latestTurn": turn("pending", None) })), "running");
 }
 
+/// "rung 6: an actionable plan on a settled turn is waiting + needs-input"
 #[rt::test]
 async fn rung_6_an_actionable_plan_on_a_settled_turn_is_waiting_and_needs_input() {
     // *T3: `Sidebar.logic.ts:1049-1066`.* The agent is done and the user owes it a decision, so it is `waiting`, not `finished`.
@@ -134,6 +135,7 @@ async fn rung_8_monitoring_is_idle_without_a_finished_stamp() {
     assert_eq!(all(&resolved), ("monitoring", "idle", None), "a settled turn whose watch loops run is not finished");
 }
 
+/// "rung 9: a completed turn is idle + finished"
 #[rt::test]
 async fn rung_9_a_completed_turn_is_idle_and_finished() {
     let resolved = resolve(json!({ "chatSessionStatus": "ready", "latestTurn": settled() }));

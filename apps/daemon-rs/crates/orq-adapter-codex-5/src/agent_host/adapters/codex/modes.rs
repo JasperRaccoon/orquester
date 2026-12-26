@@ -27,7 +27,7 @@ pub struct CodexThreadModeConfig {
 /// §4.4, the Codex column.
 pub fn runtime_mode_to_thread_config(mode: RuntimeMode) -> CodexThreadModeConfig {
     let (approval_policy, sandbox, approvals_reviewer) = match mode {
-        RuntimeMode::ApprovalRequired => (AskForApproval::Untrusted, SandboxMode::ReadOnly, ApprovalsReviewer::User),
+        RuntimeMode::ApprovalRequired | RuntimeMode::Other(_) => (AskForApproval::Untrusted, SandboxMode::ReadOnly, ApprovalsReviewer::User),
         RuntimeMode::AutoAcceptEdits => (AskForApproval::OnRequest, SandboxMode::WorkspaceWrite, ApprovalsReviewer::User),
         RuntimeMode::Auto => (AskForApproval::OnRequest, SandboxMode::WorkspaceWrite, ApprovalsReviewer::AutoReview),
         RuntimeMode::FullAccess => (AskForApproval::Never, SandboxMode::DangerFullAccess, ApprovalsReviewer::User),
@@ -42,7 +42,7 @@ pub fn runtime_mode_to_thread_config(mode: RuntimeMode) -> CodexThreadModeConfig
 /// than having them replaced per turn.
 pub fn runtime_mode_to_turn_sandbox_policy(mode: RuntimeMode) -> SandboxPolicy {
     match mode {
-        RuntimeMode::ApprovalRequired => SandboxPolicy::ReadOnly { network_access: false },
+        RuntimeMode::ApprovalRequired | RuntimeMode::Other(_) => SandboxPolicy::ReadOnly { network_access: false },
         RuntimeMode::AutoAcceptEdits | RuntimeMode::Auto => SandboxPolicy::WorkspaceWrite {
             writable_roots: Vec::new(),
             network_access: false,

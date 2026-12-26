@@ -38,7 +38,7 @@ File edits, commands and subagents work exactly as they do in the CLI.";
 /// §4.4, Claude's column. `approval-required` is deliberately **absent**: the mode is left undefined so gating is entirely `can_use_tool`.
 fn permission_mode_for(mode: RuntimeMode) -> Option<PermissionMode> {
     match mode {
-        RuntimeMode::ApprovalRequired => None,
+        RuntimeMode::ApprovalRequired | RuntimeMode::Other(_) => None,
         RuntimeMode::AutoAcceptEdits => Some(PermissionMode::AcceptEdits),
         RuntimeMode::Auto => Some(PermissionMode::Auto),
         RuntimeMode::FullAccess => Some(PermissionMode::BypassPermissions),

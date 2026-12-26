@@ -239,6 +239,7 @@ fn graph_files() -> Vec<String> {
     files
 }
 
+/// "a graph's file holds the graph and nothing of its server: no chat, run, worker, token, path, index or other session"
 #[rt::test]
 async fn a_graphs_file_holds_the_graph_and_nothing_of_its_server() {
     let source = source_graph(|_| ()).await;
@@ -286,6 +287,7 @@ async fn a_graphs_file_holds_the_graph_and_nothing_of_its_server() {
     );
 }
 
+/// "a graph with a linking run recorded is not exported; one whose concept graph was never finished exports its documents only"
 #[rt::test]
 async fn a_graph_with_a_linking_run_recorded_is_not_exported_one_never_finished_exports_its_documents_only() {
     let run = json!({
@@ -346,6 +348,8 @@ async fn a_graph_that_passes_what_an_import_accepts_is_not_exported() {
     assert!(!exists(&path).await);
 }
 
+/// "a graph file unpacks into a graph directory ready for its record: the same documents and concept graph, private files, nothing that
+/// ties it to another server"
 #[rt::test]
 async fn a_graph_file_unpacks_into_a_graph_directory_ready_for_its_record() {
     let source = source_graph(|_| ()).await;
@@ -410,6 +414,7 @@ async fn a_graph_file_unpacks_into_a_graph_directory_ready_for_its_record() {
     assert!(!taken.borrow().contains(&minted));
 }
 
+/// "what waits to be linked is read from the entries themselves, and an entry marked failed that the concept graph holds arrives linked"
 #[rt::test]
 async fn what_waits_to_be_linked_is_read_from_the_entries_and_a_failed_entry_the_concept_graph_holds_arrives_linked() {
     let source = source_graph(|state| {
@@ -448,6 +453,8 @@ async fn what_waits_to_be_linked_is_read_from_the_entries_and_a_failed_entry_the
     assert_eq!(state.session.as_deref(), Some(SESSION));
 }
 
+/// "a file made by hand cannot carry what an export leaves out: the saving chat, runs and tokens, the other server's input folder, or a
+/// prompt set this build does not know"
 #[rt::test]
 async fn a_file_made_by_hand_cannot_carry_what_an_export_leaves_out() {
     let source = source_graph(|_| ()).await;
@@ -540,6 +547,7 @@ async fn anything_that_is_not_a_graph_file_this_build_reads_refuses_the_whole_fi
     refusal(unpacked, re!("not a readable zip file"), "not a zip");
 }
 
+/// "a graph file is peeked at without unpacking it: its lineage id and entry ids, or nothing for what is not a graph file"
 #[rt::test]
 async fn a_graph_file_is_peeked_at_without_unpacking_it() {
     let source = source_graph(|_| ()).await;

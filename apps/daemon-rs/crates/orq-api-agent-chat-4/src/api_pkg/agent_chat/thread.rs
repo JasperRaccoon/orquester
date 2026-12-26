@@ -287,8 +287,7 @@ pub struct ThreadHead {
     pub home: AccountHomeKind,
     #[serde(default, deserialize_with = "lenient")]
     pub model_selection: ModelSelection,
-    /// Must read: a caller's breadth is checked against it, and TS ranks a mode it does not know as the widest target and the
-    /// narrowest caller, which no value here says.
+    /// A caller's breadth is checked against it: a mode this build does not know is the widest target and the narrowest caller.
     pub runtime_mode: RuntimeMode,
     pub session: ThreadSessionState,
     #[serde(default, deserialize_with = "lenient_int")]

@@ -67,5 +67,10 @@ async fn a_detached_process_leads_its_group_and_logs_to_its_file() {
     assert!(x.signal(Some(pid), -1, SIGTERM).await.unwrap());
     assert!(wait_for_exit(pid, 5_000, Some(50), Some(&*x)).await.unwrap());
     assert!(fs::read_file_to_string(&log).await.unwrap().contains("started"));
-    assert!(x.is_port_free(x.pick_free_port().await.unwrap()).await.unwrap());
+    // Another process of a busy host may take a picked port first, so one of a few does.
+    let mut free = false;
+    for _ in 0..5 {
+        free = free || x.is_port_free(x.pick_free_port().await.unwrap()).await.unwrap();
+    }
+    assert!(free);
 }

@@ -1,6 +1,6 @@
 //! Port of the npm package `@huggingface/tokenizers` 0.2.0: text → token ids, id for id. (The Rust
 //! crate of that name gives other ids: the JS one has its own SentencePiece normalisation, Unicode
-//! tables and unknown-token rules.) Decoding is not ported: the daemon never decodes.
+//! tables and unknown-token rules.) Encoding only: the daemon never decodes.
 mod js;
 mod model;
 mod normalizer;
