@@ -13,6 +13,7 @@ use rt::date::iso;
 use rt::http::{Server, create_server};
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
+use std::task::{Context, Waker};
 
 type Rows<T> = Rc<RefCell<Vec<T>>>;
 
@@ -718,6 +719,38 @@ async fn has_polled_flips_after_the_first_completed_poll_round_even_an_empty_one
     assert!(!h.service.has_polled());
     h.service.refresh_all().await;
     assert!(h.service.has_polled(), "no tabs open is still a completed round");
+    h.close().await;
+}
+
+/// Not in the TS suite: a dropped future cancels here, where a promise runs on.
+#[rt::test(paused)]
+async fn a_round_whose_caller_goes_away_still_ends() {
+    let h = harness().await;
+    seed_tab(&h.chat, "t1");
+    let mut round = Box::pin(h.service.refresh_all());
+    assert!(round.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the read is under way");
+    drop(round);
+    assert!(h.service.polling.get());
+    h.service.stop_and_wait().await;
+    assert!(h.service.has_polled());
+    assert!(h.tab("t1").activity.is_some(), "the read was folded in");
+    h.close().await;
+}
+
+/// Not in the TS suite: the timer behind `start`.
+#[rt::test(paused)]
+async fn start_polls_every_interval_until_stopped() {
+    let h = harness().await;
+    h.service.start();
+    h.service.start();
+    rt::time::sleep(SUMMARY_POLL_INTERVAL_MS - 1).await;
+    assert!(!h.service.has_polled(), "the first round comes one interval after the start");
+    rt::time::sleep(2).await;
+    assert!(h.service.has_polled());
+    h.service.stop_and_wait().await;
+    seed_tab(&h.chat, "t1");
+    rt::time::sleep(3 * SUMMARY_POLL_INTERVAL_MS).await;
+    assert!(h.tab("t1").activity.is_none(), "no second timer, and none after the stop");
     h.close().await;
 }
 
