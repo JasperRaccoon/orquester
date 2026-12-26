@@ -36,6 +36,7 @@ orq-root-4.workspace = true
 orq-root-6.workspace = true
 
 [dev-dependencies]
+tokio.workspace = true
 
 [lints]
 workspace = true
