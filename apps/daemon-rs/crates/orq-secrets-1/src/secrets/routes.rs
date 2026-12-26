@@ -145,3 +145,7 @@ fn body_of(request: &Request) -> Value {
 fn principal_of(request: &Request) -> CallerPrincipal {
     request.get::<CallerPrincipal>("principal").unwrap_or(USER_PRINCIPAL)
 }
+
+#[cfg(test)]
+#[path = "routes_test.rs"]
+mod routes_test;

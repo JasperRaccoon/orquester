@@ -442,3 +442,63 @@ async fn stop_reaches_the_process_once_the_link_is_back() {
     runs.shutdown().await;
     service.flush().await;
 }
+
+/// The system's time, with waits a hundred times shorter.
+struct FastClock;
+impl SecretRunsClock for FastClock {
+    fn now(&self) -> i64 {
+        rt::time::now_ms() * 100
+    }
+    fn set_timer(&self, run: Box<dyn FnOnce()>, ms: i64) -> SecretRunsTimer {
+        SystemClock.set_timer(run, ms / 100)
+    }
+    fn clear_timer(&self, timer: &SecretRunsTimer) {
+        SystemClock.clear_timer(timer);
+    }
+}
+
+/// The end of a run on the host as a reader sees it: only the output's tail is kept, a stream a background child keeps open does not hold the end, and
+/// the time limit stops the run with SIGKILL when SIGTERM is ignored. (Not in the TS suite.)
+#[rt::test]
+async fn host_run_keeps_a_tail_ends_with_its_shell_and_obeys_its_time_limit() {
+    let s = Setup::new(None).await;
+    let (service, project) = (s.service.clone(), s.project.clone());
+    let clock: Rc<dyn SecretRunsClock> = Rc::new(FastClock);
+    let runs = SecretRuns::new(SecretRunsDeps { clock: Some(clock), ..SecretRunsDeps::new(service, Rc::new(|| None)) });
+    let start = |command: &str| {
+        runs.start(StartSecretRun {
+            thread_id: Some("t-1".into()),
+            project_path: Some(project.clone()),
+            body: json!({ "secrets": ["KS_PASS"], "command": command, "timeoutMinutes": 5 }),
+            approved: Some(SecretRunApproval { remember: false }),
+        })
+    };
+    let ended = async |command: &str| {
+        let started = start(command).await.unwrap();
+        runs.read(&started.run_id, Some("t-1"), 600_000, None).await.unwrap()
+    };
+    let long = ended("head -c 300000 /dev/zero | tr '\\0' x; printf '%s' \"$KS_PASS\"").await;
+    assert_eq!((long.status, long.output_bytes), (SecretRunStatus::Succeeded, 300_000 + VALUE.len() as i64));
+    assert!(long.output.len() <= SECRET_RUN_OUTPUT_TAIL_BYTES);
+    assert!(long.output.ends_with("xx«secret:KS_PASS»"));
+
+    let left = ended("sleep 30 & echo started; exit 3").await;
+    assert_eq!((left.status, left.exit_code, left.output.as_str()), (SecretRunStatus::Failed, Some(3), "started\n"));
+
+    let limited = ended("trap '' TERM; echo $$; while :; do sleep 0.05; done").await;
+    assert_eq!((limited.status, limited.exit_code), (SecretRunStatus::TimedOut, None));
+    let pgid: i64 = limited.output.trim().parse().unwrap();
+    // SIGKILL comes after the grace period; the group is let go once it is empty.
+    let kept = runs.clone();
+    let gone = Deferred::new();
+    let done = gone.clone();
+    let looked = rt::time::set_interval(10, move || {
+        if !group_alive(pgid) && !kept.host_groups.borrow().contains(&pgid) {
+            done.resolve(());
+        }
+    });
+    gone.promise().await;
+    looked.clear();
+    runs.shutdown().await;
+    s.end().await;
+}
