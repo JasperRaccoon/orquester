@@ -353,7 +353,7 @@ async fn profile_item(client: &ProfileClient<'_>, agent: Agent, id: &str) -> Res
             }
             let room = PROFILE_RESULT_BUDGET - result_bytes(&result) - 400;
             let fitted = fit_json_bytes(&document.body, room.max(0));
-            set(&mut result, "document", shown(&fitted.text));
+            set(&mut result, "document", shown(fitted.text));
             if fitted.truncated {
                 set(&mut result, "bodyTruncated", true);
                 set(&mut result, "bodyChars", str16::len(&document.body));
@@ -381,13 +381,13 @@ async fn profile_instructions(client: &ProfileClient<'_>, agent: Agent, offset: 
     let room = PROFILE_RESULT_BUDGET - result_bytes(&result) - 300;
     let rest = str16::slice_from(&current.text, offset);
     let fitted = fit_json_bytes(&rest, room.max(1_000));
-    set(&mut result, "text", &fitted.text);
+    set(&mut result, "text", fitted.text);
     if offset > 0 {
         set(&mut result, "offset", offset);
     }
     if fitted.truncated {
         set(&mut result, "truncated", true);
-        set(&mut result, "nextOffset", offset + str16::len(&fitted.text) as i64);
+        set(&mut result, "nextOffset", offset + str16::len(fitted.text) as i64);
         set(
             &mut result,
             "note",

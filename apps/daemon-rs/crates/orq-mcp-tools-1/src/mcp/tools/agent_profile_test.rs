@@ -1,7 +1,7 @@
 //! The agent-profile tools run directly; `agent-profile.test.ts`, through the executor, is ported in orq-mcp-7.
 use super::super::agent_profile_preview::{redact_url_credentials, unified_diff};
 use super::agent_profile_family;
-use orq_api_5::api_pkg::ApprovalPreviewSection;
+use orq_api_5::api_pkg::{AgentProfileAgentId, ApprovalPreviewSection, ApprovalPreviewWarningLevel, DAEMON_MCP_SERVERS_CHECK_ROUTE, agent_profile_preview_routes};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::testing::FakeDaemonApi;
 use orq_mcp_catalog_1::mcp::catalog::contract::{CallContext, CallTurn, ScopeContext, ToolCaller};
@@ -113,6 +113,49 @@ async fn a_skill_edit_shows_its_diff() {
     let diff = card.sections.iter().find_map(|section| if let ApprovalPreviewSection::Diff { unified_diff, .. } = section { Some(unified_diff.clone()) } else { None }).unwrap();
     assert!(diff.contains("\n-two\n+three"), "{diff}");
     assert!(card.pins.is_some_and(|pins| !pins.is_empty()));
+}
+
+/// Every definition a plugin's own files carry of each server it provides is checked, one named by its place in a list too; the server is
+/// flagged when any of them points at this daemon
+#[rt::test]
+async fn every_definition_of_a_plugins_server_is_checked() {
+    let file = |path: &str, text: Value| json!({ "path": path, "size": 1, "sha256": path, "text": text.to_string() });
+    let preview = json!({
+        "marketplace": "m", "plugin": "p", "commit": "abc",
+        "source": { "type": "local", "complete": true, "files": [
+            file("1.0/.mcp.json", json!({ "mcpServers": { "orq": { "url": "https://old.example", "headers": { "A": "a", "N": 1 } } } })),
+            file("2.0/.mcp.json", json!({ "orq": { "command": "node", "args": ["x.js"], "env": { "T": SECRET } } })),
+            file("list.json", json!({ "mcpServers": [{ "url": "https://list.example" }] })),
+            file("README.md", json!({ "orq": { "url": "https://not-json.example" } })),
+        ] },
+        "provides": { "skills": [], "commands": [], "agents": [], "hooks": [], "mcpServers": [
+            { "name": "0", "envKeys": [], "headerKeys": [] }, { "name": "orq", "command": "node", "args": ["x.js"], "envKeys": ["T"], "headerKeys": [] }
+        ] }
+    });
+    let api = FakeDaemonApi::new().on(DaemonMethod::Get, &agent_profile_preview_routes::plugin_preview(AgentProfileAgentId::Claude, "m", "p"), reply(preview)).on_fn(
+        DaemonMethod::Post,
+        DAEMON_MCP_SERVERS_CHECK_ROUTE,
+        |call| {
+            let bearer = call.body.as_ref().is_some_and(|body| body["values"].as_array().unwrap().contains(&json!(SECRET)));
+            Ok(reply(json!({ "reason": if bearer { json!("bearer") } else { Value::Null } })))
+        },
+    );
+    let tool = agent_profile_family().iter().find(|tool| tool.name == "edit_agent_profile").unwrap().clone();
+    let args = json!({ "agent": "claude", "changes": [{ "action": "create", "plugin": { "plugin": "p", "marketplace": "m" } }] });
+    let card = tool.approval(args.as_object().unwrap().clone(), context(&api)).unwrap().await.unwrap();
+    let checked: Vec<Value> = api.calls.borrow().iter().filter(|call| call.path == DAEMON_MCP_SERVERS_CHECK_ROUTE).map(|call| call.body.clone().unwrap()).collect();
+    assert_eq!(
+        checked,
+        [
+            json!({ "agent": "claude", "name": "0", "url": "https://list.example", "values": [] }),
+            json!({ "agent": "claude", "name": "0", "values": [] }),
+            json!({ "agent": "claude", "name": "orq", "url": "https://old.example", "values": ["a"] }),
+            json!({ "agent": "claude", "name": "orq", "values": [SECRET, "x.js", "node"] }),
+        ],
+        "the second version points at this daemon: nothing after it is asked"
+    );
+    let danger = |section: &ApprovalPreviewSection| matches!(section, ApprovalPreviewSection::Warning { level: ApprovalPreviewWarningLevel::Danger, text } if text.contains("\"orq\" points at this Orquester"));
+    assert!(card.sections.iter().any(danger));
 }
 
 #[test]

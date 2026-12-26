@@ -917,12 +917,12 @@ fn plugin_server_definitions(files: &[ProfilePreviewFile], name: &str) -> Vec<Se
     let mut out = Vec::new();
     for file in files {
         let Some(text) = file.text.as_deref().filter(|_| file.path.ends_with(".json")) else { continue };
-        let Ok(Value::Object(doc)) = json::parse(text) else { continue };
-        let server = match doc.get("mcpServers") {
-            Some(Value::Object(servers)) => servers.get(name),
-            // An array names no server.
-            Some(Value::Array(_)) => None,
-            _ => doc.get(name),
+        let Ok(doc) = json::parse(text) else { continue };
+        let servers = doc.get("mcpServers").filter(|servers| servers.is_object() || servers.is_array()).unwrap_or(&doc);
+        // A list names its servers by position, as `Object.entries` does.
+        let server = match servers {
+            Value::Array(list) => list.iter().enumerate().find_map(|(at, server)| (at.to_string() == name).then_some(server)),
+            servers => servers.get(name),
         };
         let Some(Value::Object(server)) = server else { continue };
         out.push(ServerDefinition {

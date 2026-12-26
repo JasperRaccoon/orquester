@@ -316,7 +316,7 @@ pub async fn plan_box(api: &dyn DaemonApi, args: PlanBoxArgs<'_>) -> Result<BoxP
     let Some(provider) = providers.providers.into_iter().find(|entry| entry.id == provider_id) else {
         return Err(ToolError::new("BOX_PROVIDER_NOT_CONFIGURED", format!("The provider {provider_id} is not set up ({SETUP_HINT}).")).into());
     };
-    let offers: BoxOffersResponse = get_json(api, &box_routes::offers(&provider_id.to_string(), args.kind)).await?;
+    let offers: BoxOffersResponse = get_json(api, &box_routes::offers(provider_id.as_ref(), args.kind)).await?;
 
     let size = match args.size {
         Some(id) => offers.sizes.iter().find(|offer| offer.id == id).ok_or_else(|| {
