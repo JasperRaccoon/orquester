@@ -32,9 +32,9 @@ pub async fn advance(ms: u64) {
         tokio::task::yield_now().await;
     }
 }
-/// `performance.now()` differences.
+/// `performance.now()` differences. Follows the paused clock in tests, as the timers do.
 pub fn monotonic_ms() -> f64 {
-    thread_local!(static START: std::time::Instant = std::time::Instant::now());
+    thread_local!(static START: Instant = Instant::now());
     START.with(|s| s.elapsed().as_secs_f64() * 1000.0)
 }
 

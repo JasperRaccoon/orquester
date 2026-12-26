@@ -86,3 +86,36 @@ fn abort_listeners_run_once_and_a_listener_may_emit_again() {
         assert_eq!(sum.get(), 3);
     });
 }
+
+/// `class Child extends Parent`: `instanceof` holds for both, and only for them.
+#[test]
+fn an_error_subclass_is_its_parent_too() {
+    use rt_core::ErrorClass;
+    struct Parent(i64);
+    impl ErrorClass for Parent {
+        fn name(&self) -> std::borrow::Cow<'static, str> {
+            "Parent".into()
+        }
+        fn message(&self) -> String {
+            "p".into()
+        }
+    }
+    struct Child(Parent);
+    impl ErrorClass for Child {
+        fn name(&self) -> std::borrow::Cow<'static, str> {
+            "Child".into()
+        }
+        fn message(&self) -> String {
+            self.0.message()
+        }
+        fn base(&self) -> Option<&dyn ErrorClass> {
+            Some(&self.0)
+        }
+    }
+    let child: rt_core::Error = Child(Parent(7)).into();
+    assert!(child.is::<Child>());
+    assert_eq!(child.downcast_ref::<Parent>().map(|parent| parent.0), Some(7));
+    let parent: rt_core::Error = Parent(1).into();
+    assert!(parent.is::<Parent>() && !parent.is::<Child>());
+    assert!(!rt_core::Error::new("plain").is::<Parent>());
+}

@@ -26,6 +26,10 @@ pub trait ErrorClass: Any + Send + Sync {
     fn prints_message(&self) -> bool {
         false
     }
+    /// The parent class's part, for `class FooError extends BarError`: `downcast_ref::<BarError>()` finds it (`instanceof` holds for both).
+    fn base(&self) -> Option<&dyn ErrorClass> {
+        None
+    }
     /// Other own enumerable properties a reader may look at untyped (`statusCode`, `details`, …).
     fn props(&self) -> Map<String, Value> {
         Map::new()
@@ -46,7 +50,7 @@ struct Inner {
     bare: bool,
     cause: Option<Error>,
     props: Map<String, Value>,
-    payload: Option<Arc<dyn Any + Send + Sync>>,
+    payload: Option<Arc<dyn ErrorClass>>,
 }
 
 impl Error {
@@ -105,9 +109,15 @@ impl Error {
     pub fn props(&self) -> &Map<String, Value> {
         &self.0.props
     }
-    /// `error instanceof T`, with its fields.
+    /// `error instanceof T`, with its fields; a subclass's [`ErrorClass::base`] counts.
     pub fn downcast_ref<T: ErrorClass>(&self) -> Option<&T> {
-        self.0.payload.as_ref()?.downcast_ref::<T>()
+        let mut class: &dyn ErrorClass = self.0.payload.as_deref()?;
+        loop {
+            if let Some(found) = (class as &dyn Any).downcast_ref::<T>() {
+                return Some(found);
+            }
+            class = class.base()?;
+        }
     }
     pub fn is<T: ErrorClass>(&self) -> bool {
         self.downcast_ref::<T>().is_some()
