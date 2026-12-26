@@ -115,3 +115,20 @@ fn a_cursor_may_carry_a_sequence_bound() {
     assert_eq!(decode_history_cursor(&wire(json!({"t": "t1", "a": "x", "i": "y", "s": -1})), "t1"), None);
     assert_eq!(decode_history_cursor(&wire(json!({"t": "t1", "a": "x", "i": "y", "s": 1.5})), "t1"), None);
 }
+
+/// Not in TS's suite: `TextDecoder` drops a byte order mark, `atob` takes stray low bits; a null or zero bound is no cursor.
+#[test]
+fn a_cursor_is_read_as_text_decoder_and_atob_read_it() {
+    let text = json::stringify(&json!({"t": THREAD, "a": cursor().before_anchor_at, "i": cursor().before_turn_id}));
+    assert_eq!(decode_history_cursor(&encode_url(format!("\u{feff}{text}")), THREAD), Some(cursor()));
+    assert_eq!(decode_history_cursor(&encode_url(format!("\u{feff}\u{feff}{text}")), THREAD), None);
+    // `{…} ` ends in two bytes of a triple, whose last character has two bits no byte takes.
+    let spaced = format!("{text}{}", " ".repeat((4 - text.len() % 3) % 3 + 1));
+    let mut encoded = encode_url(&spaced);
+    assert_eq!(encoded.len() % 4, 3, "{encoded}");
+    assert_eq!(encoded.pop(), Some('A'));
+    encoded.push('B');
+    assert_eq!(decode_history_cursor(&encoded, THREAD), Some(cursor()));
+    assert_eq!(decode_history_cursor(&wire(json!({"t": "t1", "a": "x", "i": "y", "s": null})), "t1"), None);
+    assert_eq!(decode_history_cursor(&wire(json!({"t": "t1", "a": "x", "i": "y", "s": 0})), "t1"), None);
+}

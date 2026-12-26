@@ -8,13 +8,16 @@
 //! on the tab record before each step (`SessionSummary.accountSwitch`), so a daemon restart picks up where it left off. While
 //! that record stands, the daemon refuses every other turn into the chat with `TURN_NOT_IDLE`.
 
+use rt::serde_ext::lenient;
 use rt::str16;
 use serde::{Deserialize, Serialize};
 
 rt::string_enum! {
     /// Where a busy switch stands. Each step is persisted before its side effect starts.
+    #[derive(Default)]
     pub enum ChatBusySwitchStep {
         /// Persisted; the session-scoped interrupt (with `cascade: false`) is about to go out.
+        #[default]
         Stopping = "stopping",
         /// Interrupted; waiting on the bus for the thread to be idle with no live background work.
         Settling = "settling",
@@ -38,19 +41,29 @@ rt::string_enum! {
 }
 
 /// `SessionSummary.accountSwitch`: a busy switch in flight on this chat.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// TS only casts it off another daemon's summary, where its presence alone fences the chat: a missing or odd field reads as
+/// empty, `Stopping` or no goal, and never loses the fence. The persisted record is read through its schema instead
+/// (`chatBusySwitchRecordSchema`), which drops a block that names no target or step.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatBusySwitchState {
     /// The account route's `commandId`. Derived command ids (interrupt, continue) build on it.
+    #[serde(default, deserialize_with = "lenient")]
     pub command_id: String,
     /// The account the chat ran on when the switch started; "" for the system login.
+    #[serde(default, deserialize_with = "lenient")]
     pub from_account_id: String,
     /// The account the chat is moving to; "" for the system login.
+    #[serde(default, deserialize_with = "lenient")]
     pub to_account_id: String,
     /// When the daemon accepted the switch (ISO).
+    #[serde(default, deserialize_with = "lenient")]
     pub started_at: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub step: ChatBusySwitchStep,
     /// The goal found when the switch started; null when there was none to handle.
+    #[serde(default, deserialize_with = "lenient")]
     pub goal: Option<ChatBusySwitchGoal>,
 }
 
@@ -66,3 +79,7 @@ pub fn is_busy_switch_continue_message(text: &str) -> bool {
     let trimmed = str16::trim(text);
     trimmed == BUSY_SWITCH_CONTINUE_MESSAGE || trimmed == BUSY_SWITCH_CONTINUE_MESSAGE_PLAIN
 }
+
+#[cfg(test)]
+#[path = "busy_switch_test.rs"]
+mod busy_switch_test;
