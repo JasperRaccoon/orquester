@@ -7,23 +7,32 @@
 //!
 //! Wires a real orchestrator onto the in-memory fakes, a scripted adapter and a manual clock, and hands back the drain seams. No test that uses it
 //! needs a timeout to pass.
-use super::fakes::{FakeCheckpointService, FakeIngestion, FakeThreadStore, MemoryLaunchConfigStore, Override, RecordingLogger, TestClock};
-use super::scripted_adapter::ScriptedAdapter;
+use super::fakes::{
+    FakeCheckpointService, FakeIngestion, FakeThreadStore, MemoryLaunchConfigStore, Override, RecordingLogger, TestClock, create_fake_checkpoint_service,
+    create_fake_ingestion, create_fake_thread_store, create_memory_launch_config_store, create_recording_logger, create_test_clock, create_test_id_gen,
+};
+use super::scripted_adapter::{ScriptedAdapter, ScriptedAdapterOptions, create_scripted_adapter};
 use indexmap::IndexMap;
 use orq_agent_host_1::agent_host::services::{ProviderRefreshInput, ProviderSnapshotRegistry};
+use orq_agent_host_boxes_1::agent_host::adapter::AgentAdapter;
 use orq_agent_host_index_1::agent_host::index::ThreadIndex;
 use orq_agent_host_orchestration_1::agent_host::orchestration::fork::ForkHandoffStore;
-use orq_agent_host_orchestration_1::agent_host::orchestration::launch_profile::FetchLaunchProfile;
+use orq_agent_host_orchestration_1::agent_host::orchestration::launch_profile::{FetchLaunchProfile, LaunchProfileAnswer};
+use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::{LivenessRegistryOptions, create_liveness_registry};
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::{
-    HostProviderSnapshotRegistry, HostThreadStore, Orchestrator, OrchestratorSecrets, TurnStartedInput,
+    AsyncPredicate, HostProviderSnapshotRegistry, HostThreadStore, Orchestrator, OrchestratorOptions, OrchestratorSecrets, ResolveHomeInput,
+    ThreadSubscription, TurnStartedInput, create_orchestrator,
 };
 use orq_agent_host_store_1::agent_host::orchestration::ownership::ThreadOwnership;
-use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadProfile, HostThreadResume, HostThreadServerPool};
-use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHomeKind, AgentAdapterId, DomainEvent, ProviderSnapshot, RuntimeEvent};
-use rt::events::Subscription;
-use rt::{LocalBoxFuture, Promise, Result};
+use orq_agent_host_support_1::agent_host::host_protocol::{
+    CreateHostThreadRequest, HostThreadCreateFields, HostThreadProfile, HostThreadResume, HostThreadServerPool, ThreadLaunchProfileResponse,
+};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AccountHomeKind, AgentAdapterId, DomainEvent, ProviderSnapshot, RuntimeEvent};
+use rt::events::{Emitter, Subscription};
+use rt::{Error, LocalBoxFuture, Promise, Result};
+use serde_json::json;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// [`create_test_host`]'s options. Every one absent by default.
 #[derive(Clone, Default)]
@@ -92,22 +101,24 @@ pub struct StubSnapshotRegistry {
     pub on_usage_limits: Override<dyn Fn(AgentAdapterId, &RuntimeEvent)>,
     /// `apply_auth_status`, which this registry does not have by itself.
     pub on_auth_status: Override<dyn Fn(AgentAdapterId, &RuntimeEvent)>,
+    snapshots: RefCell<IndexMap<AgentAdapterId, Rc<ProviderSnapshot>>>,
+    listeners: Emitter<AgentAdapterId>,
 }
 impl StubSnapshotRegistry {
     /// The adapter's snapshot from now on. Tells no listener.
-    pub fn set(&self, _snapshot: ProviderSnapshot) {
-        todo!()
+    pub fn set(&self, snapshot: ProviderSnapshot) {
+        self.snapshots.borrow_mut().insert(snapshot.id, Rc::new(snapshot));
     }
 }
 impl ProviderSnapshotRegistry for StubSnapshotRegistry {
     fn all(&self) -> Vec<Rc<ProviderSnapshot>> {
-        todo!()
+        self.snapshots.borrow().values().cloned().collect()
     }
-    fn get(&self, _adapter_id: AgentAdapterId) -> Option<Rc<ProviderSnapshot>> {
-        todo!()
+    fn get(&self, adapter_id: AgentAdapterId) -> Option<Rc<ProviderSnapshot>> {
+        self.snapshots.borrow().get(&adapter_id).cloned()
     }
-    fn refresh(&self, _adapter_id: AgentAdapterId, _input: ProviderRefreshInput) -> Promise<Result<Rc<ProviderSnapshot>>> {
-        todo!()
+    fn refresh(&self, adapter_id: AgentAdapterId, _input: ProviderRefreshInput) -> Promise<Result<Rc<ProviderSnapshot>>> {
+        Promise::resolved(self.get(adapter_id).ok_or_else(|| Error::new(format!("no snapshot for {}", adapter_id.as_str()))))
     }
     fn ensure_workspace_snapshot(&self, _adapter_id: AgentAdapterId, _cwd: &str) {}
     fn apply_usage_limits(&self, adapter_id: AgentAdapterId, event: &RuntimeEvent) {
@@ -115,8 +126,8 @@ impl ProviderSnapshotRegistry for StubSnapshotRegistry {
             replacement(adapter_id, event);
         }
     }
-    fn on_change(&self, _listener: Rc<dyn Fn(AgentAdapterId)>) -> Subscription {
-        todo!()
+    fn on_change(&self, listener: Rc<dyn Fn(AgentAdapterId)>) -> Subscription {
+        self.listeners.on(move |adapter_id| listener(*adapter_id))
     }
 }
 impl HostProviderSnapshotRegistry for StubSnapshotRegistry {
@@ -163,8 +174,36 @@ impl<S: ?Sized> Clone for TestHost<S> {
 }
 impl<S: ?Sized> TestHost<S> {
     /// Create a thread and record what it publishes in [`Self::published`]. Answers its id.
-    pub async fn create_thread(&self, _input: TestThreadInput) -> Result<String> {
-        todo!()
+    pub async fn create_thread(&self, input: TestThreadInput) -> Result<String> {
+        let thread_id = input.thread_id.unwrap_or_else(|| "thread-1".to_owned());
+        self.orchestrator
+            .create_thread(CreateHostThreadRequest {
+                fields: HostThreadCreateFields {
+                    thread_id: thread_id.clone(),
+                    project_path: "/work/project".to_owned(),
+                    cwd: input.cwd.unwrap_or_else(|| "/work/project".to_owned()),
+                    title: "Test thread".to_owned(),
+                    ref_id: input.ref_id.unwrap_or_else(|| self.adapter.id().as_str().to_owned()),
+                    account_id: input.account_id.unwrap_or_else(|| "acc1".to_owned()),
+                    home: Some(input.home.unwrap_or(AccountHomeKind::Account)),
+                    model_selection: Some(json!({ "model": "test-model" })),
+                    runtime_mode: Some(json!("approval-required")),
+                    resume: input.resume,
+                    launch_env: input.launch_env,
+                    unset_env: input.unset_env,
+                    home_path: input.home_path.filter(|path| !path.is_empty()),
+                    server_pool: input.server_pool,
+                    ..Default::default()
+                },
+                profile_id: input.profile.as_ref().map(|profile| Some(profile.profile_id.clone())),
+                profile: input.profile.map(Some),
+            })
+            .await?;
+        let published = self.published.clone();
+        self.orchestrator
+            .subscribe(&thread_id, ThreadSubscription::new(Rc::new(move |events| published.borrow_mut().extend(events.iter().cloned()))))
+            .await?;
+        Ok(thread_id)
     }
     /// The orchestrator's drain.
     pub async fn settle(&self) -> Result<()> {
@@ -180,11 +219,128 @@ impl<S: ?Sized> TestHost<S> {
 }
 
 /// A host on the in-memory store, its gate open unless the options say otherwise.
-pub fn create_test_host(_options: TestHostOptions) -> TestHost {
-    todo!()
+pub fn create_test_host(options: TestHostOptions) -> TestHost {
+    let store = options.store.clone().unwrap_or_else(create_fake_thread_store);
+    build_test_host(store.clone(), store, options)
 }
 
 /// A host on `store`: the real one (`create_thread_store`), or a test's own.
-pub fn create_test_host_on(_store: Rc<dyn HostThreadStore>, _options: TestHostOptions) -> TestHost<dyn HostThreadStore> {
-    todo!()
+pub fn create_test_host_on(store: Rc<dyn HostThreadStore>, options: TestHostOptions) -> TestHost<dyn HostThreadStore> {
+    build_test_host(store.clone(), store, options)
 }
+
+/// `store` and `orchestrated` are one store, typed as the test sees it and as the orchestrator does.
+fn build_test_host<S: ?Sized>(store: Rc<S>, orchestrated: Rc<dyn HostThreadStore>, options: TestHostOptions) -> TestHost<S> {
+    let clock = create_test_clock(1_700_000_000_000);
+    let logger = create_recording_logger();
+    let checkpoints = create_fake_checkpoint_service();
+    let snapshots = Rc::new(StubSnapshotRegistry::default());
+    let launch_configs = options.launch_configs.unwrap_or_else(create_memory_launch_config_store);
+    let liveness = create_liveness_registry(LivenessRegistryOptions { clock: Some(clock.clone()), probe: None });
+
+    let mut adapters = options.adapters;
+    if adapters.is_empty() {
+        adapters.insert(
+            AgentAdapterId::Claude,
+            create_scripted_adapter(ScriptedAdapterOptions { id: Some(AgentAdapterId::Claude), ..Default::default() }),
+        );
+    }
+    let adapter = adapters[0].clone();
+    let known: Vec<AgentAdapterId> = adapters.keys().copied().collect();
+
+    // Weak: the orchestrator holds what reads this.
+    let slot: Rc<RefCell<Option<Weak<dyn Orchestrator>>>> = Rc::default();
+    let late = |slot: &Rc<RefCell<Option<Weak<dyn Orchestrator>>>>| slot.borrow().as_ref().and_then(Weak::upgrade);
+    let ingestion = create_fake_ingestion(Some({
+        let slot = slot.clone();
+        Rc::new(move |thread_id: &str, events| {
+            let appended = late(&slot).map(|orchestrator| orchestrator.ingestion_sink(thread_id, events));
+            Box::pin(async move {
+                match appended {
+                    Some(appended) => appended.await,
+                    None => Ok(()),
+                }
+            })
+        })
+    }));
+
+    let launch_profile = options.launch_profile.unwrap_or_else(|| {
+        let launch_configs = launch_configs.clone();
+        Rc::new(move |thread_id: &str, _, _| {
+            let config = launch_configs.entries.borrow().get(thread_id).cloned().unwrap_or_default();
+            let answer = match config.profile {
+                // A launch config that lost its profile: a daemon that cannot help (the start refuses).
+                None => LaunchProfileAnswer::Unavailable { reason: "the test daemon knows no profile".to_owned() },
+                profile => LaunchProfileAnswer::Launch {
+                    launch: ThreadLaunchProfileResponse {
+                        profile,
+                        launch_env: config.launch_env,
+                        unset_env: config.unset_env,
+                        home_path: config.home_path,
+                        server_pool: config.server_pool,
+                        fallback: None,
+                    },
+                },
+            };
+            Box::pin(async move { answer })
+        })
+    });
+
+    let at_once = |predicate: Rc<dyn Fn(&str) -> bool>| -> AsyncPredicate {
+        Rc::new(move |id| {
+            let answer = predicate(id);
+            Box::pin(async move { Ok(answer) })
+        })
+    };
+    let orchestrator = create_orchestrator(OrchestratorOptions {
+        store: orchestrated,
+        ingestion: ingestion.clone(),
+        checkpoints: checkpoints.clone(),
+        liveness,
+        snapshots: snapshots.clone(),
+        adapters: Rc::new(RefCell::new(adapters.iter().map(|(id, adapter)| (*id, adapter.clone() as Rc<dyn AgentAdapter>)).collect())),
+        logger: logger.clone(),
+        host_instance_id: "host-test".to_owned(),
+        adapter_for_ref_id: Rc::new(move |ref_id| known.iter().copied().find(|id| id.as_str() == ref_id)),
+        // Mirrors `main`: the daemon's resolved `home_path` is the authority.
+        resolve_home: {
+            let slot = slot.clone();
+            Rc::new(move |input: ResolveHomeInput| {
+                let launch = late(&slot).and_then(|orchestrator| orchestrator.launch_config(&input.thread_id));
+                let ResolveHomeInput { home: kind, account_id, .. } = input;
+                let path = launch.and_then(|launch| launch.home_path.clone()).unwrap_or_else(|| format!("/tmp/home/{account_id}"));
+                let account_id = (kind == AccountHomeKind::Account).then_some(account_id);
+                Box::pin(async move { Ok(AccountHome { kind, account_id, path }) })
+            })
+        },
+        continuation_enabled: options.continuation_enabled.map(at_once),
+        is_thread_closed: options.is_thread_closed.map(at_once),
+        launch_configs: launch_configs.clone(),
+        fork_handoffs: options.fork_handoffs,
+        clock: Some(clock.clone()),
+        ids: Some(create_test_id_gen()),
+        index: options.index,
+        on_turn_interrupt: options.on_turn_interrupt,
+        session_tools_stale: options.session_tools_stale,
+        auto_compact_limits: options.auto_compact_limits,
+        on_turn_ended: None,
+        on_turn_started: options.on_turn_started,
+        on_thread_deleted: None,
+        launch_profile: Some(launch_profile),
+        secrets: options.secrets,
+        ownership: options.ownership,
+        on_thread_released: options.on_thread_released,
+        stop_foreign_provider_processes: options.stop_foreign_provider_processes,
+    });
+    *slot.borrow_mut() = Some(Rc::downgrade(&orchestrator));
+
+    if options.open_gate != Some(false) {
+        orchestrator.open_gate();
+    }
+
+    TestHost { orchestrator, adapter, adapters, store, ingestion, checkpoints, snapshots, logger, launch_configs, clock, published: Rc::default() }
+}
+
+#[cfg(test)]
+#[path = "harness_test.rs"]
+mod harness_test;

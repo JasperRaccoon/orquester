@@ -92,8 +92,8 @@ pub struct AgentHostServerOptions {
     pub tmp_dir: String,
     /// Collapsed to `~` in any message that leaves the host (§3.1 redaction). Empty: none.
     pub home_dirs: Vec<String>,
-    /// Exact secrets the host injected, masked wherever they surface. Empty: none.
-    pub secret_literals: Vec<String>,
+    /// Exact secrets the host injected, masked wherever they surface. Shared with the host, which adds to it as it hands them out. Empty: none.
+    pub secret_literals: Rc<RefCell<Vec<String>>>,
     /// Confines the optional `cwd` of `POST /providers/:id/refresh` (§4.6.4), which otherwise becomes an arbitrary spawn cwd and readdir root.
     /// `None`: every cwd is taken.
     pub is_allowed_cwd: Option<Rc<dyn Fn(&str) -> bool>>,
@@ -398,7 +398,7 @@ impl AgentHostServer {
 
 impl ServerState {
     fn redact_message(&self, message: &str) -> String {
-        redact_stderr(message, RedactOptions { home_dirs: &self.options.home_dirs, literals: &self.options.secret_literals })
+        redact_stderr(message, RedactOptions { home_dirs: &self.options.home_dirs, literals: &self.options.secret_literals.borrow() })
     }
 
     fn send_error(&self, response: &ServerResponse, error: &Error) -> Result<()> {

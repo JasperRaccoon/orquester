@@ -374,7 +374,7 @@ impl Host {
             socket_path: dir.join("run/agent-host.sock"),
             tmp_dir: dir.join("tmp"),
             home_dirs: vec!["/home/me".into()],
-            secret_literals: vec![],
+            secret_literals: Rc::default(),
             is_allowed_cwd: None,
             started_at: "1970-01-01T00:00:00.000Z".into(),
             pid: Some(4242),
