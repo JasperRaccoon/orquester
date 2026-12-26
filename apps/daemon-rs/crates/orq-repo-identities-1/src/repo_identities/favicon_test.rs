@@ -114,6 +114,22 @@ fn scan_reads_icon_links_tolerantly() {
     assert_eq!(scan_icon_links(html, "https://www.example.com/blog/post"), expected);
 }
 
+/// Not in the TS suite: how `decodeEntities` reads an href, as Node prints it.
+#[test]
+fn scan_decodes_the_entities_of_an_href() {
+    let cases = [
+        ("/a&#38;b&#X26;c&QUOT;d&unknown;e", "/a&b&c%22d&unknown;e"),
+        ("/&#xD83D;&#xDE00;.png", "/%F0%9F%98%80.png"),
+        ("/&#xD83D;.png", "/%EF%BF%BD.png"),
+        ("/&#128512;&#0;&#x110000;", "/%F0%9F%98%80&#0;&#x110000;"),
+        ("/?&constructor;", "/?function%20Object()%20{%20[native%20code]%20}"),
+    ];
+    for (href, expected) in cases {
+        let html = format!(r#"<link rel=icon href="{href}">"#);
+        assert_eq!(urls(&html, "https://example.com/"), [format!("https://example.com{expected}")], "{href}");
+    }
+}
+
 /// scanIconLinks honours <base href>
 #[test]
 fn scan_honours_base_href() {

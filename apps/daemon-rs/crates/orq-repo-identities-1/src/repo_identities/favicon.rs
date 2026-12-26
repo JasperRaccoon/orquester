@@ -436,15 +436,14 @@ fn read_attributes(source: &str) -> IndexMap<String, String> {
 }
 
 fn decode_entities(value: &str) -> String {
-    re!(r"&(#x[0-9a-f]+|#\d+|[a-z]+);", "gi").replace_with(value, |entity| {
+    // UTF-16 units: a character written as two entities, one per half of its pair, is one character here too.
+    let mut units: Vec<u16> = Vec::new();
+    let mut rest = 0;
+    for entity in re!(r"&(#x[0-9a-f]+|#\d+|[a-z]+);", "gi").match_all(value) {
+        units.extend(value[rest..entity.start()].encode_utf16());
+        rest = entity.end();
         let body = entity.str(1);
-        let decoded = if let Some(number) = body.strip_prefix('#') {
-            let code = match number.strip_prefix(['x', 'X']) {
-                Some(hex) => rt::num::parse_int(hex, 16),
-                None => rt::num::parse_int(number, 10),
-            };
-            if code > 0.0 && code <= f64::from(0x10_ffff) { str16::from_code_point(code as u32) } else { None }
-        } else {
+        let Some(number) = body.strip_prefix('#') else {
             let named = match body.to_ascii_lowercase().as_str() {
                 "amp" => "&",
                 "quot" => "\"",
@@ -452,12 +451,27 @@ fn decode_entities(value: &str) -> String {
                 "lt" => "<",
                 "gt" => ">",
                 "nbsp" => " ",
+                // TS looks the name up in a plain object, which inherits this one.
+                "constructor" => "function Object() { [native code] }",
                 _ => entity.text(),
             };
-            Some(named.to_owned())
+            units.extend(named.encode_utf16());
+            continue;
         };
-        decoded.unwrap_or_else(|| entity.text().to_owned())
-    })
+        let code = match number.strip_prefix(['x', 'X']) {
+            Some(hex) => rt::num::parse_int(hex, 16),
+            None => rt::num::parse_int(number, 10),
+        };
+        if !(code > 0.0 && code <= f64::from(0x10_ffff)) {
+            units.extend(entity.text().encode_utf16());
+        } else if let Some(character) = char::from_u32(code as u32) {
+            units.extend_from_slice(character.encode_utf16(&mut [0; 2]));
+        } else {
+            units.push(code as u16);
+        }
+    }
+    units.extend(value[rest..].encode_utf16());
+    str16::from_units(&units)
 }
 
 // data: URLs
