@@ -14,6 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
 use std::io;
 use std::ops::Deref;
+use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::rc::{Rc, Weak};
 use std::task::Poll;
 
@@ -232,6 +233,18 @@ impl Socket {
     /// A socket over an open connection. It starts reading into its buffer at once, as Node's do.
     pub fn from_stream(stream: impl Into<Stream>, options: SocketOptions) -> Socket {
         Self::build(Some(stream.into()), options)
+    }
+    /// `new net.Socket({ fd })`: a connected stream socket this process was started with, as [`Stdio::Pipe`](crate::process::Stdio)
+    /// gives a child. It owns `fd` from here on. `EBADF` when nothing is open there.
+    pub fn from_fd(fd: RawFd, options: SocketOptions) -> Result<Socket> {
+        // SAFETY: only reads the descriptor's flags; it fails with EBADF when `fd` is not open.
+        if unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
+            return Err(io_exception(&io::Error::last_os_error(), "open"));
+        }
+        // SAFETY: `fd` is open, and the caller hands it over.
+        let stream = std::os::unix::net::UnixStream::from(unsafe { OwnedFd::from_raw_fd(fd) });
+        let stream = stream.set_nonblocking(true).and_then(|()| tokio::net::UnixStream::from_std(stream));
+        Ok(Self::from_stream(stream.map_err(|error| io_exception(&error, "open"))?, options))
     }
     fn build(stream: Option<Stream>, options: SocketOptions) -> Socket {
         let inner = Rc::new(Inner::default());

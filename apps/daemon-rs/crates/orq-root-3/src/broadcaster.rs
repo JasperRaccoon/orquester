@@ -1,4 +1,5 @@
 //! Port of apps/daemon/src/broadcaster.ts
+use orq_api_5::api_pkg::EventMessage;
 use rt::json::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -42,17 +43,37 @@ impl Broadcaster {
 
     /// Adds a client; adding the same `Rc` again changes nothing.
     pub fn add(&self, sink: Rc<dyn Sink>) {
-        todo!("{}", Rc::strong_count(&sink))
+        let mut sinks = self.sinks.borrow_mut();
+        if !sinks.iter().any(|known| Rc::ptr_eq(known, &sink)) {
+            sinks.push(sink);
+        }
     }
 
     /// Removes the client added with this very `Rc`.
     pub fn remove(&self, sink: &Rc<dyn Sink>) {
-        todo!("{}", Rc::strong_count(sink))
+        self.sinks.borrow_mut().retain(|known| !Rc::ptr_eq(known, sink));
     }
 
     /// Sends an `EventMessage` (a new id, stamped now) to every client, in the order they were added.
     pub fn publish(&self, channel: &str, r#type: &str, payload: Value) {
-        todo!("{channel} {type} {payload}")
+        let event = EventMessage {
+            id: rt::crypto::random_uuid(),
+            channel: channel.to_owned(),
+            r#type: r#type.to_owned(),
+            created_at: rt::date::now_iso(),
+            payload,
+        };
+        let data = rt::json::stringify(&event);
+        // As a JS Set iterates: a sink removed meanwhile is not called, one added meanwhile is.
+        let mut called: Vec<Rc<dyn Sink>> = Vec::new();
+        loop {
+            let next = self.sinks.borrow().iter().find(|sink| !called.iter().any(|done| Rc::ptr_eq(done, sink))).cloned();
+            let Some(sink) = next else { return };
+            called.push(sink.clone());
+            if sink.send(&data).is_err() {
+                self.remove(&sink);
+            }
+        }
     }
 }
 

@@ -9,8 +9,8 @@
 //! Growing log files use byte-aware windows in `log_reader.rs`.
 use indexmap::IndexMap;
 use orq_workflows_1::workflows::contracts::Redactor;
-use rt::Regex;
-use rt::json::Value;
+use rt::json::{Map, Value};
+use rt::{buffer, sort, str16};
 use std::rc::Rc;
 
 /// Values shorter than this (UTF-16 units) are never redacted (spec §5.7).
@@ -42,19 +42,47 @@ pub fn secret_placeholder(name: &str) -> String {
 
 /// `createRedactor`'s object.
 struct ValueRedactor {
-    /// value → name; the first name (sorted) wins for a value shared by two secrets.
-    by_value: IndexMap<String, String>,
-    /// Every value, the longest first; `None` with nothing to redact.
-    pattern: Option<Regex>,
+    /// `(value, name)`, the longest value first; the first name (sorted) wins for a value shared by two secrets. TS also builds a
+    /// `RegExp` of the values: its matches are the byte search's.
+    values: Vec<(String, String)>,
     max_secret_bytes: usize,
+}
+
+impl ValueRedactor {
+    fn deep(&self, value: Value, depth: usize) -> Value {
+        match value {
+            Value::String(text) => Value::String(self.text(&text)),
+            value if depth > 256 => value,
+            Value::Array(items) => items.into_iter().map(|item| self.deep(item, depth + 1)).collect(),
+            Value::Object(fields) => {
+                let mut out = Map::new();
+                for (key, item) in fields {
+                    // `out["__proto__"] = …` sets no key in JS.
+                    if key != "__proto__" {
+                        out.insert(key, self.deep(item, depth + 1));
+                    }
+                }
+                Value::Object(out)
+            }
+            value => value,
+        }
+    }
 }
 
 impl Redactor for ValueRedactor {
     fn text(&self, value: &str) -> String {
-        todo!("{}", value.len())
+        let mut out = String::new();
+        let mut at = 0;
+        for found in self.byte_matches(value.as_bytes()) {
+            out.push_str(value.get(at..found.start).unwrap_or(""));
+            out.push_str(&secret_placeholder(&found.name));
+            at = found.end;
+        }
+        out.push_str(value.get(at..).unwrap_or(""));
+        out
     }
     fn value(&self, value: Value) -> Value {
-        todo!("{}", value.is_null())
+        if self.values.is_empty() { value } else { self.deep(value, 0) }
     }
 }
 impl SecretRedactor for ValueRedactor {
@@ -62,21 +90,74 @@ impl SecretRedactor for ValueRedactor {
         self.max_secret_bytes
     }
     fn matches(&self, text: &str) -> Vec<SecretMatch> {
-        todo!("{}", text.len())
+        self.byte_matches(text.as_bytes())
+            .into_iter()
+            .map(|found| SecretMatch { start: str16::unit_index(text, found.start), end: str16::unit_index(text, found.end), name: found.name })
+            .collect()
     }
     fn byte_matches(&self, bytes: &[u8]) -> Vec<SecretMatch> {
-        todo!("{}", bytes.len())
+        if self.values.is_empty() || bytes.len() < MIN_REDACTED_SECRET_LENGTH {
+            return Vec::new();
+        }
+        let mut all: Vec<(usize, usize, &String)> = Vec::new();
+        for (value, name) in &self.values {
+            let mut from = 0;
+            while let Some(at) = buffer::index_of(bytes, value.as_bytes(), from) {
+                all.push((at, at + value.len(), name));
+                from = at + 1;
+            }
+        }
+        // Leftmost first, the longest at a position (the regex's own choice), then non-overlapping.
+        all.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+        let mut picked = Vec::new();
+        let mut last_end = 0;
+        for (start, end, name) in all {
+            if start >= last_end {
+                picked.push(SecretMatch { start, end, name: name.clone() });
+                last_end = end;
+            }
+        }
+        picked
     }
 }
 
 /// A redactor of `secrets` (name → value).
 pub fn create_redactor(secrets: &IndexMap<String, String>) -> Rc<dyn SecretRedactor> {
-    let redactor: ValueRedactor = todo!("{}", secrets.len());
-    Rc::new(redactor)
+    let mut names: Vec<&String> = secrets.keys().collect();
+    sort::sort(&mut names);
+    let mut by_value: IndexMap<&String, &String> = IndexMap::new();
+    for name in names {
+        let Some(value) = secrets.get(name).filter(|value| str16::len(value) >= MIN_REDACTED_SECRET_LENGTH) else { continue };
+        by_value.entry(value).or_insert(name);
+    }
+    let mut values: Vec<(String, String)> = by_value.into_iter().map(|(value, name)| (value.clone(), name.clone())).collect();
+    sort::sort_by(&mut values, |(a, _), (b, _)| str16::len(b).cmp(&str16::len(a)).then_with(|| str16::compare(a, b)));
+    let max_secret_bytes = values.iter().map(|(value, _)| value.len()).max().unwrap_or(0);
+    Rc::new(ValueRedactor { values, max_secret_bytes })
 }
 
 /// Every secret value in a context value replaced by its placeholder, in strings and in object keys, since `{{ trigger }}` renders
 /// keys too.
 pub fn redact_context_value(value: Value, redactor: &dyn SecretRedactor) -> Value {
-    todo!("{} {}", value.is_null(), redactor.max_secret_bytes())
+    redact_context(value, redactor, 0)
 }
+
+fn redact_context(value: Value, redactor: &dyn SecretRedactor, depth: usize) -> Value {
+    match value {
+        Value::String(text) => Value::String(redactor.text(&text)),
+        value if depth > 256 => value,
+        Value::Array(items) => items.into_iter().map(|item| redact_context(item, redactor, depth + 1)).collect(),
+        Value::Object(fields) => {
+            let mut out = Map::new();
+            for (key, item) in fields {
+                out.insert(redactor.text(&key), redact_context(item, redactor, depth + 1));
+            }
+            Value::Object(out)
+        }
+        value => value,
+    }
+}
+
+#[cfg(test)]
+#[path = "redact_test.rs"]
+mod redact_test;

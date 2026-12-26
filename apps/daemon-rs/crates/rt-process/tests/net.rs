@@ -330,6 +330,20 @@ fn every_address_by_default_and_by_name() {
     });
 }
 
+/// `new net.Socket({ fd })`: the end of a connection this process was handed.
+#[test]
+fn a_socket_from_a_descriptor() {
+    run_test(false, async {
+        use std::os::fd::IntoRawFd;
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let open = |end: std::os::unix::net::UnixStream| Socket::from_fd(end.into_raw_fd(), SocketOptions::default()).unwrap();
+        let (ours, theirs) = (open(ours), open(theirs));
+        ours.end_with("ping");
+        assert_eq!(theirs.collect_text().await.unwrap(), "ping");
+        assert_eq!(Socket::from_fd(i32::MAX, SocketOptions::default()).err().unwrap().code(), Some("EBADF"));
+    });
+}
+
 #[test]
 fn ip_vectors() {
     let g: Value = serde_json::from_str(include_str!("golden/ip.json")).unwrap();

@@ -1,8 +1,14 @@
 //! Port of apps/daemon/src/speech/models.ts
 use orq_api_5::api_pkg::SpeechModel;
-use rt::ErrorClass;
 use rt::abort::AbortSignal;
+use rt::crypto::sha256;
+use rt::fetch::RequestInit;
+use rt::fs::{MkdirOptions, ReadStreamOptions, RmOptions, WriteStreamOptions};
+use rt::stream::{PipelineOptions, Readable, Writable, generator, pipeline_with};
+use rt::{Error, ErrorClass, Result, fs, path};
+use futures::StreamExt;
 use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// A pinned GGUF artifact.
@@ -71,8 +77,99 @@ pub struct SpeechFiles {
 /// Download progress, 0 to 100, each whole percent once.
 pub type SpeechProgress = Rc<dyn Fn(f64)>;
 
+struct Download<'a> {
+    dir: &'a str,
+    signal: &'a AbortSignal,
+    download: bool,
+    progress: SpeechProgress,
+    total: i64,
+    received: Rc<Cell<i64>>,
+    last_percent: Rc<Cell<i64>>,
+}
+impl Download<'_> {
+    fn options(&self) -> PipelineOptions {
+        PipelineOptions { signal: Some(self.signal.clone()), ..PipelineOptions::default() }
+    }
+    async fn ensure(&self, file: &'static ModelFile) -> Result<String> {
+        let path = path::join(&[self.dir, file.filename]);
+        let valid_size = fs::stat(&path).await.is_ok_and(|stat| stat.size == file.size);
+        if valid_size {
+            let hash = Rc::new(RefCell::new(sha256()));
+            let into = hash.clone();
+            let sink = Writable::sink(move |chunk| into.borrow_mut().push(chunk));
+            pipeline_with(&[&fs::create_read_stream(&path, ReadStreamOptions::default()), &sink], self.options()).await?;
+            if hash.replace(sha256()).digest_hex() == file.sha256 {
+                self.received.set(self.received.get() + file.size);
+                return Ok(path);
+            }
+        }
+        if !self.download {
+            return Err(ModelMissing.into());
+        }
+        fs::mkdir(self.dir, MkdirOptions::new().recursive(true).mode(0o700)).await?;
+        let temp = format!("{path}.{}.part", rt::crypto::random_uuid());
+        let fetched = self.fetch(file, &temp, &path).await;
+        fs::rm(&temp, RmOptions::FORCE).await?;
+        fetched.map(|()| path)
+    }
+    async fn fetch(&self, file: &'static ModelFile, temp: &str, path: &str) -> Result<()> {
+        let url = format!("https://huggingface.co/{}/resolve/{}/{}", file.id, file.revision, file.filename);
+        let response = rt::fetch(url, RequestInit { signal: Some(self.signal.clone()), ..RequestInit::default() }).await?;
+        let body = match response.body() {
+            Some(body) if response.ok() => body,
+            body => {
+                if let Some(body) = body {
+                    body.cancel(None).await?;
+                }
+                return Err(Error::new("Speech model download failed."));
+            }
+        };
+        let (total, received, last_percent, progress) = (self.total, self.received.clone(), self.last_percent.clone(), self.progress.clone());
+        let verified = generator(move |out| async move {
+            let mut hash = sha256();
+            let mut size = 0;
+            let mut chunks = body.iter();
+            while let Some(chunk) = chunks.next().await {
+                let chunk = chunk?;
+                size += chunk.len() as i64;
+                if size > file.size {
+                    return Err(Error::new("Oversized speech model."));
+                }
+                hash.push(&chunk);
+                let percent = (received.get() + size) * 100 / total;
+                if percent != last_percent.replace(percent) {
+                    progress(percent as f64);
+                }
+                out.put(chunk).await;
+            }
+            if size != file.size || hash.digest_hex() != file.sha256 {
+                return Err(Error::new("Invalid speech model."));
+            }
+            received.set(received.get() + size);
+            Ok(())
+        });
+        let target = fs::create_write_stream(temp, WriteStreamOptions { flags: Some("wx"), mode: Some(0o600), ..WriteStreamOptions::default() });
+        pipeline_with(&[&Readable::from_stream(verified), &target], self.options()).await?;
+        fs::rename(temp, path).await
+    }
+}
+
 /// The model's files in `dir`, each checked by size and hash. A missing or wrong one is [`ModelMissing`] unless `download`: then it
 /// is fetched to a temporary file beside it, and moved into place once verified.
 pub async fn speech_files(dir: &str, model: SpeechModel, signal: &AbortSignal, download: bool, progress: SpeechProgress) -> rt::Result<SpeechFiles> {
-    todo!("{dir} {model} {signal:?} {download} {}", Rc::strong_count(&progress))
+    let file = model_file(model);
+    let files = Download {
+        dir,
+        signal,
+        download,
+        progress,
+        total: file.size + VAD.size,
+        received: Rc::default(),
+        last_percent: Rc::new(Cell::new(-1)),
+    };
+    Ok(SpeechFiles { path: files.ensure(file).await?, vad_path: files.ensure(&VAD).await? })
 }
+
+#[cfg(test)]
+#[path = "models_test.rs"]
+mod models_test;
