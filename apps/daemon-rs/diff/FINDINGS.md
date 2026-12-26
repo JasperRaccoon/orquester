@@ -1,6 +1,6 @@
 # Differences between the TypeScript and the Rust daemon
 
-Written by `node findings.mjs` from one run of every scenario, `ts` (expected) against `rs` (got). Of 65 scenarios 64 are the same, 1 differ in nothing but the order of JSON keys, 0 in more.
+Written by `node findings.mjs` from one run of every scenario, `ts` (expected) against `rs` (got). Of 65 scenarios 61 are the same, 4 differ in nothing but the order of JSON keys, 0 in more.
 Rust binary of 2026-12-26T18:38:29.352Z, built from the working tree at a5b3887b8. A finding is one likely cause and lists the steps it shows in; reproduce it with `node run.mjs --only <scenario>`. The causes are in `findings-notes.mjs`.
 
 | crate | timing | key order |
@@ -8,7 +8,10 @@ Rust binary of 2026-12-26T18:38:29.352Z, built from the working tree at a5b3887b
 | orq-agent-host-store-1 | 1 |  |
 | orq-desktops-1 | 1 |  |
 | orq-agent-chat-6 |  | 1 |
-| **all** | 2 | 1 |
+| orq-boxes-lends-1 |  | 1 |
+| orq-desktops-automation-1 |  | 1 |
+| orq-session-profiles-2 |  | 1 |
+| **all** | 2 | 4 |
 
 ## orq-agent-host-store-1
 
@@ -39,3 +42,6 @@ The keys and values are the same, their order is not: TypeScript writes the orde
 | crate | object | made in | expected | got | steps |
 | --- | --- | --- | --- | --- | ---: |
 | orq-agent-chat-6 | a posted message in agent-reply-outbox.json (`messageId` comes last) | `agent-chat/replies.ts` | `commandId,seq,at,inputHash,messageId` | `commandId,seq,messageId,at,inputHash` | 1 |
+| orq-boxes-lends-1 | an account lent to a machine (`status` and `statusMessage` come before `tokenExpiresAt`) | `boxes/lends/service.ts` | `id,accountId,agent,label,threadId,purposeNote,createdAt,expiresAt,status,statusMessage,tokenExpiresAt,home,boxId` | `id,accountId,agent,label,threadId,purposeNote,createdAt,expiresAt,tokenExpiresAt,status,statusMessage,home,boxId` | 2 |
+| orq-desktops-automation-1 | an entry of a desktop's action log (`id` and `at` come last; in answers and in `desktop.action`) | `desktops/action-log.ts` | `actor,kind,summary,screenshotId,ok,id,at` | `id,at,actor,kind,summary,screenshotId,ok` | 24 |
+| orq-session-profiles-2 | an item imported into an Agent Profile (`kind`, `name` and `description` come last; in profile.json) | `session-profiles/imports.ts` | `id,enabled,agents,createdAt,updatedAt,kind,name,description` | `id,name,enabled,agents,description,createdAt,updatedAt,kind` | 1 |
