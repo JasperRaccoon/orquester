@@ -2,8 +2,8 @@
 //!
 //! The project routes and the plugin's routes, through the real fastify handlers with a box service over fakes. The fake hub never connects a
 //! box here: setup stops at `connect`, which is all these routes need (the lifecycle tests run setup to the end).
-use crate::boxes_remote_fs_routes_test::NoBrowsers;
-use crate::desktops_http_routes_test::Desktops;
+use crate::boxes::remote::fs::routes_test::NoBrowsers;
+use crate::desktops::http_routes_test::Desktops;
 use crate::support::{FakeSessions, LOCAL, resolved, server};
 use async_trait::async_trait;
 use fastify::{Fastify, Inject, InjectResponse};

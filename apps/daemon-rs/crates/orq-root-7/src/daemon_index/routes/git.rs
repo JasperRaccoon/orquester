@@ -154,9 +154,12 @@ async fn diff(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<
 /// Commit log (newest first), paged by skip/limit.
 async fn log(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
     let query = request.query();
-    let count = |name: &str| json::non_empty(query.get(name)).map(|value| num::parse_int(value, 10)).filter(|value| !value.is_nan()).map(|value| value as i64);
-    let options = GitLogOptions { skip: count("skip"), limit: count("limit") };
-    read(&ctx, &request, &reply, |git, cwd| async move { git.log(&cwd, options).await }).await
+    let count = |name: &str| json::non_empty(query.get(name)).map(|value| num::parse_int(value, 10));
+    let (skip, limit) = (count("skip"), count("limit").filter(|limit| !limit.is_nan()));
+    // `--skip=NaN` is no page: git refuses it, and a refused log is an empty one.
+    let no_page = skip.is_some_and(f64::is_nan);
+    let options = GitLogOptions { skip: skip.map(|skip| skip as i64), limit: limit.map(|limit| limit as i64) };
+    read(&ctx, &request, &reply, |git, cwd| async move { if no_page { Ok(Vec::new()) } else { git.log(&cwd, options).await } }).await
 }
 
 /// Full detail (metadata + per-file stats) for a single commit.

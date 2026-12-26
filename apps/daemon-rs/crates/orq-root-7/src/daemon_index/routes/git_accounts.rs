@@ -1,13 +1,16 @@
 //! Connected git accounts. Allowed over remote HTTP, unlike the daemon config: no response ever returns a private key or a token, so an
 //! authenticated client can create and bind accounts but cannot exfiltrate key material.
-use super::{body, end, on, refuse, text};
+use super::{body, end, given, on, refuse, text};
 use crate::daemon_index::server::ServerContext;
 use crate::daemon_index::services::{GitAccounts, present};
 use crate::daemon_index::workspaces_meta::read_workspaces_meta;
 use fastify::{Payload, Reply, Request};
+use orq_providers_1::providers::provider_for;
 use orq_root_5::account_error::AccountError;
+use rt::json::Value;
 use rt::{Result, json};
 use serde::Serialize;
+use serde_json::Map;
 use std::rc::Rc;
 
 /// The `/api/accounts` routes.
@@ -53,7 +56,17 @@ fn settle<T: Serialize>(reply: &Reply, result: Result<T>) -> Result<Payload> {
 }
 
 async fn add(ctx: Rc<ServerContext>, request: Request, reply: Reply) -> Result<Payload> {
-    let added = async { accounts(&ctx, "add")?.add(json::from_value(body(&request))?).await };
+    let body = body(&request);
+    let added = async {
+        // An unknown provider is refused by its name, before anything else is looked at.
+        if let Some(provider) = given(&body, "provider") {
+            provider_for(&json::string(provider))?;
+        }
+        // An odd field is as good as absent: the service refuses the account by the first one it misses.
+        let words = body.as_object().into_iter().flatten().filter(|(_, value)| value.is_string());
+        let words: Map<String, Value> = words.map(|(name, value)| (name.clone(), value.clone())).collect();
+        accounts(&ctx, "add")?.add(json::from_value(Value::Object(words))?).await
+    };
     settle(&reply, added.await)
 }
 

@@ -2,7 +2,7 @@
 //!
 //! Every /api/fs route for a path inside a box project, through `create_server` (inject only, nothing listens). The project's host stub stays
 //! EMPTY: every file lives on the "box disk" (`box_disk_connection`), so an answer can only have come through the box link.
-use crate::desktops_http_routes_test::Desktops;
+use crate::desktops::http_routes_test::Desktops;
 use crate::support::{FakeSessions, LOCAL, call, q, resolved, send, server};
 use async_trait::async_trait;
 use fastify::{Fastify, Inject, InjectResponse};

@@ -98,7 +98,7 @@ fn register_todos(ctx: &Rc<ServerContext>) {
             let body = body(&request);
             let update = async {
                 let patch = TodoPatch { name: todo_text(&body, "name")?, body: todo_text(&body, "body")? };
-                present(&ctx.services.todos, "update")?.update(&request.param("id"), patch).await
+                present(&ctx.services.todos, "update")?.update(request.param("id"), patch).await
             };
             match update.await {
                 Ok(record) => answer(&record),
@@ -110,7 +110,7 @@ fn register_todos(ctx: &Rc<ServerContext>) {
     app.delete(
         "/api/todos/:id",
         on(ctx, |ctx, request, reply| async move {
-            let delete = async { present(&ctx.services.todos, "delete")?.delete(&request.param("id")).await };
+            let delete = async { present(&ctx.services.todos, "delete")?.delete(request.param("id")).await };
             match delete.await {
                 Ok(()) => end(&reply, 204),
                 Err(error) => todo_error(&reply, &error),
