@@ -949,9 +949,9 @@ impl Default for AccountPolicy {
 
 /// An account policy stored outside a workflow definition (the Knowledge Graph plugin's settings), read field by field so a
 /// value another build wrote never makes it unreadable: a field that does not parse reads as absent, `accounts` and `scoped`
-/// items that do not parse are left out, unknown keys are kept. `None` when `value` is not an object. An error where TS's
-/// last `accountPolicySchema.parse` throws.
-pub fn read_account_policy(value: Option<&Value>) -> rt::Result<Option<AccountPolicy>> {
+/// items that do not parse are left out, unknown keys are kept. `None` when `value` is not an object. (Every field was
+/// checked by then, so TS's last `parse` never throws.)
+pub fn read_account_policy(value: Option<&Value>) -> Option<AccountPolicy> {
     todo!()
 }
 

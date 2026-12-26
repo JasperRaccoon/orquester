@@ -1347,6 +1347,7 @@ dependencies = [
 name = "orq-adapter-codex-2"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-adapter-codex-1",
  "rt",
  "serde",
