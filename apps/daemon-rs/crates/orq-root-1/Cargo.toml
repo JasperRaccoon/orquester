@@ -7,6 +7,7 @@ edition.workspace = true
 rt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+indexmap.workspace = true
 orq-api-5.workspace = true
 orq-config-3.workspace = true
 

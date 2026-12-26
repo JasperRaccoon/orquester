@@ -3493,6 +3493,7 @@ dependencies = [
 name = "orq-root-1"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-api-5",
  "orq-config-3",
  "rt",
