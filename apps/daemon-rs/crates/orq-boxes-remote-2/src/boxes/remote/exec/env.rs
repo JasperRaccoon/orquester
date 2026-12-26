@@ -16,7 +16,10 @@
 //!   the box's own PATH and the `--require` files as the whole of `NODE_OPTIONS`.
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{BoxOs, BoxSysInfo};
+use crate::boxes::remote::exec::run::{BoxRunOptions, run_in_box};
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxToolingProvisioner, SessionToolingContribution};
+use orq_config_3::config_pkg::append_node_require_option;
+use rt::events::Subscription;
 use rt::{Promise, Result};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -39,7 +42,54 @@ thread_local! {
 /// `orq-agent`'s own PATH in the box, read once per connection, by identity (and again after it reconnects: an updated `orq-agent`
 /// may have started with another PATH). A failed read is not kept.
 pub fn box_base_path(connection: &Rc<dyn BoxConnection>) -> Promise<Result<String>> {
-    todo!()
+    let cached = BASE_PATHS.with_borrow(|paths| paths.iter().find(|entry| is_link(&entry.connection, connection)).map(|entry| entry.path.clone()));
+    if let Some(cached) = cached {
+        return cached;
+    }
+    let (reading, link) = (connection.clone(), Rc::downgrade(connection));
+    let pending = rt::spawn(async move {
+        let options = BoxRunOptions { timeout: Some(15_000), ..Default::default() };
+        let read = if reading.sys().os == BoxOs::Win32 {
+            run_in_box(&*reading, "powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", "[Console]::Out.Write($env:Path)"], options).await
+        } else {
+            run_in_box(&*reading, "/bin/sh", &["-c", "printf %s \"$PATH\""], options).await
+        };
+        if read.is_err() {
+            forget_base_path(&link, None);
+        }
+        read.map(|read| read.stdout)
+    });
+    if matches!(pending.peek(), Some(Err(_))) {
+        return pending;
+    }
+    BASE_PATHS.with_borrow_mut(|paths| {
+        paths.retain(|entry| entry.connection.strong_count() > 0);
+        paths.push(BasePath { connection: Rc::downgrade(connection), path: pending.clone() });
+    });
+    let listening: Rc<RefCell<Option<Subscription>>> = Rc::default();
+    let (link, read, own) = (Rc::downgrade(connection), pending.clone(), listening.clone());
+    let subscription = connection.on_status(Rc::new(move |connected| {
+        if !connected {
+            return;
+        }
+        if let Some(subscription) = own.take() {
+            subscription.off();
+        }
+        forget_base_path(&link, Some(&read));
+    }));
+    listening.replace(Some(subscription));
+    pending
+}
+
+fn is_link(link: &Weak<dyn BoxConnection>, connection: &Rc<dyn BoxConnection>) -> bool {
+    std::ptr::addr_eq(link.as_ptr(), Rc::as_ptr(connection))
+}
+
+/// `base_paths.delete(connection)`; only that `read` of it when one is given.
+fn forget_base_path(connection: &Weak<dyn BoxConnection>, read: Option<&Promise<Result<String>>>) {
+    BASE_PATHS.with_borrow_mut(|paths| {
+        paths.retain(|entry| !std::ptr::addr_eq(entry.connection.as_ptr(), connection.as_ptr()) || read.is_some_and(|read| !entry.path.ptr_eq(read)));
+    });
 }
 
 /// An empty contribution: what a box gets when no tooling plugin applies.
@@ -53,5 +103,25 @@ pub fn tooling_for(tooling: Option<&dyn BoxToolingProvisioner>, box_id: &str) ->
 /// Env for a tooling contribution in this box: its vars, PATH with its entries first (when there are any), and `NODE_OPTIONS` made
 /// of its `--require` files only. Without `--require` files `NODE_OPTIONS` is left to the box.
 pub async fn box_tooling_env(connection: &Rc<dyn BoxConnection>, contribution: &SessionToolingContribution) -> Result<IndexMap<String, String>> {
-    todo!()
+    let mut env = contribution.env.clone();
+    let sys = connection.sys();
+    if !contribution.path_prepend.is_empty() {
+        let separator = if sys.os == BoxOs::Win32 { ";" } else { ":" };
+        let base = box_base_path(connection).await?;
+        let mut entries: Vec<&str> = contribution.path_prepend.iter().map(String::as_str).collect();
+        if !base.is_empty() {
+            entries.push(&base);
+        }
+        env.insert(path_variable(&sys).to_owned(), entries.join(separator));
+    }
+    if !contribution.node_require.is_empty() {
+        let mut options: Option<String> = None;
+        for file in &contribution.node_require {
+            options = Some(append_node_require_option(options.as_deref(), file));
+        }
+        if let Some(options) = options {
+            env.insert("NODE_OPTIONS".to_owned(), options);
+        }
+    }
+    Ok(env)
 }

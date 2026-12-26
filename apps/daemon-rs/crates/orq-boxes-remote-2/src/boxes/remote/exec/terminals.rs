@@ -19,23 +19,44 @@
 //!
 //! [`BoxAwareSessionManager`] routes the `ISessionManager` surface between the host backend (tmux or direct PTY, untouched) and
 //! [`BoxTerminalManager`].
+use super::env::{box_tooling_env, tooling_for};
+use super::run::{BoxRunOptions, run_in_box, wait_spawned};
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
-use orq_api_5::api_pkg::{AgentEventRequest, BoxSysInfo, CreateSessionRequest, RegistryEntry, SessionActivity, SessionSummary};
-use orq_boxes_1::boxes::contracts::{BoxHub, BoxProcess, BoxRegistry, BoxToolingProvisioner};
-use orq_config_3::config_pkg::SessionRecord;
+use orq_api_5::api_pkg::{
+    AgentEventRequest, BoxDetachSpec, BoxNoParams, BoxOs, BoxProcReleaseParams, BoxPtySpec, BoxSysInfo, CreateSessionRequest, RegistryEntry, RegistryKind,
+    SessionActivity, SessionStatus, SessionSummary, box_methods, host_to_box_path,
+};
+use orq_boxes_1::boxes::contracts::{
+    BoxConnection, BoxConnectionExt, BoxExecOptions, BoxHub, BoxProcess, BoxProcessExt, BoxRegistry, BoxToolingProvisioner, ProjectLocation,
+};
+use orq_config_3::config_pkg::{SessionRecord, SessionRecordKind};
+use orq_root_5::tmux::{CaptureOptions, capture_args, history_limit_args, tmux_name};
 use orq_root_6::ansi_activity::ActivityTracker;
-use orq_root_6::sessions::{ISessionManager, RenameSessionOptions, SessionIndexContributor, SessionLifecycle, SessionRegistry};
+use orq_root_6::sessions::{
+    ISessionManager, RenameSessionOptions, SessionActivityChange, SessionClosed, SessionError, SessionIndexContributor, SessionLifecycle, SessionOutput,
+    SessionRegistry,
+};
 use orq_root_6::terminal_history::TerminalOutputRing;
 use rt::abort::AbortSignal;
 use rt::events::{Emitter, Subscription};
+use rt::fs::{MkdirOptions, WriteFileOptions};
 use rt::json::{Map, Value};
-use rt::{Promise, Result};
+use rt::process::{SIGHUP, SIGKILL};
+use rt::string_decoder::StringDecoder;
+use rt::time::{now_ms, set_timeout};
+use rt::{Deferred, Error, Promise, Result, crypto, date, str16};
+use serde_json::json;
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::cmp::Ordering;
+use std::rc::{Rc, Weak};
 
 /// The private tmux server box terminals use (`tmux -L`), apart from the box user's own.
 pub const BOX_TMUX_SERVER: &str = "orquester";
+/// How long a closed terminal's process gets after SIGHUP before SIGKILL.
+const CLOSE_GRACE_MS: i64 = 5_000;
+/// Recoveries in a row (a reattach that errors again) before a terminal is given up as lost.
+const MAX_RECOVERIES: u32 = 3;
 
 /// One terminal. Identity (`Rc::ptr_eq`) is what TS's `===` compares.
 struct BoxTerminal {
@@ -55,6 +76,18 @@ struct BoxTerminal {
     exit: Emitter<i64>,
     reattaching: Cell<bool>,
     recoveries: Cell<u32>,
+}
+impl BoxTerminal {
+    fn status(&self) -> SessionStatus {
+        self.summary.borrow().status
+    }
+    fn running(&self) -> bool {
+        self.status() == SessionStatus::Running
+    }
+    /// `session.proc === proc`.
+    fn runs(&self, proc: &Weak<dyn BoxProcess>) -> bool {
+        self.proc.borrow().as_ref().is_some_and(|own| std::ptr::addr_eq(Rc::as_ptr(own), proc.as_ptr()))
+    }
 }
 
 /// `logger.warn(message, meta)`.
@@ -99,9 +132,58 @@ pub struct BoxShellCommand {
     pub args: Vec<String>,
 }
 
+/// The pending kills read from `pending_kills_file` (a missing or unreadable file: none).
+fn read_pending_kills(file: Option<&str>) -> IndexMap<String, IndexSet<String>> {
+    let mut out: IndexMap<String, IndexSet<String>> = IndexMap::new();
+    let Some(file) = file.filter(|file| !file.is_empty()) else { return out };
+    let Ok(parsed) = rt::fs::sync::read_file_to_string(file).and_then(|text| rt::json::parse(&text)) else { return out };
+    let Some(kills) = parsed.get("kills").and_then(Value::as_array) else { return out };
+    for entry in kills {
+        let field = |name: &str| entry.get(name).and_then(Value::as_str).filter(|text| !text.is_empty());
+        let (Some(box_id), Some(proc_id)) = (field("boxId"), field("procId")) else { continue };
+        out.entry(box_id.to_owned()).or_default().insert(proc_id.to_owned());
+    }
+    out
+}
+
+/// A terminal's cwd in the box: a host-form path is mapped, a box path (the home default) kept.
+fn box_cwd(connection: &dyn BoxConnection, cwd: &str) -> Result<String> {
+    if cwd.starts_with('/') { host_to_box_path(&connection.paths(), cwd) } else { Ok(cwd.to_owned()) }
+}
+
+/// argv of the tmux client on the terminals' private server.
+fn tmux_args(args: &[&str]) -> Vec<String> {
+    ["-L", BOX_TMUX_SERVER].iter().chain(args).map(|arg| (*arg).to_owned()).collect()
+}
+
+/// Options of a tmux command in the box.
+fn tmux_options() -> BoxRunOptions {
+    BoxRunOptions { timeout: Some(15_000), ..Default::default() }
+}
+
+/// `{ ...meta }` of a log line.
+fn meta<const N: usize>(fields: [(&str, &str); N]) -> Map<String, Value> {
+    fields.into_iter().map(|(name, value)| (name.to_owned(), value.into())).collect()
+}
+
 /// argv of a terminal's process in the box (`sys`: the connection's).
 pub fn box_shell_command(sys: &BoxSysInfo, options: &BoxShellOptions) -> BoxShellCommand {
-    todo!()
+    if sys.tmux {
+        // On a running tmux server a NEW session gets the server's global env plus `-e`, not the client's env, so the launch env goes
+        // in as `-e` too (none of it is secret; SSH_AUTH_SOCK reaches the session through tmux's default `update-environment`). `-A`
+        // attaches instead when the session already exists (a client restarted after `orq-agent` came back). The history limit in
+        // front is the host's (`history_limit_args`).
+        let mut args = tmux_args(&[]);
+        args.extend(history_limit_args());
+        let (cols, rows) = (options.cols.to_string(), options.rows.to_string());
+        args.extend(["new-session", "-A", "-s", &tmux_name(&options.id), "-x", &cols, "-y", &rows, "-c", &options.cwd].map(str::to_owned));
+        for (key, value) in options.env.iter().filter(|(_, value)| !value.contains('\n')) {
+            args.extend(["-e".to_owned(), format!("{key}={value}")]);
+        }
+        return BoxShellCommand { command: "tmux".into(), args };
+    }
+    let login = if sys.os == BoxOs::Win32 { "-NoLogo" } else { "-l" };
+    BoxShellCommand { command: sys.shell.clone(), args: vec![login.to_owned()] }
 }
 
 /// Owns every terminal whose shell runs in a box.
@@ -126,8 +208,135 @@ impl BoxTerminalManager {
     /// Reads the pending kills (blocking) and starts listening to the hub and the registry. Shells owed an end from before a restart,
     /// in boxes already connected, are ended now.
     pub fn new(deps: BoxTerminalDeps) -> Rc<Self> {
-        todo!()
+        let closed_away = read_pending_kills(deps.pending_kills_file.as_deref());
+        let owed: Vec<String> = closed_away.keys().cloned().collect();
+        let this = Rc::new(Self {
+            lifecycle: SessionLifecycle::default(),
+            sessions: RefCell::default(),
+            closed_away: RefCell::new(closed_away),
+            ending: RefCell::default(),
+            save_queue: RefCell::new(Promise::resolved(())),
+            persist: RefCell::new(Rc::new(|| ())),
+            shutting_down: Cell::new(false),
+            unsubscribe: RefCell::default(),
+            deps,
+        });
+        let me = Rc::downgrade(&this);
+        let links = this.deps.hub.on_connection_change(Rc::new(move |box_id, connected| {
+            let Some(this) = me.upgrade() else { return };
+            if connected {
+                let box_id = box_id.to_owned();
+                rt::spawn(async move { this.on_box_connected(&box_id).await }).detach();
+            } else {
+                this.on_box_disconnected(box_id);
+            }
+        }));
+        let me = Rc::downgrade(&this);
+        let records = this.deps.registry.on_change(Rc::new(move |box_id| {
+            if let Some(this) = me.upgrade() {
+                this.on_box_changed(box_id);
+            }
+        }));
+        this.unsubscribe.replace(vec![links, records]);
+        for box_id in owed {
+            if this.connection(&box_id).is_some() {
+                this.end_closed_away_soon(&box_id);
+            }
+        }
+        this
     }
+    /// The box's link, while it is up.
+    fn connection(&self, box_id: &str) -> Option<Rc<dyn BoxConnection>> {
+        self.deps.hub.get(box_id).filter(|connection| connection.connected())
+    }
+    fn warn<const N: usize>(&self, message: &str, fields: [(&str, &str); N]) {
+        if let Some(warn) = &self.deps.logger {
+            warn(message, &meta(fields));
+        }
+    }
+    fn persist_now(&self) {
+        let persist = self.persist.borrow().clone();
+        persist();
+    }
+    fn session(&self, id: &str) -> Option<Rc<BoxTerminal>> {
+        self.sessions.borrow().get(id).cloned()
+    }
+    fn all(&self) -> Vec<Rc<BoxTerminal>> {
+        self.sessions.borrow().values().cloned().collect()
+    }
+    /// `this.sessions.get(session.id) === session`.
+    fn owns(&self, session: &Rc<BoxTerminal>) -> bool {
+        self.sessions.borrow().get(&session.id).is_some_and(|own| Rc::ptr_eq(own, session))
+    }
+
+    /// Remember (or forget) that a closed terminal's shell is still owed an end.
+    fn mark_closed_away(&self, box_id: &str, proc_id: &str, owed: bool) {
+        {
+            let mut closed_away = self.closed_away.borrow_mut();
+            if owed == closed_away.get(box_id).is_some_and(|set| set.contains(proc_id)) {
+                return;
+            }
+            if owed {
+                closed_away.entry(box_id.to_owned()).or_default().insert(proc_id.to_owned());
+            } else if let Some(set) = closed_away.get_mut(box_id) {
+                set.shift_remove(proc_id);
+                if set.is_empty() {
+                    closed_away.shift_remove(box_id);
+                }
+            }
+        }
+        self.save_closed_away();
+    }
+    /// Write the pending kills (atomically, in order); a failed write is logged and the memory copy stays.
+    fn save_closed_away(&self) {
+        let Some(file) = self.deps.pending_kills_file.clone().filter(|file| !file.is_empty()) else { return };
+        let kills: Vec<Value> = self
+            .closed_away
+            .borrow()
+            .iter()
+            .flat_map(|(box_id, proc_ids)| proc_ids.iter().map(move |proc_id| json!({ "boxId": box_id, "procId": proc_id })))
+            .collect();
+        let text = format!("{}\n", rt::json::stringify_pretty(&json!({ "version": 1, "kills": kills }), 2));
+        let (before, logger) = (self.save_queue.borrow().clone(), self.deps.logger.clone());
+        let saving = rt::spawn(async move {
+            before.await;
+            let saved: Result<()> = async {
+                rt::fs::mkdir(&rt::path::dirname(&file), MkdirOptions::RECURSIVE.mode(0o700)).await?;
+                let tmp = format!("{file}.{}.{}.tmp", rt::process::pid(), crypto::random_uuid());
+                rt::fs::write_file_with(&tmp, text, WriteFileOptions::new().mode(0o600)).await?;
+                rt::fs::rename(&tmp, &file).await
+            }
+            .await;
+            if let (Err(error), Some(warn)) = (saved, logger) {
+                warn("box terminal pending kills could not be saved", &meta([("error", error.message())]));
+            }
+        });
+        self.save_queue.replace(saving);
+    }
+    /// `void this.endClosedAway(boxId)`.
+    fn end_closed_away_soon(self: &Rc<Self>, box_id: &str) {
+        let (this, box_id) = (self.clone(), box_id.to_owned());
+        rt::spawn(async move { this.end_closed_away(&box_id).await }).detach();
+    }
+    /// End the shells of a box's terminals closed while it was away; each is forgotten once ended.
+    async fn end_closed_away(self: &Rc<Self>, box_id: &str) {
+        let away: Option<Vec<String>> = self.closed_away.borrow().get(box_id).map(|away| away.iter().cloned().collect());
+        let (Some(away), Some(connection)) = (away, self.connection(box_id)) else { return };
+        rt::promise::all_settled(away.into_iter().map(|proc_id| {
+            let (this, connection, box_id) = (self.clone(), connection.clone(), box_id.to_owned());
+            async move {
+                if !this.ending.borrow_mut().insert(proc_id.clone()) {
+                    return;
+                }
+                if this.terminate(&connection, &proc_id, None).await {
+                    this.mark_closed_away(&box_id, &proc_id, false);
+                }
+                this.ending.borrow_mut().shift_remove(&proc_id);
+            }
+        }))
+        .await;
+    }
+
     /// Pending kills, for tests and status: box id → procIds.
     pub fn pending_kills(&self) -> IndexMap<String, Vec<String>> {
         self.closed_away.borrow().iter().map(|(box_id, proc_ids)| (box_id.clone(), proc_ids.iter().cloned().collect())).collect()
@@ -150,74 +359,611 @@ impl BoxTerminalManager {
     }
     /// The box a create request targets: its explicit `boxId`, else its project's box; `None` = this host.
     pub fn target_box(&self, req: &CreateSessionRequest) -> Option<String> {
-        todo!()
+        if let Some(box_id) = req.box_id.as_ref().filter(|box_id| !box_id.is_empty()) {
+            return Some(box_id.clone());
+        }
+        let path = [&req.project_path, &req.cwd].into_iter().flatten().find(|path| !path.is_empty())?;
+        match self.deps.registry.locate(path) {
+            ProjectLocation::Box { box_id, .. } => Some(box_id),
+            ProjectLocation::Host => None,
+        }
     }
     /// Open a shell in the box. `entry`: the request's registry entry, `None` when there is none. Every failure is a `SessionError`.
     pub async fn create(self: &Rc<Self>, req: &CreateSessionRequest, entry: Option<&RegistryEntry>, order: i64, box_id: &str) -> Result<SessionSummary> {
-        todo!()
+        let Some(record) = self.deps.registry.get(box_id) else {
+            return Err(SessionError::new(format!("There is no box \"{box_id}\".")).into());
+        };
+        if record.state == "destroyed" {
+            return Err(SessionError::new("This box was destroyed; it has no terminal to open.").into());
+        }
+        let Some(entry) = entry.filter(|entry| entry.enabled) else {
+            return Err(SessionError::new(format!("Registry entry \"{}\" is not available.", req.ref_id)).into());
+        };
+        if entry.kind != RegistryKind::Shell {
+            return Err(SessionError::new(format!(
+                "{} can't run in a box. Box projects offer plain shells and agent chats; terminal agents, IDEs and other launchers run on this host only.",
+                entry.name
+            ))
+            .into());
+        }
+        let Some(connection) = self.connection(box_id) else {
+            return Err(SessionError::new("The box is not connected right now. Try again once it is back.").into());
+        };
+
+        let id = crypto::random_uuid();
+        let text = |field: &Option<String>| field.clone().filter(|text| !text.is_empty());
+        let home = connection.sys().home.clone();
+        // An explicit box (a temporary box's "Watch") starts in the box user's home; a project terminal in its project, as on the host.
+        let start = if text(&req.box_id).is_some() { Some(home.clone()).filter(|home| !home.is_empty()) } else { text(&req.project_path) };
+        let summary = SessionSummary {
+            id: id.clone(),
+            kind: RegistryKind::Shell,
+            ref_id: entry.id.clone(),
+            title: text(&req.title).unwrap_or_else(|| entry.name.clone()),
+            project_path: req.project_path.clone().unwrap_or_default(),
+            cwd: text(&req.cwd).or(start).unwrap_or(home),
+            cols: req.cols.filter(|cols| *cols > 0).unwrap_or(80),
+            rows: req.rows.filter(|rows| *rows > 0).unwrap_or(24),
+            status: SessionStatus::Running,
+            order,
+            created_at: date::now_iso(),
+            box_id: Some(box_id.to_owned()),
+            ..Default::default()
+        };
+        let session = self.new_terminal(summary);
+        session.offset_known.set(true);
+        self.sessions.borrow_mut().insert(id.clone(), session.clone());
+        if let Err(error) = self.spawn(&session, &connection).await {
+            self.sessions.borrow_mut().shift_remove(&id);
+            session.tracker.dispose();
+            return Err(SessionError::new(format!("Could not start a shell in the box: {}", error.message())).into());
+        }
+        // Typed like a keystroke, as on the host: it queues in the box PTY until the shell reads.
+        let initial = req.initial_command.as_deref().map(str16::trim).filter(|initial| !initial.is_empty());
+        if let Some(initial) = initial {
+            self.input(&id, &format!("{initial}\n"));
+        }
+        self.lifecycle.created.emit(&self.with_activity(&session));
+        self.persist_now();
+        Ok(self.with_activity(&session))
     }
+    fn new_terminal(&self, summary: SessionSummary) -> Rc<BoxTerminal> {
+        let (activities, id, kind) = (self.lifecycle.activity.clone(), summary.id.clone(), summary.kind);
+        let tracker = ActivityTracker::new(Some(Rc::new(move |tracker, activity, cause| {
+            activities.emit(&SessionActivityChange { id: id.clone(), activity, cause, has_hook_source: tracker.has_hook_source(), kind });
+        })));
+        Rc::new(BoxTerminal {
+            id: summary.id.clone(),
+            box_id: summary.box_id.clone().unwrap_or_default(),
+            summary: RefCell::new(summary),
+            proc: RefCell::default(),
+            offset: Cell::new(0),
+            offset_known: Cell::new(false),
+            buffer: RefCell::new(TerminalOutputRing::new()),
+            tracker,
+            output: Emitter::new(),
+            exit: Emitter::new(),
+            reattaching: Cell::new(false),
+            recoveries: Cell::new(0),
+        })
+    }
+
+    /// Start (or, for tmux, re-join) the terminal's process under its procId.
+    async fn spawn(self: &Rc<Self>, session: &Rc<BoxTerminal>, connection: &Rc<dyn BoxConnection>) -> Result<()> {
+        let (cols, rows) = {
+            let summary = session.summary.borrow();
+            (summary.cols, summary.rows)
+        };
+        let mut env = IndexMap::from([("TERM", "xterm-256color"), ("COLORTERM", "truecolor")].map(|(name, value)| (name.to_owned(), value.to_owned())));
+        env.extend(box_tooling_env(connection, &tooling_for(self.deps.tooling.as_deref(), &session.box_id)).await?);
+        let cwd = box_cwd(&**connection, &session.summary.borrow().cwd)?;
+        let options = BoxShellOptions { id: session.id.clone(), cwd, cols, rows, env };
+        let BoxShellCommand { command, args } = box_shell_command(&connection.sys(), &options);
+        let proc = connection.exec(BoxExecOptions {
+            command,
+            args,
+            cwd: Some(options.cwd),
+            env: Some(options.env),
+            pty: Some(BoxPtySpec { cols, rows, term: Some("xterm-256color".into()) }),
+            detach: Some(BoxDetachSpec { proc_id: session.id.clone(), buffer_bytes: None }),
+            ..Default::default()
+        })?;
+        wait_spawned(&*proc).await?;
+        self.wire(session, proc, 0);
+        Ok(())
+    }
+
+    /// The process's listeners hold neither it nor the terminal.
+    fn wire(self: &Rc<Self>, session: &Rc<BoxTerminal>, proc: Rc<dyn BoxProcess>, start_offset: i64) {
+        let own = Rc::downgrade(&proc);
+        session.proc.replace(Some(proc.clone()));
+        session.offset.set(start_offset);
+        let decoder = Rc::new(RefCell::new(StringDecoder::new()));
+        for stream in [proc.stdout(), proc.stderr()] {
+            let (me, terminal, own, decoder) = (Rc::downgrade(self), Rc::downgrade(session), own.clone(), decoder.clone());
+            stream.on_data(move |chunk| {
+                let (Some(this), Some(session)) = (me.upgrade(), terminal.upgrade()) else { return };
+                if !this.owns(&session) || !session.runs(&own) {
+                    return;
+                }
+                session.offset.set(session.offset.get() + chunk.len() as i64);
+                session.recoveries.set(0);
+                let data = decoder.borrow_mut().write(chunk);
+                if data.is_empty() {
+                    return;
+                }
+                session.buffer.borrow_mut().append(&data);
+                session.tracker.note_output(&data, None);
+                session.output.emit(&data);
+                // The merged "output" feeds the project's dev-server URL suggestions: only a shell in the project's OWN box speaks for
+                // it (a temporary box's "Watch" tab sits in a host project).
+                if this.is_project_box(&session) {
+                    this.lifecycle.output.emit(&SessionOutput { id: session.id.clone(), data });
+                }
+            });
+        }
+        // A write racing the process's end; the exit (or detach) says what happened.
+        proc.stdin().on_error(|_| ());
+        let (me, terminal, ended) = (Rc::downgrade(self), Rc::downgrade(session), own.clone());
+        proc.on_exit(move |code, _| {
+            let (Some(this), Some(session)) = (me.upgrade(), terminal.upgrade()) else { return };
+            let ended = ended.clone();
+            rt::spawn(async move { this.on_process_exit(&session, &ended, code).await }).detach();
+        });
+        let (terminal, gone) = (Rc::downgrade(session), own.clone());
+        proc.on_detached(move || {
+            // The link dropped; the process keeps running in the box. Reattached on reconnect.
+            if let Some(session) = terminal.upgrade()
+                && session.runs(&gone)
+            {
+                session.proc.take();
+            }
+        });
+        let (me, terminal) = (Rc::downgrade(self), Rc::downgrade(session));
+        proc.on_error(move |error| {
+            let (Some(this), Some(session)) = (me.upgrade(), terminal.upgrade()) else { return };
+            if !session.runs(&own) {
+                return;
+            }
+            session.proc.take();
+            this.warn("box terminal stream failed", [("sessionId", &session.id), ("boxId", &session.box_id), ("error", error.message())]);
+            if !this.owns(&session) || this.shutting_down.get() {
+                return;
+            }
+            session.recoveries.set(session.recoveries.get() + 1);
+            if session.recoveries.get() > MAX_RECOVERIES {
+                this.mark_exited(&session, None);
+                return;
+            }
+            this.reattach_soon(&session);
+        });
+    }
+
+    fn is_project_box(&self, session: &BoxTerminal) -> bool {
+        let project_path = session.summary.borrow().project_path.clone();
+        if project_path.is_empty() {
+            return false;
+        }
+        matches!(self.deps.registry.locate(&project_path), ProjectLocation::Box { box_id, .. } if box_id == session.box_id)
+    }
+
+    async fn on_process_exit(self: &Rc<Self>, session: &Rc<BoxTerminal>, proc: &Weak<dyn BoxProcess>, code: Option<i64>) {
+        if !session.runs(proc) {
+            return;
+        }
+        session.proc.take();
+        if !self.owns(session) || self.shutting_down.get() {
+            return;
+        }
+        // A tmux client ending while its tmux session lives (detached with prefix-d, killed) is not the shell ending: a new client
+        // re-joins it, as the tab still shows that shell.
+        if let Some(connection) = self.connection(&session.box_id)
+            && connection.sys().tmux
+            && tmux_alive(&connection, &session.id).await
+        {
+            let _ = release(&connection, &session.id).await;
+            match self.spawn(session, &connection).await {
+                Ok(()) => return,
+                Err(error) => self.warn("box terminal could not re-join its tmux session", [("sessionId", &session.id), ("error", error.message())]),
+            }
+        }
+        self.mark_exited(session, code);
+    }
+
+    fn mark_exited(&self, session: &Rc<BoxTerminal>, code: Option<i64>) {
+        if !session.running() {
+            return;
+        }
+        let exit_code = code.unwrap_or(1);
+        {
+            let mut summary = session.summary.borrow_mut();
+            summary.status = SessionStatus::Exited;
+            summary.exit_code = Some(exit_code);
+        }
+        session.proc.take();
+        session.exit.emit(&exit_code);
+        self.lifecycle.exited.emit(&self.with_activity(session));
+        session.tracker.note_exit(None);
+        session.tracker.dispose();
+        self.persist_now();
+        if let Some(connection) = self.connection(&session.box_id) {
+            let id = session.id.clone();
+            rt::spawn(async move { _ = release(&connection, &id).await }).detach();
+        }
+    }
+
+    /// `void this.reattach(session)`.
+    fn reattach_soon(self: &Rc<Self>, session: &Rc<BoxTerminal>) {
+        let (this, session) = (self.clone(), session.clone());
+        rt::spawn(async move { this.reattach(&session).await }).detach();
+    }
+    /// Re-establish a running terminal's stream after a reconnect or a restart (see the module doc).
+    async fn reattach(self: &Rc<Self>, session: &Rc<BoxTerminal>) {
+        if session.reattaching.get() || session.proc.borrow().is_some() || !session.running() {
+            return;
+        }
+        let Some(connection) = self.connection(&session.box_id) else { return };
+        session.reattaching.set(true);
+        if let Err(error) = self.try_reattach(session, &connection).await {
+            // Stays running; the next connect tries again.
+            self.warn("box terminal reattach failed", [("sessionId", &session.id), ("boxId", &session.box_id), ("error", error.message())]);
+        }
+        session.reattaching.set(false);
+    }
+    async fn try_reattach(self: &Rc<Self>, session: &Rc<BoxTerminal>, connection: &Rc<dyn BoxConnection>) -> Result<()> {
+        let id = &session.id;
+        let procs = match connection.request(box_methods::ProcList, BoxNoParams {}, Default::default()).await {
+            Ok(procs) => procs,
+            Err(_) => connection.detached_procs(),
+        };
+        if !self.owns(session) {
+            return Ok(());
+        }
+        // A process a restarted orq-agent lost (stopped, its output gone) cannot be attached: as if it were not listed.
+        if let Some(info) = procs.iter().find(|proc| proc.proc_id == *id && proc.lost.is_none()) {
+            let known = session.offset_known.get();
+            let start = if known { session.offset.get().max(info.buffer_start) } else { info.buffer_start };
+            // After a restart the hot ring is rebuilt from the box's buffer.
+            if !known {
+                session.buffer.borrow_mut().clear();
+            }
+            let proc = connection.attach(id, start)?;
+            wait_spawned(&*proc).await?;
+            if !self.owns(session) {
+                proc.kill(Some(SIGHUP));
+                return Ok(());
+            }
+            session.offset_known.set(true);
+            self.wire(session, proc.clone(), start);
+            // The tab may have been resized while the stream was gone (the resize then reached no process): the PTY gets the tab's
+            // size again.
+            let (cols, rows) = {
+                let summary = session.summary.borrow();
+                (summary.cols, summary.rows)
+            };
+            proc.resize(cols, rows);
+            return Ok(());
+        }
+        if connection.sys().tmux && tmux_alive(connection, id).await {
+            return self.spawn(session, connection).await;
+        }
+        // Its shell ended while nobody watched (or the box restarted without tmux).
+        self.mark_exited(session, None);
+        Ok(())
+    }
+
+    async fn on_box_connected(self: &Rc<Self>, box_id: &str) {
+        self.end_closed_away_soon(box_id);
+        for session in self.all() {
+            if session.box_id == box_id {
+                self.reattach(&session).await;
+            }
+        }
+    }
+    /// The link dropped: every stream of that box is gone (its processes are not).
+    fn on_box_disconnected(&self, box_id: &str) {
+        for session in self.all() {
+            if session.box_id == box_id {
+                session.proc.take();
+            }
+        }
+    }
+    fn on_box_changed(&self, box_id: &str) {
+        if self.deps.registry.get(box_id).is_some_and(|record| record.state != "destroyed") {
+            return;
+        }
+        // A destroyed box takes its shells with it: the tabs show them as ended.
+        for session in self.all() {
+            if session.box_id == box_id {
+                self.mark_exited(&session, None);
+            }
+        }
+        let forgotten = self.closed_away.borrow_mut().shift_remove(box_id);
+        if forgotten.is_some() {
+            self.save_closed_away();
+        }
+    }
+
+    /// End a terminal's processes in the box: its tmux session, then the process (SIGHUP, SIGKILL after a grace), then its release.
+    /// True once nothing of it is left in the box.
+    async fn terminate(&self, connection: &Rc<dyn BoxConnection>, proc_id: &str, proc: Option<Rc<dyn BoxProcess>>) -> bool {
+        match try_terminate(connection, proc_id, proc).await {
+            Ok(()) => true,
+            Err(error) => {
+                self.warn("box terminal close did not finish", [("procId", proc_id), ("error", error.message())]);
+                false
+            }
+        }
+    }
+    fn with_activity(&self, session: &BoxTerminal) -> SessionSummary {
+        let mut summary = session.summary.borrow().clone();
+        if summary.status == SessionStatus::Running {
+            summary.activity = Some(session.tracker.snapshot());
+        }
+        summary
+    }
+
     /// Every box terminal, or a project's.
     pub fn list(&self, project_path: Option<&str>) -> Vec<SessionSummary> {
-        todo!()
+        let all = self.all().into_iter().map(|session| self.with_activity(&session));
+        all.filter(|summary| project_path.is_none_or(|path| summary.project_path == path)).collect()
     }
     pub fn get(&self, id: &str) -> Option<SessionSummary> {
-        todo!()
+        self.session(id).map(|session| self.with_activity(&session))
     }
     /// Durable scrollback: the in-box tmux pane when there is one, else the hot ring. "" for an unknown id.
     pub async fn scrollback(&self, id: &str) -> String {
-        todo!()
+        let Some(session) = self.session(id) else { return String::new() };
+        let connection = self.connection(&session.box_id).filter(|connection| session.running() && connection.sys().tmux);
+        if let Some(connection) = connection {
+            // An error: fall back to the hot ring.
+            match capture(&connection, id).await {
+                Ok(captured) if !captured.is_empty() => return captured,
+                _ => {}
+            }
+        }
+        session.buffer.borrow_mut().value()
     }
     /// The hot ring; "" for an unknown id.
     pub fn buffer(&self, id: &str) -> String {
-        todo!()
+        self.session(id).map(|session| session.buffer.borrow_mut().value()).unwrap_or_default()
     }
     pub fn activity(&self, id: &str) -> Option<SessionActivity> {
-        todo!()
+        self.session(id).map(|session| session.tracker.snapshot())
     }
     pub fn input(&self, id: &str, data: &str) {
-        todo!()
+        let Some(session) = self.session(id) else { return };
+        session.tracker.note_input(Some(now_ms()));
+        // Best effort, as on the host: the stream can be freshly gone.
+        let proc = session.proc.borrow().clone();
+        if let Some(proc) = proc {
+            proc.stdin().write(data);
+        }
     }
     pub fn resize(&self, id: &str, cols: i64, rows: i64) {
-        todo!()
+        let Some(session) = self.session(id).filter(|_| cols > 0 && rows > 0) else { return };
+        let proc = session.proc.borrow().clone();
+        if let Some(proc) = proc {
+            proc.resize(cols, rows);
+        }
+        {
+            let mut summary = session.summary.borrow_mut();
+            if (summary.cols, summary.rows) == (cols, rows) {
+                return;
+            }
+            (summary.cols, summary.rows) = (cols, rows);
+        }
+        self.persist_now();
     }
     /// `fallback`: the title when `title` is blank.
     pub fn rename(&self, id: &str, title: &str, fallback: &str) -> Option<SessionSummary> {
-        todo!()
+        let session = self.session(id)?;
+        let trimmed = str16::trim(title);
+        session.summary.borrow_mut().title = if trimmed.is_empty() { fallback } else { trimmed }.to_owned();
+        self.lifecycle.updated.emit(&self.with_activity(&session));
+        self.persist_now();
+        Some(self.with_activity(&session))
     }
     /// Apply the tab order of the ids this manager owns; true when one moved.
     pub fn reorder(&self, project_path: &str, ids: &[String]) -> bool {
-        todo!()
+        let mut changed = false;
+        for (index, id) in ids.iter().enumerate() {
+            let Some(session) = self.session(id) else { continue };
+            {
+                let mut summary = session.summary.borrow_mut();
+                if summary.project_path != project_path || summary.order == index as i64 {
+                    continue;
+                }
+                summary.order = index as i64;
+            }
+            self.lifecycle.updated.emit(&self.with_activity(&session));
+            changed = true;
+        }
+        if changed {
+            self.persist_now();
+        }
+        changed
     }
     /// Drop the tab and end its shell in the background (owed when the box is away). False for an unknown id.
     pub fn close(self: &Rc<Self>, id: &str) -> bool {
-        todo!()
+        let Some(session) = self.sessions.borrow_mut().shift_remove(id) else { return false };
+        session.tracker.dispose();
+        self.lifecycle.closed.emit(&SessionClosed { id: id.to_owned(), rolled_back: None });
+        self.persist_now();
+        let proc = session.proc.take();
+        if !session.running() {
+            return true;
+        }
+        let Some(connection) = self.connection(&session.box_id) else {
+            self.mark_closed_away(&session.box_id, id, true);
+            return true;
+        };
+        let this = self.clone();
+        rt::spawn(async move {
+            let BoxTerminal { id, box_id, .. } = &*session;
+            // A close that cannot finish (the link dropped mid-way) is owed like one made while away.
+            if this.terminate(&connection, id, proc).await {
+                return;
+            }
+            this.mark_closed_away(box_id, id, true);
+            if this.connection(box_id).is_some() {
+                this.end_closed_away_soon(box_id);
+            }
+        })
+        .detach();
+        true
     }
     pub fn close_by_project_prefix(self: &Rc<Self>, prefix: &str) {
-        todo!()
+        let below = format!("{prefix}{}", rt::path::SEP);
+        for session in self.all() {
+            let project = session.summary.borrow().project_path.clone();
+            if project == prefix || project.starts_with(&below) {
+                self.close(&session.id);
+            }
+        }
     }
     /// Does nothing for an unknown id.
     pub fn subscribe(&self, id: &str, on_output: Rc<dyn Fn(&str)>, on_exit: Rc<dyn Fn(i64)>) -> Subscription {
-        todo!()
+        let Some(session) = self.session(id) else { return Subscription::new(|| ()) };
+        let output = session.output.on(move |data| on_output(data));
+        let exit = session.exit.on(move |code| on_exit(*code));
+        Subscription::new(move || {
+            output.off();
+            exit.off();
+        })
     }
     /// Daemon shutdown: leave every shell running in its box (the next boot reattaches).
     pub fn shutdown(&self) {
-        todo!()
+        self.shutting_down.set(true);
+        for session in self.all() {
+            session.proc.take();
+        }
     }
     pub fn close_all(self: &Rc<Self>) {
-        todo!()
+        let ids: Vec<String> = self.sessions.borrow().keys().cloned().collect();
+        for id in ids {
+            self.close(&id);
+        }
     }
     /// `sessions.json` records of the running box terminals.
     pub fn records(&self) -> Vec<SessionRecord> {
-        todo!()
+        let running = self.all().into_iter().filter(|session| session.running());
+        running
+            .map(|session| {
+                let summary = session.summary.borrow().clone();
+                SessionRecord {
+                    id: summary.id,
+                    title: summary.title,
+                    order: summary.order,
+                    project_path: summary.project_path,
+                    ref_id: summary.ref_id,
+                    // Every box terminal is a plain shell.
+                    kind: SessionRecordKind::Shell,
+                    cwd: summary.cwd,
+                    created_at: summary.created_at,
+                    account_id: None,
+                    cols: Some(summary.cols),
+                    rows: Some(summary.rows),
+                    chat: None,
+                    owner: None,
+                    lineage: None,
+                    box_id: summary.box_id,
+                }
+            })
+            .collect()
     }
     /// Take over the box terminals read from `sessions.json` on boot; reattach the connected ones.
     pub fn adopt(self: &Rc<Self>, records: &[SessionRecord]) {
-        todo!()
+        for record in records {
+            let Some(box_id) = record.box_id.as_deref().filter(|box_id| !box_id.is_empty() && !self.has(&record.id)) else { continue };
+            if self.deps.registry.get(box_id).is_none_or(|known| known.state == "destroyed") {
+                continue;
+            }
+            let session = self.new_terminal(SessionSummary {
+                id: record.id.clone(),
+                kind: RegistryKind::Shell,
+                ref_id: record.ref_id.clone(),
+                title: record.title.clone(),
+                project_path: record.project_path.clone(),
+                cwd: record.cwd.clone(),
+                cols: record.cols.unwrap_or(80),
+                rows: record.rows.unwrap_or(24),
+                status: SessionStatus::Running,
+                order: record.order,
+                created_at: record.created_at.clone(),
+                box_id: Some(box_id.to_owned()),
+                ..Default::default()
+            });
+            self.sessions.borrow_mut().insert(record.id.clone(), session.clone());
+            self.reattach_soon(&session);
+        }
     }
     /// This manager's share of `sessions.json`, for [`compose_index_contributors`].
     pub fn index_contributor(self: &Rc<Self>) -> Rc<dyn SessionIndexContributor> {
         Rc::new(BoxIndexContributor(self.clone()))
     }
+}
+
+/// `connection.request("proc.release", { procId })`.
+async fn release(connection: &Rc<dyn BoxConnection>, proc_id: &str) -> Result<()> {
+    connection.request(box_methods::ProcRelease, BoxProcReleaseParams { proc_id: proc_id.to_owned() }, Default::default()).await.map(|_| ())
+}
+
+async fn tmux_alive(connection: &Rc<dyn BoxConnection>, id: &str) -> bool {
+    run_in_box(&**connection, "tmux", &tmux_args(&["has-session", "-t", &tmux_name(id)]), tmux_options()).await.is_ok()
+}
+
+/// The in-box pane of a terminal, framed as the host's `capture_pane` does (tmux.rs); "" when it holds nothing.
+async fn capture(connection: &Rc<dyn BoxConnection>, id: &str) -> Result<String> {
+    let name = tmux_name(id);
+    let tmux = async |args: &[&str]| {
+        let options = BoxRunOptions { max_buffer: Some(16 * 1024 * 1024), ..tmux_options() };
+        run_in_box(&**connection, "tmux", &tmux_args(args), options).await.map(|ran| ran.stdout)
+    };
+    let alternate = str16::trim(&tmux(&["display-message", "-p", "-t", &name, "#{alternate_on}"]).await?) == "1";
+    if alternate {
+        return Ok(format!("\x1b[?1049h\x1b[H{}", tmux(&["capture-pane", "-p", "-e", "-t", &name]).await?));
+    }
+    let args = capture_args(&name, CaptureOptions::default());
+    tmux(&args.iter().map(String::as_str).collect::<Vec<_>>()).await
+}
+
+/// [`BoxTerminalManager::terminate`].
+async fn try_terminate(connection: &Rc<dyn BoxConnection>, proc_id: &str, proc: Option<Rc<dyn BoxProcess>>) -> Result<()> {
+    if connection.sys().tmux {
+        let _ = run_in_box(&**connection, "tmux", &tmux_args(&["kill-session", "-t", &tmux_name(proc_id)]), tmux_options()).await;
+    }
+    let handle = match proc {
+        Some(proc) => proc,
+        None => {
+            let procs = connection.request(box_methods::ProcList, BoxNoParams {}, Default::default()).await?;
+            let Some(info) = procs.iter().find(|entry| entry.proc_id == proc_id) else { return Ok(()) };
+            if !info.running {
+                return release(connection, proc_id).await;
+            }
+            connection.attach(proc_id, info.output_bytes)?
+        }
+    };
+    let ended: Deferred<()> = Deferred::new();
+    if handle.exit_code().is_some() || handle.signal_code().is_some() {
+        ended.resolve(());
+    } else {
+        let end = || {
+            let ended = ended.clone();
+            move || _ = ended.resolve(())
+        };
+        let (exited, detached, failed) = (end(), end(), end());
+        handle.once_exit(move |_, _| exited());
+        handle.on_detached(detached);
+        handle.once_error(move |_: &Error| failed());
+    }
+    handle.kill(Some(SIGHUP));
+    let killed = handle.clone();
+    let grace = set_timeout(CLOSE_GRACE_MS, move || _ = killed.kill(Some(SIGKILL))).unref();
+    ended.promise().await;
+    grace.clear();
+    // Still running (the link dropped mid-close): the release answers BUSY and this is retried.
+    release(connection, proc_id).await
 }
 
 struct BoxIndexContributor(Rc<BoxTerminalManager>);
@@ -281,7 +1027,24 @@ pub struct BoxAwareSessionManager {
 impl BoxAwareSessionManager {
     /// Re-emits both backends' lifecycle events, and hands the host's index write to `box_`.
     pub fn new(host: Rc<dyn ISessionManager>, box_: Rc<BoxTerminalManager>, entries: Rc<dyn SessionRegistry>) -> Rc<Self> {
-        todo!()
+        let lifecycle = SessionLifecycle::default();
+        for from in [host.lifecycle(), &box_.lifecycle] {
+            let to = lifecycle.clone();
+            from.created.on(move |summary| _ = to.created.emit(summary));
+            let to = lifecycle.clone();
+            from.exited.on(move |summary| _ = to.exited.emit(summary));
+            let to = lifecycle.clone();
+            from.updated.on(move |summary| _ = to.updated.emit(summary));
+            let to = lifecycle.clone();
+            from.closed.on(move |closed| _ = to.closed.emit(closed));
+            let to = lifecycle.clone();
+            from.activity.on(move |change| _ = to.activity.emit(change));
+            let to = lifecycle.clone();
+            from.output.on(move |output| _ = to.output.emit(output));
+        }
+        let index = host.clone();
+        box_.set_persist(Rc::new(move || index.persist_index_now()));
+        Rc::new(Self { lifecycle, host, box_, entries })
     }
 }
 #[async_trait(?Send)]
@@ -290,10 +1053,18 @@ impl ISessionManager for BoxAwareSessionManager {
         &self.lifecycle
     }
     async fn create(&self, req: CreateSessionRequest) -> Result<SessionSummary> {
-        todo!()
+        let Some(box_id) = self.box_.target_box(&req) else { return self.host.create(req).await };
+        let order = self.list(Some(req.project_path.as_deref().unwrap_or_default())).iter().fold(-1, |max, session| max.max(session.order)) + 1;
+        self.box_.create(&req, self.entries.get(&req.ref_id).as_ref(), order, &box_id).await
     }
     fn list(&self, project_path: Option<&str>) -> Vec<SessionSummary> {
-        todo!()
+        let mut all = self.host.list(project_path);
+        all.extend(self.box_.list(project_path));
+        rt::sort::sort_by(&mut all, |a, b| match a.order.cmp(&b.order) {
+            Ordering::Equal => rt::intl::locale_compare(&a.created_at, &b.created_at),
+            order => order,
+        });
+        all
     }
     fn get(&self, id: &str) -> Option<SessionSummary> {
         self.box_.get(id).or_else(|| self.host.get(id))
@@ -324,7 +1095,11 @@ impl ISessionManager for BoxAwareSessionManager {
         }
     }
     fn rename(&self, id: &str, title: &str, opts: RenameSessionOptions) -> Option<SessionSummary> {
-        todo!()
+        if !self.box_.has(id) {
+            return self.host.rename(id, title, opts);
+        }
+        let ref_id = self.box_.get(id).map(|session| session.ref_id).unwrap_or_default();
+        self.box_.rename(id, title, &self.entries.get(&ref_id).map_or(ref_id, |entry| entry.name))
     }
     fn reorder(&self, project_path: &str, ids: &[String]) {
         self.box_.reorder(project_path, ids);
@@ -360,3 +1135,7 @@ impl ISessionManager for BoxAwareSessionManager {
         self.host.persist_index_now();
     }
 }
+
+#[cfg(test)]
+#[path = "terminals_test.rs"]
+mod terminals_test;
