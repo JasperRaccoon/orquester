@@ -1842,6 +1842,7 @@ dependencies = [
  "orq-config-3",
  "orq-contracts-1",
  "orq-mcp-4",
+ "orq-root-5",
  "orq-root-6",
  "orq-workflows-1",
  "orq-workflows-agent-1",
@@ -3002,6 +3003,7 @@ dependencies = [
  "orq-desktops-x11-1",
  "orq-html-preview-1",
  "orq-mcp-catalog-1",
+ "orq-providers-1",
  "orq-root-3",
  "orq-root-4",
  "orq-root-5",
@@ -3483,9 +3485,12 @@ name = "orq-knowledge-search-3"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "fastify",
  "indexmap",
  "nix",
+ "onnx",
  "orq-api-5",
+ "orq-api-agent-chat-13",
  "orq-config-3",
  "orq-knowledge-linking-1",
  "orq-knowledge-search-1",
