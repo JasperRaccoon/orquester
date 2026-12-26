@@ -1872,6 +1872,9 @@ dependencies = [
 name = "orq-agent-chat-5"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
  "orq-adapters-2",
  "orq-agent-chat-1",
  "orq-agent-chat-2",
@@ -1884,6 +1887,7 @@ dependencies = [
  "orq-api-agent-chat-13",
  "orq-boxes-1",
  "orq-config-3",
+ "orq-contracts-1",
  "orq-html-preview-1",
  "orq-root-1",
  "orq-root-3",
