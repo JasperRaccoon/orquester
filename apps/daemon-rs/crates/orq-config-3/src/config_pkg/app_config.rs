@@ -40,7 +40,7 @@ zod::schema! {
 
 /// The remote HTTP transport of `daemon.json`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct HttpTransportConfig {
     pub enabled: bool,
     pub host: String,
@@ -59,7 +59,10 @@ pub struct HttpTransportConfig {
     /// workspaces dir.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fs_root: Option<String>,
+    #[serde(skip)]
+    pub key_order: rt::KeyOrder,
 }
+rt::keys_as_set!(HttpTransportConfig: ["enabled", "host", "port", "username", "password", "passwordHash", "fsRoot"]);
 
 /// `DaemonConfig["transports"]`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]

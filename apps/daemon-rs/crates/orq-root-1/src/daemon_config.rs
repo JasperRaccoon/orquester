@@ -27,7 +27,9 @@ pub fn migrate_http_password(config: &mut DaemonConfig) -> rt::Result<()> {
     let http = &mut config.transports.http;
     if let Some(password) = json::non_empty(http.password.as_deref()) {
         if json::non_empty(http.password_hash.as_deref()).is_none() {
-            http.password_hash = Some(hash_password(password)?);
+            let hash = hash_password(password)?;
+            http.note_keys();
+            http.password_hash = Some(hash);
         }
         http.password = None;
     }

@@ -67,3 +67,19 @@ async fn an_unreadable_daemon_json_without_a_copy_fails_the_boot() {
     assert!(error.message().contains("daemon.json is unreadable"), "{error}");
     assert_eq!(text(&paths.config_path), "{");
 }
+
+/// a plaintext password's hash is set behind what the file had (`http.passwordHash = …`); the next boot writes the schema's order (not in
+/// the TypeScript tests)
+#[rt::test]
+async fn a_migrated_password_hash_stands_last_until_the_next_boot() {
+    let (_dir, paths) = appdir();
+    write_config(&paths, r#"{"workspacesDir":"/srv/work","logsDir":"/srv/logs","transports":{"http":{"fsRoot":"/srv","password":"correct-horse"}}}"#);
+    let keys = || {
+        let written = json::parse(&text(&paths.config_path)).unwrap();
+        written["transports"]["http"].as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" ")
+    };
+    load_daemon_config(&paths, &Env::new()).await.unwrap();
+    assert_eq!(keys(), "enabled host port username fsRoot passwordHash");
+    load_daemon_config(&paths, &Env::new()).await.unwrap();
+    assert_eq!(keys(), "enabled host port username passwordHash fsRoot");
+}
