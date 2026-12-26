@@ -32,6 +32,9 @@
 //! Positions are indexes into the list given.
 
 use orq_api_agent_chat_4::api_pkg::agent_chat::thread::ThreadActivityItem;
+use rt::{json, str16};
+use serde_json::Value;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// The lifecycle kinds that open a call: the first one in list order is its opening row.
@@ -71,7 +74,96 @@ pub struct OpenWork {
     pub tasks: Vec<OpenBackgroundTask>,
 }
 
-/// The calls and background tasks `activities` shows running, with their opening rows.
-pub fn open_work_of(_activities: &[Rc<ThreadActivityItem>]) -> OpenWork {
-    todo!()
+struct CallFacts<'a> {
+    tool_use_id: &'a str,
+    /// The call's first opener and its newest one, with the first one's position.
+    openers: Option<(usize, &'a Rc<ThreadActivityItem>, &'a Rc<ThreadActivityItem>)>,
+    last_active: usize,
+    closed: bool,
 }
+
+struct TaskFacts<'a> {
+    task_id: &'a str,
+    start: Option<(usize, &'a Rc<ThreadActivityItem>)>,
+    last_active: usize,
+    closed: bool,
+}
+
+/// `payload[key]` when it is a string with something in it.
+fn id_in<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
+    payload.as_object()?.get(key)?.as_str().filter(|id| !str16::trim(id).is_empty())
+}
+
+/// The calls and background tasks `activities` shows running, with their opening rows.
+pub fn open_work_of(activities: &[Rc<ThreadActivityItem>]) -> OpenWork {
+    let (mut calls, mut call_of) = (Vec::<CallFacts>::new(), HashMap::<&str, usize>::new());
+    let (mut tasks, mut task_of) = (Vec::<TaskFacts>::new(), HashMap::<&str, usize>::new());
+    // Pushed the moment a unit's opening row is found, so already in list order.
+    let (mut opened_calls, mut started_tasks) = (Vec::<usize>::new(), Vec::<usize>::new());
+    for (index, activity) in activities.iter().enumerate() {
+        let kind = activity.activity_kind.as_str();
+        if kind.starts_with("tool.") {
+            if let Some(tool_use_id) = id_in(&activity.payload, "toolUseId") {
+                let at = *call_of.entry(tool_use_id).or_insert_with(|| {
+                    calls.push(CallFacts { tool_use_id, openers: None, last_active: index, closed: false });
+                    calls.len() - 1
+                });
+                let call = &mut calls[at];
+                call.last_active = index;
+                if CALL_OPENER_KINDS.contains(&kind) {
+                    match &mut call.openers {
+                        Some((_, _, latest)) => *latest = activity,
+                        None => {
+                            call.openers = Some((index, activity, activity));
+                            opened_calls.push(at);
+                        }
+                    }
+                } else if CALL_CLOSER_KINDS.contains(&kind) {
+                    call.closed = true;
+                }
+            }
+        } else if kind.starts_with("task.")
+            && let Some(task_id) = id_in(&activity.payload, "taskId")
+        {
+            let at = *task_of.entry(task_id).or_insert_with(|| {
+                tasks.push(TaskFacts { task_id, start: None, last_active: index, closed: false });
+                tasks.len() - 1
+            });
+            let task = &mut tasks[at];
+            task.last_active = index;
+            if kind == "task.started" {
+                if task.start.is_none() && json::get_str(&activity.payload, &["agentKind"]) != Some("agent") {
+                    task.start = Some((index, activity));
+                    started_tasks.push(at);
+                }
+            } else if kind == "task.completed" {
+                task.closed = true;
+            }
+        }
+        // A row a task owns is its activity too. One written before the task's first `task.*` row cannot be its newest, so
+        // only a known task is moved. (An empty owner is no task's id.)
+        if let Some(at) = activity.agent_id.as_deref().and_then(|owner| task_of.get(owner)) {
+            tasks[*at].last_active = index;
+        }
+    }
+
+    let open_calls = opened_calls.into_iter().map(|at| &calls[at]).filter(|call| !call.closed).filter_map(|call| {
+        let (opening_index, opening, latest) = call.openers?;
+        Some(OpenCall {
+            tool_use_id: call.tool_use_id.to_owned(),
+            opening: opening.clone(),
+            opening_index,
+            latest_lifecycle: latest.clone(),
+            last_active_index: call.last_active,
+        })
+    });
+    let open_tasks = started_tasks.into_iter().map(|at| &tasks[at]).filter(|task| !task.closed).filter_map(|task| {
+        let (start_index, start) = task.start?;
+        Some(OpenBackgroundTask { task_id: task.task_id.to_owned(), start: start.clone(), start_index, last_active_index: task.last_active })
+    });
+    OpenWork { calls: open_calls.collect(), tasks: open_tasks.collect() }
+}
+
+#[cfg(test)]
+#[path = "open_work_test.rs"]
+mod open_work_test;
