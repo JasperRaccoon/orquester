@@ -80,10 +80,14 @@ impl Orchestrator for FakeOrchestrator {
     }
     fn append_notice(
         &self,
-        _: &str,
-        _: AppendThreadNoticeRequest,
+        thread_id: &str,
+        request: AppendThreadNoticeRequest,
     ) -> Promise<Result<CommandReceiptResponse>> {
-        unreachable!("append_notice")
+        self.say(format!(
+            "notice {thread_id} {:?} {:?} {:?}",
+            request.command_id, request.summary, request.detail
+        ));
+        Promise::resolved(Ok(CommandReceiptResponse { seq: 8 }))
     }
     fn delete_thread(&self, thread_id: &str) -> Promise<Result<()>> {
         self.say(format!("delete {thread_id}"));
@@ -552,6 +556,61 @@ async fn failures_answer_their_own_status() {
     // Every request that entered its thread left it.
     let count = |word: &str| calls.iter().filter(|call| call.starts_with(word)).count();
     assert_eq!((count("enter "), count("leave ")), (5, 5), "{calls:?}");
+    host.server.close().await;
+}
+
+#[rt::test]
+async fn a_body_over_the_limit_is_refused_declared_or_streamed() {
+    let host = Host::open().await;
+    let too_large = (400, refusal("INVALID_COMMAND", "Request body is too large."));
+
+    let request = host.request("POST", "/threads/t1/turn", TOKEN);
+    request
+        .set_header("content-length", (MAX_JSON_BODY_BYTES + 1).to_string())
+        .unwrap();
+    let response = request.response();
+    request.on_error(|_| {});
+    request.flush_headers();
+    assert_eq!(read(response.await.unwrap()).await, too_large);
+
+    // Chunked: nothing declared, so the count of what came decides.
+    let request = host.request("POST", "/threads/t1/turn", TOKEN);
+    let response = request.response();
+    request.on_error(|_| {});
+    request.write(" ".repeat(MAX_JSON_BODY_BYTES));
+    request.end_with("{}");
+    assert_eq!(read(response.await.unwrap()).await, too_large);
+    let calls = host.take_calls();
+    assert!(!calls.iter().any(|call| call.starts_with("turn")), "{calls:?}");
+    host.server.close().await;
+}
+
+/// TS only casts the body: an array has none of the fields, and an odd field loses itself alone.
+#[rt::test]
+async fn a_cast_body_is_read_by_name_and_an_odd_field_costs_only_itself() {
+    let host = Host::open().await;
+    let notice = "/threads/t1/notice";
+    for body in [
+        r#"["c1","text","more"]"#,
+        "null",
+        r#"{"commandId":"c1","summary":"text","detail":5}"#,
+    ] {
+        assert_eq!(
+            host.send("POST", notice, body).await,
+            (200, json!({ "seq": 8 })),
+            "{body}"
+        );
+    }
+    let calls: Vec<_> = host
+        .take_calls()
+        .into_iter()
+        .filter(|call| call.starts_with("notice"))
+        .collect();
+    let nothing = r#"notice t1 "" "" None"#;
+    assert_eq!(
+        calls,
+        [nothing, nothing, r#"notice t1 "c1" "text" None"#]
+    );
     host.server.close().await;
 }
 

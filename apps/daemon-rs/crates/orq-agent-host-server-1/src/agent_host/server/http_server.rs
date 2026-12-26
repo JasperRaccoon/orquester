@@ -187,6 +187,10 @@ async fn read_json_body(request: &IncomingMessage) -> Result<Value> {
 
 /// `body as T` for a request whose fields the orchestrator checks itself: anything but an object has none of them.
 fn request_of<T: DeserializeOwned + Default>(body: Value) -> T {
+    // An array too: serde would read its items as the fields in order.
+    if !body.is_object() {
+        return T::default();
+    }
     json::from_value(body).unwrap_or_default()
 }
 
