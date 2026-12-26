@@ -91,7 +91,10 @@ async function editor(d) {
     ["DELETE", `${at}/${copy.id}?revision=999`], ["DELETE", `${at}/${copy.id}`], ["DELETE", `${one}?revision=${revision}`], ["DELETE", one], ["DELETE", `${one}?revision=x`],
     ["GET", at]
   ]);
-  d.recordEvents("events", { collapse: ["workflow.updated"] });
+  // Such an event holds the workflow as it is when it is sent, which may be an edit later: the last of each is compared.
+  const upserted = new Map(d.bus.items.filter((item) => item.type === "workflow.upserted").map((item) => [item.payload.workflow.id, item.payload]));
+  d.record("the last event of each workflow", [...upserted.values()]);
+  d.recordEvents("events", { drop: ["workflow.upserted"], collapse: ["workflow.updated"] });
   await d.stop();
   d.recordAppdir();
   d.recordLogs();

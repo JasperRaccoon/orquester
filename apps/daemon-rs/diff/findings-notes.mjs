@@ -78,11 +78,6 @@ export const NOTES = [
     example: { scenario: "mcp", step: "control_session {\"action\":\"close\"}", path: "", why: "timed out", left: "the thread's folder is gone", right: "it is there" }
   },
   {
-    what: "Workflow list events: another moment of the workflow", kind: "timing", file: daemon("workflows/service.ts"), fn: "the publishing of workflow.upserted",
-    why: "The event holds the workflow as it is when it is published; now and then Rust publishes one edit later. The last event is the same.",
-    scenario: /^workflows-editor$/, step: /^events$/
-  },
-  {
     what: "The first program of a new desktop may open its window before the window manager runs", kind: "timing", file: daemon("desktops/manager.ts"), fn: "startHost, then launchApp; `ready` is written by assets/desktop-host.sh just before it starts Openbox",
     why: "The window is then never listed (`windows: []`) and cannot be focused, though the program runs. The gap is in the script, so TypeScript has it too, but Rust starts the program sooner after `ready`: seen on 3 of 8 Rust desktops and 2 of about 50 TypeScript ones on a loaded machine. The scenario now lets its program wait for the window manager.",
     scenario: /^desktops$/, step: /the scenario did not finish/, right: /window Notes/,
