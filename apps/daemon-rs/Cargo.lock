@@ -1387,6 +1387,7 @@ dependencies = [
  "orq-boxes-1",
  "orq-boxes-github-1",
  "orq-boxes-remote-1",
+ "orq-config-3",
  "rt",
  "serde",
  "serde_json",
@@ -1485,7 +1486,9 @@ dependencies = [
  "orq-adapter-codex-4",
  "orq-adapter-opencode-1",
  "orq-adapters-1",
+ "orq-agent-host-1",
  "orq-agent-host-boxes-1",
+ "orq-agent-host-ingestion-2",
  "orq-agent-host-orchestration-1",
  "orq-agent-host-session-tools-1",
  "orq-agent-host-store-1",
@@ -1493,6 +1496,7 @@ dependencies = [
  "orq-agent-host-support-2",
  "orq-api-agent-chat-13",
  "orq-boxes-1",
+ "orq-config-3",
  "orq-session-profiles-1",
  "rt",
  "serde",
@@ -1698,6 +1702,7 @@ dependencies = [
  "orq-agent-host-1",
  "orq-agent-host-boxes-1",
  "orq-agent-host-ingestion-2",
+ "orq-agent-host-session-tools-1",
  "orq-agent-host-support-2",
  "orq-api-agent-chat-13",
  "orq-github-links-1",
@@ -1977,16 +1982,22 @@ name = "orq-agent-host-index-1"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "claude-sdk",
+ "futures",
  "indexmap",
+ "orq-agent-chat-2",
  "orq-agent-host-1",
  "orq-agent-host-boxes-1",
  "orq-agent-host-ingestion-2",
+ "orq-agent-host-orchestration-1",
  "orq-agent-host-orchestration-2",
+ "orq-agent-host-session-tools-1",
  "orq-agent-host-support-1",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-boxes-1",
  "orq-boxes-client-1",
+ "orq-root-5",
  "rt",
  "serde",
  "serde_json",
@@ -2929,6 +2940,9 @@ dependencies = [
 name = "orq-boxes-service-2"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
  "orq-agent-host-orchestration-1",
  "orq-agent-host-support-1",
  "orq-api-5",
@@ -2952,6 +2966,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "ws",
 ]
 
 [[package]]

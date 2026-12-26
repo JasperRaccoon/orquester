@@ -302,6 +302,11 @@ pub trait DeviceHost {
     fn agent_device_command(&self) -> Option<AgentDeviceCommand> {
         None
     }
+    /// Why [`DeviceHost::agent_device_command`] answered `None` although the host brings its own (where TS throws from it): the client
+    /// fails with it instead of trying the toolchain's CLI.
+    fn agent_device_command_error(&self) -> Option<rt::Error> {
+        None
+    }
     /// How many proxied streams of a device are open changed; 0: the last viewer left, so the host may recycle the device's
     /// capture session.
     fn viewers_changed(&self, _device_id: &str, _count: i64) {}

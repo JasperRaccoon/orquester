@@ -269,6 +269,9 @@ fn command_for(host: &dyn DeviceHost, toolchain: &dyn DeviceToolchain) -> rt::Re
     if let Some(own) = host.agent_device_command() {
         return Ok(own);
     }
+    if let Some(error) = host.agent_device_command_error() {
+        return Err(error);
+    }
     let bin = toolchain.tool_bin(DeviceToolName::AgentDevice).filter(|bin| !bin.is_empty());
     let bin = bin.ok_or_else(|| unavailable("agent-device is not installed on this machine yet. Ask the owner to set devices up in Settings → Devices."))?;
     // Not resolved: run the bin itself.
