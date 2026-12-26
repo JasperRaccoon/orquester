@@ -509,7 +509,8 @@ impl OutgoingMessage {
             Ok(true) => true,
             Ok(false) => {
                 self.o.need_drain.set(true);
-                false
+                // `light-my-request`'s `write` always answers true: no connection ever says `drain`.
+                self.o.tap.borrow().is_some()
             }
             Err(e) => {
                 self.destroy_now(Some(e));

@@ -21,8 +21,8 @@ mod workspaces_meta;
 pub use launch_env::{ClaudeLaunchOptions, build_agent_launch_env};
 pub use server::{CreateServerOptions, ResolvedPaths, ServerMode, create_server};
 pub use services::{
-    AgentAccountHomes, AgentChatRoutes, AgentProfiles, BrowserTabs, ChatThreadUsage, DesktopTabs, EventBus, GitAccounts, RegistryRoutes,
-    ReloadHttp, Services, StorageServices, TodoLists, UsageReadings, UsageTokens,
+    AgentAccountHomes, AgentChatRoutes, AgentProfiles, BrowserTabs, ChatThreadUsage, ClaudeSignIn, DesktopTabs, EventBus, GitAccounts,
+    RegistryRoutes, ReloadHttp, Services, StorageServices, TodoLists, UsageReadings, UsageTokens,
 };
 pub use start::{RunningDaemon, StartDaemonOptions, StopDaemon, parse_appdir, start_daemon};
 pub use usage_head::aggregate_worst_account_usage;
@@ -36,11 +36,5 @@ fn daemon_id() -> String {
     ID.with(Clone::clone)
 }
 
-#[cfg(test)]
-#[path = "health_route_test.rs"]
-mod health_route_test;
-#[cfg(test)]
-#[path = "http_routing_test.rs"]
-mod http_routing_test;
 #[cfg(test)]
 mod testing;

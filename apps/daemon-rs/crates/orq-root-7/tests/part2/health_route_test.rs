@@ -2,12 +2,12 @@
 //!
 //! `/health` and `/api/info` on the remote transport: liveness stays public and names only the service and the wire protocol; the daemon's
 //! build stays behind authentication. Info also names the build of the web app the transport serves, read from that dist's `build-id`.
-use super::testing::{remote, test_server};
-use super::{CreateServerOptions, Services};
+use crate::support::{REMOTE, server};
 use fastify::{Fastify, Inject};
 use orq_api_5::api_pkg::{ORQUESTER_PROTOCOL_VERSION, ORQUESTER_SERVICE};
 use orq_auth_1::auth::testing::{TestAuthSessions, test_auth_sessions};
 use orq_root_5::build_info::BuildInfo;
+use orq_root_7::daemon_index::{CreateServerOptions, Services};
 use rt::json::Value;
 use rt::testing::temp_dir;
 use serde_json::json;
@@ -26,7 +26,7 @@ async fn info(app: &Fastify, bearer: &str) -> Value {
 async fn health_is_public_and_info_carries_the_build_to_signed_in_clients() {
     let root = temp_dir("orq-health-route-");
     let auth = test_auth_sessions().await;
-    let app = test_server(&root, services(&auth), remote());
+    let app = server(&root, services(&auth), REMOTE);
 
     let health = app.inject(Inject::get("/health")).await.unwrap();
     assert_eq!(health.status_code, 200);
@@ -50,8 +50,8 @@ async fn info_reports_the_build_id_of_the_web_dist_the_transport_serves() {
     root.write("index.html", "<!doctype html><title>spa</title>");
     root.write("build-id", "0a1b2c3\n");
     let auth = test_auth_sessions().await;
-    let web = test_server(&root, services(&auth), CreateServerOptions { serve_web: Some(root.path().to_owned()), ..remote() });
-    let bare = test_server(&root, services(&auth), remote());
+    let web = server(&root, services(&auth), CreateServerOptions { serve_web: Some(root.path().to_owned()), ..REMOTE });
+    let bare = server(&root, services(&auth), REMOTE);
 
     let first = info(&web, &auth.bearer).await;
     assert_eq!(first["build"], "0123456789ab");

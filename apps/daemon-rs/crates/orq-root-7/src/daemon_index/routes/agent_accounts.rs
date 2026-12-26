@@ -1,13 +1,13 @@
 //! Managed agent accounts and their sign-in links (`/api/agent-accounts`).
 use super::{answer, body, given, on, text};
 use crate::daemon_index::server::{ServerContext, ServerMode};
-use crate::daemon_index::services::{AgentAccountHomes, Services, present};
+use crate::daemon_index::services::{AgentAccountHomes, ClaudeSignIn, Services, present};
 use fastify::{Payload, Reply, Request};
 use orq_api_5::api_pkg::SetAgentAccountDefaultsRequest;
 use orq_api_agent_chat_13::api_pkg::agent_chat::AccountCommandBody;
 use orq_root_4::agent_account_paths::AgentAccountError;
 use orq_root_4::agent_accounts::ImportAccountInput;
-use orq_root_4::claude_oauth_link::{ClaudeLinkErrorCode, ClaudeOAuthLinkService};
+use orq_root_4::claude_oauth_link::ClaudeLinkErrorCode;
 use orq_root_4::device_link::{DeviceLinkErrorCode, DeviceLinkService};
 use orq_root_5::agent_account_removal::{AccountReleaseDeps, AccountReleaseOutcome, release_account_for_removal};
 use rt::json::Value;
@@ -31,15 +31,15 @@ pub(in crate::daemon_index) fn register(ctx: &Rc<ServerContext>) {
     register_device_link(ctx, "codex", |services| present(&services.codex_device_link, "status"));
     // The Claude account's sign-in link. Start answers the Claude.ai authorize URL; the code its callback page shows comes back on `/code`,
     // and the daemon exchanges it for a managed account. State moves on `claude-link.changed`.
-    app.get("/api/agent-accounts/claude/link", on(ctx, |ctx, _, _| async move { answer(&claude_link(&ctx)?.status()) }));
+    app.get("/api/agent-accounts/claude/link", on(ctx, |ctx, _, _| async move { answer(&claude_link(&ctx)?.status()?) }));
     app.post("/api/agent-accounts/claude/link", on(ctx, |ctx, _, reply| async move {
-        match claude_link(&ctx)?.start() {
+        match claude_link(&ctx)?.start()? {
             Ok(link) => answer(&link),
             Err(refusal) => refuse(&reply, 409, &refusal.error),
         }
     }));
     app.post("/api/agent-accounts/claude/link/code", on(ctx, submit_claude_code));
-    app.delete("/api/agent-accounts/claude/link", on(ctx, |ctx, _, _| async move { answer(&claude_link(&ctx)?.cancel()) }));
+    app.delete("/api/agent-accounts/claude/link", on(ctx, |ctx, _, _| async move { answer(&claude_link(&ctx)?.cancel()?) }));
     app.put("/api/agent-accounts/defaults", on(ctx, set_defaults));
 }
 
@@ -47,7 +47,7 @@ fn accounts(ctx: &ServerContext, method: &str) -> Result<Rc<dyn AgentAccountHome
     present(&ctx.services.agent_accounts, method)
 }
 
-fn claude_link(ctx: &ServerContext) -> Result<Rc<ClaudeOAuthLinkService>> {
+fn claude_link(ctx: &ServerContext) -> Result<Rc<dyn ClaudeSignIn>> {
     present(&ctx.services.claude_oauth_link, "status")
 }
 

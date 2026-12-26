@@ -1705,6 +1705,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         build_info: Some(build_info.clone()),
         auth_sessions: Some(auth_sessions),
         second_factor: Some(second_factor),
+        auth_logger: None,
         secret_requests: Some(secret_requests.clone()),
         registry: Some(registry),
         sessions: Some(sessions.clone()),

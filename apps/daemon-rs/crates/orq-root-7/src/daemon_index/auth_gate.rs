@@ -175,7 +175,7 @@ pub(super) fn register(ctx: &Rc<ServerContext>) {
             }),
             second_factor: ctx.auth.second_factor.clone(),
             push,
-            logger: Some(console::console()),
+            logger: Some(ctx.services.auth_logger.clone().unwrap_or_else(console::console)),
         },
     );
 }

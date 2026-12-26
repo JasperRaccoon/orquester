@@ -822,3 +822,12 @@ async fn websocket_routes_declared_wrong() {
     }
     say.as_there("websocket routes declared wrong");
 }
+
+/// `inject` takes a body of any size: no connection is there to make a stream wait for `drain`.
+#[rt::test]
+async fn inject_takes_a_streamed_body_past_every_buffer() {
+    let app = Fastify::default();
+    app.get("/", |_, reply| async move { reply.send(Readable::from_chunks((0..8).map(|_| vec![7u8; 64 * 1024]))) });
+    let response = app.inject(Inject::get("/")).await.unwrap();
+    assert_eq!(response.raw_payload.len(), 8 * 64 * 1024);
+}

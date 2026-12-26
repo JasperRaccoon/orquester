@@ -18,8 +18,8 @@ use orq_agent_profile_2::agent_profile::service::AgentProfileService;
 use orq_api_5::api_pkg::{
     AccountSummary, AccountTestResult, AgentAccount, AgentAccountsResponse, AgentProfileAgentId, BrowserKeyKind, BrowserNavAction,
     BrowserPointerButton, BrowserPointerKind, BrowserSummary, BrowserTouchKind, BrowserTouchPoint, BrowserViewportMode,
-    ChatThreadUsageResponse, CreateAccountRequest, DesktopActionResponse, ForkSessionResponse, OpenResult, OwnerSummary, RegistryActionResult,
-    RegistryEntry, RegistryResponse, RepoSummary, SessionSummary, SetAgentAccountDefaultsRequest, UsageResponse, UsageTokensResponse,
+    ChatThreadUsageResponse, ClaudeOAuthLinkStatus, CreateAccountRequest, DesktopActionResponse, ForkSessionResponse, OpenResult, OwnerSummary,
+    RegistryActionResult, RegistryEntry, RegistryResponse, RepoSummary, SessionSummary, SetAgentAccountDefaultsRequest, UsageResponse, UsageTokensResponse,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountCommandBody, CommandReceiptResponse};
 use orq_auth_1::agent_tools::approval_port::AgentToolsRuntime;
@@ -62,7 +62,7 @@ use orq_root_3::recent_projects::RecentProjectsService;
 use orq_root_3::saved_prompts::SavedPromptsService;
 use orq_root_3::speech::engine::SpeechSessions;
 use orq_root_4::agent_accounts::{AgentAccountsService, ImportAccountIdentity, ImportAccountInput};
-use orq_root_4::claude_oauth_link::ClaudeOAuthLinkService;
+use orq_root_4::claude_oauth_link::{ClaudeLinkStartResult, ClaudeLinkSubmitResult, ClaudeOAuthLinkService};
 use orq_root_4::codex_device_auth::{CodexDeviceHandle, CodexDeviceTokens};
 use orq_root_4::device_link::DeviceLinkService;
 use orq_root_4::grok_device_auth::GrokDeviceTokens;
@@ -87,6 +87,7 @@ use orq_workflows_2::workflows::secrets::WorkflowSecretsService;
 use orq_workflows_2::workflows::service::WorkflowService;
 use orq_workflows_2::workflows::state_store::WorkflowStateStore;
 use rt::abort::AbortSignal;
+use rt::console::Logger;
 use rt::events::Subscription;
 use rt::json::Value;
 use rt::{Error, LocalBoxFuture, Promise, Result};
@@ -114,7 +115,7 @@ pub struct Services {
     pub grok_device_link: Option<Rc<DeviceLinkService<String, GrokDeviceTokens>>>,
     pub codex_device_link: Option<Rc<DeviceLinkService<CodexDeviceHandle, CodexDeviceTokens>>>,
     /// The Claude account's sign-in link (Settings → Accounts).
-    pub claude_oauth_link: Option<Rc<ClaudeOAuthLinkService>>,
+    pub claude_oauth_link: Option<Rc<dyn ClaudeSignIn>>,
     pub accounts: Option<Rc<dyn GitAccounts>>,
     pub git: Option<Rc<GitService>>,
     /// Refcounted per-project git status poller behind `project.git.changed`.
@@ -210,6 +211,8 @@ pub struct Services {
     pub auth_sessions: Option<Rc<AuthSessionStore>>,
     /// The login second factor. Absent: each app gets an in-memory store with the factor off.
     pub second_factor: Option<Rc<SecondFactorStore>>,
+    /// Hears the auth routes' warnings (route tests read them). Absent: the console.
+    pub auth_logger: Option<Rc<dyn Logger>>,
     /// Which paths live in a box project. Absent: every path is a host path. Read per request.
     pub box_registry: Option<Rc<dyn BoxRegistry>>,
     /// The rest of the box wiring (hub, sync, tooling, forwards, broker routes).
@@ -535,6 +538,39 @@ impl AgentAccountHomes for AgentAccountsService {
     }
     async fn set_defaults(&self, patch: SetAgentAccountDefaultsRequest) -> Result<AgentAccountsResponse> {
         Self::set_defaults(self, patch).await
+    }
+}
+
+/// What the routes call of [`ClaudeOAuthLinkService`].
+#[async_trait(?Send)]
+pub trait ClaudeSignIn {
+    fn status(&self) -> Result<ClaudeOAuthLinkStatus> {
+        missing("claudeOAuthLink.status")
+    }
+    fn start(&self) -> Result<ClaudeLinkStartResult> {
+        missing("claudeOAuthLink.start")
+    }
+    async fn submit(&self, _code: &str) -> Result<ClaudeLinkSubmitResult> {
+        missing("claudeOAuthLink.submit")
+    }
+    fn cancel(&self) -> Result<ClaudeOAuthLinkStatus> {
+        missing("claudeOAuthLink.cancel")
+    }
+}
+
+#[async_trait(?Send)]
+impl ClaudeSignIn for ClaudeOAuthLinkService {
+    fn status(&self) -> Result<ClaudeOAuthLinkStatus> {
+        Ok(Self::status(self))
+    }
+    fn start(&self) -> Result<ClaudeLinkStartResult> {
+        Ok(Self::start(self))
+    }
+    async fn submit(&self, code: &str) -> Result<ClaudeLinkSubmitResult> {
+        Self::submit(self, code).await
+    }
+    fn cancel(&self) -> Result<ClaudeOAuthLinkStatus> {
+        Ok(Self::cancel(self))
     }
 }
 
