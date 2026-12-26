@@ -571,7 +571,7 @@ impl DesktopWindowTracker {
         }
         // The session becomes current only once fully read, so a close before then is the caller's failure to handle (`start`
         // fails, or the reconnect loop retries), not a second reconnect.
-        let session = Rc::new(Session { conn, atoms, xres });
+        let session = Rc::new(Session { conn: conn.clone(), atoms, xres });
         self.windows.borrow_mut().clear();
         self.order.borrow_mut().clear();
         self.load_client_list(&session).await?;
@@ -581,6 +581,13 @@ impl DesktopWindowTracker {
         }
         *self.session.borrow_mut() = Some(session);
         self.update_size(DesktopSize { width: geometry.width, height: geometry.height });
+        // JS runs from the last answer to here, and to the end of `connect`, in microtasks: a `close` always comes later. Here it
+        // may already have come, while this session was not the current one, so it is handled now; and the reconnect loop's
+        // success is noted here, before any `close` can start a new one.
+        self.disconnected_at.set(None);
+        if conn.is_closed() {
+            self.on_close(&conn);
+        }
         Ok(())
     }
 
@@ -836,7 +843,7 @@ impl DesktopWindowTracker {
                 if this.stopped.get() {
                     return;
                 }
-                this.disconnected_at.set(None);
+                // `initialize` cleared `disconnected_at`.
                 this.schedule_change();
             })
             .detach();
