@@ -130,7 +130,7 @@ fn setup() -> (Rc<Engine>, Rc<GateHost>) {
 }
 
 fn choices() -> Vec<WorkflowGateChoiceView> {
-    let choice = |id: &str| WorkflowGateChoiceView { id: id.into(), label: id.into(), color: None, comment: WorkflowGateCommentMode::Optional };
+    let choice = |id: &str| WorkflowGateChoiceView { id: id.into(), label: id.into(), color: None, comment: WorkflowGateCommentMode::Optional, ..Default::default() };
     vec![choice("yes"), choice("no")]
 }
 
@@ -147,6 +147,7 @@ fn reviewed(run_id: &str, gate_id: &str) -> WorkflowGateState {
             kind: WorkflowGateDeciderKind::Agent,
             label: "Reviewer (claude)".into(),
             session_id: Some("chat".into()),
+            ..Default::default()
         },
         phase: WorkflowGatePhase::Agent,
         opened_at: START.into(),
@@ -314,8 +315,8 @@ async fn expire_takes_the_timeouts_choice() {
     host.put("r", reviewed("r", "b"));
     let next = host.next_change("r", "a", &AbortSignal::never());
     let gate = host.expire("r", "a", then("no")).await.unwrap().unwrap();
-    let decided_by = WorkflowGateDecidedBy { kind: WorkflowGateDecidedByKind::Timeout, label: "timeout".into(), session_id: None };
-    assert_eq!(gate.decision, Some(WorkflowGateDecision { choice: "no".into(), comment: None, decided_by, decided_at: START.into() }));
+    let decided_by = WorkflowGateDecidedBy { kind: WorkflowGateDecidedByKind::Timeout, label: "timeout".into(), ..Default::default() };
+    assert_eq!(gate.decision, Some(WorkflowGateDecision { choice: "no".into(), decided_by, decided_at: START.into(), ..Default::default() }));
     assert_eq!(gate.expired, None);
     assert_eq!(next.await, Some(GateChange { kind: GateChangeKind::Decided, by_decider: false }));
     assert_eq!(host.expire("r", "a", then("yes")).await.unwrap(), Some(gate));

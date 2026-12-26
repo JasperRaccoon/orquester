@@ -103,6 +103,13 @@ impl AsRead {
     pub fn raw(&self) -> &Value {
         &self.raw
     }
+    /// The same for a struct that says less than the one that was read: `cut` takes out of the JSON what that one leaves out.
+    pub fn cut(&self, cut: impl Fn(&mut Value)) -> Self {
+        let mut kept = self.clone();
+        cut(&mut kept.raw);
+        cut(&mut kept.read);
+        kept
+    }
     /// `now`, the struct as it stands, with what reading it lost: every part that has not changed since is the JSON as it was
     /// read, and a key of the outermost object that the struct could not read stays.
     pub fn restore(&self, now: Value) -> Value {

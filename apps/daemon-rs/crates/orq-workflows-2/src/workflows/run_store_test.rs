@@ -1,3 +1,4 @@
+use super::super::run_context::public_run;
 use super::super::test_support::{Lines, names_in, parse_record};
 use super::*;
 use rt::date::Date;
@@ -395,6 +396,25 @@ fn loop_passes_cross_without_bookkeeping() {
     has_none(pass, &["outputFile", "interruptedFrom"]);
     assert_eq!(pass["outputTruncated"], true);
     assert_eq!(pass["output"], format!("\"{}", "é".repeat(32_767)), "a pass's output is cut to the preview too");
+}
+
+/// The store's own keys stay in it whatever another version put in them, and what this build does not know of a block goes out.
+#[test]
+fn odd_bookkeeping_stays_in_the_store() {
+    let read = r#"{"version":1,"id":"r","workflowId":"w","workflowName":"W","status":"running","trigger":{"kind":"manual"},"test":false,"queuedAt":"t","definition":{"id":"w","nodes":[],"edges":[]},"triggerPayload":null,"blocks":{"a":{"nodeId":"a","name":"A","type":"agent","status":"running","attempt":1,"hops":[{"agent":"claude","model":"m","accountId":"x","sessionId":"s","startedAt":"t","via":"initial","speed":"fast"}],"outputFile":7,"waitingOn":7,"passAttemptBase":"one","loopEdgeId":7,"passes":[{"status":"succeeded","attempt":1,"pass":1,"outputFile":7,"interruptedFrom":7}]}},"takenEdges":[],"deadEdges":[],"depth":"deep","seededOutputs":7,"fromNodeId":7,"testNodeOnly":"no","usePinned":"no","queuedFor":7,"subWorkflows":7,"parentAttempt":"one","pendingGates":"one","parked":"yes","skipDetail":7,"gateNotices":7,"finalOutputNodeId":7,"startedAt":7,"newer":1}"#;
+    let run: PersistedRun = json::parse_as(read).unwrap();
+    // As TS serves it: a live run, then one served without the engine.
+    let live = r#"{"id":"r","workflowId":"w","workflowName":"W","status":"running","trigger":{"kind":"manual"},"test":false,"queuedAt":"t","startedAt":7,"definition":{"id":"w","nodes":[],"edges":[]},"triggerPayload":null,"blocks":{"a":{"nodeId":"a","name":"A","type":"agent","status":"running","attempt":1,"hops":[{"agent":"claude","model":"m","accountId":"x","sessionId":"s","startedAt":"t","via":"initial","speed":"fast"}],"passes":[{"status":"succeeded","attempt":1,"pass":1}]}},"takenEdges":[],"deadEdges":[]}"#;
+    assert_eq!(json::stringify(&public_run(&run)), live);
+    let mut stored = json::parse(live).unwrap();
+    let kept = json!({
+        "testNodeOnly": "no", "usePinned": "no", "queuedFor": 7, "pendingGates": "one", "parked": "yes", "skipDetail": 7, "finalOutputNodeId": 7,
+        "newer": 1
+    });
+    json::spread(stored.as_object_mut().unwrap(), &kept);
+    stored["blocks"]["a"]["outputTruncated"] = true.into();
+    stored["blocks"]["a"]["passes"][0]["outputTruncated"] = true.into();
+    assert_eq!(json::to_value(&persisted_run_to_wire(&run)), stored);
 }
 
 /// exists: a recorded run (readable or not) is true; a missing one false; another I/O error throws; deleted and invalid ids are false

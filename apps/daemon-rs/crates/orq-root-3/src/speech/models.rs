@@ -65,6 +65,9 @@ impl ErrorClass for ModelMissing {
     fn message(&self) -> String {
         String::new()
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "ModelMissing".into()
+    }
 }
 
 /// Where a model's verified files are.

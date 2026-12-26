@@ -145,7 +145,7 @@ fn redact_extra(redactor: &dyn Redactor, extra: &mut Map<String, Value>) {
 /// `redact(decision)`: every free text of it. Its enums hold this build's own words, which are never a secret's to blank.
 fn redact_decision(redactor: &dyn Redactor, decision: &WorkflowGateDecision) -> WorkflowGateDecision {
     let mut kept = decision.clone();
-    let WorkflowGateDecision { choice, comment, decided_by, decided_at } = &mut kept;
+    let WorkflowGateDecision { choice, comment, decided_by, decided_at, origin: _ } = &mut kept;
     for text in [choice, decided_at, &mut decided_by.label].into_iter().chain(comment).chain(&mut decided_by.session_id) {
         *text = redactor.text(text);
     }
@@ -171,7 +171,7 @@ fn redact_gate(redactor: &dyn Redactor, gate: &WorkflowGateState) -> WorkflowGat
         question,
         details,
         choices,
-        decider: WorkflowGateDeciderView { kind: _, label, session_id },
+        decider: WorkflowGateDeciderView { kind: _, label, session_id, origin: _ },
         phase: _,
         opened_at,
         phase_started_at,
@@ -184,6 +184,8 @@ fn redact_gate(redactor: &dyn Redactor, gate: &WorkflowGateState) -> WorkflowGat
         escalation_reason,
         test: _,
         extra,
+        // Only what is made here is redacted: nothing of it was read.
+        origin: _,
     } = &mut kept;
     let texts = [gate_id, run_id, workflow_id, node_id, node_name, question, label, opened_at];
     let optional = [
@@ -491,7 +493,7 @@ impl GateHost {
             question: spec.question,
             details: spec.details,
             choices: spec.choices,
-            decider: WorkflowGateDeciderView { kind: WorkflowGateDeciderKind::Human, label: PERSON_LABEL.to_owned(), session_id: None },
+            decider: WorkflowGateDeciderView { kind: WorkflowGateDeciderKind::Human, label: PERSON_LABEL.to_owned(), ..Default::default() },
             phase: WorkflowGatePhase::Person,
             opened_at: opened_at.clone(),
             phase_started_at: Some(opened_at),
@@ -662,9 +664,9 @@ impl GateServices for GateHost {
         }
         match then {
             WorkflowGateTimeoutThen::Choice { choice, .. } if gate.choices.iter().any(|candidate| candidate.id == choice) => {
-                let decided_by = WorkflowGateDecidedBy { kind: WorkflowGateDecidedByKind::Timeout, label: "timeout".to_owned(), session_id: None };
+                let decided_by = WorkflowGateDecidedBy { kind: WorkflowGateDecidedByKind::Timeout, label: "timeout".to_owned(), ..Default::default() };
                 let decided_at = self.deps.clock().now().to_iso_string()?;
-                self.decide(run_id, gate_id, WorkflowGateDecision { choice, comment: None, decided_by, decided_at }, false).await?;
+                self.decide(run_id, gate_id, WorkflowGateDecision { choice, decided_by, decided_at, ..Default::default() }, false).await?;
             }
             _ => {
                 gate.expired = Some(true);

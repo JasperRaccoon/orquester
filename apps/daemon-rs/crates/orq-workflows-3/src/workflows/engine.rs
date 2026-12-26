@@ -3722,6 +3722,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
             outputs: checked.outputs,
             session_id: session_id.to_owned(),
             reported_at: self.now_iso(),
+            origin: rt::Origin::new(),
         };
         let report = redact_as(&*a.redactor(), &report)?;
         let mut before = (0, false);
@@ -3762,6 +3763,7 @@ impl WorkflowEngine for WorkflowRuntimeEngine {
             usage_as_of: None,
             skipped: Vec::new(),
             earliest_reset_at: None,
+            origin: rt::Origin::new(),
         })
     }
 

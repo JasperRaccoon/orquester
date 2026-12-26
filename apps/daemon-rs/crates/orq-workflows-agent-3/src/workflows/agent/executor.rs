@@ -710,6 +710,7 @@ impl AgentBlockRun {
                 account_id: current.account_id.clone(),
                 account_label: current.account_label.clone(),
                 chain_index: current.chain_index,
+                origin: rt::Origin::new(),
             }),
             reason: format!("Continues {whose} ({}/{}).", current.agent, current.account_label.as_ref().unwrap_or(&current.account_id)),
             ..Default::default()
@@ -803,6 +804,7 @@ impl AgentBlockRun {
             label: json::non_empty(candidate.account_label.as_deref()).map(str::to_owned),
             why: AccountSkipReason::Unavailable,
             detail,
+            origin: rt::Origin::new(),
         });
     }
 
@@ -1253,6 +1255,7 @@ impl AgentBlockRun {
             reason: None,
             resets_at: None,
             via,
+            origin: rt::Origin::new(),
         });
         Ok(())
     }
@@ -1407,7 +1410,7 @@ impl AgentBlockRun {
         self.ctx.set_waiting_on(None).await?;
         let session_id = json::non_empty(self.st.session_id.as_deref());
         let output = session_id.map(|session_id| json!({ "sessionId": session_id, "hops": self.st.hops }));
-        Ok(Some(NodeResult::Failed { error: WorkflowBlockError { kind, message, detail }, output }))
+        Ok(Some(NodeResult::Failed { error: WorkflowBlockError { detail, ..WorkflowBlockError::new(kind, message) }, output }))
     }
 
     async fn cancelled(&mut self) -> NodeResult {

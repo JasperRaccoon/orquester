@@ -258,6 +258,7 @@ impl WorkflowEngine for FakeEngine {
                 outputs: None,
                 session_id: session_id.into(),
                 reported_at: "2026-11-10T00:00:00.000Z".into(),
+                origin: rt::Origin::new(),
             },
         })
     }

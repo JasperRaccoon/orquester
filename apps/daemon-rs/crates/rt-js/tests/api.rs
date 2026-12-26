@@ -97,6 +97,12 @@ fn a_struct_is_written_back_with_what_it_could_not_read() {
     assert_eq!(written(&now), json!({ "title": 5, "later": 1, "parts": [{ "n": 7 }, { "m": 3 }, { "n": 9 }], "open": true }));
     now.title = Some("U".into());
     now.parts.clear();
+    now.title = None;
+    let cut = read.cut(|whole| {
+        whole.as_object_mut().unwrap().shift_remove("title");
+    });
+    assert_eq!(cut.restore(rt_js::json::to_value(&now)), json!({ "later": 1, "parts": [], "open": true }));
+    now.title = Some("U".into());
     assert_eq!(written(&now), json!({ "title": "U", "later": 1, "parts": [], "open": true }));
 }
 

@@ -22,6 +22,9 @@ impl ErrorClass for SpeechBusy {
     fn message(&self) -> String {
         String::new()
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "SpeechBusy".into()
+    }
 }
 
 /// What [`SpeechEngine::start`] returns: `Awaited<ReturnType<SpeechEngine["start"]>>`.

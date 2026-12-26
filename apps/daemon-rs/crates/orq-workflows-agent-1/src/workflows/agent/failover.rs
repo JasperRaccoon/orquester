@@ -334,6 +334,7 @@ pub async fn pick_candidate(
                 usage_as_of: decision.usage_as_of.or(usage_as_of).filter(|as_of| !as_of.is_empty()),
                 skipped: with_extra(&skipped).into_iter().chain(decision.skipped).collect(),
                 earliest_reset_at: None,
+                origin: rt::Origin::new(),
             };
             return Ok(PickResult::Chosen { candidate: checked, decision });
         }
@@ -347,6 +348,7 @@ pub async fn pick_candidate(
             usage_as_of,
             skipped: with_extra(&skipped),
             earliest_reset_at: earliest.map(date::iso),
+            origin: rt::Origin::new(),
         },
     })
 }

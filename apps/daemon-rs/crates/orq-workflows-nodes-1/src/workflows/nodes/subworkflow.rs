@@ -29,7 +29,7 @@ fn not_started(error: Error) -> Result<NodeResult> {
     }
     let failed = |kind, detail| {
         let message = error.message().to_owned();
-        Ok(NodeResult::failed(WorkflowBlockError { kind, message, detail }))
+        Ok(NodeResult::failed(WorkflowBlockError { detail, ..WorkflowBlockError::new(kind, message) }))
     };
     // Only a definition the child cannot run is a validation failure: not knowing whether this attempt's child exists (or one being
     // started) is an interruption, never retried.
@@ -89,11 +89,9 @@ async fn run(ctx: &NodeExecutionContext, signal: AbortSignal, timed_out: &Cell<b
     }
     let status = result.status;
     let reason = json::non_empty(result.error.as_deref()).map_or_else(|| ".".to_owned(), |error| format!(": {error}"));
-    let error = WorkflowBlockError {
-        kind: WorkflowBlockErrorKind::ChildRunFailed,
-        message: format!("The sub-workflow \"{}\" {status}{reason}", result.workflow_name),
-        detail: Some(json!({ "runId": result.id, "status": status })),
-    };
+    let message = format!("The sub-workflow \"{}\" {status}{reason}", result.workflow_name);
+    let detail = Some(json!({ "runId": result.id, "status": status }));
+    let error = WorkflowBlockError { detail, ..WorkflowBlockError::new(WorkflowBlockErrorKind::ChildRunFailed, message) };
     Ok(NodeResult::Failed { error, output: result.final_output })
 }
 

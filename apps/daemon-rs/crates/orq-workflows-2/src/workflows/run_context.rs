@@ -308,7 +308,47 @@ pub fn public_run(run: &PersistedRun) -> WorkflowRun {
         loop_limits: run.loop_limits.clone(),
         parked_ms: run.parked_ms,
         parked_since: run.parked_since.clone(),
-        as_read: run.as_read.clone(),
+        as_read: run.as_read.as_ref().map(|read| Rc::new(read.cut(cut_to_public))),
+    }
+}
+
+/// What [`public_run`] leaves of a run's JSON.
+fn cut_to_public(run: &mut Value) {
+    #[rustfmt::skip]
+    const KEYS: [&str; 34] = [
+        "id", "workflowId", "workflowName", "status", "trigger", "test", "queuedAt", "skipReason", "startedAt", "endedAt", "durationMs",
+        "current", "error", "errorKind", "projectPath", "tempProject", "parentRunId", "retryOf", "pendingGates", "pendingPersonGates",
+        "parked", "skipDetail", "definition", "triggerPayload", "blocks", "takenEdges", "deadEdges", "finalOutput", "startedBy", "gates",
+        "parkedMs", "parkedSince", "loopCounters", "loopLimits",
+    ];
+    cut_store_keys_of_blocks(run);
+    let Value::Object(run) = run else { return };
+    let mut kept = Map::new();
+    for key in KEYS {
+        let served = |value: &Value| match key {
+            "pendingGates" | "pendingPersonGates" => value.as_f64().is_some_and(|count| count > 0.0),
+            "parked" => *value == Value::Bool(true),
+            "skipDetail" => value.is_string(),
+            _ => true,
+        };
+        if let Some(value) = run.shift_remove(key).filter(served) {
+            kept.insert(key.into(), value);
+        }
+    }
+    *run = kept;
+}
+
+/// Takes the store's own keys out of a run's blocks and their passes, whatever they hold ([`public_block`]).
+pub fn cut_store_keys_of_blocks(run: &mut Value) {
+    let blocks = run.get_mut("blocks").and_then(Value::as_object_mut);
+    for block in blocks.into_iter().flat_map(Map::values_mut).filter_map(Value::as_object_mut) {
+        for key in ["waitingOn", "outputFile", "passAttemptBase", "loopEdgeId"] {
+            block.shift_remove(key);
+        }
+        for pass in block.get_mut("passes").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
+            pass.shift_remove("outputFile");
+            pass.shift_remove("interruptedFrom");
+        }
     }
 }
 

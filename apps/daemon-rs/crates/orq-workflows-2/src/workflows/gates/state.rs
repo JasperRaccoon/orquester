@@ -50,6 +50,7 @@ pub fn choice_views(config: &GateBlockConfig) -> Vec<WorkflowGateChoiceView> {
         label: choice.label.clone(),
         color: choice.color,
         comment: choice.comment,
+        origin: rt::Origin::new(),
     };
     config.choices.iter().map(view).collect()
 }
@@ -196,7 +197,7 @@ impl GateActor {
 /// reviewer agent's session, or the launcher's thread) and the gate is still in its agent phase; every other agent is refused
 /// ([`GateRefusal`]). The person (the GUI, a direct REST client, an external MCP client) may always decide.
 pub fn actor_for(gate: &WorkflowGateState, principal: &CallerPrincipal) -> Result<GateActor> {
-    let person = |kind, label: String| GateActor::Person { decided_by: WorkflowGateDecidedBy { kind, label, session_id: None } };
+    let person = |kind, label: String| GateActor::Person { decided_by: WorkflowGateDecidedBy { kind, label, ..Default::default() } };
     let agent = match principal {
         CallerPrincipal::Agent(agent) => agent,
         CallerPrincipal::External { .. } => {
@@ -218,7 +219,7 @@ pub fn actor_for(gate: &WorkflowGateState, principal: &CallerPrincipal) -> Resul
         return refuse("This gate was handed to the person (escalated): only they may decide it now. End your turn.");
     }
     let session_id = Some(agent.thread_id.clone());
-    Ok(GateActor::Decider { decided_by: WorkflowGateDecidedBy { kind, label: gate.decider.label.clone(), session_id } })
+    Ok(GateActor::Decider { decided_by: WorkflowGateDecidedBy { kind, label: gate.decider.label.clone(), session_id, ..Default::default() } })
 }
 
 fn invalid(message: impl Into<String>) -> rt::Error {
@@ -249,7 +250,7 @@ pub fn decision_from(gate: &WorkflowGateState, request: &DecideWorkflowGateReque
     if comment.is_none() && choice.comment == WorkflowGateCommentMode::Required {
         return Err(invalid(format!("\"{}\" needs a comment.", choice.label)));
     }
-    Ok(WorkflowGateDecision { choice: choice.id.clone(), comment, decided_by: actor.decided_by().clone(), decided_at: now.to_iso_string()? })
+    Ok(WorkflowGateDecision { choice: choice.id.clone(), comment, decided_by: actor.decided_by().clone(), decided_at: now.to_iso_string()?, ..Default::default() })
 }
 
 /// [`clip_chars`]'s and [`clip_bytes`]'s answer.

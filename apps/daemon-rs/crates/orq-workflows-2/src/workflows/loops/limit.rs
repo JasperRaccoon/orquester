@@ -25,6 +25,7 @@ pub static LOOP_LIMIT_CHOICES: LazyLock<Vec<WorkflowGateChoiceView>> = LazyLock:
         label: label.into(),
         color: Some(color),
         comment: WorkflowGateCommentMode::None,
+        origin: rt::Origin::new(),
     };
     vec![
         choice(LOOP_LIMIT_ALLOW, "Allow one more loop", WorkflowGateChoiceColor::Primary),

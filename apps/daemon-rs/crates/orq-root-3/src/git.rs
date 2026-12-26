@@ -71,6 +71,9 @@ impl ErrorClass for GitError {
     fn props(&self) -> Map<String, Value> {
         Map::from_iter([("status".to_owned(), self.status.into())])
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code", "name"]
+    }
 }
 
 // boxes: where a repository's git runs when its project lives in a box (Ephemeral AI VMs spec §8.7). A route runs git with the same
@@ -129,12 +132,12 @@ pub struct GitDiffOptions {
     pub commit: Option<String>,
 }
 
-/// [`GitService::log`]'s options.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// [`GitService::log`]'s options: any number, for git reads them (`--skip=NaN` is 0 to it).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct GitLogOptions {
-    pub skip: Option<i64>,
+    pub skip: Option<f64>,
     /// 50 unless positive.
-    pub limit: Option<i64>,
+    pub limit: Option<f64>,
 }
 
 /// [`GitService::stash_create`]'s options.
@@ -499,16 +502,16 @@ impl GitService {
 
     /// Commit log (newest first); empty for a repo with no commits.
     pub async fn log(&self, cwd: &str, opts: GitLogOptions) -> Result<Vec<GitLogEntry>> {
-        let limit = opts.limit.filter(|limit| *limit > 0).unwrap_or(50);
+        let limit = opts.limit.filter(|limit| *limit > 0.0).unwrap_or(50.0);
         // Fields are joined by US (\x1f) and records by NUL; %D carries ref decorations.
         let args = strings(&[
             "log",
             "--no-color",
             "-z",
             "--pretty=format:%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%D%x1f%s%x1f%b",
-            &format!("--skip={}", opts.skip.unwrap_or(0)),
+            &format!("--skip={}", num::to_string(opts.skip.unwrap_or(0.0))),
             "-n",
-            &limit.to_string(),
+            &num::to_string(limit),
         ]);
         // An empty repo (no commits) makes `git log` exit non-zero.
         let stdout = self.exec(cwd, args, ALLOW_FAIL).await?.stdout;

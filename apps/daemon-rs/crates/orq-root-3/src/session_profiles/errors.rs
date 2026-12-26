@@ -33,6 +33,9 @@ impl ErrorClass for SessionProfileError {
     fn props(&self) -> Map<String, Value> {
         Map::from_iter([("status".to_owned(), self.status.into())])
     }
+    fn own_keys(&self) -> &'static [&'static str] {
+        &["status", "code", "name"]
+    }
 }
 
 /// TS `sessionProfileErrors`: `Err(session_profile_errors::not_found(id).into())`.

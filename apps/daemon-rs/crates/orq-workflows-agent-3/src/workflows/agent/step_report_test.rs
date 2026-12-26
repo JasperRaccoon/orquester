@@ -74,6 +74,7 @@ fn report(session_id: &str) -> WorkflowStepReport {
         outputs: pr_url(),
         session_id: session_id.into(),
         reported_at: "2026-11-10T10:00:00.000Z".into(),
+        origin: rt::Origin::new(),
     }
 }
 /// A holder the fake context reads as the engine's stored report, and a step that "calls" the tool.

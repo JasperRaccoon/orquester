@@ -46,6 +46,9 @@ impl ErrorClass for BodyTooLargeError {
     fn message(&self) -> String {
         String::new()
     }
+    fn class_name(&self) -> std::borrow::Cow<'static, str> {
+        "BodyTooLargeError".into()
+    }
 }
 
 async fn read_body(response: &Response, max_bytes: i64, abort: impl Fn()) -> Result<Vec<u8>> {

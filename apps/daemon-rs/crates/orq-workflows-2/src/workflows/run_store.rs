@@ -16,7 +16,7 @@
 //! Writes of one run are serialized and coalesced: a `save` queued while a write of the same run is in flight replaces the content that write
 //! will carry, so the file always ends at the latest state and never goes back. A run deleted (a workflow delete, the retention sweep) is
 //! remembered, so a late `save` or `append_event` never recreates its directory.
-use super::run_context::{json_bytes, public_block, sub_workflow_revisions_of, to_run_summary};
+use super::run_context::{cut_store_keys_of_blocks, json_bytes, public_block, sub_workflow_revisions_of, to_run_summary};
 use super::summary::RunSummaries;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
@@ -48,9 +48,9 @@ fn newest_first(a: &WorkflowRunSummary, b: &WorkflowRunSummary) -> Ordering {
 }
 
 /// Cuts a block's (or a pass's) output to the inline preview: whole when it fits, else the head of its JSON text.
-fn preview(output: &mut Option<Value>, output_truncated: &mut Option<bool>, output_file: Option<&String>) {
+fn preview(output: &mut Option<Value>, output_truncated: &mut Option<bool>, has_file: bool) {
     let max_bytes = WORKFLOW_LIMITS.inline_output_preview_bytes;
-    let mut truncated = output_file.is_some();
+    let mut truncated = has_file;
     if let Some(value) = output.as_mut().filter(|value| json_bytes(Some(value)) > max_bytes) {
         let text = json::stringify_pretty(value, 2);
         *value = text[..text.floor_char_boundary(max_bytes)].trim_end_matches('\u{FFFD}').into();
@@ -95,20 +95,22 @@ pub fn persisted_run_to_wire(run: &PersistedRun) -> WorkflowRun {
     keep("queuedFor", run.queued_for.map(|queued_for| queued_for.as_str().into()));
     keep("finalOutputNodeId", run.final_output_node_id.clone().map(Into::into));
     keep("usePinned", run.use_pinned.map(Into::into));
+    let read_blocks = run.as_read.as_ref().map_or(&Value::Null, |read| &read.raw()["blocks"]);
     let mut blocks = IndexMap::new();
     for (node_id, block) in &run.blocks {
+        let read = &read_blocks[node_id];
         // Loops: earlier passes cross without their file paths and interruption markers, and the pass bookkeeping
         // (`pass_attempt_base`, `loop_edge_id`) stays in the store.
         let passes = block.passes.as_ref().map(|passes| {
-            let cut = passes.iter().map(|persisted| {
+            let cut = passes.iter().enumerate().map(|(index, persisted)| {
                 let mut pass = persisted.pass.clone();
-                preview(&mut pass.output, &mut pass.output_truncated, persisted.output_file.as_ref());
+                preview(&mut pass.output, &mut pass.output_truncated, persisted.output_file.is_some() || read["passes"][index].get("outputFile").is_some());
                 pass
             });
             cut.collect()
         });
         let mut wire = WorkflowBlockRun { passes, ..public_block(block) };
-        preview(&mut wire.output, &mut wire.output_truncated, block.output_file.as_ref());
+        preview(&mut wire.output, &mut wire.output_truncated, block.output_file.is_some() || read.get("outputFile").is_some());
         blocks.insert(node_id.clone(), wire);
     }
     WorkflowRun {
@@ -126,7 +128,16 @@ pub fn persisted_run_to_wire(run: &PersistedRun) -> WorkflowRun {
         loop_limits: run.loop_limits.clone(),
         parked_ms: run.parked_ms,
         parked_since: run.parked_since.clone(),
-        as_read: run.as_read.clone(),
+        as_read: run.as_read.as_ref().map(|read| Rc::new(read.cut(cut_store_keys))),
+    }
+}
+
+/// Takes out of a run's JSON what the store keeps to itself.
+fn cut_store_keys(run: &mut Value) {
+    cut_store_keys_of_blocks(run);
+    let Value::Object(run) = run else { return };
+    for key in ["version", "depth", "seededOutputs", "fromNodeId", "subWorkflows", "parentAttempt", "gateNotices"] {
+        run.shift_remove(key);
     }
 }
 

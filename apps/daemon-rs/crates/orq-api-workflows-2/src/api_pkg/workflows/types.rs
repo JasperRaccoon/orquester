@@ -638,7 +638,7 @@ string_enum! {
 
 /// Why a block failed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WorkflowBlockError {
     #[serde(default, deserialize_with = "lenient")]
     pub kind: WorkflowBlockErrorKind,
@@ -647,11 +647,15 @@ pub struct WorkflowBlockError {
     /// `unknown`: a present `null` is `Some(Value::Null)`.
     #[serde(default, deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub detail: Option<Value>,
+    /// What it was read with that the fields do not say.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(WorkflowBlockError);
 impl WorkflowBlockError {
     /// An error with no detail.
     pub fn new(kind: WorkflowBlockErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into(), detail: None }
+        Self { kind, message: message.into(), detail: None, origin: rt::Origin::new() }
     }
 }
 
@@ -681,7 +685,7 @@ string_enum! {
 
 /// One agent and account an agent block ran on.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct AgentHop {
     #[serde(default, deserialize_with = "lenient")]
     pub agent: String,
@@ -704,7 +708,11 @@ pub struct AgentHop {
     pub reason: Option<AgentFailureReason>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<String>,
+    /// What it was read with that the fields do not say.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(AgentHop);
 
 string_enum! {
     /// Why selection passed an account over. Open: run records are read back without a schema on this field, so one an older
@@ -724,7 +732,7 @@ string_enum! {
 
 /// An account selection passed over.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct AccountSkip {
     #[serde(default, deserialize_with = "lenient")]
     pub agent: String,
@@ -737,11 +745,15 @@ pub struct AccountSkip {
     /// e.g. "weekly 90% ≥ 85%".
     #[serde(default, deserialize_with = "lenient")]
     pub detail: String,
+    /// What it was read with that the fields do not say.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(AccountSkip);
 
 /// The agent, model and account selection chose.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct AccountSelectionChoice {
     #[serde(default, deserialize_with = "lenient")]
     pub agent: String,
@@ -756,11 +768,15 @@ pub struct AccountSelectionChoice {
     /// 0-based index into the block's chain.
     #[serde(default, deserialize_with = "lenient")]
     pub chain_index: usize,
+    /// What it was read with that the fields do not say.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(AccountSelectionChoice);
 
 /// What selection decided, and why.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct AccountSelectionDecision {
     #[serde(default, deserialize_with = "lenient")]
     pub chosen: Option<AccountSelectionChoice>,
@@ -774,17 +790,25 @@ pub struct AccountSelectionDecision {
     /// When nothing is eligible: the earliest instant any candidate frees up, if known.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub earliest_reset_at: Option<String>,
+    /// What it was read with that the fields do not say.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(AccountSelectionDecision);
 
 /// How much a code or shell block logged.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WorkflowBlockLogs {
     #[serde(default, deserialize_with = "lenient")]
     pub stdout_bytes: i64,
     #[serde(default, deserialize_with = "lenient")]
     pub stderr_bytes: i64,
+    /// What it was read with that the fields do not say.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(WorkflowBlockLogs);
 
 /// One block of a run, at its latest pass. Build one with [`WorkflowBlockRun::new`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -973,7 +997,7 @@ rt::as_read!(WorkflowBlockPass);
 
 /// A valid `report_step_result` call, as stored on the pass (§5.2).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WorkflowStepReport {
     /// One of the block's declared outcome ids; absent when only `outputs` are declared.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -988,7 +1012,11 @@ pub struct WorkflowStepReport {
     pub session_id: String,
     #[serde(default, deserialize_with = "lenient")]
     pub reported_at: String,
+    /// What it was read with that the fields do not say.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(WorkflowStepReport);
 
 /// An agent block's output (`nodes.<Name>.output`). `outcome` / `summary` / `outputs` are set when the block declared outcomes
 /// or outputs and the agent reported (§5.4).
@@ -1047,7 +1075,7 @@ string_enum! {
 
 /// Who made a gate's decision.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WorkflowGateDecidedBy {
     #[serde(default, deserialize_with = "lenient")]
     pub kind: WorkflowGateDecidedByKind,
@@ -1057,11 +1085,15 @@ pub struct WorkflowGateDecidedBy {
     /// The deciding chat (agent / launcher).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// What it was read with that the fields do not say.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(WorkflowGateDecidedBy);
 
 /// A gate's decision, persisted in the run before the engine moves on. The first decision wins.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WorkflowGateDecision {
     #[serde(default, deserialize_with = "lenient")]
     pub choice: String,
@@ -1071,7 +1103,11 @@ pub struct WorkflowGateDecision {
     pub decided_by: WorkflowGateDecidedBy,
     #[serde(default, deserialize_with = "lenient")]
     pub decided_at: String,
+    /// What it was read with that the fields do not say.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(WorkflowGateDecision);
 
 /// A gate block's output (`nodes.<Name>.output`, §6.2).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1095,7 +1131,7 @@ string_enum! {
 
 /// A gate's choice as served (config `comment` default applied).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WorkflowGateChoiceView {
     #[serde(default, deserialize_with = "lenient")]
     pub id: String,
@@ -1105,7 +1141,11 @@ pub struct WorkflowGateChoiceView {
     pub color: Option<WorkflowGateChoiceColor>,
     #[serde(default, deserialize_with = "lenient")]
     pub comment: WorkflowGateCommentMode,
+    /// What it was read with that the fields do not say.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(WorkflowGateChoiceView);
 
 string_enum! {
     /// What opened a gate: a gate block, or a loop edge at its limit.
@@ -1120,7 +1160,7 @@ string_enum! {
 
 /// `WorkflowGateState["decider"]`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WorkflowGateDeciderView {
     #[serde(default, deserialize_with = "lenient")]
     pub kind: WorkflowGateDeciderKind,
@@ -1130,12 +1170,16 @@ pub struct WorkflowGateDeciderView {
     /// The agent decider's chat (reviewer agent, or the launcher's thread).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// What it was read with that the fields do not say.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(WorkflowGateDeciderView);
 
 /// One gate of a run, as the run detail, the gate list and the decision card read it. `source: "loop_limit"` is the person-only
 /// gate a loop edge opens on its source block at its limit (§7.2; choices "Allow one more loop" / "Stop").
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WorkflowGateState {
     /// Unique within the run (a key of `WorkflowRun.gates`).
     #[serde(default, deserialize_with = "lenient")]
@@ -1209,7 +1253,11 @@ pub struct WorkflowGateState {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    /// What it was read with that the fields do not say.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(WorkflowGateState);
 
 /// The one refusal a chat gets for a gate it is not assigned to (spec 2026-11-10 §6.3): the same whether that gate, its block or
 /// its run exists, and never naming its decider (another chat's title).

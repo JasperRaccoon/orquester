@@ -212,7 +212,7 @@ impl GateRun {
         }
         let now = ctx.services.clock.now();
         let test = host.is_test(&ctx.run_id);
-        let view = |kind, label: String| WorkflowGateDeciderView { kind, label, session_id: None };
+        let view = |kind, label: String| WorkflowGateDeciderView { kind, label, ..Default::default() };
         let person = |kind| view(kind, PERSON_LABEL.into());
         let mut phase = WorkflowGatePhase::Person;
         let (kind, max_minutes) = match &config.decider {
@@ -247,7 +247,7 @@ impl GateRun {
             match chat {
                 Some(chat) => {
                     phase = WorkflowGatePhase::Agent;
-                    WorkflowGateDeciderView { kind, label: chat, session_id: by }
+                    WorkflowGateDeciderView { kind, label: chat, session_id: by, ..Default::default() }
                 }
                 None => {
                     let gone = "The chat that started this run is gone: the person decides.";

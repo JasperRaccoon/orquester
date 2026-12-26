@@ -63,6 +63,28 @@ fn an_unknown_status_is_never_run_again() {
     assert_eq!((block.status.as_str(), block.r#type.as_str()), ("parked", "telepathy"));
 }
 
+/// What another version said of a hop, a selection or a gate's decider goes on with a copy that changed.
+#[test]
+fn unknown_keys_within_a_block_or_a_gate_stay_in_a_changed_copy() {
+    let block = r#"{"nodeId":"a","name":"A","type":"agent","status":"running","attempt":1,"selection":{"chosen":null,"reason":"r","skipped":[],"odds":1},"hops":[{"speed":"fast","agent":"claude","model":"m","accountId":"x","sessionId":"s","startedAt":"t","via":"initial"}]}"#;
+    let mut run: WorkflowBlockRun = read(block);
+    let hops = run.hops.as_mut().unwrap();
+    hops[0].ended_at = Some("u".into());
+    hops.push(AgentHop::default());
+    run.selection.as_mut().unwrap().reason = "s".into();
+    let mut expected = json::parse(block).unwrap();
+    expected["hops"][0]["endedAt"] = "u".into();
+    expected["hops"].as_array_mut().unwrap().push(json::to_value(&AgentHop::default()));
+    expected["selection"]["reason"] = "s".into();
+    assert_eq!(json::stringify(&run), json::stringify(&expected));
+
+    let gate = r#"{"gateId":"g","choices":[{"id":"yes","label":"Yes","comment":"none","icon":"tick"}],"decider":{"kind":"human","label":"you","since":3}}"#;
+    let mut waiting: WorkflowGateState = read(gate);
+    assert_eq!(json::stringify(&waiting), gate);
+    waiting.cancelled = Some(true);
+    assert_eq!(json::stringify(&waiting), gate.replace("\"since\":3}}", "\"since\":3},\"cancelled\":true}"));
+}
+
 /// What a run holds is written back as it was read, unknown keys of the run, its blocks and its gates included.
 #[test]
 fn a_run_is_rewritten_as_it_was_read() {

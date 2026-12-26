@@ -292,6 +292,7 @@ impl<'a> ChainEntryEvaluation<'a> {
             label: json::non_empty(label).map(str::to_owned),
             why,
             detail: detail.into(),
+            origin: rt::Origin::new(),
         });
     }
 
@@ -539,6 +540,7 @@ pub fn select_account(input: SelectAccountInput<'_>) -> AccountSelectionDecision
             account_id: best.account_id.to_owned(),
             account_label: best.label.map(str::to_owned),
             chain_index: index,
+            origin: rt::Origin::new(),
         };
         let fallback = if fallen_from.is_empty() {
             String::new()
@@ -552,6 +554,7 @@ pub fn select_account(input: SelectAccountInput<'_>) -> AccountSelectionDecision
             usage_as_of: best.as_of.map(str::to_owned),
             skipped,
             earliest_reset_at: None,
+            origin: rt::Origin::new(),
         };
     }
     let reason = if indices.is_empty() {
@@ -568,6 +571,7 @@ pub fn select_account(input: SelectAccountInput<'_>) -> AccountSelectionDecision
         usage_as_of: newest_as_of.map(str::to_owned),
         skipped,
         earliest_reset_at: earliest.map(date::iso),
+        origin: rt::Origin::new(),
     }
 }
 

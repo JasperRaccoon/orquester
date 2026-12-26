@@ -46,7 +46,7 @@ fn process_wait(handle: &SandboxHandle, deadline_at: &Date) -> Result<WaitingOn>
 }
 
 fn logs(stdout_bytes: i64, stderr_bytes: i64) -> NodeRunPatch {
-    NodeRunPatch { logs: Some(WorkflowBlockLogs { stdout_bytes, stderr_bytes }), ..NodeRunPatch::default() }
+    NodeRunPatch { logs: Some(WorkflowBlockLogs { stdout_bytes, stderr_bytes, origin: rt::Origin::new() }), ..NodeRunPatch::default() }
 }
 
 /// The runner is gone: what it left.

@@ -87,7 +87,7 @@ impl AgentCatalog {
         let agents = self.list().await?;
         let refused = |scope: CandidateScope, why: AccountSkipReason, detail: String| {
             let label = json::non_empty(candidate.account_label.as_deref()).map(str::to_owned);
-            let skip = AccountSkip { agent: candidate.agent.clone(), account_id: candidate.account_id.clone(), label, why, detail };
+            let skip = AccountSkip { agent: candidate.agent.clone(), account_id: candidate.account_id.clone(), label, why, detail, origin: rt::Origin::new() };
             Ok(CandidateCheck::Refused { scope, skip })
         };
         let Ok(view) = find_agent(&agents, &candidate.agent) else {
