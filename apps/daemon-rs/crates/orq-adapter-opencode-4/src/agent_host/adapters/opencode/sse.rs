@@ -32,7 +32,39 @@ struct SseParser {
 
 impl SseParser {
     fn push(&mut self, chunk: &str) -> Vec<SseFrame> {
-        todo!()
+        let chunk = if self.saw_first_chunk { chunk } else { chunk.strip_prefix('\u{FEFF}').unwrap_or(chunk) };
+        self.saw_first_chunk = true;
+        self.remainder.push_str(chunk);
+        let text = std::mem::take(&mut self.remainder);
+        let mut frames = vec![];
+        let mut rest = text.as_str();
+        while let Some((line, after)) = rest.split_once('\n') {
+            rest = after;
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if line.is_empty() {
+                frames.extend(self.take());
+                continue;
+            }
+            if line.starts_with(':') {
+                continue;
+            }
+            let (field, value) = line.split_once(':').unwrap_or((line, ""));
+            let value = value.strip_prefix(' ').unwrap_or(value).to_owned();
+            match field {
+                "data" => self.data.push(value),
+                "event" => self.event = Some(value),
+                "id" => self.id = Some(value),
+                // `retry:` and unknown fields are ignored, per the SSE spec.
+                _ => {}
+            }
+        }
+        self.remainder = rest.to_owned();
+        frames
+    }
+
+    fn take(&mut self) -> Option<SseFrame> {
+        let (event, id, data) = (self.event.take(), self.id.take(), std::mem::take(&mut self.data));
+        (!data.is_empty()).then(|| SseFrame { event, data: data.join("\n"), id })
     }
 }
 
@@ -56,13 +88,59 @@ pub struct SseFrames {
 impl SseFrames {
     /// The next frame; `None` once the body has ended. Fails once, when reading the body fails (an aborted fetch included), then ends.
     pub async fn next(&mut self) -> Result<Option<SseFrame>> {
-        todo!()
+        loop {
+            if let Some(frame) = self.ready.pop_front() {
+                return Ok(Some(frame));
+            }
+            if self.done {
+                return Ok(None);
+            }
+            let reader = match (&self.reader, self.body.take()) {
+                (Some(reader), _) => reader.clone(),
+                (None, Some(body)) => {
+                    let reader = body.get_reader().inspect_err(|_| self.done = true)?;
+                    self.reader.insert(reader).clone()
+                }
+                (None, None) => {
+                    self.done = true;
+                    return Ok(None);
+                }
+            };
+            let read = reader.read().await.and_then(|chunk| chunk.map(|chunk| self.decoder.decode_stream(&chunk)).transpose());
+            match read {
+                Ok(Some(text)) => self.ready.extend(self.parser.push(&text)),
+                Ok(None) => {
+                    self.done = true;
+                    self.reader = None;
+                    reader.release_lock();
+                }
+                Err(error) => {
+                    self.return_().await;
+                    return Err(error);
+                }
+            }
+        }
     }
 
     /// The consumer wants no more (`break`, or an error it is about to raise): cancels the body and lets go of it. Never fails; nothing after
     /// the end.
     pub async fn return_(&mut self) {
-        todo!()
+        self.done = true;
+        self.ready.clear();
+        self.body = None;
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.cancel(None).await;
+            reader.release_lock();
+        }
+    }
+}
+
+impl Drop for SseFrames {
+    fn drop(&mut self) {
+        if let Some(reader) = self.reader.take() {
+            reader.cancel(None).detach();
+            reader.release_lock();
+        }
     }
 }
 
@@ -71,3 +149,7 @@ impl SseFrames {
 pub fn read_sse_frames(body: Option<ReadableStream>) -> SseFrames {
     SseFrames { body, reader: None, parser: SseParser::default(), decoder: TextDecoder::default(), ready: VecDeque::new(), done: false }
 }
+
+#[cfg(test)]
+#[path = "sse_test.rs"]
+mod sse_test;
