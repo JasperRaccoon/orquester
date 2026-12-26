@@ -4,8 +4,9 @@
 //! fields). They are host↔daemon internals no client ever sees: take the paths from [`agent_host_extra_routes`], never write them by hand.
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHomeKind, AgentChatSessionSummaryFields, IdleCompactionCandidate, McpAppOperation, ProviderUsageWindow, ThreadUsageLimitNotice,
+    TurnTokenUsage,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer, ser::Error as _};
 
 /// TS's `agentHostExtraRoutes`.
 pub mod agent_host_extra_routes {
@@ -56,11 +57,15 @@ pub struct AgentHostPendingRequest {
 
 /// `GET …/summary`. The seven §6.4 fields the daemon hangs on `SessionSummary`, plus the open requests behind two of those booleans.
 /// The daemon reads the answer field-wise off its JSON (`agent-chat/summary.ts`): a host of another version may answer it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentHostThreadSummary {
     #[serde(flatten)]
     pub fields: AgentChatSessionSummaryFields,
+    /// The latest turn's usage. On the wire as `latestTurn.tokenUsage`, which the shared `latestTurn` does not declare and no reader keeps:
+    /// written, never read.
+    #[serde(skip)]
+    pub latest_turn_token_usage: Option<TurnTokenUsage>,
     #[serde(default)]
     pub pending_requests: Vec<AgentHostPendingRequest>,
     /// The account usage this thread's provider reported last, live, off its own API responses (Claude's
@@ -79,6 +84,39 @@ pub struct AgentHostThreadSummary {
     /// daemon's idle compaction reads it on every poll. Absent from a host older than the field (nothing is scheduled then).
     #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub idle_compaction: Option<Option<IdleCompactionCandidate>>,
+}
+
+impl Serialize for AgentHostThreadSummary {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire<'a> {
+            #[serde(flatten)]
+            fields: &'a AgentChatSessionSummaryFields,
+            pending_requests: &'a [AgentHostPendingRequest],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            usage_limits: &'a Option<Option<AgentHostThreadUsageLimits>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            usage_limit: &'a Option<Option<ThreadUsageLimitNotice>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            idle_compaction: &'a Option<Option<IdleCompactionCandidate>>,
+        }
+        let wire = Wire {
+            fields: &self.fields,
+            pending_requests: &self.pending_requests,
+            usage_limits: &self.usage_limits,
+            usage_limit: &self.usage_limit,
+            idle_compaction: &self.idle_compaction,
+        };
+        let Some(usage) = &self.latest_turn_token_usage else {
+            return wire.serialize(serializer);
+        };
+        let mut value = serde_json::to_value(wire).map_err(S::Error::custom)?;
+        if let Some(latest) = value.get_mut("latestTurn").and_then(serde_json::Value::as_object_mut) {
+            latest.insert("tokenUsage".to_owned(), serde_json::to_value(usage).map_err(S::Error::custom)?);
+        }
+        value.serialize(serializer)
+    }
 }
 
 /// One thread's latest live account usage (see [`AgentHostThreadSummary::usage_limits`]).
@@ -101,3 +139,7 @@ pub struct AttachmentPathResponse {
     /// Absolute host path. The daemon streams it with its own download route.
     pub path: String,
 }
+
+#[cfg(test)]
+#[path = "extra_routes_test.rs"]
+mod extra_routes_test;
