@@ -335,3 +335,14 @@ async fn merge_id_and_action_act_on_a_pending_merge() {
         assert_eq!(result, json!({ "mergeId": "m1", "outcome": outcome }));
     }
 }
+
+/// An answer TS only spreads is never a failure: a merge that landed with an empty answer must not be sent again.
+#[rt::test]
+async fn a_merge_that_landed_with_no_answer_is_no_failure() {
+    let api = harness();
+    api.on(POST, &agent_chat_routes::merge_back("f1"), reply(204, Value::Null));
+    api.on(POST, &agent_chat_routes::merge_back_item("c1", "m1"), reply(204, Value::Null));
+    for args in [json!({ "sessionId": "f1", "text": "Use B." }), json!({ "sessionId": "c1", "mergeId": "m1", "action": "deliver" })] {
+        assert_eq!(run("merge_back_session", args, &api).await.unwrap(), json!({}));
+    }
+}

@@ -50,6 +50,14 @@ fn set(object: &mut Map<String, Value>, key: &str, value: impl Serialize) {
     object.insert(key.to_owned(), json::to_value(&value));
 }
 
+/// `{ ...answer }`: a route's answer as the tool's result. An answer that is no object spreads to nothing, never to a failure: what was
+/// asked is done by then.
+fn spread(answer: &Value) -> Map<String, Value> {
+    let mut result = Map::new();
+    json::spread(&mut result, answer);
+    result
+}
+
 // --- fork_session ---
 
 #[derive(Deserialize)]
@@ -503,7 +511,8 @@ async fn run_merge_back_session(args: MergeArgs, ctx: CallContext) -> Result<Map
     let target = target_of(args.session_id.as_ref(), &ctx)?;
     if let (Some(merge_id), Some(action)) = (&args.merge_id, args.action) {
         let opts = DaemonRequestOptions { body: Some(json::to_value(&MergeBackActionRequest { action })), ..Default::default() };
-        return expect_ok(api.request(DaemonMethod::Post, &agent_chat_routes::merge_back_item(&target, merge_id), opts).await?);
+        let done: Value = expect_ok(api.request(DaemonMethod::Post, &agent_chat_routes::merge_back_item(&target, merge_id), opts).await?)?;
+        return Ok(spread(&done));
     }
     let summary = require_chat_session(api, &target).await?;
     let lineage = fork_lineage(summary.lineage.as_ref(), caller.is_some())?;
@@ -521,7 +530,8 @@ async fn run_merge_back_session(args: MergeArgs, ctx: CallContext) -> Result<Map
     }
     // A fresh commandId (the merge's id), re-sent unchanged on a 503: a retry is the same merge.
     let body = MergeBackRequest { text: args.text, interaction_mode, caused_by: ctx.turn.caused_by.clone(), ..Default::default() };
-    let mut result: Map<String, Value> = post_idempotent(api, &agent_chat_routes::merge_back(&target), body, SendCommandOptions::default()).await?;
+    let answer: Value = post_idempotent(api, &agent_chat_routes::merge_back(&target), body, SendCommandOptions::default()).await?;
+    let mut result = spread(&answer);
     if caller.is_some() {
         let sessions = list_sessions(api, None).await?;
         let parent = result.get("parentSessionId").and_then(Value::as_str).and_then(|id| sessions.iter().find(|s| s.id == id));

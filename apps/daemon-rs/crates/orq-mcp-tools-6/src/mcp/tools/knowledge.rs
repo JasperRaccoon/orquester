@@ -1886,3 +1886,7 @@ thread_local! {
 pub fn knowledge_family() -> Rc<[AnyOrquesterTool]> {
     FAMILY.with(Rc::clone)
 }
+
+#[cfg(test)]
+#[path = "knowledge_test.rs"]
+mod knowledge_test;
