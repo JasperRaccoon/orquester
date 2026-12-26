@@ -4,6 +4,7 @@
 //! produce one (cutting an emoji in half, parsing `"\ud800"`), the result holds U+FFFD in its place, which is
 //! also one unit long and is what JavaScript itself writes to a file or a socket.
 pub mod base64;
+pub mod bcrypt;
 pub mod buffer;
 pub mod crypto;
 pub mod date;

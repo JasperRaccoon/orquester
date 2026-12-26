@@ -32,6 +32,7 @@ p384.workspace = true
 p521.workspace = true
 unicode-segmentation.workspace = true
 memchr.workspace = true
+blowfish.workspace = true
 
 [dev-dependencies]
 
