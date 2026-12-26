@@ -3051,6 +3051,7 @@ dependencies = [
 name = "orq-chat-client-1"
 version = "0.0.0"
 dependencies = [
+ "fastify",
  "orq-agent-chat-2",
  "orq-agent-chat-5",
  "orq-boxes-1",

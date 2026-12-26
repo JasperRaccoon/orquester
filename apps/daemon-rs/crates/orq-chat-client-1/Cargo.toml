@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
+fastify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 orq-agent-chat-2.workspace = true
