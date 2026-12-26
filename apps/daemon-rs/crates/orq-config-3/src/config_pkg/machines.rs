@@ -1,0 +1,274 @@
+//! Port of packages/config/src/machines.ts
+//!
+//! Machines: the owner's policy for every tailnet machine and paired bring-your-own machine.
+//!
+//! `machines.json`: one record per machine id (`ts:<StableID>` or `box:<boxId>`) with its visibility, capabilities, SSH overrides, the
+//! paired box and Wake-on-LAN details. Discovered facts (hostname, OS, online) are never stored here: they come live from Tailscale.
+//! Records are read one by one; a record this build cannot read is kept verbatim, and unknown keys survive a rewrite. Enum-like fields are
+//! plain strings so a newer build's values are not dropped; `resolve_machine_policy` narrows them.
+use super::sessions::readable_entries;
+use indexmap::IndexMap;
+use rt::json::{self, Value};
+use rt::string_enum;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use zod::z;
+
+type Map = json::Map<String, Value>;
+
+pub const MACHINES_STORE_VERSION: i64 = 1;
+
+// Policy
+
+string_enum! {
+    /// Who may use a machine. `Hidden`: only the owner sees it, in Settings, and Orquester never connects to it; `Ask`: visible to agents,
+    /// every use goes through an approval card; `Free`: visible to agents and used without a card.
+    pub enum MachineVisibility {
+        Hidden = "hidden",
+        Ask = "ask",
+        Free = "free",
+    }
+}
+pub const MACHINE_VISIBILITIES: &[MachineVisibility] = MachineVisibility::ALL;
+
+/// Whether `value` names a visibility this build knows (`MachineVisibility::from_name` gives it).
+pub fn is_machine_visibility(value: &str) -> bool {
+    MachineVisibility::from_name(value).is_some()
+}
+
+/// What a visible machine may be used for; a capability that is off behaves like `Hidden` for that purpose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MachineCapabilities {
+    /// Device simulators.
+    pub devices: bool,
+    /// Commands and SSH (`ssh orq-<name>`, box exec).
+    pub commands: bool,
+    /// Agent chats and projects placed on it.
+    pub chats: bool,
+}
+impl MachineCapabilities {
+    /// `capabilities[capability]`.
+    pub const fn get(&self, capability: MachineCapability) -> bool {
+        match capability {
+            MachineCapability::Devices => self.devices,
+            MachineCapability::Commands => self.commands,
+            MachineCapability::Chats => self.chats,
+        }
+    }
+    /// `capabilities[capability] = on`.
+    pub fn set(&mut self, capability: MachineCapability, on: bool) {
+        match capability {
+            MachineCapability::Devices => self.devices = on,
+            MachineCapability::Commands => self.commands = on,
+            MachineCapability::Chats => self.chats = on,
+        }
+    }
+}
+
+string_enum! {
+    /// `keyof MachineCapabilities`.
+    pub enum MachineCapability {
+        Devices = "devices",
+        Commands = "commands",
+        Chats = "chats",
+    }
+}
+pub const MACHINE_CAPABILITIES: &[MachineCapability] = MachineCapability::ALL;
+
+/// A machine's effective visibility and capabilities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachinePolicy {
+    pub visibility: MachineVisibility,
+    pub capabilities: MachineCapabilities,
+}
+
+/// Every newly discovered tailnet peer: hidden, with every capability off.
+pub const NEW_TAILNET_PEER_POLICY: MachinePolicy =
+    MachinePolicy { visibility: MachineVisibility::Hidden, capabilities: MachineCapabilities { devices: false, commands: false, chats: false } };
+
+/// What the policy rules read of a paired bring-your-own machine's box record (`{ deviceHost?: boolean }`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct ByoMachineBox {
+    pub device_host: Option<bool>,
+}
+
+/// The migration rule for a bring-your-own machine paired before machine policies existed: `Ask`, with `devices` carried over from its box
+/// record's `deviceHost` flag and commands and chats on, so nothing changes until the owner chooses.
+pub fn migrated_byo_machine_policy(r#box: ByoMachineBox) -> MachinePolicy {
+    MachinePolicy {
+        visibility: MachineVisibility::Ask,
+        capabilities: MachineCapabilities { devices: r#box.device_host == Some(true), commands: true, chats: true },
+    }
+}
+
+/// The policy a machine runs under, the single resolution point:
+/// - a stored record with a known `visibility` wins; a capability it lacks (or holds as a non-boolean) reads as off;
+/// - a stored `visibility` this build does not know reads as `Hidden` with everything off: never more open than the owner chose;
+/// - no record: a paired box (`byo` given) gets `migrated_byo_machine_policy`; anything else `NEW_TAILNET_PEER_POLICY`.
+pub fn resolve_machine_policy(stored: Option<&StoredMachine>, byo: Option<ByoMachineBox>) -> MachinePolicy {
+    todo!()
+}
+
+// Records
+
+zod::schema! {
+    pub static STORED_MACHINE_SSH_SCHEMA = z::object([
+        ("user", z::string().min(1).optional()),
+        ("port", z::number().int().min(1).max(65535).optional()),
+        ("identityFile", z::string().min(1).optional()),
+        ("alias", z::string().min(1).optional()),
+    ])
+    .passthrough();
+
+    pub static STORED_WOL_NIC_SCHEMA = z::object([
+        ("name", z::string().optional()),
+        ("mac", z::string().min(1)),
+        ("ipv4", z::string().nullable().default(Value::Null)),
+        ("prefixLength", z::number().int().min(0).max(32).nullable().default(Value::Null)),
+        ("broadcast", z::string().nullable().default(Value::Null)),
+        ("wolEnabled", z::boolean().nullable().default(Value::Null)),
+    ])
+    .passthrough();
+
+    /// `nics` is read entry by entry (an unreadable NIC is dropped).
+    pub static STORED_MACHINE_WOL_SCHEMA = z::object([
+        ("nics", readable_entries(STORED_WOL_NIC_SCHEMA.clone()).default(json!([]))),
+        ("updatedAt", z::string()),
+    ])
+    .passthrough();
+
+    pub static STORED_MACHINE_SCHEMA = z::object([
+        ("visibility", z::string().optional()),
+        (
+            "capabilities",
+            z::object([("devices", z::boolean().optional()), ("commands", z::boolean().optional()), ("chats", z::boolean().optional())])
+                .passthrough()
+                .optional(),
+        ),
+        ("ssh", STORED_MACHINE_SSH_SCHEMA.optional()),
+        ("byoBoxId", z::string().min(1).optional()),
+        ("wol", STORED_MACHINE_WOL_SCHEMA.optional()),
+        ("updatedAt", z::string().optional()),
+    ])
+    .passthrough();
+}
+
+/// Per-machine SSH overrides for "Pair over SSH". Absent fields use the host's SSH setup (`~/.ssh/config`, default key
+/// `~/.ssh/id_ed25519`).
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredMachineSsh {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
+    pub port: Option<i64>,
+    /// Absolute path of the private key on the daemon's machine (never its contents).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_file: Option<String>,
+    /// An existing `~/.ssh/config` host to connect through instead of the machine's tailnet name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
+}
+
+/// One wired NIC as `orq-agent` last reported it (box protocol `BoxNic`), for Wake-on-LAN.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredWolNic {
+    /// Interface name on the machine (`enp5s0`, `Ethernet`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// `aa:bb:cc:dd:ee:ff`, lowercase.
+    pub mac: String,
+    pub ipv4: Option<String>,
+    #[serde(default, with = "rt::serde_ext::int_opt")]
+    pub prefix_length: Option<i64>,
+    pub broadcast: Option<String>,
+    /// Wake-on-magic-packet is enabled on the NIC; `None` when the OS would not say.
+    pub wol_enabled: Option<bool>,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
+}
+
+/// The Wake-on-LAN details of a machine.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredMachineWol {
+    pub nics: Vec<StoredWolNic>,
+    /// ISO time of the report these came from.
+    pub updated_at: String,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
+}
+
+/// `StoredMachine["capabilities"]`: optional fields, so a partial record still parses.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredMachineCapabilities {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub devices: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commands: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chats: Option<bool>,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
+}
+
+/// One machine's record, keyed by machine id in `MachinesFile::machines`.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredMachine {
+    /// A plain string: read it through `resolve_machine_policy`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<StoredMachineCapabilities>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<StoredMachineSsh>,
+    /// The paired bring-your-own box record (`boxes.json`) this machine is, when paired.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub byo_box_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wol: Option<StoredMachineWol>,
+    /// ISO time the owner last changed this record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: Map,
+}
+
+/// A read `machines.json`, with everything this build cannot use kept verbatim. Not serialised as is: `serialize_machines_file`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MachinesFile {
+    /// Always `MACHINES_STORE_VERSION`.
+    pub version: i64,
+    /// Machine id → readable record.
+    pub machines: IndexMap<String, StoredMachine>,
+    /// Machine id → a record that failed the schema, as found (written back unchanged).
+    pub rejected: Map,
+    /// Every top-level key but `version` and `machines`, as found.
+    pub extra: Map,
+}
+
+/// No machines.
+pub fn create_default_machines_file() -> MachinesFile {
+    MachinesFile { version: MACHINES_STORE_VERSION, machines: IndexMap::new(), rejected: Map::new(), extra: Map::new() }
+}
+
+/// Record-wise tolerant read. The OUTER shape is an error (not an object, `machines` not an object, a `version` other than 1): the daemon
+/// then moves the file aside.
+pub fn parse_machines_file(raw: &Value) -> rt::Result<MachinesFile> {
+    todo!()
+}
+
+/// The on-disk JSON. A readable record replaces an unreadable one under the same id.
+pub fn serialize_machines_file(file: &MachinesFile) -> Map {
+    todo!()
+}

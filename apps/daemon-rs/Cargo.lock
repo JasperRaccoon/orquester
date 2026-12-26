@@ -2774,11 +2774,13 @@ dependencies = [
 name = "orq-config-3"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-config-1",
  "orq-config-2",
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
