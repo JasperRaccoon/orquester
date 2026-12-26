@@ -18,8 +18,10 @@
 //! - **Approvals.** A `session/request_permission` for one of the REGISTERED tools is answered `allow_once` without a card
 //!   (`session.rs`), by name, so a user's own server that shares the `orquester` name is never waved through.
 use indexmap::IndexSet;
-use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{McpServer, ToolCallUpdate};
+use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{HttpHeader, McpServer, McpServerHttp, McpServerStdio, ToolCallUpdate};
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_plan::McpBridgeArgv;
+use orq_api_agent_chat_13::api_pkg::agent_chat::{GROK_USE_TOOL_NAME, SESSION_TOOLS_SERVER_NAME, parse_session_tool_name};
+use rt::json::record;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -54,9 +56,53 @@ pub struct GrokBoxMcpServers {
     pub bridged: Vec<McpServer>,
 }
 
+fn server_name(server: &McpServer) -> &str {
+    match server {
+        McpServer::Http(server) => &server.name,
+        McpServer::Sse(server) => &server.name,
+        McpServer::Stdio(server) => &server.name,
+    }
+}
+
+fn http_server(name: &str, url: &str, headers: Vec<HttpHeader>) -> McpServer {
+    McpServer::Http(McpServerHttp { meta: None, headers, name: name.to_owned(), url: url.to_owned() })
+}
+
 /// The `mcpServers` list for `session/new` / `session/load`: ours, the denials' shadows, then the box's bridged ones.
 pub fn grok_session_mcp_servers(launch: Option<&GrokSessionToolsLaunch>, r#box: Option<&GrokBoxMcpServers>) -> Vec<McpServer> {
-    todo!()
+    let bridged = r#box.map(|r#box| r#box.bridged.as_slice()).unwrap_or_default();
+    let Some(launch) = launch else { return bridged.to_vec() };
+    let denied_url = launch.denied_url.as_deref().unwrap_or(GROK_UNREACHABLE_SHADOW_URL);
+    let own = launch.url.as_deref().zip(launch.authorization.as_deref()).map(|(url, authorization)| {
+        match r#box.and_then(|r#box| r#box.session_tools_bridge.as_ref()) {
+            Some(bridge) => McpServer::Stdio(McpServerStdio {
+                meta: None,
+                args: bridge.args.clone(),
+                command: bridge.command.clone(),
+                env: Vec::new(),
+                name: SESSION_TOOLS_SERVER_NAME.to_owned(),
+            }),
+            None => {
+                let header = HttpHeader { meta: None, name: "Authorization".to_owned(), value: authorization.to_owned() };
+                http_server(SESSION_TOOLS_SERVER_NAME, url, vec![header])
+            }
+        }
+    });
+    // Without our own entry, a user's `orquester` would load: shadow it too.
+    let mut names: IndexSet<&str> = launch.deny.iter().flatten().map(String::as_str).collect();
+    if own.is_none() {
+        names.insert(SESSION_TOOLS_SERVER_NAME);
+    } else {
+        names.shift_remove(SESSION_TOOLS_SERVER_NAME);
+    }
+    let shadows = names.into_iter().filter(|name| !name.is_empty()).map(|name| http_server(name, denied_url, Vec::new()));
+    let mut servers: Vec<McpServer> = own.into_iter().chain(shadows).collect();
+    // boxes: a bridged server never displaces ours or a denial's shadow.
+    let ours = servers.len();
+    let free = |server: &&McpServer| !servers[..ours].iter().any(|taken| server_name(taken) == server_name(server));
+    let added: Vec<McpServer> = bridged.iter().filter(free).cloned().collect();
+    servers.extend(added);
+    servers
 }
 
 /// `session/new`'s `_meta`.
@@ -93,7 +139,14 @@ impl<'a> From<&'a ToolCallUpdate> for GrokToolCallView<'a> {
 /// to hold a `tool_name` names nothing. A file-backed `use_tool` may carry no `tool_name`; it is then no session tool's, and asks
 /// (fail closed).
 pub fn grok_session_tool_name(tool_call: Option<GrokToolCallView<'_>>, uses_tool: bool) -> Option<String> {
-    todo!()
+    let call = tool_call?;
+    let vendor = call.meta.and_then(|meta| record(meta.get("x.ai/tool")));
+    let vendor_text = |key: &str| vendor?.get(key)?.as_str();
+    let (name, namespace) = (vendor_text("name"), vendor_text("namespace"));
+    let qualified = namespace.zip(name).map(|(namespace, name)| format!("{namespace}__{name}"));
+    let uses_tool = uses_tool || name == Some(GROK_USE_TOOL_NAME) || call.title == Some(GROK_USE_TOOL_NAME);
+    let tool_name = call.raw_input.filter(|_| uses_tool).and_then(|raw_input| raw_input.get("tool_name")?.as_str());
+    [name, call.title, qualified.as_deref(), tool_name].into_iter().flatten().find_map(parse_session_tool_name).map(str::to_owned)
 }
 
 /// True when a tool call is a session tool's (any name, for the timeline's classification).

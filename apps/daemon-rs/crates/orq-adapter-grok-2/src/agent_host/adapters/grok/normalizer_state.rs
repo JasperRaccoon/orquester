@@ -12,7 +12,9 @@ use super::subagents::{ChildSession, HeldSpawn, SharedSubagentTrack, SubagentLau
 use super::tool_calls::{FinishedCall, ToolTrack};
 use indexmap::IndexMap;
 use orq_adapter_grok_1::agent_host::adapters::grok::plan::PlanPathHost;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentGoal, RuntimeEvent, RuntimeEventBase, RuntimeEventBody, RuntimeEventRaw};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{
+    AgentGoal, RuntimeEvent, RuntimeEventBase, RuntimeEventBody, RuntimeEventRaw, RuntimeEventRawSource,
+};
 use rt::str16;
 use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
@@ -136,6 +138,11 @@ pub fn create_normalizer_state(deps: GrokNormalizerDeps, session_id: &str) -> Gr
         last_proposed_plan: RefCell::default(),
         session_id: RefCell::new(session_id.to_lowercase()),
     }
+}
+
+/// `{ source, method, payload }`: the frame a row came from.
+pub(super) fn raw_frame(source: &str, method: impl Into<String>, payload: Value) -> RuntimeEventRaw {
+    RuntimeEventRaw { source: RuntimeEventRawSource::from(source), method: Some(method.into()), message_type: None, payload }
 }
 
 /// An event with the shared envelope. `turn_id: None` is the turn live now, if any; for an explicit "no turn" see [`owned_event`].
