@@ -13,6 +13,7 @@
 //! own transcript has no checkpoint for any of its history.
 
 use orq_api_agent_chat_4::api_pkg::agent_chat::thread::Turn;
+use std::collections::HashSet;
 use std::ops::Deref;
 
 /// A turn the provider minted an id for: a borrowed view of the row, whose other fields are reached by deref
@@ -35,11 +36,22 @@ impl Deref for StartedTurn<'_> {
 ///
 /// A duplicate id (a replayed `turn-start-requested` for a turn the fold already holds) counts once, or the ordinal of every
 /// later turn would be off by one on both sides.
-pub fn started_turns(_turns: &[Turn]) -> Vec<StartedTurn<'_>> {
-    todo!()
+pub fn started_turns(turns: &[Turn]) -> Vec<StartedTurn<'_>> {
+    let mut seen = HashSet::new();
+    turns
+        .iter()
+        .filter_map(|turn| {
+            let turn_id = turn.turn_id.as_deref()?;
+            seen.insert(turn_id).then_some(StartedTurn { turn_id, turn })
+        })
+        .collect()
 }
 
 /// 1-based position of `turn_id` among the started turns, or `None` when it is not one.
-pub fn turn_ordinal(_turns: &[Turn], _turn_id: &str) -> Option<i64> {
-    todo!()
+pub fn turn_ordinal(turns: &[Turn], turn_id: &str) -> Option<i64> {
+    started_turns(turns).iter().position(|turn| turn.turn_id == turn_id).map(|index| index as i64 + 1)
 }
+
+#[cfg(test)]
+#[path = "turns_test.rs"]
+mod turns_test;

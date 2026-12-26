@@ -18,9 +18,11 @@
 //! Pure and read-side: the fold keeps the flag as the log wrote it. What renders or reports liveness goes through here; what
 //! merges a stream (the fold, ingestion, the index) keeps reading the flag.
 
-use super::fold::ThreadFoldState;
+use super::fold::{ThreadFoldState, is_session_live};
 use indexmap::IndexSet;
-use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{RuntimeSubagent, ThreadMessageItem, ThreadSessionState, ThreadSnapshotPayload};
+use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
+    ACTIVE_SUBAGENT_STATUSES, RuntimeSubagent, ThreadMessageItem, ThreadSessionState, ThreadSnapshotPayload,
+};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -67,13 +69,32 @@ impl MessageStreamingSource for ThreadSnapshotPayload {
 
 /// The context of a thread as `state` has it. TS caches it per roster array so the GUI can compare contexts by identity; a
 /// context is a function of the roster and two session fields alone, so here it is a plain value.
-pub fn message_streaming_context(_state: &(impl MessageStreamingSource + ?Sized)) -> MessageStreamingContext {
-    todo!()
+pub fn message_streaming_context(state: &(impl MessageStreamingSource + ?Sized)) -> MessageStreamingContext {
+    let session = state.session();
+    MessageStreamingContext {
+        session_live: is_session_live(session.map(|session| session.status)),
+        active_turn_id: session.and_then(|session| session.active_turn_id.clone()),
+        active_agent_ids: active_agent_ids_of(state.roster()),
+    }
+}
+
+fn active_agent_ids_of(roster: &[Rc<RuntimeSubagent>]) -> IndexSet<String> {
+    roster.iter().filter(|agent| ACTIVE_SUBAGENT_STATUSES.contains(&agent.status)).map(|agent| agent.id.clone()).collect()
 }
 
 /// Whether `message` reads as streaming: its flag says so, the session is live, and it belongs to the running turn or to an
 /// agent still at work. Everything else (a stream a dead host left, an agent's words after it settled, a turn that ended
 /// without closing its answer) reads as settled. Reads only `streaming`, `turn_id` and `agent_id`.
-pub fn is_message_streaming(_message: &ThreadMessageItem, _context: &MessageStreamingContext) -> bool {
-    todo!()
+pub fn is_message_streaming(message: &ThreadMessageItem, context: &MessageStreamingContext) -> bool {
+    if !message.streaming || !context.session_live {
+        return false;
+    }
+    if message.turn_id.is_some() && message.turn_id == context.active_turn_id {
+        return true;
+    }
+    message.agent_id.as_ref().is_some_and(|agent_id| context.active_agent_ids.contains(agent_id))
 }
+
+#[cfg(test)]
+#[path = "message_liveness_test.rs"]
+mod message_liveness_test;

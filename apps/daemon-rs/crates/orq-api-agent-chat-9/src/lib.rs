@@ -3,6 +3,8 @@ pub mod api_pkg {
     pub mod agent_chat {
         pub mod fold;
         pub mod message_liveness;
+        #[cfg(test)]
+        mod test_helpers;
         pub mod turn_state;
         pub mod turns;
     }

@@ -15,6 +15,8 @@ orq-api-agent-chat-6.workspace = true
 orq-api-agent-chat-7.workspace = true
 
 [dev-dependencies]
+orq-api-agent-chat-2.workspace = true
+orq-api-agent-chat-3.workspace = true
 
 [lints]
 workspace = true
