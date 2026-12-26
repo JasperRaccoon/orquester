@@ -14,6 +14,7 @@
 
 use indexmap::IndexMap;
 use orq_config_1::config_pkg::workflows::{AccountPolicy, AccountPolicyStrategy};
+use rt::str16;
 use serde::{Deserialize, Serialize};
 use std::ops::{Deref, DerefMut};
 use std::sync::LazyLock;
@@ -214,7 +215,12 @@ pub const KNOWLEDGE_GRAPH_FILE_SUFFIX: &str = ".orquester-graph.zip";
 
 /// The file name a graph is exported under: its name without the characters a file system refuses, then the suffix.
 pub fn knowledge_graph_file_name(graph_name: &str) -> String {
-    todo!()
+    let stem = rt::re!(r#"[\u0000-\u001f\u007f<>:"/\\|?*]+"#, "g").replace(graph_name, " ");
+    let stem = rt::re!(r"\s+", "g").replace(&stem, " ");
+    let stem = str16::trim(&stem).trim_start_matches('.');
+    let stem = str16::slice(stem, 0, 80);
+    let stem = str16::trim(&stem);
+    format!("{}{KNOWLEDGE_GRAPH_FILE_SUFFIX}", if stem.is_empty() { "graph" } else { stem })
 }
 
 /// What an import brought.
@@ -765,7 +771,20 @@ impl<T: KnowledgeMergeCandidate + ?Sized> KnowledgeMergeCandidate for std::rc::R
 /// keeping the smaller id. The daemon and the Knowledge tab's duplicate banner both use it, so the banner's confirmation names the entry
 /// the daemon keeps.
 pub fn knowledge_merge_keep<T: KnowledgeMergeCandidate>(entries: &[T]) -> Option<&T> {
-    todo!()
+    let time = |iso: &str| {
+        let at = rt::date::parse(iso);
+        if at.is_finite() { at } else { f64::NEG_INFINITY }
+    };
+    let mut entries = entries.iter();
+    let mut keep = entries.next()?;
+    for entry in entries {
+        let a = time(entry.saved_at());
+        let b = time(keep.saved_at());
+        if a < b || (a == b && str16::compare(entry.id(), keep.id()).is_lt()) {
+            keep = entry;
+        }
+    }
+    Some(keep)
 }
 
 // Saving (agents; the UI edits through UpdateKnowledgeEntryRequest)
@@ -1815,7 +1834,15 @@ pub struct UpdateKnowledgeSettingsRequest {
 /// existed: `None` (automatic) is the least used Claude account, with the System login only while there is no Claude account; an id is a fixed
 /// order with that account first and every other Claude account after it.
 pub fn knowledge_legacy_account_policy<S: AsRef<str>>(account_id: Option<&str>, claude_account_ids: &[S]) -> AccountPolicy {
-    todo!()
+    let base = KNOWLEDGE_DEFAULT_ACCOUNT_POLICY.clone();
+    let Some(account_id) = account_id else { return AccountPolicy { include_system: claude_account_ids.is_empty(), ..base } };
+    let others = claude_account_ids.iter().map(AsRef::as_ref).filter(|id| *id != account_id);
+    AccountPolicy {
+        strategy: AccountPolicyStrategy::Fixed,
+        accounts: Some(std::iter::once(account_id).chain(others).map(str::to_owned).collect()),
+        include_system: account_id == SYSTEM_ACCOUNT,
+        ..base
+    }
 }
 
 /// The legacy `account_id` written beside a policy, so a build that predates policies still runs sensibly: a fixed order's first account (that
@@ -1891,13 +1918,33 @@ pub const KNOWLEDGE_WORKER_PART_MAX: usize = KNOWLEDGE_WORKER_RESULT_MAX - KNOWL
 /// The size `text` adds to a serialized tool result: its UTF-8 bytes once JSON-escaped (the enclosing quotes not counted, so sizes add up). `"`,
 /// `\` and the short-escape controls take 2, other controls 6 (`\uXXXX`).
 pub fn knowledge_worker_text_size(text: &str) -> usize {
-    todo!()
+    let size = |c: char| match c {
+        '"' | '\\' | '\u{8}' | '\t' | '\n' | '\u{c}' | '\r' => 2,
+        '\0'..='\u{1f}' => 6,
+        c => c.len_utf8(),
+    };
+    text.chars().map(size).sum()
 }
 
 /// The size of the UTF-16 unit at `i` of a text's `units` (`rt::str16::units`: walk a text once, not from its start per index): an astral
 /// character takes 4 on its high half and 0 on its low half, a lone surrogate 6. 0 past the end.
 pub fn knowledge_worker_char_size(units: &[u16], i: usize) -> usize {
-    todo!()
+    let Some(&code) = units.get(i) else { return 0 };
+    match code {
+        0x22 | 0x5c | 0x08 | 0x09 | 0x0a | 0x0c | 0x0d => 2,
+        0..0x20 => 6,
+        0x20..0x80 => 1,
+        0x80..0x800 => 2,
+        0xd800..=0xdbff => match units.get(i + 1) {
+            Some(0xdc00..=0xdfff) => 4,
+            _ => 6,
+        },
+        0xdc00..=0xdfff => match i.checked_sub(1).and_then(|before| units.get(before)) {
+            Some(0xd800..=0xdbff) => 0,
+            _ => 6,
+        },
+        _ => 3,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -1971,12 +2018,28 @@ impl<'a> From<&'a KnowledgeEntryMeta> for KnowledgeCitationEntry<'a> {
 
 /// The Markdown citation agents paste verbatim. Readable as plain text.
 pub fn knowledge_citation<'a>(entry: impl Into<KnowledgeCitationEntry<'a>>) -> String {
-    todo!()
+    let entry: KnowledgeCitationEntry<'a> = entry.into();
+    let who = match rt::json::non_empty(entry.handle) {
+        Some(handle) => Some(format!("@{handle}")),
+        None => rt::json::non_empty(entry.author).map(str::to_owned),
+    };
+    let title = rt::re!(r"\s+", "g").replace(entry.title, " ");
+    let title = str16::trim(&title);
+    let mut label = if title.is_empty() { entry.id } else { title }.to_owned();
+    if str16::len(&label) > CITATION_LABEL_MAX {
+        label = format!("{}…", str16::slice(&label, 0, CITATION_LABEL_MAX as i64 - 1));
+    }
+    if let Some(who) = who {
+        label = format!("{label} · {who}");
+    }
+    let label = rt::re!(r"[[\]\\]", "g").replace_with(&label, |found| format!("\\{}", found.text()));
+    format!("[{label}]({KNOWLEDGE_CITATION_SCHEME}entry/{})", entry.id)
 }
 
 /// The entry id of a citation href, or `None` if it is not one. TS answers `{ kind: "entry", id }`; only entries can be cited.
 pub fn parse_knowledge_citation_href(href: &str) -> Option<String> {
-    todo!()
+    let path = href.strip_prefix(KNOWLEDGE_CITATION_SCHEME)?;
+    Some(rt::re!(r"^entry\/(ke_[a-z0-9]{12})$").exec(path)?.str(1).to_owned())
 }
 
 // Routes and events
@@ -1985,7 +2048,8 @@ pub fn parse_knowledge_citation_href(href: &str) -> Option<String> {
 /// daemon answers from the graph of the entry the path names, else from the caller's default graph (the user's: the first graph; a chat's: the
 /// one it searches).
 pub fn with_knowledge_graph(path: &str, graph_id: Option<&str>) -> String {
-    todo!()
+    let Some(graph_id) = rt::json::non_empty(graph_id) else { return path.to_owned() };
+    format!("{path}{}graph={}", if path.contains('?') { "&" } else { "?" }, rt::uri::encode_uri_component(graph_id))
 }
 
 /// TS `knowledgeRoutes`: ids are percent-encoded.
@@ -2093,7 +2157,12 @@ rt::string_enum! {
 /// A filter list as sent on the entries route's query string: comma-separated, or a JSON array when a value holds a comma (so "Smith, John" stays
 /// one author). `None` for an empty list (TS's undefined list too).
 pub fn encode_knowledge_filter_list<S: AsRef<str>>(values: &[S]) -> Option<String> {
-    todo!()
+    if values.is_empty() {
+        return None;
+    }
+    let values: Vec<&str> = values.iter().map(AsRef::as_ref).collect();
+    let as_json = values.iter().any(|value| value.contains(',') || str16::trim_start(value).starts_with('['));
+    Some(if as_json { rt::json::stringify(&values) } else { values.join(",") })
 }
 
 extends! {
@@ -2106,3 +2175,7 @@ extends! {
     KnowledgeGraphNode.concept_ref: KnowledgeConceptRef,
     KnowledgeHitConcept.concept_ref: KnowledgeConceptRef,
 }
+
+#[cfg(test)]
+#[path = "knowledge_test.rs"]
+mod knowledge_test;

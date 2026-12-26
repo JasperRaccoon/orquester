@@ -9,6 +9,7 @@ serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
 orq-api-agent-chat-1.workspace = true
+orq-api-agent-chat-3.workspace = true
 orq-api-agent-chat-4.workspace = true
 orq-api-agent-chat-5.workspace = true
 orq-api-agent-chat-6.workspace = true
@@ -16,7 +17,6 @@ orq-api-agent-chat-7.workspace = true
 
 [dev-dependencies]
 orq-api-agent-chat-2.workspace = true
-orq-api-agent-chat-3.workspace = true
 
 [lints]
 workspace = true

@@ -296,7 +296,16 @@ pub struct GrantOptionsInput {
 
 /// The `grantOptions` a card offers (spec §7.6, MUST 8): empty unless every rule allows one.
 pub fn grant_options_for(input: &GrantOptionsInput) -> Vec<GrantScope> {
-    todo!()
+    if input.caller_runtime_mode != RuntimeMode::FullAccess || input.workflow_owned {
+        return Vec::new();
+    }
+    if input.workflow_referenced_prompt {
+        return Vec::new();
+    }
+    if input.family != ApprovalFamily::CrossProject && input.cross_project {
+        return Vec::new();
+    }
+    GRANT_TABLE.get(&input.family).cloned().unwrap_or_default()
 }
 
 /// A grant as the wire shows it (`agent-tools.json`'s record; spec §7.6 "Records").
@@ -390,3 +399,6 @@ pub struct AgentToolsChangedPayload {
     pub thread_id: Option<String>,
 }
 
+#[cfg(test)]
+#[path = "agent_tools_test.rs"]
+mod agent_tools_test;

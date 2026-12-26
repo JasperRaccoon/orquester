@@ -475,6 +475,16 @@ pub struct ThreadActivityItem {
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
+    /// The fields a newer build wrote that this one does not know: carried as they are, never read.
+    #[serde(flatten, deserialize_with = "beyond_kind")]
+    pub extra: Map<String, Value>,
+}
+
+/// The keys no field took, without the `kind` tag, which the type itself writes.
+fn beyond_kind<'de, D: Deserializer<'de>>(d: D) -> Result<Map<String, Value>, D::Error> {
+    let mut extra = Map::deserialize(d)?;
+    rt::json::delete(&mut extra, "kind");
+    Ok(extra)
 }
 
 impl ThreadActivityItem {
@@ -500,6 +510,7 @@ impl ThreadActivityItem {
             status: None,
             updated_at: created_at.clone(),
             created_at,
+            extra: Map::new(),
         }
     }
 }
