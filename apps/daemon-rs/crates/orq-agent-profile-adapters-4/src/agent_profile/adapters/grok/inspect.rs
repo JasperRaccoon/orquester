@@ -11,6 +11,8 @@
 //! - `skills[]` carries flat `commands/*.md` files too (their `source.path` ends in `.md` under a `commands/` directory) and
 //!   `disabled: true` for a name in `[skills] disabled`;
 //! - `plugins[].enabled` stays `true` for a plugin in `[plugins] disabled`, so the adapter computes on/off from `config.toml` itself.
+use rt::json::{self, Map, Value};
+use rt::str16;
 
 /// An MCP server Grok loads.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -60,7 +62,66 @@ pub struct GrokInspect {
     pub plugins: Vec<InspectPlugin>,
 }
 
+/// The trimmed text of a field that is a non-blank string.
+fn text(entry: &Map<String, Value>, field: &str) -> Option<String> {
+    json::non_empty(entry.get(field)?.as_str().map(str16::trim)).map(str::to_owned)
+}
+
+fn count(value: Option<&Value>) -> Option<i64> {
+    json::num(value?).filter(|count| *count >= 0.0).map(|count| count as i64)
+}
+
+/// An entry's `source`.
+struct Source {
+    source_type: String,
+    source_path: Option<String>,
+    plugin_name: Option<String>,
+}
+
+fn source(entry: &Map<String, Value>) -> Source {
+    let source = json::record(entry.get("source"));
+    let field = |name: &str| text(source?, name);
+    Source {
+        source_type: field("type").unwrap_or_else(|| "unknown".to_owned()),
+        source_path: field("path"),
+        plugin_name: field("plugin_name"),
+    }
+}
+
+/// The named entries of a list of the report.
+fn named(list: &[Value]) -> impl Iterator<Item = (String, &Map<String, Value>)> {
+    list.iter().filter_map(|raw| {
+        let entry = raw.as_object()?;
+        Some((text(entry, "name")?, entry))
+    })
+}
+
 /// The parts of the report the adapter uses; `None` when `stdout` is not an inspect report.
 pub fn parse_grok_inspect(stdout: &str) -> Option<GrokInspect> {
-    todo!()
+    let parsed = json::parse(stdout).ok()?;
+    let list = |field: &str| json::get_array(&parsed, &[field]).map(Vec::as_slice);
+    let mcp_servers = named(list("mcpServers")?).map(|(name, entry)| {
+        let Source { source_type, source_path, plugin_name } = source(entry);
+        InspectMcpServer { name, transport: text(entry, "transport"), source_type, source_path, plugin_name }
+    });
+    let skills = named(list("skills")?).map(|(name, entry)| {
+        let Source { source_type, source_path: path, plugin_name } = source(entry);
+        InspectSkill { name, description: text(entry, "description"), source_type, path, plugin_name }
+    });
+    let plugins = named(list("plugins").unwrap_or_default()).map(|(name, entry)| InspectPlugin {
+        name,
+        scope: text(entry, "scope"),
+        path: text(entry, "path"),
+        provides: json::record(entry.get("provides")).map(|provides| InspectPluginProvides {
+            skills: count(provides.get("skills")),
+            agents: count(provides.get("agents")),
+            hooks: provides.get("hooks") == Some(&Value::Bool(true)),
+            mcp_servers: count(provides.get("mcpServers")),
+        }),
+    });
+    Some(GrokInspect { mcp_servers: mcp_servers.collect(), skills: skills.collect(), plugins: plugins.collect() })
 }
+
+#[cfg(test)]
+#[path = "inspect_test.rs"]
+mod inspect_test;
