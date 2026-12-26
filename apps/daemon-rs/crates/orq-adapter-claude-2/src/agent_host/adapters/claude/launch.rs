@@ -406,7 +406,8 @@ fn build_profile_files(launch: &ClaudeProfileLaunch, chat_settings: &Doc) -> Cla
         settings.insert("deniedMcpServers".into(), denied.into());
     }
     if !launch.disabled_plugin_ids.is_empty() {
-        let off: Doc = launch.disabled_plugin_ids.iter().map(|id| (id.clone(), false.into())).collect();
+        let mut off: Doc = launch.disabled_plugin_ids.iter().map(|id| (id.clone(), false.into())).collect();
+        json::order_keys(&mut off);
         settings.insert("enabledPlugins".into(), off.into());
     }
     settings.insert("hooks".into(), json::to_value(&launch.hooks));
@@ -417,8 +418,10 @@ fn build_profile_files(launch: &ClaudeProfileLaunch, chat_settings: &Doc) -> Cla
     if launch.disable_workflows {
         settings.insert("disableWorkflows".into(), true.into());
     }
-    let mcp_config =
-        (!launch.mcp_servers.is_empty()).then(|| Doc::from_iter([("mcpServers".to_owned(), json::to_value(&launch.mcp_servers))]));
+    // The project's servers and the profile's are one JS object there: integer-like names first.
+    let mut servers: Doc = launch.mcp_servers.iter().map(|(name, def)| (name.clone(), Value::Object(def.clone()))).collect();
+    json::order_keys(&mut servers);
+    let mcp_config = (!servers.is_empty()).then(|| Doc::from_iter([("mcpServers".to_owned(), servers.into())]));
     ClaudeProfileLaunchContents { settings, mcp_config }
 }
 /// [`build_claude_probe_options`]'s argument.
@@ -457,3 +460,7 @@ pub fn build_claude_probe_options(input: BuildClaudeProbeOptionsInput) -> Option
         ..Default::default()
     }
 }
+
+#[cfg(test)]
+#[path = "launch_options_test.rs"]
+mod launch_options_test;

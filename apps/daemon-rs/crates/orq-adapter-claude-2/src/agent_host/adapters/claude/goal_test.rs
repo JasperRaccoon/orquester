@@ -398,3 +398,138 @@ fn a_progress_back_to_the_emitted_state_cancels_the_deferred_one() {
     assert_eq!(progress(&tracker, rounds(1.0)), ClaudeGoalDecision::Unchanged);
     assert_eq!(tracker.flush_progress(), ClaudeGoalDecision::Unchanged);
 }
+
+// --- Not in goal.test.ts: the edges of the same functions, their answers read off the TS module ---
+
+/// A prefix with nothing behind it, a word that only starts like one, and a status suffix with an odd count.
+#[test]
+fn reads_the_edges_of_the_commands_output() {
+    for text in
+        ["Goal set:   ", "Goal cleared: \n", "No goal settled", "Goal active:  (1 turn)", "Goal active: a (1 turn)\nLast check:  \n"]
+    {
+        assert_eq!(read(text), ClaudeGoalCommandOutput::Other, "{text}");
+    }
+    assert_eq!(read("Goal active: ship (1 turn) (2 turns)"), active_output("ship (1 turn)", 2.0, None));
+    // More turns than a number holds reads as none.
+    assert_eq!(read(&format!("Goal active: a ({} turns)", "9".repeat(400))), active_output("a", 0.0, None));
+}
+
+/// Text blocks are joined and blank ones fall back to the source, whose tags are matched by name.
+#[test]
+fn joins_text_blocks_and_strips_only_matching_tags() {
+    let blocks = json!([{ "type": "text", "text": " a" }, { "type": "image" }, null, { "type": "text", "text": "b " }]);
+    assert_eq!(local_command_output_text(Some(&blocks), None).as_deref(), Some("ab"));
+    let source = json!("<local-command-stderr>e</local-command-stderr>x<local-command-stdout>a</local-command-stderr>");
+    let blank = json!([{ "type": "text", "text": "  " }]);
+    assert_eq!(local_command_output_text(Some(&blank), Some(&source)).as_deref(), Some("ex<local-command-stdout>a</local-command-stderr>"));
+    assert_eq!(local_command_output_text(None, Some(&json!("   "))), None);
+}
+
+/// The cut is counted in UTF-16 units, and a marker on a whole condition is no cut.
+#[test]
+fn counts_the_cut_in_utf16_units() {
+    let feedback =
+        |quoted: &str, objective: &str| match_goal_stop_hook_feedback(&format!("Stop hook feedback:\n[{quoted}]:  r "), objective);
+    let wide = "😀".repeat(249);
+    let objective = format!("{wide}abc");
+    assert_eq!(feedback(&format!("{wide}a"), &objective), reason("r"), "499 units");
+    assert_eq!(feedback(&wide, &objective), None, "498 units");
+    assert_eq!(feedback("ship...", "ship it"), reason("r"));
+    assert_eq!(feedback("ship it…", "ship it"), None);
+    assert_eq!(feedback("…", "ship it"), None);
+    assert_eq!(feedback("", ""), None);
+}
+
+fn whole_goal() -> AgentGoal {
+    AgentGoal {
+        goal_id: Some("g".into()),
+        phase: Some("waiting-background".into()),
+        rounds: Some(2.0),
+        last_check: Some("no".into()),
+        tokens_used: Some(5.0),
+        token_budget: Some(None),
+        elapsed_ms: Some(7.0),
+        set_at: Some("t".into()),
+        ..AgentGoal::new("o", AgentGoalStatus::Active)
+    }
+}
+
+/// `undefined` keeps a field, `null` and `""` drop it, and every other field stays.
+#[test]
+fn revises_only_what_the_patch_names() {
+    let goal = whole_goal();
+    assert_eq!(revise_goal(&goal, GoalRevision::default()), goal);
+    let dropped = GoalRevision { last_check: Some(None), phase: Some(Some(String::new())), ..Default::default() };
+    assert_eq!(revise_goal(&goal, dropped), AgentGoal { last_check: None, phase: None, ..goal.clone() });
+    let replaced = GoalRevision {
+        status: Some(AgentGoalStatus::Complete),
+        rounds: Some(0.0),
+        last_check: Some(Some("y".into())),
+        phase: Some(Some("z".into())),
+    };
+    assert_eq!(
+        revise_goal(&goal, replaced),
+        AgentGoal { status: AgentGoalStatus::Complete, rounds: Some(0.0), last_check: Some("y".into()), phase: Some("z".into()), ..goal }
+    );
+}
+
+/// A met goal never keeps an older "not met"; an impossible one keeps it when the row says nothing; a clear takes nothing from the row.
+#[test]
+fn an_ended_goal_takes_the_rows_totals_and_verdict() {
+    let goal = whole_goal();
+    let ended = |ending, row: Option<&ClaudeGoalStatusRow>| ended_goal(&goal, ending, row);
+    let silent = status_of("o");
+    let over = AgentGoal { phase: None, ..goal.clone() };
+    let met = AgentGoal { status: AgentGoalStatus::Complete, last_check: None, ..over.clone() };
+    assert_eq!(ended(AgentGoalChange::Achieved, Some(&silent)), met);
+    let told = ClaudeGoalStatusRow {
+        reason: Some("met".into()),
+        iterations: Some(3.0),
+        duration_ms: Some(9.0),
+        tokens: Some(11.0),
+        ..silent.clone()
+    };
+    assert_eq!(
+        ended(AgentGoalChange::Achieved, Some(&told)),
+        AgentGoal { rounds: Some(3.0), last_check: Some("met".into()), tokens_used: Some(11.0), elapsed_ms: Some(9.0), ..met }
+    );
+    assert_eq!(ended(AgentGoalChange::Failed, Some(&silent)), AgentGoal { status: AgentGoalStatus::Failed, ..over.clone() });
+    assert_eq!(ended(AgentGoalChange::Cleared, Some(&told)), over);
+    assert_eq!(ended(AgentGoalChange::Achieved, None), over);
+}
+
+/// What a row that ends a goal means: failed first, then a `met` sentinel is a clear.
+#[test]
+fn names_what_a_row_ends() {
+    let row = ClaudeGoalStatusRow { met: true, ..status_of("o") };
+    assert_eq!(goal_ending_of(&row), Some(AgentGoalChange::Achieved));
+    assert_eq!(goal_ending_of(&ClaudeGoalStatusRow { sentinel: true, ..row.clone() }), Some(AgentGoalChange::Cleared));
+    assert_eq!(goal_ending_of(&ClaudeGoalStatusRow { failed: true, ..row }), Some(AgentGoalChange::Failed));
+    assert_eq!(goal_ending_of(&status_of("o")), None);
+}
+
+/// A deferred progress is due 30 s after the last one and is sent once; an immediate one and an ending never wait.
+#[test]
+fn flushes_a_deferred_progress_once_and_never_holds_an_immediate_one() {
+    let clock = MovableClock::new();
+    let tracker = ClaudeGoalTracker::new(ClaudeGoalTrackerOptions { clock: clock.clone(), known_goal: Some(active()) });
+    assert!(emitted(progress(&tracker, rounds(1.0))));
+    clock.advance(1_000);
+    let due_at_ms = clock.0.get() + 29_000;
+    assert_eq!(progress(&tracker, rounds(2.0)), ClaudeGoalDecision::Deferred { due_at_ms });
+    assert_eq!((tracker.goal(), tracker.last_emitted()), (Some(rounds(2.0)), Some(rounds(1.0))));
+    assert_eq!(tracker.pending_progress_due_at_ms(), Some(due_at_ms));
+    assert!(emitted(tracker.flush_progress()));
+    assert_eq!((tracker.last_emitted(), tracker.pending_progress_due_at_ms()), (Some(rounds(2.0)), None));
+    assert_eq!(tracker.flush_progress(), ClaudeGoalDecision::Unchanged);
+    // The flush opened a window of its own, which ends exactly 30 s later.
+    clock.advance(29_999);
+    assert!(deferred(progress(&tracker, rounds(3.0))));
+    assert!(emitted(tracker.apply(AgentGoalChange::Progress, Some(rounds(4.0)), None, true)));
+    clock.advance(30_000);
+    assert!(emitted(progress(&tracker, rounds(5.0))));
+    // An ending is news even when the state it leaves is the one already sent.
+    let cleared = tracker.apply(AgentGoalChange::Cleared, None, Some(rounds(5.0)), false);
+    let again = tracker.apply(AgentGoalChange::Cleared, None, None, false);
+    assert!(emitted(cleared) && emitted(again));
+}

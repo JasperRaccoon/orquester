@@ -241,3 +241,7 @@ pub fn claude_session_tools_hooks(launch: &ClaudeSessionToolsLaunch) -> IndexMap
     });
     IndexMap::from([(HookEvent::UserPromptSubmit, vec![HookCallbackMatcher { hooks: vec![hint], ..Default::default() }])])
 }
+
+#[cfg(test)]
+#[path = "session_tools_names_test.rs"]
+mod session_tools_names_test;

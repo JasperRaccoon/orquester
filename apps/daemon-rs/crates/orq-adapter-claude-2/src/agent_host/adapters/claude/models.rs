@@ -282,3 +282,7 @@ pub fn find_model<'a>(models: &'a [ProviderModel], slug: Option<&str>) -> Option
     let by_slug = models.iter().find(|model| model.slug == needle);
     by_slug.or_else(|| models.iter().find(|model| model.sub_provider.as_deref() == Some(needle)))
 }
+
+#[cfg(test)]
+#[path = "models_test.rs"]
+mod models_test;

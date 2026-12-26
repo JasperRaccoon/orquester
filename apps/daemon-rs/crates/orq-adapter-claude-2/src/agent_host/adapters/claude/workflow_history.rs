@@ -365,3 +365,7 @@ pub fn workflow_launches_in<'a>(messages: impl IntoIterator<Item = &'a Value>) -
     }
     launches
 }
+
+#[cfg(test)]
+#[path = "workflow_edges_test.rs"]
+mod workflow_edges_test;

@@ -146,3 +146,40 @@ fn annotates_nothing_for_a_typed_answer_or_an_option_without_a_preview() {
         assert_eq!(reply_value(&layouts(), answers.clone()).get("annotations"), None, "{answers}");
     }
 }
+
+// --- Not in skills.test.ts: odd input, the answers read off the TS module ---
+
+/// An entry of any shape is a question, a stand-in id can collide with a real text, and the first collision is the one reported.
+#[test]
+fn reads_odd_questions_field_by_field() {
+    let parsed = parse_ask_user_question_input(&doc(json!({ "questions": [
+        null,
+        { "question": "q-0", "options": [1, [], { "label": 3, "value": "v" }], "multiSelect": "x", "allowCustomAnswer": true },
+        { "question": "D" },
+        { "question": "D" },
+    ] })));
+    assert_eq!(
+        json::to_value(&parsed.questions),
+        json!([
+            { "id": "q-0", "header": "Question 1", "question": "", "options": [] },
+            {
+                "id": "q-0", "header": "Question 2", "question": "q-0", "allowCustomAnswer": true,
+                "options": [{ "label": "", "description": "" }, { "label": "", "description": "", "value": "v" }],
+            },
+            { "id": "D", "header": "Question 3", "question": "D", "options": [] },
+            { "id": "D", "header": "Question 4", "question": "D", "options": [] },
+        ])
+    );
+    assert_eq!(parsed.duplicate_question_text.as_deref(), Some("q-0"));
+    assert_eq!(parse_ask_user_question_input(&doc(json!({ "questions": "x" }))), AskUserQuestionParse::default());
+}
+
+/// No `questions` in, none out; of two options with the chosen label, the one with a preview gives it.
+#[test]
+fn replies_to_odd_input_as_ts_does() {
+    assert_eq!(json::stringify(&reply_value(&Map::new(), json!({ "a": 1 }))), r#"{"answers":{"a":1}}"#);
+    let input = doc(json!({ "questions": [
+        { "question": "q", "options": [{ "label": "a", "preview": "" }, { "label": "a", "preview": "P" }] },
+    ] }));
+    assert_eq!(reply_value(&input, json!({ "q": "a" }))["annotations"], json!({ "q": { "preview": "P" } }));
+}
