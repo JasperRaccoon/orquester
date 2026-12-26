@@ -646,6 +646,7 @@ impl AgentBlockRun {
             account_id,
             family: subject.family,
             cooldown_account: Some(subject.account),
+            ..Default::default()
         };
         (current, chain)
     }

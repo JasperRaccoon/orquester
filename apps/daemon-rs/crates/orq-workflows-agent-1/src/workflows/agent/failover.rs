@@ -29,28 +29,52 @@ use orq_api_5::api_pkg::{
 use orq_config_3::config_pkg::{AccountCooldown, AccountCooldownReason, AgentChainEntry, AgentModelOption};
 use orq_workflows_1::workflows::contracts::{AccountsReader, Clock, CooldownStore, UsageReader};
 use rt::date::{self, Date};
+use rt::serde_ext::{lenient, lenient_vec};
 use rt::{Result, json, str16};
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// The agent/model/account a block runs (or is about to run) on. Persisted in the block's wait state.
+/// The entries of a persisted map: a value of the wrong shape reads as `T::default()`, anything that is no object as empty.
+fn entries<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(from: D) -> std::result::Result<IndexMap<String, T>, D::Error> {
+    Ok(match Value::deserialize(from)? {
+        Value::Object(map) => map.into_iter().map(|(key, value)| (key, serde_json::from_value(value).unwrap_or_default())).collect(),
+        _ => IndexMap::new(),
+    })
+}
+fn some_entries<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Option<IndexMap<String, i64>>, D::Error> {
+    entries(from).map(Some)
+}
+
+/// The agent/model/account a block runs (or is about to run) on. Persisted in the block's wait state, which TS only casts: an odd field
+/// costs itself, never the state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentCandidate {
+    #[serde(deserialize_with = "lenient")]
     pub chain_index: usize,
+    #[serde(deserialize_with = "lenient")]
     pub agent: String,
+    #[serde(deserialize_with = "lenient")]
     pub model: String,
+    #[serde(deserialize_with = "lenient_vec")]
     pub options: Vec<AgentModelOption>,
+    #[serde(deserialize_with = "lenient")]
     pub account_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub account_label: Option<String>,
     /// `cooldown_subject(agent, model, account_id).family`: the key family of its cooldowns and exclusions.
+    #[serde(deserialize_with = "lenient")]
     pub family: String,
     /// `cooldown_subject(…).account`: the key's account part: the account id, or the provider for an accountless launch. Absent on a
     /// state persisted before it existed (the account id then).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub cooldown_account: Option<String>,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 /// The live readers the loop decides by. Only `clock.now()` is used.
@@ -68,19 +92,26 @@ pub struct FailoverDeps {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FailoverMemory {
-    /// `<family>:<accountId>` → until when it was cooled down by THIS block.
+    /// `<family>:<accountId>` → until when it was cooled down by THIS block. One that is no date stays excluded.
+    #[serde(deserialize_with = "entries")]
     pub tried: IndexMap<String, String>,
     /// Keys unusable for the rest of the run (auth failures, an account the daemon refused).
+    #[serde(deserialize_with = "lenient_vec")]
     pub unusable: Vec<String>,
     /// Chain indices the catalogue refused (unknown model, agent not installed).
+    #[serde(deserialize_with = "lenient_vec")]
     pub bad_chains: Vec<usize>,
     /// Skips this block recorded itself (catalogue, refused accounts), shown with every selection.
+    #[serde(deserialize_with = "lenient_vec")]
     pub extra_skips: Vec<AccountSkip>,
     /// `<family>:<accountId>` → how often THIS block cooled it down. A limit that names no reset is cooled 1 h, then 2 h, 4 h …
     /// (`build_cooldown`'s `strikes`), so a long wait-for-reset does not wake hourly to hit the same wall. Absent on a state persisted
     /// before it existed.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "some_entries", skip_serializing_if = "Option::is_none")]
     pub strikes: Option<IndexMap<String, i64>>,
+    /// Keys this build does not know, kept on a rewrite.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 /// The memory of a block that has not hopped.
@@ -112,6 +143,7 @@ fn candidate_from_choice(choice: &AccountSelectionChoice) -> AgentCandidate {
         account_label: json::non_empty(choice.account_label.as_deref()).map(str::to_owned),
         family: subject.family,
         cooldown_account: Some(subject.account),
+        extra: Default::default(),
     }
 }
 
@@ -365,3 +397,7 @@ pub fn describe_hops(hops: &[AgentHop]) -> String {
     };
     hops.iter().map(line).collect::<Vec<_>>().join(" → ")
 }
+
+#[cfg(test)]
+#[path = "failover_test.rs"]
+mod failover_test;
