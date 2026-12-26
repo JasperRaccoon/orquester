@@ -10,3 +10,6 @@ pub mod provider_auth_overlay;
 pub mod proxy_routes;
 pub mod session_router;
 pub mod visual_urls;
+
+#[cfg(test)]
+mod session_index_test;
