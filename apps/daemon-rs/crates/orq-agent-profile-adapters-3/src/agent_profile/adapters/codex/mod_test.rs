@@ -575,6 +575,65 @@ async fn exports_real_values_and_imports_a_portable_server() {
     f.close().await;
 }
 
+/// An app-server of another version, answering fixed texts; `config/batchWrite`'s params are kept.
+struct Scripted {
+    writes: Rc<RefCell<Vec<Value>>>,
+}
+impl CodexConfigClient for Scripted {
+    fn call_raw(&self, method: CodexConfigMethod, params: Value, _options: CodexConfigCallOptions) -> Promise<Result<Value>> {
+        let answer = match method {
+            CodexConfigMethod::ConfigRead => json!({ "layers": [
+                { "name": { "type": "project", "file": { "path": "x" } }, "version": null, "config": null },
+                { "name": { "type": "user", "profile": 1 }, "config": { "mcp_servers": { "a": { "command": "x" } } }, "disabledReason": {} },
+            ] }),
+            CodexConfigMethod::SkillsList => json!({ "data": [{ "cwd": null, "skills": [
+                { "name": "imagegen", "path": "/s", "scope": "system", "enabled": true, "pluginId": null, "shortDescription": 5 },
+            ] }] }),
+            CodexConfigMethod::HooksList => json!({ "data": [{ "hooks": [{
+                "key": "k", "eventName": "stop", "source": "plugin", "pluginId": "p@m", "command": "c", "enabled": true, "timeoutSec": null,
+                "statusMessage": 1, "isManaged": null,
+            }] }] }),
+            CodexConfigMethod::PluginInstalled => json!({ "marketplaces": [{ "name": "m", "path": null, "plugins": [
+                { "id": "p@m", "name": "p", "installed": true, "version": 2, "source": null },
+            ] }] }),
+            _ => {
+                self.writes.borrow_mut().push(params);
+                Value::Null
+            }
+        };
+        Promise::resolved(Ok(answer))
+    }
+    fn close(&self) -> Promise<Result<()>> {
+        Promise::resolved(Ok(()))
+    }
+}
+
+/// TS casts the app-server's answers and never reads a write's result: an odd field costs only itself, a missing config version is sent as
+/// none, and a write that answered `null` is done.
+#[rt::test(paused)]
+async fn tolerates_odd_answers_of_the_app_server() {
+    let f = fixture();
+    let writes: Rc<RefCell<Vec<Value>>> = Rc::default();
+    let scripted = writes.clone();
+    let deps = CodexProfileAdapterDeps {
+        config_client: Some(Rc::new(move |_| Rc::new(Scripted { writes: scripted.clone() }))),
+        ..f.adapter.deps.clone()
+    };
+    let adapter = CodexProfileAdapter::new(f.adapter.ctx.clone(), deps);
+    let snapshot = adapter.snapshot().await.unwrap();
+    assert_eq!(snapshot.file_errors, []);
+    let listed = |id: &str| snapshot.items.iter().any(|item| item.id == id);
+    assert!(listed("skill:system/imagegen") && listed("plugin:p@m"));
+    assert!(snapshot.items.iter().any(|item| item.kind == ProfileItemKind::Hook && item.name == "c"));
+
+    let server = snapshot.items.iter().find(|item| item.id == "mcp:a").unwrap();
+    adapter.set_enabled("mcp:a", &server.revision, false).await.unwrap();
+    let edit = json!({ "keyPath": "mcp_servers.a.enabled", "value": false, "mergeStrategy": "replace" });
+    assert_eq!(*writes.borrow(), [json!({ "edits": [edit], "reloadUserConfig": true })]);
+    adapter.create(hook_draft(json!({ "event": "Stop", "command": "say" })), FAIL).await.unwrap();
+    assert_eq!(f.hooks()["Stop"].as_array().unwrap().len(), 3, "the edited hooks.json stays");
+}
+
 // --- skills ---
 
 /// creates, edits, toggles by path and deletes a user skill

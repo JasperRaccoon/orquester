@@ -381,9 +381,11 @@ impl CodexProfileAdapter {
         Ok(client)
     }
 
-    /// One call, sent now; an answered error is mapped ([`to_profile_error`]), `literals` are redacted from it.
-    fn rpc_with<M: CodexConfigMethodOf>(&self, params: M::Params, options: RpcOptions) -> Promise<Result<M::Result>> {
-        let started = self.client_for().map(|client| client.call::<M>(params, CodexConfigCallOptions { timeout_ms: options.timeout_ms }));
+    /// One call, sent now; an answered error is mapped ([`to_profile_error`]), `literals` are redacted from it. The answer as it came: a
+    /// write whose result nobody reads is done whatever shape that has.
+    fn send<M: CodexConfigMethodOf>(&self, params: M::Params, options: RpcOptions) -> Promise<Result<Value>> {
+        let call = CodexConfigCallOptions { timeout_ms: options.timeout_ms };
+        let started = self.client_for().map(|client| client.call_raw(M::METHOD, json::to_value(&params), call));
         let redact = redact_home(&self.ctx.homes.home, options.literals);
         rt::spawn(async move {
             let answered = match started {
@@ -392,6 +394,12 @@ impl CodexProfileAdapter {
             };
             answered.map_err(|error| to_profile_error(M::METHOD.as_str(), error, &redact))
         })
+    }
+
+    /// [`Self::send`], with the result read.
+    fn rpc_with<M: CodexConfigMethodOf>(&self, params: M::Params, options: RpcOptions) -> Promise<Result<M::Result>> {
+        let answer = self.send::<M>(params, options);
+        rt::spawn(async move { json::from_value(answer.await?) })
     }
 
     /// [`Self::rpc_with`] with the client's own deadline.
@@ -415,7 +423,7 @@ impl CodexProfileAdapter {
             })?;
             let user = result.layers.unwrap_or_default().into_iter().find(|layer| layer.name.type_ == "user");
             Ok(match user {
-                Some(user) => UserConfig { config: record(Some(&user.config)), version: Some(user.version) },
+                Some(user) => UserConfig { config: record(Some(&user.config)), version: user.version },
                 None => UserConfig { version: None, config: Map::new() },
             })
         })
@@ -431,7 +439,7 @@ impl CodexProfileAdapter {
             reload_user_config: Some(true),
             ..Default::default()
         };
-        self.rpc_with::<methods::ConfigBatchWrite>(params, RpcOptions { literals, ..Default::default() }).await?;
+        self.send::<methods::ConfigBatchWrite>(params, RpcOptions { literals, ..Default::default() }).await?;
         Ok(())
     }
 
@@ -1027,7 +1035,7 @@ impl CodexProfileAdapter {
                     event: item.meta.as_ref().and_then(|meta| meta.get("event")).cloned().unwrap_or(listed.event_name),
                     matcher: listed.matcher,
                     command: listed.command.unwrap_or_default(),
-                    timeout_sec: Some(listed.timeout_sec),
+                    timeout_sec: listed.timeout_sec,
                 };
                 ProfileItemDetail::Hook { item, hook }
             }
@@ -1138,7 +1146,7 @@ impl CodexProfileAdapter {
             remote_marketplace_name: marketplace.path.is_none().then_some(marketplace.name),
             marketplace_path: marketplace.path,
         };
-        self.rpc_with::<methods::PluginInstall>(params, install_timeout()).await?;
+        self.send::<methods::PluginInstall>(params, install_timeout()).await?;
         Ok(mutated(ProfileItemKind::Plugin, &plugin_id, Vec::new()))
     }
 
@@ -1455,7 +1463,7 @@ impl CodexProfileAdapter {
     }
 
     async fn write_skill_switch(&self, path: Option<String>, name: Option<String>, enabled: bool) -> Result<()> {
-        self.rpc::<methods::SkillsConfigWrite>(CodexSkillsConfigWriteParams { path, name, enabled }).await.map(drop)
+        self.send::<methods::SkillsConfigWrite>(CodexSkillsConfigWriteParams { path, name, enabled }, RpcOptions::default()).await.map(drop)
     }
 
     /// Drops a skill's `[[skills.config]]` off entry (enabling does that) before the skill goes away: Codex canonicalizes the path, so it
@@ -1663,10 +1671,10 @@ impl ProfileAdapter for CodexProfileAdapter {
             }
             ItemRef::Plugin { plugin_id, .. } => {
                 let params = CodexPluginUninstallParams { plugin_id: plugin_id.clone() };
-                self.rpc_with::<methods::PluginUninstall>(params, install_timeout()).await?;
+                self.send::<methods::PluginUninstall>(params, install_timeout()).await?;
             }
             ItemRef::Marketplace { name, .. } => {
-                self.rpc::<methods::MarketplaceRemove>(CodexMarketplaceRemoveParams { marketplace_name: name.clone() }).await?;
+                self.send::<methods::MarketplaceRemove>(CodexMarketplaceRemoveParams { marketplace_name: name.clone() }, RpcOptions::default()).await?;
             }
             ItemRef::Hook(entry) => {
                 let edit = |doc: &mut CodexHooksDocument| {

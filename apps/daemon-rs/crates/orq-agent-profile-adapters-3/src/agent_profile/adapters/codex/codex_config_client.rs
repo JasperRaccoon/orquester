@@ -43,9 +43,11 @@ const CODEX_CONFIG_CALL_TIMEOUT_MS: i64 = 10_000;
 /// `plugin/install` clones and materializes a plugin: a longer deadline.
 pub const CODEX_PLUGIN_INSTALL_TIMEOUT_MS: i64 = 120_000;
 /// Bytes of stderr kept for an error message.
-const STDERR_TAIL_BYTES: usize = 4096;
+const STDERR_TAIL_BYTES: i64 = 4096;
 
 // --- Protocol subset (v2) ---
+//
+// TS casts what the server answers: a field of an odd shape costs only itself here (`lenient`), never the whole answer.
 
 /// Any JSON value.
 pub type JsonValue = Value;
@@ -55,11 +57,11 @@ pub type JsonValue = Value;
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexConfigLayerSource {
     /// `user`, `project`, `system`, …
-    #[serde(rename = "type")]
+    #[serde(rename = "type", deserialize_with = "rt::serde_ext::lenient")]
     pub type_: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "rt::serde_ext::lenient")]
     pub file: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "rt::serde_ext::lenient")]
     pub profile: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -68,10 +70,13 @@ pub struct CodexConfigLayerSource {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexConfigLayer {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub name: CodexConfigLayerSource,
-    pub version: String,
+    /// `None` when the server left it out (TS reads it with `??`).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
+    pub version: Option<String>,
     pub config: JsonValue,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "rt::serde_ext::lenient")]
     pub disabled_reason: Option<String>,
 }
 
@@ -91,6 +96,7 @@ pub struct CodexConfigReadResult {
     pub config: Map<String, Value>,
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub origins: Map<String, Value>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub layers: Option<Vec<CodexConfigLayer>>,
 }
 
@@ -135,8 +141,11 @@ pub struct CodexConfigBatchWriteParams {
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexConfigWriteResult {
     /// `ok` or `okOverridden`.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub status: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub version: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub file_path: String,
     pub overridden_metadata: Value,
 }
@@ -154,16 +163,21 @@ impl Default for CodexSkillScope {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexSkillMetadata {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub description: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "rt::serde_ext::lenient")]
     pub short_description: Option<String>,
     /// The REALPATH of the skill's `SKILL.md` (a symlinked skill directory is reported resolved).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub path: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub scope: CodexSkillScope,
     /// `None` when the server left it out (TS reads it with `??`).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub enabled: Option<bool>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub plugin_id: Option<String>,
 }
 
@@ -171,7 +185,9 @@ pub struct CodexSkillMetadata {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexListError {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub path: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub message: String,
 }
 
@@ -188,6 +204,7 @@ pub struct CodexSkillsListParams {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexSkillsListEntry {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub cwd: String,
     #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub skills: Vec<CodexSkillMetadata>,
@@ -198,6 +215,7 @@ pub struct CodexSkillsListEntry {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CodexSkillsListResult {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub data: Vec<CodexSkillsListEntry>,
 }
 
@@ -215,6 +233,7 @@ pub struct CodexSkillsConfigWriteParams {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexSkillsConfigWriteResult {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub effective_enabled: bool,
 }
 
@@ -235,21 +254,34 @@ rt::string_enum! {
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexHookMetadata {
     /// `<hooks.json path as Codex opened it>:<event_snake>:<group>:<handler>`.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub key: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub event_name: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub handler_type: CodexHookHandlerType,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "rt::serde_ext::lenient")]
     pub command: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub matcher: Option<String>,
-    pub timeout_sec: f64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
+    pub timeout_sec: Option<f64>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub status_message: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub source_path: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub source: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub plugin_id: Option<String>,
     /// `None` when the server left it out (TS reads this, the hash and the trust with `??`).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub enabled: Option<bool>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub is_managed: bool,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub current_hash: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub trust_status: Option<CodexHookTrustStatus>,
 }
 
@@ -264,6 +296,7 @@ pub struct CodexHooksListParams {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexHooksListEntry {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub cwd: String,
     #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub hooks: Vec<CodexHookMetadata>,
@@ -276,6 +309,7 @@ pub struct CodexHooksListEntry {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CodexHooksListResult {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub data: Vec<CodexHooksListEntry>,
 }
 
@@ -283,18 +317,20 @@ pub struct CodexHooksListResult {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexPluginSource {
-    #[serde(rename = "type")]
+    #[serde(rename = "type", deserialize_with = "rt::serde_ext::lenient")]
     pub type_: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "rt::serde_ext::lenient")]
     pub path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "rt::serde_ext::lenient")]
     pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexPluginInterface {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub display_name: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub short_description: Option<String>,
 }
 
@@ -302,13 +338,20 @@ pub struct CodexPluginInterface {
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexPluginSummary {
     /// `<plugin>@<marketplace>`.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub version: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub local_version: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub installed: bool,
     /// `None` when the server left it out (TS reads it with `??`).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub enabled: Option<bool>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub source: CodexPluginSource,
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub interface: Option<CodexPluginInterface>,
@@ -317,14 +360,17 @@ pub struct CodexPluginSummary {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexMarketplaceInterface {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub display_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexPluginMarketplaceEntry {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
     /// `None` for a remote-only catalog.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub path: Option<String>,
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub interface: Option<CodexMarketplaceInterface>,
@@ -352,6 +398,7 @@ pub struct CodexPluginInstalledParams {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexPluginListResult {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub marketplaces: Vec<CodexPluginMarketplaceEntry>,
     #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub marketplace_load_errors: Vec<Value>,
@@ -360,19 +407,20 @@ pub struct CodexPluginListResult {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexPluginReadParams {
+    pub plugin_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marketplace_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_marketplace_name: Option<String>,
-    pub plugin_name: String,
 }
 
 /// A skill a plugin ships.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexPluginSkill {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "rt::serde_ext::lenient")]
     pub path: Option<String>,
 }
 
@@ -380,12 +428,17 @@ pub struct CodexPluginSkill {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexPluginDetail {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub marketplace_name: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub marketplace_path: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub summary: CodexPluginSummary,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub description: Option<String>,
     #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub skills: Vec<CodexPluginSkill>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub hooks: Vec<Value>,
     #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub mcp_servers: Vec<String>,
@@ -394,6 +447,7 @@ pub struct CodexPluginDetail {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CodexPluginReadResult {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub plugin: CodexPluginDetail,
 }
 
@@ -403,6 +457,7 @@ pub type CodexPluginInstallParams = CodexPluginReadParams;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexPluginInstallResult {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub auth_policy: String,
     #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub apps_needing_auth: Vec<Value>,
@@ -428,8 +483,11 @@ pub struct CodexMarketplaceAddParams {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexMarketplaceAddResult {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub marketplace_name: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub installed_root: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub already_added: bool,
 }
 
@@ -442,7 +500,9 @@ pub struct CodexMarketplaceRemoveParams {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodexMarketplaceRemoveResult {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub marketplace_name: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub installed_root: Option<String>,
 }
 
@@ -557,15 +617,16 @@ impl From<CodexConfigClientOptions> for CodexAppServerClientOptions {
 #[derive(Default)]
 struct StderrTail {
     chunks: VecDeque<String>,
-    bytes: usize,
+    /// Can fall below zero, as in TS: bytes that are no UTF-8 are counted out longer than they came in.
+    bytes: i64,
 }
 impl StderrTail {
     fn push(&mut self, chunk: &[u8]) {
         self.chunks.push_back(String::from_utf8_lossy(chunk).into_owned());
-        self.bytes += chunk.len();
+        self.bytes += chunk.len() as i64;
         while self.bytes > STDERR_TAIL_BYTES && self.chunks.len() > 1 {
             let Some(dropped) = self.chunks.pop_front() else { return };
-            self.bytes = self.bytes.saturating_sub(dropped.len());
+            self.bytes -= dropped.len() as i64;
         }
     }
     fn text(&self) -> String {
@@ -750,46 +811,46 @@ impl CodexAppServerClient {
 
 impl CodexConfigClient for CodexAppServerClient {
     fn call_raw(&self, method: CodexConfigMethod, params: Value, options: CodexConfigCallOptions) -> Promise<Result<Value>> {
-    // `self` is only ever built inside its `Rc`.
-    let Some(me) = self.me.upgrade() else { return Promise::resolved(Err(Error::new("The Codex app-server client is gone."))) };
-    rt::spawn(async move {
-        me.cancel_idle();
-        me.pending.set(me.pending.get() + 1);
-        let timeout_ms = options.timeout_ms.unwrap_or(me.call_timeout_ms);
-        let mut running = None;
-        let answered = match me.ensure_running() {
-            Err(error) => Err(error),
-            Ok(current) => {
-                running = Some(current.clone());
-                me.run(current, method, params, timeout_ms).await
+        // `self` is only ever built inside its `Rc`.
+        let Some(me) = self.me.upgrade() else { return Promise::resolved(Err(Error::new("The Codex app-server client is gone."))) };
+        rt::spawn(async move {
+            me.cancel_idle();
+            me.pending.set(me.pending.get() + 1);
+            let timeout_ms = options.timeout_ms.unwrap_or(me.call_timeout_ms);
+            let mut running = None;
+            let answered = match me.ensure_running() {
+                Err(error) => Err(error),
+                Ok(current) => {
+                    running = Some(current.clone());
+                    me.run(current, method, params, timeout_ms).await
+                }
+            };
+            let answered = answered.map_err(|error| {
+                let stderr = running.as_ref().map(|running| running.stderr.borrow().text()).unwrap_or_default();
+                me.describe_failure(method, error, &stderr)
+            });
+            me.pending.set(me.pending.get() - 1);
+            if me.pending.get() == 0 && me.running.borrow().is_some() {
+                me.arm_idle();
             }
-        };
-        let answered = answered.map_err(|error| {
-            let stderr = running.as_ref().map(|running| running.stderr.borrow().text()).unwrap_or_default();
-            me.describe_failure(method, error, &stderr)
-        });
-        me.pending.set(me.pending.get() - 1);
-        if me.pending.get() == 0 && me.running.borrow().is_some() {
-            me.arm_idle();
-        }
-        answered
-    })
+            answered
+        })
     }
 
     fn close(&self) -> Promise<Result<()>> {
-    let Some(me) = self.me.upgrade() else { return Promise::resolved(Ok(())) };
-    rt::spawn(async move {
-        me.cancel_idle();
-        let running = me.running.borrow().clone();
-        if let Some(running) = running {
-            me.stop(&running, "closed");
-        }
-        let stopping = me.stopping.borrow().clone();
-        for gone in stopping {
-            gone.await;
-        }
-        Ok(())
-    })
+        let Some(me) = self.me.upgrade() else { return Promise::resolved(Ok(())) };
+        rt::spawn(async move {
+            me.cancel_idle();
+            let running = me.running.borrow().clone();
+            if let Some(running) = running {
+                me.stop(&running, "closed");
+            }
+            let stopping = me.stopping.borrow().clone();
+            for gone in stopping {
+                gone.await;
+            }
+            Ok(())
+        })
     }
 }
 
