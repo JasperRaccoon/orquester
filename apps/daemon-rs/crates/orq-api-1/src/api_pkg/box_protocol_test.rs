@@ -81,6 +81,27 @@ fn foreign_frames_are_tolerated() {
     assert!(matches!(read(r#"{"t":"hello","protocol":1,"sys":null}"#), BoxControlMessage::Other(_)));
 }
 
+/// A field of a box's report that is missing, null or odd costs that field only, never the hello or the answer.
+#[test]
+fn odd_fields_cost_only_themselves() {
+    let hello = r#"{"t":"hello","protocol":1,"auth":{"kind":"bootstrap","token":"t"},"sys":{"os":"darwin","arch":"riscv","libc":"bionic","hostname":null,"home":"/Users/x","cpus":8.5,"memBytes":1e9,"gpus":null},"procs":[{"procId":"p1","running":true},{"procId":"p2","pid":"x","exitCode":0}]}"#;
+    let Some(BoxControlMessage::Hello(hello)) = parse_control_message(hello) else { panic!() };
+    let sys = BoxSysInfo { os: BoxOs::Darwin, home: "/Users/x".into(), mem_bytes: 1_000_000_000, ..Default::default() };
+    assert_eq!(hello.sys, sys);
+    let procs = [
+        BoxDetachedProcInfo { proc_id: "p1".into(), running: true, ..Default::default() },
+        BoxDetachedProcInfo { proc_id: "p2".into(), exit_code: Some(0), ..Default::default() },
+    ];
+    assert_eq!(hello.procs, procs);
+    let listed = <box_methods::FsReaddir as BoxMethodName<BoxHostToBoxMethods>>::read_result(serde_json::json!([{ "name": "a", "kind": "socket" }, { "name": "b", "kind": "dir", "size": 1 }])).unwrap();
+    assert_eq!(listed.iter().map(|entry| (entry.name.as_str(), entry.kind, entry.size)).collect::<Vec<_>>(), [("a", BoxFsKind::Other, 0), ("b", BoxFsKind::Dir, 1)]);
+    let stats = <box_methods::SysStats as BoxMethodName<BoxHostToBoxMethods>>::read_result(serde_json::json!({ "cpuPercent": 1.5, "diskUsedBytes": null })).unwrap();
+    assert_eq!(stats, BoxStats { cpu_percent: 1.5, ..Default::default() });
+    let stat = |value: Value| <box_methods::FsStat as BoxMethodName<BoxHostToBoxMethods>>::read_result(value).unwrap();
+    assert_eq!(stat(Value::Null), None);
+    assert_eq!(stat(serde_json::json!({ "path": "/a", "kind": "file" })), Some(BoxFsStat { path: "/a".into(), kind: BoxFsKind::File, ..Default::default() }));
+}
+
 /// The constants the Go side checks against its own.
 #[test]
 fn constants_match_the_shared_fixture() {

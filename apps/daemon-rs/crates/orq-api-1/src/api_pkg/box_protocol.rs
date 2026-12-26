@@ -86,69 +86,61 @@ impl TryFrom<u8> for BoxStream {
 
 // Box facts
 
-/// What `orq-agent` reports about its machine in `hello`. A missing field reads as its [`Default`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[serde(default)]
+/// What `orq-agent` reports about its machine in `hello`. TS only casts it, so a missing or odd field reads as its
+/// [`Default`] (a Linux x64 machine that reported nothing else) instead of refusing the box.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct BoxSysInfo {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub os: BoxOs,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub arch: BoxArch,
     /// Linux only; null elsewhere or when undetectable.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub libc: Option<BoxLibc>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub hostname: String,
     /// e.g. "Ubuntu 24.04.1 LTS", "macOS 15.5", "Windows Server 2022".
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub os_release: String,
     /// The account `orq-agent` runs as.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub user: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub is_root: bool,
     /// Passwordless sudo (or Administrator on Windows).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub can_elevate: bool,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub home: String,
     /// Default shell: "/bin/bash", "/bin/zsh", "powershell.exe".
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub shell: String,
     /// Whether tmux ≥ 3.2 is available for persistent terminals.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub tmux: bool,
     /// Whether a working Docker daemon is reachable.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub docker: bool,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub cpus: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub mem_bytes: i64,
     /// GPU names from nvidia-smi or the OS, empty when none.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub gpus: Vec<String>,
     /// Absolute path of the running `orq-agent` executable.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub agent_path: String,
     /// `orq-agent`'s own state dir (buffers, tool installs).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub data_dir: String,
     /// Running inside a container (no systemd, limited kernel features).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub container: bool,
     /// Linux: `/dev/kvm` can be opened read-write. Absent from `orq-agent` builds that predate it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub kvm: Option<bool>,
-}
-impl Default for BoxSysInfo {
-    /// A Linux x64 machine that reported nothing else.
-    fn default() -> Self {
-        BoxSysInfo {
-            os: BoxOs::Linux,
-            arch: BoxArch::X64,
-            libc: None,
-            hostname: String::new(),
-            os_release: String::new(),
-            user: String::new(),
-            is_root: false,
-            can_elevate: false,
-            home: String::new(),
-            shell: String::new(),
-            tmux: false,
-            docker: false,
-            cpus: 0,
-            mem_bytes: 0,
-            gpus: Vec::new(),
-            agent_path: String::new(),
-            data_dir: String::new(),
-            container: false,
-            kvm: None,
-        }
-    }
 }
 
 /// How host paths map to box paths. POSIX boxes use the host's absolute paths unchanged; Windows boxes put them
@@ -257,23 +249,30 @@ impl Default for BoxAuth {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct BoxDetachedProcInfo {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub proc_id: String,
     /// OS pid, when running.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub pid: Option<i64>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub running: bool,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub exit_code: Option<i64>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub signal: Option<String>,
     /// Total output bytes emitted so far (stdout+stderr).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub output_bytes: i64,
     /// Offset of the first byte still in the ring buffer.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub buffer_start: i64,
     /// Set when a previous `orq-agent` started the process and this one could not follow it after a restart: why,
     /// and whether it was stopped. Such a process is not running, refuses an attach (`LOST`), and is released like
     /// any ended one.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub lost: Option<String>,
 }
 
@@ -383,7 +382,7 @@ pub struct BoxNetWakeParams {
 }
 
 /// The box's first frame. Its `t: "hello"` is [`BoxControlMessage`]'s tag: send it as `BoxControlMessage::Hello(..)`.
-/// Everything but `sys` is read leniently, so a peer of another protocol still gets its reject.
+/// Everything is read leniently (only a `sys` that is no object refuses it), so a peer of another protocol still gets its reject.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoxHello {
@@ -570,50 +569,71 @@ pub const BOX_RPC_NAMESPACES: &[&str] = &[
 
 string_enum! {
     /// `BoxFsStat.kind`, `BoxFsDirEntry.kind`.
-    BoxFsKind { File = "file", Dir = "dir", Symlink = "symlink", Other = "other" }
+    #[derive(Default)]
+    BoxFsKind { File = "file", Dir = "dir", Symlink = "symlink", #[default] Other = "other" }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct BoxFsStat {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub path: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub kind: BoxFsKind,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub size: i64,
     /// Fractional milliseconds.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub mtime_ms: f64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub mode: i64,
     /// Device + inode as a string, for rename conflict checks; null on Windows when unavailable.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub identity: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct BoxFsDirEntry {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub kind: BoxFsKind,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub size: i64,
     /// Fractional milliseconds.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub mtime_ms: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct BoxListeningPort {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub port: u16,
     /// "127.0.0.1", "0.0.0.0", "::" …
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub address: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub pid: Option<i64>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub command: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct BoxStats {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub cpu_percent: f64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub mem_used_bytes: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub mem_total_bytes: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub disk_used_bytes: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub disk_total_bytes: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub uptime_seconds: f64,
 }
 
@@ -891,20 +911,25 @@ pub struct BoxGitCredentialResult {
 
 string_enum! {
     /// `BoxFsChange.type`.
-    BoxFsChangeType { Create = "create", Update = "update", Delete = "delete" }
+    #[derive(Default)]
+    BoxFsChangeType { Create = "create", #[default] Update = "update", Delete = "delete" }
 }
 /// One entry of [`BoxFsChangeEvent`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct BoxFsChange {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub path: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub r#type: BoxFsChangeType,
 }
 /// `fs.change` event payload.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct BoxFsChangeEvent {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub watch_id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub changes: Vec<BoxFsChange>,
 }
 
@@ -1077,16 +1102,16 @@ string_enum! {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct BoxChannelOpenedInfo {
     /// exec/attach: OS pid.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub pid: Option<i64>,
     /// attach: bytes lost before `fromOffset` because the buffer had moved on.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub dropped_bytes: Option<i64>,
     /// file-read: total file size.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub size: Option<i64>,
 }
 

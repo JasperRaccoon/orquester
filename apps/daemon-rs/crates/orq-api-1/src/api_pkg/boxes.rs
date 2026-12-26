@@ -43,10 +43,12 @@ impl std::ops::Index<BoxKind> for BoxKindLabels {
 
 string_enum! {
     /// The box's operating system as `orq-agent` reports it (Node's `process.platform` names).
-    BoxOs { Linux = "linux", Win32 = "win32", Darwin = "darwin" }
+    #[derive(Default)]
+    BoxOs { #[default] Linux = "linux", Win32 = "win32", Darwin = "darwin" }
 }
 string_enum! {
-    BoxArch { X64 = "x64", Arm64 = "arm64" }
+    #[derive(Default)]
+    BoxArch { #[default] X64 = "x64", Arm64 = "arm64" }
 }
 string_enum! {
     BoxLibc { Glibc = "glibc", Musl = "musl" }
