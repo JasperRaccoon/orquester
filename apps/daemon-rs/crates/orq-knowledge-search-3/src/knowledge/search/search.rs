@@ -509,6 +509,8 @@ impl KnowledgeSearch {
     pub async fn vectors_idle(&self) {
         self.after_changes().await;
         self.vectors.idle().await;
+        // What waits for this is told a microtask later, idle already or not: linking's look after a start is counted from here.
+        rt::promise::after_microtasks(1).await;
     }
     /// Resolves once queued text indexing and embedding have finished (tests, shutdown).
     pub async fn idle(&self) {

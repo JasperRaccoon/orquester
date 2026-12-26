@@ -695,7 +695,10 @@ impl PluginsService {
         };
         // Nothing installed yet: the target's first-install version when it names one.
         let pinned = if state.current.is_none() { target.first_install() } else { None };
-        let mut release = target.resolve(signal.clone(), pinned).await?;
+        let resolved = target.resolve(signal.clone(), pinned).await;
+        // The pinned release resolves without the network. As in JS, what was awaited is still seen a turn later: turning the plugin on answers `checking`.
+        rt::promise::tick().await;
+        let mut release = resolved?;
         let current = state.current.as_ref();
         let skipped = state.skipped_version.as_deref() == Some(release.version());
         if skipped && current_missing && let Some(current) = current {

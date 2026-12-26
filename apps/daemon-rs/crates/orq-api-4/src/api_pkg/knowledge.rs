@@ -477,12 +477,6 @@ pub struct KnowledgeGraphUpdateLocalChanges {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeGraphUpdatePreview {
-    /// Names this preview for [`ApplyKnowledgeGraphUpdateRequest`].
-    pub preview_id: String,
-    /// When the preview (and the upload behind it) is dropped. ISO.
-    pub expires_at: String,
-    /// The copy the file updates.
-    pub graph: KnowledgeGraphView,
     pub file: KnowledgeGraphUpdateFile,
     /// Null for a copy without a baseline.
     pub last_received: Option<KnowledgeGraphUpdateReceived>,
@@ -495,6 +489,12 @@ pub struct KnowledgeGraphUpdatePreview {
     pub file_changes: KnowledgeGraphUpdateFileChanges,
     pub local_changes: KnowledgeGraphUpdateLocalChanges,
     pub outcomes: KnowledgeGraphUpdateOutcomes,
+    /// After what was compared: the key order the daemon answers in. Names this preview for [`ApplyKnowledgeGraphUpdateRequest`].
+    pub preview_id: String,
+    /// When the preview (and the upload behind it) is dropped. ISO.
+    pub expires_at: String,
+    /// The copy the file updates.
+    pub graph: KnowledgeGraphView,
 }
 
 /// 200 from `knowledge_routes::GRAPH_IMPORT` (with the offer flag) when the file's graph is a copy here.

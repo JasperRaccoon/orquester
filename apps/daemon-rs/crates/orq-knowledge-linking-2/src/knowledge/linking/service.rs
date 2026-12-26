@@ -526,11 +526,11 @@ impl KnowledgeLinkingService {
         self.vectors_wait.set(true);
         let this = self.clone();
         rt::spawn(async move {
-            let settled = rt::spawn(settled);
-            rt::promise::tick().await;
             if let Err(error) = settled.await {
                 this.warn("knowledge linking: waiting for entry vectors failed", &error);
             }
+            // TS's `.catch(…).then(…)`: two microtasks. Whoever awaited the start, and the status it ended with, go first: this look is a status of its own.
+            rt::promise::after_microtasks(2).await;
             this.vectors_wait.set(false);
             if this.stopped.get() || this.is_newer() {
                 return;

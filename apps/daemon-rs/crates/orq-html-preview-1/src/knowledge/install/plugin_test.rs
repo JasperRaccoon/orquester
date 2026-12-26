@@ -300,6 +300,15 @@ async fn turning_on_installs_the_pinned_runtime() {
     assert_eq!(h.downloads(), downloads);
 }
 
+/// Turning it on answers the job of that same turn: the pinned release needs no network, and what it resolves to is still only seen a turn later. (Not a TS test:
+/// Node gives this by itself.)
+#[rt::test]
+async fn turning_on_answers_that_it_is_checking() {
+    let h = harness().await;
+    assert_eq!(h.turn(true).await.job, PluginJobState::Checking);
+    h.settle().await;
+}
+
 /// the first install is the pinned version even when PyPI has a newer patch; the next check offers that
 #[rt::test]
 async fn the_first_install_is_the_pinned_version() {

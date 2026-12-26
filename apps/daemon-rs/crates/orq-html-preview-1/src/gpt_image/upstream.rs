@@ -112,6 +112,20 @@ impl ErrorClass for UpstreamError {
     fn message(&self) -> String {
         format!("chatgpt images: {}", self.failure.kind())
     }
+    fn props(&self) -> Map<String, Value> {
+        let mut failure = json!({ "kind": self.failure.kind() });
+        match &self.failure {
+            UpstreamFailure::Quota { resets_at } => failure["resetsAt"] = json!(resets_at),
+            UpstreamFailure::FreePlan | UpstreamFailure::Auth => {}
+            UpstreamFailure::Safety { message } | UpstreamFailure::Invalid { message } => failure["message"] = json!(message),
+            UpstreamFailure::Transient { status, retry_after_ms } => {
+                failure["status"] = json!(status);
+                failure["retryAfterMs"] = json!(retry_after_ms);
+            }
+            UpstreamFailure::Unexpected { status } => failure["status"] = json!(status),
+        }
+        Map::from_iter([("failure".to_owned(), failure)])
+    }
 }
 
 /// [`build_image_request`]'s answer.
