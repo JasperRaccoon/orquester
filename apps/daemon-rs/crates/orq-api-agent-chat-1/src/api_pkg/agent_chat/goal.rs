@@ -10,7 +10,7 @@
 
 use rt::json::record;
 use rt::{num, str16};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 /// Where a goal stands. Closed: the parsers refuse any other spelling.
@@ -66,34 +66,36 @@ impl std::fmt::Display for AgentGoalStatus {
 ///
 /// The numbers are `f64`: the parsers keep any finite value ≥ 0 a provider sends, fractions included. Compare and
 /// store the JSON form through `rt::json`, which writes whole ones as integers.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+///
+/// Reading one with serde is [`parse_agent_goal`]: an odd optional field is dropped, never the goal.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentGoal {
     pub objective: String,
     pub status: AgentGoalStatus,
     /// The provider's own id when it has one (Grok `goal_id`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub goal_id: Option<String>,
     /// Free-text provider phase: Grok's `executing`/`idle`, and `planning` while its planner runs (a `planning: true`
     /// flag on `executing` frames); Claude's "waiting-background".
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub phase: Option<String>,
     /// Evaluation rounds so far: Claude's "not met" checks, Grok's worker rounds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rounds: Option<f64>,
     /// Why the last check said "not met" / the last event's detail.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_check: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens_used: Option<f64>,
     /// Absent is `None`; `Some(None)` is an explicit `null`, a goal without a budget.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub token_budget: Option<Option<f64>>,
     /// Active wall-clock time in ms.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub elapsed_ms: Option<f64>,
     /// When the goal was set (ISO).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub set_at: Option<String>,
 }
 
@@ -180,7 +182,8 @@ impl std::fmt::Display for AgentGoalChange {
 }
 
 /// The folded goal: the last `goal.updated` row wins. `extends AgentGoal`: derefs to it, and is one flat JSON object.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Reading one with serde is [`parse_thread_goal`].
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadGoal {
     #[serde(flatten)]
@@ -203,16 +206,15 @@ pub const GOAL_STATUS_ACTIVITY_KIND: &str = "goal.status";
 /// A host `/goal` command that failed: a visible error row.
 pub const GOAL_COMMAND_FAILED_ACTIVITY_KIND: &str = "goal.command.failed";
 
-/// Payload of a `goal.updated` activity (and of the runtime event).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Payload of a `goal.updated` activity (and of the runtime event). Reading one with serde is [`parse_goal_updated_payload`].
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalUpdatedPayload {
     /// The whole current goal, or null when the thread has none any more.
-    #[serde(deserialize_with = "rt::serde_ext::required_nullable")]
     pub goal: Option<AgentGoal>,
     pub change: AgentGoalChange,
     /// The goal as it ended, on achieved/failed/cleared rows whose `goal` is null.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<AgentGoal>,
 }
 
@@ -268,6 +270,22 @@ pub fn parse_thread_goal(value: &Value) -> Option<ThreadGoal> {
     let updated_at = record(Some(value))?.get("updatedAt")?.as_str()?;
     let goal = parse_agent_goal(value)?;
     Some(ThreadGoal { goal, updated_at: updated_at.to_owned() })
+}
+
+/// Typed code reads these shapes by the parsers' rule only, a goal nested in another record included.
+macro_rules! deserialize_by_parser {
+    ($($shape:ident = $parser:ident, $what:literal;)+) => {$(
+        impl<'de> Deserialize<'de> for $shape {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                $parser(&Value::deserialize(d)?).ok_or_else(|| serde::de::Error::custom($what))
+            }
+        }
+    )+};
+}
+deserialize_by_parser! {
+    AgentGoal = parse_agent_goal, "not a goal";
+    ThreadGoal = parse_thread_goal, "not a thread goal";
+    GoalUpdatedPayload = parse_goal_updated_payload, "not a goal update";
 }
 
 /// Free text a goal row's summary quotes (the objective, the last check) is cut to this many UTF-16 units, the last one
@@ -364,3 +382,8 @@ pub fn same_goal_state(a: Option<&AgentGoal>, b: Option<&AgentGoal>) -> bool {
 pub fn is_goal_command_text(text: &str) -> bool {
     rt::re!(r"^\/goal(?:\s|$)", "i").test(str16::trim(text))
 }
+
+// goal.test.ts itself is ported in orq-api-agent-chat-3: it covers `parse_goal_support` too.
+#[cfg(test)]
+#[path = "goal_serde_test.rs"]
+mod goal_serde_test;
