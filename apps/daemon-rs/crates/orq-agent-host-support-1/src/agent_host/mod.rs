@@ -2,3 +2,6 @@
 pub mod host_protocol;
 pub mod store;
 pub mod support;
+
+#[cfg(test)]
+mod two_hosts_test;
