@@ -20,7 +20,7 @@
 //!   text — bootstrap token included — is visible in the box's own process
 //!   list for the few milliseconds the writer runs; the token is single-use.
 //!   The script deletes its file as soon as it starts (`self_deleting_script`).
-use super::gpu_common::self_deleting_script;
+use super::gpu_common::{object, self_deleting_script};
 use super::http::{ProviderMethod, ProviderRequest, provider_request};
 use super::price_tables::{MORPH_MCU_DISK_GB, MORPH_MCU_RAM_GB, MORPH_USD_PER_MCU, round_usd};
 use super::vm_common::{
@@ -128,7 +128,7 @@ async fn poll_until(
 }
 
 /// The snapshot of `image` at `size`: an existing one with the same digest, or a new one.
-async fn size_snapshot(credentials: &ProviderCredentials, image: &str, size: &MorphSize, options: &ProviderCallOptions) -> Result<Value> {
+async fn size_snapshot(credentials: &ProviderCredentials, image: &str, size: &MorphSize, options: &ProviderCallOptions) -> Result<Option<Value>> {
     let memory = size.memory_gb * 1024.0;
     let disk = size.disk_gb * 1024.0;
     let digest = format!("orquester-{image}-{}c-{memory}m-{disk}d", size.vcpus);
@@ -165,7 +165,7 @@ async fn size_snapshot(credentials: &ProviderCredentials, image: &str, size: &Mo
         }
     };
     if read(&snapshot, &["status"])?.and_then(Value::as_str) == Some("ready") {
-        return Ok(snapshot["id"].clone());
+        return Ok(snapshot.get("id").cloned());
     }
     let url = format!("{API}/snapshot/{}", encode_uri_component(&shown(snapshot.get("id"))));
     let ready = poll_until(&url, credentials, options, "the base snapshot", |status| match status.and_then(Value::as_str) {
@@ -173,7 +173,7 @@ async fn size_snapshot(credentials: &ProviderCredentials, image: &str, size: &Mo
         Some("pending") => Polled::Waiting,
         _ => Polled::Failed(format!("the base snapshot is {}", shown(status))),
     });
-    Ok(ready.await?["id"].clone())
+    Ok(ready.await?.get("id").cloned())
 }
 
 /// The `sh -c` program the bootstrap exec runs (see the header), as argv.
@@ -318,7 +318,7 @@ impl BoxProviderAdapter for MorphAdapter {
             url: format!("{API}/instance"),
             headers: auth.clone(),
             attempts: Some(1),
-            body: Some(json!({ "snapshot_id": snapshot_id, "metadata": metadata })),
+            body: Some(object([("snapshot_id", snapshot_id.clone()), ("metadata", Some(json!(metadata)))]).into()),
             ..Default::default()
         };
         let started = provider_request(PROVIDER, start, options).await?.data;
@@ -359,7 +359,7 @@ impl BoxProviderAdapter for MorphAdapter {
         }
 
         Ok(ProviderCreateResult {
-            ref_: instance_ref([("instanceId", started.get("id").cloned()), ("snapshotId", Some(snapshot_id))]),
+            ref_: instance_ref([("instanceId", started.get("id").cloned()), ("snapshotId", snapshot_id)]),
             hourly_usd: Some(hourly_usd(&size)),
             ..Default::default()
         })

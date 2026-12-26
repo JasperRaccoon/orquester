@@ -15,7 +15,7 @@
 //! one YAML-safe line). The marker is the instance name `orq-<boxId>` plus the tag
 //! `orquester-box=<boxId>`. Prices (`cost_per_hour`) are cents.
 use super::gpu_common::{
-    GpuSizeLabelExtras, detached_start_command, entries, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, present, require_credential,
+    GpuSizeLabelExtras, checked_iso_time, detached_start_command, entries, gone, gpu_size_label, hourly, list, no_offers, num, object, present, require_credential,
     sort_by_price, str, text, text_or_null, validate_with,
 };
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, provider_request};
@@ -376,7 +376,7 @@ impl BoxProviderAdapter for CloudriftAdapter {
                 ref_: object([("instanceId", instance.get("id").cloned()), ("instanceType", Some(instance["resource_info"]["instance_type"].clone()))]),
                 name: name.to_owned(),
                 box_id,
-                created_at: iso_time(instance.get("created_at")),
+                created_at: checked_iso_time(instance.get("created_at"))?,
                 state: instance_state(instance),
             });
         }

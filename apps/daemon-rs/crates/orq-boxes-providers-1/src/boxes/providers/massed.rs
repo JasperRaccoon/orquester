@@ -11,7 +11,7 @@
 //! (`detached_start_command`). There are no tags: the marker is the instance name
 //! `orq-<boxId>`. Prices are the inventory's `price_cents_per_hour`.
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, detached_start_command, entries, gone, gpu_size_label, hourly, is_not_found, iso_time, list, no_offers, num, object, present,
+    GpuSizeLabelExtras, bearer, checked_iso_time, detached_start_command, entries, gone, gpu_size_label, hourly, is_not_found, list, no_offers, num, object, present,
     sort_by_price, str, text, text_or_null, validate_with,
 };
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, provider_request};
@@ -388,9 +388,10 @@ impl BoxProviderAdapter for MassedAdapter {
     async fn list_managed(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Vec<ProviderManagedInstance>> {
         let request = ProviderRequest { url: format!("{API}/instance"), headers: headers(credentials)?, ..Default::default() };
         let data = provider_request(PROVIDER, request, options).await?.data;
-        let managed = list(data.get("runningInstances"), "runningInstances")?.iter().filter_map(|instance| {
-            let name = json::get_str(instance, &["name"]).filter(|name| name.starts_with("orq-"))?;
-            Some(ProviderManagedInstance {
+        let mut managed = vec![];
+        for instance in list(data.get("runningInstances"), "runningInstances")? {
+            let Some(name) = json::get_str(instance, &["name"]).filter(|name| name.starts_with("orq-")) else { continue };
+            managed.push(ProviderManagedInstance {
                 ref_: object([
                     ("uuid", instance.get("uuid").cloned()),
                     ("product", Some(instance["product"]["name"].clone())),
@@ -398,10 +399,10 @@ impl BoxProviderAdapter for MassedAdapter {
                 ]),
                 name: name.to_owned(),
                 box_id: box_id_from_instance_name(name),
-                created_at: iso_time(instance.get("created")),
+                created_at: checked_iso_time(instance.get("created"))?,
                 state: instance_state(instance),
-            })
-        });
-        Ok(managed.collect())
+            });
+        }
+        Ok(managed)
     }
 }

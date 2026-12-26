@@ -102,18 +102,23 @@ pub fn gpu_size_label(gpu: &BoxGpuInfo, extras: GpuSizeLabelExtras) -> String {
     parts.join(" · ")
 }
 
-/// ISO string from an epoch-seconds number, an ISO/date string, or `None`.
+/// [`checked_iso_time`] for a field that is a date string, which never fails.
 pub fn iso_time<'a>(value: impl Into<Option<&'a Value>>) -> Option<String> {
-    let date = match value.into()? {
-        Value::Number(number) => {
-            let value = number.as_f64().filter(|value| value.is_finite() && *value > 0.0)?;
+    checked_iso_time(value).ok().flatten()
+}
+
+/// TS `isoTime`: ISO string from an epoch-seconds number, an ISO/date string, or `None`. A number out of a date's range is JS's
+/// `RangeError`.
+pub fn checked_iso_time<'a>(value: impl Into<Option<&'a Value>>) -> Result<Option<String>> {
+    match value.into() {
+        Some(Value::Number(number)) => {
+            let Some(value) = number.as_f64().filter(|value| value.is_finite() && *value > 0.0) else { return Ok(None) };
             // Epoch seconds (providers here never send ms below year 2001 in seconds form).
-            rt::date::Date::new(if value < 1e12 { value * 1000.0 } else { value })
+            rt::date::Date::new(if value < 1e12 { value * 1000.0 } else { value }).to_iso_string().map(Some)
         }
-        Value::String(text) if !text.is_empty() => rt::date::Date::parse(text),
-        _ => return None,
-    };
-    date.to_iso_string().ok()
+        Some(Value::String(text)) if !text.is_empty() => Ok(rt::date::parse_ms(text).map(rt::date::iso)),
+        _ => Ok(None),
+    }
 }
 
 /// Poll `read` with a growing interval (1 s → 10 s) until it returns a value or `deadline_ms` passes (then `None`). For provider

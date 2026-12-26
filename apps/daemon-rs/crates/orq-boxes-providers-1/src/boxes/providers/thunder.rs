@@ -15,7 +15,7 @@
 //! one). Sizes are spec keys (`a100xl_x1`): the smallest vCPU option, the
 //! included 100 GB disk per GPU.
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, entries, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, provider_request_worded, sort_by_price, str,
+    GpuSizeLabelExtras, bearer, checked_iso_time, entries, gone, gpu_size_label, hourly, list, no_offers, num, object, provider_request_worded, sort_by_price, str,
     text_or_null, validate_with,
 };
 use super::http::{ProviderMethod, ProviderRequest, box_id_from_instance_name};
@@ -211,17 +211,18 @@ impl BoxProviderAdapter for ThunderAdapter {
 
     async fn list_managed(&self, credentials: &ProviderCredentials, options: &ProviderCallOptions) -> Result<Vec<ProviderManagedInstance>> {
         let instances = list_instances(credentials, options).await?;
-        let managed = instances.iter().filter_map(|(index, instance)| {
-            let name = json::get_str(instance, &["name"]).filter(|name| name.starts_with("orq-"))?;
-            let uuid = json::get_str(instance, &["uuid"])?;
-            Some(ProviderManagedInstance {
+        let mut managed = vec![];
+        for (index, instance) in &instances {
+            let Some(name) = json::get_str(instance, &["name"]).filter(|name| name.starts_with("orq-")) else { continue };
+            let Some(uuid) = json::get_str(instance, &["uuid"]) else { continue };
+            managed.push(ProviderManagedInstance {
                 ref_: object([("uuid", Some(json!(uuid))), ("index", Some(json!(index)))]),
                 name: name.to_owned(),
                 box_id: box_id_from_instance_name(name),
-                created_at: iso_time(instance.get("createdAt")),
+                created_at: checked_iso_time(instance.get("createdAt"))?,
                 state: instance_state(instance),
-            })
-        });
-        Ok(managed.collect())
+            });
+        }
+        Ok(managed)
     }
 }

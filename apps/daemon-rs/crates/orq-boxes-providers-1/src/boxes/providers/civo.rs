@@ -20,6 +20,7 @@
 //! - Disk image ids differ per region, so offers name images by their name
 //!   (`ubuntu-noble`…) and create resolves the id in the chosen region.
 //! - Errors come as `{ code, reason, details? }`; the reason is the message.
+use super::gpu_common::object;
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, provider_request};
 use super::price_tables::{CIVO_INSTANCE_HOURLY_USD, CivoInstanceFamily, round_usd};
 use super::vm_common::{
@@ -361,18 +362,18 @@ impl BoxProviderAdapter for CivoAdapter {
             url: format!("{API}/instances"),
             headers: headers(credentials)?,
             attempts: Some(1),
-            body: Some(json!({
-                "hostname": request.name,
-                "size": request.size,
-                "region": request.region,
-                "count": 1,
-                "template_id": template_id,
-                "network_id": network_id,
-                "public_ip": "create",
-                "initial_user": INITIAL_USER,
-                "script": request.bootstrap.posix_script,
-                "tags": tags_for(request)
-            })),
+            body: Some(Value::Object(object([
+                ("hostname", Some(json!(request.name))),
+                ("size", Some(json!(request.size))),
+                ("region", Some(json!(request.region))),
+                ("count", Some(json!(1))),
+                ("template_id", template_id),
+                ("network_id", network_id),
+                ("public_ip", Some(json!("create"))),
+                ("initial_user", Some(json!(INITIAL_USER))),
+                ("script", Some(json!(request.bootstrap.posix_script))),
+                ("tags", Some(json!(tags_for(request)))),
+            ]))),
             ..Default::default()
         };
         let data = civo_request(create, options).await?.data;

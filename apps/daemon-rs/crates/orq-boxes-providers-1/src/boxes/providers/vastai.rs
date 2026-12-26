@@ -23,7 +23,7 @@
 //! already carries. No ports are mapped; `orq-agent` dials out. The marker is the instance `label`
 //! (`orq-<boxId>`). Prices (`dph_total`) include the disk's storage.
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, provider_request_worded, sort_by_price, str, text,
+    GpuSizeLabelExtras, bearer, checked_iso_time, gone, gpu_size_label, hourly, list, no_offers, num, object, provider_request_worded, sort_by_price, str, text,
     text_or_null, throw_if_aborted, validate_with,
 };
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, box_id_from_instance_name};
@@ -401,7 +401,7 @@ impl BoxProviderAdapter for VastaiAdapter {
                     ref_: object([("instanceId", instance.get("id").cloned()), ("gpuName", Some(instance["gpu_name"].clone()))]),
                     name: label.to_owned(),
                     box_id: box_id_from_instance_name(label),
-                    created_at: iso_time(instance.get("start_date")),
+                    created_at: checked_iso_time(instance.get("start_date"))?,
                     state: instance_state(instance),
                 });
             }

@@ -12,6 +12,7 @@
 //!   "boot" startup script once at first boot (`C:\image\firstboot.cmd`, as
 //!   Administrator); the script created for the box is a cmd/PowerShell
 //!   polyglot that runs `powershell_script`, and is deleted with the box.
+use super::gpu_common::object;
 use super::http::{ProviderMethod, ProviderRequest, provider_request};
 use super::price_tables::{VULTR_WINDOWS_LICENCE_USD_PER_VCPU_MONTH, monthly_to_hourly, round_usd};
 use super::vm_common::{
@@ -335,24 +336,25 @@ impl BoxProviderAdapter for VultrAdapter {
                 ..Default::default()
             };
             let data = provider_request(PROVIDER, script, options).await?.data;
-            script_id = read(&data, &["startup_script", "id"])?.cloned();
+            // `null` is no script: nothing to clean up, and no field of the ref.
+            script_id = present(read(&data, &["startup_script", "id"])?).cloned();
         }
 
-        let mut body = json!({
-            "region": request.region,
-            "plan": request.size,
-            "os_id": os_id,
-            "label": request.name,
-            "hostname": if windows { rt::str16::slice(&request.name, 0, 15) } else { request.name.as_str().into() },
-            "tags": tags_for(request),
-            "enable_ipv6": true,
-            "backups": "disabled",
-            "activation_email": false
-        });
+        let mut body = object([
+            ("region", Some(json!(request.region))),
+            ("plan", Some(json!(request.size))),
+            ("os_id", os_id),
+            ("label", Some(json!(request.name))),
+            ("hostname", Some(json!(if windows { rt::str16::slice(&request.name, 0, 15) } else { request.name.as_str().into() }))),
+            ("tags", Some(json!(tags_for(request)))),
+            ("enable_ipv6", Some(json!(true))),
+            ("backups", Some(json!("disabled"))),
+            ("activation_email", Some(json!(false))),
+        ]);
         if windows {
-            body["script_id"] = json!(script_id);
+            body.insert("script_id".into(), json!(script_id));
         } else {
-            body["user_data"] = base64(&request.bootstrap.cloud_init).into();
+            body.insert("user_data".into(), base64(&request.bootstrap.cloud_init).into());
         }
 
         let create = ProviderRequest {
@@ -360,7 +362,7 @@ impl BoxProviderAdapter for VultrAdapter {
             url: format!("{API}/instances"),
             headers: auth,
             attempts: Some(1),
-            body: Some(body),
+            body: Some(body.into()),
             ..Default::default()
         };
         let created = async {

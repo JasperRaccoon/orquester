@@ -14,7 +14,7 @@
 //! labels: the marker is the pod name `orq-<boxId>` plus an `ORQUESTER_BOX_ID`
 //! env var.
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, is_not_found, iso_time, list, no_offers, num, object, sort_by_price, str, text, text_or_null,
+    GpuSizeLabelExtras, bearer, checked_iso_time, gone, gpu_size_label, hourly, is_not_found, list, no_offers, num, object, sort_by_price, str, text, text_or_null,
     throw_if_aborted, validate_with,
 };
 use super::http::{ProviderMethod, ProviderRequest, box_id_from_instance_name, provider_request};
@@ -374,7 +374,7 @@ impl BoxProviderAdapter for RunpodAdapter {
                     ]),
                     name: name.to_owned(),
                     box_id: str(json::get(pod, &["env", "ORQUESTER_BOX_ID"])).map(str::to_owned).or_else(|| box_id_from_instance_name(name)),
-                    created_at: iso_time(pod.get("createdAt")),
+                    created_at: checked_iso_time(pod.get("createdAt"))?,
                     state: pod_state(json::get_str(pod, &["status"])),
                 });
             }

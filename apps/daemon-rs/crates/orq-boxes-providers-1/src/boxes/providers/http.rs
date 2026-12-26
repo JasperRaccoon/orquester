@@ -198,3 +198,7 @@ pub fn is_auth_error(error: &Error) -> bool {
 pub fn box_id_from_instance_name(name: &str) -> Option<String> {
     rt::re!(r"^orq-([A-Za-z0-9-]{8,64})$").exec(name).map(|found| found.str(1).to_owned())
 }
+
+#[cfg(test)]
+#[path = "http_test.rs"]
+mod http_test;
