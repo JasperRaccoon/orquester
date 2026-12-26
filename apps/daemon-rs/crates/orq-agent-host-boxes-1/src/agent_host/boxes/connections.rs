@@ -130,3 +130,7 @@ impl BoxConnectionPool {
         rt::promise::all_settled(entries).await.into_iter().filter_map(Result::ok).collect()
     }
 }
+
+#[cfg(test)]
+#[path = "connections_test.rs"]
+mod connections_test;

@@ -155,3 +155,52 @@ async fn a_turns_start_mark_is_bounded() {
     assert_eq!(refusal(sync.turn_started("box-1", "stuck", None).await.unwrap_err()).code, "TIMEOUT");
     fake.close().await;
 }
+
+/// Not in the TS suite: an answer over the limit, one that breaks off, and a caller that stops waiting.
+#[rt::test]
+async fn a_call_that_cannot_be_answered_says_why() {
+    let fake = FakeDaemon::start(|seen, response| match seen.body["accountId"].as_str() {
+        Some("large") => answer_json(response, 200, json!({ "accessToken": "x".repeat(MAX_RESPONSE_BYTES) })),
+        Some("broken") => {
+            response.write_head(200, [("content-length", "100")]);
+            let far = response.clone();
+            response.write_cb("{", move |_| far.destroy());
+        }
+        Some("odd") => answer_json(response, 200, json!(["no grant"])),
+        // Never answered.
+        _ => {}
+    })
+    .await;
+    let tokens = create_daemon_box_token_source(fake.options("t").into());
+    let failed = async |account: &str| {
+        let error = tokens.get_token(&token_request("b", BoxAgentId::Grok, account, None), None).await.unwrap_err();
+        let BoxDaemonCallError { code, message, status } = refusal(error);
+        (code, message, status)
+    };
+    let what = "issue a grok login token";
+    assert_eq!(failed("large").await, ("UNAVAILABLE".into(), format!("Orquester's answer to {what} was too large."), None));
+    assert_eq!(failed("broken").await, ("UNAVAILABLE".into(), format!("Orquester's answer to {what} was cut off."), None));
+    assert_eq!(failed("odd").await, ("UNAVAILABLE".into(), "Orquester's login token answer did not read.".into(), Some(200)));
+
+    let abort = rt::abort::AbortController::new();
+    let signal = abort.signal();
+    let (tokens, waiting) = (tokens.clone(), signal.clone());
+    let waited = rt::spawn(async move { tokens.get_token(&token_request("b", BoxAgentId::Grok, "stuck", None), Some(&waiting)).await });
+    abort.abort();
+    let stopped = refusal(waited.await.unwrap_err());
+    assert_eq!((stopped.code.as_str(), stopped.message), ("ABORTED", format!("Stopped waiting for Orquester to {what}.")));
+    // An aborted signal asks nothing.
+    let sync = create_daemon_box_sync_client(fake.options("t").into());
+    assert_eq!(refusal(sync.turn_started("b", "t1", Some(&signal)).await.unwrap_err()).code, "ABORTED");
+    fake.close().await;
+}
+
+/// Not in the TS suite: a grant is read field by field, and never holds what is not text.
+#[rt::test]
+async fn a_grant_is_read_field_by_field() {
+    let read = |value: Value| parse_agent_token_grant(&value);
+    assert_eq!(read(json!({ "accessToken": "" })), None);
+    assert_eq!(read(json!(null)), None);
+    let bare = AgentTokenGrant { access_token: "a".into(), expires_at: None, extra: None };
+    assert_eq!(read(json!({ "accessToken": "a", "expiresAt": "soon", "extra": { "n": 1 } })), Some(bare));
+}

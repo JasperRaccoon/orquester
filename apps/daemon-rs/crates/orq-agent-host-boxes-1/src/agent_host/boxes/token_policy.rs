@@ -63,7 +63,7 @@ impl BoxTokenTracker {
             self.forget(thread_id);
             return;
         };
-        let initial_life_ms = expires_at - (self.now)();
+        let initial_life_ms = expires_at.saturating_sub((self.now)());
         self.tokens.borrow_mut().insert(thread_id.to_owned(), TrackedToken { expires_at, initial_life_ms });
     }
     pub fn forget(&self, thread_id: &str) {
@@ -71,7 +71,7 @@ impl BoxTokenTracker {
     }
     /// The token's remaining life, or `None` when none is tracked.
     pub fn remaining_ms(&self, thread_id: &str) -> Option<i64> {
-        self.token(thread_id).map(|token| token.expires_at - (self.now)())
+        self.token(thread_id).map(|token| token.expires_at.saturating_sub((self.now)()))
     }
     /// True when the live CLI's token must be replaced now.
     pub fn stale(&self, thread_id: &str) -> bool {
@@ -81,8 +81,12 @@ impl BoxTokenTracker {
     /// a login file is armed with.
     pub fn ms_until_stale(&self, thread_id: &str) -> Option<i64> {
         let token = self.token(thread_id)?;
-        let remaining = token.expires_at - (self.now)();
+        let remaining = token.expires_at.saturating_sub((self.now)());
         let margin = if token.initial_life_ms <= BOX_TOKEN_RESTART_MARGIN_MS { BOX_TOKEN_HARD_FLOOR_MS } else { BOX_TOKEN_RESTART_MARGIN_MS };
-        Some(remaining - margin)
+        Some(remaining.saturating_sub(margin))
     }
 }
+
+#[cfg(test)]
+#[path = "token_policy_test.rs"]
+mod token_policy_test;
