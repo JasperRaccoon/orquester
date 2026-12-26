@@ -4339,9 +4339,11 @@ dependencies = [
 name = "orq-workflows-agent-2"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-chat-client-1",
+ "orq-config-3",
  "orq-workflows-1",
  "orq-workflows-agent-1",
  "rt",
