@@ -127,6 +127,25 @@ async fn continues_todays_file_at_boot_and_starts_a_new_part_at_the_size_cap() {
     full.close().await;
 }
 
+/// Settled, and the file written to now is there: a loaded machine may open it after the prune.
+async fn settled_and_open(log: &DailyLogStream) {
+    log.settled().await;
+    let opened = rt::Deferred::new();
+    let (done, seen) = (opened.clone(), opened.promise());
+    let subscription = {
+        let stream = log.stream.borrow();
+        let stream = stream.as_ref().unwrap();
+        if !stream.pending() {
+            return;
+        }
+        stream.on_open(move |_| {
+            done.resolve(());
+        })
+    };
+    seen.await;
+    subscription.off();
+}
+
 /// "prunes daily files older than the retention at boot and at each midnight, nothing else"
 #[rt::test]
 async fn prunes_daily_files_older_than_the_retention_and_nothing_else() {
@@ -136,10 +155,10 @@ async fn prunes_daily_files_older_than_the_retention_and_nothing_else() {
     }
     let clock = FakeClock::new(local(2026, 10, 22, 9, 0));
     let log = DailyLogStream::new(DailyLogOptions { retention_days: Some(14), ..options(&dir, &clock) });
-    log.settled().await;
+    settled_and_open(&log).await;
     assert_eq!(sorted(&dir), ["2020-01-01.log.gz", "2026-10-08.log", "2026-10-21.log", "2026-10-22.log", "notes.txt"]);
     clock.fire(); // 2026-10-23 00:00: 2026-10-08 is now 15 days old
-    log.settled().await;
+    settled_and_open(&log).await;
     assert_eq!(sorted(&dir), ["2020-01-01.log.gz", "2026-10-21.log", "2026-10-22.log", "2026-10-23.log", "notes.txt"]);
     log.close().await;
 }
