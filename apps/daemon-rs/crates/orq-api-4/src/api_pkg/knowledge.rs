@@ -9,8 +9,10 @@
 //! Indexing ("linking") runs myKG in its `agent-claude-code` inbox mode; the daemon answers the inbox with ordinary Claude Code
 //! agent-chat sessions it owns ([`KnowledgeSessionOwner`]), which work through the two worker tools.
 //!
-//! Every plain object here has a `Default` and reads a missing field as it: these shapes are only ever cast in TS. Where TS writes
-//! `extends`, the base is a flattened field the struct derefs to, so its fields read as the struct's own.
+//! Every plain object here has a `Default` and reads a missing field as it: these shapes are only ever cast in TS. In
+//! an answer (a chat's agent host may be older or newer than the daemon it asks) a field of an odd shape reads as its default too, and a list
+//! item that cannot be read is left out. Where TS writes `extends`, the base is a flattened field the struct derefs to, so its fields read
+//! as the struct's own.
 
 use indexmap::IndexMap;
 use orq_config_1::config_pkg::workflows::{AccountPolicy, AccountPolicyStrategy};
@@ -124,25 +126,33 @@ pub fn knowledge_graph_has_no_subject(graph: &KnowledgeGraphInfo) -> bool {
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeGraphInfo {
     /// `kg_…`; stable across renames.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
     /// Unique (case-insensitive), trimmed, 1..KNOWLEDGE_GRAPH_NAME_MAX.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
     /// One line, ≤ KNOWLEDGE_GRAPH_DESCRIPTION_MAX. May be "".
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub description: String,
     /// "Visible to chats without a profile": an open graph behaves as the single knowledge base always did; a private one (false) is known
     /// only to chats whose Agent Profile selects it.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub global_chats: bool,
     /// What the material is and what is worth modelling in it (≤ KNOWLEDGE_GRAPH_SUBJECT_MAX; may be ""): the subject of the graph's
     /// indexing prompts. Always "" for a graph with the original prompts (`prompts`), the root graph included.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub subject: String,
     /// The root graph ([`KNOWLEDGE_ROOT_GRAPH_ID`]).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub root: bool,
     /// The indexing prompts the graph is linked with: `original`, the prompts written for the first knowledge base (the root graph's, and an
     /// imported graph's that was built with them), which take no subject; `neutral`, the subject-neutral ones with `subject`. Fixed for the
     /// graph's life. Absent from a daemon that predates it: the root graph's are original, every other graph's neutral.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub prompts: Option<KnowledgeGraphPrompts>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub created_at: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub updated_at: String,
 }
 
@@ -150,7 +160,9 @@ pub struct KnowledgeGraphInfo {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeProfileRef {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
 }
 
@@ -160,17 +172,26 @@ pub struct KnowledgeProfileRef {
 pub struct KnowledgeGraphView {
     #[serde(flatten)]
     pub info: KnowledgeGraphInfo,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entries: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub concepts: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub collections: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub failed_entries: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub linking: KnowledgeLinkingState,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub tokens: KnowledgeTokens,
     /// Agent Profiles that select the whole graph (`knowledgeGraphs`).
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub profiles: Vec<KnowledgeProfileRef>,
     /// Whether the caller can search something in it (always true for the user).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub searchable: bool,
     /// Why the graph could not be opened; null while it is open.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub error: Option<String>,
 }
 
@@ -179,8 +200,10 @@ pub struct KnowledgeGraphView {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeGraphsResponse {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub graphs: Vec<KnowledgeGraphView>,
     /// The graph a request that names none is answered from; null when the caller knows none.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub default_graph_id: Option<String>,
 }
 
@@ -514,13 +537,19 @@ pub struct ApplyKnowledgeGraphUpdateResponse {
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeCollection {
     /// `kc_` + 10 lowercase base32 chars; stable across renames.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
     /// Unique (case-insensitive), trimmed, 1..KNOWLEDGE_COLLECTION_NAME_MAX.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
     /// One line, ≤ KNOWLEDGE_COLLECTION_DESCRIPTION_MAX. May be "".
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub description: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub color: KnowledgeColor,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub created_at: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub updated_at: String,
 }
 
@@ -529,17 +558,22 @@ pub struct KnowledgeCollection {
 pub struct KnowledgeCollectionView {
     #[serde(flatten)]
     pub collection: KnowledgeCollection,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entry_count: i64,
     /// Agent Profiles whose `knowledgeCollections` include this collection.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub profiles: Vec<KnowledgeProfileRef>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeCollectionsResponse {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub collections: Vec<KnowledgeCollectionView>,
     /// Entries with no collection ("Unfiled"; only Global chats see them).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub unfiled_count: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub total_entries: i64,
 }
 
@@ -586,9 +620,10 @@ default_is!(KnowledgeLinkState::Pending, KnowledgeSavedBy::User);
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeEntrySource {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub by: KnowledgeSavedBy,
     /// The chat that saved it (`by: "agent"`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
 }
 
@@ -596,24 +631,37 @@ pub struct KnowledgeEntrySource {
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeEntryMeta {
     /// `ke_` + 12 lowercase base32 chars. Also the myKG input file stem.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub title: String,
     /// Free-form: "post", "thread", "article", "note", "case study"… Default "note".
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub kind: String,
     /// Display name, e.g. "Om Patel".
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub author: Option<String>,
     /// Without the "@", e.g. "om_patel5".
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub handle: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub url: Option<String>,
     /// When the original was posted (ISO date or date-time), if known.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub posted_at: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub saved_at: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub updated_at: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub saved_from: KnowledgeEntrySource,
     /// Collection ids; may be empty (Unfiled).
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub collections: Vec<String>,
     /// sha256 hex of the normalized body (dedup and embedding cache key).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub content_hash: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub link_state: KnowledgeLinkState,
 }
 
@@ -623,6 +671,7 @@ pub struct KnowledgeEntry {
     #[serde(flatten)]
     pub meta: KnowledgeEntryMeta,
     /// The verbatim text (site chrome stripped, never paraphrased).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub body: String,
 }
 
@@ -632,10 +681,13 @@ pub struct KnowledgeEntrySummary {
     #[serde(flatten)]
     pub meta: KnowledgeEntryMeta,
     /// One or two lines from the body (the best-matching passage in search results).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub snippet: String,
     /// Concepts linked to this entry that the caller can see.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub link_count: i64,
     /// Ready-made Markdown citation; see [`knowledge_citation`].
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub citation: String,
 }
 
@@ -673,7 +725,9 @@ pub struct KnowledgeEntriesQuery {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeEntriesResponse {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub entries: Vec<KnowledgeEntrySummary>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub next_cursor: Option<String>,
 }
 
@@ -724,8 +778,10 @@ pub struct KnowledgeMergeRequest {
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeMergeResponse {
     /// The kept entry, as an entry edit answers it.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub kept: KnowledgeEntryDetail,
     /// The other ids, all deleted.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub deleted: Vec<String>,
 }
 
@@ -848,9 +904,13 @@ default_is!(KnowledgeSaveStatus::Saved, KnowledgeSaveLinking::NotNeeded);
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeSaveSimilar {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entry_id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub title: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub similarity: f64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub citation: String,
 }
 
@@ -858,22 +918,29 @@ pub struct KnowledgeSaveSimilar {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeClusterRef {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub label: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub size: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeSaveResult {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entry_id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub status: KnowledgeSaveStatus,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub title: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub collections: Vec<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub citation: String,
     /// A `saved` entry's possible duplicates already in the knowledge base (similar in meaning at or above the model's `duplicate` threshold,
     /// any collection the caller can see), closest first, up to 3. Empty when none, or when the entry could not be embedded within the save's
     /// wait. Absent from an older daemon.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub similar: Option<Vec<KnowledgeSaveSimilar>>,
     /// The similarity cluster a `saved` entry joins, by its nearest embedded neighbours (phase 2 spec, "Novelty"); null when none or not
     /// embedded within the save's wait. Absent from an older daemon.
@@ -884,8 +951,11 @@ pub struct KnowledgeSaveResult {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeSaveResponse {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub results: Vec<KnowledgeSaveResult>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub created_collections: Vec<KnowledgeCollection>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub linking: KnowledgeSaveLinking,
 }
 
@@ -895,15 +965,20 @@ pub struct KnowledgeSaveResponse {
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeConceptRef {
     /// myKG's node id (`<type>-<slug>`).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub r#type: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeConceptAttribute {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub value: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub confidence: f64,
 }
 
@@ -912,19 +987,28 @@ pub struct KnowledgeConceptAttribute {
 pub struct KnowledgeConcept {
     #[serde(flatten)]
     pub concept_ref: KnowledgeConceptRef,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub confidence: f64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub description: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub aliases: Vec<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub attributes: IndexMap<String, KnowledgeConceptAttribute>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeEdge {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub r#type: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub from: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub to: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub confidence: f64,
 }
 
@@ -933,12 +1017,16 @@ pub struct KnowledgeEdge {
 pub struct KnowledgeGraphNode {
     #[serde(flatten)]
     pub concept_ref: KnowledgeConceptRef,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub confidence: f64,
     /// Visible collections of the visible entries behind it (colouring).
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub collections: Vec<String>,
     /// Visible entries behind it.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entry_count: i64,
     /// Visible edges touching it.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub degree: i64,
 }
 
@@ -961,17 +1049,23 @@ pub struct KnowledgeGraphQuery {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeGraphTotals {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub nodes: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub edges: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeGraphResponse {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub nodes: Vec<KnowledgeGraphNode>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub edges: Vec<KnowledgeEdge>,
     /// True when the visible graph had more than `limit` nodes and the most connected were kept.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub truncated: bool,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub totals: KnowledgeGraphTotals,
 }
 
@@ -979,42 +1073,50 @@ pub struct KnowledgeGraphResponse {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeConceptNeighbor {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub edge: KnowledgeEdge,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub concept: KnowledgeConceptRef,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeSimilarConcept {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub concept: KnowledgeConceptRef,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub similarity: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeConceptDetail {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub concept: KnowledgeConcept,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub collections: Vec<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub entries: Vec<KnowledgeEntrySummary>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub neighbors: Vec<KnowledgeConceptNeighbor>,
     /// Concepts merged into this one as duplicates (phase 2 spec, "Concept merges"). Absent from an older daemon.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub merged_from: Option<Vec<KnowledgeConceptRef>>,
     /// Other concepts of the same type close in meaning but below the merge bar, closest first, up to 5. Absent from an older daemon.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub similar_concepts: Option<Vec<KnowledgeSimilarConcept>>,
     /// Every visible entry linked to it (ids, newest first, up to 2,000), where `entries` holds only the newest 50 in full; the graph's "show
     /// its entries" marks these. Absent from an older daemon.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub entry_ids: Option<Vec<String>>,
     /// A neutral summary written from every visible entry behind the concept (quality round 4): what the concept is, and each entry's own
     /// position on it, attributed. Absent from an older daemon, for a concept with one entry, or before it is written.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub summary: Option<KnowledgeConceptSummary>,
     /// The concept family this concept belongs to (quality round 5): concepts of one type that answer the same question in different ways
     /// ("Warm up for 48 hours", "… 5-7 days"), with one neutral summary of every member's positions. Absent from an older daemon or for a
     /// concept with no family.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub family: Option<KnowledgeConceptFamily>,
 }
 
@@ -1022,13 +1124,16 @@ pub struct KnowledgeConceptDetail {
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeConceptFamily {
     /// Stable id of the family.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
     /// The question the members answer, e.g. "Warm-up length before the first post".
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
     /// The visible member concepts, this one included.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub concepts: Vec<KnowledgeConceptRef>,
     /// Every visible member entry's position, attributed; absent until written.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub summary: Option<KnowledgeConceptSummary>,
 }
 
@@ -1036,9 +1141,13 @@ pub struct KnowledgeConceptFamily {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeConceptPosition {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entry_id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub title: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub author: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub claim: String,
 }
 
@@ -1046,7 +1155,9 @@ pub struct KnowledgeConceptPosition {
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeConceptSummary {
     /// One or two neutral sentences: what the concept is, without any one entry's numbers or verdict.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub text: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub positions: Vec<KnowledgeConceptPosition>,
 }
 
@@ -1060,22 +1171,28 @@ rt::string_enum! {
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeConceptMerge {
     /// Stable id of the merge (undo with DELETE `knowledge_routes::concept_merge`).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
     /// The concept kept.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub into: KnowledgeConceptRef,
     /// The concepts folded into it.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub merged: Vec<KnowledgeConceptRef>,
     /// Lowest pairwise similarity of the names that justified it.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub similarity: f64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub created_at: String,
     /// `checked`: an LLM check confirmed a pair the name guards refused; absent: the automatic rule (or an older daemon).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub source: Option<KnowledgeConceptMergeSource>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeConceptMergesResponse {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub merges: Vec<KnowledgeConceptMerge>,
 }
 
@@ -1094,7 +1211,9 @@ default_is!(KnowledgeContradictionSource::Graph);
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeConceptPair {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub from: KnowledgeConceptRef,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub to: KnowledgeConceptRef,
 }
 
@@ -1103,57 +1222,79 @@ pub struct KnowledgeConceptPair {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum KnowledgeRelatedReason {
     /// Close in meaning (embeddings).
-    Meaning { similarity: f64 },
+    Meaning {
+        #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+        similarity: f64,
+    },
     /// Shares concepts from linking (up to 3 named).
     Concepts {
+        #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
         concepts: Vec<KnowledgeConceptRef>,
+        #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
         shared: i64,
         /// Those of them that few entries have (phase 2 spec, "Hybrid similarity"); absent from an older daemon.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
         distinctive: Option<Vec<KnowledgeConceptRef>>,
     },
     /// The two entries disagree.
-    Contradicts { source: KnowledgeContradictionSource, pairs: Vec<KnowledgeConceptPair>, note: Option<String> },
+    Contradicts {
+        #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+        source: KnowledgeContradictionSource,
+        #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
+        pairs: Vec<KnowledgeConceptPair>,
+        #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+        note: Option<String>,
+    },
     /// Same author or handle.
-    Author { value: String },
+    Author {
+        #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+        value: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeSimilarEntry {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entry: KnowledgeEntrySummary,
     /// Cosine similarity of the two entries' mean vectors; null when either has no vectors yet.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub similarity: Option<f64>,
     /// At least one reason; meaning first when present.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub reasons: Vec<KnowledgeRelatedReason>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeEntryDetail {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entry: KnowledgeEntry,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub concepts: Vec<KnowledgeConceptRef>,
     /// Other visible entries sharing concepts with this one, most shared first.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub related: Vec<KnowledgeEntrySummary>,
     /// Visible entries related by meaning, shared concepts or author, best first, each with its reasons (up to 8). Absent from a daemon that
     /// predates the retrieval spec.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub similar: Option<Vec<KnowledgeSimilarEntry>>,
     /// Visible entries so close in meaning they may be the same content (similarity ≥ the model's `duplicate` threshold), closest first, up to
     /// 3. Absent from an older daemon.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub possible_duplicates: Option<Vec<KnowledgeSimilarEntry>>,
     /// What this entry adds (phase 2 spec, "Novelty"): its concepts no other visible entry has, and the similarity cluster it sits in. Absent
     /// from an older daemon, or before the entry has vectors.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub novelty: Option<KnowledgeNovelty>,
     /// Every visible entry this one disagrees with (graph or checked), checked first then closest, up to 20; independent of the `similar` cap,
     /// so none is hidden. Absent from an older daemon.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub disagreements: Option<Vec<KnowledgeDisagreement>>,
     /// How many disagreements there are in total, when more than `disagreements` holds.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub disagreements_total: Option<i64>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub citation: String,
 }
 
@@ -1161,11 +1302,16 @@ pub struct KnowledgeEntryDetail {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeDisagreement {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entry: KnowledgeEntrySummary,
     /// Similarity of the two entries; null when either has no vectors.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub similarity: Option<f64>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub source: KnowledgeContradictionSource,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub pairs: Vec<KnowledgeConceptPair>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub note: Option<String>,
 }
 
@@ -1173,8 +1319,10 @@ pub struct KnowledgeDisagreement {
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeNovelty {
     /// Concepts linked only to this entry among visible entries (up to 8).
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub new_concepts: Vec<KnowledgeConceptRef>,
     /// The similarity-graph cluster the entry falls in (null: none yet, or a singleton).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub cluster: Option<KnowledgeClusterRef>,
 }
 
@@ -1193,7 +1341,7 @@ pub struct KnowledgeItemResponse {
     #[serde(flatten)]
     pub item: KnowledgeItem,
     /// The graph the item is in (a citation opens the Knowledge tab on it). Absent from a daemon that predates graphs.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub graph_id: Option<String>,
 }
 
@@ -1285,23 +1433,32 @@ default_is!(KnowledgeMatchBand::Weak);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeMatchPassage {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub start: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub end: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub chunk: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub chunks: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeEntryMatch {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub band: KnowledgeMatchBand,
     /// At least one; in this order when several.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub via: Vec<KnowledgeMatchSignal>,
     /// Query words found in the entry (lowercased as typed, for highlighting).
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub terms: Vec<String>,
     /// The best-matching chunk. Null when no chunk matched by meaning.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub passage: Option<KnowledgeMatchPassage>,
     /// Concepts through which the graph expansion found it (up to 3).
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub concepts: Vec<KnowledgeConceptRef>,
 }
 
@@ -1309,10 +1466,12 @@ pub struct KnowledgeEntryMatch {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeEntryHit {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub score: f64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entry: KnowledgeEntrySummary,
     /// Absent from a daemon that predates the retrieval spec.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub r#match: Option<KnowledgeEntryMatch>,
 }
 
@@ -1322,6 +1481,7 @@ pub struct KnowledgeEntryHit {
 pub struct KnowledgeHitConcept {
     #[serde(flatten)]
     pub concept_ref: KnowledgeConceptRef,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub description: Option<String>,
 }
 
@@ -1329,7 +1489,9 @@ pub struct KnowledgeHitConcept {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeEntryTitle {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub title: String,
 }
 
@@ -1337,12 +1499,15 @@ pub struct KnowledgeEntryTitle {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeConceptHit {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub score: f64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub concept: KnowledgeHitConcept,
     /// Up to 3 visible entries behind it, best first.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub entry_ids: Vec<String>,
     /// The same entries with their titles (absent from an older daemon).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub entries: Option<Vec<KnowledgeEntryTitle>>,
 }
 
@@ -1358,9 +1523,12 @@ pub enum KnowledgeSearchHit {
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeFacetCount {
     /// The value to filter by (a kind, an author's handle or name, a collection id, a year).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub value: String,
     /// How to show it ("Om Patel (@om_patel5)", a collection's name, "2026").
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub label: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub count: i64,
 }
 
@@ -1368,28 +1536,34 @@ pub struct KnowledgeFacetCount {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeFacets {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub kinds: Vec<KnowledgeFacetCount>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub authors: Vec<KnowledgeFacetCount>,
     /// Visible collections only; Unfiled as value "unfiled" for callers that see it.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub collections: Vec<KnowledgeFacetCount>,
     /// By `posted_at`, else `saved_at`, newest year first.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub years: Vec<KnowledgeFacetCount>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeSearchResponse {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub hits: Vec<KnowledgeSearchHit>,
     /// The collection ids the search ran over.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub searched: Vec<String>,
     /// Entries matching in all (every page; capped at KNOWLEDGE_SEARCH_MAX_RESULTS). Absent from an older daemon.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub total: Option<i64>,
     /// Pass as `cursor` for the next page; null on the last. Absent from an older daemon.
     #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Option<String>>,
     /// With `facets: true`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub facets: Option<KnowledgeFacets>,
 }
 
@@ -1408,7 +1582,9 @@ pub struct KnowledgeFacetsRequest {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeFacetsResponse {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub facets: KnowledgeFacets,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub total: i64,
 }
 
@@ -1432,65 +1608,88 @@ pub struct KnowledgeSimilarityGraphQuery {
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeSimilarityNode {
     /// The entry id.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub title: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub kind: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub author: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub handle: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub saved_at: String,
     /// Visible collections.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub collections: Vec<String>,
     /// Index into `clusters`.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub cluster: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub degree: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeSimilarityEdge {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub from: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub to: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub similarity: f64,
     /// Part of the maximum spanning forest (keeps every component connected); the rest are k-NN edges.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub tree: bool,
     /// Concepts the two entries share (phase 2 spec, "Hybrid similarity"). Absent from an older daemon.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub shared_concepts: Option<i64>,
     /// True when the two entries contradict each other (phase 2 spec, "Contradictions"). Absent from an older daemon.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub contradicts: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeSimilarityCluster {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub id: i64,
     /// Entries in it.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub size: i64,
     /// Its most distinctive topic concept (never a person or organization), else its most distinctive title words; null for singletons.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub label: Option<String>,
     /// Its most distinctive concepts, best first, up to 5 (phase 2 spec, "Cross navigation"). Absent from an older daemon.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub concepts: Option<Vec<KnowledgeConceptRef>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeSimilarityGraphTotals {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entries: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub embedded: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeSimilarityGraphResponse {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub nodes: Vec<KnowledgeSimilarityNode>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub edges: Vec<KnowledgeSimilarityEdge>,
     /// Largest first; a cluster = a community of closely similar entries (modularity over each entry's nearest neighbours).
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub clusters: Vec<KnowledgeSimilarityCluster>,
     /// True when more embedded entries were visible than `limit` (the most recent were kept).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub truncated: bool,
     /// Visible entries, and how many of them have vectors (only those can be drawn).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub totals: KnowledgeSimilarityGraphTotals,
 }
 
@@ -1512,68 +1711,90 @@ pub struct KnowledgeInsightsQuery {
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeContradictionJoins {
     /// Those making `a`'s point against `b`.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub a: Vec<KnowledgeEntrySummary>,
     /// Those making `b`'s point against `a`.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub b: Vec<KnowledgeEntrySummary>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeContradiction {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub a: KnowledgeEntrySummary,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub b: KnowledgeEntrySummary,
     /// Similarity of the two entries; null when either has no vectors.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub similarity: Option<f64>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub source: KnowledgeContradictionSource,
     /// The contradicting concept pairs (graph), possibly empty for `checked`.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub pairs: Vec<KnowledgeConceptPair>,
     /// The checker's one-line explanation, or the graph edge's context; null when none.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub note: Option<String>,
     /// Other entries that make the same point against the same side (insights fold them into this one: a very similar note, or a concept pair in
     /// common), each once; absent when none.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub also: Option<Vec<KnowledgeEntrySummary>>,
     /// One entry can join each side on a different point. Absent when there is no `also`, and from an older daemon.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub also_joins: Option<KnowledgeContradictionJoins>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeBridge {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entry: KnowledgeEntrySummary,
     /// The similarity clusters it links (its own first).
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub clusters: Vec<KnowledgeClusterRef>,
     /// The concepts that tie it to the other clusters.
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub concepts: Vec<KnowledgeConceptRef>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeSingleSource {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub concept: KnowledgeConceptRef,
     /// The only visible entry behind it.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entry: KnowledgeEntrySummary,
     /// The entry's cluster, when it has one.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub cluster: Option<KnowledgeClusterRef>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeLinkGap {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub a: KnowledgeEntrySummary,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub b: KnowledgeEntrySummary,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub similarity: f64,
     /// True when both are queued for re-linking.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub queued: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeInsightsTotals {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub contradictions: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub bridges: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub single_source: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub gaps: i64,
 }
 
@@ -1581,11 +1802,16 @@ pub struct KnowledgeInsightsTotals {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeInsightsResponse {
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub contradictions: Vec<KnowledgeContradiction>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub bridges: Vec<KnowledgeBridge>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub single_source: Vec<KnowledgeSingleSource>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub gaps: Vec<KnowledgeLinkGap>,
     /// Totals before `limit`.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub totals: KnowledgeInsightsTotals,
 }
 
@@ -1620,14 +1846,18 @@ default_is!(KnowledgeRunMode::Update);
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeLinkingBehind {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub graph_id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub name: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeLinkingProgress {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub done: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub total: i64,
 }
 
@@ -1670,28 +1900,46 @@ default_is!(KnowledgeRunOutcome::Running, KnowledgeWorkerState::Running);
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeRunSummary {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub mode: KnowledgeRunMode,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub started_at: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub finished_at: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub duration_ms: Option<i64>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entries: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub tasks: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub tokens_in: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub tokens_out: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub outcome: KnowledgeRunOutcome,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeWorkerView {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub session_id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub account_id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub run_id: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub state: KnowledgeWorkerState,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub tasks: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub started_at: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub finished_at: Option<String>,
 }
 
@@ -1699,7 +1947,9 @@ pub struct KnowledgeWorkerView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeTokenCount {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub r#in: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub out: i64,
 }
 
@@ -1707,14 +1957,18 @@ pub struct KnowledgeTokenCount {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeTokens {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub week: KnowledgeTokenCount,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub total: KnowledgeTokenCount,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeLastError {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub message: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub at: String,
 }
 
@@ -1722,8 +1976,11 @@ pub struct KnowledgeLastError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeRelinkProgress {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub pending: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub done: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub total: i64,
 }
 
@@ -1731,32 +1988,45 @@ pub struct KnowledgeRelinkProgress {
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeStatus {
     /// The graph these counts and this linking state are of. Absent from a daemon that predates graphs.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub graph_id: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub enabled: bool,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub installed: bool,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub entries: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub concepts: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub edges: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub collections: i64,
     /// Entries whose last run could not link them (`link_state: "failed"`); see `last_error`. 0 from a daemon that predates it.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub failed_entries: i64,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub linking: KnowledgeLinkingState,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub last_run: Option<KnowledgeRunSummary>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub recent_runs: Vec<KnowledgeRunSummary>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient_vec")]
     pub workers: Vec<KnowledgeWorkerView>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub tokens: KnowledgeTokens,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub last_error: Option<KnowledgeLastError>,
     /// Whether the embedding model is installed and loadable: false while an install still has to fetch it (search then ranks on text only, and
     /// nothing gets embedded). Absent from a daemon that predates it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub embedding_model_ready: Option<bool>,
     /// Automatic re-linking (phase 2 spec, "Re-linking"): entries still to re-link with neighbour context or as link gaps; null when nothing is
     /// left. Absent from an older daemon.
     #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub relink: Option<Option<KnowledgeRelinkProgress>>,
     /// Automatic concept merges in effect (phase 2 spec). Absent from an older daemon.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub concept_merges: Option<i64>,
 }
 
@@ -1867,17 +2137,24 @@ pub struct KnowledgeSessionOwner {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KnowledgeWorkerTask {
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub task_id: String,
     /// myKG step, e.g. "pass1", "pass2", "normalize_names".
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub step: String,
     /// The task's instructions (myKG's system prompt). Null when identical to the instructions of `same_instructions_as`, which this session
     /// already received.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub instructions: Option<String>,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub same_instructions_as: Option<String>,
     /// The task's input (myKG's user prompt).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub input: String,
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub max_tokens: i64,
     /// Tasks still waiting after this one (a hint; more may arrive).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub remaining: i64,
 }
 
@@ -1885,13 +2162,17 @@ rt::string_enum! {
     /// [`KnowledgeWorkerNextResponse::Done`]'s `reason`.
     pub enum KnowledgeWorkerDoneReason { RunFinished = "run-finished", SessionBudget = "session-budget", RunCancelled = "run-cancelled" }
 }
+default_is!(KnowledgeWorkerDoneReason::RunFinished);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum KnowledgeWorkerNextResponse {
     Task { task: KnowledgeWorkerTask },
     /// No task now and the run is finishing, or this session reached its budget: end the turn.
-    Done { reason: KnowledgeWorkerDoneReason },
+    Done {
+        #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+        reason: KnowledgeWorkerDoneReason,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -1969,10 +2250,11 @@ pub enum KnowledgeWorkerSubmitResponse {
 
 #[derive(Serialize, Deserialize)]
 struct KnowledgeWorkerSubmitWire {
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
     accepted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     next: Option<KnowledgeWorkerNextResponse>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
 impl From<KnowledgeWorkerSubmitResponse> for KnowledgeWorkerSubmitWire {

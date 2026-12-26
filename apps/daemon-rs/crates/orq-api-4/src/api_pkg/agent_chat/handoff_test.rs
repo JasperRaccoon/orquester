@@ -539,3 +539,10 @@ fn the_git_section_preserves_its_status_payload_and_cuts_on_a_utf_8_boundary() {
     assert!(cut.ends_with('€'));
     assert!(!cut.contains("€€"), "the status payload is cut at a whole UTF-8 character");
 }
+
+/// Not in the TS suite: the host's answer is only cast there, so an odd field must not lose the summary (and the fork's answer with it).
+#[test]
+fn a_summary_with_an_odd_field_keeps_the_others() {
+    let summary: ForkHandoffSummary = rt::json::parse_as(r#"{"carried":3,"total":4,"bytes":1.5,"clipped":null,"firstRequest":true,"later":1}"#).unwrap();
+    assert_eq!(summary, ForkHandoffSummary { carried: 3, total: 4, first_request: true, ..Default::default() });
+}

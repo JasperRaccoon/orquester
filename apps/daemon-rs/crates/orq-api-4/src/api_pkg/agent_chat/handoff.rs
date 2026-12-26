@@ -485,21 +485,24 @@ pub fn select_handoff_messages(messages: &[HandoffMessage], budget_bytes: Option
     }
 }
 
-/// What a handoff carried, as the fork's answer and its timeline row say it.
+/// What a handoff carried, as the fork's answer and its timeline row say it. An odd field reads as absent: TS only casts the host's answer.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ForkHandoffSummary {
     /// Messages carried (cut ones count).
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub carried: i64,
     /// Messages the fork point held.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub total: i64,
     /// UTF-8 bytes of the carried text.
+    #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub bytes: i64,
     /// Set when a message too long to fit was carried cut in the middle. `true` or absent.
-    #[serde(skip_serializing_if = "rt::serde_ext::is_false")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub clipped: bool,
     /// Set when messages were left out but the original request is carried. `true` or absent.
-    #[serde(skip_serializing_if = "rt::serde_ext::is_false")]
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub first_request: bool,
 }
 
