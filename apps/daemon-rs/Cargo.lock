@@ -1866,6 +1866,9 @@ dependencies = [
 name = "orq-agent-host-boxes-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "claude-sdk",
+ "indexmap",
  "orq-agent-host-orchestration-1",
  "orq-agent-host-session-tools-1",
  "orq-agent-host-session-tools-2",
