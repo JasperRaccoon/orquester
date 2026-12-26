@@ -1703,12 +1703,15 @@ dependencies = [
  "indexmap",
  "orq-adapter-codex-3",
  "orq-adapter-opencode-1",
+ "orq-adapter-opencode-2",
  "orq-adapter-opencode-3",
  "orq-adapters-1",
  "orq-agent-host-1",
  "orq-agent-host-boxes-1",
  "orq-agent-host-ingestion-2",
  "orq-agent-host-session-tools-1",
+ "orq-agent-host-store-1",
+ "orq-agent-host-support-1",
  "orq-agent-host-support-2",
  "orq-api-agent-chat-13",
  "orq-github-links-1",
@@ -4472,6 +4475,8 @@ dependencies = [
 name = "orq-workflows-testing-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "indexmap",
  "orq-api-5",
  "orq-config-3",
  "orq-contracts-1",

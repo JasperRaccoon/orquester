@@ -24,8 +24,13 @@ orq-workflows-1.workspace = true
 orq-workflows-agent-1.workspace = true
 
 [dev-dependencies]
+orq-adapter-grok-1.workspace = true
+orq-adapter-grok-2.workspace = true
+orq-adapter-grok-3.workspace = true
+orq-agent-host-ingestion-1.workspace = true
 orq-boxes-1.workspace = true
 orq-boxes-github-1.workspace = true
+orq-html-preview-1.workspace = true
 orq-root-1.workspace = true
 orq-root-4.workspace = true
 orq-root-5.workspace = true
