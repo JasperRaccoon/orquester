@@ -1594,6 +1594,7 @@ dependencies = [
 name = "orq-adapter-grok-3"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "indexmap",
  "orq-adapter-codex-3",
  "orq-adapter-grok-1",
@@ -1790,6 +1791,9 @@ dependencies = [
 name = "orq-agent-chat-3"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
  "orq-agent-chat-1",
  "orq-agent-chat-2",
  "orq-agent-host-index-1",
