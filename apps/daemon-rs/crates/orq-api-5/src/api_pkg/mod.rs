@@ -68,10 +68,12 @@ pub use orq_api_3::api_pkg::saved_prompts::PromptVariableSource as PromptVariabl
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_config_3::config_pkg::{ClientConfig, DaemonConfig};
-use rt::fetch::{BodyInit, FetchFn};
-use serde::de::DeserializeOwned;
+use rt::fetch::{BodyInit, FetchFn, RequestInit, Response};
+use rt::uri::encode_uri_component;
+use rt::url::{Url, UrlSearchParams};
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 rt::string_enum! {
     pub enum RuntimeMode { DesktopLocal = "desktop-local", DesktopRemote = "desktop-remote", WebRemote = "web-remote" }
@@ -1302,11 +1304,12 @@ pub struct UsageTokenRow {
     #[serde(with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
     pub cache_write1h_tokens: Option<i64>,
     pub cost_usd: Option<f64>,
+    /// Written before the breakdown, as the scanner builds a row.
+    pub cost_source: UsageTokenCostSource,
     /// Per-class share of costUsd (cache = reads + writes). Optional: absent in cache files persisted before this field
     /// existed; null for unpriced models.
     #[serde(with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub cost_breakdown: Option<Option<UsageCostBreakdown>>,
-    pub cost_source: UsageTokenCostSource,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -1441,8 +1444,7 @@ pub struct UsageHistoryBucket {
     /// cacheRead × (input rate − cache-read rate); 0 when unpriced or reported.
     pub cache_savings_usd: f64,
     /// Processed tokens with no price (excluded from cost).
-    #[serde(with = "rt::serde_ext::int")]
-    pub unpriced_tokens: i64,
+    pub unpriced_tokens: f64,
     /// For an estimated fast/ultrafast cell: what the same tokens cost at standard rates (the premium is costUsd −
     /// standardCostUsd). Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1461,8 +1463,7 @@ pub struct UsageHistoryProjectBucket {
     #[serde(with = "rt::serde_ext::int")]
     pub requests: i64,
     pub cost_usd: Option<f64>,
-    #[serde(with = "rt::serde_ext::int")]
-    pub unpriced_tokens: i64,
+    pub unpriced_tokens: f64,
 }
 
 /// Distinct sessions active in the range (a session spanning days counts once).
@@ -3206,82 +3207,91 @@ pub struct FsOpResult {
 #[async_trait(?Send)]
 impl OrquesterApi for HttpOrquesterApiClient {
     async fn desktop_host_status(&self, project_path: Option<&str>) -> rt::Result<DesktopHostStatus> {
-        todo!()
+        let path = match project_path.filter(|path| !path.is_empty()) {
+            Some(path) => format!("{}?projectPath={}", desktop_routes::HOST, encode_uri_component(path)),
+            None => desktop_routes::HOST.to_owned(),
+        };
+        self.get(&path).await
     }
     async fn list_desktops(&self, project_path: &str) -> rt::Result<Vec<DesktopSummary>> {
-        todo!()
+        self.get(&format!("{}?projectPath={}", desktop_routes::LIST, encode_uri_component(project_path))).await
     }
     async fn desktop_suggestions(&self, project_path: &str) -> rt::Result<DesktopSuggestionsResponse> {
-        todo!()
+        self.get(&format!("{}?projectPath={}", desktop_routes::SUGGESTIONS, encode_uri_component(project_path))).await
     }
     async fn create_desktop(&self, request: &CreateDesktopRequest) -> rt::Result<DesktopSummary> {
-        todo!()
+        self.post(desktop_routes::CREATE, request).await
     }
     async fn stop_desktop(&self, id: &str) -> rt::Result<DesktopSummary> {
-        todo!()
+        self.post_empty(&desktop_routes::stop(id)).await
     }
     async fn restart_desktop(&self, id: &str) -> rt::Result<DesktopSummary> {
-        todo!()
+        self.post_empty(&desktop_routes::restart(id)).await
     }
     async fn update_desktop(&self, id: &str, request: &UpdateDesktopRequest) -> rt::Result<DesktopSummary> {
-        todo!()
+        self.send("PATCH", &desktop_routes::desktop(id), Some(rt::json::stringify(request))).await
     }
     async fn close_desktop(&self, id: &str) -> rt::Result<()> {
-        todo!()
+        self.delete(&desktop_routes::desktop(id)).await.map(|IgnoredAny| ())
     }
     async fn launch_desktop_app(&self, id: &str, request: &LaunchAppRequest) -> rt::Result<DesktopAppSummary> {
-        todo!()
+        self.post(&desktop_routes::apps(id), request).await
     }
     async fn stop_desktop_app(&self, id: &str, app_id: &str, force: bool) -> rt::Result<()> {
-        todo!()
+        let path = format!("{}{}", desktop_routes::app(id, app_id), if force { "?force=1" } else { "" });
+        self.delete(&path).await.map(|IgnoredAny| ())
     }
     async fn desktop_window_action(&self, id: &str, window_id: &str, action: DesktopWindowAction) -> rt::Result<()> {
-        todo!()
+        self.post_empty(&desktop_routes::window_action(id, window_id, action)).await.map(|IgnoredAny| ())
     }
     async fn health(&self) -> rt::Result<HealthResponse> {
-        todo!()
+        self.get("/health").await
     }
     async fn info(&self) -> rt::Result<ServerInfoResponse> {
-        todo!()
+        self.get("/api/info").await
     }
     async fn daemon_config(&self) -> rt::Result<DaemonConfig> {
-        todo!()
+        self.get("/api/config/daemon").await
     }
     async fn client_config(&self) -> rt::Result<ClientConfig> {
-        todo!()
+        self.get("/api/config/client").await
     }
     async fn list_workspaces(&self) -> rt::Result<Vec<WorkspaceSummary>> {
-        todo!()
+        self.get("/api/workspaces").await
     }
     async fn list_projects(&self, workspace: &str) -> rt::Result<Vec<ProjectSummary>> {
-        todo!()
+        self.get(&format!("/api/workspaces/{}/projects", encode_uri_component(workspace))).await
     }
     async fn usage(&self, force: bool) -> rt::Result<UsageResponse> {
-        todo!()
+        self.get(&format!("/api/usage{}", if force { "?refresh=1" } else { "" })).await
     }
     async fn usage_history(&self, range: &str, time_zone: &str, force: bool) -> rt::Result<UsageHistoryResponse> {
-        todo!()
+        let mut query = UrlSearchParams::from_pairs([("range", range), ("tz", time_zone)]);
+        if force {
+            query.set("refresh", "1");
+        }
+        self.get(&format!("/api/usage/history?{query}")).await
     }
     async fn list_machines(&self) -> rt::Result<MachinesResponse> {
-        todo!()
+        self.get(machine_routes::LIST).await
     }
     async fn get_machine(&self, id: &str) -> rt::Result<MachineResponse> {
-        todo!()
+        self.get(&machine_routes::machine(id)).await
     }
     async fn update_machine(&self, id: &str, request: &UpdateMachineRequest) -> rt::Result<MachineResponse> {
-        todo!()
+        self.send("PATCH", &machine_routes::machine(id), Some(rt::json::stringify(request))).await
     }
     async fn remove_machine(&self, id: &str) -> rt::Result<RemoveMachineResponse> {
-        todo!()
+        self.delete(&machine_routes::machine(id)).await
     }
     async fn pair_machine_over_ssh(&self, id: &str, request: &PairMachineOverSshRequest) -> rt::Result<PairMachineOverSshResponse> {
-        todo!()
+        self.post(&machine_routes::pair_ssh(id), request).await
     }
     async fn wake_machine(&self, id: &str) -> rt::Result<WakeMachineResponse> {
-        todo!()
+        self.post_empty(&machine_routes::wake(id)).await
     }
     async fn restart_machine(&self, id: &str) -> rt::Result<RestartMachineResponse> {
-        todo!()
+        self.post_empty(&machine_routes::restart(id)).await
     }
 }
 
@@ -3296,103 +3306,118 @@ impl HttpOrquesterApiClient {
     }
 
     pub async fn create_project(&self, workspace: &str, req: &CreateProjectRequest) -> rt::Result<ProjectSummary> {
-        todo!()
+        self.post(&format!("/api/workspaces/{}/projects", encode_uri_component(workspace)), req).await
     }
     pub async fn list_project_templates(&self) -> rt::Result<ProjectTemplatesResponse> {
-        todo!()
+        self.get("/api/templates").await
     }
     pub async fn list_repos(&self, account_id: &str) -> rt::Result<Vec<RepoSummary>> {
-        todo!()
+        self.get(&format!("/api/accounts/{}/repos", encode_uri_component(account_id))).await
     }
     pub async fn list_owners(&self, account_id: &str) -> rt::Result<Vec<OwnerSummary>> {
-        todo!()
+        self.get(&format!("/api/accounts/{}/orgs", encode_uri_component(account_id))).await
     }
     pub async fn set_account_token(&self, account_id: &str, token: &str, token_expires_at: Option<&str>) -> rt::Result<()> {
-        todo!()
+        let mut body = json!({ "token": token });
+        if let Some(at) = token_expires_at.filter(|at| !at.is_empty()) {
+            body["tokenExpiresAt"] = at.into();
+        }
+        self.post(&format!("/api/accounts/{}/token", encode_uri_component(account_id)), &body).await.map(|IgnoredAny| ())
     }
     /// Streams the file as the raw body.
     pub async fn upload_session_file(&self, id: &str, meta: &SessionUploadRequest, data: UploadData) -> rt::Result<SessionUploadResponse> {
-        todo!()
+        let query = [("name", Some(meta.name.as_str())), ("type", meta.r#type.as_deref())];
+        self.post_bytes(&format!("/api/sessions/{}/upload", encode_uri_component(id)), &query, data).await
     }
     /// Streams the file as the raw body.
     pub async fn upload_fs_entry(&self, meta: &FsUploadRequest, data: UploadData) -> rt::Result<FsUploadResponse> {
-        todo!()
+        let on_conflict = meta.on_conflict.as_ref().map(|policy| policy.as_str());
+        let query =
+            [("destDir", Some(meta.dest_dir.as_str())), ("relativePath", Some(meta.relative_path.as_str())), ("onConflict", on_conflict)];
+        self.post_bytes("/api/fs/upload", &query, data).await
     }
     pub async fn get_fs_capabilities(&self) -> rt::Result<FsCapabilitiesResponse> {
-        todo!()
+        self.get("/api/fs/capabilities").await
     }
 
     // Host storage (Settings → Host status → Storage); see `storage`.
 
     pub async fn storage_status(&self) -> rt::Result<StorageStatusResponse> {
-        todo!()
+        self.get(storage_routes::STATUS).await
     }
     pub async fn start_storage_scan(&self, request: &StorageScanRequest) -> rt::Result<StorageStatusResponse> {
-        todo!()
+        self.post(storage_routes::SCAN, request).await
     }
     pub async fn cancel_storage_scan(&self) -> rt::Result<StorageStatusResponse> {
-        todo!()
+        self.delete(storage_routes::SCAN).await
     }
     pub async fn storage_tree(&self, volume: &str, path: Option<&str>, depth: Option<i64>) -> rt::Result<StorageTreeResponse> {
-        todo!()
+        let mut query = UrlSearchParams::from_pairs([("volume", volume)]);
+        if let Some(path) = path {
+            query.set("path", path);
+        }
+        if let Some(depth) = depth {
+            query.set("depth", depth.to_string());
+        }
+        self.get(&format!("{}?{query}", storage_routes::TREE)).await
     }
     pub async fn delete_storage_entry(&self, request: &StorageDeleteRequest) -> rt::Result<StorageDeleteResponse> {
-        todo!()
+        self.post(storage_routes::DELETE, request).await
     }
     pub async fn rename_storage_entry(&self, request: &StorageRenameRequest) -> rt::Result<StorageRenameResponse> {
-        todo!()
+        self.post(storage_routes::RENAME, request).await
     }
 
     // Device-code account links (Settings → Accounts) for Grok and Codex. Start returns the prompt to show the user; the daemon polls
     // the provider itself and broadcasts `<agent>-link.changed` on the agent-accounts channel as the state moves.
 
     pub async fn get_device_link(&self, agent: DeviceLinkAgent) -> rt::Result<DeviceLinkStatus> {
-        todo!()
+        self.get(&format!("/api/agent-accounts/{agent}/link")).await
     }
     pub async fn start_device_link(&self, agent: DeviceLinkAgent) -> rt::Result<DeviceLink> {
-        todo!()
+        self.post_empty(&format!("/api/agent-accounts/{agent}/link")).await
     }
     pub async fn cancel_device_link(&self, agent: DeviceLinkAgent) -> rt::Result<DeviceLinkStatus> {
-        todo!()
+        self.delete(&format!("/api/agent-accounts/{agent}/link")).await
     }
 
     // The Claude account's sign-in link: start returns the authorize URL, the pasted code completes it as a managed account;
     // `claude-link.changed` carries the state.
 
     pub async fn get_claude_oauth_link(&self) -> rt::Result<ClaudeOAuthLinkStatus> {
-        todo!()
+        self.get("/api/agent-accounts/claude/link").await
     }
     pub async fn start_claude_oauth_link(&self) -> rt::Result<ClaudeOAuthLink> {
-        todo!()
+        self.post_empty("/api/agent-accounts/claude/link").await
     }
     pub async fn submit_claude_oauth_code(&self, req: &SubmitClaudeOAuthCodeRequest) -> rt::Result<AgentAccount> {
-        todo!()
+        self.post("/api/agent-accounts/claude/link/code", req).await
     }
     pub async fn cancel_claude_oauth_link(&self) -> rt::Result<ClaudeOAuthLinkStatus> {
-        todo!()
+        self.delete("/api/agent-accounts/claude/link").await
     }
 
     pub async fn delete_fs_entry(&self, path: &str) -> rt::Result<FsOpResult> {
-        todo!()
+        self.delete(&format!("/api/fs?path={}", encode_uri_component(path))).await
     }
     pub async fn rename_fs_entry(&self, path: &str, new_name: &str) -> rt::Result<FsOpResult> {
-        todo!()
+        self.post("/api/fs/rename", &json!({ "path": path, "newName": new_name })).await
     }
 
     // Agent Profiles (`session_profiles`). Every mutation carries the profile's revision; a stale one is a 409 `PROFILE_CONFLICT`,
     // thrown like any other failed request.
 
     pub async fn list_session_profiles(&self) -> rt::Result<SessionProfileListResponse> {
-        todo!()
+        self.get(session_profile_routes::LIST).await
     }
     pub async fn get_session_profile(&self, profile_id: &str) -> rt::Result<SessionProfileDetail> {
-        todo!()
+        self.get(&session_profile_routes::profile(profile_id)).await
     }
     pub async fn create_session_profile(&self, request: &CreateSessionProfileRequest) -> rt::Result<SessionProfileDetail> {
-        todo!()
+        self.post(session_profile_routes::LIST, request).await
     }
     pub async fn update_session_profile(&self, profile_id: &str, request: &UpdateSessionProfileRequest) -> rt::Result<SessionProfileDetail> {
-        todo!()
+        self.put(&session_profile_routes::profile(profile_id), request).await
     }
     pub async fn delete_session_profile(
         &self,
@@ -3400,11 +3425,16 @@ impl HttpOrquesterApiClient {
         revision: &str,
         options: &DeleteSessionProfileOptions,
     ) -> rt::Result<DeleteSessionProfileResponse> {
-        todo!()
+        let expect = match &options.expect_workflow_uses {
+            None => String::new(),
+            Some(ids) => format!("&expectWorkflowUses={}", encode_uri_component(&ids.join(","))),
+        };
+        let profile = session_profile_routes::profile(profile_id);
+        self.delete(&format!("{profile}?revision={}{expect}", encode_uri_component(revision))).await
     }
     /// The workflows whose agent blocks launch with the profile (the delete guard's list).
     pub async fn get_profile_workflow_references(&self, profile_id: &str) -> rt::Result<ProfileReferencesResponse> {
-        todo!()
+        self.get(&workflow_routes::profile_references(profile_id)).await
     }
     /// `request` is `{}` by default.
     pub async fn duplicate_session_profile(
@@ -3412,17 +3442,17 @@ impl HttpOrquesterApiClient {
         profile_id: &str,
         request: &DuplicateSessionProfileRequest,
     ) -> rt::Result<SessionProfileDetail> {
-        todo!()
+        self.post(&session_profile_routes::duplicate(profile_id), request).await
     }
     pub async fn get_session_profile_item(&self, profile_id: &str, item_id: &str) -> rt::Result<SessionProfileItemDetail> {
-        todo!()
+        self.get(&session_profile_routes::item(profile_id, item_id)).await
     }
     pub async fn create_session_profile_item(
         &self,
         profile_id: &str,
         request: &CreateSessionProfileItemRequest,
     ) -> rt::Result<SessionProfileMutationResponse> {
-        todo!()
+        self.post(&session_profile_routes::items(profile_id), request).await
     }
     pub async fn update_session_profile_item(
         &self,
@@ -3430,10 +3460,11 @@ impl HttpOrquesterApiClient {
         item_id: &str,
         request: &UpdateSessionProfileItemRequest,
     ) -> rt::Result<SessionProfileMutationResponse> {
-        todo!()
+        self.put(&session_profile_routes::item(profile_id, item_id), request).await
     }
     pub async fn delete_session_profile_item(&self, profile_id: &str, item_id: &str, revision: &str) -> rt::Result<SessionProfileMutationResponse> {
-        todo!()
+        let item = session_profile_routes::item(profile_id, item_id);
+        self.delete(&format!("{item}?revision={}", encode_uri_component(revision))).await
     }
     pub async fn set_session_profile_item_enabled(
         &self,
@@ -3442,41 +3473,43 @@ impl HttpOrquesterApiClient {
         revision: &str,
         enabled: bool,
     ) -> rt::Result<SessionProfileMutationResponse> {
-        todo!()
+        let body = json!({ "revision": revision, "enabled": enabled });
+        self.post(&session_profile_routes::item_enabled(profile_id, item_id), &body).await
     }
     pub async fn read_session_profile_instructions(&self, profile_id: &str) -> rt::Result<SessionProfileInstructionsResponse> {
-        todo!()
+        self.get(&session_profile_routes::instructions(profile_id)).await
     }
     pub async fn write_session_profile_instructions(&self, profile_id: &str, revision: &str, text: &str) -> rt::Result<SessionProfileDetail> {
-        todo!()
+        self.put(&session_profile_routes::instructions(profile_id), &json!({ "revision": revision, "text": text })).await
     }
     pub async fn get_session_profile_prepare_status(&self, profile_id: &str) -> rt::Result<SessionProfilePrepareStatusResponse> {
-        todo!()
+        self.get(&session_profile_routes::prepare_status(profile_id)).await
     }
     pub async fn get_session_profile_global_source(
         &self,
         profile_id: &str,
         agent: AgentProfileAgentId,
     ) -> rt::Result<SessionProfileGlobalSourceResponse> {
-        todo!()
+        let path = session_profile_routes::import_global(profile_id);
+        self.get(&format!("{path}?agent={}", encode_uri_component(agent.as_str()))).await
     }
     pub async fn import_session_profile_from_global(
         &self,
         profile_id: &str,
         request: &ImportSessionProfileFromGlobalRequest,
     ) -> rt::Result<SessionProfileImportResponse> {
-        todo!()
+        self.post(&session_profile_routes::import_global(profile_id), request).await
     }
     pub async fn scan_session_profile_git_import(
         &self,
         profile_id: &str,
         request: &SessionProfileImportGitRequest,
     ) -> rt::Result<ProfileImportScanResponse> {
-        todo!()
+        self.post(&session_profile_routes::import_git(profile_id), request).await
     }
     /// Streams a `.zip` or `.md` file as the raw body (never base64); the daemon extracts and scans it.
     pub async fn scan_session_profile_upload(&self, profile_id: &str, name: &str, data: UploadData) -> rt::Result<ProfileImportScanResponse> {
-        todo!()
+        self.post_bytes(&session_profile_routes::import_upload(profile_id), &[("name", Some(name))], data).await
     }
     pub async fn take_session_profile_import(
         &self,
@@ -3484,35 +3517,101 @@ impl HttpOrquesterApiClient {
         import_id: &str,
         request: &TakeSessionProfileImportRequest,
     ) -> rt::Result<SessionProfileImportResponse> {
-        todo!()
+        self.post(&session_profile_routes::import_scan(profile_id, import_id), request).await
     }
     pub async fn copy_session_profile_items(
         &self,
         profile_id: &str,
         request: &CopySessionProfileItemsRequest,
     ) -> rt::Result<SessionProfileImportResponse> {
-        todo!()
+        self.post(&session_profile_routes::copy_from(profile_id), request).await
     }
     pub async fn add_session_profile_plugin(
         &self,
         profile_id: &str,
         request: &AddSessionProfilePluginRequest,
     ) -> rt::Result<SessionProfileImportResponse> {
-        todo!()
+        self.post(&session_profile_routes::plugins(profile_id), request).await
     }
     /// The profile as a portable `.zip` (no secret values).
     pub async fn export_session_profile(&self, profile_id: &str) -> rt::Result<Vec<u8>> {
-        todo!()
+        self.request("GET", &session_profile_routes::export_profile(profile_id), None, BodyInit::None).await?.bytes().await
     }
     /// A new profile from an export `.zip`, streamed as the raw body.
     pub async fn import_session_profile(&self, name: &str, data: UploadData) -> rt::Result<ImportSessionProfileResponse> {
-        todo!()
+        self.post_bytes(session_profile_routes::IMPORT_PROFILE, &[("name", Some(name))], data).await
     }
 
     /// The `/events` WebSocket of this daemon. An error when `base_url` is no URL.
     pub fn events_url(&self) -> rt::Result<String> {
-        todo!()
+        let mut url = Url::parse(&self.base_url)?;
+        url.set_protocol(if url.protocol() == "https:" { "wss:" } else { "ws:" });
+        url.set_pathname("/events");
+        Ok(url.to_string())
     }
+
+    async fn get<T: DeserializeOwned>(&self, path: &str) -> rt::Result<T> {
+        self.request("GET", path, None, BodyInit::None).await?.json_as().await
+    }
+
+    async fn delete<T: DeserializeOwned>(&self, path: &str) -> rt::Result<T> {
+        answer(self.request("DELETE", path, None, BodyInit::None).await?).await
+    }
+
+    async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> rt::Result<T> {
+        self.send("POST", path, Some(rt::json::stringify(body))).await
+    }
+
+    /// A POST without a body.
+    async fn post_empty<T: DeserializeOwned>(&self, path: &str) -> rt::Result<T> {
+        self.send("POST", path, None).await
+    }
+
+    async fn put<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> rt::Result<T> {
+        self.send("PUT", path, Some(rt::json::stringify(body))).await
+    }
+
+    /// `body` is JSON text already.
+    async fn send<T: DeserializeOwned>(&self, method: &str, path: &str, body: Option<String>) -> rt::Result<T> {
+        let content_type = body.is_some().then_some("application/json");
+        answer(self.request(method, path, content_type, body.into()).await?).await
+    }
+
+    /// Raw-body POST for the upload routes: `data` goes on the wire as it is (nothing is base64'd) with the metadata as query
+    /// parameters.
+    async fn post_bytes<T: DeserializeOwned>(&self, path: &str, query: &[(&str, Option<&str>)], data: UploadData) -> rt::Result<T> {
+        let params = UrlSearchParams::from_pairs(query.iter().filter_map(|(key, value)| value.map(|value| (*key, value))));
+        let path = if params.is_empty() { path.to_owned() } else { format!("{path}?{params}") };
+        self.request("POST", &path, Some("application/octet-stream"), data).await?.json_as().await
+    }
+
+    /// One request with the bearer; an error for a status outside 2xx.
+    async fn request(&self, method: &str, path: &str, content_type: Option<&str>, body: BodyInit) -> rt::Result<Response> {
+        let mut headers = Vec::new();
+        if let Some(password) = self.password.as_deref().filter(|password| !password.is_empty()) {
+            headers.push(("Authorization", format!("Bearer {password}")));
+        }
+        if let Some(content_type) = content_type {
+            headers.push(("Content-Type", content_type.to_owned()));
+        }
+        // A GET is `fetch`'s default: it goes unnamed.
+        let method = (method != "GET").then(|| method.to_owned());
+        let init = RequestInit { method, headers: headers.into(), body, ..Default::default() };
+        let response = (self.fetch_impl)(format!("{}{path}", self.base_url), init).await?;
+        if !response.ok() {
+            return Err(rt::Error::new(format!("Orquester API request failed: {} {}", response.status(), response.status_text())));
+        }
+        Ok(response)
+    }
+}
+
+/// The response's JSON. A 204 No Content (e.g. `POST /api/accounts/:id/token`) has an empty body, which is no JSON: it reads as
+/// `null`, where a method without a result takes anything.
+async fn answer<T: DeserializeOwned>(response: Response) -> rt::Result<T> {
+    if response.status() == 204 {
+        return rt::json::from_value(Value::Null);
+    }
+    response.json_as().await
 }
 
 /// [`ToggleTodoItemRequest::item`]: TS `string | number`.

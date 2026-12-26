@@ -20,7 +20,13 @@ pub const AGENT_SSH_ALIAS_NAME_MAX: usize = 40;
 /// at most [`AGENT_SSH_ALIAS_NAME_MAX`] characters; null when nothing usable is left. Callers make it unique (`-2`, `-3`, …)
 /// among the aliases they hold.
 pub fn agent_ssh_alias_name(label: &str) -> Option<String> {
-    todo!()
+    let slug = rt::str16::nfkd(label);
+    let slug = rt::re!(r"[\u0300-\u036f]", "g").replace(&slug, "").to_lowercase();
+    let slug = rt::re!(r"[^a-z0-9]+", "g").replace(&slug, "-");
+    // ASCII from here on: characters are bytes.
+    let slug = slug.trim_matches('-');
+    let slug = slug[..slug.len().min(AGENT_SSH_ALIAS_NAME_MAX)].trim_end_matches('-');
+    (!slug.is_empty()).then(|| slug.to_owned())
 }
 
 /// `orq-<name>` for an alias name from [`agent_ssh_alias_name`].
@@ -36,18 +42,34 @@ pub struct AgentSshKeyTag {
     pub box_id: String,
 }
 
+const TAG_PREFIX: &str = "orquester";
+fn tag_value() -> &'static rt::Regex {
+    rt::re!(r"^[A-Za-z0-9._-]{1,128}$")
+}
+
 /// The comment on every public key Orquester authorizes (Phase 1 `authorized_keys` lines, Phase 2 `ssh.keys`): `orquester
 /// chat=<threadId> box=<boxId>`, or `orquester box=<boxId>` for a machine-level key. Cleanup removes exactly the lines whose
 /// comment parses to its tag.
 ///
 /// An error when an id holds anything but letters, digits, `.`, `_` and `-`.
 pub fn agent_ssh_key_comment(tag: &AgentSshKeyTag) -> rt::Result<String> {
-    todo!()
+    if !tag_value().test(&tag.box_id) || tag.thread_id.as_deref().is_some_and(|id| !tag_value().test(id)) {
+        return Err(rt::Error::new("A key tag holds only ids of letters, digits, '.', '_' and '-'."));
+    }
+    Ok(match &tag.thread_id {
+        None => format!("{TAG_PREFIX} box={}", tag.box_id),
+        Some(thread_id) => format!("{TAG_PREFIX} chat={thread_id} box={}", tag.box_id),
+    })
 }
 
 /// The tag of an Orquester key comment; null for any other comment (a key Orquester did not add).
 pub fn parse_agent_ssh_key_comment(comment: &str) -> Option<AgentSshKeyTag> {
-    todo!()
+    let found = rt::re!(r"^orquester(?: chat=([^\s]+))? box=([^\s]+)$").exec(rt::str16::trim(comment))?;
+    let (thread_id, box_id) = (found.get(1), found.get(2)?);
+    if !tag_value().test(box_id) || thread_id.is_some_and(|id| !tag_value().test(id)) {
+        return None;
+    }
+    Some(AgentSshKeyTag { thread_id: thread_id.map(str::to_owned), box_id: box_id.to_owned() })
 }
 
 // The ProxyCommand helper ↔ daemon socket (`sshProxySocketPath`)
@@ -138,3 +160,7 @@ rt::string_enum! {
     }
 }
 default_is!(SshProxyErrorCode::AliasUnknown);
+
+#[cfg(test)]
+#[path = "machines_test.rs"]
+mod machines_test;

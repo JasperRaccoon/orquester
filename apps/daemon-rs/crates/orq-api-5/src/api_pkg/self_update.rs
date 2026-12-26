@@ -100,5 +100,20 @@ pub struct SelfUpdateRefusal {
 /// A status-file record as a [`SelfUpdateRun`], or null when it is not one (unknown state, no start time). Tolerant of extra
 /// fields an other updater version may write; a malformed optional field is dropped rather than failing the record.
 pub fn parse_self_update_run(value: &Value) -> Option<SelfUpdateRun> {
-    todo!()
+    let record = value.as_object()?;
+    let text = |key: &str| record.get(key).and_then(Value::as_str);
+    let state = text("state").and_then(SelfUpdateRunState::from_name)?;
+    let started_at = text("startedAt").filter(|at| !at.is_empty())?;
+    let sha = rt::re!(r"^[0-9a-f]{40}$");
+    Some(SelfUpdateRun {
+        state,
+        from: text("from").filter(|from| sha.test(from)).map(str::to_owned),
+        started_at: started_at.to_owned(),
+        finished_at: text("finishedAt").filter(|at| !at.is_empty()).map(str::to_owned),
+        exit_code: record.get("exitCode").and_then(Value::as_f64).filter(|code| code.fract() == 0.0).map(|code| code as i64),
+    })
 }
+
+#[cfg(test)]
+#[path = "self_update_test.rs"]
+mod self_update_test;

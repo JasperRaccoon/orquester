@@ -22,6 +22,7 @@ use orq_api_4::api_pkg::knowledge::{KNOWLEDGE_COLLECTIONS_MAX, KNOWLEDGE_GRAPHS_
 use rt::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 // Agents, kinds, scope
@@ -125,7 +126,30 @@ impl<'de> Deserialize<'de> for SessionProfileAgentScope {
 /// Why a scope is not valid for `kind`, or `null` when it is: a list must be non-empty, name only known agents, no agent
 /// twice; a plugin or hook names exactly one agent (a hook one of [`SESSION_PROFILE_HOOK_AGENTS`]).
 pub fn session_profile_scope_problem(kind: SessionProfileItemKind, scope: &Value) -> Option<String> {
-    todo!()
+    let single = SESSION_PROFILE_SINGLE_AGENT_KINDS.contains(&kind);
+    let one_agent = || Some(format!("A {kind} applies to exactly one agent."));
+    if scope.as_str() == Some("all") {
+        return if single { one_agent() } else { None };
+    }
+    let Some(scope) = scope.as_array().filter(|scope| !scope.is_empty()) else {
+        return Some("The agent scope must be \"all\" or a non-empty list of agents.".into());
+    };
+    let agents: Option<Vec<SessionProfileAgentId>> =
+        scope.iter().map(|agent| agent.as_str().and_then(SessionProfileAgentId::from_name)).collect();
+    let Some(agents) = agents else {
+        let known: Vec<&str> = SESSION_PROFILE_AGENTS.iter().map(|agent| agent.as_str()).collect();
+        return Some(format!("The agent scope names an unknown agent; use {}.", known.join(", ")));
+    };
+    if agents.iter().collect::<HashSet<_>>().len() != agents.len() {
+        return Some("The agent scope names an agent twice.".into());
+    }
+    if single && agents.len() != 1 {
+        return one_agent();
+    }
+    if kind == SessionProfileItemKind::Hook && !SESSION_PROFILE_HOOK_AGENTS.contains(&agents[0]) {
+        return Some(format!("{} has no hooks of its own; add an OpenCode plugin instead.", agents[0]));
+    }
+    None
 }
 
 // Settings (spec §4.3)
@@ -974,3 +998,7 @@ pub struct SessionProfileErrorDetail {
 pub struct SessionProfileErrorBody {
     pub error: SessionProfileErrorDetail,
 }
+
+#[cfg(test)]
+#[path = "session_profiles_test.rs"]
+mod session_profiles_test;

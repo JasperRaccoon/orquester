@@ -28,3 +28,8 @@ macro_rules! extends {
 }
 
 pub mod api_pkg;
+
+// `gate.mjs`, held to this crate's identity path and ticket parameter.
+#[cfg(test)]
+#[path = "devices/direct/gate_test.rs"]
+mod gate_test;
