@@ -471,6 +471,9 @@ impl rt::ErrorClass for ZodError {
     fn message(&self) -> String {
         self.message()
     }
+    fn prints_message(&self) -> bool {
+        true
+    }
     fn props(&self) -> Map<String, Value> {
         Map::from_iter([("issues".to_string(), json::to_value(&self.issues))])
     }

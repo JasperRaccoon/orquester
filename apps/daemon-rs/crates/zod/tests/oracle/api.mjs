@@ -8,6 +8,8 @@ import { repo, toJsonSchemaCompat, z, zodToJsonSchema } from "./lib.mjs";
 
 const sdk = createRequire(path.join(repo, "apps/daemon/package.json")).resolve("@modelcontextprotocol/sdk/server/mcp.js").replace("/cjs/", "/esm/");
 const { objectFromShape, normalizeObjectSchema } = await import(pathToFileURL(path.join(path.dirname(sdk), "zod-compat.js")).href);
+// As in any program that uses the SDK: it gives zod 4 its English texts.
+await import(pathToFileURL(path.join(path.dirname(sdk), "../types.js")).href);
 const out = {};
 const fail = (schema, data, params) => schema.safeParse(data, params).error;
 const thrown = (f) => { try { f(); } catch (e) { return `${e.name}: ${e.message}`; } };
@@ -47,7 +49,7 @@ out.discriminated = [
 const empty = objectFromShape({});
 out.mcp = {
   input: toJsonSchemaCompat(empty, { strictUnions: true, pipeStrategy: "input" }), output: toJsonSchemaCompat(empty, { strictUnions: true, pipeStrategy: "output" }),
-  parsed: empty.safeParse({ a: 1 }).data, issue: empty.safeParse(5).error.issues,
+  parsed: empty.safeParse({ a: 1 }).data, issue: [5, "a", null, [], true, undefined].map((v) => empty.safeParse(v).error.issues),
   full: toJsonSchemaCompat(objectFromShape({ a: z.string().describe("an a") }), { strictUnions: true, pipeStrategy: "input" }),
   normalized: [normalizeObjectSchema(z.object({ a: z.string() })) !== undefined, normalizeObjectSchema(z.object({ a: z.string() }).refine(() => true)) !== undefined, normalizeObjectSchema(z.string()) !== undefined]
 };

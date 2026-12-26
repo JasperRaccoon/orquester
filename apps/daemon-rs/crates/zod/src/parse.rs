@@ -206,7 +206,15 @@ pub(crate) fn leaf(cx: Ctx) -> Parsed {
         }
         Kind::EmptyV4 if matches!(cx.data, Some(Value::Object(_))) => Parsed::Valid(Some(Map::new().into())),
         Kind::EmptyV4 => {
-            let issue = IssueData::blank(ZodIssueCode::InvalidType).set("expected", "object").slot("code").slot("path").message("Invalid input");
+            // zod 4's English, which the SDK's `types.js` sets.
+            let received = match cx.data {
+                None => "undefined",
+                Some(Value::Null) => "null",
+                Some(Value::Array(_)) => "array",
+                Some(v) => json::type_of(v),
+            };
+            let message = format!("Invalid input: expected object, received {received}");
+            let issue = IssueData::blank(ZodIssueCode::InvalidType).set("expected", "object").slot("code").slot("path").message(message);
             cx.issue(issue);
             Parsed::Aborted
         }

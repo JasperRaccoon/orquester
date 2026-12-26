@@ -1,0 +1,1613 @@
+{
+ "json": {
+  "connect": null,
+  "server": [
+   {
+    "logging": {},
+    "resources": {
+     "subscribe": true
+    },
+    "tools": {
+     "listChanged": true
+    }
+   },
+   {
+    "name": "oracle",
+    "title": "The Oracle",
+    "version": "1.2.3",
+    "websiteUrl": "https://example.com/"
+   },
+   "Ask, ünd you shall\nreceive.",
+   "2025-11-25",
+   true
+  ],
+  "tools": {
+   "tools": [
+    {
+     "name": "echo",
+     "title": "Echo",
+     "description": "Gives back what it got.\n\n\"Quoted\" — ünïcode   😀",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "2": {
+        "type": "string",
+        "const": "two"
+       },
+       "text": {
+        "type": "string",
+        "minLength": 1,
+        "description": "What to say"
+       },
+       "count": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 5
+       },
+       "kind": {
+        "type": "string",
+        "enum": [
+         "a",
+         "b"
+        ],
+        "default": "a",
+        "description": "Which"
+       },
+       "list": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "at": {
+           "anyOf": [
+            {
+             "type": [
+              "string",
+              "number"
+             ]
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "id",
+          "at"
+         ],
+         "additionalProperties": false
+        },
+        "maxItems": 3
+       },
+       "map": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "boolean"
+        }
+       }
+      },
+      "required": [
+       "text"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "annotations": {
+      "title": "Echoes",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     },
+     "_meta": {
+      "orquester/tier": "read",
+      "n": 1,
+      "nested": {
+       "b": [
+        1,
+        2.5,
+        null
+       ],
+       "a": "x"
+      }
+     }
+    },
+    {
+     "name": "noargs",
+     "description": "Takes nothing",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "empty",
+     "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "strict",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string",
+        "minLength": 1
+       }
+      },
+      "required": [
+       "path"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "annotations": {},
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "union",
+     "description": "No object",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "output",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "mode": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "mode"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "outputSchema": {
+      "type": "object",
+      "properties": {
+       "n": {
+        "type": "number"
+       },
+       "s": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "n"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "content",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "throws",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "how": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "how"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "wait",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "progress",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "steps": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "steps"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "ask",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "log",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "level": {
+        "type": "string"
+       },
+       "session": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "level"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "change",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "what": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "what"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    }
+   ]
+  },
+  "ping": {},
+  "echo": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"text\":\"héllo 😀\\n\",\"kind\":\"a\",\"list\":[{\"id\":\"1\",\"at\":2.5}]}"
+    }
+   ]
+  },
+  "big": 60022,
+  "invalid": {
+   "content": [
+    {
+     "type": "text",
+     "text": "MCP error -32602: Input validation error: Invalid arguments for tool echo: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"number\",\n    \"path\": [\n      \"text\"\n    ],\n    \"message\": \"Expected string, received number\"\n  }\n]"
+    }
+   ],
+   "isError": true
+  },
+  "unknown": {
+   "content": [
+    {
+     "type": "text",
+     "text": "MCP error -32602: Tool nope not found"
+    }
+   ],
+   "isError": true
+  },
+  "url": {
+   "name": "McpError",
+   "message": "MCP error -32042: MCP error -32042: URL elicitation required",
+   "code": -32042,
+   "data": {
+    "elicitations": [
+     {
+      "mode": "url",
+      "message": "Sign in",
+      "url": "https://example.com/a",
+      "elicitationId": "e1"
+     }
+    ]
+   }
+  },
+  "malformed": {
+   "name": "McpError",
+   "message": "MCP error -32602: MCP error -32602: Invalid tools/call result: [\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"text\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"image\"\n          ],\n          \"path\": [\n            \"type\"\n          ],\n          \"message\": \"Invalid input: expected \\\"image\\\"\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"data\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"mimeType\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"audio\"\n          ],\n          \"path\": [\n            \"type\"\n          ],\n          \"message\": \"Invalid input: expected \\\"audio\\\"\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"data\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"mimeType\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"name\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"uri\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"resource_link\"\n          ],\n          \"path\": [\n            \"type\"\n          ],\n          \"message\": \"Invalid input: expected \\\"resource_link\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"resource\"\n          ],\n          \"path\": [\n            \"type\"\n          ],\n          \"message\": \"Invalid input: expected \\\"resource\\\"\"\n        },\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"object\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected object, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"object\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected object, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"resource\"\n          ],\n          \"message\": \"Invalid input\"\n        }\n      ]\n    ],\n    \"path\": [\n      \"content\",\n      0\n    ],\n    \"message\": \"Invalid input\"\n  }\n]",
+   "code": -32602
+  },
+  "output": {
+   "content": [
+    {
+     "type": "text",
+     "text": "no"
+    }
+   ],
+   "isError": true
+  },
+  "content": {
+   "_meta": {
+    "took": 5
+   },
+   "content": [
+    {
+     "type": "image",
+     "data": "aGk=",
+     "mimeType": "image/png"
+    },
+    {
+     "name": "r",
+     "uri": "file:///x",
+     "description": "d",
+     "type": "resource_link"
+    },
+    {
+     "type": "resource",
+     "resource": {
+      "uri": "file:///y",
+      "text": "t"
+     },
+     "annotations": {
+      "priority": 0.5
+     }
+    },
+    {
+     "type": "audio",
+     "data": "",
+     "mimeType": "audio/wav"
+    }
+   ],
+   "more": [
+    1
+   ]
+  },
+  "no method": {
+   "name": "McpError",
+   "message": "MCP error -32601: Method not found",
+   "code": -32601
+  },
+  "resources": {
+   "nextCursor": "c",
+   "resources": [
+    {
+     "name": "one",
+     "uri": "file:///1"
+    }
+   ],
+   "own": true
+  },
+  "many": [
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"1\",\"kind\":\"a\"}"
+     }
+    ]
+   },
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"2\",\"kind\":\"a\"}"
+     }
+    ]
+   },
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"3\",\"kind\":\"a\"}"
+     }
+    ]
+   },
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"4\",\"kind\":\"a\"}"
+     }
+    ]
+   },
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"5\",\"kind\":\"a\"}"
+     }
+    ]
+   }
+  ],
+  "timeout": {
+   "name": "McpError",
+   "message": "MCP error -32001: Request timed out",
+   "code": -32001,
+   "data": {
+    "timeout": 60
+   }
+  },
+  "cancelled": {
+   "name": "McpError",
+   "message": "MCP error -32001: Error: enough",
+   "code": -32001
+  },
+  "close": null,
+  "after": {
+   "name": "Error",
+   "message": "Not connected"
+  }
+ },
+ "sse": {
+  "connect": null,
+  "server": [
+   {
+    "logging": {},
+    "resources": {
+     "subscribe": true
+    },
+    "tools": {
+     "listChanged": true
+    }
+   },
+   {
+    "name": "oracle",
+    "title": "The Oracle",
+    "version": "1.2.3",
+    "websiteUrl": "https://example.com/"
+   },
+   "Ask, ünd you shall\nreceive.",
+   "2025-11-25",
+   true
+  ],
+  "tools": {
+   "tools": [
+    {
+     "name": "echo",
+     "title": "Echo",
+     "description": "Gives back what it got.\n\n\"Quoted\" — ünïcode   😀",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "2": {
+        "type": "string",
+        "const": "two"
+       },
+       "text": {
+        "type": "string",
+        "minLength": 1,
+        "description": "What to say"
+       },
+       "count": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 5
+       },
+       "kind": {
+        "type": "string",
+        "enum": [
+         "a",
+         "b"
+        ],
+        "default": "a",
+        "description": "Which"
+       },
+       "list": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "at": {
+           "anyOf": [
+            {
+             "type": [
+              "string",
+              "number"
+             ]
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "id",
+          "at"
+         ],
+         "additionalProperties": false
+        },
+        "maxItems": 3
+       },
+       "map": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "boolean"
+        }
+       }
+      },
+      "required": [
+       "text"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "annotations": {
+      "title": "Echoes",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     },
+     "_meta": {
+      "orquester/tier": "read",
+      "n": 1,
+      "nested": {
+       "b": [
+        1,
+        2.5,
+        null
+       ],
+       "a": "x"
+      }
+     }
+    },
+    {
+     "name": "noargs",
+     "description": "Takes nothing",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "empty",
+     "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "strict",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string",
+        "minLength": 1
+       }
+      },
+      "required": [
+       "path"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "annotations": {},
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "union",
+     "description": "No object",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "output",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "mode": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "mode"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "outputSchema": {
+      "type": "object",
+      "properties": {
+       "n": {
+        "type": "number"
+       },
+       "s": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "n"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "content",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "throws",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "how": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "how"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "wait",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "progress",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "steps": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "steps"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "ask",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "log",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "level": {
+        "type": "string"
+       },
+       "session": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "level"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "change",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "what": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "what"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    }
+   ]
+  },
+  "ping": {},
+  "echo": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"text\":\"héllo 😀\\n\",\"kind\":\"a\",\"list\":[{\"id\":\"1\",\"at\":2.5}]}"
+    }
+   ]
+  },
+  "big": 60022,
+  "invalid": {
+   "content": [
+    {
+     "type": "text",
+     "text": "MCP error -32602: Input validation error: Invalid arguments for tool echo: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"number\",\n    \"path\": [\n      \"text\"\n    ],\n    \"message\": \"Expected string, received number\"\n  }\n]"
+    }
+   ],
+   "isError": true
+  },
+  "unknown": {
+   "content": [
+    {
+     "type": "text",
+     "text": "MCP error -32602: Tool nope not found"
+    }
+   ],
+   "isError": true
+  },
+  "url": {
+   "name": "McpError",
+   "message": "MCP error -32042: MCP error -32042: URL elicitation required",
+   "code": -32042,
+   "data": {
+    "elicitations": [
+     {
+      "mode": "url",
+      "message": "Sign in",
+      "url": "https://example.com/a",
+      "elicitationId": "e1"
+     }
+    ]
+   }
+  },
+  "malformed": {
+   "name": "McpError",
+   "message": "MCP error -32602: MCP error -32602: Invalid tools/call result: [\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"text\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"image\"\n          ],\n          \"path\": [\n            \"type\"\n          ],\n          \"message\": \"Invalid input: expected \\\"image\\\"\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"data\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"mimeType\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"audio\"\n          ],\n          \"path\": [\n            \"type\"\n          ],\n          \"message\": \"Invalid input: expected \\\"audio\\\"\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"data\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"mimeType\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"name\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"uri\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"resource_link\"\n          ],\n          \"path\": [\n            \"type\"\n          ],\n          \"message\": \"Invalid input: expected \\\"resource_link\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"resource\"\n          ],\n          \"path\": [\n            \"type\"\n          ],\n          \"message\": \"Invalid input: expected \\\"resource\\\"\"\n        },\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"object\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected object, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"object\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected object, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"resource\"\n          ],\n          \"message\": \"Invalid input\"\n        }\n      ]\n    ],\n    \"path\": [\n      \"content\",\n      0\n    ],\n    \"message\": \"Invalid input\"\n  }\n]",
+   "code": -32602
+  },
+  "output": {
+   "content": [
+    {
+     "type": "text",
+     "text": "no"
+    }
+   ],
+   "isError": true
+  },
+  "content": {
+   "_meta": {
+    "took": 5
+   },
+   "content": [
+    {
+     "type": "image",
+     "data": "aGk=",
+     "mimeType": "image/png"
+    },
+    {
+     "name": "r",
+     "uri": "file:///x",
+     "description": "d",
+     "type": "resource_link"
+    },
+    {
+     "type": "resource",
+     "resource": {
+      "uri": "file:///y",
+      "text": "t"
+     },
+     "annotations": {
+      "priority": 0.5
+     }
+    },
+    {
+     "type": "audio",
+     "data": "",
+     "mimeType": "audio/wav"
+    }
+   ],
+   "more": [
+    1
+   ]
+  },
+  "no method": {
+   "name": "McpError",
+   "message": "MCP error -32601: Method not found",
+   "code": -32601
+  },
+  "resources": {
+   "nextCursor": "c",
+   "resources": [
+    {
+     "name": "one",
+     "uri": "file:///1"
+    }
+   ],
+   "own": true
+  },
+  "many": [
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"1\",\"kind\":\"a\"}"
+     }
+    ]
+   },
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"2\",\"kind\":\"a\"}"
+     }
+    ]
+   },
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"3\",\"kind\":\"a\"}"
+     }
+    ]
+   },
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"4\",\"kind\":\"a\"}"
+     }
+    ]
+   },
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"5\",\"kind\":\"a\"}"
+     }
+    ]
+   }
+  ],
+  "timeout": {
+   "name": "McpError",
+   "message": "MCP error -32001: Request timed out",
+   "code": -32001,
+   "data": {
+    "timeout": 60
+   }
+  },
+  "cancelled": {
+   "name": "McpError",
+   "message": "MCP error -32001: Error: enough",
+   "code": -32001
+  },
+  "progress": [
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "done"
+     }
+    ]
+   },
+   [
+    {
+     "progress": 1,
+     "total": 3,
+     "message": "step 1"
+    },
+    {
+     "progress": 2,
+     "total": 3,
+     "message": "step 2"
+    },
+    {
+     "progress": 3,
+     "total": 3,
+     "message": "step 3"
+    }
+   ]
+  ],
+  "ask": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"roots\":[{\"uri\":\"file:///r\",\"name\":\"é\"}]}"
+    }
+   ]
+  },
+  "level": {},
+  "disabled": {
+   "content": [
+    {
+     "type": "text",
+     "text": "MCP error -32602: Tool echo disabled"
+    }
+   ],
+   "isError": true
+  },
+  "listed": [
+   "noargs",
+   "empty",
+   "strict",
+   "union",
+   "output",
+   "content",
+   "throws",
+   "wait",
+   "progress",
+   "ask",
+   "log",
+   "change"
+  ],
+  "log": {
+   "content": [
+    {
+     "type": "text",
+     "text": "logged"
+    }
+   ]
+  },
+  "heard": [
+   [
+    {
+     "level": "error",
+     "logger": "l",
+     "data": {
+      "level": "error"
+     }
+    }
+   ],
+   true
+  ],
+  "terminate": null,
+  "session": null,
+  "close": null,
+  "after": {
+   "name": "Error",
+   "message": "Not connected"
+  }
+ },
+ "legacy": {
+  "connect": null,
+  "server": [
+   {
+    "logging": {},
+    "resources": {
+     "subscribe": true
+    },
+    "tools": {
+     "listChanged": true
+    }
+   },
+   {
+    "name": "oracle",
+    "title": "The Oracle",
+    "version": "1.2.3",
+    "websiteUrl": "https://example.com/"
+   },
+   "Ask, ünd you shall\nreceive.",
+   null,
+   true
+  ],
+  "tools": {
+   "tools": [
+    {
+     "name": "echo",
+     "title": "Echo",
+     "description": "Gives back what it got.\n\n\"Quoted\" — ünïcode   😀",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "2": {
+        "type": "string",
+        "const": "two"
+       },
+       "text": {
+        "type": "string",
+        "minLength": 1,
+        "description": "What to say"
+       },
+       "count": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 5
+       },
+       "kind": {
+        "type": "string",
+        "enum": [
+         "a",
+         "b"
+        ],
+        "default": "a",
+        "description": "Which"
+       },
+       "list": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "at": {
+           "anyOf": [
+            {
+             "type": [
+              "string",
+              "number"
+             ]
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "id",
+          "at"
+         ],
+         "additionalProperties": false
+        },
+        "maxItems": 3
+       },
+       "map": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "boolean"
+        }
+       }
+      },
+      "required": [
+       "text"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "annotations": {
+      "title": "Echoes",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     },
+     "_meta": {
+      "orquester/tier": "read",
+      "n": 1,
+      "nested": {
+       "b": [
+        1,
+        2.5,
+        null
+       ],
+       "a": "x"
+      }
+     }
+    },
+    {
+     "name": "noargs",
+     "description": "Takes nothing",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "empty",
+     "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "strict",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string",
+        "minLength": 1
+       }
+      },
+      "required": [
+       "path"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "annotations": {},
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "union",
+     "description": "No object",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "output",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "mode": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "mode"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "outputSchema": {
+      "type": "object",
+      "properties": {
+       "n": {
+        "type": "number"
+       },
+       "s": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "n"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "content",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "throws",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "how": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "how"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "wait",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "progress",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "steps": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "steps"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "ask",
+     "inputSchema": {
+      "type": "object",
+      "properties": {}
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "log",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "level": {
+        "type": "string"
+       },
+       "session": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "level"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    },
+    {
+     "name": "change",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "what": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "what"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "execution": {
+      "taskSupport": "forbidden"
+     }
+    }
+   ]
+  },
+  "ping": {},
+  "echo": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"text\":\"héllo 😀\\n\",\"kind\":\"a\",\"list\":[{\"id\":\"1\",\"at\":2.5}]}"
+    }
+   ]
+  },
+  "big": 60022,
+  "invalid": {
+   "content": [
+    {
+     "type": "text",
+     "text": "MCP error -32602: Input validation error: Invalid arguments for tool echo: [\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"number\",\n    \"path\": [\n      \"text\"\n    ],\n    \"message\": \"Expected string, received number\"\n  }\n]"
+    }
+   ],
+   "isError": true
+  },
+  "unknown": {
+   "content": [
+    {
+     "type": "text",
+     "text": "MCP error -32602: Tool nope not found"
+    }
+   ],
+   "isError": true
+  },
+  "url": {
+   "name": "McpError",
+   "message": "MCP error -32042: MCP error -32042: URL elicitation required",
+   "code": -32042,
+   "data": {
+    "elicitations": [
+     {
+      "mode": "url",
+      "message": "Sign in",
+      "url": "https://example.com/a",
+      "elicitationId": "e1"
+     }
+    ]
+   }
+  },
+  "malformed": {
+   "name": "McpError",
+   "message": "MCP error -32602: MCP error -32602: Invalid tools/call result: [\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"text\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"image\"\n          ],\n          \"path\": [\n            \"type\"\n          ],\n          \"message\": \"Invalid input: expected \\\"image\\\"\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"data\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"mimeType\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"audio\"\n          ],\n          \"path\": [\n            \"type\"\n          ],\n          \"message\": \"Invalid input: expected \\\"audio\\\"\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"data\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"mimeType\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"name\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"uri\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"resource_link\"\n          ],\n          \"path\": [\n            \"type\"\n          ],\n          \"message\": \"Invalid input: expected \\\"resource_link\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"resource\"\n          ],\n          \"path\": [\n            \"type\"\n          ],\n          \"message\": \"Invalid input: expected \\\"resource\\\"\"\n        },\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"object\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected object, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"object\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected object, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"resource\"\n          ],\n          \"message\": \"Invalid input\"\n        }\n      ]\n    ],\n    \"path\": [\n      \"content\",\n      0\n    ],\n    \"message\": \"Invalid input\"\n  }\n]",
+   "code": -32602
+  },
+  "output": {
+   "content": [
+    {
+     "type": "text",
+     "text": "no"
+    }
+   ],
+   "isError": true
+  },
+  "content": {
+   "_meta": {
+    "took": 5
+   },
+   "content": [
+    {
+     "type": "image",
+     "data": "aGk=",
+     "mimeType": "image/png"
+    },
+    {
+     "name": "r",
+     "uri": "file:///x",
+     "description": "d",
+     "type": "resource_link"
+    },
+    {
+     "type": "resource",
+     "resource": {
+      "uri": "file:///y",
+      "text": "t"
+     },
+     "annotations": {
+      "priority": 0.5
+     }
+    },
+    {
+     "type": "audio",
+     "data": "",
+     "mimeType": "audio/wav"
+    }
+   ],
+   "more": [
+    1
+   ]
+  },
+  "no method": {
+   "name": "McpError",
+   "message": "MCP error -32601: Method not found",
+   "code": -32601
+  },
+  "resources": {
+   "nextCursor": "c",
+   "resources": [
+    {
+     "name": "one",
+     "uri": "file:///1"
+    }
+   ],
+   "own": true
+  },
+  "many": [
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"1\",\"kind\":\"a\"}"
+     }
+    ]
+   },
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"2\",\"kind\":\"a\"}"
+     }
+    ]
+   },
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"3\",\"kind\":\"a\"}"
+     }
+    ]
+   },
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"4\",\"kind\":\"a\"}"
+     }
+    ]
+   },
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"text\":\"5\",\"kind\":\"a\"}"
+     }
+    ]
+   }
+  ],
+  "timeout": {
+   "name": "McpError",
+   "message": "MCP error -32001: Request timed out",
+   "code": -32001,
+   "data": {
+    "timeout": 60
+   }
+  },
+  "cancelled": {
+   "name": "McpError",
+   "message": "MCP error -32001: Error: enough",
+   "code": -32001
+  },
+  "progress": [
+   {
+    "content": [
+     {
+      "type": "text",
+      "text": "done"
+     }
+    ]
+   },
+   []
+  ],
+  "ask": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"roots\":[{\"uri\":\"file:///r\",\"name\":\"é\"}]}"
+    }
+   ]
+  },
+  "level": {},
+  "disabled": {
+   "content": [
+    {
+     "type": "text",
+     "text": "MCP error -32602: Tool echo disabled"
+    }
+   ],
+   "isError": true
+  },
+  "listed": [
+   "noargs",
+   "empty",
+   "strict",
+   "union",
+   "output",
+   "content",
+   "throws",
+   "wait",
+   "progress",
+   "ask",
+   "log",
+   "change"
+  ],
+  "log": {
+   "content": [
+    {
+     "type": "text",
+     "text": "logged"
+    }
+   ]
+  },
+  "heard": [
+   [
+    {
+     "level": "error",
+     "logger": "l",
+     "data": {
+      "level": "error"
+     }
+    }
+   ],
+   true
+  ],
+  "close": null,
+  "after": {
+   "name": "Error",
+   "message": "Not connected"
+  }
+ }
+}

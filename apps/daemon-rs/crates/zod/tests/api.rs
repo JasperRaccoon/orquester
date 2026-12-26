@@ -170,7 +170,9 @@ fn the_mcp_sdks_conversion() {
     same(&to_json_schema_compat(&empty, PipeStrategy::Input), &g["input"]);
     same(&to_json_schema_compat(&empty, PipeStrategy::Output), &g["output"]);
     same(&empty.parse(&json!({ "a": 1 })).unwrap(), &g["parsed"]);
-    same(&wrong(&empty, json!(5)).issues, &g["issue"]);
+    let mut issues: Vec<Value> = [json!(5), json!("a"), json!(null), json!([]), json!(true)].iter().map(|v| json!(wrong(&empty, v.clone()).issues)).collect();
+    issues.push(json!(empty.safe_parse(None).unwrap_err().issues));
+    same(&issues, &g["issue"]);
     let full = object_from_shape(&z::shape([("a", z::string().describe("an a"))]));
     same(&tool_input_schema(Some(&full)), &g["full"]);
     same(&tool_input_schema(None), &json!({ "type": "object", "properties": {} }));
@@ -286,4 +288,12 @@ fn deep_and_large_input() {
     assert_eq!(many.parse(&Value::from(items.clone())).unwrap().as_array().unwrap().len(), items.len());
     items[99_999] = json!({ "t": "😀!", "n": 1 });
     assert_eq!(wrong(&many, items.into()).issues[0].path_join("/"), "99999/t");
+}
+
+/// `String(error)` of a `ZodError` is its message, without the class's name.
+#[test]
+fn a_thrown_error_prints_its_issues() {
+    let error = z::string().parse(&json!(1)).unwrap_err();
+    assert_eq!(error.name(), "ZodError");
+    assert_eq!(error.to_string(), error.message());
 }

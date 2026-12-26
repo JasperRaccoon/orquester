@@ -22,6 +22,10 @@ pub trait ErrorClass: Any + Send + Sync {
     fn cause(&self) -> Option<Error> {
         None
     }
+    /// Whether the class has `toString() { return this.message; }`, as zod's errors do.
+    fn prints_message(&self) -> bool {
+        false
+    }
     /// Other own enumerable properties a reader may look at untyped (`statusCode`, `details`, …).
     fn props(&self) -> Map<String, Value> {
         Map::new()
@@ -38,6 +42,8 @@ struct Inner {
     code: Option<String>,
     /// A `NodeError` (`ERR_…`): `String(error)` shows the code.
     node: bool,
+    /// `String(error)` is the message alone.
+    bare: bool,
     cause: Option<Error>,
     props: Map<String, Value>,
     payload: Option<Arc<dyn Any + Send + Sync>>,
@@ -50,7 +56,7 @@ impl Error {
     }
     /// `new TypeError(..)`, `new RangeError(..)`, or any error known only by its name.
     pub fn named(name: impl Into<Cow<'static, str>>, message: impl Into<String>) -> Self {
-        Self(Arc::new(Inner { name: name.into(), message: message.into(), code: None, node: false, cause: None, props: Map::new(), payload: None }))
+        Self(Arc::new(Inner { name: name.into(), message: message.into(), code: None, node: false, bare: false, cause: None, props: Map::new(), payload: None }))
     }
     pub fn type_error(message: impl Into<String>) -> Self {
         Self::named("TypeError", message)
@@ -119,6 +125,7 @@ impl<T: ErrorClass> From<T> for Error {
             message: class.message(),
             code: class.code(),
             node: false,
+            bare: class.prints_message(),
             cause: class.cause(),
             props: class.props(),
             payload: Some(Arc::new(class)),
@@ -126,13 +133,14 @@ impl<T: ErrorClass> From<T> for Error {
     }
 }
 
-/// `String(error)`: `Name: message`, or the name alone.
+/// `String(error)`: `Name: message`, the name alone, or what the class's `toString` gives.
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let (true, Some(code)) = (self.0.node, &self.0.code) {
             return write!(f, "{} [{code}]: {}", self.0.name, self.0.message);
         }
         match (self.0.name.as_ref(), self.0.message.as_str()) {
+            (_, m) if self.0.bare => f.write_str(m),
             ("", m) => f.write_str(m),
             (n, "") => f.write_str(n),
             (n, m) => write!(f, "{n}: {m}"),

@@ -1,0 +1,352 @@
+{
+ "names": [
+  [
+   "",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name cannot be empty"
+    ]
+   }
+  ],
+  [
+   "a",
+   {
+    "isValid": true,
+    "warnings": []
+   }
+  ],
+  [
+   "get_x",
+   {
+    "isValid": true,
+    "warnings": []
+   }
+  ],
+  [
+   "a.b-c",
+   {
+    "isValid": true,
+    "warnings": []
+   }
+  ],
+  [
+   "-a",
+   {
+    "isValid": true,
+    "warnings": [
+     "Tool name starts or ends with a dash, which may cause parsing issues in some contexts"
+    ]
+   }
+  ],
+  [
+   "a-",
+   {
+    "isValid": true,
+    "warnings": [
+     "Tool name starts or ends with a dash, which may cause parsing issues in some contexts"
+    ]
+   }
+  ],
+  [
+   ".a",
+   {
+    "isValid": true,
+    "warnings": [
+     "Tool name starts or ends with a dot, which may cause parsing issues in some contexts"
+    ]
+   }
+  ],
+  [
+   "a.",
+   {
+    "isValid": true,
+    "warnings": [
+     "Tool name starts or ends with a dot, which may cause parsing issues in some contexts"
+    ]
+   }
+  ],
+  [
+   "-.",
+   {
+    "isValid": true,
+    "warnings": [
+     "Tool name starts or ends with a dash, which may cause parsing issues in some contexts",
+     "Tool name starts or ends with a dot, which may cause parsing issues in some contexts"
+    ]
+   }
+  ],
+  [
+   "a b",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name contains spaces, which may cause parsing issues",
+     "Tool name contains invalid characters: \" \"",
+     "Allowed characters are: A-Z, a-z, 0-9, underscore (_), dash (-), and dot (.)"
+    ]
+   }
+  ],
+  [
+   "a,b",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name contains commas, which may cause parsing issues",
+     "Tool name contains invalid characters: \",\"",
+     "Allowed characters are: A-Z, a-z, 0-9, underscore (_), dash (-), and dot (.)"
+    ]
+   }
+  ],
+  [
+   "a/b",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name contains invalid characters: \"/\"",
+     "Allowed characters are: A-Z, a-z, 0-9, underscore (_), dash (-), and dot (.)"
+    ]
+   }
+  ],
+  [
+   "é",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name contains invalid characters: \"é\"",
+     "Allowed characters are: A-Z, a-z, 0-9, underscore (_), dash (-), and dot (.)"
+    ]
+   }
+  ],
+  [
+   "a😀b",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name contains invalid characters: \"\ud83d\", \"\ude00\"",
+     "Allowed characters are: A-Z, a-z, 0-9, underscore (_), dash (-), and dot (.)"
+    ]
+   }
+  ],
+  [
+   "a b,c/d d",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name contains spaces, which may cause parsing issues",
+     "Tool name contains commas, which may cause parsing issues",
+     "Tool name contains invalid characters: \" \", \",\", \"/\"",
+     "Allowed characters are: A-Z, a-z, 0-9, underscore (_), dash (-), and dot (.)"
+    ]
+   }
+  ],
+  [
+   "\"",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name contains invalid characters: \"\"\"",
+     "Allowed characters are: A-Z, a-z, 0-9, underscore (_), dash (-), and dot (.)"
+    ]
+   }
+  ],
+  [
+   "\n",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name contains invalid characters: \"\n\"",
+     "Allowed characters are: A-Z, a-z, 0-9, underscore (_), dash (-), and dot (.)"
+    ]
+   }
+  ],
+  [
+   "-a b.",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name contains spaces, which may cause parsing issues",
+     "Tool name starts or ends with a dash, which may cause parsing issues in some contexts",
+     "Tool name starts or ends with a dot, which may cause parsing issues in some contexts",
+     "Tool name contains invalid characters: \" \"",
+     "Allowed characters are: A-Z, a-z, 0-9, underscore (_), dash (-), and dot (.)"
+    ]
+   }
+  ],
+  [
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   {
+    "isValid": true,
+    "warnings": []
+   }
+  ],
+  [
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name exceeds maximum length of 128 characters (current: 129)"
+    ]
+   }
+  ],
+  [
+   "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name exceeds maximum length of 128 characters (current: 129)"
+    ]
+   }
+  ],
+  [
+   "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name contains invalid characters: \"\ud83d\", \"\ude00\"",
+     "Allowed characters are: A-Z, a-z, 0-9, underscore (_), dash (-), and dot (.)"
+    ]
+   }
+  ],
+  [
+   "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+   {
+    "isValid": false,
+    "warnings": [
+     "Tool name exceeds maximum length of 128 characters (current: 130)"
+    ]
+   }
+  ]
+ ],
+ "bytes": "eyJqc29ucnBjIjoiMi4wIiwiaWQiOjEsIm1ldGhvZCI6IsOp8J+YgCIsInBhcmFtcyI6eyJhIjpbMSwyLjUsbnVsbF0sIl9fYiI6IuKAqFxuIn19CnsianNvbnJwYyI6IjIuMCIsImlkIjoyLCJtZXRob2QiOiLDqfCfmIAiLCJwYXJhbXMiOnsiYSI6WzEsMi41LG51bGxdLCJfX2IiOiLigKhcbiJ9fQp7Impzb25ycGMiOiIyLjAiLCJtZXRob2QiOiJjcmxmIn0NCgp7bm9wZQo1CnsiYSI6MX0KDQp7Impzb25ycGMiOiIyLjAiLCJpZCI6Ig0iLCJyZXN1bHQiOnt9fQ0NCg==",
+ "pipes": [
+  {
+   "size": 265,
+   "read": [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"é😀\",\"params\":{\"a\":[1,2.5,null],\"__b\":\" \\n\"}}\n",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"é😀\",\"params\":{\"a\":[1,2.5,null],\"__b\":\" \\n\"}}\n",
+    "{\"jsonrpc\":\"2.0\",\"method\":\"crlf\"}\n",
+    {
+     "name": "SyntaxError",
+     "message": "Unexpected end of JSON input"
+    },
+    {
+     "name": "SyntaxError",
+     "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+    },
+    {
+     "name": "ZodError",
+     "message": "[\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ]\n    ],\n    \"path\": [],\n    \"message\": \"Invalid input\"\n  }\n]"
+    },
+    {
+     "name": "ZodError",
+     "message": "[\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"string\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected string, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"number\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected number, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"id\"\n          ],\n          \"message\": \"Invalid input\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"method\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"method\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"string\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected string, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"number\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected number, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"id\"\n          ],\n          \"message\": \"Invalid input\"\n        },\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"result\"\n          ],\n          \"message\": \"Invalid input: expected object, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"error\"\n          ],\n          \"message\": \"Invalid input: expected object, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ]\n    ],\n    \"path\": [],\n    \"message\": \"Invalid input\"\n  }\n]"
+    },
+    {
+     "name": "SyntaxError",
+     "message": "Unexpected end of JSON input"
+    },
+    {
+     "name": "SyntaxError",
+     "message": "Bad control character in string literal in JSON at position 23 (line 1 column 24)"
+    }
+   ]
+  },
+  {
+   "size": 1,
+   "read": [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"é😀\",\"params\":{\"a\":[1,2.5,null],\"__b\":\" \\n\"}}\n",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"é😀\",\"params\":{\"a\":[1,2.5,null],\"__b\":\" \\n\"}}\n",
+    "{\"jsonrpc\":\"2.0\",\"method\":\"crlf\"}\n",
+    {
+     "name": "SyntaxError",
+     "message": "Unexpected end of JSON input"
+    },
+    {
+     "name": "SyntaxError",
+     "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+    },
+    {
+     "name": "ZodError",
+     "message": "[\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ]\n    ],\n    \"path\": [],\n    \"message\": \"Invalid input\"\n  }\n]"
+    },
+    {
+     "name": "ZodError",
+     "message": "[\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"string\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected string, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"number\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected number, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"id\"\n          ],\n          \"message\": \"Invalid input\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"method\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"method\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"string\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected string, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"number\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected number, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"id\"\n          ],\n          \"message\": \"Invalid input\"\n        },\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"result\"\n          ],\n          \"message\": \"Invalid input: expected object, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"error\"\n          ],\n          \"message\": \"Invalid input: expected object, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ]\n    ],\n    \"path\": [],\n    \"message\": \"Invalid input\"\n  }\n]"
+    },
+    {
+     "name": "SyntaxError",
+     "message": "Unexpected end of JSON input"
+    },
+    {
+     "name": "SyntaxError",
+     "message": "Bad control character in string literal in JSON at position 23 (line 1 column 24)"
+    }
+   ]
+  },
+  {
+   "size": 7,
+   "read": [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"é😀\",\"params\":{\"a\":[1,2.5,null],\"__b\":\" \\n\"}}\n",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"é😀\",\"params\":{\"a\":[1,2.5,null],\"__b\":\" \\n\"}}\n",
+    "{\"jsonrpc\":\"2.0\",\"method\":\"crlf\"}\n",
+    {
+     "name": "SyntaxError",
+     "message": "Unexpected end of JSON input"
+    },
+    {
+     "name": "SyntaxError",
+     "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+    },
+    {
+     "name": "ZodError",
+     "message": "[\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ]\n    ],\n    \"path\": [],\n    \"message\": \"Invalid input\"\n  }\n]"
+    },
+    {
+     "name": "ZodError",
+     "message": "[\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"string\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected string, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"number\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected number, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"id\"\n          ],\n          \"message\": \"Invalid input\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"method\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"method\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"string\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected string, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"number\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected number, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"id\"\n          ],\n          \"message\": \"Invalid input\"\n        },\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"result\"\n          ],\n          \"message\": \"Invalid input: expected object, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"error\"\n          ],\n          \"message\": \"Invalid input: expected object, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ]\n    ],\n    \"path\": [],\n    \"message\": \"Invalid input\"\n  }\n]"
+    },
+    {
+     "name": "SyntaxError",
+     "message": "Unexpected end of JSON input"
+    },
+    {
+     "name": "SyntaxError",
+     "message": "Bad control character in string literal in JSON at position 23 (line 1 column 24)"
+    }
+   ]
+  },
+  {
+   "size": 64,
+   "read": [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"é😀\",\"params\":{\"a\":[1,2.5,null],\"__b\":\" \\n\"}}\n",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"é😀\",\"params\":{\"a\":[1,2.5,null],\"__b\":\" \\n\"}}\n",
+    "{\"jsonrpc\":\"2.0\",\"method\":\"crlf\"}\n",
+    {
+     "name": "SyntaxError",
+     "message": "Unexpected end of JSON input"
+    },
+    {
+     "name": "SyntaxError",
+     "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+    },
+    {
+     "name": "ZodError",
+     "message": "[\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ],\n      [\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [],\n          \"message\": \"Invalid input: expected object, received number\"\n        }\n      ]\n    ],\n    \"path\": [],\n    \"message\": \"Invalid input\"\n  }\n]"
+    },
+    {
+     "name": "ZodError",
+     "message": "[\n  {\n    \"code\": \"invalid_union\",\n    \"errors\": [\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"string\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected string, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"number\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected number, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"id\"\n          ],\n          \"message\": \"Invalid input\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"method\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"expected\": \"string\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"method\"\n          ],\n          \"message\": \"Invalid input: expected string, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"code\": \"invalid_union\",\n          \"errors\": [\n            [\n              {\n                \"expected\": \"string\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected string, received undefined\"\n              }\n            ],\n            [\n              {\n                \"expected\": \"number\",\n                \"code\": \"invalid_type\",\n                \"path\": [],\n                \"message\": \"Invalid input: expected number, received undefined\"\n              }\n            ]\n          ],\n          \"path\": [\n            \"id\"\n          ],\n          \"message\": \"Invalid input\"\n        },\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"result\"\n          ],\n          \"message\": \"Invalid input: expected object, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ],\n      [\n        {\n          \"code\": \"invalid_value\",\n          \"values\": [\n            \"2.0\"\n          ],\n          \"path\": [\n            \"jsonrpc\"\n          ],\n          \"message\": \"Invalid input: expected \\\"2.0\\\"\"\n        },\n        {\n          \"expected\": \"object\",\n          \"code\": \"invalid_type\",\n          \"path\": [\n            \"error\"\n          ],\n          \"message\": \"Invalid input: expected object, received undefined\"\n        },\n        {\n          \"code\": \"unrecognized_keys\",\n          \"keys\": [\n            \"a\"\n          ],\n          \"path\": [],\n          \"message\": \"Unrecognized key: \\\"a\\\"\"\n        }\n      ]\n    ],\n    \"path\": [],\n    \"message\": \"Invalid input\"\n  }\n]"
+    },
+    {
+     "name": "SyntaxError",
+     "message": "Unexpected end of JSON input"
+    },
+    {
+     "name": "SyntaxError",
+     "message": "Bad control character in string literal in JSON at position 23 (line 1 column 24)"
+    }
+   ]
+  }
+ ]
+}
