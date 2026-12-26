@@ -5,40 +5,36 @@
 //!
 //! `@orquester/api` also has a `RuntimeMode` meaning the *client platform*. This one is the *permission* mode; the root
 //! barrel re-exports it as [`AgentRuntimeMode`].
+//!
+//! TS only casts JSON to the types a thread's log, its head, the provider snapshot cache or a host's answer carry: those read
+//! a missing or odd field as absent (a required one as empty, `false` or `unknown`) instead of refusing the record around
+//! them. What keeps its strictness is a discriminant, and the types only this process makes ([`ProviderSession`],
+//! [`AccountHome`], [`ThreadSnapshot`]).
 
 use orq_api_agent_chat_2::api_pkg::agent_chat::runtime_events::ProviderUsageLimits;
+use rt::serde_ext::{lenient, lenient_vec};
+use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
 
-/// A closed string union: the enum, its wire spellings, `ALL` in declared order, and serde that refuses any other one.
-macro_rules! string_enum {
-    ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $text:literal),+ $(,)? }) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-        pub enum $name {
-            $($(#[$vmeta])* #[serde(rename = $text)] $variant),+
-        }
-        impl $name {
-            /// Every value, in declared order.
-            pub const ALL: &'static [$name] = &[$($name::$variant),+];
-            /// The wire spelling.
-            pub const fn as_str(self) -> &'static str {
-                match self { $($name::$variant => $text),+ }
-            }
-            /// The value spelled exactly `name`, or `None`.
-            pub fn from_name(name: &str) -> Option<Self> {
-                match name { $($text => Some($name::$variant),)+ _ => None }
-            }
-        }
-        impl std::fmt::Display for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(self.as_str())
-            }
-        }
-    };
+/// [`lenient`] for a count: also reads `1.0`; any other shape is `None`.
+fn lenient_int_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    Ok(rt::serde_ext::int::deserialize(Value::deserialize(d)?).ok())
 }
-pub(crate) use string_enum;
+
+/// [`lenient_int_opt`] for a required count: any other shape is 0.
+pub(super) fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    Ok(lenient_int_opt(d)?.unwrap_or_default())
+}
+
+/// `x?: T[]`: entries of the wrong shape are dropped, anything that is no array is absent.
+pub(super) fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
+    match Value::deserialize(d)? {
+        list @ Value::Array(_) => Ok(lenient_vec(list).ok()),
+        _ => Ok(None),
+    }
+}
 
 /// The one value a discriminant field can have, so a struct keeps `type` where TS declares it among its keys and an
 /// untagged union of such structs still decodes by `type`. Filled by `Default`.
@@ -54,9 +50,9 @@ macro_rules! literal_type {
     };
 }
 
-string_enum! {
+rt::string_enum! {
     /// The provider adapters.
-    AgentAdapterId {
+    pub enum AgentAdapterId {
         Claude = "claude",
         Codex = "codex",
         Opencode = "opencode",
@@ -67,10 +63,10 @@ string_enum! {
 
 // --- Modes (§4.4) ---
 
-string_enum! {
+rt::string_enum! {
     /// Permission mode, expressed as launch configuration by every provider, which is why changing it restarts the
     /// session (§3.4).
-    RuntimeMode {
+    pub enum RuntimeMode {
         ApprovalRequired = "approval-required",
         AutoAcceptEdits = "auto-accept-edits",
         Auto = "auto",
@@ -97,10 +93,10 @@ pub const ANTIGRAVITY_ACP_ARGS: [&str; 3] = ["acp", "--gemini-dir", ".gemini-orq
 /// `agy`, [`ANTIGRAVITY_ACP_ARGS`] and `--login`.
 pub const ANTIGRAVITY_LOGIN: &str = "agy acp --gemini-dir .gemini-orquester --login";
 
-string_enum! {
+rt::string_enum! {
     /// Plan mode is a PER-TURN field and never restarts anything (§3.4). It is client-local per thread (§6.2) and re-sent
     /// with every `/turn`.
-    InteractionMode {
+    pub enum InteractionMode {
         Default = "default",
         Plan = "plan",
     }
@@ -114,11 +110,13 @@ pub const DEFAULT_INTERACTION_MODE: InteractionMode = InteractionMode::Default;
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderOptionChoice {
+    #[serde(default, deserialize_with = "lenient")]
     pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub is_default: Option<bool>,
 }
 
@@ -135,13 +133,16 @@ literal_type! {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SelectProviderOptionDescriptor {
+    #[serde(default, deserialize_with = "lenient")]
     pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub r#type: SelectType,
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub options: Vec<ProviderOptionChoice>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub current_value: Option<String>,
 }
 
@@ -149,18 +150,20 @@ pub struct SelectProviderOptionDescriptor {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BooleanProviderOptionDescriptor {
+    #[serde(default, deserialize_with = "lenient")]
     pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub r#type: BooleanType,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub current_value: Option<bool>,
 }
 
-string_enum! {
+rt::string_enum! {
     /// `ProviderOptionDescriptor["type"]`.
-    ProviderOptionType {
+    pub enum ProviderOptionType {
         Select = "select",
         Boolean = "boolean",
     }
@@ -282,7 +285,7 @@ pub struct ProviderOptionSelection {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCapabilities {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub option_descriptors: Option<Vec<ProviderOptionDescriptor>>,
 }
 
@@ -294,10 +297,11 @@ pub struct ModelCapabilities {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelSelection {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub instance_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     pub model: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<ProviderOptionSelection>>,
 }
 
@@ -312,9 +316,9 @@ pub const MAX_TURN_IMAGE_BYTES: i64 = 10 * 1024 * 1024;
 /// Files ≤ 50 MiB.
 pub const MAX_TURN_FILE_BYTES: i64 = 50 * 1024 * 1024;
 
-string_enum! {
+rt::string_enum! {
     /// One of [`SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES`].
-    SupportedAttachmentImageMimeType {
+    pub enum SupportedAttachmentImageMimeType {
         Gif = "image/gif",
         Jpeg = "image/jpeg",
         Png = "image/png",
@@ -344,7 +348,7 @@ pub struct ImageAttachmentRef {
     pub mime_type: String,
     #[serde(with = "rt::serde_ext::int")]
     pub size_bytes: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
 }
 
@@ -355,12 +359,20 @@ pub struct FileAttachmentRef {
     pub r#type: FileType,
     pub id: String,
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
     #[serde(with = "rt::serde_ext::int")]
     pub size_bytes: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+}
+
+fn unknown_type() -> String {
+    "unknown".to_owned()
+}
+
+fn read_unknown_type<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(lenient::<D, Option<String>>(d)?.unwrap_or_else(unknown_type))
 }
 
 /// The catch-all arm of [`AttachmentRef`].
@@ -368,18 +380,22 @@ pub struct FileAttachmentRef {
 #[serde(rename_all = "camelCase")]
 pub struct UnknownAttachmentRef {
     /// `"unknown"` as this build writes it; a newer producer's own type is kept as spelled.
+    #[serde(default = "unknown_type", deserialize_with = "read_unknown_type")]
     pub r#type: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub size_bytes: Option<i64>,
 }
 
 /// References only: never bytes and never a data URL (§6.3). Resolved by the host against the thread's `attachments/`
 /// dir. The third arm is a deliberate forward-compat catch-all so a newer producer cannot break an older decoder: every
-/// `type` but `image` and `file` decodes to it.
+/// `type` but `image` and `file` decodes to it, and so does an `image` or a `file` that misses a field its arm must have, with
+/// its `type` as spelled: ask [`AttachmentRef::attachment_type`] for `attachment.type === "image"`.
 ///
 /// `path` is the attachment's absolute path on the host, answered by the **upload** so the composer can name the file in
 /// the prompt (§7.4). It is a courtesy of that one reply and nothing more: the host's command validation rebuilds every
@@ -411,7 +427,7 @@ impl AttachmentRef {
     }
     /// `{ type: "unknown", … }`.
     pub fn unknown(id: impl Into<String>, name: impl Into<String>, mime_type: Option<String>, size_bytes: Option<i64>) -> Self {
-        Self::Unknown(UnknownAttachmentRef { r#type: "unknown".to_owned(), id: id.into(), name: name.into(), mime_type, size_bytes })
+        Self::Unknown(UnknownAttachmentRef { r#type: unknown_type(), id: id.into(), name: name.into(), mime_type, size_bytes })
     }
     /// The `type` literal.
     pub fn attachment_type(&self) -> &str {
@@ -470,18 +486,20 @@ impl AttachmentRef {
 #[serde(rename_all = "camelCase")]
 pub struct ComposerContextRecord {
     /// `file`, `attachment`, `selection`, `element`, or any other string.
+    #[serde(default, deserialize_with = "lenient")]
     pub kind: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub label: String,
     /// Absolute path for a file chip; attachment id for an attachment chip.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub r#ref: Option<String>,
 }
 
 // --- Account homes (§3.1, §5.1, §5.2) ---
 
-string_enum! {
+rt::string_enum! {
     /// Which home dir a thread's provider child runs under. Mirrors `AgentConversationHome` in the resume picker (§5.3).
-    AccountHomeKind {
+    pub enum AccountHomeKind {
         System = "system",
         Account = "account",
     }
@@ -504,10 +522,10 @@ pub struct AccountHome {
 
 // --- Sessions (§4.1) ---
 
-string_enum! {
+rt::string_enum! {
     /// The five states `session.state.changed` carries. `idle` exists only on the thread head (§5.1), for a thread that
     /// has no session yet.
-    ProviderSessionStatus {
+    pub enum ProviderSessionStatus {
         Starting = "starting",
         Ready = "ready",
         Running = "running",
@@ -572,9 +590,9 @@ pub enum ProviderCompaction {
     SlashCommand { command: Cow<'static, str> },
 }
 
-string_enum! {
+rt::string_enum! {
     /// A goal-chip action (goals §4.5, §8.2).
-    GoalAction {
+    pub enum GoalAction {
         Continue = "continue",
         Pause = "pause",
         Resume = "resume",
@@ -582,9 +600,9 @@ string_enum! {
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// Who parses `/goal …` ([`AdapterGoalSupport::command`]).
-    AdapterGoalCommand {
+    pub enum AdapterGoalCommand {
         /// Forwarded verbatim (Claude, Grok).
         Provider = "provider",
         /// The host parses it (Codex).
@@ -594,7 +612,8 @@ string_enum! {
 
 /// How an adapter surfaces its provider's goal (goals §4.5). Claude `{provider, [continue, clear], false}`; Codex
 /// `{host, [pause, resume, clear], true}`; Grok `{provider, [resume, clear], false}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Reading one is [`parse_goal_support`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdapterGoalSupport {
     pub command: AdapterGoalCommand,
@@ -602,6 +621,12 @@ pub struct AdapterGoalSupport {
     pub actions: Cow<'static, [GoalAction]>,
     /// The provider starts turns by itself while a goal is active (Codex).
     pub continues_across_turns: bool,
+}
+
+impl<'de> Deserialize<'de> for AdapterGoalSupport {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        parse_goal_support(&Value::deserialize(d)?).ok_or_else(|| serde::de::Error::custom("not a goal support block"))
+    }
 }
 
 /// Every [`GoalAction`], in the spec's order: what [`parse_goal_support`] keeps.
@@ -624,57 +649,63 @@ pub fn parse_goal_support(value: &Value) -> Option<AdapterGoalSupport> {
     })
 }
 
-string_enum! {
+rt::string_enum! {
     /// Whether a live session can change its model.
-    SessionModelSwitch {
+    #[derive(Default)]
+    pub enum SessionModelSwitch {
         InSession = "in-session",
+        #[default]
         Unsupported = "unsupported",
     }
 }
 
 /// What an adapter can do (§4.1). Every absent flag means `false`, so an older host's row never offers what it would 404.
+/// `compaction` alone must read: there is no safe guess, and the host serves a cached row with its adapter's current block.
 /// Constants spell every field out; [`AdapterCapabilities::new`] sets the required ones.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdapterCapabilities {
+    #[serde(default, deserialize_with = "lenient")]
     pub session_model_switch: SessionModelSwitch,
     /// Codex. Starts a resumed turn with no synthetic user prompt (§3.3).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub promptless_turn_continuation: Option<bool>,
     /// Absent means FALSE: "rewind to here" is withheld. Every adapter declares it; Grok's is false (§5.5 step 2 refuses
     /// before any write). The host's own refusal, `assertRollbackSupported`, goes by adapter id, not this flag.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub supports_conversation_rollback: Option<bool>,
     /// The provider can resume a conversation that is already open elsewhere by **forking** it (Claude's `forkSession`),
     /// so two tabs never advance one cursor. Absent means it cannot: §6.1 then refuses the resume rather than silently
     /// opening a fresh thread the user believes is their old one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub supports_session_fork: Option<bool>,
     /// Gates the composer chip (§7.4).
+    #[serde(default, deserialize_with = "lenient")]
     pub show_plan_mode_toggle: bool,
     /// Lets the status line reserve the meter's space before the first `thread.token-usage.updated` (§7.6).
+    #[serde(default, deserialize_with = "lenient")]
     pub reports_context_window: bool,
     pub compaction: ProviderCompaction,
     /// The provider can move a running tool call to the background on the user's request (the `/background` command:
     /// Ctrl+B in the Claude terminal, the SDK's `backgroundTasks` control).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub supports_background_tasks: Option<bool>,
     /// The provider can stop ONE live background task (a workflow run, a subagent, a background shell) and leave the rest
     /// running (the `/task/stop` command; Claude's `stop_task` control). Absent: the liveness banner's Stop, the whole
     /// fleet, is the only one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub supports_task_stop: Option<bool>,
     /// A subagent's approval takes the user's own words as its denial (Claude's deny `message`, OpenCode's reject
     /// `message`), so a message sent over it (a redirect, `TurnCommandBody.declineApprovals`) goes to the subagent that
     /// asked rather than being steered into the main agent, which never sees the subagent's question. Absent for Codex
     /// and Grok: their approval replies carry no text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub approval_feedback_to_subagents: Option<bool>,
     /// When a background task the parent launched ends while no turn runs, the provider starts a turn BY ITSELF to hand
     /// the agent its result (Claude, Grok, OpenCode). The host then holds such a completion as a pending wake
     /// (`ThreadHead.pendingWake`) until a turn starts. Absent for Codex: a collab child's result is read by the parent
     /// inside its own turn.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub wakes_on_background_completion: Option<bool>,
     /// A background shell or monitor the agent started outlives every end of its session the user did not ask for (a host
     /// stop, a restart, a crash): the CLI runs it in a process session of its own, which neither the CLI's exit nor the
@@ -682,10 +713,10 @@ pub struct AdapterCapabilities {
     /// stops it (Grok). A restart therefore never counts such work as stopped: it is not named to the agent as something
     /// to restart, and alone it never wakes the agent (host updates spec 2026-11-01 R2, R3). Absent: an end of the session
     /// ends its background shells too.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub background_shells_outlive_session: Option<bool>,
     /// The provider's goal surface (goals §4.5). Absent means none: no chip, no tab marker, no goal state (OpenCode).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub goals: Option<AdapterGoalSupport>,
 }
 
@@ -717,25 +748,28 @@ impl AdapterCapabilities {
 
 // --- Provider snapshot (§4.1, §4.6.1, §6.3) ---
 
-string_enum! {
+rt::string_enum! {
     /// [`ProviderAuth::status`].
-    ProviderAuthStatus {
+    #[derive(Default)]
+    pub enum ProviderAuthStatus {
         Authenticated = "authenticated",
         Unauthenticated = "unauthenticated",
+        #[default]
         Unknown = "unknown",
     }
 }
 
 /// Never a credential (§6.3).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAuth {
+    #[serde(default, deserialize_with = "lenient")]
     pub status: ProviderAuthStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub r#type: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
 }
 
@@ -751,12 +785,13 @@ impl ProviderAuth {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderModelAutoCompact {
     /// The id the limit is stored under: two rows that run the same model share it.
+    #[serde(default, deserialize_with = "lenient")]
     pub key: String,
     /// The most tokens the CLI lets the model fill, when the catalogue says.
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<i64>,
     /// What the CLI uses by itself, when the catalogue says.
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub default_tokens: Option<i64>,
 }
 
@@ -764,25 +799,28 @@ pub struct ProviderModelAutoCompact {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderModel {
+    #[serde(default, deserialize_with = "lenient")]
     pub slug: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub short_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub sub_provider: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub is_default: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub is_legacy: Option<bool>,
     /// `null` when the model has none.
+    #[serde(default, deserialize_with = "lenient")]
     pub capabilities: Option<ModelCapabilities>,
     /// The model's context window in tokens, when the provider's catalogue states one (OpenCode's `limit.context`, Grok's
     /// `totalContextTokens`). Absent means unknown; a handoff into the model then assumes
     /// `HANDOFF_FALLBACK_CONTEXT_WINDOW`.
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub context_window: Option<i64>,
     /// Set when this model's autocompact limit can be chosen (`AgentPrefs.autoCompactLimits`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub auto_compact: Option<ProviderModelAutoCompact>,
 }
 
@@ -790,6 +828,7 @@ pub struct ProviderModel {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SlashCommandInput {
+    #[serde(default, deserialize_with = "lenient")]
     pub hint: String,
 }
 
@@ -797,10 +836,11 @@ pub struct SlashCommandInput {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SlashCommand {
+    #[serde(default, deserialize_with = "lenient")]
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub input: Option<SlashCommandInput>,
 }
 
@@ -862,20 +902,23 @@ impl<'de> Deserialize<'de> for SkillScope {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Skill {
+    #[serde(default, deserialize_with = "lenient")]
     pub name: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub path: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub short_description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub scope: Option<SkillScope>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub user_invocation_only: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub user_invocable: Option<bool>,
 }
 
@@ -884,15 +927,21 @@ pub struct Skill {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceSnapshot {
+    #[serde(default, deserialize_with = "lenient")]
     pub cwd: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub checked_at: String,
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub slash_commands: Vec<SlashCommand>,
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub skills: Vec<Skill>,
 }
 
-string_enum! {
+rt::string_enum! {
     /// [`ProviderVersionAdvisory::status`].
-    ProviderVersionAdvisoryStatus {
+    #[derive(Default)]
+    pub enum ProviderVersionAdvisoryStatus {
+        #[default]
         Unknown = "unknown",
         Current = "current",
         BehindLatest = "behind_latest",
@@ -903,21 +952,30 @@ string_enum! {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderVersionAdvisory {
+    #[serde(default, deserialize_with = "lenient")]
     pub status: ProviderVersionAdvisoryStatus,
+    #[serde(default, deserialize_with = "lenient")]
     pub current_version: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     pub latest_version: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     pub update_command: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     pub can_update: bool,
+    #[serde(default, deserialize_with = "lenient")]
     pub checked_at: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     pub message: Option<String>,
 }
 
-string_enum! {
+rt::string_enum! {
     /// [`ProviderSnapshot::status`].
-    ProviderSnapshotStatus {
+    #[derive(Default)]
+    pub enum ProviderSnapshotStatus {
         Ready = "ready",
         Degraded = "degraded",
         Error = "error",
+        #[default]
         Unknown = "unknown",
     }
 }
@@ -930,27 +988,36 @@ pub struct ProviderSnapshot {
     /// Adapter id.
     pub id: AgentAdapterId,
     /// Registry ids served by this adapter.
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub ref_ids: Vec<String>,
+    #[serde(default, deserialize_with = "lenient")]
     pub installed: bool,
+    #[serde(default, deserialize_with = "lenient")]
     pub version: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     pub status: ProviderSnapshotStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     pub auth: ProviderAuth,
+    #[serde(default, deserialize_with = "lenient")]
     pub checked_at: String,
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub models: Vec<ProviderModel>,
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub slash_commands: Vec<SlashCommand>,
     /// Per-provider empty-state copy for the `/` menu, when an empty `slash_commands` is a **known gap** rather than a
     /// failed probe: Codex has no command-catalog RPC at all (§4.6.2). Absent means the generic empty state.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub command_catalog_note: Option<String>,
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub skills: Vec<Skill>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub workspace_snapshots: Option<Vec<WorkspaceSnapshot>>,
     /// Absent when the adapter has no notion of subscription usage.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub usage_limits: Option<ProviderUsageLimits>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub version_advisory: Option<ProviderVersionAdvisory>,
     /// The client cannot render without this (§6.3): plan-mode chip, "rewind to here", the meter's space.
     pub capabilities: AdapterCapabilities,

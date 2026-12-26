@@ -109,3 +109,23 @@ fn resolve_launch_model_is_the_one_choice_both_the_launch_and_the_reported_defau
     assert_eq!(resolve_launch_model(&models, Some("nope")), None);
     assert_eq!(resolve_launch_model(&[], None), None);
 }
+
+/// Not in the TS suite: `??` keeps an empty text where a truthiness spread leaves it out, and the current value's order.
+#[test]
+fn empty_texts_and_current_values() {
+    let model = ProviderModel { short_name: Some(String::new()), sub_provider: Some(String::new()), is_legacy: Some(true), ..old() };
+    assert_eq!(model_chip_label(Some(&model), None), "");
+    assert_eq!(model_picker_hint(&model), Some(""));
+    let view = provider_picker_view(PickerSnapshot { status: ProviderSnapshotStatus::Unknown, models: &[model] }, ProviderPickerViewOptions::default());
+    assert_eq!((view.models.len(), view.default_model.as_deref(), view.catalogue_loading), (0, Some("claude-3"), false), "judged over the whole catalogue");
+    let selection: ModelSelection = from_value(json!({ "model": "x", "options": [{ "id": "effort", "value": "low" }] })).unwrap();
+    assert_eq!(model_chip_label(None, Some(&selection)), "x");
+    assert_eq!(model_chip_label(None, None), "Model");
+    let opus = opus();
+    let effort = find_reasoning_descriptor(Some(&opus)).unwrap();
+    assert_eq!(current_option_value(Some(&selection), &effort.clone().into()), Some("low".into()));
+    assert_eq!(current_option_value(None, &effort.clone().into()), Some("high".into()));
+    assert_eq!(option_choice_label(effort, Some(&"low".into())).as_deref(), Some("Low"));
+    assert_eq!(option_choice_label(effort, Some(&"max".into())).as_deref(), Some("max"));
+    assert_eq!(option_choice_label(effort, Some(&true.into())), None);
+}

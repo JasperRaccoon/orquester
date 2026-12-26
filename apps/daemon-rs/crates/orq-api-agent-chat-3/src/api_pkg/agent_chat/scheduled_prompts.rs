@@ -12,7 +12,8 @@
 //! Every surface reads them off `SessionSummary.scheduledPrompts` (a light view without the full text or attachments); the
 //! full prompt comes back only from a cancel, so "Edit" can put it into the composer.
 
-use super::adapter_types::{InteractionMode, string_enum};
+use super::adapter_types::{InteractionMode, lenient_int, lenient_list};
+use rt::serde_ext::{lenient, lenient_vec};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::ops::{Deref, DerefMut};
@@ -24,10 +25,13 @@ pub const MAX_SCHEDULE_AHEAD_MS: i64 = 30 * 24 * 60 * 60_000;
 /// How many characters (UTF-16 units) of the text the summary's [`ScheduledPromptView::preview`] carries.
 pub const SCHEDULED_PROMPT_PREVIEW_CHARS: usize = 280;
 
-string_enum! {
-    /// Where a scheduled prompt stands. A prompt that was sent is gone from the list: it is the chat's message now.
-    ScheduledPromptState {
+rt::string_enum! {
+    /// Where a scheduled prompt stands. A prompt that was sent is gone from the list: it is the chat's message now. A state
+    /// that does not read is `scheduled`, as in the tab record's schema.
+    #[derive(Default)]
+    pub enum ScheduledPromptState {
         /// Armed, waiting for its time.
+        #[default]
         Scheduled = "scheduled",
         /// Its time came while the chat was busy (a turn, an approval, a question); it goes out once the chat is idle.
         Waiting = "waiting",
@@ -45,17 +49,18 @@ string_enum! {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledPromptTurn {
+    #[serde(default, deserialize_with = "lenient")]
     pub input: String,
     /// Each an [`AttachmentRef`](super::adapter_types::AttachmentRef), as written.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<Value>>,
     /// Each a [`ComposerContextRecord`](super::adapter_types::ComposerContextRecord), as written.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub context: Option<Vec<Value>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub interaction_mode: Option<InteractionMode>,
     /// A [`ModelSelection`](super::adapter_types::ModelSelection), as written.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub model_selection: Option<Value>,
 }
 
@@ -65,18 +70,22 @@ pub struct ScheduledPromptTurn {
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledPrompt {
     /// Minted by the client; a repeated create with the same id answers the one already there.
+    #[serde(default, deserialize_with = "lenient")]
     pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub created_at: String,
     /// When it goes out (ISO).
+    #[serde(default, deserialize_with = "lenient")]
     pub send_at: String,
     #[serde(flatten)]
     pub turn: ScheduledPromptTurn,
+    #[serde(default, deserialize_with = "lenient")]
     pub state: ScheduledPromptState,
     /// Why the last attempt failed (`failed` only).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// Attempts that reached the chat and were refused; each retry posts under a new command id.
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "lenient_int")]
     pub attempts: i64,
 }
 
@@ -97,15 +106,20 @@ impl DerefMut for ScheduledPrompt {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledPromptView {
+    #[serde(default, deserialize_with = "lenient")]
     pub id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub created_at: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub send_at: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub state: ScheduledPromptState,
     /// The start of the text, at most [`SCHEDULED_PROMPT_PREVIEW_CHARS`] characters.
+    #[serde(default, deserialize_with = "lenient")]
     pub preview: String,
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "lenient_int")]
     pub attachment_count: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
@@ -136,6 +150,7 @@ impl DerefMut for ScheduledPromptCreateRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledPromptsResponse {
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub scheduled_prompts: Vec<ScheduledPromptView>,
 }
 

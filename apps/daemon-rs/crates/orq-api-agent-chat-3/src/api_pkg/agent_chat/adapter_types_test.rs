@@ -1,6 +1,7 @@
-//! No TS test file covers these shapes alone; these pin what the Rust types add: decoding by `type`, and the JSON kept as written.
+//! No TS test file covers these shapes alone; these pin what the Rust types add: decoding by `type`, the JSON kept as written, and an odd field
+//! read as absent.
 use super::*;
-use crate::api_pkg::agent_chat::scheduled_prompts::ScheduledPrompt;
+use crate::api_pkg::agent_chat::scheduled_prompts::{ScheduledPrompt, ScheduledPromptState, ScheduledPromptView, scheduled_prompt_view};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
@@ -81,6 +82,76 @@ fn a_scheduled_prompt_keeps_its_nested_parts() {
         "interactionMode": "plan", "modelSelection": { "model": "m", "options": "bad" }, "state": "failed", "error": "e", "attempts": 2
     }));
     assert_eq!((prompt.input.as_str(), prompt.interaction_mode, prompt.attempts), ("hi", Some(InteractionMode::Plan), 2));
+}
+
+fn read<T: DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+/// TS only casts a thread's log and head: an odd part of a selection, an attachment or a chip costs itself, not the record around it.
+#[test]
+fn an_odd_field_does_not_lose_what_a_thread_recorded() {
+    let selection: ModelSelection = read(json!({ "instanceId": 5, "model": "m", "options": [{ "id": "effort", "value": "high" }, { "id": "x", "value": 3 }, null] }));
+    assert_eq!(rt::json::stringify(&selection), r#"{"model":"m","options":[{"id":"effort","value":"high"}]}"#);
+    assert_eq!(read::<ModelSelection>(json!({ "model": "m", "options": "bad" })).options, None);
+    assert_eq!(read::<ModelSelection>(json!({})).model, "");
+    // An image without its size stays an image to whoever asks for the type, and nothing is made up for it.
+    let partial = round_trip::<AttachmentRef>(json!({ "type": "image", "id": "a", "name": "n" }));
+    assert_eq!((partial.attachment_type(), partial.size_bytes()), ("image", None));
+    let odd: AttachmentRef = read(json!({ "type": "file", "id": "b", "name": "n", "mimeType": null, "sizeBytes": 1.0, "path": 4 }));
+    assert_eq!(odd, AttachmentRef::file("b", "n", None, 1));
+    let odd: AttachmentRef = read(json!({ "type": "file", "id": "b", "sizeBytes": "big" }));
+    assert_eq!((odd.attachment_type(), odd.id(), odd.name(), odd.size_bytes()), ("file", "b", "", None));
+    assert_eq!(read::<AttachmentRef>(json!({ "id": "c", "name": "n" })), AttachmentRef::unknown("c", "n", None, None));
+    let chip: ComposerContextRecord = read(json!({ "kind": "file", "label": "a.ts", "ref": { "path": "/a.ts" } }));
+    assert_eq!((chip.kind.as_str(), chip.r#ref), ("file", None));
+}
+
+/// The provider snapshot cache outlives the build that wrote it: a row keeps every field that reads.
+#[test]
+fn an_odd_field_does_not_lose_a_cached_provider_snapshot() {
+    let snapshot: ProviderSnapshot = read(json!({
+        "id": "codex", "refIds": ["codex", 1], "installed": true, "status": "sleepy", "checkedAt": "c",
+        "models": [
+            { "slug": "m", "name": "M", "isDefault": "yes", "contextWindow": 1.5, "autoCompact": { "key": "m", "maxTokens": "all" },
+              "capabilities": { "optionDescriptors": [{ "id": "tier", "type": "slider" }, { "id": "effort", "type": "select", "options": [{ "id": "low" }] }] } },
+            "bad"
+        ],
+        "skills": [{ "name": "s", "scope": "team" }],
+        "slashCommands": [{ "name": "compact", "input": "none" }],
+        "versionAdvisory": { "status": "ahead", "canUpdate": true },
+        "capabilities": {
+            "compaction": { "type": "native" }, "showPlanModeToggle": true, "supportsTaskStop": "yes",
+            "goals": { "command": "host", "actions": ["teleport", "pause"], "continuesAcrossTurns": true }
+        }
+    }));
+    assert_eq!((snapshot.ref_ids.as_slice(), snapshot.version, snapshot.status), (&["codex".to_owned()][..], None, ProviderSnapshotStatus::Unknown));
+    assert_eq!(snapshot.auth, ProviderAuth::new(ProviderAuthStatus::Unknown));
+    let [model] = snapshot.models.as_slice() else { panic!("{:?}", snapshot.models) };
+    assert_eq!((model.is_default, model.context_window), (None, None));
+    assert_eq!(model.auto_compact, Some(ProviderModelAutoCompact { key: "m".into(), ..Default::default() }));
+    let descriptors = model.capabilities.as_ref().unwrap().option_descriptors.as_ref().unwrap();
+    assert_eq!(descriptors.iter().map(ProviderOptionDescriptor::id).collect::<Vec<_>>(), ["effort"]);
+    assert_eq!(snapshot.skills[0].scope, Some(SkillScope::Other("team".into())));
+    assert_eq!(snapshot.slash_commands[0], SlashCommand { name: "compact".into(), ..Default::default() });
+    assert_eq!(snapshot.version_advisory.map(|advisory| (advisory.status, advisory.can_update)), Some((ProviderVersionAdvisoryStatus::Unknown, true)));
+    let capabilities = snapshot.capabilities;
+    assert_eq!((capabilities.session_model_switch, capabilities.supports_task_stop), (SessionModelSwitch::Unsupported, None));
+    assert_eq!(capabilities.goals.unwrap().actions.as_ref(), [GoalAction::Pause], "an unknown action is dropped, not the block");
+}
+
+/// The view cuts the text by UTF-16 units and leaves an absent error out; a row another build wrote keeps its place.
+#[test]
+fn a_scheduled_prompt_view_is_light_and_reads_back_tolerantly() {
+    let prompt: ScheduledPrompt = read(json!({
+        "id": "p", "createdAt": "c", "sendAt": "s", "input": format!("{}xyz", "\u{e9}".repeat(279)), "attachments": [{}, {}], "state": "waiting"
+    }));
+    let view = scheduled_prompt_view(&prompt);
+    assert_eq!(view.preview, format!("{}x", "\u{e9}".repeat(279)));
+    let written = rt::json::to_value(&view);
+    assert_eq!((view.attachment_count, written.get("error")), (2, None));
+    let view: ScheduledPromptView = read(json!({ "id": "p", "sendAt": "s", "state": "parked", "attachmentCount": null, "error": 3 }));
+    assert_eq!((view.id.as_str(), view.state, view.attachment_count, view.error), ("p", ScheduledPromptState::Scheduled, 0, None));
 }
 
 #[test]
