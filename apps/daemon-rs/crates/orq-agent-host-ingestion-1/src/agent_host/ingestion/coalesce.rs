@@ -161,7 +161,7 @@ fn slim_activity(activity: &Rc<ThreadActivityItem>) -> Rc<ThreadActivityItem> {
             status: activity.status,
             created_at: activity.created_at.clone(),
             updated_at: activity.updated_at.clone(),
-            extra: activity.extra.clone(),
+            origin: activity.origin.clone(),
         }),
     }
 }
@@ -177,7 +177,7 @@ pub fn slim_activity_event(event: &DomainEvent) -> Cow<'_, DomainEvent> {
     if Rc::ptr_eq(&slimmed, &payload.activity) {
         return Cow::Borrowed(event);
     }
-    Cow::Owned(DomainEvent::new(event.base.clone(), ThreadActivityAppendedPayload { activity: slimmed }))
+    Cow::Owned(DomainEvent::new(event.base.clone(), ThreadActivityAppendedPayload { activity: slimmed, origin: payload.origin.clone() }))
 }
 
 /// The §5.6 read projection: the two snapshot-time drops, then slimming. Slimming is last because the drops match on `toolUseId`,

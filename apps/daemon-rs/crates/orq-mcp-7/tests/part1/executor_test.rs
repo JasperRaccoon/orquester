@@ -478,7 +478,7 @@ async fn boundary_cards() {
 }
 
 fn caused_by(exchange_id: &str, hop: i64) -> Option<CausedBy> {
-    Some(CausedBy { thread_id: "me".into(), exchange_id: exchange_id.into(), hop })
+    Some(CausedBy { thread_id: "me".into(), exchange_id: exchange_id.into(), hop, origin: rt::Origin::new() })
 }
 fn in_exchange(who: ThreadCaller, id: &str, hop: i64) -> ThreadCaller {
     ThreadCaller { exchange: Some(CallerExchange { id: id.into(), hop }), ..who }

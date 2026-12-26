@@ -67,7 +67,7 @@ fn parse_option(option: &Value, field: &str) -> ValidationResult<ProviderOptionS
         Some(Value::Bool(value)) => ProviderOptionSelectionValue::Boolean(*value),
         _ => return Err(invalid_command(format!("{field}.options[].value must be a string or a boolean."))),
     };
-    Ok(ProviderOptionSelection { id: id.to_owned(), value })
+    Ok(ProviderOptionSelection { id: id.to_owned(), value, origin: rt::Origin::new() })
 }
 
 /// `field` names the value in the refusal; default `modelSelection`.
@@ -84,7 +84,7 @@ pub fn parse_model_selection(value: Option<&Value>, field: Option<&str>) -> Vali
         Some(Value::Array(options)) => Some(options.iter().map(|option| parse_option(option, field)).collect::<ValidationResult<Vec<_>>>()?),
         Some(_) => return Err(invalid_command(format!("{field}.options must be an array."))),
     };
-    Ok(ModelSelection { instance_id: value.get("instanceId").and_then(Value::as_str).map(str::to_owned), model: model.to_owned(), options })
+    Ok(ModelSelection { instance_id: value.get("instanceId").and_then(Value::as_str).map(str::to_owned), model: model.to_owned(), options, origin: rt::Origin::new() })
 }
 
 /// One flat string, trimmed, ≤ `MAX_TURN_INPUT_CHARS` (§4.1). With `allow_empty` (TS default false) an absent one is `""`.
@@ -181,7 +181,7 @@ pub fn parse_composer_context(value: Option<&Value>) -> ValidationResult<Option<
         let (Some(kind), Some(label)) = (string("kind"), string("label")) else {
             return Err(invalid_command(format!("context[{index}] must carry a kind and a label.")));
         };
-        Ok(ComposerContextRecord { kind, label, r#ref: string("ref") })
+        Ok(ComposerContextRecord { kind, label, r#ref: string("ref"), origin: rt::Origin::new() })
     });
     records.collect::<ValidationResult<Vec<_>>>().map(Some)
 }

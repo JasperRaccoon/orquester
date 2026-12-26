@@ -286,7 +286,6 @@ pub type SessionProfileHookView = HookView;
 pub struct SessionProfileItem {
     /// Stable, minted by the daemon at create; never changes (a rename keeps it).
     pub id: String,
-    pub kind: SessionProfileItemKind,
     /// Skill / command / MCP server name as the agent will see it; a plugin's name; a hook's label.
     pub name: String,
     pub enabled: bool,
@@ -302,6 +301,7 @@ pub struct SessionProfileItem {
     pub created_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
+    pub kind: SessionProfileItemKind,
     /// `kind: "mcp"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mcp: Option<McpServerView>,

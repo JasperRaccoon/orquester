@@ -215,7 +215,7 @@ pub fn chat_with(input: ChatSessionCreateInput) -> Rc<ChatSessionManager> {
 }
 
 pub fn turn_of(id: &str, state: TurnState) -> Option<Option<LatestTurnSummary>> {
-    Some(Some(LatestTurnSummary { turn_id: Some(id.into()), state, started_at: None, completed_at: None }))
+    Some(Some(LatestTurnSummary { turn_id: Some(id.into()), state, started_at: None, completed_at: None, origin: rt::Origin::new() }))
 }
 
 /// A tab with nothing going on.

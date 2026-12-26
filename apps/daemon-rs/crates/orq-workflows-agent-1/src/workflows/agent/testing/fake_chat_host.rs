@@ -893,6 +893,7 @@ impl FakeChatHost {
                         response_mode,
                         dismissible: response_mode == Some(UserInputResponseMode::Message),
                         turn_id: Some(turn()),
+                        origin: rt::Origin::new(),
                     });
                     self.push_activity(s, "user-input.requested", "Question", payload, turn(), ThreadActivityTone::Info, None);
                     self.publish(s);
@@ -910,6 +911,7 @@ impl FakeChatHost {
                         app_name: None,
                         tool_use_id: None,
                         options: None,
+                        origin: rt::Origin::new(),
                     });
                     let payload = json!({ "requestId": request_id });
                     self.push_activity(s, "approval.requested", "Approval requested", payload, turn(), ThreadActivityTone::Approval, None);
@@ -1120,6 +1122,7 @@ impl FakeChatHost {
                     state: last.state,
                     started_at: last.started_at.clone(),
                     completed_at: last.completed_at.clone(),
+                    origin: rt::Origin::new(),
                 })),
                 chat_session_status: Some(s.status),
                 goal: Some(None),
@@ -1142,7 +1145,7 @@ impl FakeChatHost {
                 ref_id: s.ref_id.clone(),
                 account_id: if system { String::new() } else { s.account_id.clone() },
                 home: if system { AccountHomeKind::System } else { AccountHomeKind::Account },
-                model_selection: ModelSelection { instance_id: None, model: s.model.clone(), options: Some(s.options.clone()) },
+                model_selection: ModelSelection { instance_id: None, model: s.model.clone(), options: Some(s.options.clone()), origin: rt::Origin::new() },
                 runtime_mode: s.runtime_mode,
                 session: ThreadSessionState {
                     active_turn_id: s.active_turn_id.clone(),
@@ -1163,11 +1166,12 @@ impl FakeChatHost {
                 profile_id: None,
                 created_at: s.created_at.clone(),
                 updated_at: self.now(),
+                origin: rt::Origin::new(),
             },
             items: s.items.clone(),
             turns: s.turns.clone(),
             checkpoints: Vec::new(),
-            pending: PendingRequests { approvals: s.approvals.clone(), user_inputs: s.user_inputs.clone() },
+            pending: PendingRequests { approvals: s.approvals.clone(), user_inputs: s.user_inputs.clone(), origin: rt::Origin::new() },
             roster: Vec::new(),
             seq: s.seq,
             history: None,
@@ -1175,6 +1179,7 @@ impl FakeChatHost {
             answered_approvals: None,
             answered_questions: None,
             omitted_agent_ids: None,
+            origin: rt::Origin::new(),
         }
     }
 

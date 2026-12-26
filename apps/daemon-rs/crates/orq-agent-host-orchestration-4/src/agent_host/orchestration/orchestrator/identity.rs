@@ -168,7 +168,7 @@ impl Core {
                 status: None,
             });
             let options = EventBuilderOptions { occurred_at: Some(occurred_at.clone()), ..Default::default() };
-            self.build_event.build(&runtime.id, ThreadActivityAppendedPayload { activity: Rc::new(activity) }, options)
+            self.build_event.build(&runtime.id, ThreadActivityAppendedPayload { activity: Rc::new(activity), origin: rt::Origin::new() }, options)
         };
         let meta = ThreadMetaUpdatedPayload {
             account_id: account_changed.then(|| account_id.clone()),
@@ -269,7 +269,7 @@ impl Core {
                     status: None,
                 });
                 let options = EventBuilderOptions { occurred_at: Some(occurred_at), ..Default::default() };
-                let event = core.build_event.build(&runtime.id, ThreadActivityAppendedPayload { activity: Rc::new(activity) }, options);
+                let event = core.build_event.build(&runtime.id, ThreadActivityAppendedPayload { activity: Rc::new(activity), origin: rt::Origin::new() }, options);
                 let result = core.commit(&runtime, vec![event], Some(accepted(&command_id))).await?;
                 Ok(CommandReceiptResponse { seq: result.seq })
             };
@@ -292,7 +292,7 @@ impl Core {
         runtime.effects.run(move || async move { core.stop_session_internal(&on).await }).await?;
         if let Some(head) = head {
             // One last frame for anything still watching this thread, before the log it would replay from stops existing.
-            let deleted = ThreadDeletedPayload { deleted_at: self.clock.now_iso() };
+            let deleted = ThreadDeletedPayload { deleted_at: self.clock.now_iso(), origin: rt::Origin::new() };
             let _ = self.append(&runtime, vec![self.build_event.build(thread_id, deleted, EventBuilderOptions::default())]).await;
             // The store also calls `delete_thread_refs` through its own hook before it removes the directory (a failure there aborts the delete). Doing it
             // here too keeps the cascade honest for any store that has no hook wired; deleting refs under a prefix is idempotent.

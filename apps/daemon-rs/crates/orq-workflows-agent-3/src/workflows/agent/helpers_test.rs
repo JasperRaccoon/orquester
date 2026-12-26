@@ -77,6 +77,7 @@ fn the_baseline_takes_the_threads_latest_turn() {
         state,
         started_at: Some(started_at),
         completed_at,
+        origin: rt::Origin::new(),
     };
     let s = snap(vec![], vec![turn("t5", "completed")]);
     let mut summary = SessionSummary::default();

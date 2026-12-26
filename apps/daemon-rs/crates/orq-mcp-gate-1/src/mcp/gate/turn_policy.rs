@@ -111,7 +111,7 @@ pub fn exchange_of_turn(turn: Option<&Turn>) -> Option<CallerExchange> {
 /// its running turn is user-authored (`exchange` is `None`). The hop counts every caused turn whatever the reply mode.
 pub fn caused_by_for(caller_thread_id: &str, exchange: Option<&CallerExchange>, new_exchange_id: &str) -> CausedBy {
     let running =
-        exchange.map(|exchange| CausedBy { thread_id: caller_thread_id.to_owned(), exchange_id: exchange.id.clone(), hop: exchange.hop });
+        exchange.map(|exchange| CausedBy { thread_id: caller_thread_id.to_owned(), exchange_id: exchange.id.clone(), hop: exchange.hop, origin: rt::Origin::new() });
     next_caused_by(caller_thread_id, running.as_ref(), new_exchange_id)
 }
 

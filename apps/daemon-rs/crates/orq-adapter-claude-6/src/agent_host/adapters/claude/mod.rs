@@ -294,7 +294,10 @@ impl ClaudeAdapter {
 
     fn with_workspaces(&self, base: ProviderSnapshot) -> ProviderSnapshot {
         let overlays = self.workspace_snapshots.borrow();
-        if overlays.is_empty() { base } else { ProviderSnapshot { workspace_snapshots: Some(overlays.clone()), ..base } }
+        if overlays.is_empty() {
+            return base;
+        }
+        ProviderSnapshot { workspace_snapshots: Some(overlays.clone()), origin: base.origin.then("workspaceSnapshots"), ..base }
     }
 
     fn models(&self) -> Vec<ProviderModel> {

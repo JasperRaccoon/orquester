@@ -95,6 +95,7 @@ impl TestLog {
                     command_id: None,
                     causation_event_id: None,
                     metadata: DomainEventMetadata::default(),
+                    origin: rt::Origin::new(),
                 },
                 body: draft.body,
             });
@@ -203,11 +204,13 @@ pub fn created_in(project_path: &str, title: &str) -> Draft {
             instance_id: None,
             model: "sonnet".to_owned(),
             options: None,
+            origin: rt::Origin::new(),
         },
         runtime_mode: RuntimeMode::ApprovalRequired,
         lineage: None,
         profile_id: None,
         profile_revision: None,
+        origin: rt::Origin::new(),
     })
 }
 
@@ -255,6 +258,7 @@ pub fn replayed_turn(message_id: &str, turn_id: &str, completed_at: &str) -> Dra
             token_usage: None,
             completed_at: completed_at.to_owned(),
             assistant_message_id: None,
+            origin: rt::Origin::new(),
         }),
         ..ThreadTurnStartRequestedPayload::new(Some(turn_id.to_owned()), message_id, InteractionMode::Default)
     })
@@ -271,6 +275,7 @@ pub fn session(status: ThreadSessionStatus, active_turn_id: Option<&str>, settle
             turn_id: turn_id.to_owned(),
             ..ThreadSessionSetTurn::default()
         }),
+        origin: rt::Origin::new(),
     })
 }
 
@@ -309,7 +314,7 @@ pub fn activity(id: &str, activity_kind: &str, input: ActivityInput) -> Draft {
     }
     row.turn_id = turn_id;
     row.agent_id = agent_id;
-    Draft::new(ThreadActivityAppendedPayload { activity: Rc::new(row) })
+    Draft::new(ThreadActivityAppendedPayload { activity: Rc::new(row), origin: rt::Origin::new() })
 }
 
 /// A `context-compaction` row; TS's default state is `compacted`.
@@ -377,17 +382,18 @@ pub fn checkpoint(turn_id: &str, turn_count: i64) -> Draft {
         files: Vec::new(),
         assistant_message_id: None,
         completed_at: stamp_at(0),
+        origin: rt::Origin::new(),
     })
 }
 
 /// `thread.reverted`.
 pub fn reverted(turn_count: i64) -> Draft {
-    Draft::new(ThreadRevertedPayload { turn_count })
+    Draft::new(ThreadRevertedPayload { turn_count, origin: rt::Origin::new() })
 }
 
 /// `thread.deleted`.
 pub fn deleted() -> Draft {
-    Draft::new(ThreadDeletedPayload { deleted_at: stamp_at(0) })
+    Draft::new(ThreadDeletedPayload { deleted_at: stamp_at(0), origin: rt::Origin::new() })
 }
 
 /// What [`live_turn`] writes: `u<n>`, `a<n>`, `t<n>`.

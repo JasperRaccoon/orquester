@@ -80,7 +80,7 @@ fn refusal_of(cut: Result<ResolvedForkCut<'_>, ForkRefusal>) -> String {
     }
 }
 fn fork_point(message_id: &str, turn_id: &str) -> Option<ThreadForkPoint> {
-    Some(ThreadForkPoint { message_id: message_id.into(), turn_id: turn_id.into() })
+    Some(ThreadForkPoint { message_id: message_id.into(), turn_id: turn_id.into(), origin: rt::Origin::new() })
 }
 
 /// "keeps every turn through an assistant message's own"

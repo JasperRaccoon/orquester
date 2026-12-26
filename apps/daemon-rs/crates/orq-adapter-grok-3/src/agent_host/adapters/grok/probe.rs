@@ -49,6 +49,7 @@ pub static COMPACT_SLASH_COMMAND: LazyLock<SlashCommand> = LazyLock::new(|| Slas
     name: "compact".to_owned(),
     description: Some("Summarize the conversation and reduce context usage".to_owned()),
     input: None,
+    origin: rt::Origin::new(),
 });
 
 /// The bundled fallback catalog for the §3.2 pending snapshot, so a never-probed Grok row is still launchable: the catalogue the newest
@@ -248,9 +249,9 @@ pub fn models_from_initialize(initialize: &InitializeResponse) -> Vec<ProviderMo
             context_window,
             auto_compact: context_window.map(|window| {
                 let GrokAutoCompactRange { max_tokens, default_tokens } = grok_auto_compact_range(window);
-                ProviderModelAutoCompact { key: slug.to_owned(), max_tokens: Some(max_tokens), default_tokens: Some(default_tokens) }
+                ProviderModelAutoCompact { key: slug.to_owned(), max_tokens: Some(max_tokens), default_tokens: Some(default_tokens), origin: rt::Origin::new() }
             }),
-            capabilities: meta.and_then(effort_descriptors).map(|descriptor| ModelCapabilities { option_descriptors: Some(vec![descriptor]) }),
+            capabilities: meta.and_then(effort_descriptors).map(|descriptor| ModelCapabilities { option_descriptors: Some(vec![descriptor]), origin: rt::Origin::new() }),
             ..Default::default()
         };
         models.insert(slug.to_owned(), row);
@@ -277,6 +278,7 @@ fn effort_descriptors(meta: &Map<String, Value>) -> Option<ProviderOptionDescrip
             label: non_blank(trimmed(effort, "label")).unwrap_or_else(|| id.to_owned()),
             description: non_blank(trimmed(effort, "description")),
             is_default: (effort.get("default") == TRUE || effort.get("isDefault") == TRUE).then_some(true),
+            origin: rt::Origin::new(),
         });
     }
     if options.is_empty() {
@@ -301,7 +303,8 @@ fn slash_commands_from_initialize(initialize: &InitializeResponse) -> Vec<SlashC
         let entry = SlashCommand {
             name: name.to_owned(),
             description: non_blank(trimmed(command, "description")),
-            input: hint.map(|hint| SlashCommandInput { hint: hint.to_owned() }),
+            input: hint.map(|hint| SlashCommandInput { hint: hint.to_owned(), origin: rt::Origin::new() }),
+            origin: rt::Origin::new(),
         };
         by_name.insert(name.to_owned(), entry);
     }
@@ -333,6 +336,7 @@ pub fn parse_grok_inspect_skills(stdout: &str) -> Option<Vec<Skill>> {
             user_invocable: hidden.then_some(false),
             scope: source.and_then(|source| json::non_empty(Some(trimmed(source, "type")))).map(SkillScope::from),
             description: non_blank(trimmed(record, "description")),
+            origin: rt::Origin::ordered(&["name", "path", "enabled", "userInvocable", "scope", "description"]),
             ..Default::default()
         };
         by_name.insert(name.to_owned(), skill);

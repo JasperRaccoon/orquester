@@ -590,7 +590,7 @@ impl OpenCodeAdapter {
         let inventory = load_open_code_inventory(&server.client(&cwd, None)).await;
         let (slash_commands, skills) = self.merge_inventory(&inventory, previous.as_ref());
         let workspace =
-            WorkspaceSnapshot { cwd: cwd.clone(), checked_at: checked_at.clone(), slash_commands: slash_commands.clone(), skills: skills.clone() };
+            WorkspaceSnapshot { cwd: cwd.clone(), checked_at: checked_at.clone(), slash_commands: slash_commands.clone(), skills: skills.clone(), origin: rt::Origin::new() };
         let workspace_snapshots = {
             let mut overlays = self.workspace_snapshots.borrow_mut();
             overlays.shift_remove(&cwd);

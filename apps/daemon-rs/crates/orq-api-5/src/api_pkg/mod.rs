@@ -224,8 +224,8 @@ pub struct ProjectSummary {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RecentProjectSummary {
-    pub name: String,
     pub workspace: String,
+    pub name: String,
     pub path: String,
     /// ISO timestamp of the most recent interaction.
     pub last_interacted_at: String,
@@ -972,14 +972,14 @@ pub struct GitCommitDetail {
 pub struct GitBranch {
     pub name: String,
     pub current: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub upstream: Option<String>,
     /// Commits this branch has that its upstream doesn't (0 when no upstream).
     #[serde(with = "rt::serde_ext::int")]
     pub ahead: i64,
     /// Commits its upstream has that this branch doesn't (0 when no upstream).
     #[serde(with = "rt::serde_ext::int")]
     pub behind: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1919,17 +1919,14 @@ pub struct RegistryEntry {
     /// Extra environment variables set on the session process when launched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub env: Option<IndexMap<String, String>>,
-    /// True only when a candidate bin resolved.
-    pub enabled: bool,
     /// Absolute path of the resolved bin, when found.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved_bin: Option<String>,
+    /// True only when a candidate bin resolved.
+    pub enabled: bool,
     /// Flag to print a version (agents only), e.g. "--version".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version_flag: Option<String>,
-    /// Installed version, detected by running the version flag at startup (cached).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
     /// Shell command to install the bin (agents only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub install_cmd: Option<String>,
@@ -1938,13 +1935,16 @@ pub struct RegistryEntry {
     pub update_cmd: Option<String>,
     /// Live install/update status (daemon-managed, streamed over events).
     pub install_state: RegistryInstallState,
-    /// Captured output when `installState === "error"`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub install_error: Option<String>,
     /// Agent-chat adapter this entry opens a chat tab with (chat design spec §5.3), mirrored from the static catalog. **An
     /// agent row without `chat` cannot open a chat tab**: that is the whole gate the launch flow reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<RegistryEntryChat>,
+    /// Installed version, detected by running the version flag at startup (cached).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Captured output when `installState === "error"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -2041,7 +2041,7 @@ pub struct AgentConversationSummary {
 }
 
 rt::string_enum! {
-    pub enum AgentConversationHome { System = "system", Account = "account" }
+    pub enum AgentConversationHome { System = "system", Account = "account", ..Unknown }
 }
 default_is!(AgentConversationHome::System);
 
@@ -2328,31 +2328,20 @@ pub struct SessionSummary {
     #[serde(with = "rt::serde_ext::int")]
     pub rows: i64,
     pub status: SessionStatus,
-    #[serde(with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<i64>,
     /// Per-project tab sort key (ascending); assigned by the daemon.
     #[serde(with = "rt::serde_ext::int")]
     pub order: i64,
     pub created_at: String,
-    /// Live activity snapshot; absent in persisted indexes and for exited sessions.
+    #[serde(with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i64>,
+    /// boxes: the box this terminal's shell runs in (Ephemeral AI VMs spec §8.8); absent = this host.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub activity: Option<SessionActivity>,
+    pub box_id: Option<String>,
     /// Chat design spec §5.2 migration: a `kind: "agent"` tab reattached from a record written before agent tabs became chat
     /// tabs. It keeps working as a terminal until the user closes it and the UI tags it "legacy terminal". Set only by
     /// `reattach()`; a fresh agent launch can no longer produce one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_agent_terminal: Option<bool>,
-    /// boxes: the box this terminal's shell runs in (Ephemeral AI VMs spec §8.8); absent = this host.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub box_id: Option<String>,
-    // agent chat (kind "agent-chat") The seven derived fields of the chat design spec §6.4 / §7.1 (and the goals spec §4.7
-    // for `goal`), so the tab strip, Attention Center, command palette and push gate render a chat tab's status without
-    // opening a thread stream. This list is the contract those surfaces read; no surface may invent a name for one of them.
-    // Absent for every other kind and for persisted records.
-
-    /// A tool/command approval is open and needs a decision.
-    #[serde(flatten)]
-    pub chat: AgentChatSessionSummaryFields,
     /// Set when Orquester itself started this session: an automated workflow run (workflows spec §5.10: the tab shows a
     /// Workflow chip linking to the run, and the workflow tab sweeper may close it) or the Knowledge Graph plugin's indexer
     /// (a worker chat, never shown in the sidebar). Narrow on `owner.kind`; a client must ignore a kind it does not know.
@@ -2362,10 +2351,6 @@ pub struct SessionSummary {
     /// record; a parent's children are the tabs naming it here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lineage: Option<ThreadLineage>,
-    /// Agent-chat tabs only, never persisted: the merges this tab sent that its parent has not taken yet, and those addressed
-    /// to it (spec 2026-10-14 §6). Absent when there are none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pending_merges: Option<Vec<PendingMergeBack>>,
     /// Agent-chat tabs only: the agent host has not created this tab's thread yet: its create or fork is in flight, or a
     /// fork's answer was lost and the daemon has not reconciled it. A client shows such a tab as starting, never as a chat
     /// that no longer exists, even when its stream answers `THREAD_NOT_FOUND`. Cleared with an explicit `false` in a
@@ -2399,6 +2384,21 @@ pub struct SessionSummary {
     /// none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scheduled_prompts: Option<Vec<ScheduledPromptView>>,
+    // agent chat (kind "agent-chat") The seven derived fields of the chat design spec §6.4 / §7.1 (and the goals spec §4.7
+    // for `goal`), so the tab strip, Attention Center, command palette and push gate render a chat tab's status without
+    // opening a thread stream. This list is the contract those surfaces read; no surface may invent a name for one of them.
+    // Absent for every other kind and for persisted records.
+
+    /// A tool/command approval is open and needs a decision.
+    #[serde(flatten)]
+    pub chat: AgentChatSessionSummaryFields,
+    /// Live activity snapshot; absent in persisted indexes and for exited sessions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<SessionActivity>,
+    /// Agent-chat tabs only, never persisted: the merges this tab sent that its parent has not taken yet, and those addressed
+    /// to it (spec 2026-10-14 §6). Absent when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_merges: Option<Vec<PendingMergeBack>>,
 }
 extends!(SessionSummary.chat: AgentChatSessionSummaryFields);
 
@@ -3001,22 +3001,22 @@ pub struct SystemProcessInfo {
     /// process or after a long gap between scans.
     #[serde(with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub cpu_percent: Option<Option<f64>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<SystemProcessState>,
-    #[serde(with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
-    pub threads: Option<i64>,
-    /// Owner's user name, or the numeric uid when /etc/passwd does not name it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub user: Option<String>,
-    /// Epoch milliseconds.
-    #[serde(with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
-    pub started_at: Option<i64>,
     /// Block I/O bytes/s since the previous scan. Null when not measurable: the kernel only exposes /proc/<pid>/io to the
     /// process owner, and the first scan has nothing to subtract from.
     #[serde(with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub disk_read_bps: Option<Option<f64>>,
     #[serde(with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub disk_write_bps: Option<Option<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<SystemProcessState>,
+    #[serde(with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
+    pub threads: Option<i64>,
+    /// Epoch milliseconds.
+    #[serde(with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<i64>,
+    /// Owner's user name, or the numeric uid when /etc/passwd does not name it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
 }
 
 rt::string_enum! {
@@ -3045,9 +3045,9 @@ pub struct SystemProcessesResponse {
 #[serde(rename_all = "camelCase", default)]
 pub struct SystemProcessDetailsResponse {
     pub supported: bool,
+    pub found: bool,
     #[serde(with = "rt::serde_ext::int")]
     pub pid: i64,
-    pub found: bool,
     /// Epoch milliseconds, so a client can tell the process it asked about from one that was handed the same pid since. Null
     /// when unreadable.
     #[serde(with = "rt::serde_ext::int_opt")]

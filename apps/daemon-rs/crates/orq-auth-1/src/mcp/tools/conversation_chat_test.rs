@@ -697,7 +697,7 @@ async fn an_external_wait_queues_behind_a_working_session() {
     // The peer's tab, its latest turn completed.
     let settled = |turn_id: &str, from: i64| {
         let latest =
-            LatestTurnSummary { turn_id: Some(turn_id.into()), state: TurnState::Completed, started_at: Some(stamp(from)), completed_at: Some(stamp(from + 1)) };
+            LatestTurnSummary { turn_id: Some(turn_id.into()), state: TurnState::Completed, started_at: Some(stamp(from)), completed_at: Some(stamp(from + 1)), origin: rt::Origin::new() };
         for session in r.sessions.borrow_mut().iter_mut().filter(|session| session.id == "peer") {
             session.chat.latest_turn = Some(Some(latest.clone()));
         }

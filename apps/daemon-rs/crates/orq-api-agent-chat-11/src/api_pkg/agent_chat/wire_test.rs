@@ -109,7 +109,7 @@ fn an_odd_summary_field_costs_only_itself() {
         "delegateView": { "model": 3, "preview": { "kind": "result", "text": "done", "at": "now" } },
     }));
     assert_eq!((tab.has_pending_approvals, tab.has_pending_user_input), (None, Some(true)));
-    assert_eq!((tab.background_liveness, tab.chat_session_status, tab.lineage, tab.workflow_owned), (None, None, None, None));
+    assert_eq!((tab.background_liveness, tab.chat_session_status, tab.lineage, tab.workflow_owned), (None, Some(ThreadSessionStatus::Unknown("napping")), None, None));
     assert_eq!(tab.latest_turn.as_ref().unwrap().as_ref().unwrap().turn_id.as_deref(), Some("t1"));
     assert!(!tab.goal.as_ref().unwrap().as_ref().unwrap().continuing);
     assert_eq!(tab.pending_merges.as_ref().unwrap().len(), 1);

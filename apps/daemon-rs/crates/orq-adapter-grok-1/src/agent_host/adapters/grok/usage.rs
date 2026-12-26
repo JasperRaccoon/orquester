@@ -62,6 +62,7 @@ pub fn turn_token_usage(usage: Option<&XaiUsage>, has_subagents: bool) -> TurnTo
     };
     // TS's `partial` is for a total that is no finite number; an `XaiUsage` always has both.
     let mut turn = TurnTokenUsage::complete(usage.input_tokens, usage.output_tokens, has_subagents);
+    turn.origin = rt::Origin::ordered(&["usageScope", "usageStatus", "inputTokens", "outputTokens", "hasSubagents"]);
     turn.base.cached_input_tokens = usage.cached_read_tokens;
     turn.base.cache_creation_tokens = usage.cache_creation_tokens;
     turn.base.reasoning_tokens = usage.reasoning_tokens;

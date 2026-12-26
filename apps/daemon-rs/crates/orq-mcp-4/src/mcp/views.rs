@@ -614,7 +614,7 @@ fn bounded_json(value: &Value, max_chars: usize) -> Value {
 /// The snapshot's open approvals.
 pub fn pending_approval_views(snap: &ThreadSnapshotPayload) -> Vec<PendingApprovalView> {
     let default_decisions = || {
-        let option = |(decision, label): (ApprovalDecision, &str)| ApprovalOption { decision, label: label.to_owned(), warning: None };
+        let option = |(decision, label): (ApprovalDecision, &str)| ApprovalOption { decision, label: label.to_owned(), warning: None, origin: rt::Origin::new() };
         DEFAULT_APPROVAL_DECISIONS.map(option).to_vec()
     };
     let capped = |text: &Option<String>, max| non_empty(text.as_deref()).map(|text| cap_text(text, max).text.to_owned());

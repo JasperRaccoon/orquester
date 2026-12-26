@@ -89,7 +89,7 @@ pub fn parse_workflow_progress(message: &Value) -> Option<WorkflowProgressSnapsh
                 if let Some(title) = text("title")
                     && (phases.contains_key(&index) || phases.len() < MAX_WORKFLOW_PHASES)
                 {
-                    phases.insert(index, TaskWorkflowPhase { index, title });
+                    phases.insert(index, TaskWorkflowPhase { index, title, origin: rt::Origin::new() });
                 }
             }
             Some("workflow_agent") if agents.contains_key(&index) || agents.len() < MAX_WORKFLOW_AGENTS => {
@@ -186,6 +186,7 @@ pub fn parse_workflow_launch(result: Option<&Map<String, Value>>) -> Option<Work
             script_path: text("scriptPath"),
             transcript_dir: text("transcriptDir"),
             session_url: text("sessionUrl").filter(|url| rt::re!(r"^https?:\/\/", "i").test(url)),
+            origin: rt::Origin::new(),
         },
     })
 }

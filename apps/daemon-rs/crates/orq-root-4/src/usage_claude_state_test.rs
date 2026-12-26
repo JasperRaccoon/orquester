@@ -344,6 +344,7 @@ fn live_windows_become_account_readings() {
         used_percent,
         resets_at: resets_at.map(str::to_owned),
         window_duration_mins: None,
+        origin: rt::Origin::new(),
     };
     let at = "2026-09-28T14:00:00.000Z";
     let reset = "2026-09-28T18:00:00.000Z";

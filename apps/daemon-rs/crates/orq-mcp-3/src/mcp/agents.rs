@@ -198,6 +198,7 @@ fn clean_descriptor(d: &Value) -> Option<ProviderOptionDescriptor> {
                     label: text(c, "label")?,
                     description: non_empty(c, "description"),
                     is_default: is_true(c.get("isDefault")).then_some(true),
+                    origin: rt::Origin::new(),
                 })
             };
             let options: Vec<ProviderOptionChoice> = list(Some(d), "options").iter().filter_map(choice).collect();
@@ -225,8 +226,10 @@ fn clean_model(m: &Value) -> Option<ProviderModel> {
         context_window: window.map(|window| window.floor() as i64),
         capabilities: Some(ModelCapabilities {
             option_descriptors: Some(list(record(m.get("capabilities")), "optionDescriptors").iter().filter_map(clean_descriptor).collect()),
+            origin: rt::Origin::new(),
         }),
         auto_compact: None,
+        origin: rt::Origin::new(),
     })
 }
 
@@ -651,7 +654,7 @@ pub fn resolve_model_selection(agent: &AgentView, input: ModelSelectionInput<'_>
         };
         merged.insert(id.clone(), choice.id.clone().into());
     }
-    let options = merged.into_iter().map(|(id, value)| ProviderOptionSelection { id, value }).collect();
+    let options = merged.into_iter().map(|(id, value)| ProviderOptionSelection { id, value, origin: rt::Origin::new() }).collect();
     Ok(ResolvedSelection { model: model.into(), options })
 }
 

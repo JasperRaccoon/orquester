@@ -50,6 +50,7 @@ fn options_of(value: Option<&Value>) -> Vec<UserInputQuestionOption> {
             value: text_of(entry, "value"),
             preview_format: preview.is_some().then_some(CLAUDE_QUESTION_PREVIEW_FORMAT),
             preview,
+            origin: rt::Origin::new(),
         }
     };
     entries.iter().filter(|entry| is_object(entry)).map(option).collect()
@@ -74,6 +75,7 @@ pub fn parse_ask_user_question_input(input: &Map<String, Value>) -> AskUserQuest
             // `multiSelect` is present on the wire, so §4.2's "defaults to false" is a fallback rather than the norm.
             multi_select: entry.get("multiSelect").and_then(Value::as_bool),
             allow_custom_answer: entry.get("allowCustomAnswer").and_then(Value::as_bool),
+            origin: rt::Origin::ordered(&["id", "header", "question", "options", "multiSelect"]),
             ..Default::default()
         });
     }

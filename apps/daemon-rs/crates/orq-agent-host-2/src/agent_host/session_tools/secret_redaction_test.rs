@@ -27,12 +27,13 @@ fn holding(thread_id: &str, values: &[&str]) -> SessionSecretRedactor {
     redactor
 }
 
-/// The masked value is also the literal of a closed field: the field keeps its literal, everything else loses the value.
+/// The masked value is also in a literal of the protocol: the event's type stays, everything else loses the value.
 #[test]
 fn a_value_that_spells_a_protocol_literal_does_not_cost_the_event() {
     let redactor = holding("a", &["completed"]);
     let masked = json::to_value(&*redactor.redact_event(event("a", "mcp_tool_call", json!({ "result": "it completed" }))));
-    assert_eq!(masked["payload"], json!({ "itemType": "mcp_tool_call", "status": "completed", "data": { "result": format!("it {SECRET_REDACTED_TEXT}") } }));
+    assert_eq!(masked["type"], "item.completed");
+    assert_eq!(masked["payload"], json!({ "itemType": "mcp_tool_call", "status": SECRET_REDACTED_TEXT, "data": { "result": format!("it {SECRET_REDACTED_TEXT}") } }));
 }
 
 /// Real ingestion with the redactor, delivering to a test host.

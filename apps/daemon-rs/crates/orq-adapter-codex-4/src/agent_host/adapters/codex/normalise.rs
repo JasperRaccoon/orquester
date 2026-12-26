@@ -523,7 +523,7 @@ impl CodexNormaliser {
                             .iter()
                             .map(|step| RuntimePlanStep {
                                 step: string(step, "step"),
-                                status: text(step, "status").and_then(RuntimePlanStepStatus::from_name).unwrap_or(RuntimePlanStepStatus::Pending),
+                                status: text(step, "status").map(RuntimePlanStepStatus::from).unwrap_or(RuntimePlanStepStatus::Pending),
                             })
                             .collect(),
                     }),

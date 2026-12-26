@@ -335,7 +335,7 @@ async fn recent_images(api: &dyn DaemonApi, thread_id: &str, n: usize) -> Result
     let mut recent = RecentImages { n, found: Vec::new(), seen_images: IndexSet::new(), seen_rows: IndexSet::new() };
     let snapshot = read_thread(api, thread_id).await?;
     recent.take(&snapshot.items);
-    let mut more = snapshot.history.as_ref().is_some_and(|bounds| bounds.indexed && bounds.has_older);
+    let mut more = snapshot.history.as_ref().is_some_and(|bounds| bounds.indexed == Some(true) && bounds.has_older);
     let mut cursor = snapshot.history.and_then(|bounds| bounds.before_cursor);
     let mut pages = 0;
     while more && !recent.full() && pages < RECENT_HISTORY_PAGES {

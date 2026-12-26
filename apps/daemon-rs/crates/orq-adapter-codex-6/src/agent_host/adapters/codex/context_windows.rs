@@ -114,6 +114,7 @@ pub fn with_codex_auto_compact(models: &[ProviderModel], windows: &CodexContextW
                 key: model.slug.clone(),
                 max_tokens: effective(window.max_raw),
                 default_tokens: effective(window.default_raw),
+                origin: rt::Origin::new(),
             }),
             ..model.clone()
         }

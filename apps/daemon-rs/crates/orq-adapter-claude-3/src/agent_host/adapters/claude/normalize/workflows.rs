@@ -256,6 +256,7 @@ impl ClaudeNormalizer {
                 script_path: launch.run_handles.script_path.or(known.script_path),
                 transcript_dir: launch.run_handles.transcript_dir.or(known.transcript_dir),
                 session_url: launch.run_handles.session_url.or(known.session_url),
+                origin: rt::Origin::new(),
             });
             agent.surfaced
         };

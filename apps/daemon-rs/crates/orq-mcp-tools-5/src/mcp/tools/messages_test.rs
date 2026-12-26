@@ -1367,7 +1367,7 @@ fn me(h: &Harness, over: impl FnOnce(&mut ThreadCaller)) -> CallContext {
     caller.cwd = h.project_path.clone();
     over(caller);
     ctx.legacy_alias = None;
-    ctx.turn.caused_by = Some(CausedBy { thread_id: "c1".into(), exchange_id: "ex-1".into(), hop: 1 });
+    ctx.turn.caused_by = Some(CausedBy { thread_id: "c1".into(), exchange_id: "ex-1".into(), hop: 1, origin: rt::Origin::new() });
     ctx
 }
 

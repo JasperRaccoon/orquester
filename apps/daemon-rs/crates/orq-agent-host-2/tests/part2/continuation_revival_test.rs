@@ -229,7 +229,7 @@ async fn a_running_turn_is_continued_and_told_what_stopped() {
     first.working_turn(&[SUBAGENT]).await;
     let (marked, store) = first.deploy().await;
     assert_eq!(marked, [THREAD]);
-    let stopped = ContinuationStoppedWork { name: SUBAGENT.title.to_owned(), kind: ContinuationStoppedWorkKind::Subagent };
+    let stopped = ContinuationStoppedWork { name: SUBAGENT.title.to_owned(), kind: ContinuationStoppedWorkKind::Subagent, origin: rt::Origin::new() };
     assert_eq!(head_of(&store, THREAD).continue_after_restart.unwrap().stopped_work, Some(vec![stopped]));
 
     let (next, sends) = boot(store, claude(2)).await;

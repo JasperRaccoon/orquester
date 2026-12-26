@@ -77,6 +77,9 @@ async fn last_save_wins_and_the_index_follows() {
     rt::promise::all(saves).await.unwrap();
     let on_disk = json::parse(&sync::read_file_to_string(&file).unwrap()).unwrap();
     assert_eq!(on_disk["status"], "succeeded");
+    let keys: Vec<_> = on_disk.as_object().unwrap().keys().map(String::as_str).collect();
+    let after = |later: &str, earlier: &str| keys.iter().position(|key| *key == later) > keys.iter().position(|key| *key == earlier);
+    assert!(after("definition", "queuedAt") && after("startedAt", "blocks") && after("endedAt", "startedAt"), "{keys:?}");
     assert!(!names_in(&dir.join("run-a")).iter().any(|name| name.ends_with(".tmp")));
     assert_eq!(store.active_for_workflow("wf-1").len(), 0);
     assert_eq!(store.latest_for_workflow("wf-1").unwrap().status.as_str(), "succeeded");

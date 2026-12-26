@@ -39,4 +39,5 @@ pub const CODEX_ADAPTER_CAPABILITIES: AdapterCapabilities = AdapterCapabilities 
         actions: Cow::Borrowed(&[GoalAction::Pause, GoalAction::Resume, GoalAction::Clear]),
         continues_across_turns: true,
     }),
+    origin: rt::Origin::new(),
 };

@@ -148,7 +148,7 @@ fn a_switch_after_the_reading_voids_it() {
 }
 
 fn latest(turn_id: &str, state: TurnState) -> Option<Option<LatestTurnSummary>> {
-    Some(Some(LatestTurnSummary { turn_id: Some(turn_id.into()), state, started_at: None, completed_at: None }))
+    Some(Some(LatestTurnSummary { turn_id: Some(turn_id.into()), state, started_at: None, completed_at: None, origin: rt::Origin::new() }))
 }
 
 fn tab(change: impl FnOnce(&mut IdleCompactionTab)) -> IdleCompactionTab {

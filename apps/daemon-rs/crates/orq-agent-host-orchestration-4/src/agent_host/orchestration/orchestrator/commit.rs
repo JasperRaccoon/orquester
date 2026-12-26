@@ -144,7 +144,7 @@ impl Core {
             thread_id: runtime.id.clone(),
             status: receipt.status,
             accepted_at: self.clock.now_iso(),
-            error: receipt.error.map(|error| CommandReceiptError { code: error.code.as_str().to_owned(), message: error.message, detail: error.detail }),
+            error: receipt.error.map(|error| CommandReceiptError { code: error.code.as_str().to_owned(), message: error.message, detail: error.detail, origin: rt::Origin::new() }),
         });
         let result = self.store.append(AppendInput { thread_id: runtime.id.clone(), events, receipt }).await?;
         // Taken out, so the fold is its lists' only holder and updates them in place.
@@ -230,7 +230,7 @@ impl Core {
         });
         let event = self.build_event.build(
             &runtime.id,
-            ThreadActivityAppendedPayload { activity: Rc::new(activity) },
+            ThreadActivityAppendedPayload { activity: Rc::new(activity), origin: rt::Origin::new() },
             EventBuilderOptions { occurred_at: Some(created_at), ..Default::default() },
         );
         let appended = self.append(runtime, vec![event]);
@@ -264,7 +264,7 @@ impl Core {
         }
         let event = self.build_event.build(
             &runtime.id,
-            ThreadSessionSetPayload { session: next, turn: None },
+            ThreadSessionSetPayload { session: next, turn: None, origin: rt::Origin::new() },
             EventBuilderOptions { occurred_at: options.occurred_at, ..Default::default() },
         );
         self.append(runtime, vec![event]).await.map(|_| ())

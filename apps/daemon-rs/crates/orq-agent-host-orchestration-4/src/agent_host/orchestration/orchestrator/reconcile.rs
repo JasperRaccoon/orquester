@@ -158,7 +158,7 @@ impl Core {
                     metadata: DomainEventMetadata { request_id: closing.request_id.clone(), ..Default::default() },
                     ..Default::default()
                 };
-                self.build_event.build(&runtime.id, ThreadActivityAppendedPayload { activity: Rc::new(closing.activity.clone()) }, options)
+                self.build_event.build(&runtime.id, ThreadActivityAppendedPayload { activity: Rc::new(closing.activity.clone()), origin: rt::Origin::new() }, options)
             });
             let events = events.collect();
             self.append(runtime, events).await?;
@@ -192,7 +192,7 @@ impl Core {
         let occurred_at = self.clock.now_iso();
         let events = launches.into_iter().map(|activity| {
             let options = EventBuilderOptions { occurred_at: Some(occurred_at.clone()), ..Default::default() };
-            self.build_event.build(&runtime.id, ThreadActivityAppendedPayload { activity: Rc::new(activity) }, options)
+            self.build_event.build(&runtime.id, ThreadActivityAppendedPayload { activity: Rc::new(activity), origin: rt::Origin::new() }, options)
         });
         let events = events.collect();
         self.append(runtime, events).await.map(drop)
@@ -436,6 +436,7 @@ impl Core {
                 stopped_work: named.stopped_work,
                 more_stopped_work: named.more_stopped_work,
                 request_cancelled,
+                origin: rt::Origin::new(),
             };
             self.write_marker(runtime, Some(marker)).await?;
             self.upsert_binding(runtime, binding_status(ProviderSessionStatus::Starting)).await;
@@ -533,10 +534,10 @@ impl Core {
         self.watchdog_for(runtime);
         // 4. Clear the marker on success; in the same head write, the crash resume's count moves onto the turn it started, so a host that dies during it counts
         // on (`prior_crash_attempts`).
-        let resumed = continuation.crash_attempt.map(|attempt| CrashResumedTurn { turn_id: turn_id.clone(), attempt });
+        let resumed = continuation.crash_attempt.map(|attempt| CrashResumedTurn { turn_id: turn_id.clone(), attempt, origin: rt::Origin::new() });
         runtime.crash_resumed_turn.replace(resumed);
         // R4: and the loop cap's count onto it, in the same write.
-        let continues = with_auto_continue(&continuation.chain, AutoContinue { turn_id, at: self.clock.now_iso() });
+        let continues = with_auto_continue(&continuation.chain, AutoContinue { turn_id, at: self.clock.now_iso(), origin: rt::Origin::new() });
         runtime.auto_continues.replace(Some(continues));
         self.write_marker(runtime, None).await
     }

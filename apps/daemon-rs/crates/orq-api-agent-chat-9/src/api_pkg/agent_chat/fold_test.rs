@@ -40,7 +40,7 @@ fn profile(profile_id: &str) -> ThreadMetaUpdatedPayload {
 }
 
 fn reverted(turn_count: i64) -> DomainEvent {
-    ev(ThreadRevertedPayload { turn_count })
+    ev(ThreadRevertedPayload { turn_count, origin: rt::Origin::new() })
 }
 
 fn noise(count: usize) -> impl Iterator<Item = DomainEvent> {
@@ -94,7 +94,7 @@ fn created_builds_the_head_and_updates_patch_it() {
         }),
         meta(account("acc-new", AccountHomeKind::Account)),
         meta(ThreadMetaUpdatedPayload { model_selection: Some(model("opus")), ..title("Renamed") }),
-        ev(ThreadRuntimeModeSetPayload { runtime_mode: RuntimeMode::Auto }),
+        ev(ThreadRuntimeModeSetPayload { runtime_mode: RuntimeMode::Auto, origin: rt::Origin::new() }),
     ]);
     let patched = head(&state);
     assert_eq!(patched.id, "thread-1");
@@ -187,7 +187,7 @@ fn an_event_for_another_thread_is_not_this_folds() {
 #[test]
 fn deleted_marks_the_fold_deleted() {
     reset();
-    let state = fold(&[created(), ev(ThreadDeletedPayload { deleted_at: "2026-01-01T00:00:00.000Z".into() })]);
+    let state = fold(&[created(), ev(ThreadDeletedPayload { deleted_at: "2026-01-01T00:00:00.000Z".into(), origin: rt::Origin::new() })]);
     assert!(state.deleted);
 }
 
@@ -234,6 +234,7 @@ fn diff_payload(turn_count: i64, turn_id: Option<&str>) -> ThreadTurnDiffComplet
         files: vec![],
         assistant_message_id: None,
         completed_at: format!("2026-01-0{turn_count}T00:00:00.000Z"),
+        origin: rt::Origin::new(),
     }
 }
 
@@ -253,7 +254,7 @@ fn the_turn_settles_from_session_status() {
     state = apply_domain_event(
         state,
         &ev(ThreadTurnDiffCompletedPayload {
-            files: vec![CheckpointFile { path: "a.ts".into(), additions: 1, deletions: 0 }],
+            files: vec![CheckpointFile { path: "a.ts".into(), additions: 1, deletions: 0, origin: rt::Origin::new() }],
             assistant_message_id: Some("assistant:1".into()),
             completed_at: "2026-02-01T00:00:00.000Z".into(),
             ..diff_payload(1, Some("T-7"))
@@ -273,7 +274,7 @@ fn an_interrupt_settles_the_turn_interrupted() {
         created(),
         turn_start("u1"),
         session_set(Running, Some("T-7")),
-        ev(ThreadTurnInterruptRequestedPayload { turn_id: Some("T-7".into()) }),
+        ev(ThreadTurnInterruptRequestedPayload { turn_id: Some("T-7".into()), origin: rt::Origin::new() }),
         session_set(Stopped, None),
     ]);
     assert_eq!(state.turns[0].state, TurnState::Interrupted);
@@ -345,6 +346,7 @@ fn history_turn(assistant_message_id: Option<&str>) -> DomainEvent {
             token_usage: None,
             completed_at: "2026-01-01T00:00:00.000Z".into(),
             assistant_message_id: assistant_message_id.map(str::to_owned),
+            origin: rt::Origin::new(),
         }),
         ..ThreadTurnStartRequestedPayload::new(Some("H-1".into()), "", InteractionMode::Default)
     })
@@ -814,7 +816,7 @@ fn to_thread_snapshot_projects_the_read_shape() {
         ["user:1", "assistant:1", "user:2", "assistant:2", "user:3", "assistant:3"]
     );
     assert_eq!(snapshot.checkpoints.len(), 3);
-    assert_eq!(snapshot.pending, PendingRequests { approvals: vec![], user_inputs: vec![] });
+    assert_eq!(snapshot.pending, PendingRequests { approvals: vec![], user_inputs: vec![], origin: rt::Origin::new() });
 }
 
 /// toThreadSnapshot carries each turn's prompt through, before and after a revert
@@ -860,7 +862,7 @@ fn approval_opened(request_id: &str, created_at: Option<&str>) -> DomainEvent {
 }
 
 fn approval_answer(request_id: &str) -> ThreadApprovalResponseRequestedPayload {
-    ThreadApprovalResponseRequestedPayload { request_id: request_id.into(), decision: ApprovalDecision::Accept }
+    ThreadApprovalResponseRequestedPayload { request_id: request_id.into(), decision: ApprovalDecision::Accept, origin: rt::Origin::new() }
 }
 
 fn answered_ids(answered: &Option<Rc<IndexMap<String, String>>>) -> Vec<&str> {
@@ -925,6 +927,7 @@ fn an_answer_to_a_pending_question_is_remembered() {
         request_id: request_id.into(),
         answers: json!({ "q": "a" }).as_object().unwrap().clone(),
         question_text_by_id: None,
+        origin: rt::Origin::new(),
     };
     reset();
     let mut state = fold(&[created(), question("q1", None), question("q2", None), ev(answer("q1")), ev(answer("nobody"))]);

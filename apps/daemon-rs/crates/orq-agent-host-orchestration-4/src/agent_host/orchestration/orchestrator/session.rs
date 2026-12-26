@@ -328,7 +328,7 @@ impl Core {
                 created_at: occurred_at.clone(),
                 status: None,
             });
-            events.push(self.build_event.build(&runtime.id, ThreadActivityAppendedPayload { activity: Rc::new(activity) }, at()));
+            events.push(self.build_event.build(&runtime.id, ThreadActivityAppendedPayload { activity: Rc::new(activity), origin: rt::Origin::new() }, at()));
         }
         self.commit(runtime, events, None).await?;
         self.save_head_now(runtime).await;
@@ -472,6 +472,7 @@ impl Core {
             provider_thread_id: None,
             active_turn_id: session.active_turn_id.clone(),
             last_error: session.last_error.clone(),
+            origin: rt::Origin::new(),
         };
         self.persist_session(runtime, state, PersistSessionOptions { fresh_cursor: session.resume_cursor.is_some(), ..Default::default() }).await?;
         // Forked off the session start so it never delays a turn (§4.6.4).
@@ -640,7 +641,7 @@ impl Core {
                 turn_id: turn_id.clone(),
                 created_at: created_at.clone(),
             });
-            self.build_event.build(&runtime.id, ThreadActivityAppendedPayload { activity: Rc::new(activity) }, about_request(&created_at, request_id))
+            self.build_event.build(&runtime.id, ThreadActivityAppendedPayload { activity: Rc::new(activity), origin: rt::Origin::new() }, about_request(&created_at, request_id))
         };
         let events = approvals
             .iter()
@@ -707,7 +708,7 @@ impl Core {
                 });
                 self.build_event.build(
                     &runtime.id,
-                    ThreadActivityAppendedPayload { activity: Rc::new(activity) },
+                    ThreadActivityAppendedPayload { activity: Rc::new(activity), origin: rt::Origin::new() },
                     about_request(&created_at, request_id),
                 )
             })

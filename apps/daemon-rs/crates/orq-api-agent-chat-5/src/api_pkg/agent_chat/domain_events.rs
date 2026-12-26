@@ -39,6 +39,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 /// `x?: T[]`: entries of the wrong shape are dropped, anything that is no array is absent.
 fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Vec<T>>, D::Error> {
@@ -82,7 +83,7 @@ fn read_caused_by<'de, D: Deserializer<'de>>(d: D) -> Result<Option<CausedBy>, D
 /// Provider-shaped identifiers that must not leak into payloads but are needed to correlate a domain event with the frame
 /// that caused it.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct DomainEventMetadata {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub provider_turn_id: Option<String>,
@@ -94,10 +95,11 @@ pub struct DomainEventMetadata {
     pub request_id: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub ingested_at: Option<String>,
-    /// Another build's keys, kept (the stored envelope's schema passes them through).
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    /// What the object it was read from has beside these fields (the stored envelope's schema passes it through).
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(DomainEventMetadata);
 
 /// The envelope every domain event carries.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -111,13 +113,20 @@ pub struct DomainEventBase {
     pub command_id: Option<String>,
     pub causation_event_id: Option<String>,
     pub metadata: DomainEventMetadata,
+    /// Of the whole event but its payload's and metadata's insides, which have their own.
+    pub origin: rt::Origin,
 }
+
+/// The keys of an event as its log line's schema gives them back.
+pub static LOGGED_EVENT: LazyLock<rt::Origin> = LazyLock::new(|| {
+    rt::Origin::ordered(&["seq", "eventId", "threadId", "type", "payload", "occurredAt", "commandId", "causationEventId", "metadata"])
+});
 
 // --- Payloads ---
 
 /// `thread.created`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadCreatedPayload {
     #[serde(default, deserialize_with = "lenient")]
     pub project_path: String,
@@ -147,13 +156,17 @@ pub struct ThreadCreatedPayload {
     /// The profile revision the thread was created with. Informational: no fold reads it.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub profile_revision: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadCreatedPayload);
 
 /// `thread.meta-updated`. The ONLY writer of both the title and the model selection (§5.1), which is what lets the §7 fold
 /// rebuild the head without a second event type, and what the §6.1 `PUT` rename appends. There is deliberately **no**
 /// model-set event.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadMetaUpdatedPayload {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -176,20 +189,28 @@ pub struct ThreadMetaUpdatedPayload {
     /// The revision of the profile switched to (absent for Global). Informational: no fold reads it.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub profile_revision: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadMetaUpdatedPayload);
 
 /// `thread.runtime-mode-set`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadRuntimeModeSetPayload {
     pub runtime_mode: RuntimeMode,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadRuntimeModeSetPayload);
 
 /// `thread.message-sent`: one message, or one streaming delta of it (§5.1). A delta carries **only the new text** with
 /// `streaming: true` and the fold concatenates onto the existing id. A completion carries the same type with `streaming:
 /// false`: empty text keeps the accumulated body, non-empty text replaces it. There is no separate delta event type.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadMessageSentPayload {
     #[serde(default, deserialize_with = "lenient")]
     pub message_id: String,
@@ -221,7 +242,11 @@ pub struct ThreadMessageSentPayload {
     /// `ThreadMessageItem::sent_by`: who sent a user message nobody typed.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub sent_by: Option<ThreadMessageSentBy>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadMessageSentPayload);
 
 impl ThreadMessageSentPayload {
     /// The required fields of a settled message of no turn: the base for `ThreadMessageSentPayload { streaming: true, ..new(…) }`.
@@ -239,13 +264,14 @@ impl ThreadMessageSentPayload {
             message_kind: None,
             interaction_mode: None,
             sent_by: None,
+            origin: rt::Origin::new(),
         }
     }
 }
 
 /// [`ThreadTurnStartRequestedPayload::settled`]: how a replayed turn ended.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadTurnStartSettled {
     #[serde(default, deserialize_with = "lenient")]
     pub state: TurnState,
@@ -256,11 +282,15 @@ pub struct ThreadTurnStartSettled {
     /// The turn's answer, for the §5.5 "rewind to here" anchor.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub assistant_message_id: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadTurnStartSettled);
 
 /// `thread.turn-start-requested`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadTurnStartRequestedPayload {
     /// `None` until the provider mints one; the turn exists as a pending row (§5.1).
     #[serde(default, deserialize_with = "lenient")]
@@ -287,7 +317,11 @@ pub struct ThreadTurnStartRequestedPayload {
     /// before the field; decoding reads it with [`parse_caused_by`].
     #[serde(default, deserialize_with = "read_caused_by", skip_serializing_if = "Option::is_none")]
     pub caused_by: Option<CausedBy>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadTurnStartRequestedPayload);
 
 impl ThreadTurnStartRequestedPayload {
     /// `{ turnId, messageId, interactionMode }`, everything optional absent.
@@ -300,33 +334,42 @@ impl ThreadTurnStartRequestedPayload {
             continuation: None,
             settled: None,
             caused_by: None,
+            origin: rt::Origin::new(),
         }
     }
 }
 
 /// `thread.turn-interrupt-requested`.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadTurnInterruptRequestedPayload {
     /// `None` whenever the session is not `running`: an interrupt with no turn id stops every live subagent, background shell
     /// and watch loop (§6.2).
     #[serde(default, deserialize_with = "lenient")]
     pub turn_id: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadTurnInterruptRequestedPayload);
 
 /// `thread.approval-response-requested`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadApprovalResponseRequestedPayload {
     #[serde(default, deserialize_with = "lenient")]
     pub request_id: String,
     #[serde(default = "cancel", deserialize_with = "read_decision")]
     pub decision: ApprovalDecision,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadApprovalResponseRequestedPayload);
 
 /// `thread.user-input-response-requested`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadUserInputResponseRequestedPayload {
     #[serde(default, deserialize_with = "lenient")]
     pub request_id: String,
@@ -335,11 +378,15 @@ pub struct ThreadUserInputResponseRequestedPayload {
     /// Persisted so an answered card renders without the original request (§4.3).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub question_text_by_id: Option<IndexMap<String, String>>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadUserInputResponseRequestedPayload);
 
 /// [`ThreadSessionSetPayload::turn`].
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadSessionSetTurn {
     #[serde(default, deserialize_with = "lenient")]
     pub turn_id: String,
@@ -347,11 +394,15 @@ pub struct ThreadSessionSetTurn {
     pub token_usage: Option<TurnTokenUsage>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub total_cost_usd: Option<f64>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadSessionSetTurn);
 
 /// `thread.session-set`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadSessionSetPayload {
     pub session: ThreadSessionState,
     /// The provider's final numbers for the turn this event settles.
@@ -362,18 +413,26 @@ pub struct ThreadSessionSetPayload {
     /// and never lets it resurrect an already-settled turn.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub turn: Option<ThreadSessionSetTurn>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadSessionSetPayload);
 
 /// `thread.activity-appended`. The row is shared: the fold keeps this very object (TS's identity), so clone the `Rc`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadActivityAppendedPayload {
     pub activity: Rc<ThreadActivityItem>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadActivityAppendedPayload);
 
 /// `thread.turn-diff-completed`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadTurnDiffCompletedPayload {
     #[serde(default, deserialize_with = "lenient_int")]
     pub turn_count: i64,
@@ -389,31 +448,47 @@ pub struct ThreadTurnDiffCompletedPayload {
     pub assistant_message_id: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub completed_at: String,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadTurnDiffCompletedPayload);
 
 /// `thread.checkpoint-revert-requested`.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadCheckpointRevertRequestedPayload {
     #[serde(default, deserialize_with = "lenient_int")]
     pub target_turn_count: i64,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadCheckpointRevertRequestedPayload);
 
 /// `thread.reverted`.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadRevertedPayload {
     #[serde(default, deserialize_with = "lenient_int")]
     pub turn_count: i64,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadRevertedPayload);
 
 /// `thread.deleted`.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadDeletedPayload {
     #[serde(default, deserialize_with = "lenient")]
     pub deleted_at: String,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadDeletedPayload);
 
 // --- The union (§5.1) ---
 
@@ -473,7 +548,7 @@ macro_rules! domain_events {
             /// The body `type` and `payload` spell; what does not read as a known one is `Unknown`, kept whole.
             pub fn from_parts(r#type: &str, payload: Option<Value>) -> Self {
                 let read = payload.as_ref().and_then(|value| match r#type {
-                    $($text => $payload::deserialize(value).ok().map(Self::$variant),)+
+                    $($text => $payload::from_json(value).ok().map(Self::$variant),)+
                     _ => None,
                 });
                 read.unwrap_or_else(|| Self::Unknown(UnknownDomainEvent { r#type: r#type.to_owned(), payload }))
@@ -580,7 +655,8 @@ impl DerefMut for DomainEvent {
     }
 }
 
-impl Serialize for DomainEvent {
+impl DomainEvent {
+    /// Without its origin, which [`rt::as_read!`] adds.
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut out = s.serialize_struct("DomainEvent", 9)?;
         out.serialize_field("eventId", &self.base.event_id)?;
@@ -594,10 +670,8 @@ impl Serialize for DomainEvent {
         out.serialize_field("seq", &self.base.seq)?;
         out.end()
     }
-}
 
-impl<'de> Deserialize<'de> for DomainEvent {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+    fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Flat {
@@ -630,10 +704,12 @@ impl<'de> Deserialize<'de> for DomainEvent {
                 command_id: flat.command_id,
                 causation_event_id: flat.causation_event_id,
                 metadata: flat.metadata,
+                origin: rt::Origin::new(),
             },
         })
     }
 }
+rt::as_read!(DomainEvent);
 
 // --- Receipts (§5.1, §6.2) ---
 
@@ -647,19 +723,23 @@ rt::string_enum! {
 
 /// [`CommandReceipt::error`].
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct CommandReceiptError {
     pub code: String,
     pub message: String,
     #[serde(default, deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub detail: Option<Value>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(CommandReceiptError);
 
 /// Written in the same step that appends the events, so a receipt never exists for events that did not land (§5.1). A repeat
 /// of an accepted `command_id` replays its `seq`; a repeat of a rejected one replays the recorded rejection; a `command_id`
 /// recorded against a *different* thread is a hard conflict.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct CommandReceipt {
     pub command_id: String,
     pub thread_id: String,
@@ -670,7 +750,11 @@ pub struct CommandReceipt {
     /// The recorded rejection, replayed verbatim on a retry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<CommandReceiptError>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(CommandReceipt);
 
 #[cfg(test)]
 #[path = "domain_events_test.rs"]

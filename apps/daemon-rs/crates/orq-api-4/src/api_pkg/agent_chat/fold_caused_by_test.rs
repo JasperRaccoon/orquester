@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 fn exchange() -> CausedBy {
-    CausedBy { thread_id: "requester".into(), exchange_id: "ex-1".into(), hop: 3 }
+    CausedBy { thread_id: "requester".into(), exchange_id: "ex-1".into(), hop: 3, origin: rt::Origin::new() }
 }
 
 fn log(caused_by: Option<Value>) -> Vec<DomainEvent> {

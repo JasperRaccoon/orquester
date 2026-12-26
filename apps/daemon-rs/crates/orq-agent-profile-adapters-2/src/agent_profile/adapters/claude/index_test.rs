@@ -402,6 +402,14 @@ async fn the_snapshot_lists_every_kind_from_a_realistic_claude_dir_secrets_maske
     assert_eq!(snapshot.file_errors, []);
     assert_no_secrets(&snapshot_text(&snapshot));
 
+    // Each row's keys go out in the order of the literal that makes it.
+    let keys = |id: &str| {
+        let row = json::to_value(snapshot.items.iter().find(|item| item.id == id).unwrap());
+        row.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(keys("mcp:centur"), "id kind name enabled toggleable editable deletable source path meta locked warnings revision");
+    assert_eq!(keys("mcp:plugin:hookify:rules"), "id kind name toggleable editable deletable source enabled path meta locked warnings revision");
+
     let ids: Vec<&str> = snapshot.items.iter().map(|item| item.id.as_str()).collect();
     for id in [
         "mcp:centur",

@@ -197,13 +197,13 @@ fn a_rewind_never_touches_the_goal() {
         ..activity_with_id(GOAL_ACTIVITY_KIND, json!({ "goal": goal_json(&ship()), "change": "set" }), "goal-1")
     });
     let updated_at = row_of(&set).updated_at.clone();
-    events.extend([set, session_set(ThreadSessionStatus::Ready, None), ev(ThreadRevertedPayload { turn_count: 1 })]);
+    events.extend([set, session_set(ThreadSessionStatus::Ready, None), ev(ThreadRevertedPayload { turn_count: 1, origin: rt::Origin::new() })]);
     let state = fold_thread(events);
     assert!(!state.items.iter().any(|item| item.id() == "goal-1"), "the rewind removed the row");
     assert_eq!(state.turns.iter().map(|turn| turn.turn_id.as_deref()).collect::<Vec<_>>(), [Some("T-1")]);
     assert_eq!(state.goal, shipped(&updated_at));
 
-    let to_zero = apply_domain_event(state, &ev(ThreadRevertedPayload { turn_count: 0 }));
+    let to_zero = apply_domain_event(state, &ev(ThreadRevertedPayload { turn_count: 0, origin: rt::Origin::new() }));
     assert_eq!(to_zero.goal, shipped(&updated_at));
 }
 

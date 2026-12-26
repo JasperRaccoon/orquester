@@ -72,7 +72,7 @@ fn wait_attention(api: &Api, scope: WatchScope, after: &str, timeout_ms: f64) ->
 }
 
 fn latest(turn_id: Option<&str>, state: TurnState, started: Option<i64>, completed: Option<i64>) -> Option<Option<LatestTurnSummary>> {
-    Some(Some(LatestTurnSummary { turn_id: turn_id.map(str::to_owned), state, started_at: started.map(stamp), completed_at: completed.map(stamp) }))
+    Some(Some(LatestTurnSummary { turn_id: turn_id.map(str::to_owned), state, started_at: started.map(stamp), completed_at: completed.map(stamp), origin: rt::Origin::new() }))
 }
 
 fn with(mut s: SessionSummary, over: impl FnOnce(&mut SessionSummary)) -> SessionSummary {

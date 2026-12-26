@@ -73,7 +73,7 @@ pub fn to_open_code_permission_reply(decision: ApprovalDecision) -> OpenCodePerm
     match decision {
         ApprovalDecision::Accept => OpenCodePermissionReply::Once,
         ApprovalDecision::AcceptForSession | ApprovalDecision::AcceptAlways => OpenCodePermissionReply::Always,
-        ApprovalDecision::Decline | ApprovalDecision::Cancel => OpenCodePermissionReply::Reject,
+        ApprovalDecision::Decline | ApprovalDecision::Cancel | ApprovalDecision::Unknown(_) => OpenCodePermissionReply::Reject,
     }
 }
 
@@ -106,7 +106,7 @@ pub fn approval_options_for(request: &OpenCodePermissionRequest) -> Vec<Approval
     } else {
         format!("Applies to {} in every OpenCode session in this workspace.", widened.join(", "))
     };
-    let option = |decision, label: &str, warning| ApprovalOption { decision, label: label.to_owned(), warning };
+    let option = |decision, label: &str, warning| ApprovalOption { decision, label: label.to_owned(), warning, origin: rt::Origin::new() };
     vec![
         option(ApprovalDecision::Accept, "Allow once", None),
         option(ApprovalDecision::AcceptForSession, "Allow for workspace", Some(warning)),

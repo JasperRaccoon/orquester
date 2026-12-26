@@ -122,7 +122,8 @@ impl AppendReceipt {
     /// `{ ...receipt, seq }`.
     pub fn with_seq(self, seq: i64) -> CommandReceipt {
         let Self { command_id, thread_id, status, accepted_at, error } = self;
-        CommandReceipt { command_id, thread_id, seq, status, accepted_at, error }
+        let origin = rt::Origin::ordered(&["commandId", "threadId", "status", "acceptedAt", "error", "seq"]);
+        CommandReceipt { command_id, thread_id, seq, status, accepted_at, error, origin }
     }
 }
 

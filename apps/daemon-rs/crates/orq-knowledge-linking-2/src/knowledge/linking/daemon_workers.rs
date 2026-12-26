@@ -111,6 +111,7 @@ impl DaemonWorkerSessions {
                 AgentModelOptionValue::String(value) => ProviderOptionSelectionValue::String(value.clone()),
                 AgentModelOptionValue::Other(value) => ProviderOptionSelectionValue::String(json::string(value)),
             },
+            origin: rt::Origin::new(),
         };
         CreateSessionRequest {
             kind: RegistryKind::AgentChat,
@@ -126,6 +127,7 @@ impl DaemonWorkerSessions {
                     instance_id: None,
                     model: agent.model.clone(),
                     options: Some(agent.options.iter().map(option).collect()),
+                    origin: rt::Origin::new(),
                 }),
                 runtime_mode: Some(RuntimeMode::FullAccess),
                 unattended: Some(true),

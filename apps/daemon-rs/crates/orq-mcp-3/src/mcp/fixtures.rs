@@ -55,6 +55,7 @@ pub fn chat_summary() -> SessionSummary {
                 state: TurnState::Completed,
                 started_at: Some(stamp(0)),
                 completed_at: Some(stamp(1)),
+                origin: rt::Origin::new(),
             })),
             has_pending_approvals: Some(false),
             has_pending_user_input: Some(false),
@@ -99,7 +100,8 @@ pub fn head() -> ThreadHead {
         model_selection: ModelSelection {
             instance_id: None,
             model: "claude-fable-5-1[1m]".into(),
-            options: Some(vec![ProviderOptionSelection { id: "effort".into(), value: "high".into() }]),
+            options: Some(vec![ProviderOptionSelection { id: "effort".into(), value: "high".into(), origin: rt::Origin::new() }]),
+            origin: rt::Origin::new(),
         },
         runtime_mode: RuntimeMode::FullAccess,
         session: ThreadSessionState::new(ThreadSessionStatus::Ready),
@@ -117,6 +119,7 @@ pub fn head() -> ThreadHead {
         profile_id: None,
         created_at: stamp(0),
         updated_at: stamp(1),
+        origin: rt::Origin::new(),
     }
 }
 
@@ -147,7 +150,7 @@ pub fn snapshot() -> ThreadSnapshotPayload {
         items: Vec::new(),
         turns: vec![turn()],
         checkpoints: Vec::new(),
-        pending: PendingRequests { approvals: Vec::new(), user_inputs: Vec::new() },
+        pending: PendingRequests { approvals: Vec::new(), user_inputs: Vec::new(), origin: rt::Origin::new() },
         roster: Vec::new(),
         seq: 10,
         history: None,
@@ -155,6 +158,7 @@ pub fn snapshot() -> ThreadSnapshotPayload {
         answered_approvals: None,
         answered_questions: None,
         omitted_agent_ids: None,
+        origin: rt::Origin::new(),
     }
 }
 
@@ -192,6 +196,7 @@ pub fn roster_agent(id: &str) -> RuntimeSubagent {
         started_at: Some(stamp(0)),
         completed_at: None,
         updated_at: stamp(0),
+        origin: rt::Origin::new(),
     }
 }
 
@@ -216,7 +221,7 @@ pub fn workflow_roster() -> Vec<Rc<RuntimeSubagent>> {
     let usage = |total_tokens, input_tokens, tool_uses, duration_ms| {
         Some(SubagentUsage { total_tokens, input_tokens, tool_uses: Some(tool_uses), duration_ms: Some(duration_ms), ..Default::default() })
     };
-    let phase = |index, title: &str| TaskWorkflowPhase { index, title: title.into() };
+    let phase = |index, title: &str| TaskWorkflowPhase { index, title: title.into(), origin: rt::Origin::new() };
     [
         RuntimeSubagent {
             title: "Explore the repo".into(),

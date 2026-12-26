@@ -83,11 +83,14 @@ pub async fn read_older_history<'a>(
     let ordered = started_turns(&snap.turns);
     // No usable index: nothing older can be read. The parent view names the range's turns with no row left in the window; a
     // drill-in, the subagent's own span (the parent's rows say nothing of the subagent's).
-    if !bounds.indexed {
+    if bounds.indexed == Some(false) {
         return whole(match opts.agent_id {
             Some(agent_id) => window_span(snap, &ordered, bounds, range, Some(agent_id)),
             None => missing_turns(snap, &ordered, range),
         });
+    }
+    if bounds.indexed.is_none() {
+        return whole(None);
     }
     if !bounds.has_older {
         return whole(behind_index(snap, &ordered, bounds, range, opts.agent_id));

@@ -385,7 +385,7 @@ fn without_odd_details(mut frame: Map<String, Value>) -> BoxControlMessage {
         Some("res" | "open-failed" | "close") => &[("error", Value::is_object)],
         Some("opened") => &[("info", Value::is_object)],
         Some("exit") => &[("code", Value::is_i64), ("signal", Value::is_string)],
-        _ => return BoxControlMessage::Other(frame),
+        _ => &[],
     };
     for (key, reads) in details {
         let Some(odd) = frame.get(*key).filter(|value| !reads(value)) else { continue };
@@ -395,7 +395,7 @@ fn without_odd_details(mut frame: Map<String, Value>) -> BoxControlMessage {
             frame.shift_remove(*key);
         }
     }
-    rt::json::from_value(Value::Object(frame.clone())).unwrap_or(BoxControlMessage::Other(frame))
+    BoxControlMessage::from_frame(frame)
 }
 
 /// The protocol over one transport.
@@ -523,14 +523,18 @@ impl BoxMux {
         if !self.raw.borrow().contains_key(&id) {
             return;
         }
-        match &message {
-            BoxControlMessage::Close { .. } => self.forget_raw(id),
-            BoxControlMessage::Credit { bytes, .. } if *bytes > 0 => {
-                if let Some(unacked) = self.raw_unacked.borrow_mut().get_mut(&id) {
-                    *unacked = unacked.saturating_sub(*bytes).max(0);
-                }
-            }
-            _ => {}
+        if message.kind() == "close" {
+            self.forget_raw(id);
+        }
+        let credit = match &message {
+            BoxControlMessage::Credit { bytes, .. } => *bytes,
+            BoxControlMessage::Other(frame) if message.kind() == "credit" => frame.get("bytes").and_then(rt::json::int).unwrap_or(0),
+            _ => 0,
+        };
+        if credit > 0
+            && let Some(unacked) = self.raw_unacked.borrow_mut().get_mut(&id)
+        {
+            *unacked = unacked.saturating_sub(credit).max(0);
         }
         self.send_control(message.with_ch(id));
     }
@@ -583,6 +587,15 @@ impl BoxMux {
     }
     /// Feed a control frame from the transport.
     pub fn receive_control(self: &Rc<Self>, message: BoxControlMessage) {
+        let own = matches!(message.kind(), "ping" | "pong" | "res" | "req" | "event" | "open");
+        if let Some(ch) = message.ch().filter(|_| !own)
+            && let Some(raw) = self.raw_sink(ch)
+        {
+            if matches!(message.kind(), "close" | "open-failed") {
+                self.forget_raw(ch);
+            }
+            return raw.control(message);
+        }
         let message = match message {
             BoxControlMessage::Other(frame) => without_odd_details(frame),
             message => message,
@@ -611,13 +624,6 @@ impl BoxMux {
             _ => {}
         }
         let Some(ch) = message.ch() else { return };
-        if let Some(raw) = self.raw_sink(ch) {
-            if matches!(message, BoxControlMessage::Close { .. } | BoxControlMessage::OpenFailed { .. }) {
-                self.forget_raw(ch);
-            }
-            raw.control(message);
-            return;
-        }
         let Some(channel) = self.channel(ch) else { return };
         match message {
             BoxControlMessage::Opened { info, .. } => channel.handle_opened(info.unwrap_or_default()),

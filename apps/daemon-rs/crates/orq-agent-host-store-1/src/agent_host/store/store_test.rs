@@ -444,7 +444,7 @@ async fn receipt_replays_the_events_sequence() {
 async fn rejected_receipt_is_persisted() {
     let root = temp_root();
     let store = open(&root);
-    let error = CommandReceiptError { code: "TURN_ACTIVE".to_owned(), message: "a turn is already running".to_owned(), detail: None };
+    let error = CommandReceiptError { code: "TURN_ACTIVE".to_owned(), message: "a turn is already running".to_owned(), detail: None, origin: rt::Origin::new() };
     let rejected = CommandReceipt { status: CommandReceiptStatus::Rejected, error: Some(error.clone()), seq: 0, ..receipt(0) };
     store.put_receipt(CommandReceipt { command_id: "cmd-bad".to_owned(), ..rejected }).await.unwrap();
     store.drain().await.unwrap();

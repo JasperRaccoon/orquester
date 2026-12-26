@@ -27,10 +27,11 @@ use rt::console::{Logger, console};
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
 use rt::json::{self, Map, Value};
 use rt::{Error, Promise, Result, crypto, date, path, re, sort, str16};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 /// What [`FileRunStore::new`] takes.
 #[derive(Clone)]
@@ -57,6 +58,24 @@ fn preview(output: &mut Option<Value>, output_truncated: &mut Option<bool>, outp
     }
     if truncated {
         *output_truncated = Some(true);
+    }
+}
+
+/// `run.json`: the run with its keys in the order the engine gives it them, a summary's fields apart from each other.
+struct RunFile<'a>(&'a PersistedRun);
+impl Serialize for RunFile<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        static KEYS: LazyLock<rt::Origin> = LazyLock::new(|| {
+            #[rustfmt::skip]
+            let keys = [
+                "version", "id", "workflowId", "workflowName", "status", "trigger", "test", "queuedAt", "definition", "triggerPayload",
+                "blocks", "takenEdges", "deadEdges", "depth", "parentRunId", "retryOf", "fromNodeId", "testNodeOnly", "usePinned", "startedBy",
+                "queuedFor", "subWorkflows", "parentAttempt", "startedAt", "projectPath", "tempProject", "current", "finalOutputNodeId",
+                "finalOutput", "endedAt", "durationMs", "skipReason", "error", "errorKind",
+            ];
+            rt::Origin::ordered(&keys)
+        });
+        KEYS.write(self.0, serializer)
     }
 }
 
@@ -397,7 +416,7 @@ impl FileRunStore {
         if !is_run_id(&run_id) || inner.is_deleted(&run_id) {
             return Promise::resolved(Ok(()));
         }
-        let content = format!("{}\n", json::stringify(run));
+        let content = format!("{}\n", json::stringify(&RunFile(run)));
         inner.index(to_run_summary(run));
         let new = || Rc::new(RefCell::new(RunWriter { writing: Promise::resolved(Ok(())), queued: None, content: String::new() }));
         let writer = inner.writers.borrow_mut().entry(run_id.clone()).or_insert_with(new).clone();

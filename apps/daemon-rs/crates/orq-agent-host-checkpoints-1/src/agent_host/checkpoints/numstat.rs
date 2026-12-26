@@ -28,7 +28,7 @@ pub fn parse_turn_diff_files_from_numstat(numstat: &str) -> Vec<CheckpointFile> 
             continue;
         }
         let count = |group: usize| if counts.str(group) == "-" { 0 } else { num::number(counts.str(group)) as i64 };
-        files.push(CheckpointFile { path: path.to_owned(), additions: count(1), deletions: count(2) });
+        files.push(CheckpointFile { path: path.to_owned(), additions: count(1), deletions: count(2), origin: rt::Origin::new() });
     }
     sort::sort_by(&mut files, |left, right| str16::compare(&left.path, &right.path));
     files

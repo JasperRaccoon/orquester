@@ -455,7 +455,8 @@ impl GrokNormalizer {
                 let commands = listed.filter(|command| command.is_object()).map(|command| SlashCommand {
                     name: text(command, &["name"]),
                     description: Some(text(command, &["description"])).filter(|description| !str16::trim(description).is_empty()),
-                    input: json::get(command, &["input", "hint"]).map(|_| SlashCommandInput { hint: text(command, &["input", "hint"]) }),
+                    input: json::get(command, &["input", "hint"]).map(|_| SlashCommandInput { hint: text(command, &["input", "hint"]), origin: rt::Origin::new() }),
+                    origin: rt::Origin::new(),
                 });
                 *self.commands.borrow_mut() = commands.collect();
                 Vec::new()
@@ -958,6 +959,7 @@ impl GrokNormalizer {
                 question: question.question,
                 multi_select: Some(question.multi_select == Some(Some(true))),
                 options,
+                origin: rt::Origin::ordered(&["id", "header", "question", "multiSelect"]),
                 ..Default::default()
             }
         });

@@ -282,9 +282,18 @@ async fn read_parsed<T>(
     }
 }
 
-/// `item` with the revision of its content and on/off state.
+/// `item` with the revision of its content and on/off state. The row's keys go out in the order TS's literals have them: these, then `locked`,
+/// `warnings` and `revision`.
 fn with_revision(item: ProfileItem, content: Value) -> ProfileItem {
-    ProfileItem { revision: content_hash(json!({ "content": content, "enabled": item.enabled })), ..item }
+    let keys: &[&str] = if item.source.r#type == ProfileItemSourceType::Plugin {
+        &["id", "kind", "name", "description", "toggleable", "editable", "deletable", "source", "enabled", "path", "meta", "locked", "warnings"]
+    } else if item.kind == ProfileItemKind::Hook {
+        &["id", "kind", "name", "description", "enabled", "toggleable", "editable", "deletable", "source", "path", "stashed", "meta", "locked", "warnings"]
+    } else {
+        &["id", "kind", "name", "description", "enabled", "toggleable", "editable", "deletable", "stashed", "source", "path", "meta", "locked", "warnings"]
+    };
+    let revision = content_hash(json!({ "content": content, "enabled": item.enabled }));
+    ProfileItem { revision, origin: rt::Origin::ordered(keys), ..item }
 }
 
 /// An MCP definition's transport as the row shows it: `String(def.type)` for one the editor cannot represent.
@@ -1352,6 +1361,8 @@ impl ProfileAdapter for ClaudeProfileAdapter {
             lines: count_lines(&text),
             mtime,
             revision: content_hash(&text),
+            // TS sets `mtime` last.
+            origin: rt::Origin::new().then("mtime"),
             ..Default::default()
         };
         Ok(ProfileInstructionsResponse { text, info })

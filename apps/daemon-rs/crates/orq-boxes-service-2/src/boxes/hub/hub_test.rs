@@ -15,7 +15,7 @@ use orq_boxes_temporary_1::boxes::bootstrap::bootstrap::bootstrap_second_stage;
 use orq_config_3::config_pkg::{StoredBox, box_socket_path};
 use rt::events::Emitter;
 use rt::fetch::{RequestInit, Response};
-use rt::net::create_connection;
+use rt::net::{Socket, create_connection};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Deferred, Promise, Result, re};
 use serde_json::{Map, Value, json};
@@ -699,12 +699,32 @@ async fn relay_clients_learn_the_box_is_away_first() {
     hub.close().await;
 }
 
-/// A raw relay client's text frames, kept.
+/// A raw relay client and its text frames, kept.
 struct RawFrames {
+    socket: Socket,
     frames: Rc<RefCell<Vec<Map<String, Value>>>>,
     arrived: Emitter<()>,
 }
 impl RawFrames {
+    fn connect(path: &str) -> Self {
+        let socket = create_connection(path);
+        let decoder = RelayFrameDecoder::new();
+        let raw = RawFrames { socket: socket.clone(), frames: Rc::default(), arrived: Emitter::default() };
+        let (frames, arrived) = (raw.frames.clone(), raw.arrived.clone());
+        socket.on_data(move |chunk| {
+            for frame in decoder.push(chunk).unwrap() {
+                let RelayFrame::Text { text } = frame else { continue };
+                if let Some(message) = parse_relay_json(&text) {
+                    frames.borrow_mut().push(message);
+                }
+            }
+            arrived.emit(&());
+        });
+        raw
+    }
+    fn write(&self, message: Value) {
+        self.socket.write(encode_relay_text(&rt::json::stringify(&message)));
+    }
     /// The first frame that matches, waiting for it.
     async fn wait(&self, matches: impl Fn(&Map<String, Value>) -> bool + 'static) -> Value {
         let found = Deferred::new();
@@ -743,20 +763,8 @@ async fn an_open_relayed_while_away_waits_for_the_link() {
     changes.off();
 
     // A raw relay client: hello, then an open while the box is not connected.
-    let socket = create_connection(path.as_str());
-    let decoder = RelayFrameDecoder::new();
-    let raw = RawFrames { frames: Rc::default(), arrived: Emitter::default() };
-    let (frames, arrived) = (raw.frames.clone(), raw.arrived.clone());
-    socket.on_data(move |chunk| {
-        for frame in decoder.push(chunk).unwrap() {
-            let RelayFrame::Text { text } = frame else { continue };
-            if let Some(message) = parse_relay_json(&text) {
-                frames.borrow_mut().push(message);
-            }
-        }
-        arrived.emit(&());
-    });
-    let write = |message: Value| socket.write(encode_relay_text(&rt::json::stringify(&message)));
+    let raw = RawFrames::connect(&path);
+    let write = |message| raw.write(message);
     write(json!({ "t": "relay-hello", "protocol": RELAY_PROTOCOL_VERSION, "boxId": "box-relay-0002" }));
     let welcome = raw.wait(|frame| frame["t"] == "relay-welcome").await;
     assert_eq!(welcome["connected"], false);
@@ -774,6 +782,33 @@ async fn an_open_relayed_while_away_waits_for_the_link() {
     assert_eq!(opened, json!({ "t": "opened", "ch": 2, "info": { "pid": 9, "droppedBytes": 0 } }));
     again.close();
     again.closed.clone().await;
-    socket.destroy();
+    raw.socket.destroy();
+    hub.close().await;
+}
+
+/// A frame of a relayed channel keeps what this daemon's build does not know, both ways, and so do the box's facts.
+#[rt::test]
+async fn relayed_frames_keep_what_this_build_does_not_know() {
+    let hub = Hub::with_relay().await;
+    hub.records.add("box-relay-0003", plain);
+    let (first, _) = hub.link("box-relay-0003", None).await;
+    let path = box_socket_path(hub.appdir.path(), "box-relay-0003");
+    connect_box_relay(&path, relay_to("box-relay-0003")).await.unwrap().close();
+    let raw = RawFrames::connect(&path);
+    raw.write(json!({ "t": "relay-hello", "protocol": RELAY_PROTOCOL_VERSION, "boxId": "box-relay-0003" }));
+    raw.wait(|frame| frame["t"] == "relay-welcome").await;
+
+    let spec = json!({ "kind": "exec", "args": [], "command": "x", "priority": "low", "pty": null });
+    raw.write(json!({ "t": "open", "ch": 2, "spec": spec, "trace": 1 }));
+    let open = next!(first, "open");
+    assert_eq!(rt::json::stringify(&open["spec"]), rt::json::stringify(&spec));
+    raw.write(json!({ "t": "resize", "ch": 2, "cols": 90, "rows": 30, "pixelWidth": 900 }));
+    let resize = next!(first, "resize");
+    assert_eq!(rt::json::stringify(&resize), format!(r#"{{"t":"resize","ch":{},"cols":90,"rows":30,"pixelWidth":900}}"#, open["ch"]));
+
+    first.send(&json!({ "t": "exit", "ch": open["ch"], "code": 0, "signal": null, "coreDumped": false }));
+    let exit = raw.wait(|frame| frame["t"] == "exit").await;
+    assert_eq!(rt::json::stringify(&exit), r#"{"t":"exit","ch":2,"code":0,"signal":null,"coreDumped":false}"#);
+    raw.socket.destroy();
     hub.close().await;
 }

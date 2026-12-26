@@ -30,6 +30,7 @@ const CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
         actions: Cow::Borrowed(&[GoalAction::Continue, GoalAction::Clear]),
         continues_across_turns: false,
     }),
+    origin: rt::Origin::new(),
 };
 
 #[test]
@@ -91,15 +92,15 @@ fn read<T: DeserializeOwned>(value: Value) -> T {
 /// TS only casts a thread's log and head: an odd part of a selection, an attachment or a chip costs itself, not the record around it.
 #[test]
 fn an_odd_field_does_not_lose_what_a_thread_recorded() {
-    let selection: ModelSelection = read(json!({ "instanceId": 5, "model": "m", "options": [{ "id": "effort", "value": "high" }, { "id": "x", "value": 3 }, null] }));
-    assert_eq!(rt::json::stringify(&selection), r#"{"model":"m","options":[{"id":"effort","value":"high"}]}"#);
+    let selection: ModelSelection = round_trip(json!({ "instanceId": 5, "model": "m", "options": [{ "id": "effort", "value": "high" }, { "id": "x", "value": 3 }, null] }));
+    assert_eq!((selection.instance_id, selection.model.as_str(), selection.options.map(|options| options.len())), (None, "m", Some(1)));
     assert_eq!(read::<ModelSelection>(json!({ "model": "m", "options": "bad" })).options, None);
     assert_eq!(read::<ModelSelection>(json!({})).model, "");
     // An image without its size stays an image to whoever asks for the type, and nothing is made up for it.
     let partial = round_trip::<AttachmentRef>(json!({ "type": "image", "id": "a", "name": "n" }));
     assert_eq!((partial.attachment_type(), partial.size_bytes()), ("image", None));
     let odd: AttachmentRef = read(json!({ "type": "file", "id": "b", "name": "n", "mimeType": null, "sizeBytes": 1.0, "path": 4 }));
-    assert_eq!(odd, AttachmentRef::file("b", "n", None, 1));
+    assert_eq!((odd.attachment_type(), odd.id(), odd.name(), odd.size_bytes()), ("file", "b", "n", Some(1)));
     let odd: AttachmentRef = read(json!({ "type": "file", "id": "b", "sizeBytes": "big" }));
     assert_eq!((odd.attachment_type(), odd.id(), odd.name(), odd.size_bytes()), ("file", "b", "", None));
     assert_eq!(read::<AttachmentRef>(json!({ "id": "c", "name": "n" })), AttachmentRef::unknown("c", "n", None, None));
@@ -110,7 +111,7 @@ fn an_odd_field_does_not_lose_what_a_thread_recorded() {
 /// The provider snapshot cache outlives the build that wrote it: a row keeps every field that reads.
 #[test]
 fn an_odd_field_does_not_lose_a_cached_provider_snapshot() {
-    let snapshot: ProviderSnapshot = read(json!({
+    let snapshot: ProviderSnapshot = round_trip(json!({
         "id": "codex", "refIds": ["codex", 1], "installed": true, "status": "sleepy", "checkedAt": "c",
         "models": [
             { "slug": "m", "name": "M", "isDefault": "yes", "contextWindow": 1.5, "autoCompact": { "key": "m", "maxTokens": "all" },
@@ -126,14 +127,14 @@ fn an_odd_field_does_not_lose_a_cached_provider_snapshot() {
         }
     }));
     assert_eq!((snapshot.ref_ids.as_slice(), snapshot.version, snapshot.status), (&["codex".to_owned()][..], None, ProviderSnapshotStatus::Unknown));
-    assert_eq!(snapshot.auth, ProviderAuth::new(ProviderAuthStatus::Unknown));
+    assert_eq!(snapshot.auth.status, ProviderAuthStatus::Unknown);
     let [model] = snapshot.models.as_slice() else { panic!("{:?}", snapshot.models) };
     assert_eq!((model.is_default, model.context_window), (None, None));
-    assert_eq!(model.auto_compact, Some(ProviderModelAutoCompact { key: "m".into(), ..Default::default() }));
+    assert_eq!(model.auto_compact.as_ref().map(|window| (window.key.as_str(), window.max_tokens)), Some(("m", None)));
     let descriptors = model.capabilities.as_ref().unwrap().option_descriptors.as_ref().unwrap();
     assert_eq!(descriptors.iter().map(ProviderOptionDescriptor::id).collect::<Vec<_>>(), ["effort"]);
     assert_eq!(snapshot.skills[0].scope, Some(SkillScope::Other("team".into())));
-    assert_eq!(snapshot.slash_commands[0], SlashCommand { name: "compact".into(), ..Default::default() });
+    assert_eq!((snapshot.slash_commands[0].name.as_str(), &snapshot.slash_commands[0].input), ("compact", &None));
     assert_eq!(snapshot.version_advisory.map(|advisory| (advisory.status, advisory.can_update)), Some((ProviderVersionAdvisoryStatus::Unknown, true)));
     let capabilities = snapshot.capabilities;
     assert_eq!((capabilities.session_model_switch, capabilities.supports_task_stop), (SessionModelSwitch::Unsupported, None));

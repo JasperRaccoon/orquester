@@ -293,7 +293,7 @@ fn call_closer(call: &OpenCall, input: LeftoverWorkInput<'_>) -> ThreadActivityI
         status: Some(RuntimeItemStatus::Failed),
         created_at: input.now.to_owned(),
         updated_at: input.now.to_owned(),
-        extra: Map::new(),
+        origin: rt::Origin::new(),
     }
 }
 
@@ -364,7 +364,7 @@ fn task_closer(agent: &RuntimeSubagent, rows: &TaskRows<'_>, input: LeftoverWork
         status: None,
         created_at: input.now.to_owned(),
         updated_at: input.now.to_owned(),
-        extra: Map::new(),
+        origin: rt::Origin::new(),
     }
 }
 
@@ -466,7 +466,7 @@ pub fn legacy_launch_starts(state: &ThreadFoldState, next_id: &dyn Fn() -> Strin
             status: None,
             created_at: folded.updated_at.clone(),
             updated_at: folded.updated_at.clone(),
-            extra: Map::new(),
+            origin: rt::Origin::new(),
         });
     }
     starts

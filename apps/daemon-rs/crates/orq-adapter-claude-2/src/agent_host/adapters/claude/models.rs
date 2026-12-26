@@ -104,6 +104,7 @@ fn option_descriptors_for(info: &Value) -> Vec<ProviderOptionDescriptor> {
             label: effort_label(level).to_owned(),
             description: None,
             is_default: (*level == DEFAULT_EFFORT_CHOICE).then_some(true),
+            origin: rt::Origin::new(),
         };
         descriptors.push(
             SelectProviderOptionDescriptor {
@@ -152,17 +153,19 @@ fn to_provider_model(info: &Value) -> Option<ProviderModel> {
         short_name: display_name,
         is_default: (slug == "default").then_some(true),
         is_legacy: None,
-        capabilities: (!descriptors.is_empty()).then_some(ModelCapabilities { option_descriptors: Some(descriptors) }),
+        capabilities: (!descriptors.is_empty()).then_some(ModelCapabilities { option_descriptors: Some(descriptors), origin: rt::Origin::new() }),
         context_window: None,
         // `modelSettings` is keyed by that same id, whatever alias the chat names the model by.
         auto_compact: resolved.as_deref().map(|resolved| ProviderModelAutoCompact {
             key: rt::re!(r"\[1m\]$", "i").replace(resolved, ""),
             max_tokens: Some(claude_max_context_tokens(resolved)),
             default_tokens: None,
+            origin: rt::Origin::new(),
         }),
         // `description` has no home on ProviderModel; the resolved id does, as the sub-provider line the picker shows under the name.
         sub_provider: resolved,
         slug,
+        origin: rt::Origin::ordered(&["slug", "name", "shortName", "isDefault", "capabilities", "subProvider", "autoCompact"]),
     })
 }
 /// The SDK's `ModelInfo[]` as the picker's rows: one per slug, in the CLI's order; empty for anything that is not an array.
@@ -210,6 +213,7 @@ pub static FALLBACK_CLAUDE_MODELS: LazyLock<Vec<ProviderModel>> = LazyLock::new(
             capabilities: None,
             context_window: None,
             auto_compact: None,
+            origin: rt::Origin::new(),
         })
         .collect()
 });

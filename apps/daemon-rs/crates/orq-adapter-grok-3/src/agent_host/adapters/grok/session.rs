@@ -26,7 +26,7 @@ use super::prompt_queue::{CliPrompt, GrokWakes, WakeHost, WakeOptions, is_parent
 use super::questions::answers_to_xai_response;
 use indexmap::{IndexMap, IndexSet};
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::errors::{ACP_ERROR_CODES, AcpRpcError, acp_failure_reason, classify_acp_error};
-use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{InitializeResponse, RequestPermissionRequest};
+use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{InitializeResponse, McpServer, RequestPermissionRequest};
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::xai::{
     XAI_EXTENSION_NOTIFICATIONS, XAI_EXTENSION_REQUESTS, XaiAskUserQuestionParams,
 };
@@ -1208,7 +1208,12 @@ impl GrokSession {
         params.insert("cwd".to_owned(), self.options.cwd.clone().into());
         // boxes: ours and the host-run servers through the bridge.
         let servers = grok_session_mcp_servers(self.options.session_tools.as_ref(), self.options.box_.as_ref().map(|box_| &box_.mcp));
-        params.insert("mcpServers".to_owned(), json::to_value(&servers));
+        let as_sent = |server: &McpServer| {
+            let mut fields = json::record(Some(&json::to_value(server))).cloned().unwrap_or_default();
+            let keys = ["type", "name", "command", "url", "args", "env", "headers"];
+            Value::Object(keys.into_iter().filter_map(|key| fields.shift_remove_entry(key)).collect())
+        };
+        params.insert("mcpServers".to_owned(), servers.iter().map(as_sent).collect());
         if let Some(meta) = grok_session_meta(self.options.session_tools.as_ref()) {
             params.insert("_meta".to_owned(), json::to_value(&meta));
         }

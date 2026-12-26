@@ -24,19 +24,23 @@ use serde::ser::{self, Impossible, Serialize, SerializeMap, Serializer};
 use serde_json::{Map, Value, map};
 use std::borrow::Cow;
 use std::fmt;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// See the module. Equal when the objects differ from what their structs say in the same way, whatever their keys' order.
 #[derive(Clone, Default)]
-pub struct Origin(Option<Rc<Read>>);
+pub struct Origin(Option<Arc<Read>>);
 
+#[derive(Clone, Default)]
 struct Read {
     /// Every key of the object, in its order.
     keys: Vec<Cow<'static, str>>,
     odd: Vec<Odd>,
+    /// Keys written after all others: see [`Origin::then`].
+    last: Vec<&'static str>,
 }
 
 /// A key whose value the struct does not write as it was read.
+#[derive(Clone)]
 struct Odd {
     key: String,
     /// As read; `None`: the object had no such key.
@@ -46,9 +50,21 @@ struct Odd {
 }
 
 impl Origin {
+    /// Nothing kept, in a `const`.
+    pub const fn new() -> Self {
+        Origin(None)
+    }
+
     /// The keys of a struct made here in the order TS's literal has them; a key not listed follows them.
     pub fn ordered(keys: &[&'static str]) -> Self {
-        Origin(Some(Rc::new(Read { keys: keys.iter().map(|key| Cow::Borrowed(*key)).collect(), odd: Vec::new() })))
+        Origin(Some(Arc::new(Read { keys: keys.iter().map(|key| Cow::Borrowed(*key)).collect(), ..Read::default() })))
+    }
+
+    /// The keys of `{ ...row, key: value }` for a row that has no `key`: it comes last.
+    pub fn then(&self, key: &'static str) -> Self {
+        let mut read = self.0.as_deref().cloned().unwrap_or_default();
+        read.last.push(key);
+        Origin(Some(Arc::new(read)))
     }
 
     /// The value a key had that the struct does not hold as it was read: one it does not know, or an odd one.
@@ -79,7 +95,7 @@ impl Origin {
         if in_order {
             return Origin(None);
         }
-        Origin(Some(Rc::new(Read { keys: object.keys().map(|key| Cow::Owned(key.clone())).collect(), odd })))
+        Origin(Some(Arc::new(Read { keys: object.keys().map(|key| Cow::Owned(key.clone())).collect(), odd, last: Vec::new() })))
     }
 
     /// Writes `value`, which writes itself without its origin, as the object it was read from with what changed since.
@@ -90,6 +106,7 @@ impl Origin {
             Ok(other) => return other.serialize(serializer),
             Err(error) => return Err(ser::Error::custom(error)),
         };
+        let last: Vec<_> = read.last.iter().filter_map(|key| Some((*key, typed.shift_remove(*key)?))).collect();
         let mut out = serializer.serialize_map(None)?;
         for key in &read.keys {
             let now = typed.shift_remove(key.as_ref());
@@ -104,6 +121,9 @@ impl Origin {
             if !read.odd.iter().any(|odd| odd.key == *key && odd.raw.is_none() && odd.typed.as_ref() == Some(now)) {
                 out.serialize_entry(key, now)?;
             }
+        }
+        for (key, now) in &last {
+            out.serialize_entry(key, now)?;
         }
         out.end()
     }
@@ -482,6 +502,8 @@ mod tests {
     fn a_struct_made_here_takes_the_order_of_its_literal() {
         let row = Row { id: "a".into(), note: Some("n".into()), origin: Origin::ordered(&["note", "cost", "id"]), ..Row::default() };
         assert_eq!(crate::json::stringify(&row), r#"{"note":"n","id":"a","state":"idle","rows":[]}"#);
+        let appended = Row { cost: Some(1.0), origin: row.origin.then("cost"), ..row.clone() };
+        assert_eq!(crate::json::stringify(&appended), r#"{"note":"n","id":"a","state":"idle","rows":[],"cost":1}"#);
         assert_eq!(row, Row { origin: Origin::default(), ..row.clone() });
         assert_ne!(read(r#"{"id":"a","x":1}"#), read(r#"{"id":"a"}"#));
     }

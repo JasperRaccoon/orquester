@@ -50,7 +50,7 @@ fn tail(path: &str) -> std::rc::Rc<JsonlFileTail> {
 }
 
 fn phases() -> [TaskWorkflowPhase; 2] {
-    [TaskWorkflowPhase { index: 1, title: "Gather".to_owned() }, TaskWorkflowPhase { index: 2, title: "Combine".to_owned() }]
+    [TaskWorkflowPhase { index: 1, title: "Gather".to_owned(), origin: rt::Origin::new() }, TaskWorkflowPhase { index: 2, title: "Combine".to_owned(), origin: rt::Origin::new() }]
 }
 
 // workflow_progress parsing

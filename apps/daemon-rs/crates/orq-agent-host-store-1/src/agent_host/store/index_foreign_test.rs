@@ -33,6 +33,7 @@ fn receipt(command_id: &str, thread_id: &str) -> CommandReceipt {
         status: CommandReceiptStatus::Accepted,
         accepted_at: "2026-11-01T00:00:00.000Z".to_owned(),
         error: None,
+        origin: rt::Origin::new(),
     }
 }
 fn command_ids_on_disk(root: &TempDir) -> Vec<String> {

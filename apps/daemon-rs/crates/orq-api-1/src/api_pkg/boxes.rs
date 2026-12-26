@@ -428,13 +428,13 @@ pub struct BoxProviderCredentialField {
     pub label: String,
     /// Masked input; never echoed back.
     pub secret: bool,
+    /// Optional fields may be left empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub optional: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub help: Option<String>,
-    /// Optional fields may be left empty.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub optional: Option<bool>,
 }
 
 string_enum! {

@@ -336,6 +336,7 @@ impl ThreadStore for FakeThreadStore {
             size_bytes: 0,
             // Mirrors the real store: the upload reply names the absolute path (§7.4).
             path: Some(input.source_path),
+            origin: rt::Origin::new(),
         })))
     }
     fn resolve_attachment(&self, thread_id: &str, attachment_id: &str) -> Promise<Result<String>> {

@@ -316,7 +316,7 @@ impl AntigravityEvents {
                         step: property(Some(entry), "content")?.and_then(Value::as_str).unwrap_or_default().to_owned(),
                         status: match json::get_str(entry, &["status"]) {
                             Some("in_progress") => RuntimePlanStepStatus::InProgress,
-                            Some(status) => RuntimePlanStepStatus::from_name(status).unwrap_or(RuntimePlanStepStatus::Pending),
+                            Some(status) => RuntimePlanStepStatus::from(status),
                             None => RuntimePlanStepStatus::Pending,
                         },
                     });
@@ -417,9 +417,11 @@ impl AntigravityEvents {
                         .map(|row| UserInputQuestionOption {
                             value: Some(row.option_id.clone()),
                             label: json::non_empty(Some(&row.name)).unwrap_or(&row.option_id).to_owned(),
+                            origin: rt::Origin::ordered(&["value"]),
                             ..Default::default()
                         })
                         .collect(),
+                    origin: rt::Origin::ordered(&["id", "header", "question", "allowCustomAnswer"]),
                     ..Default::default()
                 }],
                 response_mode: None,
@@ -428,12 +430,12 @@ impl AntigravityEvents {
             let label = |row: &PermissionChoice, fallback: &str| json::non_empty(Some(&row.name)).unwrap_or(fallback).to_owned();
             let mut choices = Vec::new();
             if let Some(once) = once {
-                choices.push(ApprovalOption { decision: ApprovalDecision::Accept, label: label(once, "Allow once"), warning: None });
+                choices.push(ApprovalOption { decision: ApprovalDecision::Accept, label: label(once, "Allow once"), warning: None, origin: rt::Origin::new() });
             }
             if let Some(deny) = deny {
-                choices.push(ApprovalOption { decision: ApprovalDecision::Decline, label: label(deny, "Deny"), warning: None });
+                choices.push(ApprovalOption { decision: ApprovalDecision::Decline, label: label(deny, "Deny"), warning: None, origin: rt::Origin::new() });
             }
-            choices.push(ApprovalOption { decision: ApprovalDecision::Cancel, label: "Cancel".to_owned(), warning: None });
+            choices.push(ApprovalOption { decision: ApprovalDecision::Cancel, label: "Cancel".to_owned(), warning: None, origin: rt::Origin::new() });
             RuntimeEventBody::RequestOpened(RequestOpenedPayload {
                 detail: Some(redact_stderr(detail, RedactOptions::default())),
                 options: Some(choices),

@@ -643,6 +643,7 @@ fn parse_create(body: &Value, now: i64) -> Result<ScheduledPrompt> {
         state: ScheduledPromptState::Scheduled,
         error: None,
         attempts: 0,
+        origin: rt::Origin::new(),
     })
 }
 

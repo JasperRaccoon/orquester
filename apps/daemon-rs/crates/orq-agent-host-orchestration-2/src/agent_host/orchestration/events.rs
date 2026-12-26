@@ -9,6 +9,11 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEventBase, DomainEventBod
 use rt::Error;
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
+use std::sync::LazyLock;
+
+/// The keys of an event built here, in the order of TS's literal (ingestion's has the envelope first).
+static BUILT_EVENT: LazyLock<rt::Origin> =
+    LazyLock::new(|| rt::Origin::ordered(&["eventId", "threadId", "type", "payload", "occurredAt", "commandId", "causationEventId", "metadata", "seq"]));
 
 /// What a caller may set on the envelope; the default is `{}`.
 #[derive(Clone, Debug, Default)]
@@ -43,6 +48,7 @@ impl BuildEvent {
             command_id: options.command_id,
             causation_event_id: options.causation_event_id,
             metadata: options.metadata,
+            origin: BUILT_EVENT.clone(),
         };
         AppendableDomainEvent::new(base, body)
     }
@@ -76,7 +82,7 @@ pub fn make_activity(input: MakeActivityInput) -> ThreadActivityItem {
         status: input.status,
         updated_at: input.created_at.clone(),
         created_at: input.created_at,
-        extra: Map::new(),
+        origin: rt::Origin::new(),
     }
 }
 

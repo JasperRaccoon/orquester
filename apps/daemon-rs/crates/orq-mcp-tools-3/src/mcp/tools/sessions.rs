@@ -853,7 +853,7 @@ async fn run_update_session(args: UpdateArgs, ctx: CallContext) -> Result<Map<St
             mode_fields.push("options");
         }
         // `instanceId` routes the provider instance, not the model: carried unchanged, as the composer does.
-        let changed = ModelSelection { instance_id: current.instance_id.clone(), model: selection.model, options: Some(selection.options) };
+        let changed = ModelSelection { instance_id: current.instance_id.clone(), model: selection.model, options: Some(selection.options), origin: rt::Origin::new() };
         set(&mut mode, "modelSelection", changed);
     }
     if let Some(runtime_mode) = args.runtime_mode.filter(|mode| *mode != snap.head.runtime_mode) {
@@ -986,7 +986,7 @@ fn fewest_kept_turns(snap: &ThreadSnapshotPayload) -> usize {
 
 /// send_message's refusal (`messages.rs` `ready_to_send`), worded for a rewind: the agent is waiting on the caller.
 fn pending_refusal(snap: &ThreadSnapshotPayload) -> Option<ToolError> {
-    let PendingRequests { approvals, user_inputs } = &snap.pending;
+    let PendingRequests { approvals, user_inputs, .. } = &snap.pending;
     if approvals.is_empty() && user_inputs.is_empty() {
         return None;
     }

@@ -395,7 +395,7 @@ pub const MAX_EXCHANGE_HOPS: i64 = 8;
 /// after the turn whose reply it carries (pass that turn's `caused_by` as `running`).
 pub fn next_caused_by(caller_thread_id: &str, running: Option<&CausedBy>, new_exchange_id: &str) -> CausedBy {
     let (exchange_id, hop) = running.map_or((new_exchange_id, 1), |running| (running.exchange_id.as_str(), running.hop.saturating_add(1)));
-    CausedBy { thread_id: caller_thread_id.to_owned(), exchange_id: exchange_id.to_owned(), hop }
+    CausedBy { thread_id: caller_thread_id.to_owned(), exchange_id: exchange_id.to_owned(), hop, origin: rt::Origin::new() }
 }
 
 /// True when a caused turn at this `CausedBy::hop` would exceed [`MAX_EXCHANGE_HOPS`].
@@ -409,7 +409,7 @@ pub fn parse_caused_by(value: &Value) -> Option<CausedBy> {
     let thread_id = bounded_id(record.get("threadId"))?;
     let exchange_id = bounded_id(record.get("exchangeId"))?;
     let hop = json::int(record.get("hop")?).filter(|hop| (1..=1_000).contains(hop))?;
-    Some(CausedBy { thread_id: thread_id.to_owned(), exchange_id: exchange_id.to_owned(), hop })
+    Some(CausedBy { thread_id: thread_id.to_owned(), exchange_id: exchange_id.to_owned(), hop, origin: rt::Origin::new() })
 }
 
 // --- Which messages Orquester authored (T6-M3) ---
@@ -428,7 +428,7 @@ pub const MERGE_BACK_CONTEXT_KIND: &str = "merge-back";
 pub const TOOLSET_CONTINUE_CONTEXT_KIND: &str = "toolset-continue";
 
 fn chip(kind: &str, label: &str, r#ref: &str) -> ComposerContextRecord {
-    ComposerContextRecord { kind: kind.to_owned(), label: label.to_owned(), r#ref: Some(r#ref.to_owned()) }
+    ComposerContextRecord { kind: kind.to_owned(), label: label.to_owned(), r#ref: Some(r#ref.to_owned()), origin: rt::Origin::new() }
 }
 
 /// The chip for a turn the thread `from_thread_id` caused.

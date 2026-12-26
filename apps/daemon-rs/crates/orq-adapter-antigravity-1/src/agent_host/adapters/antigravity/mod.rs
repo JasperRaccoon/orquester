@@ -29,8 +29,9 @@ use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
+use std::sync::LazyLock;
 
-const CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
+static CAPABILITIES: LazyLock<AdapterCapabilities> = LazyLock::new(|| AdapterCapabilities {
     session_model_switch: SessionModelSwitch::InSession,
     promptless_turn_continuation: None,
     supports_conversation_rollback: Some(false),
@@ -44,7 +45,8 @@ const CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
     wakes_on_background_completion: None,
     background_shells_outlive_session: None,
     goals: None,
-};
+    origin: rt::Origin::ordered(&["sessionModelSwitch", "showPlanModeToggle", "reportsContextWindow", "supportsConversationRollback", "supportsSessionFork"]),
+});
 
 /// The snapshot before anything was probed: what the registry reads at construction. No I/O.
 pub fn pending_antigravity_snapshot(checked_at: &str) -> ProviderSnapshot {
@@ -64,7 +66,8 @@ pub fn pending_antigravity_snapshot(checked_at: &str) -> ProviderSnapshot {
         workspace_snapshots: None,
         usage_limits: None,
         version_advisory: None,
-        capabilities: CAPABILITIES,
+        capabilities: CAPABILITIES.clone(),
+        origin: rt::Origin::ordered(&["id", "refIds", "installed", "version", "checkedAt"]),
     }
 }
 
@@ -260,7 +263,7 @@ impl AgentAdapter for AntigravityAdapter {
         AgentAdapterId::Antigravity
     }
     fn capabilities(&self) -> Rc<AdapterCapabilities> {
-        Rc::new(CAPABILITIES)
+        Rc::new(CAPABILITIES.clone())
     }
     fn methods(&self) -> AdapterMethods {
         AdapterMethods { session_catalog: true, ..Default::default() }

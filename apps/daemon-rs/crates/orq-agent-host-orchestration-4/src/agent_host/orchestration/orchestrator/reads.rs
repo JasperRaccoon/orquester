@@ -46,18 +46,18 @@ impl Core {
     /// Where the retained window begins, and whether anything older exists.
     pub(crate) fn history_bounds_of(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>) -> ThreadHistoryBounds {
         let Some(index) = self.index().filter(|index| index.available()) else {
-            return ThreadHistoryBounds::default();
+            return ThreadHistoryBounds { indexed: Some(false), ..Default::default() };
         };
         // TS answers the bounds of no index when a read throws: `ThreadIndex`'s methods never fail.
         let total_turns = index.total_turns(&runtime.id);
         let boundary = window_boundary(&runtime.state.borrow(), &*index, &runtime.id);
         let anchored = boundary.and_then(|boundary| Some((boundary, anchor_turn_of(&*index, &runtime.id, boundary.end.seq)?)));
         let Some((boundary, anchor)) = anchored else {
-            return ThreadHistoryBounds { indexed: true, total_turns, ..Default::default() };
+            return ThreadHistoryBounds { indexed: Some(true), total_turns, ..Default::default() };
         };
         let has_older = index.has_items_before(&runtime.id, boundary.end.seq);
         ThreadHistoryBounds {
-            indexed: true,
+            indexed: Some(true),
             has_older,
             // A boundary no cursor can name: the client asks without one.
             before_cursor: (has_older && boundary.named)
@@ -65,6 +65,7 @@ impl Core {
             oldest_retained_ordinal: Some(anchor.ordinal),
             total_turns,
             window_cut: None,
+            origin: rt::Origin::new(),
         }
     }
 
@@ -78,7 +79,7 @@ impl Core {
         // Read after the wait: the snapshot is never newer than the coverage it is judged by, bar rows landed since, which the index may not place yet and
         // so stay.
         let mut snapshot = self.snapshot_of(runtime)?;
-        if coverage != IndexCoverage::Complete || !snapshot.history.as_ref().is_some_and(|history| history.indexed) {
+        if coverage != IndexCoverage::Complete || !snapshot.history.as_ref().is_some_and(|history| history.indexed == Some(true)) {
             return Ok(snapshot);
         }
         if let Some((items, history)) = self.bounded_snapshot(runtime, &index, &snapshot) {
@@ -129,13 +130,14 @@ impl Core {
         let anchor = anchor_turn_of(index, thread_id, end_seq)?;
         let cursor = encode_history_cursor(&block_cursor(thread_id, &anchor, end_seq));
         let bounds = ThreadHistoryBounds {
-            indexed: true,
+            indexed: Some(true),
             has_older: true,
             before_cursor: Some(cursor.clone()),
             oldest_retained_ordinal: Some(anchor.ordinal),
             total_turns: history.total_turns,
             // A client whose window evicts since asks without the cursor: with this, never below it.
             window_cut: Some(cursor),
+            origin: rt::Origin::new(),
         };
         Some((items, Some(bounds)))
     }
@@ -526,6 +528,7 @@ impl Core {
                     state: latest.state,
                     started_at: latest.started_at.clone(),
                     completed_at: latest.completed_at.clone(),
+                    origin: rt::Origin::new(),
                 })),
                 chat_session_status: Some(head.session.status),
                 goal: Some(goal),
@@ -763,6 +766,7 @@ pub(crate) fn approval_title(approval: &PendingApproval) -> String {
         ProviderRequestKind::FileChange => "Change a file",
         ProviderRequestKind::McpElicitation => "Answer an MCP request",
         ProviderRequestKind::Permission => "Grant a permission",
+        ProviderRequestKind::Unknown(_) => "Approve a request",
     };
     title.to_owned()
 }

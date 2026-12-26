@@ -44,11 +44,6 @@ fn encode_data(channel: i64, stream: BoxStream, payload: &[u8]) -> Result<Vec<u8
     Ok(frame)
 }
 
-/// `message.t`, also of a message that did not read as its kind.
-fn is_kind(message: &BoxControlMessage, kind: &str) -> bool {
-    matches!(message, BoxControlMessage::Other(frame) if frame.get("t").and_then(Value::as_str) == Some(kind))
-}
-
 /// What a client sent on a channel whose open waits for the box link.
 enum Queued {
     Control(BoxControlMessage),
@@ -182,17 +177,22 @@ impl RelayClientSession {
                 }
             }
             Open { ch, spec } => self.relay_open(ch, spec),
-            Eof { .. } | Resize { .. } | Signal { .. } | Credit { .. } | Close { .. } | Exit { .. } => self.pass_on(message),
-            // Its other fields are the box's to judge.
-            Other(_) if ["eof", "resize", "signal", "credit", "close", "exit"].iter().any(|kind| is_kind(&message, kind)) => self.pass_on(message),
-            _ => {}
+            message => match message.kind() {
+                "eof" | "resize" | "signal" | "credit" | "close" | "exit" => self.pass_on(message),
+                "open" => {
+                    let (Some(ch), Other(mut frame)) = (message.ch(), message) else { return };
+                    // Its fields are the box's to judge.
+                    self.relay_open(ch, BoxChannelSpec::Other(frame.shift_remove("spec").unwrap_or_default()));
+                }
+                _ => {}
+            },
         }
     }
 
     /// A frame of an open channel, or of one whose open still waits.
     fn pass_on(&self, message: BoxControlMessage) {
         let Some(ch) = message.ch() else { return };
-        let is_close = matches!(message, BoxControlMessage::Close { .. }) || is_kind(&message, "close");
+        let is_close = message.kind() == "close";
         let pending = self.pending_opens.borrow().get(&ch).cloned();
         if let Some(pending) = pending {
             if is_close {
@@ -337,7 +337,7 @@ struct ClientSink {
 impl RawChannelSink for ClientSink {
     fn control(&self, message: BoxControlMessage) {
         let Some(session) = self.session.upgrade() else { return };
-        if matches!(message, BoxControlMessage::Close { .. } | BoxControlMessage::OpenFailed { .. }) {
+        if matches!(message.kind(), "close" | "open-failed") {
             session.channels.borrow_mut().shift_remove(&self.client_id);
         }
         session.send_text(&message.with_ch(self.client_id));

@@ -88,7 +88,7 @@ fn completed_turn() -> Option<Option<LatestTurnSummary>> {
     latest_turn("t1", TurnState::Completed, Some(iso(T0 - MINUTE)), Some(iso(T0)))
 }
 fn latest_turn(id: &str, state: TurnState, started_at: Option<String>, completed_at: Option<String>) -> Option<Option<LatestTurnSummary>> {
-    Some(Some(LatestTurnSummary { turn_id: Some(id.into()), state, started_at, completed_at }))
+    Some(Some(LatestTurnSummary { turn_id: Some(id.into()), state, started_at, completed_at, origin: rt::Origin::new() }))
 }
 fn chat_tab() -> SessionSummary {
     SessionSummary {
@@ -266,6 +266,7 @@ async fn each_guard_on_the_tab_keeps_it_from_compacting() {
         workflow_owned: false,
         source_agent: None,
         source_model: None,
+        origin: rt::Origin::new(),
     };
     let owner = WorkflowSessionOwner { workflow_id: "w".into(), run_id: "r".into(), node_id: "n".into() };
     // A busy account switch in flight: a compaction now would fail it after its stop.

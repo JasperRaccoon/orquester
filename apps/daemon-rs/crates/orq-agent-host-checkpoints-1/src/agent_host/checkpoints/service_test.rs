@@ -133,6 +133,7 @@ fn row(turn_id: &str, turn_count: i64, name: &str, status: CheckpointStatus, mes
         files: vec![],
         assistant_message_id: Some(message.to_owned()),
         completed_at: rt::date::iso(0),
+        origin: rt::Origin::new(),
     }
 }
 

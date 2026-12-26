@@ -658,6 +658,7 @@ impl OpenCodeProfileAdapter {
             revision: content_hash(&text),
             warnings,
             legacy_path: None,
+            origin: rt::Origin::new(),
         };
         Ok((Some(text), info))
     }

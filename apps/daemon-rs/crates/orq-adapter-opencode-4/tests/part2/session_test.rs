@@ -931,7 +931,7 @@ fn folds_after_revert(before: &[DomainEvent], after: &[DomainEvent], turn_count:
             occurred_at: "2026-09-21T11:00:00.000Z".to_owned(),
             ..Default::default()
         };
-        DomainEvent::new(base, ThreadRevertedPayload { turn_count })
+        DomainEvent::new(base, ThreadRevertedPayload { turn_count, origin: rt::Origin::new() })
     };
     let fold = |log: Vec<DomainEvent>| log.iter().fold(create_empty_thread_state(), apply_domain_event);
     let mut revert_last = after.to_vec();

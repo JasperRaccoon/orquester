@@ -248,6 +248,7 @@ impl ScriptedAdapter {
             usage_limits: None,
             version_advisory: None,
             capabilities: (*self.scripted.capabilities).clone(),
+            origin: rt::Origin::new(),
         }
     }
 }

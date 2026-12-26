@@ -23,14 +23,17 @@ fn items_round_trip_by_kind() {
     assert!(items[1].clone().ptr_eq(&items[1]));
 }
 
-/// A field a newer or older host wrote oddly reads as absent; the row survives.
+/// A field a newer or older host wrote oddly reads as absent; the row survives, and is passed on as it came.
 #[test]
 fn an_odd_optional_field_does_not_lose_the_record() {
-    let item: ThreadItem = rt::json::parse_as(r#"{"kind":"message","id":"m","role":"assistant","messageKind":"x","attachments":[7],"later":1}"#).unwrap();
-    let expected = ThreadMessageItem { attachments: Some(vec![]), ..ThreadMessageItem::new("m", ThreadMessageRole::Assistant, "", "") };
-    assert_eq!(item, expected.into());
-    let marker: ContinueAfterRestart = rt::json::parse_as(r#"{"turnId":"t","revival":"yes","markedAt":4,"stoppedWork":[{"name":"n","kind":"subagent"},3]}"#).unwrap();
-    assert_eq!(rt::json::stringify(&marker), r#"{"turnId":"t","stoppedWork":[{"name":"n","kind":"subagent"}]}"#);
+    let item: ThreadItem = round_trip(r#"{"kind":"message","id":"m","role":"assistant","messageKind":"x","attachments":[7],"agentId":null,"later":1}"#);
+    let message = item.as_message().unwrap();
+    assert_eq!((message.role, message.message_kind, message.text.as_str()), (ThreadMessageRole::Assistant, Some(ThreadMessageKind::Unknown("x")), ""));
+    // The fold's `{ ...item, text }`: only the text changes.
+    let grown = ThreadMessageItem { text: "hi".into(), ..(**message).clone() };
+    assert_eq!(rt::json::stringify(&grown), r#"{"kind":"message","id":"m","role":"assistant","messageKind":"x","attachments":[7],"agentId":null,"later":1,"text":"hi"}"#);
+    let marker: ContinueAfterRestart = round_trip(r#"{"turnId":"t","revival":"yes","markedAt":4,"stoppedWork":[{"name":"n","kind":"subagent"},3]}"#);
+    assert_eq!((marker.revival, &marker.marked_at, marker.stopped_work.map(|work| work.len())), (false, &None, Some(1)));
 }
 
 /// Unchanged (absent) and cleared (null) stay apart in a binding patch, and in a fork's flat request.
@@ -58,23 +61,25 @@ fn a_snapshot_survives_missing_and_odd_fields() {
         )
     );
     let snapshot: ThreadSnapshotPayload = rt::json::parse_as(&text).unwrap();
+    let as_js_writes_it = rt::json::stringify(&rt::json::parse(&text).unwrap());
+    assert_eq!(rt::json::stringify(&snapshot), as_js_writes_it);
 
     let head = &snapshot.head;
-    assert_eq!((head.session.status, &head.session.last_error, head.turn_count), (ThreadSessionStatus::Idle, &None, 0));
+    assert_eq!((head.session.status, &head.session.last_error, head.turn_count), (ThreadSessionStatus::Unknown("parked"), &None, 0));
     let lineage = head.lineage.as_ref().unwrap();
     assert_eq!((lineage.parent_thread_id.as_str(), lineage.delegation_depth, lineage.agent_created), ("p", None, false));
     assert_eq!(head.continue_after_restart.as_ref().unwrap().crash_attempt, Some(2));
 
     assert_eq!(snapshot.items.len(), 2, "only the row of no known kind is left out");
-    assert_eq!(snapshot.items[0].as_activity().unwrap().tone, ThreadActivityTone::Info);
+    assert_eq!(snapshot.items[0].as_activity().unwrap().tone, ThreadActivityTone::Unknown("loud"));
     let message = snapshot.items[1].as_message().unwrap();
-    assert_eq!((message.role, message.streaming), (ThreadMessageRole::Reasoning, false));
+    assert_eq!((message.role, message.streaming), (ThreadMessageRole::Unknown("narrator"), false));
 
     let [turn] = snapshot.turns.as_slice() else { panic!("one turn") };
     assert!(!turn.state.is_settled(), "a state TS does not know is not settled");
     assert_eq!((turn.turn_count, &turn.stop_reason, turn.caused_by.as_ref().unwrap().hop), (Some(1), &None, 0));
-    assert_eq!((snapshot.checkpoints[0].status, snapshot.checkpoints[0].files.len()), (CheckpointStatus::Missing, 1));
-    assert_eq!(snapshot.pending.approvals[0].options.as_ref().unwrap().len(), 1);
+    assert_eq!((snapshot.checkpoints[0].status, snapshot.checkpoints[0].files.len()), (CheckpointStatus::Unknown("odd"), 1));
+    assert_eq!(snapshot.pending.approvals[0].options.as_ref().unwrap().len(), 2);
     let agent = &snapshot.roster[0];
     assert!(!ACTIVE_SUBAGENT_STATUSES.contains(&agent.status) && !TERMINAL_SUBAGENT_STATUSES.contains(&agent.status));
     assert_eq!((agent.usage.as_ref().unwrap().total_tokens, snapshot.seq, &snapshot.goal), (0, 0, &None));

@@ -248,7 +248,7 @@ async fn catalog_live_model_and_plan_attachments_approval_resume_and_stop() {
     assert_eq!(effort.options.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["low", "high"]);
     adapter.start_session(t.start.clone()).await.unwrap();
     t.cwd.write("image", "abc");
-    let high = ProviderOptionSelection { id: "thought_level".to_owned(), value: ProviderOptionSelectionValue::String("high".to_owned()) };
+    let high = ProviderOptionSelection { id: "thought_level".to_owned(), value: ProviderOptionSelectionValue::String("high".to_owned()), origin: rt::Origin::new() };
     let sent = adapter
         .send_turn(SendTurnInput {
             interaction_mode: InteractionMode::Plan,

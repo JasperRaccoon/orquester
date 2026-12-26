@@ -326,10 +326,13 @@ pub fn step_total_tokens(tokens: &OpenCodeTokens) -> i64 {
 pub fn take_turn_token_usage(state: &mut OpenCodeSessionState, complete: bool) -> TurnTokenUsage {
     let usage = state.turn_token_usage.take();
     let Some(usage) = usage.as_ref().filter(|usage| !usage.part_ids.is_empty()) else {
-        return TurnTokenUsage::new(TurnTokenUsageStatus::Unavailable, usage.is_some_and(|usage| usage.has_subagents));
+        let mut turn = TurnTokenUsage::new(TurnTokenUsageStatus::Unavailable, usage.is_some_and(|usage| usage.has_subagents));
+        turn.origin = rt::Origin::ordered(&["usageStatus"]);
+        return turn;
     };
     let settled = complete && usage.complete && usage.unresolved_steps_by_message_id.is_empty();
     let mut turn = TurnTokenUsage::complete(usage.input_tokens, usage.output_tokens, usage.has_subagents);
+    turn.origin = rt::Origin::ordered(&["usageStatus"]);
     if !settled {
         turn.usage_status = TurnTokenUsageStatus::Partial;
     }

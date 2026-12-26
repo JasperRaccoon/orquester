@@ -2,7 +2,7 @@
 use super::*;
 
 fn file(path: &str, additions: i64, deletions: i64) -> CheckpointFile {
-    CheckpointFile { path: path.to_owned(), additions, deletions }
+    CheckpointFile { path: path.to_owned(), additions, deletions, origin: rt::Origin::new() }
 }
 
 /// a rename spends two extra records on the source and the destination

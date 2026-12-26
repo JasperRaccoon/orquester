@@ -140,7 +140,7 @@ pub fn next_session_state(input: NextSessionStateInput<'_>) -> ThreadSessionStat
         _ => previous.resume_cursor.clone(),
     };
 
-    ThreadSessionState { status, resume_cursor, provider_thread_id, active_turn_id: next_active_turn_id, last_error }
+    ThreadSessionState { status, resume_cursor, provider_thread_id, active_turn_id: next_active_turn_id, last_error, origin: rt::Origin::new() }
 }
 
 /// Whether two session states are the same fact, `next` being [`next_session_state`] of `event` over `previous`. Claude's CLI emits ~3

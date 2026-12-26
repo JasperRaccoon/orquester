@@ -455,14 +455,14 @@ impl SessionProfileService {
         let mut skills: Vec<Skill> =
             resolved.skills.iter().map(|skill| profile_skill(&skill.name, &skill.skill_file, &skill.description)).collect();
         let compact = "Compact this conversation's context.".to_owned();
-        let mut slash_commands = vec![SlashCommand { name: "compact".to_owned(), description: Some(compact), input: None }];
+        let mut slash_commands = vec![SlashCommand { name: "compact".to_owned(), description: Some(compact), input: None, origin: rt::Origin::new() }];
         for command in &resolved.commands {
             if agent == SessionProfileAgentId::Codex {
                 skills.push(profile_skill(&command.name, &command.file, &command.description));
                 continue;
             }
-            let input = command_argument_hint(&command.file).await.map(|hint| SlashCommandInput { hint });
-            slash_commands.push(SlashCommand { name: command.name.clone(), description: described(&command.description), input });
+            let input = command_argument_hint(&command.file).await.map(|hint| SlashCommandInput { hint, origin: rt::Origin::new() });
+            slash_commands.push(SlashCommand { name: command.name.clone(), description: described(&command.description), input, origin: rt::Origin::new() });
         }
         if agent == SessionProfileAgentId::Claude && !resolved.plugins.is_empty() {
             // The profile's Claude plugins' skills, `plugin:skill` as the session loads them: the cache dir is `plugins/<itemId>` like the

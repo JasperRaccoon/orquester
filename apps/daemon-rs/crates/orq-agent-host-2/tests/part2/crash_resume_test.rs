@@ -67,7 +67,7 @@ fn crash_notes(store: &FakeThreadStore, thread_id: &str) -> Vec<Value> {
     activities(store, thread_id).into_iter().filter(|activity| activity["summary"] == CRASH_RESUME_SUMMARY).collect()
 }
 fn resumed(turn_id: &str, attempt: i64) -> Option<CrashResumedTurn> {
-    Some(CrashResumedTurn { turn_id: turn_id.to_owned(), attempt })
+    Some(CrashResumedTurn { turn_id: turn_id.to_owned(), attempt, origin: rt::Origin::new() })
 }
 
 /// a crash mid-turn: the next host resumes it once, and says the host stopped unexpectedly

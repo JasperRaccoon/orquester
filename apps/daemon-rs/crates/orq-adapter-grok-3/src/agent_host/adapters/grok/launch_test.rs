@@ -6,7 +6,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::ProviderOptionSelection;
 use rt::testing::temp_dir;
 
 fn selection(model: &str, effort: Option<&str>) -> ModelSelection {
-    let options = effort.map(|effort| vec![ProviderOptionSelection { id: "reasoningEffort".into(), value: effort.into() }]);
+    let options = effort.map(|effort| vec![ProviderOptionSelection { id: "reasoningEffort".into(), value: effort.into(), origin: rt::Origin::new() }]);
     ModelSelection { model: model.into(), options, ..Default::default() }
 }
 

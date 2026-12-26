@@ -500,6 +500,7 @@ impl FakeAgentState {
             output_bytes: proc.output_bytes.get(),
             buffer_start: proc.buffer_start.get(),
             lost: proc.lost.borrow().clone(),
+            origin: rt::Origin::new(),
         };
         self.all().into_iter().map(info).collect()
     }

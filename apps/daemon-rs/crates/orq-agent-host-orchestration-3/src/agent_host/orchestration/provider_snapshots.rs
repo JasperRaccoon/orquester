@@ -279,6 +279,7 @@ fn merge_usage_windows(current: &[ProviderUsageWindow], update: &[ProviderUsageW
         if let Some(held) = by_id.get(window.id.as_str()) {
             merged.resets_at = merged.resets_at.or_else(|| held.resets_at.clone());
             merged.window_duration_mins = merged.window_duration_mins.or(held.window_duration_mins);
+            merged.origin = held.origin.clone();
         }
         by_id.insert(&window.id, merged);
     }
@@ -305,10 +306,12 @@ fn merge_workspace_overlay(previous: Option<&ProviderSnapshot>, fresh: ProviderS
     let Some(cwd) = cwd else {
         // A machine-level probe replaces the catalog, but an empty list in it must not blank a good cached one either. A full probe keeps whatever overlays
         // we already hold unless it brought its own.
+        let kept = previous.filter(|_| fresh.workspace_snapshots.is_none()).and_then(|previous| previous.workspace_snapshots.clone());
         return ProviderSnapshot {
             slash_commands: keep_non_empty(fresh.slash_commands, previous.map(|previous| &previous.slash_commands)),
             skills: keep_non_empty(fresh.skills, previous.map(|previous| &previous.skills)),
-            workspace_snapshots: fresh.workspace_snapshots.or_else(|| previous.and_then(|previous| previous.workspace_snapshots.clone())),
+            origin: if kept.is_some() { fresh.origin.then("workspaceSnapshots") } else { fresh.origin },
+            workspace_snapshots: fresh.workspace_snapshots.or(kept),
             ..fresh
         };
     };
@@ -319,6 +322,7 @@ fn merge_workspace_overlay(previous: Option<&ProviderSnapshot>, fresh: ProviderS
         checked_at: fresh.checked_at.clone(),
         slash_commands: fresh.slash_commands.clone(),
         skills: fresh.skills.clone(),
+        origin: rt::Origin::new(),
     });
     let kept = base.workspace_snapshots.iter().flatten().filter(|entry| entry.cwd != cwd).cloned();
     let previous_overlay = previous.and_then(|previous| previous.workspace_snapshots.iter().flatten().find(|entry| entry.cwd == cwd));
@@ -327,7 +331,9 @@ fn merge_workspace_overlay(previous: Option<&ProviderSnapshot>, fresh: ProviderS
         skills: keep_non_empty(overlay.skills, previous_overlay.map(|entry| &entry.skills)),
         ..overlay
     };
-    ProviderSnapshot { workspace_snapshots: Some([effective].into_iter().chain(kept).take(MAX_WORKSPACE_SNAPSHOTS).collect()), ..base.clone() }
+    let origin = if base.workspace_snapshots.is_some() { base.origin.clone() } else { base.origin.then("workspaceSnapshots") };
+    let workspace_snapshots = Some([effective].into_iter().chain(kept).take(MAX_WORKSPACE_SNAPSHOTS).collect());
+    ProviderSnapshot { workspace_snapshots, origin, ..base.clone() }
 }
 
 /// What [`create_provider_snapshot_registry`] runs on.
@@ -660,6 +666,7 @@ impl ManagedProviderSnapshotRegistry {
                 // still reaches it.
                 auth: ProviderAuth { status: ProviderAuthStatus::Unknown, ..snapshot.auth.clone() },
                 checked_at: self.clock.now_iso(),
+                origin: if snapshot.message.is_some() { snapshot.origin.clone() } else { snapshot.origin.then("message") },
                 ..(*snapshot).clone()
             });
             return;
@@ -839,7 +846,9 @@ impl ProviderSnapshotRegistry for ManagedProviderSnapshotRegistry {
                 checked_at: self.clock.now_iso(),
                 windows: merge_usage_windows(held.map_or(&[], |limits| &limits.windows), &event.payload.limits.windows),
                 unavailable: held.and_then(|limits| limits.unavailable.clone()),
+                origin: rt::Origin::new(),
             }),
+            origin: if held.is_some() { snapshot.origin.clone() } else { snapshot.origin.then("usageLimits") },
             ..(*snapshot).clone()
         });
     }

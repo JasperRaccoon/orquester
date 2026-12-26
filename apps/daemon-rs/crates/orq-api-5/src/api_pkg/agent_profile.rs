@@ -214,7 +214,7 @@ pub struct ProfileItemWarning {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase", default, remote = "Self")]
 pub struct ProfileItem {
     /// Stable, content-derived: `<kind>:<name>`; hooks `hook:<event>:<16 hex>` (spec §4.3).
     pub id: String,
@@ -229,23 +229,27 @@ pub struct ProfileItem {
     pub editable: bool,
     pub deletable: bool,
     pub locked: bool,
+    /// Off by stash (spec §4.4) rather than by a native flag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stashed: Option<bool>,
     pub source: ProfileItemSource,
     /// Display only: the file or directory the item lives in (a stash path while off by stash).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// Off by stash (spec §4.4) rather than by a native flag.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stashed: Option<bool>,
     /// Content hash of the item and its on/off state; every mutation of the item carries it back.
     pub revision: String,
     pub warnings: Vec<ProfileItemWarning>,
     /// Kind-specific one-liners for the row: an MCP transport, a hook event, a plugin version.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meta: Option<IndexMap<String, String>>,
+    /// The key order of the adapter that made the row, where it is not this one.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ProfileItem);
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase", default, remote = "Self")]
 pub struct ProfileInstructionsInfo {
     /// The global instruction file this agent loads (spec §3), whether or not it exists yet.
     pub path: String,
@@ -264,7 +268,11 @@ pub struct ProfileInstructionsInfo {
     /// Grok: the dead `~/.grok/GROK.md` the panel offers to migrate into `AGENTS.md`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_path: Option<String>,
+    /// The key order of the adapter that made it, where it is not this one.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ProfileInstructionsInfo);
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

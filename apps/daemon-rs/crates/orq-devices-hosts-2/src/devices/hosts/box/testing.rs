@@ -627,6 +627,7 @@ impl FakeMacBox {
             output_bytes: 0,
             buffer_start: 0,
             lost: None,
+            origin: rt::Origin::new(),
         };
         hub.into_iter().map(info).collect()
     }

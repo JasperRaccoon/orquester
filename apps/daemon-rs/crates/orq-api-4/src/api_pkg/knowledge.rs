@@ -2021,13 +2021,13 @@ pub struct KnowledgeStatus {
     /// nothing gets embedded). Absent from a daemon that predates it.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub embedding_model_ready: Option<bool>,
+    /// Automatic concept merges in effect (phase 2 spec). Absent from an older daemon.
+    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    pub concept_merges: Option<i64>,
     /// Automatic re-linking (phase 2 spec, "Re-linking"): entries still to re-link with neighbour context or as link gaps; null when nothing is
     /// left. Absent from an older daemon.
     #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
     pub relink: Option<Option<KnowledgeRelinkProgress>>,
-    /// Automatic concept merges in effect (phase 2 spec). Absent from an older daemon.
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub concept_merges: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -2401,7 +2401,7 @@ pub const KNOWLEDGE_GRAPH_CHANGED_EVENT: &str = "knowledge.graph-changed";
 pub const KNOWLEDGE_GRAPHS_EVENT: &str = "knowledge.graphs";
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase", default, remote = "Self")]
 pub struct KnowledgeChangedEvent {
     /// The graph that changed. Absent from a daemon that predates graphs.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2414,7 +2414,10 @@ pub struct KnowledgeChangedEvent {
     /// The graph was reloaded after a run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graph: Option<bool>,
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(KnowledgeChangedEvent);
 
 rt::string_enum! {
     /// Error codes the knowledge routes answer with (`{ code, message }`).

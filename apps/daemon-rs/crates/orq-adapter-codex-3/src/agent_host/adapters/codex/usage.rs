@@ -107,6 +107,8 @@ impl CodexUsageTracker {
         let reasoning_tokens = minus(total.reasoning_output_tokens, baseline.reasoning_output_tokens);
 
         let mut usage = TurnTokenUsage::complete(input_tokens, output_tokens, has_subagents);
+        usage.origin =
+            rt::Origin::ordered(&["usageScope", "cachedInputTokens", "cacheCreationTokens", "reasoningTokens", "hasSubagents", "usageStatus"]);
         // The cache subsets are clamped INTO `input_tokens`, never beyond it: a provider that reports a cached count above the
         // input count would otherwise produce a negative "fresh input" in the meter.
         usage.base.cached_input_tokens = Some(cached_input_tokens.min(input_tokens));
@@ -167,6 +169,7 @@ fn to_window(id: String, window: &RateLimitWindow, limit_name: Option<&str>) -> 
         used_percent: clamp_percent(window.used_percent),
         resets_at: window.resets_at.map(|resets_at| Date::new(resets_at as f64 * 1000.0).to_iso_string()).transpose()?,
         window_duration_mins: duration_mins,
+        origin: rt::Origin::new(),
     })
 }
 

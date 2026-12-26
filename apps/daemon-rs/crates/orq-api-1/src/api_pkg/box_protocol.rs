@@ -89,7 +89,7 @@ impl TryFrom<u8> for BoxStream {
 /// What `orq-agent` reports about its machine in `hello`. TS only casts it, so a missing or odd field reads as its
 /// [`Default`] (a Linux x64 machine that reported nothing else) instead of refusing the box.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", remote = "Self")]
 pub struct BoxSysInfo {
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub os: BoxOs,
@@ -141,7 +141,11 @@ pub struct BoxSysInfo {
     /// Linux: `/dev/kvm` can be opened read-write. Absent from `orq-agent` builds that predate it.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub kvm: Option<bool>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(BoxSysInfo);
 
 /// How host paths map to box paths. POSIX boxes use the host's absolute paths unchanged; Windows boxes put them
 /// under a drive prefix: host `/var/lib/orquester/x` → `C:\orq\var\lib\orquester\x`.
@@ -250,7 +254,7 @@ impl Default for BoxAuth {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", remote = "Self")]
 pub struct BoxDetachedProcInfo {
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub proc_id: String,
@@ -274,7 +278,11 @@ pub struct BoxDetachedProcInfo {
     /// any ended one.
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub lost: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(BoxDetachedProcInfo);
 
 /// Optional `orq-agent` features. Receivers ignore values they do not know.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1179,6 +1187,34 @@ pub enum BoxControlMessage {
     Other(Map<String, Value>),
 }
 impl BoxControlMessage {
+    /// The message `frame` is: `Other` when it does not read as its kind.
+    pub fn from_frame(frame: Map<String, Value>) -> Self {
+        rt::json::from_value(Value::Object(frame.clone())).unwrap_or(BoxControlMessage::Other(frame))
+    }
+    /// `t`.
+    pub fn kind(&self) -> &str {
+        use BoxControlMessage::*;
+        match self {
+            Hello(_) => "hello",
+            Welcome(_) => "welcome",
+            Reject(_) => "reject",
+            Ping { .. } => "ping",
+            Pong { .. } => "pong",
+            Req(_) => "req",
+            Res(_) => "res",
+            Event(_) => "event",
+            Open { .. } => "open",
+            Opened { .. } => "opened",
+            OpenFailed { .. } => "open-failed",
+            Eof { .. } => "eof",
+            Exit { .. } => "exit",
+            Resize { .. } => "resize",
+            Signal { .. } => "signal",
+            Credit { .. } => "credit",
+            Close { .. } => "close",
+            Other(frame) => frame.get("t").and_then(Value::as_str).unwrap_or_default(),
+        }
+    }
     /// `message.ch`, of the channel frames.
     pub fn ch(&self) -> Option<i64> {
         use BoxControlMessage::*;
@@ -1245,12 +1281,13 @@ pub fn decode_data_frame(frame: &[u8]) -> rt::Result<BoxDataFrame<'_>> {
 /// Parse a text frame; `None` when it is not a well-formed control message (the peer then closes with 1002): only not
 /// JSON, no object, or no string `t`. An unknown or malformed one is [`BoxControlMessage::Other`].
 pub fn parse_control_message(text: &str) -> Option<BoxControlMessage> {
-    let value = rt::json::parse(text).ok()?;
-    let object = value.as_object()?;
+    let Ok(Value::Object(object)) = rt::json::parse(text) else { return None };
     if !object.get("t").is_some_and(Value::is_string) {
         return None;
     }
-    Some(rt::json::from_ref(&value).unwrap_or_else(|_| BoxControlMessage::Other(object.clone())))
+    let message = BoxControlMessage::from_frame(object.clone());
+    let kept = message.ch().is_none() || rt::json::stringify(&message) == rt::json::stringify(&object);
+    Some(if kept { message } else { BoxControlMessage::Other(object) })
 }
 
 #[cfg(test)]

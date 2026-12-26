@@ -134,8 +134,8 @@ impl CodexSession {
             codex_session_tools_context(launch.as_ref()).map(|context| json::to_value(&context)),
             codex_turn_hint_context(launch.as_ref(), &input.input).map(|context| json::to_value(&context)),
         ];
-        for context in contexts.iter().flatten() {
-            json::spread(&mut additional_context, context);
+        for (key, entry) in contexts.iter().flatten().filter_map(Value::as_object).flatten() {
+            additional_context.insert(key.clone(), json!({ "kind": entry["kind"], "value": entry["value"] }));
         }
 
         let params = object([

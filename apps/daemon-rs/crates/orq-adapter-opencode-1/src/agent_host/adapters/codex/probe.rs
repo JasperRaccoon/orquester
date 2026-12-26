@@ -36,7 +36,7 @@ use std::sync::LazyLock;
 /// *T3: `apps/server/src/provider/Layers/CodexProvider.ts:680-687`: the whole Codex command catalog is these two hard-coded rows.*
 pub static CODEX_SLASH_COMMANDS: LazyLock<Vec<SlashCommand>> = LazyLock::new(|| {
     [("compact", "Summarise the conversation to free context"), ("feedback", "Send feedback about Codex to OpenAI")]
-        .map(|(name, description)| SlashCommand { name: name.into(), description: Some(description.into()), input: None })
+        .map(|(name, description)| SlashCommand { name: name.into(), description: Some(description.into()), input: None, origin: rt::Origin::new() })
         .into()
 });
 
@@ -150,7 +150,7 @@ pub async fn probe_codex(input: CodexProbeInput) -> Result<ProviderSnapshot> {
         models,
         // Only SKILLS are re-scoped per cwd for Codex; the command list is machine-level (§4.6.4).
         workspace_snapshots: cwd.map(|cwd| {
-            vec![WorkspaceSnapshot { cwd, checked_at: now_iso, slash_commands: CODEX_SLASH_COMMANDS.clone(), skills: skills.clone() }]
+            vec![WorkspaceSnapshot { cwd, checked_at: now_iso, slash_commands: CODEX_SLASH_COMMANDS.clone(), skills: skills.clone(), origin: rt::Origin::new() }]
         }),
         skills,
         usage_limits: Some(usage_limits),
@@ -196,6 +196,7 @@ pub fn uninstalled_codex_snapshot(now_iso: &str, message: Option<&str>) -> Provi
         usage_limits: None,
         version_advisory: None,
         capabilities: CODEX_ADAPTER_CAPABILITIES,
+        origin: rt::Origin::new(),
     }
 }
 
@@ -251,6 +252,7 @@ fn to_provider_model(model: CodexProtocol::v2::Model) -> ProviderModel {
             description: Some(option.description),
             is_default: is_default(option.reasoning_effort == model.default_reasoning_effort),
             id: option.reasoning_effort,
+            origin: rt::Origin::new(),
         });
         descriptors.push(ProviderOptionDescriptor::Select(SelectProviderOptionDescriptor {
             id: "effort".into(),
@@ -267,6 +269,7 @@ fn to_provider_model(model: CodexProtocol::v2::Model) -> ProviderModel {
             id: tier.id,
             label: tier.name,
             description: Some(tier.description),
+            origin: rt::Origin::new(),
         });
         descriptors.push(ProviderOptionDescriptor::Select(SelectProviderOptionDescriptor {
             id: "serviceTier".into(),
@@ -282,7 +285,9 @@ fn to_provider_model(model: CodexProtocol::v2::Model) -> ProviderModel {
         name: model.display_name,
         is_default: is_default(model.is_default),
         is_legacy: model.upgrade.map(|_| true),
-        capabilities: (!descriptors.is_empty()).then_some(ModelCapabilities { option_descriptors: Some(descriptors) }),
+        capabilities: (!descriptors.is_empty()).then_some(ModelCapabilities { option_descriptors: Some(descriptors), origin: rt::Origin::new() }),
+        // The autocompact limits are added to it later.
+        origin: rt::Origin::ordered(&["slug", "name", "isDefault", "isLegacy", "capabilities", "autoCompact"]),
         ..Default::default()
     }
 }
@@ -320,6 +325,7 @@ pub fn skills_from_list(response: &CodexProtocol::v2::SkillsListResponse, cwd: O
                 scope: Some(map_skill_scope(&skill.scope)),
                 user_invocation_only: None,
                 user_invocable: None,
+                origin: rt::Origin::new(),
             }
         })
         .collect()
@@ -342,15 +348,15 @@ async fn read_usage(peer: Rc<CodexPeer>, now_iso: String, on_warning: OnWarning)
     let params = CodexProtocol::v2::GetAccountRateLimitsParams { exclude_reset_credit_details: Some(true), ..Default::default() };
     let label = "account/rateLimits/read";
     let response = read_optional::<client_request::AccountRateLimitsRead>(&peer, params, AGENT_HOST_DEADLINES.probe_ms, label, &on_warning).await;
-    let without = |reason| Some(ProviderUsageUnavailable { reason, message: None });
+    let without = |reason| Some(ProviderUsageUnavailable { reason, message: None, origin: rt::Origin::new() });
     let Some(response) = response else {
         let unavailable = without(ProviderUsageUnavailableReason::ProbeFailed);
-        return Ok(ProviderUsageLimits { checked_at: now_iso, windows: vec![], unavailable });
+        return Ok(ProviderUsageLimits { checked_at: now_iso, windows: vec![], unavailable, origin: rt::Origin::new() });
     };
     let windows = usage_windows_from_rate_limits(&response.rate_limits)?;
     // An API-key account has no subscription window: `Unsupported` CLEARS the bars rather than keeping stale ones (§4.1).
     let unavailable = if windows.is_empty() { without(ProviderUsageUnavailableReason::Unsupported) } else { None };
-    Ok(ProviderUsageLimits { checked_at: now_iso, windows, unavailable })
+    Ok(ProviderUsageLimits { checked_at: now_iso, windows, unavailable, origin: rt::Origin::new() })
 }
 
 async fn read_optional<M: ClientRequestOf>(

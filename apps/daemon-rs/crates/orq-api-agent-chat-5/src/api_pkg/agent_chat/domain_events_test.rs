@@ -50,8 +50,10 @@ fn an_odd_optional_field_is_absent() {
 #[test]
 fn an_odd_required_field_keeps_the_event() {
     let read = |name: &str, payload: Value| -> DomainEvent {
-        let event: DomainEvent = serde_json::from_value(line(name, payload)).unwrap();
+        let value = line(name, payload);
+        let event: DomainEvent = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(event.event_type(), DomainEventType::from_name(name), "{name} does not read");
+        assert_eq!(rt::json::stringify(&event), rt::json::stringify(&value), "and is passed on as it came");
         event
     };
     // A newer host's permission mode is kept as it came.
@@ -59,22 +61,22 @@ fn an_odd_required_field_keeps_the_event() {
     assert_eq!(serde_json::to_value(read("thread.runtime-mode-set", mode["payload"].clone())).unwrap(), mode);
     let created = read("thread.created", json!({"cwd": "/p", "adapter": "codex", "home": "newer", "runtimeMode": "auto", "modelSelection": null}));
     let created = created.as_created().unwrap().payload;
-    assert_eq!((created.cwd.as_str(), created.title.as_str(), created.home), ("/p", "", AccountHomeKind::System));
+    assert_eq!((created.cwd.as_str(), created.title.as_str(), created.home), ("/p", "", AccountHomeKind::Unknown("newer")));
 
     let sent = read("thread.message-sent", json!({"messageId": "m1", "role": "newer", "text": "hi", "turnId": 5}));
-    let expected = ThreadMessageSentPayload::new("m1", ThreadMessageRole::Reasoning, "hi");
-    assert_eq!(sent.as_message_sent().unwrap().payload, &expected);
+    let sent = sent.as_message_sent().unwrap().payload;
+    assert_eq!((sent.role, sent.text.as_str(), &sent.turn_id), (ThreadMessageRole::Unknown("newer"), "hi", &None));
 
     let turn = read("thread.turn-start-requested", json!({"messageId": "m1", "interactionMode": "newer", "settled": {"state": "newer"}}));
     let turn = turn.as_turn_start_requested().unwrap().payload;
-    assert_eq!((turn.interaction_mode, turn.settled.as_ref().unwrap().state), (InteractionMode::Default, TurnState::Running));
+    assert_eq!((turn.interaction_mode, turn.settled.as_ref().unwrap().state), (InteractionMode::Unknown("newer"), TurnState::Unknown("newer")));
 
     let answer = read("thread.approval-response-requested", json!({"requestId": "r1", "decision": "newer"}));
     assert_eq!(answer.as_approval_response_requested().unwrap().payload.request_id, "r1");
 
     let diff = read("thread.turn-diff-completed", json!({"turnCount": 2.0, "turnId": "u1", "ref": "r", "status": "newer", "completedAt": "x"}));
     let diff = diff.as_turn_diff_completed().unwrap().payload;
-    assert_eq!((diff.turn_count, diff.status, diff.files.len()), (2, CheckpointStatus::Missing, 0));
+    assert_eq!((diff.turn_count, diff.status, diff.files.len()), (2, CheckpointStatus::Unknown("newer"), 0));
 
     read("thread.turn-interrupt-requested", json!({}));
     read("thread.reverted", json!({}));

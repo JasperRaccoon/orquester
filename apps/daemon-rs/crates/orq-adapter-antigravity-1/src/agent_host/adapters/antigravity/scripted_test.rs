@@ -370,7 +370,7 @@ async fn selection_and_attachments() {
     let file = |name: &str, mime: &str, size: Option<i64>| -> AttachmentRef {
         json::from_value(json!({ "type": "file", "id": "i", "name": name, "mimeType": mime, "sizeBytes": size })).unwrap()
     };
-    let options = vec![ProviderOptionSelection { id: "thought_level".to_owned(), value: "hi".into() }];
+    let options = vec![ProviderOptionSelection { id: "thought_level".to_owned(), value: "hi".into(), origin: rt::Origin::new() }];
     let input = json!([{ "id": "$id", "result": { "stopReason": "end_turn" } }]).to_string();
     let prompted = s.send_turn(SendTurnInput {
         model_selection: Some(ModelSelection { options: Some(options), ..model("b") }),

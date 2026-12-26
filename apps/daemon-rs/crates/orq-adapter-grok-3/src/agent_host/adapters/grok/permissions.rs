@@ -45,7 +45,7 @@ pub fn select_permission_option_id(options: &[PermissionOption], decision: Appro
         // session" that silently does nothing is worse than a one-shot allow plus the adapter's own session-scoped grant below.
         ApprovalDecision::AcceptForSession => by_kind(PermissionOptionKind::AllowAlways).or_else(|| by_kind(PermissionOptionKind::AllowOnce)),
         ApprovalDecision::AcceptAlways | ApprovalDecision::Decline => by_kind(PermissionOptionKind::RejectOnce),
-        ApprovalDecision::Cancel => None,
+        ApprovalDecision::Cancel | ApprovalDecision::Unknown(_) => None,
     }
 }
 

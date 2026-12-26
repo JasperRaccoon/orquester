@@ -74,7 +74,7 @@ fn approval_option(value: &Value) -> Option<ApprovalOption> {
         Some(Value::String(warning)) => Some(warning.clone()),
         Some(_) => return None,
     };
-    Some(ApprovalOption { decision, label, warning })
+    Some(ApprovalOption { decision, label, warning, origin: rt::Origin::new() })
 }
 
 /// Decode the structured questions of a `user-input.requested` row, dropping any question with no usable option and no
@@ -101,6 +101,7 @@ fn parse_questions(value: Option<&Value>) -> Vec<UserInputQuestion> {
                 value: text("value").map(str::to_owned),
                 preview: preview.map(str::to_owned),
                 preview_format: preview.and_then(|_| text("previewFormat")).and_then(UserInputPreviewFormat::from_name),
+                origin: rt::Origin::new(),
             });
         }
         let allow_custom_answer = question.get("allowCustomAnswer").and_then(Value::as_bool);
@@ -118,6 +119,7 @@ fn parse_questions(value: Option<&Value>) -> Vec<UserInputQuestion> {
             multi_select: Some(question.get("multiSelect") == Some(&Value::Bool(true))),
             is_other: None,
             is_secret: None,
+            origin: rt::Origin::ordered(&["id", "header", "question", "options", "multiSelect"]),
         });
     }
     questions
@@ -205,6 +207,7 @@ pub fn derive_pending_requests<A: Borrow<ThreadActivityItem>>(activities: &[A], 
                     // The join key to the card; absent on adapters that do not know which call they are gating.
                     tool_use_id: owned("toolUseId"),
                     options: (!options.is_empty()).then_some(options),
+                    origin: rt::Origin::new(),
                 },
             );
         } else if kind == "user-input.requested" {
@@ -225,6 +228,7 @@ pub fn derive_pending_requests<A: Borrow<ThreadActivityItem>>(activities: &[A], 
                     response_mode,
                     dismissible: response_mode.is_some(),
                     turn_id: Some(activity.turn_id.clone()),
+                    origin: rt::Origin::new(),
                 },
             );
         } else if kind == "approval.resolved"
@@ -245,7 +249,7 @@ pub fn derive_pending_requests<A: Borrow<ThreadActivityItem>>(activities: &[A], 
     rt::sort::sort_by(&mut approvals, |left, right| rt::intl::locale_compare(&left.created_at, &right.created_at));
     let mut user_inputs: Vec<PendingUserInput> = user_inputs.into_values().collect();
     rt::sort::sort_by(&mut user_inputs, |left, right| rt::intl::locale_compare(&left.created_at, &right.created_at));
-    PendingRequests { approvals, user_inputs }
+    PendingRequests { approvals, user_inputs, origin: rt::Origin::new() }
 }
 
 /// Record a resolution, keeping the latest stamp for a recycled id.

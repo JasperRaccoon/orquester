@@ -56,7 +56,7 @@ fn append_activity(entries: &mut Vec<SubagentActivityEntry>, at: &str, summary: 
     if entries.last().is_some_and(|last| last.summary == summary) {
         return;
     }
-    entries.push(SubagentActivityEntry { at: at.to_owned(), summary });
+    entries.push(SubagentActivityEntry { at: at.to_owned(), summary, origin: rt::Origin::new() });
     if entries.len() > RECENT_ACTIVITY_LIMIT {
         entries.drain(..entries.len() - RECENT_ACTIVITY_LIMIT);
     }
@@ -91,6 +91,7 @@ fn as_usage(value: Option<&Value>) -> Option<SubagentUsage> {
         reasoning_output_tokens: as_count(record.get("reasoningOutputTokens")),
         tool_uses: as_count(record.get("toolUses")),
         duration_ms: as_count(record.get("durationMs")),
+        origin: rt::Origin::new(),
     })
 }
 
@@ -110,6 +111,7 @@ fn merge_usage_max(current: Option<SubagentUsage>, incoming: Option<SubagentUsag
         reasoning_output_tokens: current.reasoning_output_tokens.max(incoming.reasoning_output_tokens),
         tool_uses: current.tool_uses.max(incoming.tool_uses),
         duration_ms: current.duration_ms.max(incoming.duration_ms),
+        origin: rt::Origin::new(),
     })
 }
 
@@ -188,6 +190,7 @@ fn create_agent(id: &str, payload: &Map<String, Value>, at: &str) -> RuntimeSuba
         started_at: None,
         completed_at: None,
         updated_at: at.to_owned(),
+        origin: rt::Origin::new(),
     }
 }
 
@@ -258,7 +261,7 @@ fn fill_metadata(agent: &mut RuntimeSubagent, payload: &Map<String, Value>) {
             .filter_map(Value::as_object)
             .filter_map(|record| {
                 let index = as_count(record.get("index"))?;
-                Some(TaskWorkflowPhase { index, title: as_owned(record.get("title"))? })
+                Some(TaskWorkflowPhase { index, title: as_owned(record.get("title"))?, origin: rt::Origin::new() })
             })
             .collect();
         if !phases.is_empty() {
@@ -273,6 +276,7 @@ fn fill_metadata(agent: &mut RuntimeSubagent, payload: &Map<String, Value>) {
             transcript_dir: as_owned(record.get("transcriptDir")),
             // Defence in depth: the adapter already sanitises, but payloads are not schema-validated on the read path.
             session_url: as_owned(record.get("sessionUrl")).filter(|url| rt::re!(r"^https?:\/\/", "i").test(url)),
+            origin: rt::Origin::new(),
         };
         if run_handles != TaskRunHandles::default() {
             let known = agent.run_handles.take().unwrap_or_default();
@@ -281,6 +285,7 @@ fn fill_metadata(agent: &mut RuntimeSubagent, payload: &Map<String, Value>) {
                 script_path: run_handles.script_path.or(known.script_path),
                 transcript_dir: run_handles.transcript_dir.or(known.transcript_dir),
                 session_url: run_handles.session_url.or(known.session_url),
+                origin: rt::Origin::new(),
             });
         }
     }
@@ -983,6 +988,7 @@ fn workflow_group(workflow: &Rc<RuntimeSubagent>, workflow_members: &[Rc<Runtime
             .map(|(index, title)| TaskWorkflowPhase {
                 index,
                 title: title.map_or_else(|| format!("Phase {}", index.saturating_add(offset)), str::to_owned),
+                origin: rt::Origin::new(),
             })
             .collect();
         phases.sort_by_key(|phase| phase.index);

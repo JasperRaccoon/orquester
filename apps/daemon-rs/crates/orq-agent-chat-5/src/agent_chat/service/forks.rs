@@ -102,13 +102,13 @@ fn fork_model_selection(value: Option<&Value>) -> Result<Option<ModelSelection>>
                     Value::Bool(value) => ProviderOptionSelectionValue::Boolean(*value),
                     _ => return None,
                 };
-                Some(ProviderOptionSelection { id: id.to_owned(), value })
+                Some(ProviderOptionSelection { id: id.to_owned(), value, origin: rt::Origin::new() })
             };
             Some(options.iter().map(option).collect::<Option<Vec<_>>>().ok_or_else(invalid)?)
         }
     };
     let instance_id = selection.get("instanceId").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned);
-    Ok(Some(ModelSelection { instance_id, model: str16::trim(model).to_owned(), options }))
+    Ok(Some(ModelSelection { instance_id, model: str16::trim(model).to_owned(), options, origin: rt::Origin::new() }))
 }
 
 /// The fork point a recorded [`fork_fingerprint`] names, for re-sending the fork.
@@ -473,7 +473,7 @@ impl AgentChatService {
         Ok(ForkSessionResponse {
             session: self.chat.set_lineage(id, &lineage).unwrap_or(summary),
             lineage,
-            strategy: json::get_str(&result, &["strategy"]).and_then(ThreadForkStrategy::from_name).unwrap_or(ThreadForkStrategy::Native),
+            strategy: json::get_str(&result, &["strategy"]).map(ThreadForkStrategy::from).unwrap_or(ThreadForkStrategy::Native),
             handoff: result.get("handoff").and_then(|handoff| json::from_ref(handoff).ok()),
         })
     }

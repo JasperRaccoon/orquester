@@ -153,7 +153,7 @@ fn only_a_marked_message_is_another_chats() {
     let text = new_message(ThreadMessageOrigin::Sent, "Main", "Run the tests.");
     assert!(is_thread_authored_message(Some(&[thread_message_context("main")])));
     assert!(!is_thread_authored_message(None), "a header typed by the user is not provenance");
-    let file = ComposerContextRecord { kind: "file".into(), label: String::new(), r#ref: None };
+    let file = ComposerContextRecord { kind: "file".into(), label: String::new(), r#ref: None, origin: rt::Origin::new() };
     assert!(!is_thread_authored_message(Some(&[file])));
     assert!(is_merge_back_message(Some(&[merge_back_context("m1")])));
     assert!(!is_merge_back_message(Some(&[thread_message_context("main")])));
@@ -280,6 +280,7 @@ fn a_reply_delivery_reads_as_another_chats() {
         kind: kind.into(),
         label: label.into(),
         r#ref: r#ref.map(Into::into),
+        origin: rt::Origin::new(),
     };
     assert!(is_thread_authored_message(Some(&[chip("thread-reply", "", None)])));
     // The legacy chip older builds wrote on their automatic continue turn (as it reads in old logs).
@@ -314,7 +315,7 @@ fn reply_notices() {
 /// exchanges: a user turn starts hop 1, a caused turn adds one, the ninth is over the limit
 #[test]
 fn exchanges_count_hops() {
-    let caused = |thread_id: &str, exchange_id: &str, hop| CausedBy { thread_id: thread_id.into(), exchange_id: exchange_id.into(), hop };
+    let caused = |thread_id: &str, exchange_id: &str, hop| CausedBy { thread_id: thread_id.into(), exchange_id: exchange_id.into(), hop, origin: rt::Origin::new() };
     let first = next_caused_by("a", None, "x1");
     assert_eq!(first, caused("a", "x1", 1));
     assert_eq!(next_caused_by("b", Some(&first), "ignored"), caused("b", "x1", 2));

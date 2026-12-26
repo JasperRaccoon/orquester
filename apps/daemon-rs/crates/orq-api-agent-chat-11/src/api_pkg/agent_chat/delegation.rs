@@ -222,6 +222,7 @@ pub fn delegate_attention_context(from_thread_id: &str) -> ComposerContextRecord
         kind: THREAD_MESSAGE_CONTEXT_KIND.to_owned(),
         label: "Delegated task needs input".to_owned(),
         r#ref: Some(from_thread_id.to_owned()),
+        origin: rt::Origin::new(),
     }
 }
 

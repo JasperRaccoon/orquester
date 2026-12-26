@@ -137,7 +137,7 @@ fn changes(before: &Value, after: &Value, at: &str, out: &mut Vec<(String, Value
 }
 
 /// `event`, which reads as a runtime event, with each change made that leaves it one. TS keeps whatever string a mask leaves; here a field of a
-/// closed vocabulary (`type`, a status) reads only as one of its literals, so a mask that hits one is not made: that literal is the protocol's, not
+/// closed vocabulary (`type`) reads only as one of its literals, so a mask that hits one is not made: that literal is the protocol's, not
 /// the secret.
 fn with_changes(event: &mut Value, changes: Vec<(String, Value)>) {
     for (at, next) in changes {
@@ -245,7 +245,7 @@ fn with_delta(row: &AppendableDomainEvent, activity: &ThreadActivityItem, delta:
     if let Value::Object(payload) = &mut activity.payload {
         payload.insert("delta".to_owned(), Value::String(delta));
     }
-    AppendableDomainEvent { base: row.base.clone(), body: ThreadActivityAppendedPayload { activity: Rc::new(activity) }.into() }
+    AppendableDomainEvent { base: row.base.clone(), body: ThreadActivityAppendedPayload { activity: Rc::new(activity), origin: rt::Origin::new() }.into() }
 }
 
 /// The streams of one [`SessionSecretRedactor::mask_outgoing`], and what it writes.

@@ -571,6 +571,7 @@ async fn collect_skills(roots: &[ClaudeSkillRoot], overrides: &IndexMap<String, 
                 scope: Some(root.scope.clone()),
                 user_invocation_only: user_invocation_only.then_some(true),
                 user_invocable: frontmatter.agent_reserved.then_some(false),
+                origin: rt::Origin::ordered(&["name", "path", "enabled", "scope", "description"]),
                 ..Default::default()
             };
             by_name.insert(name, skill);

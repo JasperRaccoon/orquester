@@ -58,6 +58,7 @@ pub const OPENCODE_CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
     wakes_on_background_completion: Some(true),
     background_shells_outlive_session: None,
     goals: None,
+    origin: rt::Origin::new(),
 };
 
 /// §4.6.3: the host features with no CLI equivalent on this surface.
@@ -66,7 +67,7 @@ pub const OPENCODE_CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
 /// exposing a reasoning descriptor. Synthesising it here too would make a second `/effort` in the menu whose literal text is forwarded to
 /// a CLI that does not implement it.
 fn synthesised_commands() -> Vec<SlashCommand> {
-    vec![SlashCommand { name: "compact".into(), description: Some("Compact this conversation's context".into()), input: None }]
+    vec![SlashCommand { name: "compact".into(), description: Some("Compact this conversation's context".into()), input: None, origin: rt::Origin::new() }]
 }
 
 /// What one server, or the CLI's catalogue commands, listed.
@@ -205,6 +206,7 @@ fn open_code_capabilities_for_model(provider_id: &str, model: &OpenCodeModelRow,
                 label: title_case_slug(value),
                 description: effort.filter(|effort| effort != value).map(|effort| format!("Reasoning effort: {effort}")),
                 is_default: (default_variant == Some(*value)).then_some(true),
+                origin: rt::Origin::new(),
             }
         })
         .collect();
@@ -218,6 +220,7 @@ fn open_code_capabilities_for_model(provider_id: &str, model: &OpenCodeModelRow,
             label: title_case_slug(&agent.name),
             description: agent.description.clone(),
             is_default: (default_agent == Some(agent.name.as_str())).then_some(true),
+            origin: rt::Origin::new(),
         })
         .collect();
 
@@ -238,7 +241,7 @@ fn open_code_capabilities_for_model(provider_id: &str, model: &OpenCodeModelRow,
     if !agent_options.is_empty() {
         option_descriptors.push(select("agent", "Agent", agent_options, default_agent));
     }
-    ModelCapabilities { option_descriptors: Some(option_descriptors) }
+    ModelCapabilities { option_descriptors: Some(option_descriptors), origin: rt::Origin::new() }
 }
 
 /// `value?.trim()`, when anything is left of it.
@@ -270,6 +273,7 @@ fn flatten_open_code_models(inventory: &OpenCodeInventory, context_maximums: Opt
                     key: slug.clone(),
                     max_tokens: Some(context_maximums.and_then(|maximums| maximums.get(&slug)).copied().unwrap_or(context)),
                     default_tokens: None,
+                    origin: rt::Origin::new(),
                 }),
                 capabilities: Some(open_code_capabilities_for_model(&provider.id, model, &inventory.agents)),
                 slug,
@@ -295,7 +299,8 @@ fn to_slash_commands(rows: &[OpenCodeCommandRow]) -> Vec<SlashCommand> {
         commands.push(SlashCommand {
             name: name.to_owned(),
             description: trimmed(row.description.as_deref()).map(str::to_owned),
-            input: trimmed(Some(&hint)).map(|hint| SlashCommandInput { hint: hint.to_owned() }),
+            input: trimmed(Some(&hint)).map(|hint| SlashCommandInput { hint: hint.to_owned(), origin: rt::Origin::new() }),
+            origin: rt::Origin::new(),
         });
     }
     commands
@@ -323,7 +328,7 @@ fn infer_auth(inventory: &OpenCodeInventory) -> ProviderAuth {
     let count = inventory.providers.connected.len();
     let (status, label) =
         if count > 0 { (ProviderAuthStatus::Authenticated, Some(format!("{count} connected"))) } else { (ProviderAuthStatus::Unknown, None) };
-    ProviderAuth { status, r#type: Some("opencode".into()), label, email: None }
+    ProviderAuth { status, r#type: Some("opencode".into()), label, email: None, origin: rt::Origin::new() }
 }
 
 fn describe_inventory(inventory: &OpenCodeInventory) -> String {
@@ -372,6 +377,7 @@ pub fn unusable_snapshot(input: UnusableSnapshotInput<'_>) -> ProviderSnapshot {
         usage_limits: None,
         version_advisory: None,
         capabilities: OPENCODE_CAPABILITIES,
+        origin: rt::Origin::new(),
     }
 }
 
@@ -435,6 +441,7 @@ pub fn build_snapshot(input: BuildSnapshotInput<'_>) -> ProviderSnapshot {
         usage_limits: None,
         version_advisory: None,
         capabilities: OPENCODE_CAPABILITIES,
+        origin: rt::Origin::new(),
     }
 }
 

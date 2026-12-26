@@ -54,12 +54,13 @@ impl Thread {
     /// The bounds a current host stamps on a window that holds turns `oldest`..n.
     fn bounds(&self, oldest: i64) -> ThreadHistoryBounds {
         ThreadHistoryBounds {
-            indexed: true,
+            indexed: Some(true),
             has_older: true,
             before_cursor: Some("window".into()),
             oldest_retained_ordinal: Some(oldest),
             total_turns: self.turns.len() as i64,
             window_cut: None,
+            origin: rt::Origin::new(),
         }
     }
     /// A snapshot holding `items`, with `history`.
@@ -128,9 +129,10 @@ fn history_calls(api: &FakeDaemonApi) -> usize {
 
 /// The bounds of a host whose index has not caught up with the thread yet.
 const BEHIND: ThreadHistoryBounds =
-    ThreadHistoryBounds { indexed: true, has_older: false, before_cursor: None, oldest_retained_ordinal: None, total_turns: 0, window_cut: None };
+    ThreadHistoryBounds { indexed: Some(true), has_older: false, before_cursor: None, oldest_retained_ordinal: None, total_turns: 0, window_cut: None, origin: rt::Origin::new() };
 /// The bounds of a host with no usable index at all.
-const UNINDEXED: ThreadHistoryBounds = ThreadHistoryBounds { indexed: false, ..BEHIND };
+const UNINDEXED: ThreadHistoryBounds =
+    ThreadHistoryBounds { indexed: Some(false), has_older: false, before_cursor: None, oldest_retained_ordinal: None, total_turns: 0, window_cut: None, origin: rt::Origin::new() };
 
 /// `activity(kind, payload, { turnId: "t<n>", createdAt })`.
 fn row(kind: &str, payload: Value, n: usize, at: String) -> ThreadActivityItem {
@@ -452,7 +454,7 @@ async fn an_agent_with_no_row_left_ends_its_span_at_its_end() {
             let items = [vec![launched.clone()], a4, others.clone()].concat();
             left(&api, &t.holding(items, bounds.clone()), 1, 10, Some("a4")).await
         };
-        let how = format!("indexed: {}", bounds.indexed);
+        let how = format!("indexed: {:?}", bounds.indexed);
         // Ended in turn 4, or in turn 9: its end bounds it, before the oldest row any agent kept or after it. A Claude subagent that
         // resumes launches again, so a later run would show as a later launch.
         assert_eq!(named(vec![ended(4)]).await, unavailable(2, 4), "{how}");
@@ -511,7 +513,7 @@ async fn open_work_does_not_place_a_drill_in() {
     let build = chunks(&t, "a1-build", 7, 10, Some("a1"));
     let items = [openings, t.rows_of(3, 10), output, served_calls(&t, "a1", 7, 10), build].concat();
     for bounds in [UNINDEXED, BEHIND] {
-        let how = format!("indexed: {}", bounds.indexed);
+        let how = format!("indexed: {:?}", bounds.indexed);
         let snap = t.holding(items.clone(), bounds);
         let named = async |agent_id: &str| left(&api, &snap, 1, 10, Some(agent_id)).await;
         assert_eq!(named("sh1").await, unavailable(2, 6), "{how}: sh1's rows begin in turn 6, not at its opening in turn 2");
@@ -680,9 +682,10 @@ async fn repeated_rows_keep_the_window_values_once() {
         checkpoint_turn_count: 1,
         checkpoint_ref: format!("refs/{path}"),
         status: CheckpointStatus::Ready,
-        files: vec![CheckpointFile { path: path.into(), additions: 1, deletions: 0 }],
+        files: vec![CheckpointFile { path: path.into(), additions: 1, deletions: 0, origin: rt::Origin::new() }],
         assistant_message_id: None,
         completed_at: completed_at.into(),
+        origin: rt::Origin::new(),
     };
     let t = thread(2);
     let items: Vec<ThreadItem> = vec![replaced.into(), completed.clone().into(), reply.clone().into()];

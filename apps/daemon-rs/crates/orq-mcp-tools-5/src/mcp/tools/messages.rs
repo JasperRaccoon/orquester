@@ -1398,7 +1398,7 @@ async fn resume_row_for(api: &dyn DaemonApi, project_path: &str, resume: Option<
         id: conversation_id.clone(),
         agent: text("agentRefId"),
         title: text("title"),
-        home: json::get_str(row, &["home"]).and_then(AgentConversationHome::from_name).unwrap_or(AgentConversationHome::System),
+        home: json::get_str(row, &["home"]).map(AgentConversationHome::from).unwrap_or(AgentConversationHome::System),
         account_id: Some(text("accountId")).filter(|id| !id.is_empty()),
     }))
 }
@@ -1568,6 +1568,7 @@ fn resume_field(resume: Option<&ResumeRow>) -> Option<CreateAgentChatResume> {
     let home = match resume.home {
         AgentConversationHome::System => AccountHomeKind::System,
         AgentConversationHome::Account => AccountHomeKind::Account,
+        AgentConversationHome::Unknown(home) => AccountHomeKind::from(home),
     };
     Some(CreateAgentChatResume { home, conversation_id: resume.id.clone() })
 }
@@ -1611,7 +1612,7 @@ async fn create_external(args: &CreateArgs, ctx: &CallContext) -> Result<Map<Str
     let account_id = account.account_id.clone().filter(|id| !id.is_empty());
     let chat = CreateAgentChatSessionFields {
         account_id: account_id.clone(),
-        model_selection: Some(ModelSelection { instance_id: None, model: selection.model, options: Some(selection.options) }),
+        model_selection: Some(ModelSelection { instance_id: None, model: selection.model, options: Some(selection.options), origin: rt::Origin::new() }),
         runtime_mode: Some(args.runtime_mode.unwrap_or(agent.default_runtime_mode)),
         resume: resume_field(resume),
         ..Default::default()
@@ -1755,7 +1756,7 @@ async fn create_from_chat(args: &CreateArgs, ctx: &CallContext, caller: &ThreadC
     let options: IndexMap<String, ProviderOptionSelectionValue> = selection.options.iter().map(|option| (option.id.clone(), option.value.clone())).collect();
     let chat = CreateAgentChatSessionFields {
         account_id: account_id.clone(),
-        model_selection: Some(ModelSelection { instance_id: None, model: selection.model.clone(), options: Some(selection.options) }),
+        model_selection: Some(ModelSelection { instance_id: None, model: selection.model.clone(), options: Some(selection.options), origin: rt::Origin::new() }),
         runtime_mode: Some(runtime_mode),
         resume: resume_field(resume),
         // The caller's own child (§13 c): honoured because this request's principal is the caller's agent.

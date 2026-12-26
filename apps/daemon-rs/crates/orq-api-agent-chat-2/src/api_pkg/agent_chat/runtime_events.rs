@@ -250,22 +250,24 @@ string_enum! {
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// Where one step of a `turn.plan.updated` plan stands.
-    RuntimePlanStepStatus {
+    pub enum RuntimePlanStepStatus {
         Pending = "pending",
         InProgress = "inProgress",
         Completed = "completed",
+        ..Unknown
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// Where an item stands.
-    RuntimeItemStatus {
+    pub enum RuntimeItemStatus {
         InProgress = "inProgress",
         Completed = "completed",
         Failed = "failed",
         Declined = "declined",
+        ..Unknown
     }
 }
 
@@ -390,15 +392,16 @@ string_enum! {
     }
 }
 
-string_enum! {
+rt::string_enum! {
     /// The canonical kind the persisted approval activity is classified under (§5.1). Both this and the raw `requestType`
     /// are persisted, so a row written by an older adapter is still classifiable.
-    ProviderRequestKind {
+    pub enum ProviderRequestKind {
         Command = "command",
         FileRead = "file-read",
         FileChange = "file-change",
         McpElicitation = "mcp-elicitation",
         Permission = "permission",
+        ..Unknown
     }
 }
 
@@ -406,7 +409,7 @@ string_enum! {
 
 /// One option of a [`UserInputQuestion`].
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct UserInputQuestionOption {
     #[serde(default, deserialize_with = "lenient")]
     pub label: String,
@@ -421,7 +424,11 @@ pub struct UserInputQuestionOption {
     /// How `preview` is written: the format the session asked the model for. Absent means `markdown`, the CLI's default.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub preview_format: Option<UserInputPreviewFormat>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(UserInputQuestionOption);
 
 string_enum! {
     /// The two `previewFormat`s Claude's SDK accepts.
@@ -439,7 +446,7 @@ pub fn is_user_input_preview_format(value: &Value) -> bool {
 /// One structured question (§4.2). `id` must equal the full question text for Claude (§4.5), whose SDK looks answers up
 /// by text, so it is NOT trimmed or normalised anywhere.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct UserInputQuestion {
     #[serde(default, deserialize_with = "lenient")]
     pub id: String,
@@ -462,7 +469,11 @@ pub struct UserInputQuestion {
     /// message. Codex's `isSecret`; absent means false.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub is_secret: Option<bool>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(UserInputQuestion);
 
 // --- Task linkage (§4.2) ---
 
@@ -504,17 +515,21 @@ pub fn classify_task_agent_kind(input: ClassifyTaskAgentKindInput<'_>) -> TaskAg
 
 /// One phase of a multi-agent workflow.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct TaskWorkflowPhase {
     #[serde(default, deserialize_with = "lenient_int")]
     pub index: i64,
     #[serde(default, deserialize_with = "lenient")]
     pub title: String,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(TaskWorkflowPhase);
 
 /// Where a workflow run can be found. Only http/https URLs may reach `session_url`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct TaskRunHandles {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
@@ -524,7 +539,11 @@ pub struct TaskRunHandles {
     pub transcript_dir: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub session_url: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(TaskRunHandles);
 
 /// Typed per-task usage rollup.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -658,8 +677,8 @@ pub struct TurnTokenUsageBase {
 
 /// Normalised main-agent usage for one turn. Input includes cache reads and writes; output includes reasoning, of which
 /// `reasoning_tokens` is an optional subset. One struct for TS's union on `usageStatus`: a `complete` one has both
-/// `input_tokens` and `output_tokens` ([`TurnTokenUsage::complete`]). It is persisted with its turn, so the keys another
-/// version wrote, and a known key whose value this build cannot hold, are kept in `extra` and written back as they came.
+/// `input_tokens` and `output_tokens` ([`TurnTokenUsage::complete`]). It is persisted with its turn, so what another
+/// version wrote in it is kept in `origin` and written back as it came.
 /// Without a readable `usageStatus` it is `partial`: its counts stand, no total is claimed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurnTokenUsage {
@@ -667,7 +686,7 @@ pub struct TurnTokenUsage {
     pub usage_status: TurnTokenUsageStatus,
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
-    pub extra: Map<String, Value>,
+    pub origin: rt::Origin,
 }
 extends!(TurnTokenUsage, base: TurnTokenUsageBase);
 
@@ -685,7 +704,7 @@ impl TurnTokenUsage {
             usage_status,
             input_tokens: None,
             output_tokens: None,
-            extra: Map::new(),
+            origin: rt::Origin::new(),
         }
     }
     /// `usageStatus: "complete"` with both totals.
@@ -698,57 +717,47 @@ impl TurnTokenUsage {
     }
 }
 
-impl<'de> Deserialize<'de> for TurnTokenUsage {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        /// Moves a key's value out of the object when `read` can hold it.
-        fn take<T>(extra: &mut Map<String, Value>, key: &str, read: impl Fn(&Value) -> Option<T>) -> Option<T> {
-            let value = read(extra.get(key)?)?;
-            extra.shift_remove(key);
-            Some(value)
-        }
-        let mut extra = Map::deserialize(deserializer)?;
+impl TurnTokenUsage {
+    /// Without its origin, which [`rt::as_read!`] adds.
+    fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let read = Map::deserialize(deserializer)?;
+        let count = |key: &str| whole(read.get(key)?);
+        let text = |key: &str| read.get(key)?.as_str();
         Ok(TurnTokenUsage {
             base: TurnTokenUsageBase {
-                usage_scope: take(&mut extra, "usageScope", |v| TurnTokenUsageScope::from_name(v.as_str()?))
-                    .unwrap_or(TurnTokenUsageScope::MainAgent),
-                cached_input_tokens: take(&mut extra, "cachedInputTokens", whole),
-                cache_creation_tokens: take(&mut extra, "cacheCreationTokens", whole),
-                reasoning_tokens: take(&mut extra, "reasoningTokens", whole),
-                has_subagents: take(&mut extra, "hasSubagents", Value::as_bool).unwrap_or_default(),
+                usage_scope: TurnTokenUsageScope::MainAgent,
+                cached_input_tokens: count("cachedInputTokens"),
+                cache_creation_tokens: count("cacheCreationTokens"),
+                reasoning_tokens: count("reasoningTokens"),
+                has_subagents: read.get("hasSubagents").and_then(Value::as_bool).unwrap_or_default(),
             },
-            usage_status: take(&mut extra, "usageStatus", |v| TurnTokenUsageStatus::from_name(v.as_str()?))
-                .unwrap_or(TurnTokenUsageStatus::Partial),
-            input_tokens: take(&mut extra, "inputTokens", whole),
-            output_tokens: take(&mut extra, "outputTokens", whole),
-            extra,
+            usage_status: text("usageStatus").and_then(TurnTokenUsageStatus::from_name).unwrap_or(TurnTokenUsageStatus::Partial),
+            input_tokens: count("inputTokens"),
+            output_tokens: count("outputTokens"),
+            origin: rt::Origin::new(),
         })
     }
-}
 
-impl Serialize for TurnTokenUsage {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        /// Writes a field that is there, unless `extra` still holds the value its key came with.
-        fn field<M: SerializeMap>(map: &mut M, extra: &Map<String, Value>, key: &str, value: Option<impl Serialize>) -> Result<(), M::Error> {
-            match value {
-                Some(value) if !extra.contains_key(key) => map.serialize_entry(key, &value),
-                _ => Ok(()),
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("usageScope", &self.usage_scope)?;
+        map.serialize_entry("usageStatus", &self.usage_status)?;
+        for (key, count) in [
+            ("inputTokens", self.input_tokens),
+            ("outputTokens", self.output_tokens),
+            ("cachedInputTokens", self.cached_input_tokens),
+            ("cacheCreationTokens", self.cache_creation_tokens),
+            ("reasoningTokens", self.reasoning_tokens),
+        ] {
+            if let Some(count) = count {
+                map.serialize_entry(key, &count)?;
             }
         }
-        let mut map = serializer.serialize_map(None)?;
-        field(&mut map, &self.extra, "usageScope", Some(self.usage_scope))?;
-        field(&mut map, &self.extra, "cachedInputTokens", self.cached_input_tokens)?;
-        field(&mut map, &self.extra, "cacheCreationTokens", self.cache_creation_tokens)?;
-        field(&mut map, &self.extra, "reasoningTokens", self.reasoning_tokens)?;
-        field(&mut map, &self.extra, "hasSubagents", Some(self.has_subagents))?;
-        field(&mut map, &self.extra, "usageStatus", Some(self.usage_status))?;
-        field(&mut map, &self.extra, "inputTokens", self.input_tokens)?;
-        field(&mut map, &self.extra, "outputTokens", self.output_tokens)?;
-        for (key, value) in &self.extra {
-            map.serialize_entry(key, value)?;
-        }
+        map.serialize_entry("hasSubagents", &self.has_subagents)?;
         map.end()
     }
 }
+rt::as_read!(TurnTokenUsage);
 
 /// The thread-level context-window snapshot that drives the meter (§7.6). Without `max_tokens` there is no ring and no
 /// percentage, only a bare total.
@@ -796,7 +805,7 @@ string_enum! {
 /// One rolling quota window. `id` is stable per provider so a sparse turn-driven `account.rate-limits.updated` lands on
 /// the same row a full probe produced (§4.1); `kind` only orders and labels the bar.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ProviderUsageWindow {
     #[serde(default, deserialize_with = "lenient")]
     pub id: String,
@@ -811,7 +820,11 @@ pub struct ProviderUsageWindow {
     pub resets_at: Option<String>,
     #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub window_duration_mins: Option<i64>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ProviderUsageWindow);
 
 string_enum! {
     /// `unsupported` (API key, no subscription) clears the bars; `probeFailed` keeps the last good ones (§4.1), and so does a
@@ -826,17 +839,21 @@ string_enum! {
 
 /// Why [`ProviderUsageLimits`] has no windows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ProviderUsageUnavailable {
     #[serde(default, deserialize_with = "lenient")]
     pub reason: ProviderUsageUnavailableReason,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ProviderUsageUnavailable);
 
 /// A provider's published quota windows.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ProviderUsageLimits {
     #[serde(default, deserialize_with = "lenient")]
     pub checked_at: String,
@@ -844,7 +861,11 @@ pub struct ProviderUsageLimits {
     pub windows: Vec<ProviderUsageWindow>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<ProviderUsageUnavailable>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ProviderUsageLimits);
 
 /// Sparse by contract: windows merge by `id` onto the published snapshot; omitted windows are unchanged.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -1125,24 +1146,29 @@ impl ContentDeltaPayload {
 /// One advertised approval button (§4.3). The provider's own wording is what the user sees; `warning` is a
 /// provider-supplied caution such as a prompt-injection notice.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ApprovalOption {
     pub decision: ApprovalDecision,
     #[serde(default, deserialize_with = "lenient")]
     pub label: String,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ApprovalOption);
 
-string_enum! {
+rt::string_enum! {
     /// The five approval decisions (§4.3). `cancel` is issued by both sides: by the user, and by the host to settle every
     /// request still open when a turn is interrupted or a session stops (§4.1).
-    ApprovalDecision {
+    pub enum ApprovalDecision {
         Accept = "accept",
         AcceptForSession = "acceptForSession",
         AcceptAlways = "acceptAlways",
         Decline = "decline",
         Cancel = "cancel",
+        ..Unknown
     }
 }
 

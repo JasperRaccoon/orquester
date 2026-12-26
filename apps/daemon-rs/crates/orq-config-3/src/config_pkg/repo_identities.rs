@@ -106,11 +106,11 @@ pub enum RepoIdentityIconRecord {
 #[serde(rename_all = "camelCase")]
 pub struct RepoIdentityRecord {
     pub repo_key: String,
+    pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<RepoIdentityIconRecord>,
-    pub updated_at: String,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,

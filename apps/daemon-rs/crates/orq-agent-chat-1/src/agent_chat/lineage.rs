@@ -1419,6 +1419,7 @@ fn pending_of(entry: &MergeOutboxEntry) -> PendingMergeBack {
         attempts: entry.attempts,
         error: entry.error.clone().filter(|error| !error.is_empty()),
         held: entry.held == Some(true),
+        origin: rt::Origin::new(),
     }
 }
 

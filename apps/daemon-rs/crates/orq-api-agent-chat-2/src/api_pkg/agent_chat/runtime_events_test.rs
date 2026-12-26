@@ -71,23 +71,27 @@ fn a_usage_with_odd_fields_keeps_its_counts() {
 /// What a host of another version answers or an older snapshot holds, cast in TS: no field refuses the record around it.
 #[test]
 fn cast_records_tolerate_missing_and_odd_fields() {
-    let limits: ProviderUsageLimits = serde_json::from_value(json!({
+    let raw = json!({
         "windows": [{ "id": "w", "kind": "daily", "usedPercent": 12.5, "windowDurationMins": "300" }, 7], "unavailable": { "reason": "later" }
-    })).unwrap();
+    });
+    let limits: ProviderUsageLimits = serde_json::from_value(raw.clone()).unwrap();
+    assert_eq!(rt::json::stringify(&limits), raw.to_string(), "and is passed on as it came");
     let window = &limits.windows[0];
     assert_eq!((limits.windows.len(), window.kind, window.used_percent, window.window_duration_mins), (1, ProviderUsageWindowKind::Other, 12.5, None));
     assert_eq!(limits.unavailable.unwrap().reason, ProviderUsageUnavailableReason::ProbeFailed);
 
-    let question: UserInputQuestion = serde_json::from_value(json!({
+    let raw = json!({
         "id": "q", "question": "?", "isSecret": true, "multiSelect": "yes", "options": [{ "label": "a", "preview": { "text": "x" }, "previewFormat": "svg" }]
-    })).unwrap();
+    });
+    let question: UserInputQuestion = serde_json::from_value(raw.clone()).unwrap();
+    assert_eq!(rt::json::stringify(&question), raw.to_string());
     assert_eq!((question.header.as_str(), question.multi_select, question.is_secret), ("", None, Some(true)));
-    assert_eq!(question.options, [UserInputQuestionOption { label: "a".into(), ..Default::default() }]);
+    assert_eq!((question.options[0].label.as_str(), &question.options[0].preview, question.options[0].preview_format), ("a", &None, None));
 
-    let option: ApprovalOption = serde_json::from_value(json!({ "decision": "accept", "warning": 1 })).unwrap();
-    assert_eq!(option, ApprovalOption { decision: ApprovalDecision::Accept, label: String::new(), warning: None });
+    let option: ApprovalOption = serde_json::from_value(json!({ "decision": "acceptOnce", "warning": 1 })).unwrap();
+    assert_eq!((option.decision, option.label.as_str(), option.warning), (ApprovalDecision::Unknown("acceptOnce"), "", None));
     let phase: TaskWorkflowPhase = serde_json::from_value(json!({ "index": 2.0 })).unwrap();
-    assert_eq!(phase, TaskWorkflowPhase { index: 2, title: String::new() });
+    assert_eq!((phase.index, phase.title.as_str()), (2, ""));
     let handles: TaskRunHandles = serde_json::from_value(json!({ "runId": 7, "sessionUrl": "https://x" })).unwrap();
     assert_eq!((handles.run_id, handles.session_url.as_deref()), (None, Some("https://x")));
 }

@@ -171,7 +171,7 @@ pub fn named_live_work(
             LiveBackgroundTaskKind::Agent => ContinuationStoppedWorkKind::Subagent,
             LiveBackgroundTaskKind::Background => ContinuationStoppedWorkKind::Background,
         };
-        work.push(ContinuationStoppedWork { name, kind });
+        work.push(ContinuationStoppedWork { name, kind, origin: rt::Origin::new() });
     }
     work
 }
@@ -193,6 +193,7 @@ pub fn active_top_level_work(roster: &[Rc<RuntimeSubagent>], survival: StopSurvi
                 RuntimeSubagentAgentKind::Background => ContinuationStoppedWorkKind::Background,
                 RuntimeSubagentAgentKind::Agent => ContinuationStoppedWorkKind::Subagent,
             },
+            origin: rt::Origin::new(),
         })
         .collect()
 }

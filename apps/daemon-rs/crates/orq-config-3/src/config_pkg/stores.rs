@@ -464,10 +464,10 @@ zod::schema! {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentProject {
-    /// Project directory name.
-    pub name: String,
     /// Owning workspace directory name.
     pub workspace: String,
+    /// Project directory name.
+    pub name: String,
     /// Absolute project path: the identity of the entry.
     pub path: String,
     /// ISO-8601 instant; a malformed stamp drops just this entry.

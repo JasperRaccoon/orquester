@@ -66,6 +66,7 @@ fn parse_box_sys_info(value: &Value) -> Option<BoxSysInfo> {
         data_dir: text("dataDir", ""),
         container: flag("container"),
         kvm: None,
+        origin: rt::Origin::new(),
     })
 }
 

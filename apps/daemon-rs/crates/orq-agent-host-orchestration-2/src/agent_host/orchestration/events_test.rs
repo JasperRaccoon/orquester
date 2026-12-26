@@ -30,7 +30,7 @@ impl IdGen for FixedIds {
 #[test]
 fn an_event_carries_its_defaults_or_what_the_caller_set() {
     let build = create_event_builder(Rc::new(FixedClock), Rc::new(FixedIds));
-    let deleted = || ThreadDeletedPayload { deleted_at: "then".to_owned() };
+    let deleted = || ThreadDeletedPayload { deleted_at: "then".to_owned(), origin: rt::Origin::new() };
     let mut expected = json!({
         "eventId": "evt-1", "threadId": "t1", "type": "thread.deleted", "payload": { "deletedAt": "then" },
         "occurredAt": "1970-01-01T00:00:00.000Z", "commandId": null, "causationEventId": null, "metadata": {}, "seq": 0,

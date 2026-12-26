@@ -316,10 +316,11 @@ fn meta<const N: usize>(entries: [(&str, Option<String>); N]) -> Option<IndexMap
     Some(entries.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect())
 }
 
-/// `item` with the revision of its content and on/off state.
+/// `item` with the revision of its content and on/off state, last as TS writes it.
 fn make_item(item: ProfileItem, content: Value) -> ProfileItem {
     let revision = content_hash(object([("content", Some(content)), ("enabled", Some(item.enabled.into()))]));
-    ProfileItem { revision, ..item }
+    let keys = ["id", "kind", "name", "description", "enabled", "toggleable", "editable", "deletable", "locked", "source", "path", "stashed", "warnings", "meta"];
+    ProfileItem { revision, origin: rt::Origin::ordered(&keys), ..item }
 }
 
 fn mutated(kind: ProfileItemKind, name: &str, notes: Vec<String>) -> AdapterMutationResult {
@@ -1538,6 +1539,7 @@ impl GrokProfileAdapter {
             revision: current.map(content_hash).unwrap_or_default(),
             warnings,
             legacy_path,
+            origin: rt::Origin::new(),
         }
     }
 

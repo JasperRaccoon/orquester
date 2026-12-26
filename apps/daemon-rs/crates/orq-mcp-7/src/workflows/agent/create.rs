@@ -232,13 +232,14 @@ pub struct CreateBodyInput<'a> {
 /// The `POST /api/sessions` body (§5.1 step 2).
 pub fn build_create_body(input: CreateBodyInput<'_>) -> CreateSessionRequest {
     let CreateBodyInput { candidate, project_path, title, owner, profile_id } = input;
-    let option = |option: &AgentModelOption| ProviderOptionSelection { id: option.id.clone(), value: selection_value(&option.value) };
+    let option = |option: &AgentModelOption| ProviderOptionSelection { id: option.id.clone(), value: selection_value(&option.value), origin: rt::Origin::new() };
     let chat = CreateAgentChatSessionFields {
         account_id: Some(candidate.account_id.clone()),
         model_selection: Some(ModelSelection {
             instance_id: None,
             model: candidate.model.clone(),
             options: Some(candidate.options.iter().map(option).collect()),
+            origin: rt::Origin::new(),
         }),
         runtime_mode: Some(RuntimeMode::FullAccess),
         unattended: Some(true),

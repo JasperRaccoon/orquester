@@ -88,7 +88,7 @@ pub fn resolve_fork_cut<'a>(turns: &'a [Turn], items: &[ThreadItem], target: &Th
             return keep(index, None);
         }
         let reply_id = started[index].assistant_message_id.clone();
-        return keep(index + 1, reply_id.map(|message_id| ThreadForkPoint { message_id, turn_id: turn_id.clone() }));
+        return keep(index + 1, reply_id.map(|message_id| ThreadForkPoint { message_id, turn_id: turn_id.clone(), origin: rt::Origin::new() }));
     };
 
     let message = parent_message(items, message_id);
@@ -117,7 +117,7 @@ pub fn resolve_fork_cut<'a>(turns: &'a [Turn], items: &[ThreadItem], target: &Th
     let Some(index) = index_of(turn_id) else {
         return Err(ForkRefusal::new("That message's turn is not part of this conversation any more."));
     };
-    let forked_from = ThreadForkPoint { message_id: message_id.to_owned(), turn_id: turn_id.to_owned() };
+    let forked_from = ThreadForkPoint { message_id: message_id.to_owned(), turn_id: turn_id.to_owned(), origin: rt::Origin::new() };
     keep(if assistant { index + 1 } else { index }, Some(forked_from))
 }
 

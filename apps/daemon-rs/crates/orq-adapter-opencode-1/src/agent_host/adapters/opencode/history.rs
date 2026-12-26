@@ -128,7 +128,10 @@ pub fn project_open_code_history(snapshot: &ThreadSnapshot, ctx: &ProjectHistory
             base(None, assistant.and_then(message_time), assistant),
             RuntimeEventBody::TurnCompleted(TurnCompletedPayload {
                 // Replayed turns produce no usable per-turn usage: see the module header.
-                token_usage: Some(TurnTokenUsage::new(TurnTokenUsageStatus::Unavailable, false)),
+                token_usage: Some(TurnTokenUsage {
+                    origin: rt::Origin::ordered(&["usageStatus"]),
+                    ..TurnTokenUsage::new(TurnTokenUsageStatus::Unavailable, false)
+                }),
                 // History is, by definition, over. `Interrupted` would be a guess and would colour a settled row red for no reason.
                 ..TurnCompletedPayload::new(RuntimeTurnState::Completed)
             }),

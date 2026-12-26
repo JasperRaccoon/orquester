@@ -97,8 +97,8 @@ pub fn permission_result_for_decision(input: PermissionResultForDecisionInput<'_
 /// "Always allow" would grant more than this ask's own action, so only Approve and Decline.
 fn no_standing_grant_options() -> Vec<ApprovalOption> {
     vec![
-        ApprovalOption { decision: ApprovalDecision::Decline, label: "Decline".to_owned(), warning: None },
-        ApprovalOption { decision: ApprovalDecision::Accept, label: "Approve".to_owned(), warning: None },
+        ApprovalOption { decision: ApprovalDecision::Decline, label: "Decline".to_owned(), warning: None, origin: rt::Origin::new() },
+        ApprovalOption { decision: ApprovalDecision::Accept, label: "Approve".to_owned(), warning: None, origin: rt::Origin::new() },
     ]
 }
 

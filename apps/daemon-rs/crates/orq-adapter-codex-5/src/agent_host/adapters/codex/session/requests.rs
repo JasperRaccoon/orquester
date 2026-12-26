@@ -610,6 +610,7 @@ fn to_user_input_questions(questions: &[ToolRequestUserInputQuestion]) -> Vec<Us
             // A secret answer is masked by the composer and never reaches a draft.
             is_secret: question.is_secret.then_some(true),
             multi_select: Some(false),
+            origin: rt::Origin::ordered(&["id", "header", "question", "options", "allowCustomAnswer", "isOther", "isSecret"]),
         })
     };
     questions.iter().filter_map(read).collect()

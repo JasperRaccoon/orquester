@@ -32,15 +32,19 @@ pub const THREAD_LINEAGE_RELATIONS: &[ThreadLineageRelation] = ThreadLineageRela
 
 /// Where in the parent a fork was taken: the message it was forked from, and that message's turn.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadForkPoint {
     pub message_id: String,
     pub turn_id: String,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadForkPoint);
 
 /// A thread's parent, and how it came from it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ThreadLineage {
     /// The parent's thread id: equal to its chat session (tab) id.
     pub parent_thread_id: String,
@@ -75,7 +79,11 @@ pub struct ThreadLineage {
     /// With `source_agent`: the parent's model slug at the fork, when known.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub source_model: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ThreadLineage);
 
 impl ThreadLineage {
     /// `{ parentThreadId, relation, createdAt }`, everything optional absent.
@@ -90,6 +98,7 @@ impl ThreadLineage {
             workflow_owned: false,
             source_agent: None,
             source_model: None,
+            origin: rt::Origin::new(),
         }
     }
 }
@@ -113,7 +122,7 @@ pub fn parse_thread_lineage(value: &Value) -> Option<ThreadLineage> {
     let relation = ThreadLineageRelation::from_name(record.get("relation")?.as_str()?)?;
     let created_at = record.get("createdAt").and_then(Value::as_str).unwrap_or_default().to_owned();
     let forked_from = json::record(record.get("forkedFrom")).and_then(|point| {
-        Some(ThreadForkPoint { message_id: lineage_id(point.get("messageId"))?, turn_id: lineage_id(point.get("turnId"))? })
+        Some(ThreadForkPoint { message_id: lineage_id(point.get("messageId"))?, turn_id: lineage_id(point.get("turnId"))?, origin: rt::Origin::new() })
     });
     let source_agent = lineage_id(record.get("sourceAgent")).filter(|agent| str16::len(agent) <= 64);
     let source_model = source_agent.as_ref().and_then(|_| lineage_id(record.get("sourceModel")));
@@ -129,6 +138,7 @@ pub fn parse_thread_lineage(value: &Value) -> Option<ThreadLineage> {
         workflow_owned: record.get("workflowOwned") == Some(&Value::Bool(true)),
         source_agent,
         source_model,
+        origin: rt::Origin::new(),
     })
 }
 
@@ -148,6 +158,7 @@ rt::string_enum! {
         /// Turns preceded the fork point, but neither the provider could fork them nor does the host still hold any of
         /// their words: a fresh session, and its first row says so.
         Unavailable = "unavailable",
+        ..Unknown
     }
 }
 
@@ -322,7 +333,7 @@ rt::string_enum! {
 /// restart); `failed`, refused by the parent (`error` says why): it stays here, delivered again only by the user
 /// (`deliver`) or dropped by them (`discard`), never silently.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct PendingMergeBack {
     /// What the queued turn is (§8.3): a fork's `merge` (absent reads as `merge`), a `reply` another chat's turn produced
     /// for this one, or a `message` sent with `reply: "wait" | "notify"` that awaits delivery. For `reply` and `message`,
@@ -352,7 +363,11 @@ pub struct PendingMergeBack {
     /// Deliver now posts it (or Discard drops it). `true` or absent.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub held: bool,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(PendingMergeBack);
 
 /// How much of a pending merge's text the lineage views show (UTF-16 units).
 pub const MERGE_PREVIEW_CHARS: usize = 200;

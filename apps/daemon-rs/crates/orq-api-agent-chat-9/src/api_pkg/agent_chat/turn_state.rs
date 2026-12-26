@@ -19,7 +19,7 @@ pub const fn settled_turn_state_for_session_status(status: ThreadSessionStatus) 
         ThreadSessionStatus::Idle | ThreadSessionStatus::Ready => Some(TurnState::Completed),
         ThreadSessionStatus::Stopped => Some(TurnState::Interrupted),
         ThreadSessionStatus::Error => Some(TurnState::Failed),
-        ThreadSessionStatus::Starting | ThreadSessionStatus::Running => None,
+        ThreadSessionStatus::Starting | ThreadSessionStatus::Running | ThreadSessionStatus::Unknown(_) => None,
     }
 }
 

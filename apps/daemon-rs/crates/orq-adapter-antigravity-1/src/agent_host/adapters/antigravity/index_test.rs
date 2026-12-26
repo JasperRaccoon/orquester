@@ -335,7 +335,7 @@ async fn catalog_turns_approval_resume_and_stop() {
 
     s.start_session(s.start()).await.unwrap();
     s.cwd.write("image", "abc");
-    let options = vec![ProviderOptionSelection { id: "thought_level".to_owned(), value: "high".into() }];
+    let options = vec![ProviderOptionSelection { id: "thought_level".to_owned(), value: "high".into(), origin: rt::Origin::new() }];
     let sent = s
         .send_turn(SendTurnInput {
             interaction_mode: InteractionMode::Plan,

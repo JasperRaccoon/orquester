@@ -28,7 +28,7 @@ use orq_api_5::api_pkg::{SessionActivity, SessionActivityEvent, SessionOwner, Se
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHomeKind, AgentChatGoalSummary, AgentChatPendingEventPayload, AgentChatPendingKind, AgentChatSessionSummaryFields,
     AgentChatTurnEventPayload, AgentGoalStatus, AgentProvidersChangedPayload, BackgroundLiveness, IdleCompactionCandidate, LatestTurnSummary,
-    ProviderUsageWindow, ProviderUsageWindowKind, ThreadSessionStatus, ThreadUsageLimitNotice, TurnState, UsageLimitKind, parse_delegate_view,
+    ProviderUsageWindow, ThreadSessionStatus, ThreadUsageLimitNotice, TurnState, UsageLimitKind, parse_delegate_view,
 };
 use orq_root_5::push::{PushService, StructuralPushType};
 use rt::console::Logger;
@@ -708,16 +708,10 @@ fn sanitize_usage_limits(value: &Value) -> Option<AgentHostThreadUsageLimits> {
     let home = AccountHomeKind::from_name(text(row, "home")?)?;
     let account_id = text(row, "accountId")?.to_owned();
     let window = |window: &Value| {
-        let window = window.as_object()?;
-        Some(ProviderUsageWindow {
-            id: text(window, "id")?.to_owned(),
-            // Any spelling passes in TS: a newer host's kind reads as `other` here, which only orders and labels the bar.
-            kind: ProviderUsageWindowKind::from_name(text(window, "kind")?).unwrap_or(ProviderUsageWindowKind::Other),
-            label: text(window, "label").unwrap_or_default().to_owned(),
-            used_percent: window.get("usedPercent").and_then(Value::as_f64)?,
-            resets_at: text(window, "resetsAt").map(str::to_owned),
-            window_duration_mins: window.get("windowDurationMins").and_then(json::int),
-        })
+        // Passed on as it came once its id, kind and percentage are there.
+        window.get("usedPercent").and_then(Value::as_f64)?;
+        json::get_str(window, &["id"]).and(json::get_str(window, &["kind"]))?;
+        ProviderUsageWindow::from_json(window).ok()
     };
     let windows = row.get("windows")?.as_array()?.iter().filter_map(window).collect();
     Some(AgentHostThreadUsageLimits { observed_at, home, account_id, windows })
@@ -797,6 +791,7 @@ fn sanitize_fields(value: &Value) -> AgentChatSessionSummaryFields {
                 state: TurnState::from_name(text(turn, "state")?)?,
                 started_at: text(turn, "startedAt").map(str::to_owned),
                 completed_at: text(turn, "completedAt").map(str::to_owned),
+                origin: rt::Origin::new(),
             })
         }),
         chat_session_status: text(row, "chatSessionStatus").and_then(ThreadSessionStatus::from_name),

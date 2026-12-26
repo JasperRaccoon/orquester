@@ -72,7 +72,7 @@ fn info_row(
         created_at: created_at.to_owned(),
         status: None,
     });
-    ThreadActivityAppendedPayload { activity: Rc::new(activity) }
+    ThreadActivityAppendedPayload { activity: Rc::new(activity), origin: rt::Origin::new() }
 }
 
 impl Core {
@@ -308,7 +308,7 @@ impl Core {
                 let stopped = ThreadSessionState { status: ThreadSessionStatus::Stopped, active_turn_id: None, ..session };
                 let (core, on) = (self.clone(), runtime.clone());
                 Ok(Decision {
-                    events: vec![self.build_event.build(&runtime.id, ThreadSessionSetPayload { session: stopped, turn: None }, under(command_id, None))],
+                    events: vec![self.build_event.build(&runtime.id, ThreadSessionSetPayload { session: stopped, turn: None, origin: rt::Origin::new() }, under(command_id, None))],
                     effect: Some(effect(move || async move { core.stop_session_internal(&on).await })),
                     schedule: None,
                 })
@@ -389,7 +389,7 @@ impl Core {
         let mut events = Vec::new();
         // Each decline is the same `approval-response-requested` an answer on the card writes, under this command, ahead of the message it makes way for.
         for request_id in &declined {
-            let decline = ThreadApprovalResponseRequestedPayload { request_id: request_id.clone(), decision: ApprovalDecision::Decline };
+            let decline = ThreadApprovalResponseRequestedPayload { request_id: request_id.clone(), decision: ApprovalDecision::Decline, origin: rt::Origin::new() };
             events.push(self.build_event.build(&runtime.id, decline, answering(command_id, Some(&occurred_at), request_id)));
         }
         if let Some(selection) = &model_selection
@@ -473,7 +473,7 @@ impl Core {
         // Host updates R4: a restart that lands while this Stop is under way does not undo it.
         let stopped_turn = turn_id.clone().or_else(|| self.current_session(runtime).active_turn_id);
         *runtime.user_interrupted_turn_id.borrow_mut() = stopped_turn;
-        let request = ThreadTurnInterruptRequestedPayload { turn_id: turn_id.clone() };
+        let request = ThreadTurnInterruptRequestedPayload { turn_id: turn_id.clone(), origin: rt::Origin::new() };
         let mut events = vec![self.build_event.build(&runtime.id, request, under(command_id, Some(&occurred_at)))];
         if let Some(cause) = cause {
             let summary = stop_cascaded_summary(cause.action, &cause.parent_title);
@@ -500,7 +500,7 @@ impl Core {
         if runtime.state.borrow().answered_approvals.as_ref().is_some_and(|answered| answered.contains_key(&request_id)) {
             return Err(command_rejected(APPROVAL_ALREADY_ANSWERED_REASON).into());
         }
-        let response = ThreadApprovalResponseRequestedPayload { request_id: request_id.clone(), decision };
+        let response = ThreadApprovalResponseRequestedPayload { request_id: request_id.clone(), decision, origin: rt::Origin::new() };
         let (core, on) = (self.clone(), runtime.clone());
         Ok(Decision {
             events: vec![self.build_event.build(&runtime.id, response, answering(command_id, None, &request_id))],
@@ -544,6 +544,7 @@ impl Core {
             request_id: request_id.clone(),
             answers: answers.clone(),
             question_text_by_id: Some(question_text_by_id).filter(|texts| !texts.is_empty()),
+            origin: rt::Origin::new(),
         };
         let response_requested = self.build_event.build(&runtime.id, response, answering(command_id, None, &request_id));
         // §4.5's second question path (Codex `delivery: "async"`, T3 `decider.ts:1629-1702`): the provider parked NO request, so there is nothing to reply to
@@ -652,7 +653,7 @@ impl Core {
         }
         let (core, on) = (self.clone(), runtime.clone());
         Ok(Decision {
-            events: vec![self.build_event.build(&runtime.id, ThreadCheckpointRevertRequestedPayload { target_turn_count }, under(command_id, None))],
+            events: vec![self.build_event.build(&runtime.id, ThreadCheckpointRevertRequestedPayload { target_turn_count, origin: rt::Origin::new() }, under(command_id, None))],
             effect: Some(effect(move || async move { core.revert_effect(&on, target_turn_count).await })),
             schedule: None,
         })
@@ -806,7 +807,7 @@ impl Core {
             .into());
         }
         if let Some(runtime_mode) = changed_mode {
-            events.push(self.build_event.build(&runtime.id, ThreadRuntimeModeSetPayload { runtime_mode }, under(command_id, Some(&occurred_at))));
+            events.push(self.build_event.build(&runtime.id, ThreadRuntimeModeSetPayload { runtime_mode, origin: rt::Origin::new() }, under(command_id, Some(&occurred_at))));
         }
         if let Some(selection) = &model_selection
             && !model_selection_equals(Some(selection), Some(&head.model_selection))
@@ -947,7 +948,9 @@ impl Core {
                 code: refusal.code.as_str().to_owned(),
                 message: refusal.message.clone(),
                 detail: refusal.detail.clone(),
+                origin: rt::Origin::new(),
             }),
+            origin: rt::Origin::new(),
         };
         if let Err(write_error) = self.store.put_receipt(receipt).await {
             self.logger.warn("agent-host: failed to record a rejected receipt", Some((&write_error).into()));

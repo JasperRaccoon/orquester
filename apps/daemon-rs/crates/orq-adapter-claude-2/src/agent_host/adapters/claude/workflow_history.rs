@@ -257,7 +257,7 @@ pub async fn read_workflow_history_run(input: ReadWorkflowHistoryRunInput) -> Wo
                 titles.insert(index, title.clone());
             }
         }
-        phases = titles.into_iter().map(|(index, title)| TaskWorkflowPhase { index, title }).collect();
+        phases = titles.into_iter().map(|(index, title)| TaskWorkflowPhase { index, title, origin: rt::Origin::new() }).collect();
         phases.sort_by_key(|phase| phase.index);
     }
 

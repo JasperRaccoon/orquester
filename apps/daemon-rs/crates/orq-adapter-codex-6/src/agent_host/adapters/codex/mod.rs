@@ -831,6 +831,9 @@ fn merge_snapshot(previous: Option<&ProviderSnapshot>, mut next: ProviderSnapsho
         overlays.shift_remove(&probed_cwds.remove(0));
     }
     if !overlays.is_empty() {
+        if next.workspace_snapshots.is_none() {
+            next.origin = next.origin.then("workspaceSnapshots");
+        }
         next.workspace_snapshots = Some(overlays.into_values().collect());
     }
     next

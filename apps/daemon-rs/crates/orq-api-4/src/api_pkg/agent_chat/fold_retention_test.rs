@@ -626,7 +626,7 @@ fn evicted_absent_until_a_trim_drops_something_then_only_ever_grows_and_survives
     assert_eq!(state.evicted, evicted(true, true));
 
     // A rewind removes rows, but it is not retention: nothing reads as dropped by it, and what retention evicted stays evicted.
-    let rewound = apply_domain_event(state.clone(), &ev(ThreadRevertedPayload { turn_count: 0 }));
+    let rewound = apply_domain_event(state.clone(), &ev(ThreadRevertedPayload { turn_count: 0, origin: rt::Origin::new() }));
     assert!(rewound.activities.len() < state.activities.len(), "the rewind removed rows");
     assert!(!trims(&rewound));
     assert_eq!(rewound.evicted, evicted(true, true));

@@ -253,6 +253,7 @@ fn option_view(descriptor: &ProviderOptionDescriptor) -> PickerOptionView {
                 label: choice.label.clone(),
                 description: truthy(choice.description.as_deref()),
                 is_default: only_true(choice.is_default),
+                origin: rt::Origin::new(),
             };
             select.options.iter().map(choice_view).collect()
         }),

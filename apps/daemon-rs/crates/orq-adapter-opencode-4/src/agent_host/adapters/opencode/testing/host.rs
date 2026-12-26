@@ -37,6 +37,7 @@ fn created() -> DomainEvent {
         lineage: None,
         profile_id: None,
         profile_revision: None,
+        origin: rt::Origin::new(),
     };
     DomainEvent::new(base, payload)
 }

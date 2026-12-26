@@ -7,11 +7,11 @@ use crate::agent_host::orchestration::pending_wake::{is_host_restart_prompt, wak
 use orq_api_agent_chat_13::api_pkg::agent_chat::{PendingWake, PendingWakeTask, USAGE_LIMIT_CONTINUE_MESSAGE};
 
 fn subagent(name: &str) -> ContinuationStoppedWork {
-    ContinuationStoppedWork { name: name.to_owned(), kind: ContinuationStoppedWorkKind::Subagent }
+    ContinuationStoppedWork { name: name.to_owned(), kind: ContinuationStoppedWorkKind::Subagent, origin: rt::Origin::new() }
 }
 
 fn background(name: &str) -> ContinuationStoppedWork {
-    ContinuationStoppedWork { name: name.to_owned(), kind: ContinuationStoppedWorkKind::Background }
+    ContinuationStoppedWork { name: name.to_owned(), kind: ContinuationStoppedWorkKind::Background, origin: rt::Origin::new() }
 }
 
 fn restart(stopped: &[ContinuationStoppedWork]) -> ContinuationPromptInput<'_> {

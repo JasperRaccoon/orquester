@@ -61,6 +61,7 @@ pub static DEFAULT_MODEL: LazyLock<ProviderModel> = LazyLock::new(|| ProviderMod
     is_default: Some(true),
     capabilities: None,
     auto_compact: Some(ProviderModelAutoCompact { key: "default".to_owned(), ..Default::default() }),
+    origin: rt::Origin::ordered(&["slug", "name", "isDefault", "capabilities", "autoCompact"]),
     ..Default::default()
 });
 
@@ -139,11 +140,15 @@ impl AntigravityConfig {
                     let name = property(Some(command), "name")?.and_then(Value::as_str);
                     let Some(name) = name.filter(|name| !str16::trim(name).is_empty()) else { continue };
                     let hint = json::non_empty(json::get_str(command, &["input", "hint"]));
-                    slash_commands.push(SlashCommand {
-                        name: name.strip_prefix('/').unwrap_or(name).to_owned(),
-                        description: json::get_str(command, &["description"]).map(str::to_owned),
-                        input: hint.map(|hint| SlashCommandInput { hint: hint.to_owned() }),
-                    });
+                    let mut row = json!({ "name": name.strip_prefix('/').unwrap_or(name) });
+                    // As the CLI sent it, a `null` too.
+                    if let Some(description) = command.get("description") {
+                        row["description"] = description.clone();
+                    }
+                    if let Some(hint) = hint {
+                        row["input"] = json!({ "hint": hint });
+                    }
+                    slash_commands.push(SlashCommand::from_json(&row)?);
                 }
                 self.slash_commands.replace(slash_commands);
                 Ok(true)
@@ -193,12 +198,15 @@ impl AntigravityConfig {
                                     label: option.name.clone(),
                                     description: None,
                                     is_default: Some(option.value == effort.current),
+                                    origin: rt::Origin::new(),
                                 })
                                 .collect(),
+                            origin: rt::Origin::ordered(&["type", "id", "label", "currentValue", "options"]),
                             ..Default::default()
                         }
                         .into(),
                     ]),
+                    origin: rt::Origin::new(),
                 })
             };
             let row = ProviderModel {
@@ -207,6 +215,7 @@ impl AntigravityConfig {
                 auto_compact: Some(ProviderModelAutoCompact { key: value.clone(), ..Default::default() }),
                 is_default,
                 capabilities,
+                origin: rt::Origin::ordered(&["slug", "name", "autoCompact", "isDefault", "capabilities"]),
                 ..Default::default()
             };
             catalog.insert(value.clone(), row);

@@ -75,6 +75,7 @@ impl BoxSysInfoOverrides {
             data_dir: self.data_dir.unwrap_or(sys.data_dir),
             container: self.container.unwrap_or(sys.container),
             kvm: self.kvm.or(sys.kvm),
+            origin: rt::Origin::new(),
         }
     }
 }
@@ -106,6 +107,7 @@ pub fn local_sys_info(overrides: BoxSysInfoOverrides) -> BoxSysInfo {
         data_dir: "/tmp".into(),
         container: false,
         kvm: None,
+        origin: rt::Origin::new(),
     })
 }
 

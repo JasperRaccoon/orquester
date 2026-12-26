@@ -207,7 +207,7 @@ async fn fork_target(api: &dyn DaemonApi, summary: &SessionSummary, args: &ForkA
         let model = launch_model(agent, args.model.as_deref(), None)?;
         at.is_legacy = model.is_legacy;
         let selection = resolve_model_selection(agent, ModelSelectionInput { model: Some(&model.slug), options: args.options.as_ref(), current: None })?;
-        at.model_selection = Some(ModelSelection { instance_id: None, model: selection.model, options: Some(selection.options) });
+        at.model_selection = Some(ModelSelection { instance_id: None, model: selection.model, options: Some(selection.options), origin: rt::Origin::new() });
     } else if args.model.is_some() || args.options.is_some() {
         let current = read_thread_head(api, &summary.id, &ThreadHeadQuery::default()).await?.head.model_selection;
         if let Some(model) = &args.model {
@@ -215,7 +215,7 @@ async fn fork_target(api: &dyn DaemonApi, summary: &SessionSummary, args: &ForkA
         }
         let input = ModelSelectionInput { model: args.model.as_deref(), options: args.options.as_ref(), current: Some(&current) };
         let selection = resolve_model_selection(agent, input)?;
-        at.model_selection = Some(ModelSelection { instance_id: current.instance_id, model: selection.model, options: Some(selection.options) });
+        at.model_selection = Some(ModelSelection { instance_id: current.instance_id, model: selection.model, options: Some(selection.options), origin: rt::Origin::new() });
     }
     Ok(at)
 }

@@ -24,7 +24,7 @@ fn each_model_carries_its_context_window_when_it_states_one() {
     let models = models_from_initialize(&initialize);
     let rows: Vec<_> =
         models.iter().map(|model| (model.slug.as_str(), model.context_window, model.is_default == Some(true), model.auto_compact.clone())).collect();
-    let auto_compact = ProviderModelAutoCompact { key: "grok-code".into(), max_tokens: Some(475_000), default_tokens: Some(425_000) };
+    let auto_compact = ProviderModelAutoCompact { key: "grok-code".into(), max_tokens: Some(475_000), default_tokens: Some(425_000), origin: rt::Origin::new() };
     assert_eq!(
         rows,
         [

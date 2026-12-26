@@ -33,7 +33,7 @@ pub static DEFAULT_APPROVAL_OPTIONS: LazyLock<[ApprovalOption; 4]> = LazyLock::n
         (ApprovalDecision::AcceptForSession, "Always allow this session"),
         (ApprovalDecision::Accept, "Approve"),
     ]
-    .map(|(decision, label)| ApprovalOption { decision, label: label.into(), warning: None })
+    .map(|(decision, label)| ApprovalOption { decision, label: label.into(), warning: None, origin: rt::Origin::new() })
 });
 
 /// Map one of our five decisions onto the command-approval enum.
@@ -52,7 +52,7 @@ pub fn to_command_decision(
             None => CommandExecutionApprovalDecision::AcceptForSession,
         },
         ApprovalDecision::Decline => CommandExecutionApprovalDecision::Decline,
-        ApprovalDecision::Cancel => CommandExecutionApprovalDecision::Cancel,
+        ApprovalDecision::Cancel | ApprovalDecision::Unknown(_) => CommandExecutionApprovalDecision::Cancel,
     }
 }
 
@@ -62,7 +62,7 @@ pub fn to_file_change_decision(decision: ApprovalDecision) -> FileChangeApproval
         ApprovalDecision::Accept => FileChangeApprovalDecision::Accept,
         ApprovalDecision::AcceptForSession | ApprovalDecision::AcceptAlways => FileChangeApprovalDecision::AcceptForSession,
         ApprovalDecision::Decline => FileChangeApprovalDecision::Decline,
-        ApprovalDecision::Cancel => FileChangeApprovalDecision::Cancel,
+        ApprovalDecision::Cancel | ApprovalDecision::Unknown(_) => FileChangeApprovalDecision::Cancel,
     }
 }
 
@@ -72,7 +72,7 @@ pub fn to_elicitation_action(decision: ApprovalDecision) -> McpServerElicitation
     match decision {
         ApprovalDecision::Accept | ApprovalDecision::AcceptForSession | ApprovalDecision::AcceptAlways => McpServerElicitationAction::Accept,
         ApprovalDecision::Decline => McpServerElicitationAction::Decline,
-        ApprovalDecision::Cancel => McpServerElicitationAction::Cancel,
+        ApprovalDecision::Cancel | ApprovalDecision::Unknown(_) => McpServerElicitationAction::Cancel,
     }
 }
 
@@ -101,7 +101,7 @@ fn command_decision_label(decision: ApprovalDecision) -> &'static str {
         ApprovalDecision::AcceptForSession => "Always allow this session",
         ApprovalDecision::AcceptAlways => "Always allow this command",
         ApprovalDecision::Decline => "Decline",
-        ApprovalDecision::Cancel => "Cancel",
+        ApprovalDecision::Cancel | ApprovalDecision::Unknown(_) => "Cancel",
     }
 }
 
@@ -123,12 +123,13 @@ pub fn approval_options_from_available_decisions(available: Option<&[CommandExec
 }
 
 fn available_decision_to_approval(entry: &CommandExecutionApprovalDecision) -> Option<ApprovalOption> {
-    let plain = |decision| Some(ApprovalOption { decision, label: command_decision_label(decision).into(), warning: None });
+    let plain = |decision| Some(ApprovalOption { decision, label: command_decision_label(decision).into(), warning: None, origin: rt::Origin::new() });
     let execpolicy = || {
         Some(ApprovalOption {
             decision: ApprovalDecision::AcceptAlways,
             label: command_decision_label(ApprovalDecision::AcceptAlways).into(),
             warning: Some("Allows every command matching this shape, in every future turn.".into()),
+            origin: rt::Origin::new(),
         })
     };
     let network_policy = || {
@@ -136,6 +137,7 @@ fn available_decision_to_approval(entry: &CommandExecutionApprovalDecision) -> O
             decision: ApprovalDecision::AcceptForSession,
             label: "Allow this network access".into(),
             warning: Some("Changes the network policy for the rest of this session.".into()),
+            origin: rt::Origin::new(),
         })
     };
     match entry {

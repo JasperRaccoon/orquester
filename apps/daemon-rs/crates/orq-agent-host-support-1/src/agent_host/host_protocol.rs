@@ -42,6 +42,13 @@ fn present_or_default<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
         value => Some(serde_json::from_value(value).unwrap_or_default()),
     })
 }
+/// `home`: `system` or `account`, any other spelling is none.
+fn home_kind<'de, D: Deserializer<'de>>(d: D) -> Result<Option<AccountHomeKind>, D::Error> {
+    Ok(Value::deserialize(d)?.as_str().and_then(AccountHomeKind::from_name))
+}
+fn known_home_kind<'de, D: Deserializer<'de>>(d: D) -> Result<AccountHomeKind, D::Error> {
+    home_kind(d)?.ok_or_else(|| D::Error::custom("home must be system or account"))
+}
 /// `x?: Record<string, string>`: entries that are no string are dropped.
 fn string_map<'de, D: Deserializer<'de>>(d: D) -> Result<Option<IndexMap<String, String>>, D::Error> {
     let Value::Object(map) = Value::deserialize(d)? else { return Ok(None) };
@@ -784,6 +791,7 @@ pub struct HostThreadServerPool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostThreadResume {
+    #[serde(deserialize_with = "known_home_kind")]
     pub home: AccountHomeKind,
     pub conversation_id: String,
 }
@@ -814,7 +822,7 @@ pub struct HostThreadCreateFields {
     #[serde(deserialize_with = "rt::serde_ext::lenient")]
     pub account_id: String,
     /// Always sent; `None` is one the host refuses ("home must be system or account.").
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "home_kind", skip_serializing_if = "Option::is_none")]
     pub home: Option<AccountHomeKind>,
     /// Validated by the host. A fork that leaves it out takes the parent's.
     #[serde(deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
@@ -1000,7 +1008,7 @@ pub struct SetThreadIdentityRequest {
     #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
     /// `account` for a managed account, else `system`. Always sent; `None` is refused ("home must be system or account.").
-    #[serde(deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "home_kind", skip_serializing_if = "Option::is_none")]
     pub home: Option<AccountHomeKind>,
     #[serde(deserialize_with = "string_map", skip_serializing_if = "Option::is_none")]
     pub launch_env: Option<IndexMap<String, String>>,

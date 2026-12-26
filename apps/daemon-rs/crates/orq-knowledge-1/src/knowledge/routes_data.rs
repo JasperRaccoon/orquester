@@ -546,7 +546,8 @@ fn register_data_routes(app: &Fastify, routes: &Routes) {
             let metas = ctx.store.list_meta();
             let relabelled: Vec<String> = metas.iter().filter(|meta| meta.collections.iter().any(|filed| filed == id)).map(|meta| meta.id.clone()).collect();
             ctx.store.delete_collection(id).await?;
-            ctx.publish(KnowledgeChangedEvent { entry_ids: (!relabelled.is_empty()).then_some(relabelled), ..collections_changed() });
+            let origin = rt::Origin::ordered(&["graphId", "collections"]);
+            ctx.publish(KnowledgeChangedEvent { entry_ids: (!relabelled.is_empty()).then_some(relabelled), origin, ..collections_changed() });
             reply.code(204).send(())
         }),
     );

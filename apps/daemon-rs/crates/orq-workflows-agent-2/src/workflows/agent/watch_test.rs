@@ -93,7 +93,7 @@ async fn a_chat_a_busy_account_switch_fences_is_not_idle() {
         step: ChatBusySwitchStep::Settling,
         goal: None,
     };
-    let latest = LatestTurnSummary { turn_id: Some("t1".into()), state: TurnState::Completed, started_at: None, completed_at: None };
+    let latest = LatestTurnSummary { turn_id: Some("t1".into()), state: TurnState::Completed, started_at: None, completed_at: None, origin: rt::Origin::new() };
     let summary = SessionSummary {
         id: "s1".into(),
         kind: RegistryKind::AgentChat,

@@ -53,7 +53,7 @@ use orq_agent_host_support_1::agent_host::store::files::{
 use orq_agent_host_support_1::agent_host::store::raw_log::{PruneRawLogInput, RawFrameLog, RawLogOptions, prune_raw_log_directory};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AGENT_CHAT_REPLAY_PAYLOAD_BUDGET_BYTES, AttachmentRef, CommandReceipt, CommandReceiptError, CommandReceiptStatus, DomainEvent,
-    DomainEventBase, DomainEventBody, DomainEventMetadata, FOLD_SNAPSHOT_VERSION, FoldSnapshotFile, MAX_TURN_FILE_BYTES, MAX_TURN_IMAGE_BYTES,
+    DomainEventBase, DomainEventBody, DomainEventMetadata, FOLD_SNAPSHOT_VERSION, FoldSnapshotFile, LOGGED_EVENT, MAX_TURN_FILE_BYTES, MAX_TURN_IMAGE_BYTES,
     ProviderSessionBinding, SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES, ThreadFoldState, ThreadHead, ThreadItem, ThreadItemOutputResponse,
     ThreadItemOutputWindowQuery, ThreadItemOutputWindowResponse, apply_domain_event, apply_full_history_event, create_empty_thread_state,
     html_render_reference_of_activity_payload, image_tool_reference_of_activity_payload, is_html_render_attachment_id,
@@ -259,7 +259,6 @@ impl IdGen for RandomIds {
 /// One line of the log, or `None` for one that does not decode.
 fn decode_line(line: &str) -> Option<DomainEvent> {
     let envelope = parse_agent_domain_event(&json::parse(line).ok()?)?;
-    let metadata = envelope.metadata;
     Some(DomainEvent {
         body: DomainEventBody::from_parts(&envelope.r#type, envelope.payload),
         base: DomainEventBase {
@@ -269,14 +268,8 @@ fn decode_line(line: &str) -> Option<DomainEvent> {
             occurred_at: envelope.occurred_at,
             command_id: envelope.command_id,
             causation_event_id: envelope.causation_event_id,
-            metadata: DomainEventMetadata {
-                provider_turn_id: metadata.provider_turn_id,
-                provider_item_id: metadata.provider_item_id,
-                adapter_key: metadata.adapter_key,
-                request_id: metadata.request_id,
-                ingested_at: metadata.ingested_at,
-                extra: metadata.extra,
-            },
+            metadata: DomainEventMetadata::from_json(&json::to_value(&envelope.metadata)).ok()?,
+            origin: LOGGED_EVENT.clone(),
         },
     })
 }
@@ -298,7 +291,8 @@ fn decode_receipts(raw: &str) -> Option<Vec<CommandReceipt>> {
             AgentCommandReceiptStatus::Rejected => CommandReceiptStatus::Rejected,
         },
         accepted_at: receipt.accepted_at,
-        error: receipt.error.map(|error| CommandReceiptError { code: error.code, message: error.message, detail: error.detail }),
+        error: receipt.error.map(|error| CommandReceiptError { code: error.code, message: error.message, detail: error.detail, origin: rt::Origin::new() }),
+        origin: rt::Origin::new(),
     });
     Some(receipts.collect())
 }

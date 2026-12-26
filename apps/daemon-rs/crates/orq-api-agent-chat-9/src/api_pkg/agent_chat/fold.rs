@@ -60,6 +60,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::rc::{Rc, Weak};
+use std::sync::LazyLock;
 
 /// §5.1: the fold retains this many activities per thread.
 pub const ACTIVITY_RETENTION_LIMIT: usize = 500;
@@ -1024,6 +1025,7 @@ fn created_head(event: &DomainEvent, payload: &ThreadCreatedPayload) -> ThreadHe
         profile_id: profile_id_of(payload.profile_id.as_deref()).flatten().map(str::to_owned),
         created_at: event.occurred_at.clone(),
         updated_at: event.occurred_at.clone(),
+        origin: rt::Origin::new(),
     }
 }
 
@@ -1109,6 +1111,7 @@ fn reduce_message_sent(
         streaming: payload.streaming,
         created_at: event.occurred_at.clone(),
         updated_at: event.occurred_at.clone(),
+        origin: rt::Origin::new(),
     };
     turns_after_event(&mut state.turns, event, TurnEventContext { head: None, message: Some(MessageStamp::of_item(&message)) });
     Rc::make_mut(&mut state.items).push(message.into());
@@ -1133,6 +1136,15 @@ fn stamp_assistant_message(turns: &mut Rc<Vec<Turn>>, message: MessageStamp) {
     }
 }
 
+/// The keys of a session block with a carried-over provider thread id: that comes last.
+static CARRIED_SESSION: LazyLock<rt::Origin> =
+    LazyLock::new(|| rt::Origin::ordered(&["status", "activeTurnId", "lastError", "resumeCursor", "providerThreadId"]));
+
+/// The keys of a replayed turn's row: its usage comes with the request.
+static REPLAYED_TURN: LazyLock<rt::Origin> = LazyLock::new(|| {
+    rt::Origin::ordered(&["turnId", "state", "turnCount", "requestedAt", "startedAt", "completedAt", "assistantMessageId", "userMessageId", "tokenUsage"])
+});
+
 fn reduce_session_set(state: &mut ThreadFoldState, event: &DomainEvent, payload: &ThreadSessionSetPayload) {
     // The resume cursor and the provider thread id OUTLIVE any one session block: a `session-set` that names neither (a turn
     // settling to `ready`, a stop) must not erase what the start recorded, or the next host to start the session would open a
@@ -1145,6 +1157,9 @@ fn reduce_session_set(state: &mut ThreadFoldState, event: &DomainEvent, payload:
         }
         if session.provider_thread_id.is_none() {
             session.provider_thread_id = head.session.provider_thread_id.take();
+            if session.provider_thread_id.is_some() && session.origin.is_plain() {
+                session.origin = CARRIED_SESSION.clone();
+            }
         }
         head.session = session;
     }
@@ -1288,6 +1303,7 @@ fn reduce_turn_diff_completed(state: &mut ThreadFoldState, event: &DomainEvent, 
         files: payload.files.clone(),
         assistant_message_id: payload.assistant_message_id.clone(),
         completed_at: payload.completed_at.clone(),
+        origin: rt::Origin::new(),
     };
     if !fold_checkpoint(&mut state.checkpoints, checkpoint) {
         // Refused (§5.4): nothing moves, the turns included.
@@ -1514,6 +1530,7 @@ fn requested_turn(payload: &ThreadTurnStartRequestedPayload, at: &str, head: Opt
         model: payload.model_selection.as_ref().or(head.map(|head| &head.model_selection)).map(|selection| selection.model.clone()),
         // Read like every persisted field: a value that does not parse is no exchange (§8.4).
         caused_by: payload.caused_by.as_ref().and_then(|caused_by| parse_caused_by(&serde_json::to_value(caused_by).unwrap_or(Value::Null))),
+        origin: if settled.is_some_and(|settled| settled.token_usage.is_some()) { REPLAYED_TURN.clone() } else { rt::Origin::new() },
         ..Turn::new(payload.turn_id.clone(), settled.map_or(unsettled, |settled| settled.state), at)
     }
 }
@@ -1602,6 +1619,7 @@ pub fn to_thread_snapshot(state: &ThreadFoldState) -> rt::Result<ThreadSnapshotP
         answered_approvals: answered(&state.answered_approvals),
         answered_questions: answered(&state.answered_questions),
         omitted_agent_ids: None,
+        origin: rt::Origin::new(),
     })
 }
 

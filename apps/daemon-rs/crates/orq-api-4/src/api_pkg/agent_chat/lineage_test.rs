@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 fn lineage() -> ThreadLineage {
     ThreadLineage {
-        forked_from: Some(ThreadForkPoint { message_id: "msg-1".into(), turn_id: "turn-1".into() }),
+        forked_from: Some(ThreadForkPoint { message_id: "msg-1".into(), turn_id: "turn-1".into(), origin: rt::Origin::new() }),
         ..ThreadLineage::new("parent-1", ThreadLineageRelation::Fork, "2026-10-14T00:00:00.000Z")
     }
 }

@@ -267,6 +267,7 @@ fn detached_local_box(data_dir: String) -> (Rc<LocalBoxConnection>, Rc<DetachedS
                             output_bytes: 0,
                             buffer_start: 0,
                             lost: None,
+                            origin: rt::Origin::new(),
                         })
                         .collect();
                     return Ok(to_value(&list));

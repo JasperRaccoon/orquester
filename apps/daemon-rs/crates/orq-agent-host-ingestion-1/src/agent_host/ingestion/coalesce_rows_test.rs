@@ -31,7 +31,7 @@ fn a_run_keeps_the_latest_update_of_a_call_per_turn_and_every_anonymous_one() {
 fn an_event_loses_only_its_rows_long_text_on_the_way_out() {
     let event = |payload: Value| {
         let base = DomainEventBase { seq: 7, event_id: "e7".into(), thread_id: "th".into(), ..Default::default() };
-        DomainEvent::new(base, ThreadActivityAppendedPayload { activity: update("a", "t1".into(), payload) })
+        DomainEvent::new(base, ThreadActivityAppendedPayload { activity: update("a", "t1".into(), payload), origin: rt::Origin::new() })
     };
     let small = event(json!({ "toolUseId": "a", "detail": "ok" }));
     assert!(matches!(slim_activity_event(&small), Cow::Borrowed(same) if std::ptr::eq(same, &small)));

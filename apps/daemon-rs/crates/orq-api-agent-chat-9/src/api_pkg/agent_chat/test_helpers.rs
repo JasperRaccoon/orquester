@@ -64,6 +64,7 @@ pub fn created_payload() -> ThreadCreatedPayload {
         lineage: None,
         profile_id: None,
         profile_revision: None,
+        origin: rt::Origin::new(),
     }
 }
 
@@ -81,7 +82,7 @@ pub fn session(status: ThreadSessionStatus, active_turn_id: Option<&str>) -> Thr
 
 /// `ev("thread.session-set", { session: … })`.
 pub fn session_state(session: ThreadSessionState) -> DomainEvent {
-    ev(ThreadSessionSetPayload { session, turn: None })
+    ev(ThreadSessionSetPayload { session, turn: None, origin: rt::Origin::new() })
 }
 
 /// `ev("thread.session-set", { session: session(status, activeTurnId) })`.
@@ -122,7 +123,7 @@ pub fn activity_at(activity_kind: &str, payload: Value, created_at: Option<&str>
 
 /// `ev("thread.activity-appended", { activity })`.
 pub fn appended(activity: impl Into<Rc<ThreadActivityItem>>) -> DomainEvent {
-    ev(ThreadActivityAppendedPayload { activity: activity.into() })
+    ev(ThreadActivityAppendedPayload { activity: activity.into(), origin: rt::Origin::new() })
 }
 
 /// An agent-stamped task payload: the roster's normal input.

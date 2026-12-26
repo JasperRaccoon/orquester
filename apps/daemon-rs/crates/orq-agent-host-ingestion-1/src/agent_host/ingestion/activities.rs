@@ -83,7 +83,7 @@ const fn approval_summary(request_kind: Option<ProviderRequestKind>) -> &'static
         Some(ProviderRequestKind::FileChange) => "File-change approval requested",
         Some(ProviderRequestKind::McpElicitation) => "App access approval requested",
         Some(ProviderRequestKind::Permission) => "App permission approval requested",
-        None => "Approval requested",
+        Some(ProviderRequestKind::Unknown(_)) | None => "Approval requested",
     }
 }
 
@@ -179,7 +179,7 @@ fn make_activity(event: &RuntimeEventBase, init: ActivityInit<'_>) -> ThreadActi
         status: init.status,
         created_at: event.created_at.clone(),
         updated_at: event.created_at.clone(),
-        extra: Map::new(),
+        origin: rt::Origin::new(),
     }
 }
 

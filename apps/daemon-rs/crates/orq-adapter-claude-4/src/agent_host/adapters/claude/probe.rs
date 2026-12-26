@@ -74,6 +74,7 @@ pub const CLAUDE_CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
         actions: Cow::Borrowed(&[GoalAction::Continue, GoalAction::Clear]),
         continues_across_turns: false,
     }),
+    origin: rt::Origin::new(),
 };
 
 /// What [`probe_claude_capabilities`] read from the CLI.
@@ -126,7 +127,8 @@ pub fn parse_initialization_commands(commands: Option<&Value>) -> Vec<SlashComma
         parsed.push(SlashCommand {
             name,
             description: non_empty(entry.get("description")),
-            input: non_empty(entry.get("argumentHint")).map(|hint| SlashCommandInput { hint }),
+            input: non_empty(entry.get("argumentHint")).map(|hint| SlashCommandInput { hint, origin: rt::Origin::new() }),
+            origin: rt::Origin::new(),
         });
     }
     dedupe_slash_commands(&parsed)
@@ -139,7 +141,8 @@ pub fn with_synthesised_commands(commands: &[SlashCommand]) -> Vec<SlashCommand>
     all.push(SlashCommand {
         name: "compact".into(),
         description: Some("Compact this conversation's context.".into()),
-        input: Some(SlashCommandInput { hint: "[instructions]".into() }),
+        input: Some(SlashCommandInput { hint: "[instructions]".into(), origin: rt::Origin::new() }),
+        origin: rt::Origin::new(),
     });
     dedupe_slash_commands(&all)
 }
@@ -295,6 +298,7 @@ fn build_claude_auth(probe: Option<&ClaudeProbeResult>) -> ProviderAuth {
         r#type: probe.api_provider.clone(),
         label: probe.subscription_type.clone(),
         email: probe.email.clone(),
+        origin: rt::Origin::new(),
     }
 }
 
@@ -356,8 +360,10 @@ pub fn build_claude_snapshot(input: BuildClaudeSnapshotInput) -> Result<BuiltCla
             can_update: true,
             checked_at: Some(checked_at),
             message: message.filter(|_| !version_ok),
+            origin: rt::Origin::new(),
         }),
         capabilities: CLAUDE_CAPABILITIES,
+        origin: rt::Origin::new(),
     };
     Ok(BuiltClaudeSnapshot { snapshot, scoped_limit_names })
 }
@@ -390,6 +396,7 @@ pub fn pending_claude_snapshot(checked_at: &str) -> ProviderSnapshot {
         usage_limits: None,
         version_advisory: None,
         capabilities: CLAUDE_CAPABILITIES,
+        origin: rt::Origin::new(),
     }
 }
 
@@ -419,7 +426,7 @@ pub async fn build_claude_workspace_snapshot(input: BuildClaudeWorkspaceSnapshot
         plugin_dirs: None,
     })
     .await;
-    WorkspaceSnapshot { cwd: input.cwd, checked_at: input.checked_at, slash_commands: input.slash_commands.unwrap_or_default(), skills }
+    WorkspaceSnapshot { cwd: input.cwd, checked_at: input.checked_at, slash_commands: input.slash_commands.unwrap_or_default(), skills, origin: rt::Origin::new() }
 }
 
 /// At most 16 cwds are retained per provider, oldest evicted (§4.6.4).
@@ -441,6 +448,7 @@ pub fn merge_workspace_snapshot(existing: &[WorkspaceSnapshot], next: WorkspaceS
             skills: keep_non_empty(next.skills, &previous.skills),
             cwd: next.cwd,
             checked_at: next.checked_at,
+            origin: next.origin,
         },
     };
     let mut all: Vec<_> = existing.iter().filter(|entry| entry.cwd != merged.cwd).cloned().collect();

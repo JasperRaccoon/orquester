@@ -16,7 +16,7 @@ fn reads_odd_slots_field_by_field() {
         { "type": "workflow_log", "index": 9 },
         "x",
     ] });
-    let phase = |index: i64, title: &str| TaskWorkflowPhase { index, title: title.into() };
+    let phase = |index: i64, title: &str| TaskWorkflowPhase { index, title: title.into(), origin: rt::Origin::new() };
     let agent = WorkflowAgentEntry { index: 3, label: "agent 3".into(), started_at: Some(1.5), blocked: Some(true), ..Default::default() };
     assert_eq!(
         parse_workflow_progress(&message),

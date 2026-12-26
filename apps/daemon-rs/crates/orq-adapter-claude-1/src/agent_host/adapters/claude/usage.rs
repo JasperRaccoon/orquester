@@ -20,6 +20,7 @@ use rt::date::Date;
 use rt::json::{self, Map, Value};
 use rt::{Error, Result, num, str16};
 use std::ops::{Deref, DerefMut};
+use std::sync::LazyLock;
 
 const SESSION_MINS: i64 = 5 * 60;
 const WEEK_MINS: i64 = 7 * 24 * 60;
@@ -236,7 +237,10 @@ pub struct NormalizeTurnTokenUsageInput<'a> {
 /// `partial` when every included count is valid but the turn total is not known; `unavailable` when the turn produced none.
 pub fn normalize_turn_token_usage(input: NormalizeTurnTokenUsageInput<'_>) -> TurnTokenUsage {
     let NormalizeTurnTokenUsageInput { usage, result_subtype, has_subagents, terminal_status } = input;
-    let unavailable = || TurnTokenUsage::new(TurnTokenUsageStatus::Unavailable, has_subagents);
+    let unavailable = || TurnTokenUsage {
+        origin: rt::Origin::ordered(&["usageStatus"]),
+        ..TurnTokenUsage::new(TurnTokenUsageStatus::Unavailable, has_subagents)
+    };
     let Some(usage) = json::record(usage) else {
         return unavailable();
     };
@@ -272,6 +276,8 @@ pub fn normalize_turn_token_usage(input: NormalizeTurnTokenUsageInput<'_>) -> Tu
         terminal_status == RuntimeTurnState::Completed && succeeded && input_tokens.is_some() && raw_output_tokens.is_some();
     let status = if complete { TurnTokenUsageStatus::Complete } else { TurnTokenUsageStatus::Partial };
     let mut turn = TurnTokenUsage::new(status, has_subagents);
+    turn.origin =
+        rt::Origin::ordered(&["usageScope", "cachedInputTokens", "cacheCreationTokens", "reasoningTokens", "hasSubagents", "usageStatus"]);
     turn.cached_input_tokens = cached_input_tokens;
     turn.cache_creation_tokens = cache_creation_tokens;
     turn.reasoning_tokens = raw_output_tokens.zip(thinking_tokens).map(|(output, thinking)| output.min(thinking));
@@ -347,6 +353,9 @@ fn iso_from_string(value: Option<&Value>) -> Option<String> {
     Date::parse(text).to_json()
 }
 
+/// The keys of a window as TS's literals list them.
+static WINDOW: LazyLock<rt::Origin> = LazyLock::new(|| rt::Origin::ordered(&["id", "kind", "label", "windowDurationMins"]));
+
 fn session_window(used_percent: f64, resets_at: Option<String>) -> ProviderUsageWindow {
     ProviderUsageWindow {
         id: CLAUDE_SESSION_WINDOW_ID.to_owned(),
@@ -355,6 +364,7 @@ fn session_window(used_percent: f64, resets_at: Option<String>) -> ProviderUsage
         used_percent,
         resets_at,
         window_duration_mins: Some(SESSION_MINS),
+        origin: WINDOW.clone(),
     }
 }
 
@@ -366,6 +376,7 @@ fn weekly_window(used_percent: f64, resets_at: Option<String>) -> ProviderUsageW
         used_percent,
         resets_at,
         window_duration_mins: Some(WEEK_MINS),
+        origin: WINDOW.clone(),
     }
 }
 
@@ -377,6 +388,7 @@ fn scoped_window(display_name: &str, used_percent: f64, resets_at: Option<String
         used_percent,
         resets_at,
         window_duration_mins: Some(WEEK_MINS),
+        origin: WINDOW.clone(),
     }
 }
 
@@ -445,7 +457,9 @@ pub fn usage_response_to_limits(input: UsageResponseToLimitsInput<'_>) -> Result
                 unavailable: Some(ProviderUsageUnavailable {
                     reason: ProviderUsageUnavailableReason::Unsupported,
                     message: Some("This Claude login has no subscription usage windows.".to_owned()),
+                    origin: rt::Origin::new(),
                 }),
+                origin: rt::Origin::new(),
             },
             names: ClaudeScopedLimitNames::default(),
         });
@@ -493,7 +507,7 @@ pub fn usage_response_to_limits(input: UsageResponseToLimitsInput<'_>) -> Result
         }
     }
 
-    Ok(ClaudeUsageLimits { limits: ProviderUsageLimits { checked_at, windows, unavailable: None }, names })
+    Ok(ClaudeUsageLimits { limits: ProviderUsageLimits { checked_at, windows, unavailable: None, origin: rt::Origin::new() }, names })
 }
 
 /// The session and weekly windows of a `rate_limit_info.unifiedWindows` block. CLI 2.1.280 sends it on every `rate_limit_event`, i.e.

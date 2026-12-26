@@ -143,6 +143,7 @@ impl Core {
                 files: summary.files.clone(),
                 assistant_message_id: summary.assistant_message_id.clone(),
                 completed_at: summary.completed_at.clone(),
+                origin: rt::Origin::new(),
             };
             let event = core.build_event.build(&thread.id, completed, EventBuilderOptions::default());
             core.append(&thread, vec![event]).await?;

@@ -50,6 +50,7 @@ fn project_head(head: Option<ThreadHead>, event: &DomainEvent) -> Option<ThreadH
             profile_id: profile_id_of(payload.profile_id.as_deref()).flatten().map(str::to_owned),
             created_at: event.occurred_at.clone(),
             updated_at: event.occurred_at.clone(),
+            origin: rt::Origin::new(),
         }),
         DomainEventBody::ThreadMetaUpdated(payload) => {
             let mut next = head?;

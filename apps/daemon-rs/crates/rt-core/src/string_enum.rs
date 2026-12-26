@@ -57,11 +57,14 @@ macro_rules! string_enum {
             /// The known value spelled exactly `name`.
             pub fn from_name(name: &str) -> Option<Self> { match name { $($text => Some($name::$variant),)+ _ => None } }
         }
+        impl ::std::convert::From<&str> for $name {
+            /// The value spelled `name`, known or not.
+            fn from(name: &str) -> Self { Self::from_name(name).unwrap_or_else(|| $name::Unknown($crate::string_enum::kept(name))) }
+        }
         $crate::string_enum!(@common $name);
         impl<'de> $crate::string_enum::serde::Deserialize<'de> for $name {
             fn deserialize<D: $crate::string_enum::serde::Deserializer<'de>>(d: D) -> ::std::result::Result<Self, D::Error> {
-                let s = <::std::string::String as $crate::string_enum::serde::Deserialize>::deserialize(d)?;
-                Ok(Self::from_name(&s).unwrap_or_else(|| $name::Unknown($crate::string_enum::kept(&s))))
+                Ok(<::std::string::String as $crate::string_enum::serde::Deserialize>::deserialize(d)?.as_str().into())
             }
         }
     };

@@ -824,11 +824,12 @@ async fn a_threads_live_usage_reading_is_handed_on_once_per_new_reading_with_the
             account_id: "acc-1".into(),
             windows: vec![ProviderUsageWindow {
                 id: "session".into(),
-                kind: ProviderUsageWindowKind::Session,
+                kind: orq_api_agent_chat_13::api_pkg::agent_chat::ProviderUsageWindowKind::Session,
                 label: "Session".into(),
                 used_percent: 4.0,
                 resets_at: None,
                 window_duration_mins: None,
+                origin: rt::Origin::new(),
             }],
         },
     };

@@ -3,6 +3,6 @@ pub use rt_core::*;
 pub use rt_macros::test;
 pub use rt_zlib as zlib;
 pub use rt_fs::{fs, os, path, readline, stream, string_decoder, testing};
-pub use rt_js::{Regex, base64, bcrypt, buffer, crypto, date, intl, json, num, re, regex, serde_ext, sort, str16, uri, url};
+pub use rt_js::{Origin, Regex, as_read, base64, bcrypt, buffer, crypto, date, intl, json, num, origin, re, regex, serde_ext, sort, str16, uri, url};
 pub use rt_http::{fetch, fetch::fetch, http, https, tls, undici};
 pub use rt_process::{console, dgram, dns, net, process};

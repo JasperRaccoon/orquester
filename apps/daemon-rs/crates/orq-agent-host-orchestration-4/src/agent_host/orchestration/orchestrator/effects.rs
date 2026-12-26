@@ -741,7 +741,7 @@ impl Core {
             dropped_turn_counts: Some(dropped_turn_counts.into_iter().collect()),
         });
         pruning.await?;
-        let reverted = ThreadRevertedPayload { turn_count: target_turn_count };
+        let reverted = ThreadRevertedPayload { turn_count: target_turn_count, origin: rt::Origin::new() };
         self.append(runtime, vec![self.build_event.build(&runtime.id, reverted, EventBuilderOptions::default())]).await?;
         runtime.reverted_to.set(Some(target_turn_count));
         let _ = self.store.prune_attachments(PruneAttachmentsInput { thread_id: Some(runtime.id.clone()), ..Default::default() }).await;

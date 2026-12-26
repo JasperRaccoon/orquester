@@ -95,6 +95,7 @@ pub fn waking_task_end(event: &RuntimeEvent, completed_at: &str) -> Option<Pendi
         result: cap_text(summary, PENDING_WAKE_RESULT_MAX_CHARS),
         output_file: non_blank(linkage.output_file.as_deref()).map(str::to_owned),
         exit_code,
+        origin: rt::Origin::new(),
     })
 }
 
@@ -103,7 +104,7 @@ pub fn waking_task_end(event: &RuntimeEvent, completed_at: &str) -> Option<Pendi
 /// rest counted.
 pub fn with_wake_task(wake: Option<&PendingWake>, task: PendingWakeTask) -> PendingWake {
     let Some(wake) = wake else {
-        return PendingWake { since: task.completed_at.clone(), tasks: vec![task], more_tasks: None, prepared: None, attempt: None };
+        return PendingWake { since: task.completed_at.clone(), tasks: vec![task], more_tasks: None, prepared: None, attempt: None, origin: rt::Origin::new() };
     };
     let mut wake = wake.clone();
     if let Some(existing) = wake.tasks.iter_mut().find(|entry| entry.task_id == task.task_id) {
@@ -205,6 +206,7 @@ pub fn wake_prompt(wake: &PendingWake, stopped: &[Rc<RuntimeSubagent>]) -> Strin
                 RuntimeSubagentAgentKind::Background => ContinuationStoppedWorkKind::Background,
                 RuntimeSubagentAgentKind::Agent => ContinuationStoppedWorkKind::Subagent,
             },
+            origin: rt::Origin::new(),
         })
         .collect();
     lines.extend([String::new(), continuation_prompt(ContinuationPromptInput::new(ContinuationCause::Wake, &work))]);

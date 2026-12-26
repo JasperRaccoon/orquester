@@ -623,8 +623,9 @@ impl HostIngestion {
                 adapter_key,
                 request_id: cause.and_then(|cause| cause.request_id.clone()),
                 ingested_at: Some(self.clock.now_iso()),
-                extra: serde_json::Map::new(),
+                origin: rt::Origin::new(),
             },
+            origin: rt::Origin::new(),
         }
     }
 
@@ -635,7 +636,7 @@ impl HostIngestion {
 
     fn emit_activity(&self, state: &ThreadState, thread_id: &str, cause: Option<&RuntimeEvent>, activity: ThreadActivityItem) {
         let occurred_at = activity.created_at.clone();
-        self.emit(state, thread_id, cause, &occurred_at, ThreadActivityAppendedPayload { activity: Rc::new(activity) });
+        self.emit(state, thread_id, cause, &occurred_at, ThreadActivityAppendedPayload { activity: Rc::new(activity), origin: rt::Origin::new() });
     }
 
     fn emit_message_delta(&self, thread_id: &str, state: &ThreadState, flush: &BufferFlush) {
@@ -1131,7 +1132,7 @@ impl HostIngestion {
         };
         let turn = event_turn_id
             .filter(|_| token_usage.is_some() || total_cost_usd.is_some())
-            .map(|turn_id| ThreadSessionSetTurn { turn_id: turn_id.to_owned(), token_usage, total_cost_usd });
+            .map(|turn_id| ThreadSessionSetTurn { turn_id: turn_id.to_owned(), token_usage, total_cost_usd, origin: rt::Origin::new() });
         state.data().session = next.clone();
         if same_session_state(&previous, &next, event) && turn.is_none() {
             return;
@@ -1140,7 +1141,7 @@ impl HostIngestion {
         // new one, even if ingestion still remembers the pre-rewind one.
         let resumed = event.as_session_started().is_some_and(|started| started.payload.resume.is_some());
         let session = if resumed { next } else { ThreadSessionState { resume_cursor: None, ..next } };
-        self.emit(state, thread_id, Some(event), now, ThreadSessionSetPayload { session, turn });
+        self.emit(state, thread_id, Some(event), now, ThreadSessionSetPayload { session, turn, origin: rt::Origin::new() });
     }
 
     /// Rebuild the timeline of a thread whose provider replays nothing onto its message stream (§4.5): every event here describes something
@@ -1256,7 +1257,7 @@ impl HostIngestion {
             Some(turn) => (turn.started_at, turn.user_message_id, turn.assistant_message_id),
             None => (event.created_at.clone(), None, None),
         };
-        let settled = ThreadTurnStartSettled { state: turn_state, token_usage, completed_at: event.created_at.clone(), assistant_message_id };
+        let settled = ThreadTurnStartSettled { state: turn_state, token_usage, completed_at: event.created_at.clone(), assistant_message_id, origin: rt::Origin::new() };
         let payload = ThreadTurnStartRequestedPayload {
             settled: Some(settled),
             ..ThreadTurnStartRequestedPayload::new(Some(turn_id.to_owned()), user_message_id.unwrap_or_default(), DEFAULT_INTERACTION_MODE)
@@ -1521,6 +1522,7 @@ impl HostIngestion {
             // Null lets the fold keep what it stamped from the real assistant message (R5 #3).
             assistant_message_id: active_segment_id(state, turn_id, MessageStreamRole::Assistant, None),
             completed_at: now.to_owned(),
+            origin: rt::Origin::new(),
         };
         self.emit(state, thread_id, Some(event), now, payload);
     }

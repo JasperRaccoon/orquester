@@ -87,12 +87,15 @@ fn odd_fields_cost_only_themselves() {
     let hello = r#"{"t":"hello","protocol":1,"auth":{"kind":"bootstrap","token":"t"},"sys":{"os":"darwin","arch":"riscv","libc":"bionic","hostname":null,"home":"/Users/x","cpus":8.5,"memBytes":1e9,"gpus":null},"procs":[{"procId":"p1","running":true},{"procId":"p2","pid":"x","exitCode":0}]}"#;
     let Some(BoxControlMessage::Hello(hello)) = parse_control_message(hello) else { panic!() };
     let sys = BoxSysInfo { os: BoxOs::Darwin, home: "/Users/x".into(), mem_bytes: 1_000_000_000, ..Default::default() };
-    assert_eq!(hello.sys, sys);
+    let written = rt::json::stringify(&hello.sys);
+    assert_eq!(written, r#"{"os":"darwin","arch":"riscv","libc":"bionic","hostname":null,"home":"/Users/x","cpus":8.5,"memBytes":1000000000,"gpus":null}"#, "sent on as it came");
+    assert_eq!(BoxSysInfo { origin: rt::Origin::new(), ..hello.sys }, sys);
     let procs = [
         BoxDetachedProcInfo { proc_id: "p1".into(), running: true, ..Default::default() },
         BoxDetachedProcInfo { proc_id: "p2".into(), exit_code: Some(0), ..Default::default() },
     ];
-    assert_eq!(hello.procs, procs);
+    let read = hello.procs.into_iter().map(|proc| BoxDetachedProcInfo { origin: rt::Origin::new(), ..proc });
+    assert_eq!(read.collect::<Vec<_>>(), procs);
     let listed = <box_methods::FsReaddir as BoxMethodName<BoxHostToBoxMethods>>::read_result(serde_json::json!([{ "name": "a", "kind": "socket" }, { "name": "b", "kind": "dir", "size": 1 }])).unwrap();
     assert_eq!(listed.iter().map(|entry| (entry.name.as_str(), entry.kind, entry.size)).collect::<Vec<_>>(), [("a", BoxFsKind::Other, 0), ("b", BoxFsKind::Dir, 1)]);
     let stats = <box_methods::SysStats as BoxMethodName<BoxHostToBoxMethods>>::read_result(serde_json::json!({ "cpuPercent": 1.5, "diskUsedBytes": null })).unwrap();
@@ -199,6 +202,8 @@ fn control_messages_parse() {
     assert_eq!(parse_control_message(r#"{"t":"ping","id":7}"#), Some(BoxControlMessage::Ping { id: 7 }));
     assert!(matches!(parse_control_message(r#"{"t":"later","ch":3}"#), Some(BoxControlMessage::Other(_))));
     assert!(matches!(parse_control_message(r#"{"t":"ping"}"#), Some(BoxControlMessage::Other(_))));
+    let resize = r#"{"t":"resize","ch":3,"cols":9,"rows":3,"pixelWidth":90}"#;
+    assert_eq!(rt::json::stringify(&parse_control_message(resize).unwrap()), resize, "a relayed frame loses no field");
     for (_, frames) in entries(&fixture("control.json")) {
         for frame in frames {
             assert_eq!(parse_control_message(&rt::json::stringify(frame)), Some(rt::json::from_ref(frame).unwrap()));

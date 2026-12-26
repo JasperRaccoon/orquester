@@ -157,12 +157,13 @@ impl Core {
                 // The durable record of the profile (the fold's `head.profile_id`); `launch.json` below is what a launch reads.
                 profile_id: profile.as_ref().map(|profile| profile.profile_id.clone()),
                 profile_revision: profile.as_ref().map(|profile| profile.revision.clone()),
+                origin: rt::Origin::new(),
             },
             at(),
         )];
         if resume_cursor.is_some() {
             let session = ThreadSessionState { resume_cursor: resume_cursor.clone(), ..ThreadSessionState::new(ThreadSessionStatus::Idle) };
-            events.push(self.build_event.build(&thread_id, ThreadSessionSetPayload { session, turn: None }, at()));
+            events.push(self.build_event.build(&thread_id, ThreadSessionSetPayload { session, turn: None, origin: rt::Origin::new() }, at()));
         }
         // Persisted BEFORE the thread exists on the wire: the very first turn may start a session, and it must already see the launcher env.
         let launch = Rc::new(launch_config_from_request(request, profile));
@@ -428,6 +429,7 @@ impl Core {
             // A continuation says where it came from: the lineage bar and the timeline name the agent.
             source_agent: continuation.is_some().then(|| parent_head.adapter.as_str().to_owned()),
             source_model: (continuation.is_some() && !source_model.is_empty() && str16::len(&source_model) <= 200).then(|| source_model.clone()),
+            origin: rt::Origin::new(),
         };
 
         let retained_turn_ids: Vec<String> = cut.retained.iter().map(|turn| turn.turn_id.to_owned()).collect();

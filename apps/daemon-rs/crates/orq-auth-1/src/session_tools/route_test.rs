@@ -457,7 +457,7 @@ async fn the_caller_is_built_from_the_threads_records() {
         turn_id: Some("t2".into()),
         state: TurnState::Running,
         interaction_mode: Some(InteractionMode::Plan),
-        caused_by: Some(CausedBy { thread_id: "peer".into(), exchange_id: "ex-9".into(), hop: 2 }),
+        caused_by: Some(CausedBy { thread_id: "peer".into(), exchange_id: "ex-9".into(), hop: 2, origin: rt::Origin::new() }),
         ..turn()
     };
     thread.turns = vec![turn(), running];
@@ -500,7 +500,7 @@ async fn the_caller_is_built_from_the_head() {
         state: TurnState::Running,
         completed_at: None,
         interaction_mode: Some(InteractionMode::Default),
-        caused_by: Some(CausedBy { thread_id: "other".into(), exchange_id: "ex-1".into(), hop: 2 }),
+        caused_by: Some(CausedBy { thread_id: "other".into(), exchange_id: "ex-1".into(), hop: 2, origin: rt::Origin::new() }),
         ..turn()
     };
     let api = FakeDaemonApi::new();

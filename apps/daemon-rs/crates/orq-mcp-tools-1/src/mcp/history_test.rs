@@ -49,12 +49,13 @@ impl Thread {
     fn windowed(&self, oldest: usize) -> ThreadSnapshotPayload {
         let n = self.turns.len();
         let history = ThreadHistoryBounds {
-            indexed: true,
+            indexed: Some(true),
             has_older: true,
             before_cursor: Some("window".into()),
             oldest_retained_ordinal: Some(oldest as i64),
             total_turns: n as i64,
             window_cut: None,
+            origin: rt::Origin::new(),
         };
         ThreadSnapshotPayload { turns: self.turns.clone(), items: self.rows_of(oldest, n), history: Some(history), ..fixtures::snapshot() }
     }

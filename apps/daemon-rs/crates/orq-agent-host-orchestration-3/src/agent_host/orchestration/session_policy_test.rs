@@ -25,11 +25,11 @@ fn capabilities() -> AdapterCapabilities {
 }
 
 fn model(model: &str) -> ModelSelection {
-    ModelSelection { model: model.to_owned(), instance_id: None, options: None }
+    ModelSelection { model: model.to_owned(), instance_id: None, options: None, origin: rt::Origin::new() }
 }
 
 fn model_with(name: &str, id: &str, value: ProviderOptionSelectionValue) -> ModelSelection {
-    ModelSelection { options: Some(vec![ProviderOptionSelection { id: id.to_owned(), value }]), ..model(name) }
+    ModelSelection { options: Some(vec![ProviderOptionSelection { id: id.to_owned(), value, origin: rt::Origin::new() }]), ..model(name) }
 }
 
 fn shape() -> DesiredSessionShape {

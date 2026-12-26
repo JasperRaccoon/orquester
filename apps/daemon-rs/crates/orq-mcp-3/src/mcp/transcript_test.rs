@@ -108,6 +108,7 @@ fn checkpoint(files: Vec<CheckpointFile>, completed_at: String) -> Checkpoint {
         files,
         assistant_message_id: None,
         completed_at,
+        origin: rt::Origin::new(),
     }
 }
 /// A roster row with the fields the transcript reads.
@@ -160,7 +161,7 @@ fn two_turns() -> ThreadSnapshotPayload {
     // The fixture stamps are a module-wide counter, so anchor the checkpoint to the error row's stamp: a stable sort then places
     // "changes" after it and before "done".
     let changes_at = items[items.len() - 2].created_at().to_owned();
-    let files = vec![CheckpointFile { path: "src/a.ts".into(), additions: 3, deletions: 1 }];
+    let files = vec![CheckpointFile { path: "src/a.ts".into(), additions: 3, deletions: 1, origin: rt::Origin::new() }];
     ThreadSnapshotPayload {
         turns: vec![turn(), turn_of("t2", 2, &items[3], items.last().unwrap())],
         checkpoints: vec![Checkpoint { turn_id: Some("t2".into()), checkpoint_turn_count: 2, ..checkpoint(files, changes_at) }],
@@ -550,7 +551,7 @@ fn a_sixty_file_patch_keeps_a_head_and_a_count() {
 #[test]
 fn a_huge_checkpoint_keeps_a_head_and_line_totals() {
     // It came back with no entries and 16 181 of 19 680 bytes unused.
-    let file = |i: i64| CheckpointFile { path: format!("src/generated/schema/table_{i}.ts"), additions: (i % 7) + 1, deletions: i % 3 };
+    let file = |i: i64| CheckpointFile { path: format!("src/generated/schema/table_{i}.ts"), additions: (i % 7) + 1, deletions: i % 3, origin: rt::Origin::new() };
     let files: Vec<CheckpointFile> = (0..1_500).map(file).collect();
     let done = json!({ "itemType": "command_execution", "toolUseId": "gen", "title": "Generate", "command": "pnpm codegen", "status": "completed", "detail": "done" });
     let items = vec![user("Regenerate the schema.", "t1"), tool("tool.completed", done, "t1").into()];
@@ -605,7 +606,7 @@ fn reasoning_goes_before_tool_detail() {
 #[test]
 fn the_spared_row_is_the_latest_turns_reply() {
     let items = vec![user("Tidy the imports.", "t1"), assistant("Tidied thirty files.", "t1")];
-    let files = (0..30).map(|i| CheckpointFile { path: format!("src/module-{i}/index.ts"), additions: 2, deletions: 2 }).collect();
+    let files = (0..30).map(|i| CheckpointFile { path: format!("src/module-{i}/index.ts"), additions: 2, deletions: 2, origin: rt::Origin::new() }).collect();
     let checkpoints = vec![checkpoint(files, after(&items))];
     let r = transcript_entries(&ThreadSnapshotPayload { checkpoints, ..of_items(items) }, within(2_000));
     assert_eq!(texts(&r), [(Kind::Assistant, Some("Tidied thirty files."))], "the reply, not the newer checkpoint");
@@ -1421,7 +1422,7 @@ fn a_hundred_agent_workflow_sheds_its_members() {
         title: "Audit".into(),
         status: Status::Running,
         workflow_name: Some("frame-audit".into()),
-        phases: vec![TaskWorkflowPhase { index: 1, title: "Analyze".into() }],
+        phases: vec![TaskWorkflowPhase { index: 1, title: "Analyze".into(), origin: rt::Origin::new() }],
         first_seen_at: stamp(10),
         ..roster_agent(WF)
     };

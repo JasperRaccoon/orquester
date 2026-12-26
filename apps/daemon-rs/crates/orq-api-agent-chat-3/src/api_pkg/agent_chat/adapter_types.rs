@@ -153,6 +153,7 @@ rt::string_enum! {
     pub enum InteractionMode {
         Default = "default",
         Plan = "plan",
+        ..Unknown
     }
 }
 
@@ -162,7 +163,7 @@ pub const DEFAULT_INTERACTION_MODE: InteractionMode = InteractionMode::Default;
 
 /// One choice of a select option.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ProviderOptionChoice {
     #[serde(default, deserialize_with = "lenient")]
     pub id: String,
@@ -172,7 +173,11 @@ pub struct ProviderOptionChoice {
     pub description: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub is_default: Option<bool>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ProviderOptionChoice);
 
 literal_type! {
     /// `"select"`.
@@ -185,7 +190,7 @@ literal_type! {
 
 /// An option picked from a list. `r#type` comes from `..Default::default()`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SelectProviderOptionDescriptor {
     #[serde(default, deserialize_with = "lenient")]
     pub id: String,
@@ -198,11 +203,15 @@ pub struct SelectProviderOptionDescriptor {
     pub options: Vec<ProviderOptionChoice>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub current_value: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(SelectProviderOptionDescriptor);
 
 /// An option that is on or off. `r#type` comes from `..Default::default()`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct BooleanProviderOptionDescriptor {
     #[serde(default, deserialize_with = "lenient")]
     pub id: String,
@@ -213,7 +222,11 @@ pub struct BooleanProviderOptionDescriptor {
     pub r#type: BooleanType,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub current_value: Option<bool>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(BooleanProviderOptionDescriptor);
 
 rt::string_enum! {
     /// `ProviderOptionDescriptor["type"]`.
@@ -329,19 +342,27 @@ impl From<bool> for ProviderOptionSelectionValue {
 
 /// The value picked for one option.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ProviderOptionSelection {
     pub id: String,
     pub value: ProviderOptionSelectionValue,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ProviderOptionSelection);
 
 /// What a model lets the user choose.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ModelCapabilities {
     #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub option_descriptors: Option<Vec<ProviderOptionDescriptor>>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ModelCapabilities);
 
 /// What a thread is pinned to (§4.1). A **deep-equality** change of this whole object restarts a Claude session (§3.4);
 /// other adapters apply it live.
@@ -349,7 +370,7 @@ pub struct ModelCapabilities {
 /// `instance_id` is the routing key: the registry `refId` plus the account that owns the session. It is optional so a bare
 /// model slug still decodes.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ModelSelection {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub instance_id: Option<String>,
@@ -357,7 +378,11 @@ pub struct ModelSelection {
     pub model: String,
     #[serde(default, deserialize_with = "lenient_list", skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<ProviderOptionSelection>>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ModelSelection);
 
 // --- Attachments (§4.1 input bounds: stated once, referenced everywhere) ---
 
@@ -394,7 +419,7 @@ literal_type! {
 
 /// An image upload. `r#type` comes from `..Default::default()`.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ImageAttachmentRef {
     pub r#type: ImageType,
     pub id: String,
@@ -404,11 +429,15 @@ pub struct ImageAttachmentRef {
     pub size_bytes: i64,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ImageAttachmentRef);
 
 /// Any other upload. `r#type` comes from `..Default::default()`.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct FileAttachmentRef {
     pub r#type: FileType,
     pub id: String,
@@ -419,7 +448,11 @@ pub struct FileAttachmentRef {
     pub size_bytes: i64,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(FileAttachmentRef);
 
 fn unknown_type() -> String {
     "unknown".to_owned()
@@ -431,7 +464,7 @@ fn read_unknown_type<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error
 
 /// The catch-all arm of [`AttachmentRef`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct UnknownAttachmentRef {
     /// `"unknown"` as this build writes it; a newer producer's own type is kept as spelled.
     #[serde(default = "unknown_type", deserialize_with = "read_unknown_type")]
@@ -444,7 +477,11 @@ pub struct UnknownAttachmentRef {
     pub mime_type: Option<String>,
     #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub size_bytes: Option<i64>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(UnknownAttachmentRef);
 
 /// References only: never bytes and never a data URL (§6.3). Resolved by the host against the thread's `attachments/`
 /// dir. The third arm is a deliberate forward-compat catch-all so a newer producer cannot break an older decoder: every
@@ -473,15 +510,16 @@ impl AttachmentRef {
             mime_type: mime_type.into(),
             size_bytes,
             path: None,
+            origin: rt::Origin::new(),
         })
     }
     /// `{ type: "file", … }` without a `path`.
     pub fn file(id: impl Into<String>, name: impl Into<String>, mime_type: Option<String>, size_bytes: i64) -> Self {
-        Self::File(FileAttachmentRef { r#type: FileType::Is, id: id.into(), name: name.into(), mime_type, size_bytes, path: None })
+        Self::File(FileAttachmentRef { r#type: FileType::Is, id: id.into(), name: name.into(), mime_type, size_bytes, path: None, origin: rt::Origin::new() })
     }
     /// `{ type: "unknown", … }`.
     pub fn unknown(id: impl Into<String>, name: impl Into<String>, mime_type: Option<String>, size_bytes: Option<i64>) -> Self {
-        Self::Unknown(UnknownAttachmentRef { r#type: unknown_type(), id: id.into(), name: name.into(), mime_type, size_bytes })
+        Self::Unknown(UnknownAttachmentRef { r#type: unknown_type(), id: id.into(), name: name.into(), mime_type, size_bytes, origin: rt::Origin::new() })
     }
     /// The `type` literal.
     pub fn attachment_type(&self) -> &str {
@@ -537,7 +575,7 @@ impl AttachmentRef {
 /// The composer-chip record set persisted beside a user message for re-render only (§4.1). `@file` references are
 /// flattened into `input`; this binds attachments by id and never holds bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ComposerContextRecord {
     /// `file`, `attachment`, `selection`, `element`, or any other string.
     #[serde(default, deserialize_with = "lenient")]
@@ -547,7 +585,11 @@ pub struct ComposerContextRecord {
     /// Absolute path for a file chip; attachment id for an attachment chip.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub r#ref: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ComposerContextRecord);
 
 // --- Account homes (§3.1, §5.1, §5.2) ---
 
@@ -556,6 +598,7 @@ rt::string_enum! {
     pub enum AccountHomeKind {
         System = "system",
         Account = "account",
+        ..Unknown
     }
 }
 
@@ -717,7 +760,7 @@ rt::string_enum! {
 /// `compaction` alone must read: there is no safe guess, and the host serves a cached row with its adapter's current block.
 /// Constants spell every field out; [`AdapterCapabilities::new`] sets the required ones.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct AdapterCapabilities {
     #[serde(default, deserialize_with = "lenient")]
     pub session_model_switch: SessionModelSwitch,
@@ -772,7 +815,11 @@ pub struct AdapterCapabilities {
     /// The provider's goal surface (goals §4.5). Absent means none: no chip, no tab marker, no goal state (OpenCode).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub goals: Option<AdapterGoalSupport>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(AdapterCapabilities);
 
 impl AdapterCapabilities {
     /// The required fields, every optional one absent.
@@ -796,6 +843,7 @@ impl AdapterCapabilities {
             wakes_on_background_completion: None,
             background_shells_outlive_session: None,
             goals: None,
+            origin: rt::Origin::new(),
         }
     }
 }
@@ -815,7 +863,7 @@ rt::string_enum! {
 
 /// Never a credential (§6.3).
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ProviderAuth {
     #[serde(default, deserialize_with = "lenient")]
     pub status: ProviderAuthStatus,
@@ -825,18 +873,22 @@ pub struct ProviderAuth {
     pub label: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ProviderAuth);
 
 impl ProviderAuth {
     /// `{ status }`.
     pub const fn new(status: ProviderAuthStatus) -> Self {
-        ProviderAuth { status, r#type: None, label: None, email: None }
+        ProviderAuth { status, r#type: None, label: None, email: None, origin: rt::Origin::new() }
     }
 }
 
 /// [`ProviderModel::auto_compact`].
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ProviderModelAutoCompact {
     /// The id the limit is stored under: two rows that run the same model share it.
     #[serde(default, deserialize_with = "lenient")]
@@ -847,11 +899,15 @@ pub struct ProviderModelAutoCompact {
     /// What the CLI uses by itself, when the catalogue says.
     #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub default_tokens: Option<i64>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ProviderModelAutoCompact);
 
 /// One model of a provider's catalogue.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ProviderModel {
     #[serde(default, deserialize_with = "lenient")]
     pub slug: String,
@@ -865,9 +921,6 @@ pub struct ProviderModel {
     pub is_default: Option<bool>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub is_legacy: Option<bool>,
-    /// `null` when the model has none.
-    #[serde(default, deserialize_with = "lenient")]
-    pub capabilities: Option<ModelCapabilities>,
     /// The model's context window in tokens, when the provider's catalogue states one (OpenCode's `limit.context`, Grok's
     /// `totalContextTokens`). Absent means unknown; a handoff into the model then assumes
     /// `HANDOFF_FALLBACK_CONTEXT_WINDOW`.
@@ -876,19 +929,30 @@ pub struct ProviderModel {
     /// Set when this model's autocompact limit can be chosen (`AgentPrefs.autoCompactLimits`).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub auto_compact: Option<ProviderModelAutoCompact>,
+    /// `null` when the model has none.
+    #[serde(default, deserialize_with = "lenient")]
+    pub capabilities: Option<ModelCapabilities>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ProviderModel);
 
 /// The only argument metadata that exists (§4.6.1).
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SlashCommandInput {
     #[serde(default, deserialize_with = "lenient")]
     pub hint: String,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(SlashCommandInput);
 
 /// One entry of the `/` menu (§4.6.1).
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct SlashCommand {
     #[serde(default, deserialize_with = "lenient")]
     pub name: String,
@@ -896,7 +960,11 @@ pub struct SlashCommand {
     pub description: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub input: Option<SlashCommandInput>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(SlashCommand);
 
 /// [`Skill::scope`]: open, so a provider's own scope is kept as spelled.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -954,7 +1022,7 @@ impl<'de> Deserialize<'de> for SkillScope {
 /// §4.6.1 / §4.6.8. The last two flags are inverse: `user_invocation_only` means the composer MUST offer it under `/` (the
 /// agent cannot start it); `user_invocable: Some(false)` means it must NOT.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct Skill {
     #[serde(default, deserialize_with = "lenient")]
     pub name: String,
@@ -974,12 +1042,16 @@ pub struct Skill {
     pub user_invocation_only: Option<bool>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub user_invocable: Option<bool>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(Skill);
 
 /// Per-cwd overlay of the machine-level catalog (§4.6.4). A cwd is probed once, at most 16 are retained per provider, and
 /// a probe that comes back empty never blanks a non-empty cached list.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WorkspaceSnapshot {
     #[serde(default, deserialize_with = "lenient")]
     pub cwd: String,
@@ -989,7 +1061,11 @@ pub struct WorkspaceSnapshot {
     pub slash_commands: Vec<SlashCommand>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub skills: Vec<Skill>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(WorkspaceSnapshot);
 
 rt::string_enum! {
     /// [`ProviderVersionAdvisory::status`].
@@ -1004,7 +1080,7 @@ rt::string_enum! {
 
 /// Whether the installed CLI is behind its latest release. Every `None` is written as `null`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ProviderVersionAdvisory {
     #[serde(default, deserialize_with = "lenient")]
     pub status: ProviderVersionAdvisoryStatus,
@@ -1020,7 +1096,11 @@ pub struct ProviderVersionAdvisory {
     pub checked_at: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub message: Option<String>,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ProviderVersionAdvisory);
 
 rt::string_enum! {
     /// [`ProviderSnapshot::status`].
@@ -1037,7 +1117,7 @@ rt::string_enum! {
 /// One adapter's snapshot, produced by one `refresh()` call, never two (§4.1). Probes never authenticate and never open a
 /// real session (§6.3).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ProviderSnapshot {
     /// Adapter id.
     pub id: AgentAdapterId,
@@ -1075,7 +1155,11 @@ pub struct ProviderSnapshot {
     pub version_advisory: Option<ProviderVersionAdvisory>,
     /// The client cannot render without this (§6.3): plan-mode chip, "rewind to here", the meter's space.
     pub capabilities: AdapterCapabilities,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ProviderSnapshot);
 
 #[cfg(test)]
 #[path = "adapter_types_test.rs"]

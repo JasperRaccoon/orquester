@@ -375,6 +375,7 @@ impl FakeHost {
             answered_approvals: None,
             answered_questions: None,
             omitted_agent_ids: None,
+            origin: rt::Origin::new(),
         }
     }
 
@@ -390,6 +391,7 @@ impl FakeHost {
                         state: last.state,
                         started_at: last.started_at.clone(),
                         completed_at: last.completed_at.clone(),
+                        origin: rt::Origin::new(),
                     }));
                 }
             }

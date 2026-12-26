@@ -110,6 +110,7 @@ const GROK_CAPABILITIES: AdapterCapabilities = AdapterCapabilities {
         actions: Cow::Borrowed(&[GoalAction::Resume, GoalAction::Clear]),
         continues_across_turns: false,
     }),
+    origin: rt::Origin::new(),
 };
 
 /// The §3.2 PENDING snapshot: what `GET /providers` answers for Grok before any probe has run in this host process. Synchronous, no I/O.
@@ -126,7 +127,7 @@ pub fn pending_grok_snapshot(checked_at: &str) -> ProviderSnapshot {
         version: None,
         status: ProviderSnapshotStatus::Unknown,
         message: Some(pending_status_message("Grok")),
-        auth: ProviderAuth { status: ProviderAuthStatus::Unknown, r#type: None, label: None, email: None },
+        auth: ProviderAuth { status: ProviderAuthStatus::Unknown, r#type: None, label: None, email: None, origin: rt::Origin::new() },
         checked_at: checked_at.to_owned(),
         models: FALLBACK_GROK_MODELS.clone(),
         slash_commands: vec![COMPACT_SLASH_COMMAND.clone()],
@@ -136,6 +137,7 @@ pub fn pending_grok_snapshot(checked_at: &str) -> ProviderSnapshot {
         usage_limits: None,
         version_advisory: None,
         capabilities: GROK_CAPABILITIES,
+        origin: rt::Origin::new(),
     }
 }
 
@@ -695,6 +697,7 @@ impl GrokAdapter {
             usage_limits: None,
             version_advisory: None,
             capabilities: GROK_CAPABILITIES,
+            origin: rt::Origin::new(),
         };
         self.last_snapshot.replace(Some(snapshot.clone()));
         Ok(self.with_workspaces(snapshot))
@@ -709,6 +712,7 @@ impl GrokAdapter {
         }
         let overlays = self.workspace_snapshots.borrow();
         if !overlays.is_empty() {
+            snapshot.origin = snapshot.origin.then("workspaceSnapshots");
             snapshot.workspace_snapshots = Some(overlays.values().cloned().collect());
         }
         snapshot
@@ -732,7 +736,7 @@ impl GrokAdapter {
         let slash_commands =
             self.last_snapshot.borrow().as_ref().map_or_else(|| vec![COMPACT_SLASH_COMMAND.clone()], |last| last.slash_commands.clone());
         let checked_at = self.context.clock.now_iso();
-        overlays.insert(cwd.to_owned(), WorkspaceSnapshot { cwd: cwd.to_owned(), checked_at, slash_commands, skills });
+        overlays.insert(cwd.to_owned(), WorkspaceSnapshot { cwd: cwd.to_owned(), checked_at, slash_commands, skills, origin: rt::Origin::new() });
         while overlays.len() > MAX_WORKSPACE_SNAPSHOTS {
             overlays.shift_remove_index(0);
         }

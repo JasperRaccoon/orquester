@@ -110,7 +110,7 @@ pub fn handoff_messages_of(items: &[ThreadItem], retained: &[StartedTurn<'_>]) -
         let role = match item.role {
             ThreadMessageRole::User => HandoffRole::User,
             ThreadMessageRole::Assistant => HandoffRole::Assistant,
-            ThreadMessageRole::Reasoning => continue,
+            ThreadMessageRole::Reasoning | ThreadMessageRole::Unknown(_) => continue,
         };
         let turn = prompt_turn.get(item.id.as_str()).or_else(|| turn_number.get(item.turn_id.as_deref()?)).copied();
         let text = str16::trim(&item.text);
@@ -147,7 +147,7 @@ pub fn retained_turns_for_fork<'a>(turns: &'a [Turn], items: &[ThreadItem], targ
                     role = Some(ThreadForkRole::Assistant);
                     turn_id = message.turn_id.as_deref();
                 }
-                ThreadMessageRole::Reasoning => {}
+                ThreadMessageRole::Reasoning | ThreadMessageRole::Unknown(_) => {}
             }
         }
     }

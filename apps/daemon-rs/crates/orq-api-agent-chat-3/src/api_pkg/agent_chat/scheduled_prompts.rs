@@ -67,7 +67,7 @@ pub struct ScheduledPromptTurn {
 /// A whole scheduled prompt, as the daemon keeps it. `extends ScheduledPromptTurn`: derefs to it, and is one flat JSON
 /// object with the turn's keys after `sendAt`, where the daemon writes them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct ScheduledPrompt {
     /// Minted by the client; a repeated create with the same id answers the one already there.
     #[serde(default, deserialize_with = "lenient")]
@@ -87,7 +87,11 @@ pub struct ScheduledPrompt {
     /// Attempts that reached the chat and were refused; each retry posts under a new command id.
     #[serde(default, deserialize_with = "lenient_int")]
     pub attempts: i64,
+    /// What the object it was read from has beside these fields.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(ScheduledPrompt);
 
 impl Deref for ScheduledPrompt {
     type Target = ScheduledPromptTurn;
