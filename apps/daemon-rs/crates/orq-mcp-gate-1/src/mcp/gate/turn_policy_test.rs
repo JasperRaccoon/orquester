@@ -1,6 +1,10 @@
 //! Port of apps/daemon/src/mcp/gate/turn-policy.test.ts
-use super::{TurnPolicyCaller, assert_target_mode_not_broader, opened_thread_runtime_mode, runtime_modes_up_to};
-use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
+use super::{
+    TurnPolicyCaller, assert_exchange_room, assert_target_mode_not_broader, caused_by_for, exchange_of_turn, opened_thread_runtime_mode,
+    runtime_modes_up_to,
+};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeMode, Turn};
+use serde_json::json;
 use std::fmt::Debug;
 
 const MODES: [RuntimeMode; 4] = [RuntimeMode::ApprovalRequired, RuntimeMode::AutoAcceptEdits, RuntimeMode::Auto, RuntimeMode::FullAccess];
@@ -54,4 +58,27 @@ fn an_unknown_mode_fails_closed() {
     let opened = opened_thread_runtime_mode(&odd, None).unwrap();
     assert_eq!(opened, RuntimeMode::ApprovalRequired, "a chat opened by such a caller gets the narrowest mode");
     assert_denied(assert_target_mode_not_broader(&caller("full-access"), "t", unknown), "unknown target");
+}
+
+/// Not in the TS suite: the head's `causedBy` is the host's answer, read leniently, so an odd one must count as no exchange rather than
+/// as one at hop 0 or with an empty id.
+#[test]
+fn only_a_readable_exchange_carries_on() {
+    let turn = |caused_by| serde_json::from_value::<Turn>(json!({ "turnId": "t", "state": "running", "causedBy": caused_by })).unwrap();
+    let exchange = exchange_of_turn(Some(&turn(json!({ "threadId": "a", "exchangeId": "ex", "hop": 7 }))));
+    let last = caused_by_for("me", exchange.as_ref(), "new");
+    assert_eq!((last.thread_id.as_str(), last.exchange_id.as_str(), last.hop), ("me", "ex", 8));
+    assert_exchange_room(&last).unwrap();
+    for odd in [
+        json!(null),
+        json!("ex"),
+        json!({ "threadId": "a", "exchangeId": "ex", "hop": 1.5 }),
+        json!({ "threadId": "a", "exchangeId": "ex" }),
+        json!({ "threadId": 1, "exchangeId": "ex", "hop": 1 }),
+        json!({ "threadId": "a", "exchangeId": "x".repeat(201), "hop": 1 }),
+    ] {
+        assert_eq!(exchange_of_turn(Some(&turn(odd.clone()))), None, "{odd}");
+    }
+    let first = caused_by_for("me", None, "new");
+    assert_eq!((first.exchange_id.as_str(), first.hop), ("new", 1), "a user-authored turn starts one");
 }
