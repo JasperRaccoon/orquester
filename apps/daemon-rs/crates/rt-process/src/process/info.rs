@@ -73,8 +73,18 @@ pub fn cwd() -> Result<String> {
     })
 }
 /// The path of THIS binary. To run a JavaScript file use [`node_path`]: TS's `process.execPath` was node.
+/// Settled at the first call, as `process.execPath` is at the start: an update replaces the file under a running daemon.
 pub fn exec_path() -> String {
-    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+    static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let read = || {
+        let path = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        // What Linux says of a binary whose file is gone.
+        match path.strip_suffix(" (deleted)") {
+            Some(own) if !std::path::Path::new(&path).exists() => own.to_string(),
+            _ => path,
+        }
+    };
+    PATH.get_or_init(read).clone()
 }
 /// The `node` that runs the JavaScript assets: `ORQUESTER_NODE`, else the first executable `node` on
 /// `PATH` (symlinks resolved, as `process.execPath` is), else the usual install places, else `"node"`.

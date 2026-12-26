@@ -391,3 +391,28 @@ fn an_empty_cwd_is_none_for_spawn_only() {
         assert_eq!(failed.error.unwrap().code(), Some("ENOENT"));
     });
 }
+
+/// Its own copy of this test binary runs the second half: `process.execPath` stays the path the daemon was started from while an update
+/// replaces that file, before the first question and after it.
+#[cfg(target_os = "linux")]
+#[test]
+fn exec_path_outlives_the_file_it_names() {
+    const COPY: &str = "RT_PROCESS_EXEC_PATH_COPY";
+    if let Ok(copy) = std::env::var(COPY) {
+        std::fs::remove_file(&copy).unwrap();
+        assert_eq!(exec_path(), copy);
+        std::fs::write(&copy, "the next version").unwrap();
+        assert_eq!(exec_path(), copy);
+        return;
+    }
+    let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("rt-process-{}-exec-path", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let copy = dir.join("daemon").to_string_lossy().into_owned();
+    // By another process: a child forked meanwhile by another test would hold our own open copy, and running it fails with ETXTBSY.
+    let copied = std::process::Command::new("cp").arg(std::env::current_exe().unwrap()).arg(&copy).status().unwrap();
+    assert!(copied.success());
+    let ran = std::process::Command::new(&copy).args(["--exact", "exec_path_outlives_the_file_it_names"]).env(COPY, &copy).output().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+}
