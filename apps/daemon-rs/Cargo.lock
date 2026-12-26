@@ -3221,9 +3221,14 @@ dependencies = [
 name = "orq-devices-3"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "indexmap",
  "orq-api-5",
+ "orq-boxes-1",
  "orq-boxes-lends-1",
  "orq-boxes-service-2",
+ "orq-boxes-temporary-1",
  "orq-config-3",
  "orq-devices-1",
  "orq-devices-2",
