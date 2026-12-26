@@ -119,7 +119,14 @@ pub fn describe_typed_value(raw: &Value) -> String {
     match raw {
         Value::Array(_) => "a list".into(),
         Value::Object(_) => "an object".into(),
-        Value::String(text) => json::quote(&shortened(text)),
+        Value::String(text) => match str16::char_code_at(text, 39) {
+            // The cut splits a pair: `JSON.stringify` writes the half left over as an escape, which no `str` can hold.
+            Some(half @ 0xD800..=0xDBFF) => {
+                let quoted = json::quote(&str16::slice(text, 0, 39));
+                format!("{}\\u{half:04x}…\"", quoted.strip_suffix('"').unwrap_or(&quoted))
+            }
+            _ => json::quote(&shortened(text)),
+        },
         Value::Null | Value::Bool(_) | Value::Number(_) => json::string(raw),
     }
 }

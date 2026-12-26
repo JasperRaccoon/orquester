@@ -242,6 +242,43 @@ fn quotes_long_values_short() {
     assert!(rt::str16::len(&result.errors[0].message) < 100);
 }
 
+/// How an error quotes a value, in full: TS only checks that the message is short. The cut counts UTF-16 units and may split a pair.
+#[test]
+fn values_as_an_error_quotes_them() {
+    let x = |count: usize| "x".repeat(count);
+    for (raw, shown) in [
+        (json!([1]), "a list".to_owned()),
+        (json!({ "a": 1 }), "an object".into()),
+        (json!(null), "null".into()),
+        (json!(1.5), "1.5".into()),
+        (json!("a \"b\"\n"), r#""a \"b\"\n""#.into()),
+        (json!(x(40)), format!("\"{}\"", x(40))),
+        (json!(x(41)), format!("\"{}…\"", x(40))),
+        (json!(x(38) + "😀"), format!("\"{}😀\"", x(38))),
+        (json!(x(38) + "😀x"), format!("\"{}😀…\"", x(38))),
+        (json!(x(39) + "😀"), format!("\"{}\\ud83d…\"", x(39))),
+    ] {
+        assert_eq!(describe_typed_value(&raw), shown);
+    }
+}
+
+/// The messages TS words but does not test: a default that does not fit, a long list of values, an enum with none.
+#[test]
+fn messages_of_odd_declarations() {
+    let bad_default = decl(json!({ "name": "n", "type": "number", "default": "x" }));
+    let expected = errors(&[("n", "input `n`'s default must be a number: fix the trigger's default")]);
+    assert_eq!(validate(&[bad_default], json!({})).errors, expected);
+    let values: Vec<String> = (0..22).map(|i| format!("v{i}")).collect();
+    let many = decl(json!({ "name": "e", "type": "enum", "required": true, "values": values }));
+    let shown = values[..20].join(", ");
+    assert_eq!(typed_value_expectation(&many), format!("must be one of: {shown}, … (2 more)"));
+    assert_eq!(validate(&[many], json!({})).errors[0].message, format!("input `e` is required: pass one of: {shown}"));
+    let none = [decl(json!({ "name": "e", "type": "enum", "required": true }))];
+    assert_eq!(validate(&none, json!({})).errors[0].message, "input `e` is required: pass one of: (no values declared)");
+    let expected = errors(&[("e", r#"input `e` has no allowed values (declare its values) (got "a")"#)]);
+    assert_eq!(validate(&none, json!({ "e": "a" })).errors, expected);
+}
+
 /// "workflowInputErrorsText joins and caps"
 #[test]
 fn workflow_input_errors_text_joins_and_caps() {
