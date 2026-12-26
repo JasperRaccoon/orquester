@@ -70,7 +70,8 @@ async fn registry_asking(sandbox: &TempDir, script: &str) -> Rc<RegistryService>
 /// Not in TS: who waits for the detection the boot started reads the version it found, and does not wait for an entry without one.
 #[rt::test]
 async fn answers_when_the_version_detection_is_over() {
-    let registry = registry_asking(&sandbox(), "echo 1.2.3").await;
+    let sandbox = sandbox();
+    let registry = registry_asking(&sandbox, "echo 1.2.3").await;
     registry.version_detected("opencode").await;
     assert_eq!(registry.get("opencode").unwrap().version.as_deref(), Some("1.2.3"));
     assert!(registry.version_detected("claude").is_settled());
@@ -79,7 +80,8 @@ async fn answers_when_the_version_detection_is_over() {
 /// Not in TS: a CLI that hangs on `--version` does not hold them back.
 #[rt::test(paused)]
 async fn stops_waiting_for_a_version_that_does_not_come() {
-    let registry = registry_asking(&sandbox(), "exec /bin/sleep 2").await;
+    let sandbox = sandbox();
+    let registry = registry_asking(&sandbox, "exec /bin/sleep 2").await;
     registry.version_detected("opencode").await;
     assert_eq!(registry.get("opencode").unwrap().version, None);
 }

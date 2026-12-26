@@ -384,6 +384,9 @@ impl ErrorClass for SessionError {
     fn message(&self) -> String {
         self.message.clone()
     }
+    fn class_name(&self) -> Cow<'static, str> {
+        "SessionError".into()
+    }
 }
 
 /// `CreateSessionRequest.initialCommand` as keystrokes, or `None` for nothing to type. The command is TYPED into the fresh PTY (newline
