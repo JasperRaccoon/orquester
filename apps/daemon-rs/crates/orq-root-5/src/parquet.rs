@@ -114,10 +114,11 @@ pub async fn read_parquet_window(abs_path: &str, opts: ParquetWindowOptions, sou
                 let (rows, most) = (intl::to_locale_string(row_count as f64), intl::to_locale_string(MAX_SORT_ROWS as f64));
                 return Err(ParquetRequestError::new(format!("Too many rows to sort ({rows} > {most}).")).into());
             }
-            let view = View { path: source.map_or_else(|| abs_path.to_owned(), ParquetSource::key), file: &*file, metadata: &metadata, mtime_ms: match source {
+            let mtime_ms = match source {
                 Some(source) => source.mtime_ms().await?,
                 None => fs::stat(abs_path).await?.mtime_ms(),
-            } };
+            };
+            let view = View { path: source.map_or_else(|| abs_path.to_owned(), ParquetSource::key), mtime_ms, file: &*file, metadata: &metadata };
             let order = view.sorted_order(order_by, opts.desc).await?;
             let window = order.get(offset as usize..end as usize).unwrap_or_default();
             view.read_rows_by_index(window, columns.first().map_or("", |column| &column.name)).await?

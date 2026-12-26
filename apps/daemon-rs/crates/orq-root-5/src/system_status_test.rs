@@ -488,7 +488,7 @@ impl SystemStatusService {
 
 fn code_of(result: &KillResult) -> Option<KillProcessErrorCode> {
     match result {
-        KillResult::Refused { code, .. } => Some(code.clone()),
+        KillResult::Refused { code, .. } => Some(*code),
         KillResult::Killed { .. } => None,
     }
 }
