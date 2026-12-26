@@ -20,6 +20,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeErrorClass, RuntimeError
 use rt::{Error, Result, fs, json, path::join, str16};
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
+use toml_patch::TomlValue;
 
 /// A brokered token in Codex's `chatgptAuthTokens` shape.
 pub(super) struct BoxTokens {
@@ -139,13 +140,11 @@ impl CodexSession {
                 return Map::new();
             }
         };
-        let servers = toml_patch::parse(text).and_then(|config| match config.get("mcp_servers") {
-            Some(servers) => servers.to_json(),
-            None => Ok(Value::Null),
-        });
-        match servers {
-            Ok(Value::Object(servers)) => servers,
-            Ok(_) => Map::new(),
+        match toml_patch::parse(text) {
+            Ok(config) => {
+                let servers = config.get("mcp_servers").and_then(TomlValue::as_table).into_iter().flatten();
+                servers.map(|(name, definition)| (name.clone(), plain_definition(definition))).collect()
+            }
             Err(error) => {
                 self.log_warn("codex: this account's config.toml does not parse; the box's MCP server definitions are used", &error);
                 Map::new()
@@ -169,7 +168,7 @@ impl CodexSession {
     /// `thread/resume` re-sends them too (thread config is not persisted). A list that fails fails the start: the thread would load global skills.
     pub(super) async fn resolve_profile_skills(&self, profile: &CodexProfileLaunch) -> Result<()> {
         let listed = self.request("skills/list", json!({ "cwds": [self.options.cwd] }), AGENT_HOST_DEADLINES.session_open_ms).await;
-        let mut listed: SkillsListResponse = listed.and_then(json::from_value).map_err(|error| {
+        let mut listed: SkillsListResponse = listed.and_then(profile_skill_list).map_err(|error| {
             let detail = describe_error(&error);
             Error::new(format!(
                 "This chat's Agent Profile could not be applied: Codex did not list its skills ({detail}), so the agent was not started."
@@ -225,7 +224,8 @@ impl CodexSession {
     }
 
     pub(super) async fn open_thread(self: &Rc<Self>) -> Result<()> {
-        self.require_peer()?;
+        // The one peer throughout: a child that dies during the resume fails the start with how it ended.
+        let peer = self.require_peer()?;
         let cursor = parse_resume_cursor(self.options.resume_cursor.as_ref());
         if cursor.is_none() && self.options.require_resume {
             return Err(Error::new("Cannot rewind without a saved Codex conversation."));
@@ -238,7 +238,7 @@ impl CodexSession {
             let mut params = self.thread_params([("threadId", cursor.into())]);
             // The documented path for paginated threads: full-history hydration is deprecated (fixtures README observation 17).
             params.insert("excludeTurns".to_owned(), true.into());
-            let resumed = self.request("thread/resume", params.into(), AGENT_HOST_DEADLINES.session_open_ms).await;
+            let resumed = self.request_on(&peer, "thread/resume", params.into(), AGENT_HOST_DEADLINES.session_open_ms).await;
             let error = match resumed.and_then(|resumed| self.adopt_thread(&resumed)) {
                 Ok(()) => {
                     // A carry the snapshot asked for before this reply was read goes now.
@@ -265,7 +265,7 @@ impl CodexSession {
             self.emit(RuntimeEventDraft::new(RuntimeEventBody::RuntimeError(payload)));
         }
 
-        let started = self.request("thread/start", self.thread_params([]).into(), AGENT_HOST_DEADLINES.session_open_ms).await;
+        let started = self.request_on(&peer, "thread/start", self.thread_params([]).into(), AGENT_HOST_DEADLINES.session_open_ms).await;
         let started = started.map_err(|error| {
             // Codex names the server whose settings it refused (`… in \`mcp_servers.<name>\``): say what Orquester sent it for, and what to look at.
             let detail = describe_error(&error);
@@ -284,6 +284,25 @@ impl CodexSession {
         self.maybe_carry_goal();
         self.release_goal_waiters(false);
         Ok(())
+    }
+}
+
+/// A `skills/list` answer. One without its lists is an error, not an empty listing: nothing would be switched off, and the thread would load
+/// the global skills.
+fn profile_skill_list(answer: Value) -> Result<SkillsListResponse> {
+    let entries = json::get_array(&answer, &["data"]);
+    if !entries.is_some_and(|entries| entries.iter().all(|entry| json::get_array(entry, &["skills"]).is_some())) {
+        return Err(Error::type_error("its answer holds no skill list"));
+    }
+    json::from_value(answer)
+}
+
+/// A server's TOML table as plain data. A field JSON cannot hold (an integer past 2^53, which nothing here reads) is left out alone, never the
+/// server with it.
+fn plain_definition(definition: &TomlValue) -> Value {
+    match definition.as_table() {
+        Some(table) => table.iter().filter_map(|(key, value)| Some((key.clone(), value.to_json().ok()?))).collect(),
+        None => definition.to_json().unwrap_or_default(),
     }
 }
 

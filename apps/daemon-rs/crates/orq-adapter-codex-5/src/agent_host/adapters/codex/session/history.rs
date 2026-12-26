@@ -85,7 +85,7 @@ impl CodexSession {
     }
 
     async fn rollback(&self, num_turns: i64, target: Option<RollbackTarget>) -> Result<Option<ProviderSession>> {
-        self.require_peer()?;
+        let peer = self.require_peer()?;
         let provider_thread_id = self.require_provider_thread_id()?;
 
         let legacy = *self.history_mode.borrow() == ThreadHistoryMode::Legacy;
@@ -108,7 +108,7 @@ impl CodexSession {
         }
 
         let params = json!({ "threadId": provider_thread_id, "beforeTurnId": before_turn_id });
-        self.request("thread/revert", params, AGENT_HOST_DEADLINES.session_open_ms).await?;
+        self.request_on(&peer, "thread/revert", params, AGENT_HOST_DEADLINES.session_open_ms).await?;
         // The revert is durable now. Fetching the full history here could time out and report failure after Codex had already discarded the turns.
         Ok(None)
     }

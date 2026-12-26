@@ -386,3 +386,7 @@ impl CodexSession {
         self.is_live().then(|| SessionCatalog { slash_commands: CODEX_SLASH_COMMANDS.clone(), skills })
     }
 }
+
+#[cfg(test)]
+#[path = "session_test.rs"]
+mod session_test;

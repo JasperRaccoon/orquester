@@ -8,7 +8,6 @@ use orq_adapter_codex_3::agent_host::adapters::codex::decisions::{
     to_permissions_response, unknown_available_decisions,
 };
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::ServerRequestMethod;
-use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::ExecPolicyAmendment;
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::{
     CommandExecutionApprovalDecision, RequestPermissionProfile, ToolRequestUserInputQuestion,
 };
@@ -106,9 +105,13 @@ impl CodexSession {
                         ..approval
                     })
                     .await?;
-                let amendment: Option<ExecPolicyAmendment> =
-                    params.get("proposedExecpolicyAmendment").and_then(|amendment| json::from_ref(amendment).ok());
-                Ok(json!({ "decision": to_command_decision(decision, amendment.as_ref()) }))
+                // A proposed amendment goes back in the server's own words, whatever its shape.
+                let amendment = params.get("proposedExecpolicyAmendment").filter(|amendment| !amendment.is_null());
+                let amended = amendment.filter(|_| decision == ApprovalDecision::AcceptAlways);
+                Ok(match amended {
+                    Some(amendment) => json!({ "decision": { "acceptWithExecpolicyAmendment": { "execpolicy_amendment": amendment } } }),
+                    None => json!({ "decision": to_command_decision(decision, None) }),
+                })
             }
 
             ServerRequestMethod::ItemFileChangeRequestApproval => {

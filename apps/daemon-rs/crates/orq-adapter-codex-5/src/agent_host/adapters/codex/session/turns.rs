@@ -165,7 +165,7 @@ impl CodexSession {
             let _ = with_deadline(peer.request_raw("config/mcpServer/reload", None), options).await;
         }
 
-        let response = self.request("turn/start", params, AGENT_HOST_DEADLINES.submit_ms).await?;
+        let response = self.request_on(&peer, "turn/start", params, AGENT_HOST_DEADLINES.submit_ms).await?;
 
         // Steering reuses the ACTIVE turn id (§4.1): `turn/start` on a live turn injects into it and is neither an error nor a second turn, so the id
         // is read off the response rather than minted here, and the usage baseline is left alone, or a steered turn would report only the delta since
