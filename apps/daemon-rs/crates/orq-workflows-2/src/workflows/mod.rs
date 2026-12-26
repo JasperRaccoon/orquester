@@ -9,3 +9,10 @@ pub mod secrets;
 pub mod service;
 pub mod state_store;
 pub mod summary;
+
+#[cfg(test)]
+mod reference_index_test;
+#[cfg(test)]
+mod storage_fixes_test;
+#[cfg(test)]
+mod test_support;

@@ -665,7 +665,7 @@ pub trait WorkflowEngine {
     async fn report_step_result(&self, session_id: &str, report: StepReportArgs) -> Result<ReportWorkflowStepResponse>;
     async fn account_preview(&self, chain: Vec<AgentChainEntry>, project_path: Option<&str>) -> Result<AccountSelectionDecision>;
     /// Summary rows for the rail (trigger texts, last run, active runs).
-    fn summarize(&self, workflow: &Workflow) -> Result<WorkflowSummary>;
+    fn summarize(&self, workflow: &Rc<Workflow>) -> Result<WorkflowSummary>;
     /// Boot: resume unfinished runs (after `agent_chat.init()`).
     async fn resume(&self) -> Result<()>;
     fn start(&self);

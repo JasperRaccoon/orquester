@@ -7,12 +7,14 @@ use orq_api_5::api_pkg::{
     WORKFLOW_LIMITS, WorkflowBlockRun, WorkflowBlockStatus, WorkflowErrorCode, WorkflowInputError, WorkflowNode, WorkflowProblem, WorkflowRun,
     WorkflowRunSummary,
 };
-use orq_workflows_1::workflows::contracts::{Clock, PersistedBlockState, PersistedRun};
+use orq_config_3::config_pkg::WorkflowNodeConfig;
+use orq_workflows_1::workflows::contracts::{Clock, ClockTimer, PersistedBlockState, PersistedRun};
 use rt::abort::AbortSignal;
 use rt::date::Date;
 use rt::json::{self, Map, Value};
-use rt::{ErrorClass, Promise};
+use rt::{Deferred, ErrorClass, Promise};
 use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 // Errors the engine answers its callers with (routes, MCP)
@@ -120,27 +122,99 @@ pub const DEFAULT_ENGINE_LIMITS: EngineLimits = EngineLimits {
     seed_search_runs: 20,
 };
 
+const MINUTE: f64 = 60_000.0;
+
 /// A block's timeout in ms, its type's default and maximum applied (§5.9); infinite for none.
 pub fn block_timeout_ms(node: &WorkflowNode) -> f64 {
-    todo!("{}", node.id)
+    let node_minutes = node.timeout_minutes.filter(|minutes| *minutes > 0.0);
+    let process = |own: Option<f64>| {
+        let limit = WORKFLOW_LIMITS.process_timeout_minutes;
+        own.or(node_minutes).unwrap_or(limit.default as f64).min(limit.max as f64) * MINUTE
+    };
+    match &node.config {
+        WorkflowNodeConfig::Code(config) => process(config.timeout_minutes),
+        WorkflowNodeConfig::Shell(config) => process(config.timeout_minutes),
+        WorkflowNodeConfig::Http(config) => {
+            let limit = WORKFLOW_LIMITS.http_timeout_seconds;
+            let seconds = config.timeout_seconds.or(node_minutes.map(|minutes| minutes * 60.0)).unwrap_or(limit.default as f64);
+            seconds.min(limit.max as f64) * 1000.0
+        }
+        WorkflowNodeConfig::Agent(config) => {
+            node_minutes.unwrap_or(config.max_minutes as f64).min(WORKFLOW_LIMITS.agent_max_minutes.max as f64) * MINUTE
+        }
+        WorkflowNodeConfig::Wait(_) => WORKFLOW_LIMITS.wait_max_minutes as f64 * MINUTE,
+        WorkflowNodeConfig::Workflow(_) => node_minutes.map_or(f64::INFINITY, |minutes| minutes * MINUTE),
+        // Exempt from the 5-minute default (spec 2026-11-10 §6.1): its phases carry their own deadlines.
+        WorkflowNodeConfig::Gate(_) => f64::INFINITY,
+        _ => node_minutes.unwrap_or(5.0) * MINUTE,
+    }
 }
 
 /// How many times a block may run: 1 to 10.
 pub fn max_tries_of(node: &WorkflowNode) -> i64 {
-    todo!("{}", node.id)
+    node.retry.as_ref().map_or(1, |retry| retry.max_tries.clamp(1, 10))
 }
 
 /// The wait before a retry, in ms (at most an hour).
 pub fn retry_delay_ms(node: &WorkflowNode) -> f64 {
-    todo!("{}", node.id)
+    let seconds = node.retry.as_ref().map_or(0.0, |retry| retry.delay_seconds);
+    if seconds > 0.0 { seconds.min(3600.0) * 1000.0 } else { 0.0 }
 }
 
 // Waiting on the wall clock
 
+/// Re-armed at most this far ahead, so a clock jump is absorbed within a minute.
+const MAX_TIMER_STEP_MS: f64 = 60_000.0;
+
+struct Sleep {
+    clock: Rc<dyn Clock>,
+    until: Date,
+    signal: AbortSignal,
+    listener: Cell<Option<u64>>,
+    timer: RefCell<Option<ClockTimer>>,
+    done: Deferred<bool>,
+}
+impl Sleep {
+    fn arm(self: Rc<Self>) {
+        let left = self.until.get_time() - self.clock.now().get_time();
+        if left <= 0.0 {
+            if let Some(id) = self.listener.take() {
+                self.signal.off(id);
+            }
+            self.done.resolve(true);
+            return;
+        }
+        let next = self.clone();
+        let timer = self.clock.set_timeout(Box::new(move || next.arm()), left.min(MAX_TIMER_STEP_MS) as i64);
+        *self.timer.borrow_mut() = Some(timer);
+    }
+}
+
 /// Resolves true once the wall clock reaches `until`, false when `signal` aborts first. Armed at once. Re-arms in steps of at most a minute
 /// and reads the clock each time: a restart or a clock jump never stretches a deadline.
 pub fn sleep_until(clock: &Rc<dyn Clock>, until: Date, signal: &AbortSignal) -> Promise<bool> {
-    todo!("{} {} {}", clock.now().get_time(), until.get_time(), signal.aborted())
+    if signal.aborted() {
+        return Promise::resolved(false);
+    }
+    let sleep = Rc::new(Sleep {
+        clock: clock.clone(),
+        until,
+        signal: signal.clone(),
+        listener: Cell::new(None),
+        timer: RefCell::default(),
+        done: Deferred::new(),
+    });
+    let aborted = sleep.clone();
+    sleep.listener.set(Some(signal.on_abort(move |_| {
+        let timer = aborted.timer.borrow_mut().take();
+        if let Some(timer) = timer {
+            timer.cancel();
+        }
+        aborted.done.resolve(false);
+    })));
+    let promise = sleep.done.promise();
+    sleep.arm();
+    promise
 }
 
 // Outputs
@@ -167,24 +241,70 @@ pub fn tail_utf8(text: &str, max_bytes: usize) -> String {
 
 /// The inline preview of an output too big to inline: its text (a string's own, else pretty JSON), cut.
 pub fn output_preview(value: &Value, max_bytes: usize) -> String {
-    todo!("{} {max_bytes}", value.is_null())
+    let text = match value {
+        Value::String(text) => text.clone(),
+        value => json::stringify_pretty(value, 2),
+    };
+    format!("{}\n… (truncated — the whole output is available separately)", truncate_utf8(&text, max_bytes.saturating_sub(64)))
 }
 
 // Views
 
 /// Summary fields shared by the engine's events and the persisted run index: this build's fields only, never the record's unknown keys.
 pub fn to_run_summary(run: &PersistedRun) -> WorkflowRunSummary {
-    todo!("{}", run.id)
+    WorkflowRunSummary {
+        id: run.id.clone(),
+        workflow_id: run.workflow_id.clone(),
+        workflow_name: run.workflow_name.clone(),
+        status: run.status,
+        skip_reason: run.skip_reason,
+        trigger: run.trigger.clone(),
+        test: run.test,
+        queued_at: run.queued_at.clone(),
+        started_at: run.started_at.clone(),
+        ended_at: run.ended_at.clone(),
+        duration_ms: run.duration_ms,
+        current: run.current.clone(),
+        error: run.error.clone(),
+        error_kind: run.error_kind.clone(),
+        project_path: run.project_path.clone(),
+        temp_project: run.temp_project.clone(),
+        parent_run_id: run.parent_run_id.clone(),
+        retry_of: run.retry_of.clone(),
+        // gates (spec 2026-11-10 §6.2, §6.4)
+        pending_gates: run.pending_gates.filter(|count| *count > 0),
+        pending_person_gates: run.pending_person_gates.filter(|count| *count > 0),
+        parked: run.parked.filter(|parked| *parked),
+        skip_detail: run.skip_detail.clone(),
+        extra: Map::new(),
+    }
 }
 
 /// A block as it crosses the wire: no `waiting_on`, no output file paths, no loop bookkeeping.
 pub fn public_block(block: &PersistedBlockState) -> WorkflowBlockRun {
-    todo!("{}", block.node_id)
+    let passes = block.passes.as_ref().map(|passes| passes.iter().map(|pass| pass.pass.clone()).collect());
+    WorkflowBlockRun { passes, ..block.block.clone() }
 }
 
 /// A run as it crosses the wire.
 pub fn public_run(run: &PersistedRun) -> WorkflowRun {
-    todo!("{}", run.id)
+    WorkflowRun {
+        summary: to_run_summary(run),
+        definition: (*run.definition).clone(),
+        sub_workflow_revisions: sub_workflow_revisions_of(run),
+        trigger_payload: run.trigger_payload.clone(),
+        blocks: run.blocks.iter().map(|(id, block)| (id.clone(), public_block(block))).collect(),
+        taken_edges: run.taken_edges.clone(),
+        dead_edges: run.dead_edges.clone(),
+        final_output: run.final_output.clone(),
+        // gates (spec 2026-11-10 §6)
+        started_by: run.started_by.clone(),
+        gates: run.gates.clone(),
+        loop_counters: run.loop_counters.clone(),
+        loop_limits: run.loop_limits.clone(),
+        parked_ms: run.parked_ms,
+        parked_since: run.parked_since.clone(),
+    }
 }
 
 /// The revisions of the sub-workflows a run froze (the wire's view of `sub_workflows`), or `None` with none.

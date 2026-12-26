@@ -9,9 +9,10 @@
 //! Memory is the live copy: `update` applies its mutator at once (so `get()` sees it immediately) and resolves once a write holding the change
 //! has landed. Writes are serialized and coalesced (every update queued while a write runs is carried by the ONE write that follows it), each
 //! atomic (temp file + rename) at 0600.
-use orq_config_3::config_pkg::{WorkflowStateFile, create_default_workflow_state_file};
+use orq_config_3::config_pkg::{WorkflowStateFile, create_default_workflow_state_file, parse_workflow_state_file};
+use orq_root_1::agent_hooks::write_file_atomic;
 use rt::console::console;
-use rt::{Promise, Result};
+use rt::{Promise, Result, date, fs, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -55,7 +56,33 @@ impl WorkflowStateStore {
 
     /// Reads the file. Never fails: missing → empty; unreadable or corrupt → empty, logged.
     pub async fn load(&self) {
-        todo!()
+        let Inner { path, logger, state, .. } = &*self.0;
+        let text = match fs::read_file_to_string(path).await {
+            Ok(text) => text,
+            Err(error) => {
+                if error.code() != Some("ENOENT") {
+                    let why = error.code().map_or_else(|| error.to_string(), str::to_owned);
+                    logger.warn(&format!("workflow-state.json could not be read ({why}); starting with an empty workflow state."));
+                }
+                *state.borrow_mut() = create_default_workflow_state_file();
+                return;
+            }
+        };
+        let error = match json::parse(&text) {
+            Ok(raw) => {
+                *state.borrow_mut() = parse_workflow_state_file(&raw);
+                return;
+            }
+            Err(error) => error.message().to_owned(),
+        };
+        *state.borrow_mut() = create_default_workflow_state_file();
+        let aside = format!("{path}.corrupt-{}", date::now_iso().replace([':', '.'], "-"));
+        match fs::rename(path, &aside).await {
+            Ok(()) => logger.warn(&format!(
+                "workflow-state.json is corrupt ({error}); moved it to {aside} and started with an empty workflow state."
+            )),
+            Err(_) => logger.warn(&format!("workflow-state.json is corrupt ({error}); starting with an empty workflow state.")),
+        }
     }
 
     /// A snapshot: mutating it changes nothing.
@@ -77,7 +104,29 @@ impl WorkflowStateStore {
             return Promise::resolved(Err(error));
         }
         *self.0.state.borrow_mut() = draft;
-        todo!("schedule the write")
+        self.schedule_write()
+    }
+
+    fn schedule_write(&self) -> Promise<Result<()>> {
+        if let Some(queued) = &*self.0.queued.borrow() {
+            return queued.clone();
+        }
+        let (inner, writing) = (self.0.clone(), self.0.writing.borrow().clone());
+        let next = rt::spawn(async move {
+            let _ = writing.await;
+            // Never within `update`: every change of the same turn rides this write.
+            rt::promise::tick().await;
+            *inner.queued.borrow_mut() = None;
+            let content = format!("{}\n", json::stringify_pretty(&*inner.state.borrow(), 2));
+            let written = write_file_atomic(&inner.path, &content, 0o600, false, Default::default()).await;
+            if let Err(error) = &written {
+                inner.logger.error(&format!("workflow-state.json could not be written: {}", error.message()));
+            }
+            written
+        });
+        *self.0.queued.borrow_mut() = Some(next.clone());
+        *self.0.writing.borrow_mut() = next.clone();
+        next
     }
 
     /// Waits for every write started or queued so far. Never fails.
@@ -86,3 +135,7 @@ impl WorkflowStateStore {
         let _ = writing.await;
     }
 }
+
+#[cfg(test)]
+#[path = "state_store_test.rs"]
+mod state_store_test;
