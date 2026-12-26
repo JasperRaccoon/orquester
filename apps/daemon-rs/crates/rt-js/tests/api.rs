@@ -47,6 +47,10 @@ fn typed_records_read_and_write_as_the_ts_ones() {
     assert_eq!((absent.parent, absent.limit), (None, Some(3)));
     assert!(parse_as::<Record>(r#"{"id":"a","createdAt":5,"kind":{"type":"plain"}}"#).is_err(), "owner has to be there");
     assert!(parse_as::<Record>(r#"{"id":"a","createdAt":5.5,"owner":null,"kind":{"type":"plain"}}"#).is_err());
+    for huge in ["1e19", "1e30"] {
+        let record: Record = parse_as(&format!(r#"{{"id":"a","createdAt":{huge},"owner":null,"kind":{{"type":"plain"}}}}"#)).unwrap();
+        assert_eq!(record.created_at, i64::MAX, "a whole number past i64 loses no record");
+    }
 }
 
 #[test]

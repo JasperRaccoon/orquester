@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 /// A TS `number` that is a count, an id or a timestamp, as `i64`: also reads `1.0` and `1e3`; a fraction, or a string, is an error.
-/// `#[serde(with = "rt::serde_ext::int")]`. (Text read with `rt::json::parse*` already gives plain `i64` fields those.)
+/// One past the `i64` range reads as its nearest end. `#[serde(with = "rt::serde_ext::int")]`. (Text read with
+/// `rt::json::parse*` already gives plain `i64` fields those.)
 pub mod int {
     use super::*;
     pub fn serialize<S: Serializer>(v: &i64, s: S) -> Result<S::Ok, S::Error> {
@@ -22,8 +23,8 @@ pub mod int {
         fn visit_i64<E>(self, v: i64) -> Result<i64, E> {
             Ok(v)
         }
-        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<i64, E> {
-            i64::try_from(v).map_err(E::custom)
+        fn visit_u64<E>(self, v: u64) -> Result<i64, E> {
+            Ok(i64::try_from(v).unwrap_or(i64::MAX))
         }
         fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<i64, E> {
             if crate::num::is_integer(v) { Ok(v as i64) } else { Err(E::invalid_type(serde::de::Unexpected::Float(v), &self)) }

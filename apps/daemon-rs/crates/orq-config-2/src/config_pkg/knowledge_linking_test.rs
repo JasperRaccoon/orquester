@@ -45,6 +45,18 @@ fn a_bad_field_costs_that_field_only() {
     assert!(!parsed.rebuild_requested);
 }
 
+/// (not in the TS suite) a count past the `i64` range is still a count to zod: it never costs the file or its record
+#[test]
+fn a_count_past_i64_costs_nothing() {
+    for huge in ["1e19", "1e30"] {
+        let raw = format!(r#"{{"version":1,"session":"s","tokens":{{"total":{{"in":{huge},"out":2}}}},"recentRuns":[{{"id":"kr_0","mode":"full","startedAt":"t","tokensIn":{huge}}}]}}"#);
+        let parsed = parse(written(&raw));
+        assert_eq!(parsed.session.as_deref(), Some("s"));
+        assert_eq!((parsed.tokens.total.in_, parsed.tokens.total.out), (i64::MAX, 2));
+        assert_eq!(parsed.recent_runs[0].tokens_in, i64::MAX);
+    }
+}
+
 /// not a version-1 object throws (the caller keeps the file aside)
 #[test]
 fn not_a_version_1_object_throws() {

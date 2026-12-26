@@ -34,25 +34,11 @@ pub const DEFAULT_ANDROID_DEVICE_PROFILE_IDS: &[&str] = &["pixel-9", "pixel-tabl
 /// iOS profiles a fresh install offers.
 pub const DEFAULT_IOS_DEVICE_PROFILE_IDS: &[&str] = &["iphone-17-pro", "iphone-17-pro-max", "ipad-pro-13", "iphone-duo"];
 
-/// Where new leases go: the host first, the pool only, or the host only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DevicePlacementMode {
-    LocalOnly,
-    PreferLocal,
-    PoolOnly,
+rt::string_enum! {
+    /// Where new leases go: the host first, the pool only, or the host only.
+    pub enum DevicePlacementMode { LocalOnly = "local-only", PreferLocal = "prefer-local", PoolOnly = "pool-only" }
 }
-impl DevicePlacementMode {
-    /// The wire string.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::LocalOnly => "local-only",
-            Self::PreferLocal => "prefer-local",
-            Self::PoolOnly => "pool-only",
-        }
-    }
-}
-pub const DEVICE_PLACEMENT_MODES: &[DevicePlacementMode] = &[DevicePlacementMode::LocalOnly, DevicePlacementMode::PreferLocal, DevicePlacementMode::PoolOnly];
+pub const DEVICE_PLACEMENT_MODES: &[DevicePlacementMode] = DevicePlacementMode::ALL;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

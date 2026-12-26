@@ -3731,7 +3731,12 @@ dependencies = [
  "orq-mcp-1",
  "orq-mcp-2",
  "orq-mcp-3",
+ "orq-mcp-catalog-1",
+ "orq-mcp-catalog-2",
  "orq-mcp-tools-1",
+ "orq-mcp-tools-3",
+ "orq-mcp-tools-4",
+ "orq-mcp-tools-5",
  "orq-root-3",
  "orq-root-5",
  "orq-root-6",
@@ -3742,6 +3747,7 @@ dependencies = [
  "serde",
  "serde_json",
  "web-push-js",
+ "zod",
 ]
 
 [[package]]

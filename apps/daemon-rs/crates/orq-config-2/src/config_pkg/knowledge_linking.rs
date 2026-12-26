@@ -31,42 +31,31 @@ pub const KNOWLEDGE_RECENT_WORKERS_MAX: usize = 40;
 /// Days of per-day token totals kept (the week's figure reads the last 7).
 pub const KNOWLEDGE_TOKEN_DAYS_MAX: usize = 35;
 
-/// A closed string union: its wire strings, `as_str`, `parse` (`None` for another string) and every value in TS order.
-macro_rules! string_union {
-    ($($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? })+) => {$(
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-        pub enum $name { $(#[serde(rename = $text)] $variant),+ }
-        impl $name {
-            /// Every value, in the TS order.
-            pub const ALL: &'static [$name] = &[$($name::$variant),+];
-            /// The wire string.
-            pub const fn as_str(self) -> &'static str {
-                match self { $($name::$variant => $text),+ }
-            }
-            /// The value of a wire string.
-            pub fn parse(text: &str) -> Option<$name> {
-                match text { $($text => Some($name::$variant),)+ _ => None }
-            }
-        }
-        impl std::fmt::Display for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(self.as_str())
-            }
-        }
-    )+};
-}
-string_union! {
+rt::string_enum! {
     /// `KnowledgeRunRecord["mode"]` (the API's `KnowledgeRunMode`).
-    KnowledgeRunRecordMode { Full = "full", Update = "update", GrowSchema = "grow-schema", Rebuild = "rebuild" }
+    pub enum KnowledgeRunRecordMode { Full = "full", Update = "update", GrowSchema = "grow-schema", Rebuild = "rebuild" }
+}
+rt::string_enum! {
     /// `KnowledgeRunRecord["outcome"]`.
-    KnowledgeRunRecordOutcome { Running = "running", Ok = "ok", Failed = "failed", Cancelled = "cancelled" }
+    pub enum KnowledgeRunRecordOutcome { Running = "running", Ok = "ok", Failed = "failed", Cancelled = "cancelled" }
+}
+rt::string_enum! {
     /// `KnowledgeWorkerRecord["state"]`.
-    KnowledgeWorkerRecordState { Running = "running", Done = "done", Failed = "failed" }
+    pub enum KnowledgeWorkerRecordState { Running = "running", Done = "done", Failed = "failed" }
+}
+rt::string_enum! {
     /// `KnowledgePauseRecord["reason"]` (the API's `KnowledgePauseReason`).
-    KnowledgePauseRecordReason { UsageLimit = "usage-limit", NoAccount = "no-account", NotInstalled = "not-installed", PluginOff = "plugin-off", Error = "error" }
+    pub enum KnowledgePauseRecordReason { UsageLimit = "usage-limit", NoAccount = "no-account", NotInstalled = "not-installed", PluginOff = "plugin-off", Error = "error" }
+}
+rt::string_enum! {
     /// `(typeof KNOWLEDGE_PAIR_CHECK_VERDICTS)[number]`.
-    KnowledgePairCheckVerdict { Contradicts = "contradicts", Consistent = "consistent", Unrelated = "unrelated" }
+    pub enum KnowledgePairCheckVerdict { Contradicts = "contradicts", Consistent = "consistent", Unrelated = "unrelated" }
+}
+impl KnowledgePairCheckVerdict {
+    /// The verdict spelled exactly `text`.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::from_name(text)
+    }
 }
 
 fn count() -> Schema {
