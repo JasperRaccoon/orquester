@@ -180,6 +180,7 @@ struct Opts {
     clock: Option<Rc<ManualClock>>,
     /// What the poller sees of `state`.
     poller_state: Option<Rc<dyn GitPollerState>>,
+    logger: Option<Rc<dyn WorkflowLogger>>,
 }
 
 fn setup_with(workflows: Vec<Rc<Workflow>>, opts: Opts) -> Setup {
@@ -202,7 +203,7 @@ fn setup_with(workflows: Vec<Rc<Workflow>>, opts: Opts) -> Setup {
         remote: remote.clone(),
         resolve_repo: by_url,
         clock: clock.clone(),
-        logger: silent_logger(),
+        logger: opts.logger.unwrap_or_else(silent_logger),
     });
     Setup { clock, host, state, remote, poller, _random: mock_poll_random(|| 0.5) }
 }
@@ -812,5 +813,84 @@ async fn an_abbreviated_head_is_completed_before_it_fires() {
     assert_eq!(fired, [(7, full.clone(), full)]);
     let call = LsCall { account_id: Some("acc1".into()), url: BB_URL.into(), default_branch: Some(false) };
     assert_eq!(*s.remote.ls_calls.borrow(), [call]);
+    s.poller.stop();
+}
+
+/// `[level, message, meta]` of every line.
+#[derive(Default)]
+struct RecordingLogger(RefCell<Vec<Value>>);
+impl WorkflowLogger for RecordingLogger {
+    fn debug(&self, msg: &str, meta: Value) {
+        self.0.borrow_mut().push(json!(["debug", msg, meta]));
+    }
+    fn info(&self, msg: &str, meta: Value) {
+        self.0.borrow_mut().push(json!(["info", msg, meta]));
+    }
+    fn warn(&self, msg: &str, meta: Value) {
+        self.0.borrow_mut().push(json!(["warn", msg, meta]));
+    }
+    fn error(&self, msg: &str, meta: Value) {
+        self.0.borrow_mut().push(json!(["error", msg, meta]));
+    }
+}
+
+/// Not in the TS suite: a failed poll's reason, on the trigger's card and in the log, is `describePollError`'s, cut in UTF-16 units.
+#[rt::test]
+async fn a_failed_poll_names_its_reason() {
+    use GitRemoteErrorKind::{Auth, MissingScope, NotFound, RateLimited, Timeout};
+    let of_kind = |message: &str, kind| Error::from(GitRemoteError::new(400, message, kind));
+    let cases = [
+        (of_kind("x", Auth), "auth rejected".to_owned()),
+        (of_kind("the token lacks READ:repository:bitbucket", MissingScope), "missing scope READ:repository".into()),
+        (of_kind("no idea", MissingScope), "missing scope".into()),
+        (of_kind("x", RateLimited), "rate limited".into()),
+        (of_kind("x", NotFound), "repository not found".into()),
+        (of_kind("x", Timeout), "timed out".into()),
+        (Error::new("  fatal:\n\t no\u{a0}route  "), "fatal: no route".into()),
+        (Error::new(" \n "), "poll failed".into()),
+        (Error::new("😀".repeat(150)), "😀".repeat(150)),
+        (Error::new(format!("a{}", "😀".repeat(150))), format!("a{}…", "😀".repeat(149))),
+    ];
+    for (error, reason) in cases {
+        let logger = Rc::new(RecordingLogger::default());
+        let s = setup_with(wf(push(&["main"])), Opts { logger: Some(logger.clone()), ..Default::default() });
+        s.remote.ls_error.replace(Some(error));
+        s.poller.start().await;
+        s.run(5 * S).await;
+        assert_eq!(s.trigger("wf", "g").last_error.as_ref(), Some(&reason));
+        let meta = json!({ "repo": "acme/app", "channel": "refs", "error": reason });
+        assert_eq!(*logger.0.borrow(), [json!(["warn", "workflow git trigger: poll failed", meta])]);
+        s.poller.stop();
+    }
+}
+
+/// Applies every change, and says that none was written.
+struct UnwritableState(Rc<WorkflowStateStore>);
+impl GitPollerState for UnwritableState {
+    fn get(&self) -> WorkflowStateFile {
+        self.0.get()
+    }
+    fn update(&self, mutator: StateMutator) -> Promise<Result<()>> {
+        self.0.update(mutator).detach();
+        Promise::resolved(Err(Error::new("disk full")))
+    }
+}
+
+/// Not in the TS suite: a poll that cannot be persisted is logged and fires all the same, once.
+#[rt::test]
+async fn an_unwritten_poll_still_fires_once() {
+    let state = Rc::new(memory_state());
+    let logger = Rc::new(RecordingLogger::default());
+    let unwritable = Rc::new(UnwritableState((**state).clone()));
+    let opts = Opts { state: Some(state), poller_state: Some(unwritable), logger: Some(logger.clone()), ..Default::default() };
+    let s = setup_with(wf(push(&["main"])), opts);
+    s.poller.start().await;
+    s.run(5 * S).await;
+    s.remote.push("main", "b");
+    s.run(120 * S).await;
+    assert_eq!(branches(&s), ["main"]);
+    let message = "workflow git trigger: could not persist a poll (firing anyway; memory dedups)";
+    let line = json!(["error", message, { "repo": "acme/app", "error": "disk full" }]);
+    assert_eq!(*logger.0.borrow(), [line.clone(), line.clone(), line]);
     s.poller.stop();
 }

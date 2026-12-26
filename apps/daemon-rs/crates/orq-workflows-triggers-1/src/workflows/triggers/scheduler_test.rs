@@ -273,3 +273,47 @@ async fn a_failed_write_while_reconciling_still_arms_the_timer() {
     assert_eq!(host.fired().len(), 1);
     scheduler.stop();
 }
+
+#[derive(Default)]
+struct Warnings(RefCell<Vec<Value>>);
+impl WorkflowLogger for Warnings {
+    fn debug(&self, _msg: &str, _meta: Value) {}
+    fn info(&self, _msg: &str, _meta: Value) {}
+    fn warn(&self, msg: &str, meta: Value) {
+        self.0.borrow_mut().push(json!([msg, meta]));
+    }
+    fn error(&self, _msg: &str, _meta: Value) {}
+}
+
+/// Named in a TS title but not asserted there: a cron that cannot be scheduled is logged once per (cron, zone), and again once it was away.
+#[rt::test]
+async fn an_invalid_cron_warns_once() {
+    let bad = |cron: &str| vec![workflow("wf", vec![schedule("bad", cron, json!({ "kind": "cron" }))], None)];
+    let host = fake_host(bad("* * *"));
+    let (state, logger) = (memory_state(), Rc::new(Warnings::default()));
+    let clock = ManualClock::new("2026-09-28T10:07:00.000Z");
+    let scheduler = create_scheduler(SchedulerDeps { host: host.clone(), state: state.clone(), clock, logger: logger.clone() });
+    let count = async || {
+        scheduler.idle().await;
+        logger.0.borrow().len()
+    };
+    scheduler.start().await;
+    let problem = "A cron has 5 fields (minute hour day month weekday), or 6 with seconds first — this one has 3";
+    let line = json!(["workflow scheduler: a schedule trigger cannot be scheduled", { "trigger": "wf:bad", "problem": problem }]);
+    assert_eq!(*logger.0.borrow(), [line]);
+    host.changed();
+    assert_eq!(count().await, 1);
+    // Its cursor lost, the same cron is judged again but not logged again.
+    state.update(|draft| Ok(draft.schedules.clear())).await.unwrap();
+    host.changed();
+    assert_eq!(count().await, 1);
+    host.put(bad("* *").remove(0));
+    assert_eq!(count().await, 2);
+    // A deleted trigger is forgotten.
+    host.remove("wf");
+    host.changed();
+    assert_eq!(count().await, 2);
+    host.put(bad("* *").remove(0));
+    assert_eq!(count().await, 3);
+    scheduler.stop();
+}
