@@ -122,7 +122,8 @@ impl Tree {
     fn with_parallel_tools(&self, chain: Vec<Index>) -> Vec<Index> {
         let mut seen: HashSet<Index> = chain.iter().copied().collect();
         let anchors: IndexMap<&str, Index> = chain.iter().filter_map(|i| Some((self.message_id(*i)?, *i))).collect();
-        let (mut responses, mut results): (HashMap<&str, Vec<Index>>, HashMap<Index, Vec<Index>>) = Default::default();
+        let mut responses: HashMap<&str, Vec<Index>> = HashMap::new();
+        let mut results: HashMap<Index, Vec<Index>> = HashMap::new();
         for i in 0..self.entries.len() {
             if let Some(id) = self.message_id(i) {
                 responses.entry(id).or_default().push(i);

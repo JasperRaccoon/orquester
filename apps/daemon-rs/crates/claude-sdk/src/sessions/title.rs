@@ -10,7 +10,7 @@ pub(super) fn of_file(head: &str, tail: &str) -> Option<String> {
 /// The same, of the entries of a store.
 pub(super) fn of_entries(entries: &[Value]) -> Option<String> {
     let last = |key: &str| entries.iter().rev().find_map(|e| e[key].as_str().filter(|t| !t.is_empty()).map(String::from));
-    last("customTitle").or_else(|| last("aiTitle")).or_else(|| first_prompt(&entries.iter().map(|e| json::stringify(e)).collect::<Vec<_>>().join("\n")))
+    last("customTitle").or_else(|| last("aiTitle")).or_else(|| first_prompt(&entries.iter().map(json::stringify).collect::<Vec<_>>().join("\n")))
 }
 /// The last `"key":"…"` of a text that may be cut anywhere. An empty one hides those before it.
 fn last_field(text: &str, key: &str) -> Option<String> {

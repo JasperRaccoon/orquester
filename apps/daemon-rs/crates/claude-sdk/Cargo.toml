@@ -11,6 +11,7 @@ indexmap.workspace = true
 mcp-sdk.workspace = true
 async-trait.workspace = true
 futures.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 zod.workspace = true

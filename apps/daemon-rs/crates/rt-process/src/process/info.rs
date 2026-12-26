@@ -246,6 +246,12 @@ pub fn emit_warning(message: &str, name: &'static str) {
     let warning = WARNING.with(Clone::clone);
     warning.emit(&rt_core::Error::named(name, message));
 }
+/// `process.emitWarning(message, name, code)`: prints `(node:PID) [CODE] Name: message`; the listeners' error has the code.
+pub fn emit_warning_with_code(message: &str, name: &'static str, code: &str) {
+    stderr_write(format!("(node:{}) [{code}] {name}: {message}\n", pid()));
+    let warning = WARNING.with(Clone::clone);
+    warning.emit(&rt_core::Error::named(name, message).with_code(code));
+}
 /// `process.title`.
 pub fn title() -> String {
     TITLE.with_borrow(Clone::clone)
