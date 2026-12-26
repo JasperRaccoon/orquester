@@ -8,7 +8,7 @@ fn file(path: &str, additions: i64, deletions: i64) -> CheckpointFile {
 /// a rename spends two extra records on the source and the destination
 #[test]
 fn a_rename_spends_two_extra_records() {
-    let numstat = "1\t1\t\0old/name.ts\0new/name.ts\05\t0\tother.ts\0";
+    let numstat = "1\t1\t\0old/name.ts\0new/name.ts\x005\t0\tother.ts\0";
     assert_eq!(parse_turn_diff_files_from_numstat(numstat), [file("new/name.ts", 1, 1), file("other.ts", 5, 0)]);
 }
 

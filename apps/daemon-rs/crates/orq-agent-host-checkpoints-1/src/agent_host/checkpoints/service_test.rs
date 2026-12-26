@@ -706,6 +706,15 @@ async fn a_turn_count_no_ref_can_carry_is_ignored() {
     assert_eq!(service.capture_turn_end(end).await.unwrap().unwrap().turn_count, 2);
 }
 
+/// Not in TS: a fold row with an absurd count refuses the capture with the ref's `TypeError`; it never overflows
+#[rt::test]
+async fn a_fold_row_with_an_absurd_count_is_refused() {
+    let repo = seeded_repo().await;
+    let absurd = row("turn-0", i64::MAX, "", CheckpointStatus::Ready, "msg");
+    let end = CaptureTurnEndInput { checkpoints: Some(Rc::new(vec![absurd])), ..turn_end(&repo.dir, "turn-1") };
+    assert_eq!(service_for(&repo).capture_turn_end(end).await.unwrap_err().name(), "TypeError");
+}
+
 /// §5.5: pruneAbove also deletes the dropped turns' own counts, however low
 #[rt::test]
 async fn prune_above_deletes_the_dropped_turns_own_counts() {

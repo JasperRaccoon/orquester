@@ -426,7 +426,8 @@ impl Checkpoints {
         // nothing captured.
         let turn_count = named_turn_count(input.turn_count, 1).unwrap_or_else(|| match placeholder {
             Some(placeholder) => placeholder.checkpoint_turn_count,
-            None => resolve_current_turn_count(&ref_turn_counts, checkpoints) + 1,
+            // A fold row may carry any count: one past every integer is refused below, as TS's `TypeError`.
+            None => resolve_current_turn_count(&ref_turn_counts, checkpoints).saturating_add(1),
         });
         let name = checkpoint_ref_for_thread_turn(thread_id, turn_count)?;
         let assistant_message_id =
