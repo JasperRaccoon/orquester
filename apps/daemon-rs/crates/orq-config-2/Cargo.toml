@@ -7,6 +7,8 @@ edition.workspace = true
 rt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+indexmap.workspace = true
+zod.workspace = true
 
 [dev-dependencies]
 
