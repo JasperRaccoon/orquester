@@ -280,7 +280,6 @@ async fn insights_have_a_bounded_cpu_and_yield() {
     let budget = floor * 64.0;
     let totals = &first.totals;
     assert!(totals.contradictions > 0 && totals.bridges > 0 && totals.single_source > 0, "{totals:?}");
-    eprintln!("INS {} {budget}", p95(&timings));
     assert!(p95(&timings) < budget, "insights p95 {:.1} ms (budget {budget:.0} ms)", p95(&timings));
     drop(clock);
     search.stop().await;
