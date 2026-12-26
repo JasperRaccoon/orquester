@@ -3,7 +3,7 @@ use rt::Error;
 
 /// `createError(code, message, statusCode)`: `String(error)` is `FastifyError [CODE]: message`.
 pub fn fastify_error(code: &str, status_code: i64, message: impl Into<String>) -> Error {
-    Error::node("FastifyError", code, message).with_prop("statusCode", status_code)
+    Error::named("FastifyError", message).with_code(code).code_in_string().with_prop("name", "FastifyError").with_prop("statusCode", status_code)
 }
 
 macro_rules! errors {

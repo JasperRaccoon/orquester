@@ -4,7 +4,9 @@ use crate::*;
 use rt::fs::sync as fs;
 use rt::testing::temp_dir;
 use serde::Deserialize;
-use serde_json::json;
+use rt::{Error, json};
+use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 #[derive(Deserialize)]
@@ -144,4 +146,36 @@ async fn a_root_must_be_an_absolute_directory() {
         app.register_static(StaticOptions { root, ..Default::default() });
         assert_eq!(app.ready().await.unwrap_err().message(), message);
     }
+}
+
+/// Recorded of fastify 4.29 and `@fastify/static` 7: `http-errors` has its status on the prototype, where its `name` is not enumerable.
+#[rt::test]
+async fn a_refused_file_is_logged_as_pino_writes_the_error() {
+    let dir = temp_dir("static-log");
+    dir.write("a.txt", "hello");
+    dir.write(".env", "x");
+    let logged: Rc<RefCell<Vec<Value>>> = Rc::default();
+    let seen = logged.clone();
+    let write = move |line: &str| seen.borrow_mut().extend(json::parse(line).unwrap().get("err").cloned());
+    let logger = Some(LoggerOptions { level: Level::Trace, stream: Some(Rc::new(write)), ..Default::default() });
+    let app = Fastify::new(FastifyOptions { logger, ..Default::default() });
+    app.register_static(StaticOptions {
+        root: vec![dir.path().into()],
+        send: SendOptions { dotfiles: Dotfiles::Deny, ..Default::default() },
+        ..Default::default()
+    });
+    app.get("/many", |_, _| async { Err::<(), _>(Error::aggregate(vec![Error::new("a").with_code("X")], "many")) });
+    app.inject(Inject::get("/a.txt").header("range", "bytes=99-")).await.unwrap();
+    app.inject("/.env").await.unwrap();
+    app.inject("/many").await.unwrap();
+    let mut lines: Vec<String> = logged.take().iter().map(json::stringify).collect();
+    lines.dedup();
+    assert_eq!(
+        lines,
+        [
+            r#"{"type":"RangeNotSatisfiableError","message":"Range Not Satisfiable","stack":"RangeNotSatisfiableError: Range Not Satisfiable","headers":{"Content-Range":"bytes */5"},"status":416,"statusCode":416,"expose":true}"#,
+            r#"{"type":"ForbiddenError","message":"Forbidden","stack":"ForbiddenError: Forbidden","status":403,"statusCode":403,"expose":true}"#,
+            r#"{"type":"AggregateError","message":"many","stack":"AggregateError: many","aggregateErrors":[{"type":"Error","message":"a","stack":"Error: a","code":"X"}]}"#,
+        ]
+    );
 }

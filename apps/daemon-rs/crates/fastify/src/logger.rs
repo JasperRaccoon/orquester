@@ -1,6 +1,7 @@
 //! `app.log`: pino 9's newline-delimited JSON, with fastify's serializers.
 use crate::{Reply, Request};
 use indexmap::IndexMap;
+use rt::error::Own;
 use rt::{Error, json};
 use serde_json::{Map, Value};
 use std::rc::Rc;
@@ -232,44 +233,48 @@ fn default_req(r: &Request) -> Value {
     Value::Object(out)
 }
 
-/// The names JavaScript's own errors get from their prototype: no property of the error itself.
-const OWN_NAMES: [&str; 10] = [
-    "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "URIError", "EvalError", "AggregateError", "AbortError", "AssertionError",
+/// What `for (key in error)` finds on the prototype of a `DOMException`, each with its place from 1 on as its value.
+const DOM_EXCEPTION_CODES: [&str; 25] = [
+    "INDEX_SIZE_ERR", "DOMSTRING_SIZE_ERR", "HIERARCHY_REQUEST_ERR", "WRONG_DOCUMENT_ERR", "INVALID_CHARACTER_ERR", "NO_DATA_ALLOWED_ERR",
+    "NO_MODIFICATION_ALLOWED_ERR", "NOT_FOUND_ERR", "NOT_SUPPORTED_ERR", "INUSE_ATTRIBUTE_ERR", "INVALID_STATE_ERR", "SYNTAX_ERR",
+    "INVALID_MODIFICATION_ERR", "NAMESPACE_ERR", "INVALID_ACCESS_ERR", "VALIDATION_ERR", "TYPE_MISMATCH_ERR", "SECURITY_ERR", "NETWORK_ERR",
+    "ABORT_ERR", "URL_MISMATCH_ERR", "QUOTA_EXCEEDED_ERR", "TIMEOUT_ERR", "INVALID_NODE_TYPE_ERR", "DATA_CLONE_ERR",
 ];
-/// The first line of `error.stack`. `@fastify/error` puts the code in `toString()` only.
-fn first_line(error: &Error) -> String {
-    if error.name() == "FastifyError" { format!("FastifyError: {}", error.message()) } else { error.to_string() }
-}
-/// `pino.stdSerializers.err(error)`: `type`, `message` and `stack` with their causes, then the error's own properties.
+/// `pino.stdSerializers.err(error)`: `type`, `message` and `stack` with their causes, then what else can be read of it.
 /// There are no JavaScript frames, so `stack` is its first line.
 pub fn error_value(error: &Error) -> Value {
     let chain: Vec<&Error> = std::iter::successors(Some(error), |e| e.cause()).collect();
     let join = |of: &dyn Fn(&Error) -> String, by: &str| chain.iter().map(|e| of(e)).collect::<Vec<_>>().join(by);
     let mut out = Map::new();
-    out.insert("type".into(), error.name().into());
-    out.insert("message".into(), join(&|e| e.message().into(), ": ").into());
-    out.insert("stack".into(), join(&first_line, "\ncaused by: ").into());
-    let name = (!OWN_NAMES.contains(&error.name())).then(|| Value::from(error.name()));
-    let code = error.code().map(Value::from);
-    let props = error.props().iter().filter(|(k, _)| *k != "cause").map(|(k, v)| (k.clone(), Some(v.clone())));
-    let mut own: Vec<(String, Option<Value>)> = vec![("code".into(), code)];
-    if error.prop("errno").is_some() {
-        // A system error: `errno, code, syscall, path`.
-        own.insert(0, ("errno".into(), error.prop("errno").cloned()));
-        own.extend(props);
-        own.push(("name".into(), name));
-    } else if error.name() == "FastifyError" {
-        // `createError` sets the name before the status.
-        own.push(("name".into(), name));
-        own.extend(props);
-    } else {
-        own.extend(props);
-        own.push(("name".into(), name));
-    }
-    for (k, v) in own {
-        if let (Some(v), false) = (v, out.contains_key(&k)) {
-            out.insert(k, v);
+    let mut set = |key: &str, value: Value| {
+        if !out.contains_key(key) {
+            out.insert(key.into(), value);
         }
+    };
+    set("type", error.class_name().into());
+    set("message", join(&|e| e.message().into(), ": ").into());
+    set("stack", join(&Error::head, "\ncaused by: ").into());
+    if let Some(errors) = error.errors() {
+        set("aggregateErrors", errors.iter().map(error_value).collect());
+    }
+    for (key, value) in error.own() {
+        match value {
+            Own::Value(value) => set(key, value.into_owned()),
+            Own::Error(inner) if key != "cause" => set(key, error_value(inner)),
+            Own::Errors(errors) => set(key, errors.iter().map(error_value).collect()),
+            Own::Error(_) | Own::Undefined | Own::Function => {}
+        }
+    }
+    if error.class_name() == "DOMException" {
+        set("name", error.name().into());
+        let code = if error.name() == "TimeoutError" { "TIMEOUT_ERR" } else { "ABORT_ERR" };
+        set("code", DOM_EXCEPTION_CODES.iter().position(|known| *known == code).map(|at| at + 1).into());
+        for (at, key) in DOM_EXCEPTION_CODES.iter().enumerate() {
+            set(key, (at + 1).into());
+        }
+    }
+    for (key, value) in error.prototype().into_iter().flatten() {
+        set(key, value.clone());
     }
     Value::Object(out)
 }

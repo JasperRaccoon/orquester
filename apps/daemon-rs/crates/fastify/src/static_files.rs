@@ -332,6 +332,9 @@ impl Pump {
 
 /// `createError(status)` of `http-errors`.
 fn http_error(status: i64) -> Error {
+    http_error_with(status, Error::named)
+}
+fn http_error_with(status: i64, new: impl FnOnce(&'static str, &'static str) -> Error) -> Error {
     let (name, message) = match status {
         400 => ("BadRequestError", "Bad Request"),
         403 => ("ForbiddenError", "Forbidden"),
@@ -339,7 +342,7 @@ fn http_error(status: i64) -> Error {
         412 => ("PreconditionFailedError", "Precondition Failed"),
         _ => ("RangeNotSatisfiableError", "Range Not Satisfiable"),
     };
-    Error::named(name, message).with_prop("status", status).with_prop("statusCode", status).with_prop("expose", true)
+    new(name, message).with_prop("status", status).with_prop("statusCode", status).with_prop("expose", true).inherited()
 }
 /// `onStatError(error)`: 404 for a path that cannot be one.
 fn stat_error(error: Error) -> Error {
@@ -430,7 +433,7 @@ impl Reads<'_> {
                 [] => {
                     let range = format!("bytes */{len}");
                     reply.header("content-range", range.as_str());
-                    return Sent::Failed(http_error(416).with_prop("headers", serde_json::json!({ "Content-Range": range })));
+                    return Sent::Failed(http_error_with(416, |name, message| Error::named(name, message).with_prop("headers", serde_json::json!({ "Content-Range": range }))));
                 }
                 [(start, end)] => {
                     reply.code(206).header("content-range", format!("bytes {start}-{end}/{len}"));
