@@ -29,7 +29,15 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 
             tokio::task::yield_now().await;
             done
         }
-        Poll::Pending => running.await,
+        Poll::Pending => {
+            // The poll above registered the waker. Polling again in this turn would find an `f` that ended since.
+            let mut turn_over = false;
+            poll_fn(|cx| match std::mem::replace(&mut turn_over, true) {
+                true => Pin::new(&mut running).poll(cx),
+                false => Poll::Pending,
+            })
+            .await
+        }
     };
     match done {
         Ok(r) => r,

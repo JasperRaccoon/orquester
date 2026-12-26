@@ -11,6 +11,7 @@ mod exec;
 mod info;
 mod options;
 pub mod signal;
+mod startup;
 mod sync;
 mod sys;
 
@@ -19,5 +20,6 @@ pub use exec::{ExecException, ExecOutput, ExecPromise, exec, exec_file};
 pub use info::*;
 pub use options::{ExecFileOptions, Shell, SpawnOptions, SpawnSyncOptions, Stdio, StdioOptions};
 pub use signal::*;
+pub use startup::startup;
 pub use sync::{SpawnSyncReturns, exec_file_sync, exec_file_sync_bytes, exec_sync, spawn_sync};
 pub use sys::ExitStatus;

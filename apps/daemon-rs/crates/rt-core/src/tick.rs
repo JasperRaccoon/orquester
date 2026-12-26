@@ -3,6 +3,7 @@ use crate::error::Error;
 use crate::events::Subscription;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::io::Write;
 use std::rc::Rc;
 
 type Tick = Box<dyn FnOnce()>;
@@ -54,7 +55,8 @@ pub fn on_uncaught(f: impl Fn(&Error) + 'static) -> Subscription {
 pub fn uncaught(error: &Error) {
     let handlers = HANDLERS.with_borrow(Clone::clone);
     if handlers.is_empty() {
-        eprintln!("Uncaught {error:?}");
+        // Not `eprintln!`: it panics when stderr is gone.
+        let _ = writeln!(std::io::stderr(), "Uncaught {error:?}");
     }
     handlers.iter().for_each(|(_, f)| f(error));
 }

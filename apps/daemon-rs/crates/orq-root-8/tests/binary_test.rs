@@ -1,6 +1,6 @@
 //! The built binary: each subcommand reaches its own process entry, anything else is the daemon. Every child here fails before it serves
 //! anything, in a temp home and appdir.
-use rt::process::{SIGKILL, SpawnSyncOptions, SpawnSyncReturns, Stdio, spawn_sync};
+use rt::process::{SIGKILL, SIGPIPE, SIGUSR1, SIGXFSZ, SpawnOptions, SpawnSyncOptions, SpawnSyncReturns, Stdio, spawn, spawn_sync};
 use rt::testing::{TempDir, temp_dir};
 
 fn run(home: &TempDir, args: &[&str], stdio: Vec<Stdio>) -> SpawnSyncReturns {
@@ -59,4 +59,40 @@ fn a_daemon_that_cannot_start_exits_1() {
         assert!(ended.stderr_text().contains("daemon.json is unreadable ("), "{args:?}: {ended:?}");
         assert!(ended.stderr_text().contains(&format!("{appdir}/daemon/")), "{args:?}: {ended:?}");
     }
+}
+
+/// as under node: a parent's low soft limit of open files (systemd's 1024) and its ignored signals do not reach the daemon
+#[cfg(target_os = "linux")]
+#[rt::test]
+async fn the_process_starts_as_node_starts_one() {
+    use rt::net::{ServerOptions, create_server};
+    let home = temp_dir("orq-cli-");
+    let reached = rt::promise::Deferred::<bool>::new();
+    let connected = reached.clone();
+    // The helper runs until its peer answers, so it can be looked at once it has connected.
+    let server = create_server(ServerOptions::default(), move |_| {
+        connected.resolve(true);
+    });
+    let socket = home.join("proxy.sock");
+    server.listen(&socket).await.unwrap();
+    let script = r#"trap "" HUP TERM; ulimit -Sn 256; exec "$0" "$@""#;
+    let args = ["-c", script, env!("CARGO_BIN_EXE_orquester-daemon"), "ssh-proxy-helper", &socket, "alias"];
+    let child = spawn("/bin/sh", &args, SpawnOptions { stdio: [Stdio::Pipe, Stdio::Pipe, Stdio::Pipe].into(), ..Default::default() }).unwrap();
+    child.on_exit({
+        let reached = reached.clone();
+        move |_, _| {
+            reached.resolve(false);
+        }
+    });
+    assert!(reached.promise().await, "the helper ended before it connected");
+    let proc = |file: &str| std::fs::read_to_string(format!("/proc/{}/{file}", child.pid.unwrap())).unwrap();
+    let (limits, status) = (proc("limits"), proc("status"));
+    child.kill(SIGKILL);
+    let files = limits.lines().find_map(|line| line.strip_prefix("Max open files")).unwrap();
+    let [soft, hard] = files.split_whitespace().take(2).collect::<Vec<_>>()[..] else { panic!("{files}") };
+    assert_eq!(soft, hard);
+    let ignored = status.lines().find_map(|line| line.strip_prefix("SigIgn:")).unwrap();
+    // Node's own two, SIGPIPE and SIGXFSZ, and SIGUSR1, for which node has its debugger.
+    let expected: u64 = [SIGPIPE, SIGXFSZ, SIGUSR1].iter().map(|signal| 1 << (signal.number() - 1)).sum();
+    assert_eq!(u64::from_str_radix(ignored.trim(), 16).unwrap(), expected);
 }

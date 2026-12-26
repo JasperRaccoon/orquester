@@ -1,4 +1,6 @@
 //! cli.ts has no test in TS; these pin what systemd sees: the signals, the 3 s backstop, the exit codes.
+// `SIGNALS` is held for the whole test; every test has its own thread and event loop.
+#![allow(clippy::await_holding_lock)]
 use super::*;
 use rt::Error;
 use rt::process::{kill, pid};
