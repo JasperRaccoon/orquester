@@ -51,13 +51,15 @@ macro_rules! literal_type {
 }
 
 rt::string_enum! {
-    /// The provider adapters.
+    /// The provider adapters. One this build does not know (a newer host's thread or snapshot, after a rollback) is kept as it
+    /// came: its thread is read like any other, and no adapter runs it.
     pub enum AgentAdapterId {
         Claude = "claude",
         Codex = "codex",
         Opencode = "opencode",
         Grok = "grok",
         Antigravity = "antigravity",
+        ..Unknown
     }
 }
 

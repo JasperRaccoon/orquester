@@ -279,13 +279,25 @@ fn fill_metadata(agent: &mut RuntimeSubagent, payload: &Map<String, Value>) {
             origin: rt::Origin::new(),
         };
         if run_handles != TaskRunHandles::default() {
-            let known = agent.run_handles.take().unwrap_or_default();
-            agent.run_handles = Some(TaskRunHandles {
-                run_id: run_handles.run_id.or(known.run_id),
-                script_path: run_handles.script_path.or(known.script_path),
-                transcript_dir: run_handles.transcript_dir.or(known.transcript_dir),
-                session_url: run_handles.session_url.or(known.session_url),
-                origin: rt::Origin::new(),
+            // `{ ...known, ...handles }`: the handles the row did not have come last.
+            agent.run_handles = Some(match agent.run_handles.take() {
+                None => run_handles,
+                Some(known) => {
+                    let added = [
+                        ("runId", &known.run_id, &run_handles.run_id),
+                        ("scriptPath", &known.script_path, &run_handles.script_path),
+                        ("transcriptDir", &known.transcript_dir, &run_handles.transcript_dir),
+                        ("sessionUrl", &known.session_url, &run_handles.session_url),
+                    ];
+                    let added = added.iter().filter(|(_, known, now)| known.is_none() && now.is_some());
+                    TaskRunHandles {
+                        origin: added.fold(known.origin.clone(), |origin, (key, ..)| origin.then(key)),
+                        run_id: run_handles.run_id.or(known.run_id),
+                        script_path: run_handles.script_path.or(known.script_path),
+                        transcript_dir: run_handles.transcript_dir.or(known.transcript_dir),
+                        session_url: run_handles.session_url.or(known.session_url),
+                    }
+                }
             });
         }
     }

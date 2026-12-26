@@ -29,6 +29,8 @@ pub const fn account_home_env_var(adapter: AgentAdapterId) -> &'static str {
         AgentAdapterId::Opencode => "OPENCODE_DATA",
         AgentAdapterId::Grok => "GROK_HOME",
         AgentAdapterId::Antigravity => "GEMINI_HOME",
+        // No adapter runs for it, so no child is ever started.
+        AgentAdapterId::Unknown(_) => "",
     }
 }
 
@@ -59,6 +61,7 @@ pub const fn ambient_credential_env_vars(adapter: AgentAdapterId) -> &'static [&
             "AGY_ACP_ENABLE_OAUTH",
             "AGY_ACP_FORCE_FILE_STORAGE",
         ],
+        AgentAdapterId::Unknown(_) => &[],
     }
 }
 

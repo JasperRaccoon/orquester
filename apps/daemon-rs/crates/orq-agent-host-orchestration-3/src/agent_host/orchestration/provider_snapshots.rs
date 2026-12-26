@@ -279,7 +279,8 @@ fn merge_usage_windows(current: &[ProviderUsageWindow], update: &[ProviderUsageW
         if let Some(held) = by_id.get(window.id.as_str()) {
             merged.resets_at = merged.resets_at.or_else(|| held.resets_at.clone());
             merged.window_duration_mins = merged.window_duration_mins.or(held.window_duration_mins);
-            merged.origin = held.origin.clone();
+            // `{ ...held, ...window }`: a key the held row lacks comes last.
+            merged.origin = if held.resets_at.is_none() && merged.resets_at.is_some() { held.origin.then("resetsAt") } else { held.origin.clone() };
         }
         by_id.insert(&window.id, merged);
     }

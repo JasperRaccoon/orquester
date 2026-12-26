@@ -29,7 +29,7 @@ use rt::events::Subscription;
 use rt::serde_ext::{AsRead, lenient, lenient_vec};
 use rt::{Error, LocalBoxFuture, Promise, Result, json};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -390,7 +390,7 @@ waits!(Agent(AgentWait), Process(ProcessWait), Timer(TimerWait), ChildRun(ChildR
 /// Plain data, with no identity: where the engine tells a stale execution by its block OBJECT (a loop's reset replaces it), it
 /// keeps its own token beside the run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct PersistedBlockState {
     /// `extends WorkflowBlockRun`. Its own `passes` stays `None`; its `extra` holds the unknown keys of the whole block.
     #[serde(flatten)]
@@ -422,9 +422,43 @@ impl From<WorkflowBlockRun> for PersistedBlockState {
     }
 }
 
+/// `outputFile` is written where the engine sets it: right behind `outputTruncated`.
+macro_rules! output_file_in_place {
+    ($($name:ident),+) => {$(
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                struct Fields<'a>(&'a $name);
+                impl Serialize for Fields<'_> {
+                    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                        $name::serialize(self.0, serializer)
+                    }
+                }
+                if self.output_file.is_none() {
+                    return $name::serialize(self, serializer);
+                }
+                let mut fields = match json::to_value(&Fields(self)) {
+                    Value::Object(fields) => fields,
+                    other => return other.serialize(serializer),
+                };
+                if let Some(file) = fields.shift_remove("outputFile") {
+                    let at = fields.keys().position(|key| key == "outputTruncated").map_or(fields.len(), |at| at + 1);
+                    fields.shift_insert(at, "outputFile".to_owned(), file);
+                }
+                fields.serialize(serializer)
+            }
+        }
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                $name::deserialize(deserializer)
+            }
+        }
+    )+};
+}
+output_file_in_place!(PersistedBlockState, PersistedBlockPass);
+
 /// One earlier pass of a block, as `run.json` keeps it. Derefs to the wire's pass.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct PersistedBlockPass {
     #[serde(flatten)]
     pub pass: WorkflowBlockPass,

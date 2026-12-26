@@ -938,6 +938,21 @@ fn a_row_goes_out_as_ts_writes_it() {
     );
 }
 
+/// `{ ...runHandles, ...named }`: a handle a later payload names first comes last, and one it renames keeps its place.
+#[test]
+fn a_run_handle_named_later_comes_last() {
+    reset_activity_ids();
+    let agents = fold(&[
+        activity("task.started", agent_task("t1", json!({ "runHandles": { "sessionUrl": "https://x/1" } }))),
+        activity("task.progress", agent_task("t1", json!({ "runHandles": { "scriptPath": "/s", "sessionUrl": "https://x/2" } }))),
+        activity("task.progress", agent_task("t1", json!({ "runHandles": { "runId": "r" } }))),
+    ]);
+    assert_eq!(
+        rt::json::stringify(&by_id(&agents, "t1").run_handles),
+        r#"{"sessionUrl":"https://x/2","scriptPath":"/s","runId":"r"}"#
+    );
+}
+
 /// Recent activity keeps the last six lines, and a summary is cut to 180 UTF-16 units, the ellipsis included.
 #[test]
 fn recent_activity_and_summaries_are_bounded() {

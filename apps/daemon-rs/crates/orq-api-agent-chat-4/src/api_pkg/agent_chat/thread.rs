@@ -119,11 +119,11 @@ pub struct ThreadSessionState {
     pub active_turn_id: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub provider_thread_id: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub last_error: Option<String>,
     /// Adapter-owned blob; see `ProviderSession::resume_cursor`.
     #[serde(default, deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
     pub resume_cursor: Option<Value>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
     /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,
@@ -134,6 +134,34 @@ impl ThreadSessionState {
     /// `{ status, activeTurnId: null }`.
     pub const fn new(status: ThreadSessionStatus) -> Self {
         ThreadSessionState { status, resume_cursor: None, provider_thread_id: None, active_turn_id: None, last_error: None, origin: rt::Origin::new() }
+    }
+
+    /// The resume cursor and the provider thread id OUTLIVE any one session block: a block that names neither takes them from the
+    /// one it replaces, as its last keys. An explicit null names one.
+    pub fn carry_forward(&mut self, previous: &ThreadSessionState) {
+        if self.resume_cursor.is_none()
+            && let Some(resume_cursor) = &previous.resume_cursor
+        {
+            self.set_resume_cursor(resume_cursor.clone());
+        }
+        if self.provider_thread_id.is_none() && self.origin.odd("providerThreadId").is_none() && previous.provider_thread_id.is_some() {
+            self.provider_thread_id.clone_from(&previous.provider_thread_id);
+            self.origin = self.origin.then("providerThreadId");
+        }
+    }
+
+    /// `{ ...session, resumeCursor }`: a session that had none has it as its last key.
+    pub fn set_resume_cursor(&mut self, resume_cursor: Value) {
+        if self.resume_cursor.replace(resume_cursor).is_none() {
+            self.origin = self.origin.then("resumeCursor");
+        }
+    }
+
+    /// `{ ...session, status: "error", activeTurnId: null, lastError }`: a session that had no error has it as its last key.
+    #[must_use]
+    pub fn failed(self, last_error: String) -> Self {
+        let origin = if self.last_error.is_some() { self.origin.clone() } else { self.origin.then("lastError") };
+        ThreadSessionState { status: ThreadSessionStatus::Error, active_turn_id: None, last_error: Some(last_error), origin, ..self }
     }
 }
 
@@ -334,10 +362,6 @@ pub struct ThreadHead {
     /// The Agent Profile the thread's provider child launches with. Absent = Global.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
-    /// How a fork's conversation was carried over (§6), for a repeated fork request's answer. Head-only, written at the
-    /// fork: the `thread.forked` row says the same, but a long thread's fold window drops it.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub fork_strategy: Option<ThreadForkStrategy>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub continue_after_restart: Option<ContinueAfterRestart>,
     /// Crash-safe resume (§3.3). Head-only.
@@ -371,6 +395,10 @@ pub struct ThreadHead {
     /// `GOAL_HOLD_IDLE_MS`), and a user's own action on the goal clears it with nothing resumed. Head-only.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub goal_held_for_handover: bool,
+    /// How a fork's conversation was carried over (§6), for a repeated fork request's answer. Head-only, written at the
+    /// fork: the `thread.forked` row says the same, but a long thread's fold window drops it. Last: so TS merges the head-only keys onto the head.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub fork_strategy: Option<ThreadForkStrategy>,
     /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,

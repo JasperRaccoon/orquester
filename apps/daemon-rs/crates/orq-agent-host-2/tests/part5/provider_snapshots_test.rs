@@ -339,6 +339,32 @@ async fn merges_a_sparse_rate_limit_update_by_window_id() {
     rig.finish().await;
 }
 
+/// `{ ...held, ...window }` of TS's `mergeUsageWindows`, in its key order: a reset the held row had not comes last.
+#[rt::test]
+async fn a_reset_the_held_window_had_not_comes_last() {
+    let window = |more: Value| {
+        let mut window = json!({ "id": "primary", "kind": "session", "label": "Session", "usedPercent": 1 });
+        window.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        window
+    };
+    let update = |window: Value| {
+        let mut event = json::to_value(&rate_limits(1));
+        event["payload"]["limits"]["windows"] = json!([window]);
+        runtime(event)
+    };
+    let rig = Rig::new();
+    rig.refresh().await;
+    rig.registry.apply_usage_limits(CLAUDE, &update(window(json!({ "windowDurationMins": 300 }))));
+    rig.registry.apply_usage_limits(CLAUDE, &update(window(json!({ "resetsAt": "2026-01-01T05:00:00.000Z" }))));
+    let snapshot = rig.held();
+    let held = snapshot.usage_limits.as_ref().unwrap().windows.iter().find(|window| window.id == "primary").unwrap();
+    assert_eq!(
+        json::stringify(held),
+        r#"{"id":"primary","kind":"session","label":"Session","usedPercent":1,"windowDurationMins":300,"resetsAt":"2026-01-01T05:00:00.000Z"}"#
+    );
+    rig.finish().await;
+}
+
 /// "persists the cache keyed by the agent id it was written for, and ignores a mismatch"
 #[rt::test]
 async fn persists_the_cache_keyed_by_the_agent_id() {

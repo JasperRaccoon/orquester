@@ -350,8 +350,8 @@ impl Core {
             ..self.current_session(runtime)
         };
         let fresh_cursor = result.resume_cursor.is_some();
-        if fresh_cursor {
-            session.resume_cursor = result.resume_cursor;
+        if let Some(resume_cursor) = result.resume_cursor {
+            session.set_resume_cursor(resume_cursor);
         }
         self.persist_session(runtime, session, PersistSessionOptions { fresh_cursor, ..Default::default() }).await
     }

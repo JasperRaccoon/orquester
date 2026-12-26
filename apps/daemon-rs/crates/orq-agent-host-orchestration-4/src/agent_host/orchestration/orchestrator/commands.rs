@@ -848,12 +848,7 @@ impl Core {
                 ..Default::default()
             };
             core.append_activity(&on, row).await?;
-            let failed = ThreadSessionState {
-                status: ThreadSessionStatus::Error,
-                active_turn_id: None,
-                last_error: Some(detail),
-                ..core.current_session(&on)
-            };
+            let failed = core.current_session(&on).failed(detail);
             core.persist_session(&on, failed, PersistSessionOptions::default()).await
         });
         Ok(Decision { events, effect: Some(restarting), schedule: None })

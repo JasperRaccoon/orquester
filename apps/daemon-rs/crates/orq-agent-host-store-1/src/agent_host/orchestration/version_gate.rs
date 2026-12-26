@@ -14,7 +14,7 @@ const fn minimum_cli_version(adapter: AgentAdapterId) -> Option<&'static str> {
     match adapter {
         AgentAdapterId::Opencode => Some("1.14.19"),
         AgentAdapterId::Antigravity => Some("1.5.1"),
-        AgentAdapterId::Claude | AgentAdapterId::Codex | AgentAdapterId::Grok => None,
+        AgentAdapterId::Claude | AgentAdapterId::Codex | AgentAdapterId::Grok | AgentAdapterId::Unknown(_) => None,
     }
 }
 

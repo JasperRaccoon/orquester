@@ -64,7 +64,7 @@ zod::schema! {
 
 /// A graph's `graph.json`.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct KnowledgeGraphRecordConfig {
     /// Always 1.
     #[serde(with = "rt::serde_ext::int")]
@@ -99,7 +99,11 @@ pub struct KnowledgeGraphRecordConfig {
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    /// Which keys were set on the record after it was made or read: they are written last.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(KnowledgeGraphRecordConfig);
 
 /// The record in a graph's `graph.json`; an error when this build cannot read it.
 pub fn parse_knowledge_graph_record(raw: &Value) -> rt::Result<KnowledgeGraphRecordConfig> {

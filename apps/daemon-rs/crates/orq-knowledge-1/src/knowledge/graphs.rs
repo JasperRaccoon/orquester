@@ -356,6 +356,7 @@ impl KnowledgeGraphRegistry {
             // Not a change the user made: `updatedAt` stays.
             let lineage_id = new_knowledge_lineage_id();
             next.lineage_id = Some(lineage_id.clone());
+            next.origin = next.origin.then("lineageId");
             registry.write(&next).await?;
             registry.records.borrow_mut().insert(id, next);
             Ok(Some(lineage_id))
@@ -378,6 +379,15 @@ impl KnowledgeGraphRegistry {
                 return Err(invalid("The root graph cannot be replaced."));
             }
             let Some(mut next) = registry.record(&id) else { return Ok(None) };
+            let had = [
+                ("prompts", next.prompts.is_some()),
+                ("lineageId", next.lineage_id.is_some()),
+                ("sourceLineageId", next.source_lineage_id.is_some()),
+                ("imported", next.imported.is_some()),
+            ];
+            for (key, _) in had.iter().filter(|(_, had)| !had) {
+                next.origin = next.origin.then(key);
+            }
             next.description = patch.description;
             next.subject = patch.subject;
             next.prompts = Some(patch.prompts.as_str().to_owned());
@@ -418,6 +428,7 @@ impl KnowledgeGraphRegistry {
                 return Err(invalid("The last graph cannot be deleted. Create another one first."));
             }
             record.deleted_at = Some((registry.now)().to_iso_string()?);
+            record.origin = record.origin.then("deletedAt");
             registry.write(&record).await?;
             registry.records.borrow_mut().shift_remove(&id);
             registry.sort();

@@ -11,6 +11,15 @@
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     DomainEvent, DomainEventBody, ThreadHead, ThreadSessionState, ThreadSessionStatus, profile_id_of,
 };
+use std::sync::LazyLock;
+
+/// The keys of a head as this projection opens one: a profile before the times, unlike the fold's.
+static CREATED_HEAD: LazyLock<rt::Origin> = LazyLock::new(|| {
+    rt::Origin::ordered(&[
+        "id", "projectPath", "cwd", "title", "adapter", "refId", "accountId", "home", "modelSelection", "runtimeMode", "session",
+        "turnCount", "seq", "profileId", "createdAt", "updatedAt",
+    ])
+});
 
 /// Advance the head by one event, stamping `seq` and `updated_at` even when the event changes no other head fields. `None` until a thread is
 /// created.
@@ -50,7 +59,7 @@ fn project_head(head: Option<ThreadHead>, event: &DomainEvent) -> Option<ThreadH
             profile_id: profile_id_of(payload.profile_id.as_deref()).flatten().map(str::to_owned),
             created_at: event.occurred_at.clone(),
             updated_at: event.occurred_at.clone(),
-            origin: rt::Origin::new(),
+            origin: CREATED_HEAD.clone(),
         }),
         DomainEventBody::ThreadMetaUpdated(payload) => {
             let mut next = head?;
@@ -69,6 +78,9 @@ fn project_head(head: Option<ThreadHead>, event: &DomainEvent) -> Option<ThreadH
             }
             // The Agent Profiles switch: a profile, or `""`, back to Global.
             if let Some(profile_id) = profile_id_of(payload.profile_id.as_deref()) {
+                if next.profile_id.is_none() && profile_id.is_some() {
+                    next.origin = next.origin.then("profileId");
+                }
                 next.profile_id = profile_id.map(str::to_owned);
             }
             Some(next)
@@ -79,12 +91,7 @@ fn project_head(head: Option<ThreadHead>, event: &DomainEvent) -> Option<ThreadH
             // Mirror of the shared fold: the resume cursor and provider thread id carry forward unless the event names new ones, so a settle
             // never strips what the start recorded.
             let previous = std::mem::replace(&mut next.session, payload.session.clone());
-            if next.session.resume_cursor.is_none() {
-                next.session.resume_cursor = previous.resume_cursor;
-            }
-            if next.session.provider_thread_id.is_none() {
-                next.session.provider_thread_id = previous.provider_thread_id;
-            }
+            next.session.carry_forward(&previous);
             Some(next)
         }
         DomainEventBody::ThreadTurnDiffCompleted(payload) => {
@@ -94,5 +101,52 @@ fn project_head(head: Option<ThreadHead>, event: &DomainEvent) -> Option<ThreadH
         }
         DomainEventBody::ThreadReverted(payload) => Some(ThreadHead { turn_count: payload.turn_count, ..head? }),
         _ => head,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_event_to_head;
+    use orq_api_agent_chat_13::api_pkg::agent_chat::ThreadHead;
+    use rt::json::{Value, stringify};
+    use serde_json::json;
+
+    fn project(events: &[(&str, Value)]) -> ThreadHead {
+        events
+            .iter()
+            .zip(1..)
+            .fold(None, |head, ((kind, payload), seq)| {
+                let event = json!({
+                    "eventId": "e", "threadId": "t", "occurredAt": "at", "commandId": null, "causationEventId": null, "metadata": {},
+                    "type": kind, "payload": payload, "seq": seq,
+                });
+                apply_event_to_head(head, &serde_json::from_value(event).unwrap())
+            })
+            .unwrap()
+    }
+    fn created(profile: Value) -> (&'static str, Value) {
+        let mut payload = json!({
+            "projectPath": "/p", "cwd": "/p", "title": "T", "adapter": "claude", "refId": "claude", "accountId": "", "home": "system",
+            "modelSelection": { "model": "m" }, "runtimeMode": "auto",
+        });
+        payload["profileId"] = profile;
+        ("thread.created", payload)
+    }
+
+    /// No TS counterpart: `meta.json` is what TS's literals and spreads write.
+    #[test]
+    fn a_head_is_written_in_the_key_order_of_its_literals() {
+        const START: &str = r#"{"id":"t","projectPath":"/p","cwd":"/p","title":"T","adapter":"claude","refId":"claude","accountId":"","home":"system","modelSelection":{"model":"m"},"runtimeMode":"auto","session":"#;
+        let head = project(&[
+            created(json!("prof")),
+            ("thread.session-set", json!({ "session": { "status": "running", "activeTurnId": "a", "resumeCursor": 1, "providerThreadId": "p" } })),
+            ("thread.session-set", json!({ "session": { "status": "error", "activeTurnId": null, "lastError": "e" } })),
+        ]);
+        let session = r#"{"status":"error","activeTurnId":null,"lastError":"e","resumeCursor":1,"providerThreadId":"p"}"#;
+        assert_eq!(stringify(&head), format!(r#"{START}{session},"turnCount":0,"seq":3,"profileId":"prof","createdAt":"at","updatedAt":"at"}}"#));
+
+        let head = project(&[created(json!("")), ("thread.meta-updated", json!({ "profileId": "later" }))]);
+        let session = r#"{"status":"idle","activeTurnId":null}"#;
+        assert_eq!(stringify(&head), format!(r#"{START}{session},"turnCount":0,"seq":2,"createdAt":"at","updatedAt":"at","profileId":"later"}}"#));
     }
 }

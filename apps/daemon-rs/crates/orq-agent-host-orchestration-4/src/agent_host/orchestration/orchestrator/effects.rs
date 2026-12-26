@@ -102,12 +102,7 @@ impl Core {
 
     /// The session's error state, with no turn running.
     async fn persist_session_error(self: &Rc<Self>, runtime: &Rc<ThreadRuntime>, last_error: String) -> Result<()> {
-        let session = ThreadSessionState {
-            status: ThreadSessionStatus::Error,
-            active_turn_id: None,
-            last_error: Some(last_error),
-            ..self.current_session(runtime)
-        };
+        let session = self.current_session(runtime).failed(last_error);
         self.persist_session(runtime, session, PersistSessionOptions::default()).await
     }
 
@@ -306,14 +301,15 @@ impl Core {
             ..Default::default()
         };
         self.upsert_binding(runtime, patch).await;
-        let current = self.current_session(runtime);
         let fresh_cursor = result.resume_cursor.is_some();
-        let session = ThreadSessionState {
+        let mut session = ThreadSessionState {
             status: ThreadSessionStatus::Running,
             active_turn_id: Some(result.turn_id),
-            resume_cursor: result.resume_cursor.or_else(|| current.resume_cursor.clone()),
-            ..current
+            ..self.current_session(runtime)
         };
+        if let Some(resume_cursor) = result.resume_cursor {
+            session.set_resume_cursor(resume_cursor);
+        }
         self.persist_session(runtime, session, PersistSessionOptions { fresh_cursor, ..Default::default() }).await?;
         self.watchdog_for(runtime);
         Ok(())
@@ -704,7 +700,8 @@ impl Core {
         }
         if let Some(resume_cursor) = replacement.resume_cursor {
             self.upsert_binding(runtime, ProviderSessionBindingPatch { resume_cursor: Some(resume_cursor.clone()), ..Default::default() }).await;
-            let session = ThreadSessionState { resume_cursor: Some(resume_cursor), ..self.current_session(runtime) };
+            let mut session = self.current_session(runtime);
+            session.set_resume_cursor(resume_cursor);
             self.persist_session(runtime, session, PersistSessionOptions { fresh_cursor: true, ..Default::default() }).await?;
         }
         Ok(())

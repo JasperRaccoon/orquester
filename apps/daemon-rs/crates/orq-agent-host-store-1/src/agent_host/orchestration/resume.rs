@@ -30,5 +30,6 @@ pub fn resume_cursor_for(adapter: AgentAdapterId, thread_id: &str, conversation_
             json!({ "schemaVersion": 1, "sessionId": conversation_id })
         }
         AgentAdapterId::Claude => json!({ "threadId": thread_id, "resume": conversation_id }),
+        AgentAdapterId::Unknown(id) => json!(id),
     }
 }

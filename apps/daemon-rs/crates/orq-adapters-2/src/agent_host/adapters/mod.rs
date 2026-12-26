@@ -22,7 +22,7 @@ pub struct AdapterRecord<T> {
     pub antigravity: T,
 }
 impl<T> AdapterRecord<T> {
-    /// An adapter's entry.
+    /// The entry of one of [`ADAPTER_IDS`]; panics for an id this build does not know, which none of its callers has.
     pub const fn get(&self, id: AgentAdapterId) -> &T {
         match id {
             AgentAdapterId::Claude => &self.claude,
@@ -30,6 +30,7 @@ impl<T> AdapterRecord<T> {
             AgentAdapterId::Opencode => &self.opencode,
             AgentAdapterId::Grok => &self.grok,
             AgentAdapterId::Antigravity => &self.antigravity,
+            AgentAdapterId::Unknown(_) => panic!("not one of ADAPTER_IDS"),
         }
     }
 }
@@ -81,6 +82,7 @@ pub fn adapter_factory(id: AgentAdapterId) -> AdapterFactory {
         AgentAdapterId::Opencode => Rc::new(|context| Box::pin(create_open_code_adapter(context))),
         AgentAdapterId::Grok => Rc::new(|context| Box::pin(create_grok_adapter(context))),
         AgentAdapterId::Antigravity => Rc::new(|context| Box::pin(create_antigravity_adapter(context))),
+        AgentAdapterId::Unknown(id) => Rc::new(move |_| Box::pin(async move { Err(rt::Error::new(format!("No adapter \"{id}\""))) })),
     }
 }
 

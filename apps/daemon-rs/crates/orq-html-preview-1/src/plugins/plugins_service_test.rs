@@ -277,8 +277,9 @@ async fn tick_interval() {
     tokio::time::pause();
     tokio::time::advance(Duration::from_millis(PLUGIN_CHECK_INTERVAL_MS as u64)).await;
     tokio::time::resume();
-    // The interval's callback has run by then.
+    // Both timers are due at the same turn of a busy host, and either task can go first: one more turn, and the interval's callback has run.
     rt::time::sleep(1).await;
+    tokio::task::yield_now().await;
 }
 
 /// a first start with no plugins.json: nothing written, nothing fetched, no preload
@@ -1128,4 +1129,24 @@ async fn the_box_tooling_state_and_statuses() {
     assert_eq!(h.last_event().boxes.as_ref(), Some(&statuses));
     assert_eq!(h.plugin().await.boxes, Some(statuses));
     assert_eq!(h.plugin_of(PluginId::Excalidraw).await.boxes, None);
+}
+
+/// No TS counterpart: a field set on the record read from the file goes behind those it had; the next read gives the schema's order again.
+#[rt::test]
+async fn a_field_the_record_did_not_have_is_written_last() {
+    let at = "2026-01-01T00:00:00.000Z";
+    let record = json!({ "lastCheckAt": at, "newer": 1 });
+    let h = harness(Host::seed(&json!({ "version": 1, "plugins": { "ts-rust": record } }))).await;
+    let keys = || {
+        let writes = h.seen.writes.borrow();
+        let record = writes.last().unwrap()["plugins"]["ts-rust"].as_object().unwrap().clone();
+        record.keys().cloned().collect::<Vec<_>>().join(",")
+    };
+    h.update(PluginId::TsRust, None, Some(TSC_RS)).await.unwrap();
+    assert_eq!(keys(), "lastCheckAt,newer,engine");
+    h.update(PluginId::TsRust, None, Some(TSRS)).await.unwrap();
+    assert_eq!(keys(), "lastCheckAt,engine,newer");
+    let fresh = harness(Host::default()).await;
+    fresh.update(PluginId::TsRust, Some(true), Some(TSC_RS)).await.unwrap();
+    assert_eq!(json::stringify(&fresh.seen.writes.borrow()[0]), r#"{"version":1,"plugins":{"ts-rust":{"engine":"tsc-rs","enabled":true}}}"#);
 }

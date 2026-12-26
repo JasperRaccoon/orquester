@@ -1084,7 +1084,23 @@ fn state_in(config: Option<&PluginsConfig>, id: PluginId) -> PluginState {
 
 /// Store the plugin's record in `config`, whether or not the file had one.
 fn put_state(config: &mut PluginsConfig, id: PluginId, state: &PluginState) {
-    config.plugins.insert(id.as_str().to_owned(), json::to_value(state));
+    let before = json::to_value(&state_in(Some(&*config), id));
+    config.plugins.insert(id.as_str().to_owned(), added_last(&before, json::to_value(state)));
+}
+
+/// `after` with the keys `before` did not have behind the others, as setting them on the record read from the file puts them; `enabled`
+/// is set after `engine`.
+fn added_last(before: &Value, after: Value) -> Value {
+    let Value::Object(after) = after else { return after };
+    let empty = Map::new();
+    let before = before.as_object().unwrap_or(&empty);
+    let (kept, mut added): (Vec<_>, Vec<_>) = after.into_iter().partition(|(key, _)| before.contains_key(key));
+    added.sort_by_key(|(key, _)| key == "enabled");
+    let nested = |(key, value): (String, Value)| {
+        let value = if key == "tsrs" { added_last(before.get("tsrs").unwrap_or(&Value::Null), value) } else { value };
+        (key, value)
+    };
+    Value::Object(kept.into_iter().chain(added).map(nested).collect())
 }
 
 fn installed_info(version: PluginInstalledVersion) -> PluginInstalledVersionInfo {

@@ -70,12 +70,7 @@ impl Core {
         // The binding follows the session (`status`), never the cursor: a thread that could not be continued is still resumable by hand from the same cursor,
         // so clearing it here would throw away the conversation the user is about to send into (*T3: `serverRuntimeStartup.ts:588-604`*).
         self.upsert_binding(runtime, binding_status(ProviderSessionStatus::Stopped)).await;
-        let session = ThreadSessionState {
-            status: ThreadSessionStatus::Error,
-            active_turn_id: None,
-            last_error: Some(message.to_owned()),
-            ..self.current_session(runtime)
-        };
+        let session = self.current_session(runtime).failed(message.to_owned());
         self.persist_session(runtime, session, PersistSessionOptions { occurred_at: settled_at.map(str::to_owned), ..Default::default() }).await?;
         let row = ActivityInput {
             kind: "runtime.error".to_owned(),

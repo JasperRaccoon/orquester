@@ -1063,6 +1063,7 @@ fn reduce_message_sent(
 
     if let Some(ThreadItem::Message(message)) = existing.and_then(|at| Rc::make_mut(&mut state.items).get_mut(at)) {
         let next = Rc::make_mut(message);
+        let had = optional_keys(next);
         if payload.streaming {
             next.text.push_str(&payload.text);
         } else if !payload.text.is_empty() {
@@ -1091,6 +1092,7 @@ fn reduce_message_sent(
         if payload.sent_by.is_some() {
             next.sent_by.clone_from(&payload.sent_by);
         }
+        keys_added_last(next, had);
         // The MERGED row stamps the turn: its first role and owner, not the delta's.
         turns_after_event(&mut state.turns, event, TurnEventContext { head: None, message: Some(MessageStamp::of_item(next)) });
         return Mutation { change: Some(WindowChange::MessageReplaced), ..Mutation::default() };
@@ -1118,6 +1120,31 @@ fn reduce_message_sent(
     Mutation { change: Some(WindowChange::MessageAppended), ..Mutation::default() }
 }
 
+/// The optional keys a message row has, in the order its literal lists them.
+fn optional_keys(message: &ThreadMessageItem) -> [(&'static str, bool); 7] {
+    [
+        ("attachments", message.attachments.is_some()),
+        ("context", message.context.is_some()),
+        ("agentId", message.agent_id.is_some()),
+        ("reasoningKind", message.reasoning_kind.is_some()),
+        ("messageKind", message.message_kind.is_some()),
+        ("interactionMode", message.interaction_mode.is_some()),
+        ("sentBy", message.sent_by.is_some()),
+    ]
+}
+
+/// A key a later delta brings comes after those the row had: said only where the literal's order differs.
+fn keys_added_last(message: &mut ThreadMessageItem, had: [(&'static str, bool); 7]) {
+    let has = optional_keys(message);
+    let added = |at: usize| has[at].1 && !had[at].1;
+    let Some(last_had) = had.iter().rposition(|(_, had)| *had) else { return };
+    if (0..last_had).any(added) {
+        for at in (0..had.len()).filter(|at| added(*at)) {
+            message.origin = message.origin.then(had[at].0);
+        }
+    }
+}
+
 /// The turn's `assistant_message_id` is what "rewind to here" (§5.5) and the §5.4 diff card anchor on. First assistant message of
 /// the turn wins; a checkpoint may overwrite it with the provider's own answer.
 fn stamp_assistant_message(turns: &mut Rc<Vec<Turn>>, message: MessageStamp) {
@@ -1136,10 +1163,6 @@ fn stamp_assistant_message(turns: &mut Rc<Vec<Turn>>, message: MessageStamp) {
     }
 }
 
-/// The keys of a session block with a carried-over provider thread id: that comes last.
-static CARRIED_SESSION: LazyLock<rt::Origin> =
-    LazyLock::new(|| rt::Origin::ordered(&["status", "activeTurnId", "lastError", "resumeCursor", "providerThreadId"]));
-
 /// The keys of a replayed turn's row: its usage comes with the request.
 static REPLAYED_TURN: LazyLock<rt::Origin> = LazyLock::new(|| {
     rt::Origin::ordered(&["turnId", "state", "turnCount", "requestedAt", "startedAt", "completedAt", "assistantMessageId", "userMessageId", "tokenUsage"])
@@ -1152,15 +1175,7 @@ fn reduce_session_set(state: &mut ThreadFoldState, event: &DomainEvent, payload:
     if let Some(head) = &mut state.head {
         let head = Rc::make_mut(head);
         let mut session = payload.session.clone();
-        if session.resume_cursor.is_none() {
-            session.resume_cursor = head.session.resume_cursor.take();
-        }
-        if session.provider_thread_id.is_none() {
-            session.provider_thread_id = head.session.provider_thread_id.take();
-            if session.provider_thread_id.is_some() && session.origin.is_plain() {
-                session.origin = CARRIED_SESSION.clone();
-            }
-        }
+        session.carry_forward(&head.session);
         head.session = session;
     }
     // The turn arm (`session_set_turns`) reads only the event: the status and the active turn id are the incoming block's, which

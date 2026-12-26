@@ -239,6 +239,7 @@ fn agent_label(adapter: AgentAdapterId) -> &'static str {
         AgentAdapterId::Grok => "Grok",
         AgentAdapterId::Antigravity => "Antigravity",
         AgentAdapterId::Opencode => "OpenCode",
+        AgentAdapterId::Unknown(id) => id,
     }
 }
 

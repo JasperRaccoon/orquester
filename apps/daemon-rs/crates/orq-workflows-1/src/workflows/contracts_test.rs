@@ -173,3 +173,15 @@ fn a_frozen_definition_without_the_schemas_defaults_reads() {
         }
     }
 }
+
+/// No TS counterpart: the engine sets `output`, `outputTruncated` and `outputFile` one after the other, then the handle.
+#[test]
+fn a_blocks_output_file_is_written_behind_its_output() {
+    for text in [
+        r#"{"nodeId":"a","name":"A","type":"shell","status":"succeeded","attempt":1,"output":"x","outputTruncated":true,"outputFile":"/f","handle":"success","endedAt":"t","passes":[{"pass":1,"status":"succeeded","attempt":1,"output":"y","outputTruncated":true,"outputFile":"/g","handle":"success"}]}"#,
+        r#"{"nodeId":"a","name":"A","type":"shell","status":"succeeded","attempt":1,"output":"x","handle":"success"}"#,
+    ] {
+        let block: PersistedBlockState = rt::json::parse_as(text).unwrap();
+        assert_eq!(rt::json::stringify(&block), text);
+    }
+}

@@ -63,6 +63,7 @@ impl Origin {
     /// The keys of `{ ...row, key: value }` for a row that has no `key`: it comes last.
     pub fn then(&self, key: &'static str) -> Self {
         let mut read = self.0.as_deref().cloned().unwrap_or_default();
+        read.last.retain(|last| *last != key);
         read.last.push(key);
         Origin(Some(Arc::new(read)))
     }

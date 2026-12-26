@@ -1005,3 +1005,72 @@ fn a_kept_state_never_moves_and_caches_change_nothing() {
     assert!(trims >= 2);
     assert_eq!(state, fold(&events), "folding in place gives what folding beside kept clones gives");
 }
+
+/// No TS counterpart: `{ ...incoming, resumeCursor, providerThreadId }` and `{ ...existing, attachments, … }` put what they add
+/// last, whatever the rest of the block looks like.
+#[test]
+fn what_a_step_adds_to_a_block_comes_last() {
+    reset();
+    let logged = |kind: &str, payload: Value| {
+        let DomainEvent { body, .. } = serde_json::from_value(json!({
+            "eventId": "e", "threadId": "thread-1", "occurredAt": "2026-01-01T00:00:01.000Z", "commandId": null, "causationEventId": null,
+            "metadata": {}, "type": kind, "payload": payload, "seq": 1,
+        }))
+        .unwrap();
+        ev(body)
+    };
+    let state = fold(&[
+        created(),
+        logged("thread.session-set", json!({ "session": { "status": "running", "resumeCursor": { "n": 1 }, "providerThreadId": "p", "activeTurnId": "t" } })),
+        logged("thread.session-set", json!({ "session": { "newer": 1, "status": "ready", "activeTurnId": null, "lastError": "e" } })),
+        sent("m", Assistant, "a", true, None),
+        logged("thread.message-sent", json!({ "messageId": "m", "role": "assistant", "text": "b", "streaming": true, "turnId": null, "messageKind": "answer" })),
+        logged("thread.message-sent", json!({ "messageId": "m", "role": "assistant", "text": "", "streaming": false, "turnId": null, "context": [] })),
+    ]);
+    assert_eq!(
+        rt::json::stringify(&head(&state).session),
+        r#"{"newer":1,"status":"ready","activeTurnId":null,"lastError":"e","resumeCursor":{"n":1},"providerThreadId":"p"}"#
+    );
+    let row = rt::json::stringify(&state.items[0]);
+    assert!(row.ends_with(r#""messageKind":"answer","context":[]}"#), "{row}");
+
+    // An explicit null names a provider thread id: nothing is carried over it.
+    let state = fold(&[
+        created(),
+        logged("thread.session-set", json!({ "session": { "status": "running", "activeTurnId": "t", "providerThreadId": "p" } })),
+        logged("thread.session-set", json!({ "session": { "status": "ready", "activeTurnId": null, "providerThreadId": null } })),
+    ]);
+    assert_eq!(rt::json::stringify(&head(&state).session), r#"{"status":"ready","activeTurnId":null,"providerThreadId":null}"#);
+}
+
+#[test]
+fn a_failed_session_names_its_error_last() {
+    reset();
+    let running = json!({ "session": { "status": "running", "activeTurnId": "t", "resumeCursor": { "n": 1 } } });
+    let ready = json!({ "session": { "status": "ready", "activeTurnId": null } });
+    let mut events = vec![created()];
+    for payload in [running, ready] {
+        events.push(ev(serde_json::from_value::<ThreadSessionSetPayload>(payload).unwrap()));
+    }
+    // The cursor read with the session, and the one the fold carried over: `{ ...session, lastError }` follows both.
+    for at in [2, 3] {
+        let failed = head(&fold(&events[..at])).session.clone().failed("boom".to_owned());
+        assert_eq!(rt::json::stringify(&failed), r#"{"status":"error","activeTurnId":null,"resumeCursor":{"n":1},"lastError":"boom"}"#);
+        // One it has already keeps its place.
+        let again = failed.failed("again".to_owned());
+        assert_eq!(rt::json::stringify(&again), r#"{"status":"error","activeTurnId":null,"resumeCursor":{"n":1},"lastError":"again"}"#);
+    }
+}
+
+#[test]
+fn a_thread_of_an_adapter_this_build_does_not_know_folds_and_keeps_its_name() {
+    reset();
+    let mut payload = rt::json::to_value(&created_payload());
+    payload["adapter"] = json!("newer");
+    let state = fold(&[ev(serde_json::from_value::<ThreadCreatedPayload>(payload).unwrap())]);
+    let written = rt::json::to_value(&to_thread_snapshot(&state).unwrap());
+    assert_eq!(written["head"]["adapter"], "newer");
+    // What a daemon does with a host's snapshot.
+    let read: ThreadSnapshotPayload = serde_json::from_value(written.clone()).unwrap();
+    assert_eq!(rt::json::to_value(&read), written);
+}

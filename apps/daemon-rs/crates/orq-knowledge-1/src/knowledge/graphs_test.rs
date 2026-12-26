@@ -503,3 +503,26 @@ async fn an_update_whose_swap_and_way_back_both_failed() {
     assert_eq!(read(&join(&[&copy.dir, "entries", "ke_bbbbbbbbbbbb.md"])).await, IMPORTED_ENTRY, "the copy is back, not deleted");
     assert!(names(&graphs_dir).await.iter().all(|name| !name.starts_with('.')));
 }
+
+/// No TS counterpart: `{ ...current, lineageId }` puts what the record did not have after what it had; the next read gives the
+/// schema's order again.
+#[rt::test]
+async fn a_key_the_record_did_not_have_is_written_last() {
+    let home = temp_dir("kg-graphs-");
+    let appdir = home.path();
+    let registry = open(appdir).await;
+    let graph = registry.create(named("Legal")).await.unwrap();
+    let keys = async || record_of(&graph.dir).await.as_object().unwrap().keys().skip(6).cloned().collect::<Vec<_>>().join(",");
+    assert_eq!(keys().await, "createdAt,updatedAt");
+    registry.ensure_lineage_id(&graph.info.id).await.unwrap();
+    assert_eq!(keys().await, "createdAt,updatedAt,lineageId");
+    let dir = built_update(appdir, "update", "new").await;
+    registry.replace_graph_dir(&graph.info.id, &dir, patch("New.", KnowledgeGraphPrompts::Neutral, Some(SOURCE))).await.unwrap();
+    assert_eq!(keys().await, "createdAt,updatedAt,lineageId,prompts,sourceLineageId,imported");
+
+    let again = open(appdir).await;
+    again.update(&graph.info.id, rename_to("Contracts")).await.unwrap();
+    assert_eq!(keys().await, "prompts,lineageId,sourceLineageId,imported,createdAt,updatedAt");
+    again.remove(&graph.info.id).await.unwrap();
+    assert_eq!(keys().await, "prompts,lineageId,sourceLineageId,imported,createdAt,updatedAt,deletedAt");
+}

@@ -22,6 +22,8 @@ const fn effort_option_id(adapter: AgentAdapterId) -> &'static str {
         AgentAdapterId::Opencode => "variant",
         AgentAdapterId::Grok => "reasoningEffort",
         AgentAdapterId::Antigravity => "thought_level",
+        // Never listed: the registry has no such adapter.
+        AgentAdapterId::Unknown(_) => "",
     }
 }
 
