@@ -74,7 +74,7 @@ use rt::crypto::sha256_hex;
 use rt::date::{self, Date};
 use rt::events::Subscription;
 use rt::json::{self, Map, Value};
-use rt::{Deferred, Error, Promise, Result, num, path, sort, str16};
+use rt::{Deferred, Error, Origin, Promise, Result, num, path, sort, str16};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -380,6 +380,7 @@ impl Seed {
         block.started_at = self.started_at;
         block.ended_at = self.ended_at;
         block.pinned = self.pinned;
+        block.origin = keys_last(&["handle", "error", "startedAt", "endedAt", "pinned", "output", "outputTruncated"]);
         a.apply_output(block, self.prepared);
     }
 }
@@ -536,9 +537,15 @@ fn archived_state(node: &WorkflowNode, pass: WorkflowBlockPass, waiting_on: Wait
         loop_feedback: pass.loop_feedback,
         session_note: pass.session_note,
         extra: pass.extra,
+        origin: pass.origin,
         ..WorkflowBlockRun::new(&node.id, &node.name, node.node_type(), WorkflowBlockStatus::Running)
     };
     PersistedBlockState { waiting_on: Some(waiting_on), pass_attempt_base: Some(0), ..block.into() }
+}
+
+/// The key order of a block TS gives these keys last, in this order.
+fn keys_last(keys: &[&'static str]) -> Origin {
+    keys.iter().fold(Origin::new(), |origin, key| origin.then(key))
 }
 
 fn clear_wait(block: &mut PersistedBlockState) {
@@ -1710,6 +1717,7 @@ impl WorkflowRuntimeEngine {
                     block.started_at = Some(now);
                     block.ended_at = None;
                     block.error = None;
+                    block.origin = Origin::new();
                     clear_wait(block);
                     block.handle = None;
                     // A new attempt reports afresh: an earlier attempt's report never finishes this one (§5.2).
@@ -1932,6 +1940,7 @@ impl WorkflowRuntimeEngine {
             }
             NodeResult::Failed { error, output } => {
                 fail(a.redact_error(&error));
+                owned.with(a, |block| block.origin = keys_last(&["handle", "error", "output", "outputTruncated", "endedAt"]));
                 if output.is_some() {
                     let prepared = self.prepare_output(&run_id, &node.id, attempt, output, &*redactor).await?;
                     if gone() {

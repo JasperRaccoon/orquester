@@ -136,6 +136,8 @@ fn archive(state: &PersistedBlockState, now: &str) -> PersistedBlockPass {
             loop_feedback: block.loop_feedback,
             session_note: block.session_note,
             extra: block.extra,
+            // The first pass has no `pass` of its own: it is added.
+            origin: if block.pass.is_none() { block.origin.then("pass") } else { block.origin },
         },
         output_file: state.output_file.clone(),
         interrupted_from: None,

@@ -801,17 +801,20 @@ pub struct WorkflowBlockRun {
     /// 1-based; 0 before the first attempt.
     #[serde(default, deserialize_with = "lenient")]
     pub attempt: i64,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub queued_at: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub started_at: Option<String>,
     // loops (§7)
     /// 1-based pass number of this block in the run; absent = 1 (no loop has run it again).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub pass: Option<i64>,
+    /// Earlier passes of this block, oldest first; the fields above are always the latest pass.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub passes: Option<Vec<WorkflowBlockPass>>,
     /// The feedback the loop edge carried into this pass (`{{ loop.feedback }}`, §7.2).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub loop_feedback: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub queued_at: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
     // agent blocks
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub selection: Option<AccountSelectionDecision>,
@@ -861,9 +864,6 @@ pub struct WorkflowBlockRun {
     pub error: Option<WorkflowBlockError>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
-    /// Earlier passes of this block, oldest first; the fields above are always the latest pass.
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub passes: Option<Vec<WorkflowBlockPass>>,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
@@ -912,29 +912,21 @@ impl WorkflowBlockRun {
 /// One earlier pass of a block (§7.2): what it ended with, kept when a loop ran the block again. The fields are
 /// [`WorkflowBlockRun`]'s, without `nodeId`, `name`, `type` and `passes`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct WorkflowBlockPass {
     #[serde(default = "unknown_block_status", deserialize_with = "lenient_block_status")]
     pub status: WorkflowBlockStatus,
     #[serde(default, deserialize_with = "lenient")]
     pub attempt: i64,
+    /// 1-based.
+    #[serde(default, deserialize_with = "lenient")]
+    pub pass: i64,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub loop_feedback: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub queued_at: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub started_at: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub ended_at: Option<String>,
-    /// `unknown`: a present `null` is `Some(Value::Null)`.
-    #[serde(default, deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
-    pub output: Option<Value>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub output_truncated: Option<bool>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub handle: Option<String>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub error: Option<WorkflowBlockError>,
-    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub warnings: Option<Vec<String>>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub selection: Option<AccountSelectionDecision>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -944,28 +936,40 @@ pub struct WorkflowBlockPass {
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub activity: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub logs: Option<WorkflowBlockLogs>,
+    pub session_note: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub waiting_until: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub gate_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub child_run_id: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub logs: Option<WorkflowBlockLogs>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub pinned: Option<bool>,
+    /// `unknown`: a present `null` is `Some(Value::Null)`.
+    #[serde(default, deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
+    pub output: Option<Value>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub output_truncated: Option<bool>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub report: Option<WorkflowStepReport>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub gate_id: Option<String>,
-    /// 1-based.
-    #[serde(default, deserialize_with = "lenient")]
-    pub pass: i64,
+    pub handle: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub loop_feedback: Option<String>,
+    pub error: Option<WorkflowBlockError>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub session_note: Option<String>,
+    pub ended_at: Option<String>,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
     pub extra: Map,
+    /// The key order of the block it was, or it was read with.
+    #[serde(skip)]
+    pub origin: rt::Origin,
 }
+rt::as_read!(WorkflowBlockPass);
 
 /// A valid `report_step_result` call, as stored on the pass (§5.2).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1379,10 +1383,6 @@ pub struct WorkflowRun {
     /// The frozen definition the run started with. One that is no object has no blocks.
     #[serde(default, deserialize_with = "lenient_definition")]
     pub definition: Workflow,
-    /// The revision of every sub-workflow the run froze when its top-level run started (by workflow id; recursively): its Run
-    /// workflow blocks run these definitions, not later edits. An older daemon omits it, and a run with no sub-workflow has none.
-    #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
-    pub sub_workflow_revisions: Option<IndexMap<String, i64>>,
     #[serde(default, deserialize_with = "lenient")]
     pub trigger_payload: Option<WorkflowTriggerPayload>,
     #[serde(default, deserialize_with = "lenient_map")]
@@ -1402,18 +1402,22 @@ pub struct WorkflowRun {
     /// This run's gates, by gate id, opened order (§6). Decided ones stay as the record.
     #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
     pub gates: Option<IndexMap<String, WorkflowGateState>>,
-    /// How many times each loop edge was taken in this run, by edge id (§7.2); absent = 0.
-    #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
-    pub loop_counters: Option<IndexMap<String, i64>>,
-    /// A loop edge's limit raised for this run by "Allow one more loop", by edge id (replaces `loop.maxLoops`).
-    #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
-    pub loop_limits: Option<IndexMap<String, i64>>,
     /// Parked time so far, excluded from `runTimeoutMinutes` (§6.2).
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub parked_ms: Option<i64>,
     /// When the current parked stretch began; absent while not parked.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub parked_since: Option<String>,
+    /// How many times each loop edge was taken in this run, by edge id (§7.2); absent = 0.
+    #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
+    pub loop_counters: Option<IndexMap<String, i64>>,
+    /// A loop edge's limit raised for this run by "Allow one more loop", by edge id (replaces `loop.maxLoops`).
+    #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
+    pub loop_limits: Option<IndexMap<String, i64>>,
+    /// The revision of every sub-workflow the run froze when its top-level run started (by workflow id; recursively): its Run
+    /// workflow blocks run these definitions, not later edits. An older daemon omits it, and a run with no sub-workflow has none.
+    #[serde(default, deserialize_with = "lenient_map_opt", skip_serializing_if = "Option::is_none")]
+    pub sub_workflow_revisions: Option<IndexMap<String, i64>>,
     /// The record this run was read from, when these fields do not say all of it (another version's).
     #[serde(skip)]
     pub as_read: Option<Rc<AsRead>>,
