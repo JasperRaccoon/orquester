@@ -3449,6 +3449,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "fastify",
+ "futures",
  "indexmap",
  "orq-api-5",
  "orq-api-agent-chat-13",

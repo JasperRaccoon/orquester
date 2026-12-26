@@ -165,7 +165,7 @@ pub struct BoxWindowsAndroidHost {
     installed: RefCell<IndexMap<WindowsArtifactId, bool>>,
     /// The GPU mode the first profile's golden snapshot was made with; `None`: none yet.
     golden_gpu: RefCell<Option<String>>,
-    /// By serial. TS shares one record object: whoever changes a record changes it here, and "still this record" compares the pid.
+    /// By serial. TS shares one record object: whoever changes a record changes it here, and "still this record" compares the pid (`stop_record`).
     emulators: RefCell<IndexMap<String, EmulatorRecord>>,
     /// Open proxied streams per device.
     viewers: RefCell<IndexMap<String, i64>>,
@@ -346,7 +346,7 @@ impl BoxWindowsAndroidHost {
         if let Some(layout) = layout.filter(|_| self.connected() && self.env.borrow().is_some()) {
             let records: Vec<EmulatorRecord> = self.emulators.borrow().values().cloned().collect();
             for record in &records {
-                if let Err(error) = self.stop_record(record).await {
+                if let Err(error) = self.stop_record(record, true).await {
                     self.warn(format!("stopping {} on {} failed {}", record.serial, self.id, error.message()));
                 }
             }
@@ -528,7 +528,7 @@ impl DeviceHost for BoxWindowsAndroidHost {
     async fn shutdown(&self, device_id: &str, _signal: Option<&AbortSignal>) -> rt::Result<()> {
         let record = self.emulators.borrow().get(device_id).cloned();
         match record {
-            Some(record) => self.stop_record(&record).await,
+            Some(record) => self.stop_record(&record, true).await,
             None => Ok(()),
         }
     }
@@ -537,7 +537,7 @@ impl DeviceHost for BoxWindowsAndroidHost {
         // Only the emulator booted for THIS lease: a lost lease's serial may name a golden boot now.
         let record = self.emulators.borrow().get(device_id).cloned();
         match record.filter(|record| !record.golden && record.lease_id.as_ref() == Some(&lease.id)) {
-            Some(record) => self.stop_record(&record).await,
+            Some(record) => self.stop_record(&record, true).await,
             None => Ok(()),
         }
     }
@@ -1259,7 +1259,7 @@ impl BoxWindowsAndroidHost {
         self.persist_state().await;
         for emulator in &plan.reap {
             self.deps.logger.info(&format!("[devices] {}: stopping {} ({}): no lease holds it", self.id, emulator.serial, emulator.profile));
-            let _ = self.stop_record(emulator).await;
+            let _ = self.stop_record(emulator, false).await;
         }
         Ok(())
     }
@@ -1404,7 +1404,7 @@ impl BoxWindowsAndroidHost {
         if started.is_err() {
             reserved.release();
             if let Some(record) = recorded.take() {
-                let _ = self.stop_record(&record).await;
+                let _ = self.stop_record(&record, true).await;
             } else if let Some(pgid) = launched.get() {
                 let _ = signal_launcher(&*self.x, pgid, &marker, SIGKILL).await;
             }
@@ -1424,7 +1424,9 @@ impl BoxWindowsAndroidHost {
         Ok(booted)
     }
 
-    async fn stop_record(&self, record: &EmulatorRecord) -> rt::Result<()> {
+    /// `held`: `record` is one of `emulators`. A record read from the state file is another object in TS, so one
+    /// held under its serial stays until the next prepare finds its process gone.
+    async fn stop_record(&self, record: &EmulatorRecord, held: bool) -> rt::Result<()> {
         let layout = self.layout()?;
         let serial = &record.serial;
         let how = stop_emulator(StopEmulatorDeps {
@@ -1443,7 +1445,7 @@ impl BoxWindowsAndroidHost {
         if how == EmulatorStop::Sigkill {
             self.warn(format!("{serial} on {} needed a forced stop", self.id));
         }
-        if self.emulators.borrow().get(serial).is_some_and(|current| current.pid == record.pid) {
+        if held && self.emulators.borrow().get(serial).is_some_and(|current| current.pid == record.pid) {
             self.emulators.borrow_mut().shift_remove(serial);
         }
         let watched = self.viewers.borrow_mut().shift_remove(serial);

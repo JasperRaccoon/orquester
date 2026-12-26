@@ -345,6 +345,23 @@ async fn reattaches_after_a_restart() {
     assert!(wait_for_exit(keep_pid, 5_000, None, None).await.unwrap());
 }
 
+/// Not in the TS suite: a prepare of the host that booted it stops an emulator no lease holds; its record goes with the next prepare.
+#[rt::test]
+async fn a_reaped_emulator_stays_listed_until_the_next_prepare() {
+    let h = harness(FakeLinuxBoxOptions::default(), json!({})).await;
+    let host = h.make(DeviceHostKind::Box);
+    h.prepare(&host).await.unwrap();
+    let booted = h.boot(&host, "ended").await;
+    let pid = h.pid_of(&booted.device_id).await;
+    h.leases.borrow_mut().clear();
+    h.prepare(&host).await.unwrap();
+    assert!(wait_for_exit(pid, 5_000, None, None).await.unwrap(), "the unheld emulator was stopped");
+    assert_eq!(host.capacity().used, 1);
+    h.prepare(&host).await.unwrap();
+    assert_eq!(host.capacity().used, 0);
+    host.teardown().await.unwrap();
+}
+
 /// fails at once without KVM (the box record's report or the probe), naming the reason
 #[rt::test]
 async fn fails_at_once_without_kvm() {
