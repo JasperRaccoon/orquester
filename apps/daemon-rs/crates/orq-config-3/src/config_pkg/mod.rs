@@ -67,3 +67,64 @@ pub use session_profiles::*;
 pub use tailnet::*;
 pub use tooling::*;
 pub use workflows::*;
+
+// The tests of the barrel's own records, and those of `orq-config-1`'s modules that need the path helpers here.
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+#[path = "accounts_schema_test.rs"]
+mod accounts_schema_test;
+#[cfg(test)]
+#[path = "agent_accounts_test.rs"]
+mod agent_accounts_test;
+#[cfg(test)]
+#[path = "agent_tools_test.rs"]
+mod agent_tools_test;
+#[cfg(test)]
+#[path = "auto_compact_test.rs"]
+mod auto_compact_test;
+#[cfg(test)]
+#[path = "chat_usage_limit_test.rs"]
+mod chat_usage_limit_test;
+#[cfg(test)]
+#[path = "continue_after_restart_test.rs"]
+mod continue_after_restart_test;
+#[cfg(test)]
+#[path = "desktops_config_test.rs"]
+mod desktops_config_test;
+#[cfg(test)]
+#[path = "devices_test.rs"]
+mod devices_test;
+#[cfg(test)]
+#[path = "idle_compaction_test.rs"]
+mod idle_compaction_test;
+#[cfg(test)]
+#[path = "index_test.rs"]
+mod index_test;
+#[cfg(test)]
+#[path = "lineage_test.rs"]
+mod lineage_test;
+#[cfg(test)]
+#[path = "plugins_config_test.rs"]
+mod plugins_config_test;
+#[cfg(test)]
+#[path = "saved_prompts_config_test.rs"]
+mod saved_prompts_config_test;
+#[cfg(test)]
+#[path = "secret_files_test.rs"]
+mod secret_files_test;
+#[cfg(test)]
+#[path = "session_profiles_test.rs"]
+mod session_profiles_test;
+#[cfg(test)]
+#[path = "subagent_cache_ttl_test.rs"]
+mod subagent_cache_ttl_test;
+#[cfg(test)]
+#[path = "usage_history_test.rs"]
+mod usage_history_test;
+#[cfg(test)]
+#[path = "usage_prefs_migrate_test.rs"]
+mod usage_prefs_migrate_test;
+#[cfg(test)]
+#[path = "usage_pricing_test.rs"]
+mod usage_pricing_test;
