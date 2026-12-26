@@ -97,6 +97,62 @@ fn find_range(out: &mut String, from: u32, to: u32) {
 const WORD: &str = r"\w\u017f\u212a";
 const NOT_WORD: &str = r"\u0000-\u002f\u003a-\u0040\u005b-\u005e\u0060\u007b-\u017e\u0180-\u2129\u212b-\u{10ffff}";
 
+/// `\p{Extended_Pictographic}` of Unicode 17, Node 24's. The engine's own table is an older version's, which also has the
+/// stars, chess pieces, notes and other symbols that never became emoji.
+const PICTOGRAPHIC: &[(u32, u32)] = &[
+    (0xA9, 0xA9), (0xAE, 0xAE), (0x203C, 0x203C), (0x2049, 0x2049), (0x2122, 0x2122), (0x2139, 0x2139),
+    (0x2194, 0x2199), (0x21A9, 0x21AA), (0x231A, 0x231B), (0x2328, 0x2328), (0x23CF, 0x23CF), (0x23E9, 0x23F3),
+    (0x23F8, 0x23FA), (0x24C2, 0x24C2), (0x25AA, 0x25AB), (0x25B6, 0x25B6), (0x25C0, 0x25C0), (0x25FB, 0x25FE),
+    (0x2600, 0x2604), (0x260E, 0x260E), (0x2611, 0x2611), (0x2614, 0x2615), (0x2618, 0x2618), (0x261D, 0x261D),
+    (0x2620, 0x2620), (0x2622, 0x2623), (0x2626, 0x2626), (0x262A, 0x262A), (0x262E, 0x262F), (0x2638, 0x263A),
+    (0x2640, 0x2640), (0x2642, 0x2642), (0x2648, 0x2653), (0x265F, 0x2660), (0x2663, 0x2663), (0x2665, 0x2666),
+    (0x2668, 0x2668), (0x267B, 0x267B), (0x267E, 0x267F), (0x2692, 0x2697), (0x2699, 0x2699), (0x269B, 0x269C),
+    (0x26A0, 0x26A1), (0x26A7, 0x26A7), (0x26AA, 0x26AB), (0x26B0, 0x26B1), (0x26BD, 0x26BE), (0x26C4, 0x26C5),
+    (0x26C8, 0x26C8), (0x26CE, 0x26CF), (0x26D1, 0x26D1), (0x26D3, 0x26D4), (0x26E9, 0x26EA), (0x26F0, 0x26F5),
+    (0x26F7, 0x26FA), (0x26FD, 0x26FD), (0x2702, 0x2702), (0x2705, 0x2705), (0x2708, 0x270D), (0x270F, 0x270F),
+    (0x2712, 0x2712), (0x2714, 0x2714), (0x2716, 0x2716), (0x271D, 0x271D), (0x2721, 0x2721), (0x2728, 0x2728),
+    (0x2733, 0x2734), (0x2744, 0x2744), (0x2747, 0x2747), (0x274C, 0x274C), (0x274E, 0x274E), (0x2753, 0x2755),
+    (0x2757, 0x2757), (0x2763, 0x2764), (0x2795, 0x2797), (0x27A1, 0x27A1), (0x27B0, 0x27B0), (0x27BF, 0x27BF),
+    (0x2934, 0x2935), (0x2B05, 0x2B07), (0x2B1B, 0x2B1C), (0x2B50, 0x2B50), (0x2B55, 0x2B55), (0x3030, 0x3030),
+    (0x303D, 0x303D), (0x3297, 0x3297), (0x3299, 0x3299), (0x1F004, 0x1F004), (0x1F02C, 0x1F02F), (0x1F094, 0x1F09F),
+    (0x1F0AF, 0x1F0B0), (0x1F0C0, 0x1F0C0), (0x1F0CF, 0x1F0D0), (0x1F0F6, 0x1F0FF), (0x1F170, 0x1F171),
+    (0x1F17E, 0x1F17F), (0x1F18E, 0x1F18E), (0x1F191, 0x1F19A), (0x1F1AE, 0x1F1E5), (0x1F201, 0x1F20F),
+    (0x1F21A, 0x1F21A), (0x1F22F, 0x1F22F), (0x1F232, 0x1F23A), (0x1F23C, 0x1F23F), (0x1F249, 0x1F25F),
+    (0x1F266, 0x1F321), (0x1F324, 0x1F393), (0x1F396, 0x1F397), (0x1F399, 0x1F39B), (0x1F39E, 0x1F3F0),
+    (0x1F3F3, 0x1F3F5), (0x1F3F7, 0x1F3FA), (0x1F400, 0x1F4FD), (0x1F4FF, 0x1F53D), (0x1F549, 0x1F54E),
+    (0x1F550, 0x1F567), (0x1F56F, 0x1F570), (0x1F573, 0x1F57A), (0x1F587, 0x1F587), (0x1F58A, 0x1F58D),
+    (0x1F590, 0x1F590), (0x1F595, 0x1F596), (0x1F5A4, 0x1F5A5), (0x1F5A8, 0x1F5A8), (0x1F5B1, 0x1F5B2),
+    (0x1F5BC, 0x1F5BC), (0x1F5C2, 0x1F5C4), (0x1F5D1, 0x1F5D3), (0x1F5DC, 0x1F5DE), (0x1F5E1, 0x1F5E1),
+    (0x1F5E3, 0x1F5E3), (0x1F5E8, 0x1F5E8), (0x1F5EF, 0x1F5EF), (0x1F5F3, 0x1F5F3), (0x1F5FA, 0x1F64F),
+    (0x1F680, 0x1F6C5), (0x1F6CB, 0x1F6D2), (0x1F6D5, 0x1F6E5), (0x1F6E9, 0x1F6E9), (0x1F6EB, 0x1F6F0),
+    (0x1F6F3, 0x1F6FF), (0x1F7DA, 0x1F7FF), (0x1F80C, 0x1F80F), (0x1F848, 0x1F84F), (0x1F85A, 0x1F85F),
+    (0x1F888, 0x1F88F), (0x1F8AE, 0x1F8AF), (0x1F8BC, 0x1F8BF), (0x1F8C2, 0x1F8CF), (0x1F8D9, 0x1F8FF),
+    (0x1F90C, 0x1F93A), (0x1F93C, 0x1F945), (0x1F947, 0x1F9FF), (0x1FA58, 0x1FA5F), (0x1FA6E, 0x1FAFF),
+    (0x1FC00, 0x1FFFD),
+];
+/// The members of `escape` as the insides of a class, when it is that property (or its complement).
+fn pictographic(escape: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut add = |from: u32, to: u32| {
+        spell(&mut out, from);
+        out.push('-');
+        spell(&mut out, to);
+    };
+    match escape {
+        r"\p{Extended_Pictographic}" | r"\p{ExtPict}" => PICTOGRAPHIC.iter().for_each(|(from, to)| add(*from, *to)),
+        r"\P{Extended_Pictographic}" | r"\P{ExtPict}" => {
+            let mut next = 0;
+            for (from, to) in PICTOGRAPHIC {
+                add(next, from - 1);
+                next = to + 1;
+            }
+            add(next, 0x10FFFF);
+        }
+        _ => return None,
+    }
+    Some(out)
+}
+
 /// Checks `pattern`; the error is V8's reason, the part after `Invalid regular expression: /…/: `.
 pub fn check(pattern: &str, flags: &str) -> R<Info> {
     let (sets, ignore_case) = (flags.contains('v'), flags.contains('i'));
@@ -574,7 +630,9 @@ impl Checker {
                 }
             }
             'p' | 'P' if self.unicode => {
-                self.property("Invalid property name")?;
+                if let Some(members) = self.property("Invalid property name")? {
+                    self.edit(start, format!("[{members}]"));
+                }
                 self.find_wider(ANY);
             }
             'k' if self.unicode || self.named => {
@@ -638,14 +696,15 @@ impl Checker {
         }
         n
     }
-    fn property(&mut self, wrong: &'static str) -> R<()> {
+    /// `\p{…}`; answers what stands for it in the engine's pattern, the insides of a class, when it is not itself.
+    fn property(&mut self, wrong: &'static str) -> R<Option<String>> {
         let end = self.c[self.at..].iter().position(|c| *c == ch('}')).ok_or(wrong)?;
         let text: String = self.c[self.at..=self.at + end].iter().filter_map(|c| char::from_u32(*c)).collect();
         if self.ahead(2) != Some(ch('{')) || regress::Regex::with_flags(&text, if self.sets { "v" } else { "u" }).is_err() {
             return Err(wrong);
         }
         self.at += end + 1;
-        Ok(())
+        Ok(pictographic(&text))
     }
     fn hex(&mut self, digits: usize) -> Option<u32> {
         let mut n = 0;
@@ -754,7 +813,10 @@ impl Checker {
             match from {
                 Atom::Set('w', ..) if ignore_case && unicode => out.push_str(WORD),
                 Atom::Set('W', ..) if ignore_case && unicode => out.push_str(NOT_WORD),
-                Atom::Set(_, start, end) => out.extend(pattern[start..end].iter().filter_map(|c| char::from_u32(*c))),
+                Atom::Set(_, start, end) => {
+                    let text: String = pattern[start..end].iter().filter_map(|c| char::from_u32(*c)).collect();
+                    out.push_str(&pictographic(&text).unwrap_or(text));
+                }
                 Atom::Unit(a) => {
                     spell(out, a);
                     if let Some(b) = to {
@@ -837,7 +899,13 @@ impl Checker {
                 self.at += 2;
                 Ok(Atom::Set(c, start, self.at))
             }
-            Some('p' | 'P') if self.unicode => self.property("Invalid property name in character class").map(|_| Atom::Set('p', start, self.at)),
+            Some('p' | 'P') if self.unicode => {
+                // With `i` the whole class is written anew, this member included.
+                if let (Some(members), false) = (self.property("Invalid property name in character class")?, self.ignore_case) {
+                    self.edit(start, members);
+                }
+                Ok(Atom::Set('p', start, self.at))
+            }
             _ => self.character(true).map(Atom::Unit),
         }
     }

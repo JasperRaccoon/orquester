@@ -139,6 +139,19 @@ fn regex_wide_character_loops_on_ascii_text() {
     assert!(!Regex::new(r"^\uFEFF+<", "").unwrap().test("<"));
 }
 
+/// Unicode 17 took the symbols that never became emoji out of `\p{Extended_Pictographic}`; answers of Node 24.
+#[test]
+fn regex_pictographic_is_unicode_17s() {
+    for (text, expected) in [("★", false), ("♪", false), ("☃", true), ("©", true), ("🦝", true), ("a", false)] {
+        for (pattern, flags) in [(r"^\p{Extended_Pictographic}$", "u"), (r"^[\p{ExtPict}_]$", "u"), (r"^[\p{ExtPict}_]$", "iu")] {
+            assert_eq!(Regex::new(pattern, flags).unwrap().test(text), expected, "/{pattern}/{flags} {text}");
+        }
+        for (pattern, flags) in [(r"^\P{ExtPict}$", "u"), (r"^[^\p{ExtPict}]$", "u"), (r"^[\P{ExtPict}]$", "iu")] {
+            assert_eq!(Regex::new(pattern, flags).unwrap().test(text), !expected, "/{pattern}/{flags} {text}");
+        }
+    }
+}
+
 #[test]
 fn regex_replacements() {
     let re = Regex::new("(?<k>a)(x)?", "g").unwrap();

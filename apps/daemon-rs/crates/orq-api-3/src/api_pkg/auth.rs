@@ -29,7 +29,7 @@ pub const AUTH_TOKEN_PREFIX: &str = "orq_";
 /// Whether `value` has the shape of a token the daemon mints (`orq_` + 32 random bytes as unpadded base64url). Shape only:
 /// whether it is live is the daemon's call. (TS takes `unknown`: no non-string is one.)
 pub fn is_auth_token_shape(value: &str) -> bool {
-    todo!()
+    rt::re!(r"^orq_[A-Za-z0-9_-]{43}$").test(value)
 }
 
 /// A device login or API token as the management routes list it. Never carries the token.
@@ -131,7 +131,9 @@ pub enum AuthLoginResponse {
 
 /// Whether `value` is an [`AuthSecondFactorChallenge`]: the factor is required, with a string `challenge` and `expiresAt`.
 pub fn is_second_factor_challenge(value: &Value) -> bool {
-    todo!()
+    value.get("secondFactorRequired") == Some(&Value::Bool(true))
+        && value.get("challenge").is_some_and(Value::is_string)
+        && value.get("expiresAt").is_some_and(Value::is_string)
 }
 
 /// POST `auth_routes::SECOND_FACTOR_LOGIN`: public, throttled.

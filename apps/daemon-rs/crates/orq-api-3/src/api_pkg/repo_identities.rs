@@ -8,7 +8,7 @@
 //!
 //! A repo is known by its `repoKey`: `ProjectSummary.repoKey`, the daemon's canonical lowercased `host/owner/repo` of a
 //! checkout's `origin` remote. Only remote-backed repos have one; a local-only repo has no identity.
-use rt::string_enum;
+use rt::{str16, string_enum};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -208,22 +208,54 @@ pub enum RepoIdentityChangedPayload {
 /// [`REPO_KEY_MAX`] chars, never a filesystem path, never `..`. (TS takes `unknown`: pass `""` for a non-string, it answers
 /// the same.)
 pub fn repo_key_problem(repo_key: &str) -> Option<String> {
-    todo!()
+    if repo_key.is_empty() {
+        return Some("The repo key is empty.".into());
+    }
+    if str16::len(repo_key) > REPO_KEY_MAX {
+        return Some("The repo key is too long.".into());
+    }
+    if rt::re!(r"[\s\u0000-\u001f\u007f]").test(repo_key) {
+        return Some("The repo key may not contain whitespace or control characters.".into());
+    }
+    if repo_key != repo_key.to_lowercase() {
+        return Some("The repo key must be lowercase.".into());
+    }
+    if rt::re!(r"^[/\\]|^[a-z]:", "i").test(repo_key) || repo_key.contains('\\') {
+        return Some("The repo key may not be a path.".into());
+    }
+    let segments: Vec<&str> = repo_key.split('/').collect();
+    if segments.len() < 3 || segments.iter().any(|s| matches!(*s, "" | "." | "..")) {
+        return Some("The repo key must look like host/owner/repo.".into());
+    }
+    None
 }
 
 /// The label as stored: trimmed; `None` when blank (clear it). See [`repo_label_problem`].
 pub fn normalize_repo_label(label: Option<&str>) -> Option<String> {
-    todo!()
+    let trimmed = str16::trim(label.unwrap_or(""));
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 /// Why a normalized label cannot be stored, or `None` when it can.
 pub fn repo_label_problem(label: &str) -> Option<String> {
-    todo!()
+    if str16::len(label) > REPO_LABEL_MAX {
+        return Some(format!("A label is at most {REPO_LABEL_MAX} characters."));
+    }
+    if rt::re!(r"[\u0000-\u001f\u007f]").test(label) {
+        return Some("A label may not contain control characters.".into());
+    }
+    None
 }
 
 /// True when `value` (already trimmed) is exactly one emoji grapheme of bounded size.
 pub fn is_single_emoji(value: &str) -> bool {
-    todo!()
+    if value.is_empty() || value.len() > REPO_EMOJI_MAX_BYTES {
+        return false;
+    }
+    if !rt::re!(r"\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3", "u").test(value) {
+        return false;
+    }
+    rt::intl::graphemes(value).take(2).count() == 1
 }
 
 /// Whether an unknown value is a [`RepoIconUploadType`] ([`RepoIconUploadType::from_name`] gives it).
@@ -235,3 +267,7 @@ pub fn is_repo_icon_upload_type(value: &Value) -> bool {
 pub fn is_repo_icon_stored_type(value: &Value) -> bool {
     value.as_str().and_then(RepoIconStoredType::from_name).is_some()
 }
+
+#[cfg(test)]
+#[path = "repo_identities_test.rs"]
+mod repo_identities_test;

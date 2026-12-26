@@ -9,7 +9,7 @@
 //! Nothing here ever carries secret CONTENT: paths, opaque version ids, timestamps, states and key-name compares only. The
 //! vault lives on the daemon (`<appdir>/daemon/secret-files/`).
 use indexmap::IndexMap;
-use rt::string_enum;
+use rt::{str16, string_enum};
 use serde::{Deserialize, Serialize};
 
 // Limits (enforced by the daemon; the UI mirrors them)
@@ -496,7 +496,28 @@ pub enum SecretFilesChangedPayload {
 /// [`SECRET_FILE_PATH_MAX`]. (Symlinks and containment are checked on disk by the daemon. TS takes `unknown`: pass `""` for a
 /// non-string, it answers the same.)
 pub fn secret_file_path_problem(path: &str) -> Option<&'static str> {
-    todo!()
+    if path.is_empty() {
+        return Some("The path is empty.");
+    }
+    if str16::len(path) > SECRET_FILE_PATH_MAX {
+        return Some("The path is too long.");
+    }
+    if rt::re!(r"[\u0000-\u001f\u007f]").test(path) {
+        return Some("The path may not contain control characters.");
+    }
+    if path.contains('\\') {
+        return Some("Use / to separate folders.");
+    }
+    if path.starts_with('/') || rt::re!(r"^[a-z]:", "i").test(path) {
+        return Some("The path must be relative to the project folder.");
+    }
+    if path.split('/').any(|segment| matches!(segment, "" | "." | "..")) {
+        return Some("The path may not contain empty, '.' or '..' parts.");
+    }
+    if path.split('/').any(|segment| segment.to_lowercase() == ".git") {
+        return Some("Files inside .git can't be managed.");
+    }
+    None
 }
 
 /// Folders agent tools keep their own checkouts and state in — Claude Code's `.claude/worktrees/…` (including leftovers whose
@@ -506,10 +527,17 @@ pub const SECRET_FILE_TOOL_FOLDERS: &[&str] = &[".claude", ".codex", ".cursor", 
 
 /// Whether `path` (a valid managed-file path) sits inside one of [`SECRET_FILE_TOOL_FOLDERS`], at any depth.
 pub fn is_in_secret_file_tool_folder(path: &str) -> bool {
-    todo!()
+    let Some((folders, _name)) = path.rsplit_once('/') else { return false };
+    folders.split('/').any(|folder| SECRET_FILE_TOOL_FOLDERS.contains(&folder.to_lowercase().as_str()))
 }
 
 /// Whether a file NAME (last path segment) is a conventional secret file: `.env` or `.env.*`, not a template.
 pub fn is_conventional_secret_file_name(name: &str) -> bool {
-    todo!()
+    if name != ".env" && !name.starts_with(".env.") {
+        return false;
+    }
+    if name == ".env." {
+        return false;
+    }
+    !SECRET_FILE_TEMPLATE_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
 }

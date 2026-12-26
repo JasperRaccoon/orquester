@@ -11,13 +11,16 @@
 //! - Routes: [`device_routes`]; the hub proxy under `/api/devices/hosts/:hostId/hub/*` and the WebSocket relay under
 //!   [`DEVICE_WS_PREFIXES`]. Bus: [`DEVICES_CHANNEL`].
 //! - Persisted shapes and the settings defaults live in the config package's `devices`.
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use orq_api_1::api_pkg::agent_chat::session_tools::{session_tool_name_of_data, session_tool_references};
 use orq_api_2::api_pkg::machines::MachineProblem;
-use orq_config_3::config_pkg::devices::{DEFAULT_ANDROID_DEVICE_PROFILE_IDS, DEFAULT_IOS_DEVICE_PROFILE_IDS};
-use rt::string_enum;
+use orq_config_3::config_pkg::devices::{
+    DEFAULT_ANDROID_DEVICE_PROFILE_IDS, DEFAULT_IOS_DEVICE_PROFILE_IDS, DEVICES_VPHONE_HOST_KEY, DEVICES_VPHONE_HOSTS_MAX, DevicesSettingsLimit,
+    DevicesSettingsLimits, is_vphone_source,
+};
+use rt::{Regex, json, num, str16, string_enum};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::sync::LazyLock;
 
 pub use orq_config_3::config_pkg::devices::{
@@ -92,7 +95,8 @@ pub const ANDROID_ABIS: &[AndroidAbi] = AndroidAbi::ALL;
 
 /// The ABI an `sdkmanager` system image id ends with (`…;google_apis;arm64-v8a`); null for another id.
 pub fn android_image_abi(system_image: &str) -> Option<AndroidAbi> {
-    todo!()
+    let abi = system_image.rsplit(';').next()?;
+    AndroidAbi::from_name(abi)
 }
 
 /// The system image of a profile for a host of `abi`: the same API level and tag with that ABI
@@ -100,7 +104,11 @@ pub fn android_image_abi(system_image: &str) -> Option<AndroidAbi> {
 /// ([`DeviceProfile::system_image`]; `None`: [`ANDROID_SYSTEM_IMAGE`]). The image id is part of an AVD's and golden snapshot's
 /// identity, so x86_64 and arm64 artifacts never mix.
 pub fn android_system_image_for(system_image: Option<&str>, abi: AndroidAbi) -> String {
-    todo!()
+    let image = system_image.unwrap_or(ANDROID_SYSTEM_IMAGE);
+    match image.rsplit_once(';') {
+        Some((base, _)) if android_image_abi(image).is_some() => format!("{base};{abi}"),
+        _ => image.to_owned(),
+    }
 }
 
 /// A device model the owner or an agent can ask for. Hints for the hosts: an Android profile names the `avdmanager --device`
@@ -379,7 +387,7 @@ pub struct DeviceHostSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pool: Option<DeviceHostPoolInfo>,
     /// Phase 3: a research host (vphone-cli VMs running real iOS). Never chosen for a lease unless the request names it; the picker
-    /// and Settings show [`notice`] beside it.
+    /// and Settings show `notice` beside it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub research: Option<bool>,
     /// What the owner must know before using it ([`VPHONE_RESEARCH_NOTICE`] on a vphone host).
@@ -736,7 +744,41 @@ impl DeviceActionInput {
 
 /// `None` when the input has what its action needs, else a message written for the agent.
 pub fn validate_device_action_input(input: &DeviceActionInput) -> Option<String> {
-    todo!()
+    use DeviceActionKind as Kind;
+    let point = input.x.is_some() || input.y.is_some();
+    let has_point = input.x.is_some() && input.y.is_some();
+    let action = input.action;
+    let problem = match action {
+        Kind::Tap | Kind::LongPress => {
+            if input.ref_.is_none() && !has_point {
+                return Some(format!("{action} needs `ref` (from a snapshot) or both `x` and `y`."));
+            }
+            if input.ref_.is_some() && point {
+                return Some(format!("{action} takes `ref` or `x`/`y`, not both."));
+            }
+            return None;
+        }
+        Kind::Fill => (input.ref_.is_none() || input.text.is_none()).then_some("fill needs `ref` and `text`."),
+        Kind::Type => input.text.is_none().then_some("type needs `text`."),
+        Kind::Press => {
+            return input.key.is_none().then(|| format!("press needs `key`: {}.", join(DEVICE_PRESS_KEYS)));
+        }
+        Kind::Swipe => (input.direction.is_none() && (input.from.is_none() || input.to.is_none()))
+            .then_some("swipe needs `direction`, or `from` and `to`."),
+        Kind::Scroll => input.direction.is_none().then_some("scroll needs `direction`."),
+        Kind::OpenApp | Kind::CloseApp => {
+            return input.app.is_none().then(|| format!("{action} needs `app` (bundle id or package name)."));
+        }
+        Kind::OpenUrl => input.url.is_none().then_some("open_url needs `url`."),
+        Kind::Rotate => input.orientation.is_none().then_some("rotate needs `orientation`: portrait or landscape."),
+        Kind::Appearance => input.appearance.is_none().then_some("appearance needs `appearance`: light or dark."),
+        Kind::Location => (input.lat.is_none() || input.lon.is_none()).then_some("location needs `lat` and `lon`."),
+        Kind::Permissions => (input.app.is_none() || input.permission.is_none() || input.grant.is_none())
+            .then_some("permissions needs `app`, `permission` and `grant`."),
+        Kind::Wait => (input.text.is_none() && input.ref_.is_none()).then_some("wait needs `text` or `ref` to wait for."),
+        Kind::Snapshot | Kind::Screenshot | Kind::Logs => None,
+    };
+    problem.map(Into::into)
 }
 
 string_enum! {
@@ -1495,44 +1537,317 @@ pub struct DeviceSetupEventPayload {
 /// (`undefined`) as `Value::Null`: they treat both the same.
 pub type DeviceParseResult<T> = Result<T, String>;
 
+/// `<id>, <id>`, as a message lists the values it takes.
+fn join<T: std::fmt::Display>(values: &[T]) -> String {
+    values.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+}
+
+fn platform_of(value: Option<&Value>) -> Option<DevicePlatform> {
+    value?.as_str().and_then(DevicePlatform::from_name)
+}
+
+fn id_pattern() -> &'static Regex {
+    rt::re!(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$")
+}
+
+fn optional_string(record: &Map<String, Value>, key: &str, pattern: &Regex) -> DeviceParseResult<Option<String>> {
+    match record.get(key) {
+        None => Ok(None),
+        Some(Value::String(value)) if pattern.test(value) => Ok(Some(value.clone())),
+        Some(_) => Err(format!("`{key}` is not valid.")),
+    }
+}
+
 /// The body of POST `device_routes::LEASES`.
 pub fn parse_device_open_request(value: &Value) -> DeviceParseResult<DeviceOpenRequest> {
-    todo!()
+    let Some(value) = json::record(Some(value)) else { return Err("The body must be a JSON object.".into()) };
+    let Some(thread_id) = value.get("threadId").and_then(Value::as_str).filter(|id| !id.is_empty() && str16::len(id) <= 200) else {
+        return Err("`threadId` is required.".into());
+    };
+    let Some(platform) = platform_of(value.get("platform")) else { return Err("`platform` must be ios or android.".into()) };
+    let profile = optional_string(value, "profile", rt::re!(r"^[a-z0-9][a-z0-9-]{0,63}$"))?;
+    if let Some(profile) = &profile
+        && device_profile(profile).is_none_or(|known| known.platform != platform)
+    {
+        return Err(format!("`profile` {profile} is not a {platform} profile."));
+    }
+    let host_id = optional_string(value, "hostId", id_pattern())?;
+    let device_id = optional_string(value, "deviceId", id_pattern())?;
+    if device_id.is_some() && host_id.is_none() {
+        return Err("`deviceId` needs `hostId`.".into());
+    }
+    let app = optional_string(value, "app", rt::re!(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}$"))?;
+    let fresh = match value.get("fresh") {
+        None => None,
+        Some(Value::Bool(fresh)) => Some(*fresh),
+        Some(_) => return Err("`fresh` must be a boolean.".into()),
+    };
+    Ok(DeviceOpenRequest { thread_id: thread_id.to_owned(), platform, profile, device_id, host_id, app, fresh })
 }
 
 /// The body of PUT `device_routes::host_drain`.
 pub fn parse_device_host_drain_request(value: &Value) -> DeviceParseResult<DeviceHostDrainRequest> {
-    todo!()
+    match value.get("draining") {
+        Some(Value::Bool(draining)) => Ok(DeviceHostDrainRequest { draining: *draining }),
+        _ => Err("`draining` must be true or false.".into()),
+    }
 }
 
 /// The body of POST `device_routes::CACHE_WARM`.
 pub fn parse_device_cache_warm_request(value: &Value) -> DeviceParseResult<DeviceCacheWarmRequest> {
-    todo!()
+    match platform_of(value.get("platform")) {
+        Some(platform) => Ok(DeviceCacheWarmRequest { platform }),
+        None => Err("`platform` must be ios or android.".into()),
+    }
 }
 
 /// The body of PUT `device_routes::controller`.
 pub fn parse_device_controller_request(value: &Value) -> DeviceParseResult<DeviceControllerRequest> {
-    todo!()
+    match value.get("controller").and_then(Value::as_str).and_then(DeviceController::from_name) {
+        Some(controller) => Ok(DeviceControllerRequest { controller }),
+        None => Err("`controller` must be agent or user.".into()),
+    }
 }
 
 /// The body of POST `device_routes::stream_ticket`.
 pub fn parse_device_stream_ticket_request(value: &Value) -> DeviceParseResult<DeviceStreamTicketRequest> {
-    todo!()
+    let Some(device_id) = value.get("deviceId").and_then(Value::as_str).filter(|id| !id.is_empty() && str16::len(id) <= 200) else {
+        return Err("`deviceId` must name the device.".into());
+    };
+    let client = match value.get("client") {
+        None => None,
+        Some(client) => match client.as_str().and_then(DeviceStreamClient::from_name) {
+            Some(client) => Some(client),
+            None => return Err("`client` must be desktop or browser.".into()),
+        },
+    };
+    Ok(DeviceStreamTicketRequest { device_id: device_id.to_owned(), client })
 }
 
 /// The body of POST `device_routes::user_action`.
 pub fn parse_device_user_action_request(value: &Value) -> DeviceParseResult<DeviceUserActionRequest> {
-    todo!()
+    let Some(value) = json::record(Some(value)) else { return Err("The body must be a JSON object.".into()) };
+    let text = |key: &str| value.get(key).and_then(Value::as_str);
+    match text("kind").and_then(DeviceUserActionKind::from_name) {
+        Some(DeviceUserActionKind::Rotate) => match text("orientation").and_then(DeviceOrientation::from_name) {
+            Some(orientation) => Ok(DeviceUserActionRequest::Rotate { orientation }),
+            None => Err("`orientation` must be portrait or landscape.".into()),
+        },
+        Some(DeviceUserActionKind::Appearance) => match text("appearance").and_then(DeviceAppearance::from_name) {
+            Some(appearance) => Ok(DeviceUserActionRequest::Appearance { appearance }),
+            None => Err("`appearance` must be light or dark.".into()),
+        },
+        Some(DeviceUserActionKind::RestartApp) => Ok(DeviceUserActionRequest::RestartApp),
+        Some(DeviceUserActionKind::PowerOff) => Ok(DeviceUserActionRequest::PowerOff),
+        None => Err(format!("`kind` must be one of {}.", join(DEVICE_USER_ACTION_KINDS))),
+    }
 }
 
 /// The body of POST `device_routes::setup` (an empty body, `Value::Null`, runs every fix).
 pub fn parse_device_setup_request(value: &Value) -> DeviceParseResult<DeviceSetupRequest> {
-    todo!()
+    if value.is_null() {
+        return Ok(DeviceSetupRequest::default());
+    }
+    let Some(value) = json::record(Some(value)) else { return Err("The body must be a JSON object.".into()) };
+    let host_id = optional_string(value, "hostId", id_pattern())?;
+    let Some(actions) = value.get("actions") else { return Ok(DeviceSetupRequest { actions: None, host_id }) };
+    let ids: Option<IndexSet<String>> = actions.as_array().filter(|actions| actions.len() <= 64).and_then(|actions| {
+        let id = |id: &Value| id.as_str().filter(|id| rt::re!(r"^[a-z0-9][a-z0-9:._-]{0,127}$").test(id)).map(str::to_owned);
+        actions.iter().map(id).collect()
+    });
+    match ids {
+        Some(ids) => Ok(DeviceSetupRequest { actions: Some(ids.into_iter().collect()), host_id }),
+        None => Err("`actions` must be a list of setup action ids.".into()),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FieldRule {
+    Boolean,
+    Int(DevicesSettingsLimit),
+    Number(DevicesSettingsLimit),
+    Text,
+    NullableText,
+    Profiles(DevicePlatform),
+    Placement,
+}
+type FieldRules = &'static [(&'static str, FieldRule)];
+
+const L: DevicesSettingsLimits = DEVICES_SETTINGS_LIMITS;
+const ANDROID_RULES: FieldRules = &[
+    ("enabled", FieldRule::Boolean),
+    ("maxLocalDevices", FieldRule::Int(L.max_local_devices)),
+    ("profiles", FieldRule::Profiles(DevicePlatform::Android)),
+];
+const IOS_RULES: FieldRules = &[
+    ("enabled", FieldRule::Boolean),
+    ("provider", FieldRule::Text),
+    ("size", FieldRule::Text),
+    ("lifetimeMinutes", FieldRule::Int(L.lifetime_minutes)),
+    ("idleTeardownMinutes", FieldRule::Int(L.idle_teardown_minutes)),
+    ("maxSimulatorsPerHost", FieldRule::Int(L.max_simulators_per_host)),
+    ("rentWithoutAsking", FieldRule::Boolean),
+    ("monthlyCapUsd", FieldRule::Number(L.monthly_cap_usd)),
+    ("profiles", FieldRule::Profiles(DevicePlatform::Ios)),
+];
+const AGENTS_RULES: FieldRules = &[("enabled", FieldRule::Boolean), ("followAgentDevices", FieldRule::Boolean)];
+const POOL_RULES: FieldRules = &[
+    ("placement", FieldRule::Placement),
+    ("provider", FieldRule::NullableText),
+    ("androidSize", FieldRule::NullableText),
+    ("iosSize", FieldRule::NullableText),
+    ("androidLifetimeMinutes", FieldRule::Int(L.lifetime_minutes)),
+    ("maxHosts", FieldRule::Int(L.max_hosts)),
+    ("maxHourlyUsd", FieldRule::Number(L.max_hourly_usd)),
+    ("idleTeardownMinutes", FieldRule::Int(L.idle_teardown_minutes)),
+    ("capacityWaitSeconds", FieldRule::Int(L.capacity_wait_seconds)),
+    ("rentWithoutAsking", FieldRule::Boolean),
+    ("monthlyCapUsd", FieldRule::Number(L.monthly_cap_usd)),
+];
+const TOP_RULES: FieldRules =
+    &[("leaseIdleMinutes", FieldRule::Int(L.lease_idle_minutes)), ("maxLeasesPerChat", FieldRule::Int(L.max_leases_per_chat))];
+
+fn settings_rules(section: &str) -> Option<FieldRules> {
+    match section {
+        "android" => Some(ANDROID_RULES),
+        "ios" => Some(IOS_RULES),
+        "agents" => Some(AGENTS_RULES),
+        "pool" => Some(POOL_RULES),
+        _ => None,
+    }
+}
+
+fn rule_of(rules: FieldRules, field: &str) -> Option<FieldRule> {
+    rules.iter().find(|(name, _)| *name == field).map(|(_, rule)| *rule)
+}
+
+/// `Err` when `value` breaks `rule`: the message for the caller.
+fn check_field(rule: FieldRule, value: &Value, path: &str) -> DeviceParseResult<()> {
+    let text = || value.as_str().is_some_and(|text| !str16::trim(text).is_empty() && str16::len(text) <= 200);
+    let (ok, needs) = match rule {
+        FieldRule::Boolean => (value.is_boolean(), "must be true or false."),
+        FieldRule::Int(limit) | FieldRule::Number(limit) => {
+            let whole = matches!(rule, FieldRule::Int(_));
+            let Some(number) = json::num(value).filter(|n| n.is_finite() && (!whole || num::is_integer(*n))) else {
+                return Err(format!("`{path}` must be {}.", if whole { "a whole number" } else { "a number" }));
+            };
+            if number < limit.min as f64 || number > limit.max as f64 {
+                return Err(format!("`{path}` must be between {} and {}.", limit.min, limit.max));
+            }
+            return Ok(());
+        }
+        FieldRule::Text => (text(), "must be a non-empty string."),
+        FieldRule::NullableText => (value.is_null() || text(), "must be a string or null."),
+        FieldRule::Placement => {
+            let modes = DEVICE_PLACEMENT_MODES.iter().map(|mode| mode.as_str()).collect::<Vec<_>>();
+            if value.as_str().is_some_and(|mode| modes.contains(&mode)) {
+                return Ok(());
+            }
+            return Err(format!("`{path}` must be one of {}.", modes.join(", ")));
+        }
+        FieldRule::Profiles(platform) => {
+            let Some(ids) = value.as_array().filter(|ids| ids.len() <= 64) else {
+                return Err(format!("`{path}` must be a list of profile ids."));
+            };
+            for id in ids {
+                if id.as_str().and_then(device_profile).is_none_or(|profile| profile.platform != platform) {
+                    return Err(format!("`{path}`: {} is not a {platform} profile.", json::string(id)));
+                }
+            }
+            return Ok(());
+        }
+    };
+    if ok { Ok(()) } else { Err(format!("`{path}` {needs}")) }
+}
+
+/// `research` of a settings patch: `{vphoneHosts: {<boxId>: {enabled?, iphoneSource?, cloudosSource?} | null}}`.
+fn parse_research_patch(value: &Value) -> DeviceParseResult<Value> {
+    let Some(value) = json::record(Some(value)) else { return Err("`research` must be an object.".into()) };
+    let mut out = Map::new();
+    for (field, entry) in value {
+        if field != "vphoneHosts" {
+            return Err(format!("Unknown setting `research.{field}`."));
+        }
+        let Some(entry) = json::record(Some(entry)).filter(|entry| entry.len() <= DEVICES_VPHONE_HOSTS_MAX) else {
+            return Err("`research.vphoneHosts` must be an object keyed by machine id.".into());
+        };
+        let mut hosts = Map::new();
+        for (box_id, host) in entry {
+            let path = format!("research.vphoneHosts.{box_id}");
+            if !DEVICES_VPHONE_HOST_KEY.test(box_id) {
+                return Err(format!("`{path}`: not a machine id."));
+            }
+            if host.is_null() {
+                hosts.insert(box_id.clone(), Value::Null);
+                continue;
+            }
+            let Some(host) = json::record(Some(host)) else { return Err(format!("`{path}` must be an object or null.")) };
+            let mut parsed = Map::new();
+            for (name, field_value) in host {
+                let kept = match name.as_str() {
+                    "enabled" => {
+                        if !field_value.is_boolean() {
+                            return Err(format!("`{path}.enabled` must be true or false."));
+                        }
+                        field_value.clone()
+                    }
+                    "iphoneSource" | "cloudosSource" => match field_value {
+                        Value::Null => Value::Null,
+                        Value::String(source) if is_vphone_source(str16::trim(source)) => str16::trim(source).into(),
+                        _ => return Err(format!("`{path}.{name}` must be an absolute path on the Mac or an https:// URL, or null.")),
+                    },
+                    _ => return Err(format!("Unknown setting `{path}.{name}`.")),
+                };
+                parsed.insert(name.clone(), kept);
+            }
+            hosts.insert(box_id.clone(), Value::Object(parsed));
+        }
+        out.insert(field.clone(), Value::Object(hosts));
+    }
+    Ok(Value::Object(out))
 }
 
 /// The body of PUT `device_routes::SETTINGS`: every named field checked; unknown fields refused.
 pub fn parse_devices_settings_patch(value: &Value) -> DeviceParseResult<DevicesSettingsPatch> {
-    todo!()
+    let Some(value) = json::record(Some(value)) else { return Err("The body must be a JSON object.".into()) };
+    let mut patch = Map::new();
+    for (key, entry) in value {
+        if key == "research" {
+            patch.insert(key.clone(), parse_research_patch(entry)?);
+            continue;
+        }
+        if let Some(top) = rule_of(TOP_RULES, key) {
+            check_field(top, entry, key)?;
+            patch.insert(key.clone(), entry.clone());
+            continue;
+        }
+        let Some(rules) = settings_rules(key) else { return Err(format!("Unknown setting `{key}`.")) };
+        let Some(entry) = json::record(Some(entry)) else { return Err(format!("`{key}` must be an object.")) };
+        let mut section = Map::new();
+        for (field, field_value) in entry {
+            if key == "pool" && field == "minWarmHosts" {
+                let Some(hosts) = json::record(Some(field_value)) else { return Err("`pool.minWarmHosts` must be an object.".into()) };
+                for (platform, count) in hosts {
+                    if DevicePlatform::from_name(platform).is_none() {
+                        return Err(format!("Unknown setting `pool.minWarmHosts.{platform}`."));
+                    }
+                    check_field(FieldRule::Int(L.min_warm_hosts), count, &format!("pool.minWarmHosts.{platform}"))?;
+                }
+                section.insert(field.clone(), field_value.clone());
+                continue;
+            }
+            let Some(rule) = rule_of(rules, field) else { return Err(format!("Unknown setting `{key}.{field}`.")) };
+            check_field(rule, field_value, &format!("{key}.{field}"))?;
+            let kept = match (rule, field_value) {
+                (FieldRule::Profiles(_), Value::Array(ids)) => ids.iter().cloned().collect::<IndexSet<Value>>().into_iter().collect(),
+                _ => field_value.clone(),
+            };
+            section.insert(field.clone(), kept);
+        }
+        patch.insert(key.clone(), Value::Object(section));
+    }
+    // Every field was checked against its rule, so the patch always reads.
+    json::from_value(Value::Object(patch)).map_err(|error| error.message().to_owned())
 }
 
 // The `deviceRef` session-tool reference (a chat row's "Show device" and screenshot thumbnail)
@@ -1562,10 +1877,35 @@ pub struct DeviceToolReference {
 
 /// `value` as a reference, or `None` when it is not one (it came through a provider: never trusted as is).
 pub fn read_device_tool_reference(value: &Value) -> Option<DeviceToolReference> {
-    todo!()
+    let value = json::record(Some(value))?;
+    let text = |key: &str| value.get(key).and_then(Value::as_str);
+    let ref_part = rt::re!(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,299}$");
+    let device = text("device").filter(|device| ref_part.test(device))?;
+    Some(DeviceToolReference {
+        device: device.to_owned(),
+        lease_id: text("leaseId").filter(|id| ref_part.test(id)).map(Into::into),
+        screenshot_id: text("screenshotId").filter(|id| rt::re!(r"^[A-Za-z0-9_-]{1,64}$").test(id)).map(Into::into),
+        name: one_line(text("name"), DEVICE_REF_NAME_MAX),
+        action: text("action").and_then(DeviceActionKind::from_name),
+        summary: one_line(text("summary"), DEVICE_REF_SUMMARY_MAX),
+    })
+}
+
+const DEVICE_REF_NAME_MAX: usize = 120;
+const DEVICE_REF_SUMMARY_MAX: usize = 200;
+
+/// A short one-line text a provider relayed, or `None` (control characters or line breaks: refused).
+fn one_line(value: Option<&str>, max: usize) -> Option<String> {
+    let value = value?;
+    if rt::re!(r"[\u0000-\u001f\u007f\u2028\u2029]").test(value) {
+        return None;
+    }
+    let text = str16::trim(value);
+    (!text.is_empty() && str16::len(text) <= max).then(|| text.to_owned())
 }
 
 /// The device a session-tool row links to, or `None` (only rows the host marked as its own session tool's).
 pub fn device_tool_reference_of_activity_data(data: &Value) -> Option<DeviceToolReference> {
-    todo!()
+    session_tool_name_of_data(data)?;
+    read_device_tool_reference(session_tool_references(data.as_object()?, &[DEVICE_TOOL_REFERENCE_KEY])?.get(DEVICE_TOOL_REFERENCE_KEY)?)
 }

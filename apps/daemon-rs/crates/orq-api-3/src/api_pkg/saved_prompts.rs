@@ -13,7 +13,7 @@
 //! `useCount` + 1): an Insert or a Send happened.
 use indexmap::IndexMap;
 use orq_config_3::config_pkg::{SavedPromptCreatedByRecord, SavedPromptRecord};
-use rt::string_enum;
+use rt::{Regex, string_enum};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -338,16 +338,36 @@ pub fn is_prompt_variable_name(name: &str) -> bool {
     PromptVariableName::from_name(name).is_some()
 }
 
+/// `{{name}}` (an escape: the literal text `{name}`) or `{name}`. Only a KNOWN name is ever a variable, so code braces
+/// (`{ a: 1 }`, `{foo}`, `${x}`) in a prompt pass through untouched.
+fn token() -> &'static Regex {
+    rt::re!(r"\{\{([A-Za-z][A-Za-z0-9]*)\}\}|\{([A-Za-z][A-Za-z0-9]*)\}", "g")
+}
+
 /// The known variables `body` uses, each once, in first-use order. An escaped `{{name}}` does not count.
 pub fn prompt_variables_used(body: &str) -> Vec<PromptVariableName> {
-    todo!()
+    let mut used = Vec::new();
+    for found in token().match_all(body) {
+        if let Some(name) = found.get(2).and_then(PromptVariableName::from_name)
+            && !used.contains(&name)
+        {
+            used.push(name);
+        }
+    }
+    used
 }
 
 /// The inverse of rendering for text that must stay literal: every `{name}` of a KNOWN variable becomes the escape
 /// `{{name}}`, so a sent prompt saved as a template renders back exactly as it was sent. Everything else is untouched; an
 /// existing `{{name}}` escape is doubled once more, so it too renders back as written.
 pub fn escape_prompt_variables(text: &str) -> String {
-    todo!()
+    token().replace_with(text, |found| {
+        let whole = found.str(0);
+        match found.get(1).or_else(|| found.get(2)) {
+            Some(name) if is_prompt_variable_name(name) => format!("{{{whole}}}"),
+            _ => whole.to_owned(),
+        }
+    })
 }
 
 /// The values a template renders with (TS `Partial<Record<PromptVariableName, string>>`).
@@ -356,5 +376,16 @@ pub type PromptVariableValues = IndexMap<PromptVariableName, String>;
 /// Render a template: every `{name}` of a known variable becomes its value, `{{name}}` of a known variable becomes the
 /// literal `{name}`, and everything else (unknown names, a known name with no value supplied) stays exactly as written.
 pub fn render_prompt_template(body: &str, values: &PromptVariableValues) -> String {
-    todo!()
+    token().replace_with(body, |found| {
+        let whole = found.str(0);
+        if let Some(escaped) = found.get(1) {
+            return if is_prompt_variable_name(escaped) { format!("{{{escaped}}}") } else { whole.to_owned() };
+        }
+        let value = found.get(2).and_then(PromptVariableName::from_name).and_then(|name| values.get(&name));
+        value.cloned().unwrap_or_else(|| whole.to_owned())
+    })
 }
+
+#[cfg(test)]
+#[path = "saved_prompts_test.rs"]
+mod saved_prompts_test;

@@ -11,8 +11,8 @@
 //!
 //! Nothing here ever carries a VALUE: names, scopes, allowed commands, runs and masked output only.
 use indexmap::IndexMap;
-use rt::string_enum;
 use rt::uri::encode_uri_component;
+use rt::{Regex, str16, string_enum};
 use serde::{Deserialize, Serialize};
 
 pub use orq_config_3::config_pkg::secrets::{
@@ -59,31 +59,63 @@ pub const SECRET_RUN_BLOCKED_ENV: &[&str] = &[
 
 /// Why `name` cannot be a run's plain environment variable, or `None` when it can.
 pub fn secret_run_env_name_problem(name: &str) -> Option<String> {
-    todo!()
+    if !rt::re!(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$").test(name) {
+        return Some(format!("{} is not an environment variable name.", str16::slice(name, 0, 60)));
+    }
+    let upper = name.to_uppercase();
+    if SECRET_RUN_BLOCKED_ENV.contains(&upper.as_str())
+        || upper.starts_with("DYLD_")
+        || upper.starts_with("LD_")
+        || upper.starts_with("BASH_FUNC_")
+    {
+        return Some(format!("{name} can change which code runs, so a run may not set it."));
+    }
+    None
 }
 
 /// Why `name` is not a secret name, or `None` when it is one.
 pub fn secret_name_problem(name: &str) -> Option<&'static str> {
-    todo!()
+    if name.is_empty() {
+        return Some("Enter a name.");
+    }
+    if !SECRET_NAME_PATTERN.test(name) {
+        return Some("Use capital letters, digits and _, starting with a letter or _ (an environment variable name).");
+    }
+    None
 }
 
 // Allowed commands
 
 /// One command line with `\r\n` and `\r` read as `\n`, as both sides of a match compare it.
 pub fn normalize_secret_command(command: &str) -> String {
-    todo!()
+    rt::re!(r"\r\n?", "g").replace(command, "\n")
 }
 
 /// Whether `command` is what the allowed `pattern` allows: the same text exactly, or — where the pattern has `*` — any text in its
 /// place (`*` matches anything, other commands after a `;` included, which the panel says). Line endings are normalized on both
 /// sides; nothing else is.
 pub fn secret_command_matches(pattern: &str, command: &str) -> bool {
-    todo!()
+    let want = normalize_secret_command(pattern);
+    let got = normalize_secret_command(command);
+    if !want.contains('*') {
+        return want == got;
+    }
+    let parts: Vec<String> = want.split('*').map(rt::regex::escape).collect();
+    Regex::new(&format!("^{}$", parts.join(r"[\s\S]*")), "").is_ok_and(|allowed| allowed.test(&got))
 }
 
 /// Why `command` cannot be an allowed command, or `None`.
 pub fn secret_command_problem(command: &str) -> Option<String> {
-    todo!()
+    if str16::trim(command).is_empty() {
+        return Some("Enter a command.".into());
+    }
+    if str16::len(command) > SECRET_COMMAND_MAX_CHARS {
+        return Some(format!("A command is at most {SECRET_COMMAND_MAX_CHARS} characters."));
+    }
+    if rt::re!(r"^[\s*]*$").test(command) {
+        return Some("A command that is only * would allow anything; name the command.".into());
+    }
+    None
 }
 
 // Records
@@ -254,12 +286,42 @@ pub struct SecretRunShape {
 /// project folder, that folder. `via_repo`: the secret belongs to another folder of the same repo (it reaches this one through
 /// its `repoKey`, which the project's own git config decides): then only an entry pinned to this folder allows it.
 pub fn secret_allowed_command_allows(entry: &SecretAllowedCommand, run: &SecretRunShape, via_repo: bool) -> bool {
-    todo!()
+    if entry.machine_id != run.machine_id {
+        return false;
+    }
+    let matches = |pattern: &str, text: &str| {
+        if entry.exact == Some(true) {
+            normalize_secret_command(pattern) == normalize_secret_command(text)
+        } else {
+            secret_command_matches(pattern, text)
+        }
+    };
+    if !matches(&entry.command, &run.command) {
+        return false;
+    }
+    let cwd_allowed = match (&entry.cwd, &run.cwd) {
+        (None, None) => true,
+        (Some(allowed), Some(cwd)) => matches(allowed, cwd),
+        _ => false,
+    };
+    if !cwd_allowed {
+        return false;
+    }
+    if !run.env_names.iter().all(|name| entry.env_names.contains(name)) {
+        return false;
+    }
+    if entry.project_path.is_some() {
+        return entry.project_path == run.project_path;
+    }
+    !via_repo
 }
 
 /// Why `names` cannot be an allowed command's plain variables, or `None`.
 pub fn secret_env_names_problem<S: AsRef<str>>(names: &[S]) -> Option<String> {
-    todo!()
+    if names.len() > SECRET_RUN_MAX_ENV {
+        return Some(format!("At most {SECRET_RUN_MAX_ENV} variables."));
+    }
+    names.iter().find_map(|name| secret_run_env_name_problem(name.as_ref()))
 }
 
 // Runs (started, read and cancelled by agent chats through the catalog tools; no route reaches them)
@@ -386,3 +448,7 @@ pub struct SecretsChangedPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deleted: Option<bool>,
 }
+
+#[cfg(test)]
+#[path = "secrets_test.rs"]
+mod secrets_test;
