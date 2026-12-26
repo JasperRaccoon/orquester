@@ -264,3 +264,7 @@ pub fn parse_secret_request_summary(value: &Value) -> Option<SecretRequestSummar
         created_at: text("createdAt")?.to_owned(),
     })
 }
+
+#[cfg(test)]
+#[path = "secret_requests_test.rs"]
+mod secret_requests_test;

@@ -210,9 +210,10 @@ pub enum ApprovalPreviewSection {
         language: Option<String>,
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        partial: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         sha256: Option<String>,
+        /// After `sha256`, unlike in the TS type: a cut is where the daemon sets it, on a section that has its `sha256` already.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        partial: Option<bool>,
     },
     Diff {
         title: String,
@@ -1159,3 +1160,7 @@ pub fn parse_tool_approval_summary(value: &Value) -> Option<ParsedToolApprovalSu
         expires_at: expires_at.to_owned(),
     })
 }
+
+#[cfg(test)]
+#[path = "tool_approvals_test.rs"]
+mod tool_approvals_test;

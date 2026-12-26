@@ -198,3 +198,29 @@ fn a_heads_size_does_not_grow_with_the_window() {
     // Turn ids grow by a digit; nothing else does.
     assert!(sized(2_000).abs_diff(sized(100)) < 200);
 }
+
+/// Not in TS, which casts the answer: a host's head with odd or missing fields still reads, and writes back its key order.
+#[test]
+fn another_versions_head_reads_whatever_its_other_fields_are() {
+    let head = json::to_value(&thread_head("claude", None));
+    let bare: ThreadHeadResponse = json::from_value(json!({ "head": head })).unwrap();
+    assert_eq!((bare.seq, bare.last_reply, bare.matched_turns), (0, None, None));
+    let odd: ThreadHeadResponse = json::from_value(json!({
+        "head": head, "seq": "7", "pending": null, "goal": 1, "interactionMode": "review", "startedTurnCount": 1.5, "recentTurns": [null, { "turnId": "t1" }],
+        "olderTurnCount": null, "runningTurn": 3, "lastSettledTurn": { "turn": { "turnId": "t1" }, "ordinal": "1" },
+        "lastReply": { "turnId": "t1", "truncated": 1 }, "matchedTurns": 5, "compacting": true,
+    }))
+    .unwrap();
+    assert_eq!((odd.seq, odd.started_turn_count, odd.recent_turns.len(), odd.compacting), (0, 0, 1, true));
+    assert_eq!(odd.last_settled_turn.unwrap().ordinal, None);
+    assert_eq!(odd.last_reply.unwrap().unwrap().turn_id, "t1");
+
+    let answer = ThreadHeadResponse { compacting: true, goal_continues_across_turns: true, ..thread_head_of(&source(&[], &[]), &reply(1)) };
+    let written = json::to_value(&answer);
+    let keys: Vec<&str> = written.as_object().unwrap().keys().map(String::as_str).collect();
+    let expected = "head seq pending goal interactionMode startedTurnCount recentTurns olderTurnCount runningTurn lastSettledTurn lastReply compacting \
+                    goalContinuesAcrossTurns";
+    assert_eq!(keys.join(" "), expected);
+    assert_eq!((&written["goal"], &written["runningTurn"], &written["lastReply"]), (&Value::Null, &Value::Null, &Value::Null));
+    assert_eq!(json::from_value::<ThreadHeadResponse>(written).unwrap().last_reply, Some(None), "no turn settled yet, which is not `not asked`");
+}

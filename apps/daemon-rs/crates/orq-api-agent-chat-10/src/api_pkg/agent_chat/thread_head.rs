@@ -18,7 +18,9 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
     PendingRequests, ThreadHead, ThreadItem, ThreadMessageItem, ThreadMessageKind, ThreadMessageRole, ThreadSnapshotPayload, Turn,
 };
 use orq_api_agent_chat_9::api_pkg::agent_chat::turns::started_turns;
+use rt::serde_ext::{lenient, lenient_vec};
 use rt::{json, num, uri};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -50,11 +52,14 @@ pub struct ThreadHeadQuery {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadHeadReply {
+    #[serde(default, deserialize_with = "lenient")]
     pub turn_id: String,
+    #[serde(default, deserialize_with = "lenient")]
     pub text: String,
     /// `text` was cut at the asked `replyChars`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub truncated: bool,
+    #[serde(default, deserialize_with = "lenient")]
     pub completed_at: Option<String>,
 }
 
@@ -64,8 +69,26 @@ pub struct ThreadHeadReply {
 pub struct ThreadHeadSettledTurn {
     pub turn: Turn,
     /// Its 1-based number by START ORDER (`started_turns`); `None` when it is no started turn.
-    #[serde(default, with = "rt::serde_ext::int_opt")]
+    #[serde(default, deserialize_with = "lenient_int_opt")]
     pub ordinal: Option<i64>,
+}
+
+// A head read over the wire is the answer of a host of another version, which TS casts: an odd field reads as its default and
+// never loses the whole head.
+
+/// [`lenient`] for a count: also reads `1.0`; any other shape is `None`.
+fn lenient_int_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    Ok(json::int(&Value::deserialize(d)?))
+}
+
+/// [`lenient_int_opt`] for a required count: any other shape is 0.
+fn lenient_int<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    Ok(lenient_int_opt(d)?.unwrap_or_default())
+}
+
+/// `x?: T | null`: absent is `None`, null `Some(None)`; a value of the wrong shape is absent.
+fn lenient_nullable<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Ok(json::from_value(Value::deserialize(d)?).ok())
 }
 
 const fn default_mode() -> InteractionMode {
@@ -73,7 +96,7 @@ const fn default_mode() -> InteractionMode {
 }
 
 fn mode_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<InteractionMode, D::Error> {
-    Ok(rt::serde_ext::lenient::<D, Option<InteractionMode>>(d)?.unwrap_or(InteractionMode::Default))
+    Ok(lenient::<D, Option<InteractionMode>>(d)?.unwrap_or(InteractionMode::Default))
 }
 
 /// `GET …/head`. Field names a snapshot also has (`head`, `seq`, `pending`, `goal`) mean the same there.
@@ -82,47 +105,47 @@ fn mode_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<InteractionMode, D
 pub struct ThreadHeadResponse {
     pub head: ThreadHead,
     /// The thread's sequence the head was read at (a snapshot's `seq`): a caller compares two reads by it.
-    #[serde(default, with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "lenient_int")]
     pub seq: i64,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient")]
     pub pending: PendingRequests,
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient")]
     pub goal: Option<ThreadGoal>,
     /// `current_interaction_mode` of the thread.
     #[serde(default = "default_mode", deserialize_with = "mode_or_default")]
     pub interaction_mode: InteractionMode,
     /// How many turns of the retained window started (`started_turns(turns).len()`).
-    #[serde(default, with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "lenient_int")]
     pub started_turn_count: i64,
     /// The window's newest `THREAD_HEAD_RECENT_TURNS` turns, oldest first.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub recent_turns: Vec<Turn>,
     /// The window's turns older than `recent_turns`: 0 means `recent_turns` is every turn of the window.
-    #[serde(default, with = "rt::serde_ext::int")]
+    #[serde(default, deserialize_with = "lenient_int")]
     pub older_turn_count: i64,
     /// The active turn, else the latest unsettled one, else the latest (`running_turn_of`); `None` with no turn.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient")]
     pub running_turn: Option<Turn>,
     /// The latest settled turn with an id, and its number.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient")]
+    #[serde(default, deserialize_with = "lenient")]
     pub last_settled_turn: Option<ThreadHeadSettledTurn>,
     /// Only when `replyChars` asked for it: `Some(None)` when no turn settled yet.
-    #[serde(default, with = "rt::serde_ext::double_option", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient_nullable", skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<Option<ThreadHeadReply>>,
     /// Only when `turnIds` or `messageIds` asked: for each id, the window's FIRST turn with that `turn_id` (or
     /// `user_message_id`), in window order, so a search of `matched_turns` by either key finds exactly what one of the whole
     /// window's `turns` finds, and an id it misses is in no turn of the window.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub matched_turns: Option<Vec<Turn>>,
     /// Host-only (the host's live read; never derived from a snapshot): a context compaction is running, or turns are queued
     /// behind one. A busy account switch is refused while it is (spec 2026-11-14 §3), before anything is stopped. Absent from
     /// an older host and when not compacting.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "rt::serde_ext::is_false")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub compacting: bool,
     /// Host-only: the thread's adapter continues a goal across turns by itself (`AdapterGoalSupport`'s
     /// `continues_across_turns`, Codex), so a Stop pauses an `active` goal (goals §5.6) and a busy account switch must resume
     /// it. Absent from an older host and when not.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "rt::serde_ext::is_false")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "rt::serde_ext::is_false")]
     pub goal_continues_across_turns: bool,
 }
 
