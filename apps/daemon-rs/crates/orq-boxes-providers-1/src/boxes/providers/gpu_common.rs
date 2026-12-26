@@ -161,12 +161,12 @@ pub fn throw_if_aborted(signal: &AbortSignal) -> Result<()> {
 // How the adapters read an answer TS only casts.
 
 /// `value ?? undefined`: a `null` counts as missing.
-pub(super) fn present<'a>(value: impl Into<Option<&'a Value>>) -> Option<&'a Value> {
+pub fn present<'a>(value: impl Into<Option<&'a Value>>) -> Option<&'a Value> {
     value.into().filter(|value| !value.is_null())
 }
 
 /// `value ?? []`. Anything else that is no array fails, as walking it does in TS: it is not an empty answer.
-pub(super) fn list<'a>(value: impl Into<Option<&'a Value>>, what: &str) -> Result<&'a [Value]> {
+pub fn list<'a>(value: impl Into<Option<&'a Value>>, what: &str) -> Result<&'a [Value]> {
     match present(value) {
         None => Ok(&[]),
         Some(Value::Array(list)) => Ok(list),
@@ -175,7 +175,7 @@ pub(super) fn list<'a>(value: impl Into<Option<&'a Value>>, what: &str) -> Resul
 }
 
 /// `Object.entries(value ?? {})`.
-pub(super) fn entries<'a>(value: impl Into<Option<&'a Value>>) -> Vec<(String, &'a Value)> {
+pub fn entries<'a>(value: impl Into<Option<&'a Value>>) -> Vec<(String, &'a Value)> {
     match value.into() {
         Some(Value::Object(map)) => map.iter().map(|(key, value)| (key.clone(), value)).collect(),
         Some(Value::Array(list)) => list.iter().enumerate().map(|(index, value)| (index.to_string(), value)).collect(),
@@ -184,22 +184,22 @@ pub(super) fn entries<'a>(value: impl Into<Option<&'a Value>>) -> Vec<(String, &
 }
 
 /// A field TS holds as a `string`, as `${value}` prints it.
-pub(super) fn text<'a>(value: impl Into<Option<&'a Value>>) -> String {
+pub fn text<'a>(value: impl Into<Option<&'a Value>>) -> String {
     value.into().map_or_else(|| "undefined".to_owned(), json::string)
 }
 
 /// `value ?? null` for a `string` field.
-pub(super) fn text_or_null<'a>(value: impl Into<Option<&'a Value>>) -> Option<String> {
+pub fn text_or_null<'a>(value: impl Into<Option<&'a Value>>) -> Option<String> {
     present(value).map(json::string)
 }
 
 /// An object literal: a member that is `undefined` (`None`) is left out, as serialising it does.
-pub(super) fn object<const N: usize>(members: [(&str, Option<Value>); N]) -> Map<String, Value> {
+pub fn object<const N: usize>(members: [(&str, Option<Value>); N]) -> Map<String, Value> {
     members.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect()
 }
 
 /// `sizes.sort(…)`: cheapest first, unpriced last.
-pub(super) fn sort_by_price(sizes: &mut Vec<BoxSizeOffer>) {
+pub fn sort_by_price(sizes: &mut Vec<BoxSizeOffer>) {
     rt::sort::sort_by(sizes, |a, b| {
         let price = |size: &BoxSizeOffer| size.hourly_usd.unwrap_or(f64::INFINITY);
         price(a).partial_cmp(&price(b)).unwrap_or(Ordering::Equal)
@@ -207,17 +207,17 @@ pub(super) fn sort_by_price(sizes: &mut Vec<BoxSizeOffer>) {
 }
 
 /// What an adapter answers for a kind it does not rent.
-pub(super) fn no_offers() -> ProviderOffers {
+pub fn no_offers() -> ProviderOffers {
     ProviderOffers { sizes: vec![], regions: vec![], images: vec![], price_source: BoxPriceSource::Live }
 }
 
 /// The status of an instance the provider no longer knows.
-pub(super) fn gone(detail: &str) -> ProviderInstanceStatus {
+pub fn gone(detail: &str) -> ProviderInstanceStatus {
     ProviderInstanceStatus { state: ProviderInstanceState::Gone, detail: Some(detail.to_owned()), public_ip: None, hourly_usd: None }
 }
 
 /// `{ Authorization: "Bearer <apiKey>" }`.
-pub(super) fn bearer(credentials: &ProviderCredentials, provider: &str) -> Result<IndexMap<String, String>> {
+pub fn bearer(credentials: &ProviderCredentials, provider: &str) -> Result<IndexMap<String, String>> {
     Ok(IndexMap::from([("Authorization".to_owned(), format!("Bearer {}", require_credential(credentials, "apiKey", provider)?))]))
 }
 
