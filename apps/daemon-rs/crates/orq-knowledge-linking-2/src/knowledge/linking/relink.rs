@@ -30,11 +30,15 @@
 //! Resumable and idempotent: the backlog is read from the entries themselves; the run record keeps its batch (`relink_entry_ids`); pauses are the run queue's
 //! own (plugin off, not installed, usage limit, no account, error retry).
 use indexmap::IndexSet;
-use orq_api_5::api_pkg::{KnowledgeEntryMeta, KnowledgeRelinkProgress};
-use orq_config_3::config_pkg::KnowledgeRelinkStateRecord;
-use orq_knowledge_linking_1::knowledge::linking::mykg_files::MykgSessionPaths;
+use orq_api_5::api_pkg::{KnowledgeEntryMeta, KnowledgeLinkState, KnowledgeRelinkProgress};
+use orq_config_3::config_pkg::{KnowledgeRelinkAttemptRecord, KnowledgeRelinkStateRecord};
+use orq_knowledge_linking_1::knowledge::linking::context::document_of;
+use orq_knowledge_linking_1::knowledge::linking::inbox::clear_answered_tasks;
+use orq_knowledge_linking_1::knowledge::linking::mykg_files::{MykgSessionPaths, drop_manifest_entries};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeEntryMirror, KnowledgeStorePort, KnowledgeVectorIndex};
-use rt::Result;
+use orq_knowledge_search_3::knowledge::search::gaps::{FindLinkGapsOptions, KnowledgeLinkGapPair, find_link_gaps};
+use rt::{Result, sort, str16};
+use serde_json::Map;
 use std::rc::Rc;
 
 pub use orq_knowledge_linking_1::knowledge::linking::context::LINK_CONTEXT_VERSION;
@@ -74,13 +78,19 @@ impl RelinkStore for Rc<dyn KnowledgeStorePort> {
 
 /// Linked with an older (or no) context version.
 pub fn is_outdated(store: &dyn RelinkStore, meta: &KnowledgeEntryMeta) -> bool {
-    todo!()
+    meta.link_state == KnowledgeLinkState::Linked && store.link_context(&meta.id).unwrap_or(0) < LINK_CONTEXT_VERSION
+}
+
+/// The entry's last re-link, when it was at the current linking-context version and its current content.
+fn attempt_now<'a>(relink: &'a KnowledgeRelinkStateRecord, id: &str, content_hash: &str) -> Option<&'a KnowledgeRelinkAttemptRecord> {
+    relink.attempts.get(id).filter(|attempt| attempt.version == LINK_CONTEXT_VERSION && attempt.content_hash == content_hash)
 }
 
 /// A failed entry due another try: one no re-link took at this version and content yet (a run failed to extract it), or one whose re-link failed and has
 /// retries left.
 pub fn relink_retry_due(relink: &KnowledgeRelinkStateRecord, meta: &KnowledgeEntryMeta) -> bool {
-    todo!()
+    meta.link_state == KnowledgeLinkState::Failed
+        && attempt_now(relink, &meta.id, &meta.content_hash).is_none_or(|attempt| attempt.failures <= RELINK_RETRIES_MAX)
 }
 
 /// Entries still to re-link, in the order they are taken (see the module header). `exclude`: the pending entries (a save's run links them anyway).
@@ -95,7 +105,31 @@ pub fn relink_backlog(
     has_vector: &dyn Fn(&str) -> bool,
     linked: bool,
 ) -> Vec<String> {
-    todo!()
+    let mut out: IndexSet<String> = relink.prepared.iter().filter(|id| store.get_meta(id).is_some() && !exclude.contains(*id)).cloned().collect();
+    if !candidates {
+        return out.into_iter().collect();
+    }
+    let metas: Vec<Rc<KnowledgeEntryMeta>> = store.list_meta().iter().filter(|meta| !exclude.contains(&meta.id) && has_vector(&meta.id)).cloned().collect();
+    // Oldest save first.
+    let by_save = |wanted: &dyn Fn(&KnowledgeEntryMeta) -> bool| -> Vec<String> {
+        let mut found: Vec<&Rc<KnowledgeEntryMeta>> = metas.iter().filter(|meta| wanted(meta)).collect();
+        sort::sort_by(&mut found, |a, b| str16::compare(&a.saved_at, &b.saved_at).then_with(|| str16::compare(&a.id, &b.id)));
+        found.into_iter().map(|meta| meta.id.clone()).collect()
+    };
+    out.extend(by_save(&|meta| relink_retry_due(relink, meta)));
+    if !linked {
+        return out.into_iter().collect();
+    }
+    for id in &relink.gap_queue {
+        let is_linked = store.get_meta(id).is_some_and(|meta| meta.link_state == KnowledgeLinkState::Linked);
+        if is_linked && !exclude.contains(id) && has_vector(id) {
+            out.insert(id.clone());
+        }
+    }
+    // Re-linked at this version and content already: its version could not be recorded (no context block for it, or the write failed); taking it again would
+    // only loop.
+    out.extend(by_save(&|meta| is_outdated(store, meta) && attempt_now(relink, &meta.id, &meta.content_hash).is_none()));
+    out.into_iter().collect()
 }
 
 /// One entry of [`record_relink_attempts`].
@@ -110,24 +144,51 @@ pub struct SettledRelink {
 /// Records the re-link of each of a successful run's batch entries that got a verdict at the current version and its content hash then. Answers the
 /// entries given up on now (failed past [`RELINK_RETRIES_MAX`] retries).
 pub fn record_relink_attempts(relink: &mut KnowledgeRelinkStateRecord, settled: &[SettledRelink]) -> Vec<String> {
-    todo!()
+    let mut given_up = Vec::new();
+    for SettledRelink { id, content_hash, failed } in settled {
+        let before = attempt_now(relink, id, content_hash).map_or(0, |attempt| attempt.failures);
+        let failures = if *failed { before + 1 } else { 0 };
+        let record = KnowledgeRelinkAttemptRecord { version: LINK_CONTEXT_VERSION, content_hash: content_hash.clone(), failures, extra: Map::new() };
+        relink.attempts.insert(id.clone(), record);
+        if failures == RELINK_RETRIES_MAX + 1 {
+            given_up.push(id.clone());
+        }
+    }
+    given_up
 }
 
 /// The next run's batch: everything in flux, then the backlog up to `max` ([`relink_batch_max`]; TS's default is [`RELINK_BATCH_MAX`]). `with_pending`: a
 /// save's run carries only the batch in flux.
 pub fn pick_relink_batch(relink: &KnowledgeRelinkStateRecord, backlog: &[String], with_pending: bool, max: usize) -> Vec<String> {
-    todo!()
+    let prepared: IndexSet<&String> = relink.prepared.iter().collect();
+    let (mut batch, rest): (Vec<String>, Vec<String>) = backlog.iter().cloned().partition(|id| prepared.contains(id));
+    // A save's run carries only the batch in flux (myKG re-extracts it anyway): saves are served first.
+    if !with_pending {
+        let room = max.saturating_sub(batch.len());
+        batch.extend(rest.into_iter().take(room));
+    }
+    batch
 }
 
 /// Status `relink`: `None` when nothing is left.
 pub fn relink_status(relink: &KnowledgeRelinkStateRecord, pending: usize) -> Option<KnowledgeRelinkProgress> {
-    todo!()
+    (pending > 0).then(|| KnowledgeRelinkProgress { pending: pending as i64, done: relink.done, total: pending as i64 + relink.done })
 }
 
 /// A successful run's verdicts: `settled` entries (linked or failed) leave the gap queue and the batch in flux; the batch's settled entries count as done.
 /// Ids no longer stored are dropped everywhere.
 pub fn settle_relink(relink: &mut KnowledgeRelinkStateRecord, settled: &[String], batch: &[String], exists: &dyn Fn(&str) -> bool) {
-    todo!()
+    let gone: IndexSet<&String> = settled.iter().collect();
+    let in_batch: IndexSet<&String> = batch.iter().collect();
+    relink.done += settled.iter().filter(|id| in_batch.contains(id)).count() as i64;
+    relink.gap_queue.retain(|id| !gone.contains(id) && exists(id));
+    relink.prepared.retain(|id| !gone.contains(id) && exists(id));
+    relink.gap_pairs.retain(|key, _| {
+        let mut ids = key.split(' ');
+        let mut stored = || ids.next().is_some_and(|id| !id.is_empty() && exists(id));
+        stored() && stored()
+    });
+    relink.attempts.retain(|id, _| exists(id));
 }
 
 /// Nothing is left: the next wave counts from zero.
@@ -157,12 +218,58 @@ pub type RelinkAccess<'a> = &'a dyn Fn(&mut dyn FnMut(&mut KnowledgeRelinkStateR
 /// Link gaps after a graph load: both entries of each NEW pair join the gap queue once. A pair is recorded with both content hashes, so it is queued again
 /// only after one of them is edited. Answers the entries newly queued.
 pub async fn queue_link_gaps(relink: RelinkAccess<'_>, options: QueueLinkGapsOptions<'_>) -> Vec<String> {
-    todo!()
+    // A pair already recorded at both entries' current hashes is left out inside the scan, so the limit counts new pairs only (else the queue would stop
+    // growing after the first LINK_GAPS_MAX).
+    let recorded = |a: &str, b: &str| -> bool {
+        let (Some(hash_a), Some(hash_b)) = ((options.hash_of)(a), (options.hash_of)(b)) else { return false };
+        let (key, hashes) = (format!("{a} {b}"), format!("{hash_a} {hash_b}"));
+        let mut known = false;
+        relink(&mut |relink| known = relink.gap_pairs.get(&key) == Some(&hashes));
+        known
+    };
+    let pairs = find_link_gaps(FindLinkGapsOptions {
+        ids: options.ids,
+        index: options.index,
+        concepts_of: options.concepts_of,
+        minimum: options.minimum,
+        limit: LINK_GAPS_MAX,
+        exclude: Some(&recorded),
+        neighbours: None,
+        related: None,
+    })
+    .await;
+    let hash_of = |id: &str| (options.hash_of)(id).filter(|hash| !hash.is_empty());
+    let found: Vec<(KnowledgeLinkGapPair, String)> =
+        pairs.into_iter().filter_map(|pair| hash_of(&pair.a).zip(hash_of(&pair.b)).map(|(a, b)| (pair, format!("{a} {b}")))).collect();
+    let mut added: Vec<String> = Vec::new();
+    relink(&mut |relink| {
+        let mut queued: IndexSet<String> = relink.gap_queue.iter().cloned().collect();
+        for (pair, hashes) in &found {
+            let key = format!("{} {}", pair.a, pair.b);
+            if relink.gap_pairs.get(&key) == Some(hashes) {
+                continue;
+            }
+            relink.gap_pairs.insert(key, hashes.clone());
+            for id in [&pair.a, &pair.b] {
+                if queued.insert(id.clone()) {
+                    added.push(id.clone());
+                }
+            }
+        }
+        relink.gap_queue = queued.into_iter().collect();
+    });
+    added
 }
 
 /// Before the child of a run with a re-link batch starts (see the module header): drops the batch's manifest keys (always) and clears the cached Pass 2
 /// answers whose document `fresh` claims (one of the entries not yet `prepared`: the document located to exactly that entry, `context.rs`
 /// `EntryDocumentLocator::locate`; `None`: none). The caller records them as `prepared` and persists that before spawning. Answers the task ids cleared.
 pub async fn prepare_relink_batch(paths: &MykgSessionPaths, batch: &[String], fresh: Option<&dyn Fn(&str) -> bool>) -> Result<Vec<String>> {
-    todo!()
+    drop_manifest_entries(paths, batch).await?;
+    let Some(fresh) = fresh else { return Ok(Vec::new()) };
+    clear_answered_tasks(&paths.intermediate, &|envelope| envelope.step == "pass2" && document_of(&envelope.user).is_some_and(fresh)).await
 }
+
+#[cfg(test)]
+#[path = "relink_test.rs"]
+mod relink_test;

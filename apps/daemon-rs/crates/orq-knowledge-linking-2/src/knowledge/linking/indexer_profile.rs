@@ -88,3 +88,7 @@ impl ManagedProfiles for SessionProfileService {
 pub async fn ensure_knowledge_indexer_profile(profiles: &dyn ManagedProfiles) -> Result<String> {
     Ok(profiles.ensure_managed(&KNOWLEDGE_INDEXER_PROFILE).await?.profile_id)
 }
+
+#[cfg(test)]
+#[path = "indexer_profile_test.rs"]
+mod indexer_profile_test;

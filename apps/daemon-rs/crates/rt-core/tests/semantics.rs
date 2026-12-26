@@ -1,4 +1,4 @@
-use rt_core::{abort::AbortController, events::Emitter, promise, runtime::run_test, spawn, time};
+use rt_core::{abort::AbortController, blocking, events::Emitter, promise, runtime::run_test, spawn, time};
 use std::{cell::{Cell, RefCell}, rc::Rc};
 
 #[test]
@@ -15,6 +15,18 @@ fn spawn_runs_to_its_first_await_before_returning_and_outlives_its_handle() {
         log.borrow_mut().push("after");
         time::advance(5).await;
         assert_eq!(*log.borrow(), ["start", "after", "end"]);
+    });
+}
+
+/// A stop right after a start is seen by the start: no blocking call, however fast, lets it run on within the caller's turn.
+#[test]
+fn a_blocking_call_is_never_over_before_the_caller_goes_on() {
+    run_test(false, async {
+        for _ in 0..2_000 {
+            let call = spawn(blocking(|| Ok(1)));
+            assert!(!call.is_settled());
+            assert_eq!(call.await.unwrap(), 1);
+        }
     });
 }
 

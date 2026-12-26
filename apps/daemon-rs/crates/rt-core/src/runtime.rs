@@ -1,6 +1,8 @@
 //! The one-thread runtime.
 use crate::error::{Error, Result};
-use std::future::Future;
+use std::future::{Future, poll_fn};
+use std::pin::Pin;
+use std::task::Poll;
 
 /// Runs `fut` as the process's event loop.
 pub fn run<T>(fut: impl Future<Output = T>) -> T {
@@ -19,8 +21,17 @@ fn build(paused: bool) -> tokio::runtime::Runtime {
 }
 
 /// Runs `f` off the event loop (the libuv pool, a worker thread). A panic there is an error here.
+/// Never over within the caller's own turn, however fast `f` is: as in Node, what follows a started call runs before the call's result is seen.
 pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
-    match tokio::task::spawn_blocking(f).await {
+    let mut running = tokio::task::spawn_blocking(f);
+    let done = match poll_fn(|cx| Poll::Ready(Pin::new(&mut running).poll(cx))).await {
+        Poll::Ready(done) => {
+            tokio::task::yield_now().await;
+            done
+        }
+        Poll::Pending => running.await,
+    };
+    match done {
         Ok(r) => r,
         Err(e) => Err(Error::new(format!("background task failed: {e}"))),
     }
