@@ -1,9 +1,29 @@
 //! orq-auth-1: port of 13 TypeScript modules (see plan/PORTMAP.tsv).
+/// The agent host's session-tool service (`orq-agent-host-session-tools-2`), over this crate's test toolkit.
+#[cfg(test)]
+mod agent_host {
+    mod session_tools {
+        mod definitions_test;
+        mod host_test;
+    }
+}
+/// `src/mcp/tools/`: the conversation and workflow tools as a chat calls them (`orq-mcp-tools-*`), over this crate's lookup and approvals.
+#[cfg(test)]
+mod mcp {
+    mod tools {
+        mod conversation_chat_test;
+        mod workflows_grants_test;
+    }
+}
 /// `src/agent-tools/`: the agent tools' grants (`agent-tools.json`), the approval port of the catalog executor, and their routes.
 pub mod agent_tools {
     pub mod approval_port;
     pub mod routes;
     pub mod service;
+
+    /// The production wiring of approvals, end to end through the catalog's executor.
+    #[cfg(test)]
+    mod executor_port_test;
 }
 /// `src/auth/`: the remote transport's sessions, throttles and second factor, and the auth routes.
 pub mod auth {

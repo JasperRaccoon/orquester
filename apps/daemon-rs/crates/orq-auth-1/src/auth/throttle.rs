@@ -3,6 +3,7 @@
 //! The remote transport's per-IP throttle on failed authentication: bearer checks (the HTTP hook) and password guesses (login, password verify).
 use fastify::Request;
 use indexmap::IndexMap;
+use rt::str16;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -54,14 +55,44 @@ impl LoginThrottle {
 
     /// Ms remaining on an active lockout for this IP, or 0 if not locked.
     pub fn retry_after_ms(&self, ip: &str) -> i64 {
-        todo!()
+        let locked_until = self.state.borrow().get(ip).map_or(0, |entry| entry.locked_until);
+        (locked_until - (self.now)()).max(0)
     }
 
     /// Record a failed attempt; locks the IP once the limit is reached. `per_attempt` (TS's default: false) counts every call (a password guess at
     /// the login or verify route): the burst collapse is for one stale bearer's fan-out of 401s, and would otherwise let a guesser try freely
     /// inside each window.
     pub fn record_failure(&self, ip: &str, per_attempt: bool) {
-        todo!()
+        let mut entry = self.state.borrow().get(ip).copied().unwrap_or_default();
+        let now = (self.now)();
+        self.prune(now);
+        // The window is anchored to the FIRST failure of the current burst and is NEVER refreshed: otherwise a sustained stream of guesses (even
+        // 1/sec) would keep it alive forever and pin `fails` at 1, so the IP would never lock. Anchoring lets a real fan-out collapse to one strike
+        // while a continuous attack advances about one strike per BURST_WINDOW_MS.
+        if !per_attempt && entry.fails > 0 && now - entry.burst_start_at < BURST_WINDOW_MS {
+            self.state.borrow_mut().insert(ip.to_owned(), entry);
+            return;
+        }
+        entry.burst_start_at = now;
+        entry.fails += 1;
+        if entry.fails >= self.max_fails {
+            // Past 2^30 the cap has long won.
+            let lockout = (BASE_LOCKOUT_MS << entry.strikes.min(30)).min(MAX_LOCKOUT_MS);
+            entry.locked_until = now + lockout;
+            entry.strikes += 1;
+            entry.fails = 0;
+        }
+        self.state.borrow_mut().insert(ip.to_owned(), entry);
+    }
+
+    /// Opportunistic eviction, so a distinct-IP spray can't grow `state` without bound: entries that are neither locked nor mid-burst carry no useful
+    /// state. Cheap by default; sweeps the whole map only once it gets large.
+    fn prune(&self, now: i64) {
+        let mut state = self.state.borrow_mut();
+        if state.len() <= PRUNE_THRESHOLD {
+            return;
+        }
+        state.retain(|_, entry| entry.locked_until > now || now - entry.burst_start_at <= STALE_AFTER_MS);
     }
 
     /// Clear an IP's failure count after a successful auth.
@@ -88,5 +119,10 @@ impl LoginThrottle {
 /// address = the rightmost XFF hop), so it is authoritative; the manual rightmost parse is a fallback that still refuses the client-controlled
 /// leftmost value. If the deployment ever inserts more than one proxy hop, both `trust_proxy` and this helper must be updated together.
 pub fn client_ip(request: &Request) -> String {
-    todo!()
+    if let Some(ip) = request.ip().filter(|ip| !ip.is_empty()) {
+        return ip;
+    }
+    let headers = request.headers();
+    let raw = headers.value("x-forwarded-for").and_then(|xff| xff.values().last()).unwrap_or_default();
+    raw.rsplit(',').next().map_or("", str16::trim).to_owned()
 }

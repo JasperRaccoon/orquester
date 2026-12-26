@@ -8,6 +8,7 @@ rt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 async-trait.workspace = true
+futures.workspace = true
 indexmap.workspace = true
 fastify.workspace = true
 mcp-sdk.workspace = true
@@ -32,6 +33,11 @@ orq-root-1.workspace = true
 orq-session-tools-1.workspace = true
 
 [dev-dependencies]
+orq-agent-host-session-tools-1.workspace = true
+orq-agent-host-session-tools-2.workspace = true
+orq-api-1.workspace = true
+orq-mcp-3.workspace = true
+orq-workflows-1.workspace = true
 
 [lints]
 workspace = true
