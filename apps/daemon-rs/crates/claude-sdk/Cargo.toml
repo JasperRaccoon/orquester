@@ -8,8 +8,12 @@ rt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
+mcp-sdk.workspace = true
+async-trait.workspace = true
+futures.workspace = true
 
 [dev-dependencies]
+zod.workspace = true
 
 [lints]
 workspace = true

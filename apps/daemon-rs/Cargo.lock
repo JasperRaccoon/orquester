@@ -231,10 +231,14 @@ dependencies = [
 name = "claude-sdk"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "futures",
  "indexmap",
+ "mcp-sdk",
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]
