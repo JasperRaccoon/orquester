@@ -20,8 +20,9 @@ use super::host_registry::HostRegistryFile;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_support_1::agent_host::host_protocol::{AgentHostCapability, AgentHostHealthResponse, agent_host_supports};
 use rt::events::{Emitter, Subscription};
-use rt::{Deferred, LocalBoxFuture, Promise};
+use rt::{Deferred, LocalBoxFuture, Promise, str16};
 use std::cell::{Cell, RefCell};
+use std::future::Future;
 use std::rc::{Rc, Weak};
 
 pub mod contract;
@@ -78,7 +79,7 @@ struct UnstoppableHost {
     reason: String,
     next_kill_at: Cell<i64>,
     /// What the confirmed kill unblocks (an update's undo), run once.
-    on_gone: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, rt::Result<()>>>>,
+    on_gone: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, ()>>>,
 }
 
 /// P2.4 R26: a thread whose adoption keeps failing.
@@ -269,7 +270,15 @@ impl AgentHostSupervisor {
 
     /// The host as last seen.
     pub fn status(&self) -> AgentHostStatus {
-        todo!()
+        let health = self.health.borrow();
+        AgentHostStatus {
+            state: self.state.get(),
+            host_instance_id: health.as_ref().map(|health| health.host_instance_id.clone()),
+            protocol_version: health.as_ref().map(|health| health.protocol_version),
+            pending_version_restart: self.pending_version_restart.get(),
+            pid: self.host_pid(),
+            reason: self.reason.borrow().clone(),
+        }
     }
 
     /// True only when the host can take work right now.
@@ -288,4 +297,128 @@ impl AgentHostSupervisor {
     pub fn on_change(&self, listener: impl Fn(&AgentHostStatus) + 'static) -> Subscription {
         self.listeners.on(listener)
     }
+
+    fn set_state(&self, state: AgentHostState, reason: Option<String>) {
+        self.state.set(state);
+        *self.reason.borrow_mut() = reason;
+        self.emit();
+    }
+
+    fn emit(&self) {
+        self.listeners.emit(&self.status());
+    }
+
+    /// Runs `task` once every earlier transition is over, whatever became of it.
+    fn transition<T: Clone + 'static>(&self, task: impl Future<Output = rt::Result<T>> + 'static) -> Promise<rt::Result<T>> {
+        let previous = self.queue.borrow().clone();
+        let run = rt::spawn(async move {
+            // Never inside the caller: the queue must hold this run before its task can queue another.
+            rt::promise::tick().await;
+            previous.await;
+            // Whoever awaited the previous run goes on before this one starts.
+            rt::promise::tick().await;
+            task.await
+        });
+        let settled = run.clone();
+        *self.queue.borrow_mut() = rt::spawn(async move {
+            let _ = settled.await;
+        });
+        run
+    }
+
+    /// What a future or a timer of this supervisor holds.
+    fn rc(&self) -> Rc<Self> {
+        self.me.upgrade().expect("a supervisor is only used through its Rc")
+    }
+
+    fn now(&self) -> i64 {
+        (self.opts.adapters.now)()
+    }
+
+    /// Run `f` once after `ms`, without keeping anything alive for it; the answer cancels it.
+    fn set_timer(&self, ms: i64, f: impl FnOnce() + 'static) -> CancelTimer {
+        if let Some(own) = &self.opts.adapters.set_timer {
+            return own(ms, Box::new(f));
+        }
+        let timer = rt::time::set_timeout(ms, f).unref();
+        Rc::new(move || timer.clear())
+    }
+
+    async fn delay(&self, ms: i64) {
+        let done = Deferred::<()>::new();
+        let promise = done.promise();
+        self.set_timer(ms, move || {
+            done.resolve(());
+        });
+        promise.await;
+    }
+
+    /// True once `pending` settles within `ms`; false when the time ran out first.
+    async fn settles_within(&self, pending: Promise<()>, ms: i64) -> bool {
+        let settled = Deferred::<bool>::new();
+        let cancel = {
+            let settled = settled.clone();
+            self.set_timer(ms, move || {
+                settled.resolve(false);
+            })
+        };
+        let answer = settled.promise();
+        rt::spawn(async move {
+            pending.await;
+            if settled.resolve(true) {
+                cancel();
+            }
+        })
+        .detach();
+        answer.await
+    }
+
+    fn log(&self, line: &str) {
+        if let Some(logger) = &self.opts.adapters.logger {
+            logger.log(line);
+        }
+    }
+    fn warn(&self, line: &str) {
+        if let Some(logger) = &self.opts.adapters.logger {
+            logger.warn(line);
+        }
+    }
+    fn error(&self, line: &str) {
+        if let Some(logger) = &self.opts.adapters.logger {
+            logger.error(line);
+        }
+    }
 }
+
+/// A code stamp for a log line: its first 12 characters, or `unknown`.
+fn short_stamp(stamp: Option<&str>) -> String {
+    match stamp.filter(|stamp| !stamp.is_empty()) {
+        Some(stamp) => str16::slice(stamp, 0, 12).into_owned(),
+        None => "unknown".to_owned(),
+    }
+}
+
+/// `health.codeStamp` when it is a string.
+fn code_stamp_of(health: &AgentHostHealthResponse) -> Option<&str> {
+    health.code_stamp.as_ref()?.as_deref()
+}
+
+/// One host's identity for a log line: instance, pid and code stamp.
+fn describe_host(health: &AgentHostHealthResponse) -> String {
+    format!("instance {}, pid {}, code {}", health.host_instance_id, health.pid, short_stamp(code_stamp_of(health)))
+}
+
+/// `[...new Set(list)].sort()`.
+fn sorted<'a>(ids: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let mut ids: Vec<String> = ids.into_iter().collect::<IndexSet<_>>().into_iter().cloned().collect();
+    rt::sort::sort(&mut ids);
+    ids
+}
+
+#[cfg(test)]
+#[path = "supervisor_test.rs"]
+mod supervisor_test;
+
+#[cfg(test)]
+#[path = "supervisor_generations_test.rs"]
+mod supervisor_generations_test;
