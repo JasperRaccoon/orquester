@@ -2626,6 +2626,9 @@ dependencies = [
 name = "orq-boxes-providers-1"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
  "orq-agent-chat-2",
  "orq-api-5",
  "orq-boxes-1",
