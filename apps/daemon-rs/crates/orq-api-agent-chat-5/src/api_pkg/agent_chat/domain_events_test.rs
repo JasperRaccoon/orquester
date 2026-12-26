@@ -1,0 +1,46 @@
+//! What the hand-written serde of [`DomainEvent`] promises a log reader.
+use super::*;
+use serde_json::json;
+
+fn line(r#type: &str, payload: Value) -> Value {
+    json!({"eventId": "e1", "threadId": "t1", "occurredAt": "2026-01-01T00:00:00.000Z", "commandId": null, "causationEventId": "r1",
+        "metadata": {"adapterKey": "claude", "newer": 1}, "type": r#type, "payload": payload, "seq": 3})
+}
+
+/// A log line reads and writes back byte for byte, with `seq` last and the metadata's unknown keys kept.
+#[test]
+fn a_known_event_round_trips() {
+    let activity = json!({"kind": "activity", "id": "a1", "tone": "tool", "activityKind": "tool.started", "summary": "Run",
+        "payload": {"toolUseId": "c1"}, "turnId": null, "createdAt": "x", "updatedAt": "x"});
+    for (name, payload) in [
+        ("thread.message-sent", json!({"messageId": "m1", "role": "assistant", "text": "hi", "streaming": true, "turnId": "u1", "messageKind": "answer"})),
+        ("thread.activity-appended", json!({"activity": activity})),
+        ("thread.session-set", json!({"session": {"status": "ready", "activeTurnId": null}, "turn": {"turnId": "u1", "totalCostUsd": 0.5}})),
+        ("thread.turn-interrupt-requested", json!({"turnId": null})),
+    ] {
+        let text = line(name, payload).to_string();
+        let event: DomainEvent = serde_json::from_str(&text).unwrap();
+        assert_eq!((event.seq, event.type_name()), (3, name));
+        assert_eq!(event.event_type(), DomainEventType::from_name(name));
+        assert_eq!(serde_json::to_string(&event).unwrap(), text);
+    }
+}
+
+/// A newer host's event type, and a payload that does not read, decode (§8) and are relayed as read.
+#[test]
+fn an_unknown_event_is_kept_whole() {
+    for value in [line("thread.newer", json!({"x": [1]})), line("thread.reverted", json!({"turnCount": "two"}))] {
+        let event: DomainEvent = serde_json::from_value(value.clone()).unwrap();
+        assert!(matches!(event.body, DomainEventBody::Unknown(_)) && event.event_type().is_none());
+        assert_eq!(serde_json::to_string(&event).unwrap(), value.to_string());
+    }
+}
+
+/// An odd optional field reads as absent; the event survives.
+#[test]
+fn an_odd_optional_field_is_absent() {
+    let payload = json!({"messageId": "m1", "role": "user", "text": "hi", "streaming": false, "turnId": null, "context": [{"kind": "file", "label": "a"}, 5], "interactionMode": 7});
+    let event: DomainEvent = serde_json::from_value(line("thread.message-sent", payload)).unwrap();
+    let sent = event.as_message_sent().unwrap().payload;
+    assert_eq!((sent.context.as_ref().unwrap().len(), sent.interaction_mode), (1, None));
+}
