@@ -564,7 +564,8 @@ pub fn validate_workflow(input: &Value, opts: &ValidateWorkflowOptions) -> Valid
 
     // Pinned data
     if let Some(pinned) = json::record(record.get("pinned")) {
-        for (node_id, value) in pinned {
+        // `Object.entries`: a patched definition may hold integer-like ids out of JS's order.
+        for (node_id, value) in json::keys(pinned).into_iter().filter_map(|id| Some((id, pinned.get(id)?))) {
             check_pinned(&mut problems, &all_ids, &definition.by_id, node_id, value);
         }
     }

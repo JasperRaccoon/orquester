@@ -49,10 +49,23 @@ pub fn step_report_decl<N: NodeLike + ?Sized>(node: &N) -> StepReportDecl<'_> {
     }
 }
 
-/// The declarations under `key` of a raw config when it holds a list; an entry that is no declaration is left out.
+/// The declarations under `key` of a raw config when it holds a list, as TS casts them: an odd field reads as absent. Only an entry
+/// without its id, or its name and known type, is left out (`agent_outcome_ids` leaves out the same).
 fn raw_decls<T: DeserializeOwned>(config: &Value, key: &str) -> Option<Vec<T>> {
     let list = config.as_object()?.get(key)?.as_array()?;
-    Some(list.iter().filter_map(|decl| json::from_ref(decl).ok()).collect())
+    Some(list.iter().filter_map(|decl| json::from_ref(decl).ok().or_else(|| readable_decl(decl))).collect())
+}
+
+fn readable_decl<T: DeserializeOwned>(decl: &Value) -> Option<T> {
+    let (mut kept, others): (Map, Map) =
+        decl.as_object()?.clone().into_iter().partition(|(key, _)| matches!(key.as_str(), "id" | "name" | "type"));
+    for (key, value) in others {
+        kept.insert(key.clone(), value);
+        if json::from_value::<T>(Value::Object(kept.clone())).is_err() {
+            json::delete(&mut kept, &key);
+        }
+    }
+    json::from_value(Value::Object(kept)).ok()
 }
 
 /// A block that declared outcomes or outputs must report with `report_step_result` (§5.1).

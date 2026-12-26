@@ -826,6 +826,18 @@ fn pinned_data() {
     assert_eq!(codes(&at(json!({ "t": "x".repeat(1024 * 1024 + 1) }))), ["pinned_too_large"]);
 }
 
+/// Not in the TS suite: `Object.entries` lists integer-like ids first, in number order, however they were patched in.
+#[test]
+fn pinned_data_is_checked_in_the_order_of_object_entries() {
+    let mut pinned = json::Map::new();
+    for id in ["gone", "10", "2"] {
+        pinned.insert(id.into(), json!(1));
+    }
+    let mut wf = workflow(&[manual()], &[]);
+    wf["pinned"] = Value::Object(pinned);
+    assert_eq!(fields(&problems_of(&wf), "pinned_unknown_node"), ["pinned.2", "pinned.10", "pinned.gone"]);
+}
+
 /// "the result carries schema defaults"
 #[test]
 fn the_result_carries_schema_defaults() {

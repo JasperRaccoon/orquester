@@ -1,4 +1,5 @@
 use orq_api_workflows_2::api_pkg::workflows::types::WorkflowNode;
+use orq_api_workflows_3::api_pkg::workflows::graph::RawNode;
 use rt::re;
 use serde_json::json;
 
@@ -40,6 +41,22 @@ fn only_an_agent_block_that_declares_outcomes_or_outputs_reports() {
     assert!(report_required(&declared(json!({ "outputs": [{ "name": "a", "type": "string" }] }))));
     assert!(report_required(&step_report_decl(&block("A", "agent", json!({ "outcomes": [{ "id": "a" }, { "id": "b" }] })))));
     assert_eq!(step_report_decl(&block("C", "code", Value::Null)), StepReportDecl::default());
+}
+
+/// Not in the TS suite: TS casts an unread config, so an odd field of a declaration never takes the declaration away.
+#[test]
+fn an_odd_field_of_a_raw_declaration_does_not_lose_it() {
+    let config = json!({
+        "outcomes": [{ "id": "a", "label": 5, "description": "Done" }, { "label": "no id" }, null],
+        "outputs": [{ "name": "n", "type": "number", "description": 1, "required": false }],
+    });
+    let node = RawNode::new("A", WorkflowNodeType::Agent, config);
+    let decl = step_report_decl(&node);
+    assert!(report_required(&decl));
+    let outcomes = decl.outcomes.as_deref().unwrap();
+    assert_eq!(json::to_value(outcomes), json!([{ "id": "a", "description": "Done" }]));
+    assert_eq!(outcomes.iter().map(|outcome| outcome.id.clone()).collect::<Vec<_>>(), agent_outcome_ids(&node));
+    assert_eq!(json::to_value(decl.outputs.as_deref().unwrap()), json!([{ "name": "n", "type": "number", "required": false }]));
 }
 
 /// "accepts a valid report, coercing number and boolean text and nothing else"
