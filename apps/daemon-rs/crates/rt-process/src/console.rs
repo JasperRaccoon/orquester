@@ -1,7 +1,8 @@
 //! `console`, and the `logger` objects the daemon injects (`Pick<Console, "warn" | "error">` and the like).
 //!
 //! A line is one string. Where TS passes an error as another argument (`logger.error("x failed", error)`), append
-//! ` {error:?}` to the text.
+//! ` {error:?}` to the text; where it passes an object (`logger.warn("x failed", { id })`), append [`inspect_fields`] of it.
+pub use crate::inspect::{Logged, inspect, inspect_fields};
 use crate::process::{stderr_write, stdout_write};
 use std::rc::Rc;
 

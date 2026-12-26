@@ -56,7 +56,7 @@ pub fn invalid_arg_value(name: &str, value: &str, reason: &str) -> Error {
     coded("TypeError", "ERR_INVALID_ARG_VALUE", format!("The {kind} '{name}' {reason}. Received {shown}"))
 }
 /// `util.inspect(string)` for one line: single quotes unless the text holds one, control characters escaped.
-fn inspect_string(s: &str) -> String {
+pub(crate) fn inspect_string(s: &str) -> String {
     let quote = if !s.contains('\'') {
         '\''
     } else if !s.contains('"') {
