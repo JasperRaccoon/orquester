@@ -7,6 +7,9 @@ edition.workspace = true
 rt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+async-trait.workspace = true
+indexmap.workspace = true
+toml-patch.workspace = true
 orq-adapter-codex-3.workspace = true
 orq-adapter-codex-4.workspace = true
 orq-adapter-opencode-1.workspace = true
@@ -18,6 +21,7 @@ orq-agent-host-store-1.workspace = true
 orq-agent-host-support-1.workspace = true
 orq-agent-host-support-2.workspace = true
 orq-api-agent-chat-13.workspace = true
+orq-boxes-1.workspace = true
 orq-session-profiles-1.workspace = true
 
 [dev-dependencies]
