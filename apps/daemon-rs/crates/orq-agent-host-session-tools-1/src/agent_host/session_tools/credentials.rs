@@ -13,6 +13,7 @@
 use indexmap::IndexMap;
 use rt::events::{Emitter, Subscription};
 use rt::http::HeaderValue;
+use rt::{base64, crypto, str16};
 use std::cell::RefCell;
 
 /// What a verified credential resolves to.
@@ -33,6 +34,10 @@ pub struct IssuedCredential {
     pub token: String,
 }
 
+fn hash_token(token: &str) -> String {
+    crypto::sha256_hex(token)
+}
+
 /// The live credentials of one host. Shared as `Rc<SessionToolCredentials>`.
 #[derive(Default)]
 pub struct SessionToolCredentials {
@@ -49,27 +54,32 @@ impl SessionToolCredentials {
 
     /// Issue a credential for `thread_id`, revoking every earlier one of that thread.
     pub fn issue(&self, thread_id: &str) -> IssuedCredential {
-        todo!()
+        self.revoke_thread(thread_id);
+        let token = base64::encode_url(crypto::random_bytes(32));
+        let scope = SessionToolGrantScope { thread_id: thread_id.to_owned(), grant_id: crypto::random_uuid() };
+        self.by_hash.borrow_mut().insert(hash_token(&token), scope.clone());
+        IssuedCredential { thread_id: scope.thread_id, grant_id: scope.grant_id, token }
     }
 
     /// The scope of a live credential, or `None` for an unknown, revoked or malformed one.
     pub fn verify(&self, token: Option<&str>) -> Option<SessionToolGrantScope> {
-        todo!()
+        let token = token.filter(|token| !token.is_empty() && str16::len(token) <= 512)?;
+        self.by_hash.borrow().get(&hash_token(token)).cloned()
     }
 
     /// Revoke one issue. Idempotent.
     pub fn revoke_grant(&self, grant_id: &str) {
-        todo!()
+        self.revoke_where(|scope| scope.grant_id == grant_id);
     }
 
     /// Revoke every credential of a thread. Idempotent.
     pub fn revoke_thread(&self, thread_id: &str) {
-        todo!()
+        self.revoke_where(|scope| scope.thread_id == thread_id);
     }
 
     /// Revoke every credential.
     pub fn revoke_all(&self) {
-        todo!()
+        self.revoke_where(|_| true);
     }
 
     /// Told after each revoke, so the calls a credential started are aborted with it. It listens until `off()`; dropping the
@@ -77,9 +87,25 @@ impl SessionToolCredentials {
     pub fn on_revoke(&self, listener: impl Fn(&SessionToolGrantScope) + 'static) -> Subscription {
         self.revoke_listeners.on(listener)
     }
+
+    fn revoke_where(&self, predicate: impl Fn(&SessionToolGrantScope) -> bool) {
+        let live = self.by_hash.borrow().clone();
+        for (hash, scope) in &live {
+            if !predicate(scope) {
+                continue;
+            }
+            self.by_hash.borrow_mut().shift_remove(hash);
+            self.revoke_listeners.emit(scope);
+        }
+    }
 }
 
 /// The credential in an `Authorization: Bearer …` header (`req.headers().0.get("authorization")`), or `None`.
 pub fn bearer_token(header: Option<&HeaderValue>) -> Option<String> {
-    todo!()
+    let value = header.and_then(HeaderValue::first)?;
+    rt::re!(r"^Bearer\s+(\S+)\s*$", "i").exec(value)?.get(1).map(str::to_owned)
 }
+
+#[cfg(test)]
+#[path = "credentials_test.rs"]
+mod credentials_test;
