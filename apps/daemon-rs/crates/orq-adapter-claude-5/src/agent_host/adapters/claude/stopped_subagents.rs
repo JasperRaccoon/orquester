@@ -110,3 +110,7 @@ async fn replace_file(path: &str, tmp: &str, text: &str, mode: i64) -> Result<()
     fs::chmod(tmp, mode).await?;
     fs::rename(tmp, path).await
 }
+
+#[cfg(test)]
+#[path = "stopped_subagents_test.rs"]
+mod stopped_subagents_test;

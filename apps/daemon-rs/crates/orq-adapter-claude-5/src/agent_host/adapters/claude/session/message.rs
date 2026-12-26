@@ -154,6 +154,6 @@ impl ClaudeSession {
 /// ref alone.
 fn claude_ingests_attachment(attachment: &AttachmentRef) -> bool {
     let AttachmentRef::Image(image) = attachment else { return false };
-    // Claude API's 10 MB per image includes the base64 expansion.
-    SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES.contains(&image.mime_type.as_str()) && 4 * (image.size_bytes + 2).div_euclid(3) <= 10_000_000
+    // Claude API's 10 MB per image includes the base64 expansion: `4 * ceil(size / 3) <= 10_000_000`.
+    SUPPORTED_ATTACHMENT_IMAGE_MIME_TYPES.contains(&image.mime_type.as_str()) && image.size_bytes <= 7_500_000
 }

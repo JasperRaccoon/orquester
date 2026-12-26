@@ -83,7 +83,7 @@ async fn account_mcp_servers(claude_json: &str, cwd: &str) -> AccountMcpServers 
             defs.insert(name.clone(), def.clone());
         }
     }
-    AccountMcpServers { specs: by_name.into_values().collect(), defs }
+    AccountMcpServers { specs: by_name.into_values().collect(), defs: js_ordered(defs) }
 }
 
 /// A CLI frame saying the API refused the box's login (`BoxLaunch::renew_rejected_login`): an `api_retry` after a 401, one per attempt (CLI
@@ -113,6 +113,17 @@ fn in_box_entry(def: &Doc, index: usize, cli_env: &mut Env) -> Doc {
         entry.insert(section.to_owned(), Value::Object(moved));
     }
     entry
+}
+
+/// `servers` in the order a JS object gives them: integer-like names first.
+fn js_ordered(servers: IndexMap<String, Doc>) -> IndexMap<String, Doc> {
+    let mut object: Doc = servers.into_iter().map(|(name, def)| (name, Value::Object(def))).collect();
+    json::order_keys(&mut object);
+    let entry = |(name, def)| match def {
+        Value::Object(def) => Some((name, def)),
+        _ => None,
+    };
+    object.into_iter().filter_map(entry).collect()
 }
 
 /// Rewrite one `mcpServers` map with `plan` (bridged replaced, in-box secrets moved, direct kept).
@@ -278,11 +289,12 @@ async fn prepare_launched(input: &PrepareClaudeBoxSessionInput, launch: &Rc<BoxL
     let mut profile_launch = None;
     if let Some(loaded) = loaded_profile {
         // A profile chat is strict: its `--mcp-config` is the whole set, rewritten in place.
+        let defs = js_ordered(loaded.mcp_servers);
         let specs: Vec<McpServerSpec> =
-            loaded.mcp_servers.iter().filter_map(|(name, def)| claude_mcp_spec(name, &Value::Object(def.clone()))).collect();
+            defs.iter().filter_map(|(name, def)| claude_mcp_spec(name, &Value::Object(def.clone()))).collect();
         let plan = launch.bridge_mcp_servers(&specs, BoxMcpBridgeOwner::Launch).await?;
         let plugins = loaded.plugins.iter().map(|plugin| SdkPluginConfig { path: launch.to_box(&plugin.path), ..plugin.clone() }).collect();
-        let servers = rewrite_servers(&loaded.mcp_servers, &plan, &mut env);
+        let servers = rewrite_servers(&defs, &plan, &mut env);
         profile_launch = Some(ClaudeProfileLaunch { mcp_servers: servers, plugins, ..loaded });
     } else {
         // A Global chat loads the account's own config from the box's synced copy; the bridged servers replace their same-named entries there,
@@ -299,3 +311,7 @@ async fn prepare_launched(input: &PrepareClaudeBoxSessionInput, launch: &Rc<BoxL
 
     Ok(ClaudeBoxSession { launch: launch.clone(), cwd, executable_path: launch.bin.clone(), env, env_unset, mcp_servers, profile_launch })
 }
+
+#[cfg(test)]
+#[path = "box_launch_test.rs"]
+mod box_launch_test;

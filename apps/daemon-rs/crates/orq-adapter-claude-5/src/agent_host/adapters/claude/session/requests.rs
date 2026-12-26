@@ -165,7 +165,7 @@ impl ClaudeSession {
             tool_input: tool_input.clone(),
             tool_use_id,
             options: presentation.options,
-            app_name: options.mcp_server.as_ref().map(|server| server.name.clone()),
+            app_name: options.mcp_server.as_ref().map(|server| server.name.clone()).filter(|name| !name.is_empty()),
         })]);
         // A pending request pauses the liveness watchdog: a turn waiting on a human is not a stalled turn (§3.1).
         self.note_activity();

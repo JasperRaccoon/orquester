@@ -1,8 +1,9 @@
 //! `canUseTool` and what it speaks of.
 use crate::string_union::string_union;
 use rt::abort::AbortSignal;
-use rt::json::{Map, Value};
+use rt::json::{self, Map, Value};
 use rt::{LocalBoxFuture, Result};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::rc::Rc;
@@ -36,7 +37,7 @@ pub struct PermissionRuleValue {
 /// back as it was, unknown fields and values included; `{ ...suggestion, destination: "session" }` is
 /// `PermissionUpdate { destination: "session".into(), ..suggestion.clone() }`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "Map<String, Value>")]
 pub struct PermissionUpdate {
     /// `addRules`, `replaceRules`, `removeRules`, `setMode`, `addDirectories` or `removeDirectories`.
     #[serde(rename = "type")]
@@ -55,6 +56,32 @@ pub struct PermissionUpdate {
     pub destination: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+/// A field its Rust type cannot hold whole stays in `extra` as the CLI wrote it: one odd suggestion must not lose them all, as "always allow"
+/// without any grants the whole tool.
+impl From<Map<String, Value>> for PermissionUpdate {
+    fn from(mut extra: Map<String, Value>) -> Self {
+        fn known<T: DeserializeOwned + Serialize>(extra: &mut Map<String, Value>, key: &str) -> Option<T> {
+            let raw = extra.get(key)?;
+            let value = json::from_ref::<T>(raw).ok().filter(|value| json::to_value(value) == *raw)?;
+            json::delete(extra, key);
+            Some(value)
+        }
+        let type_ = known(&mut extra, "type").unwrap_or_default();
+        let destination = known(&mut extra, "destination").unwrap_or_default();
+        // These two are always written: an odd one left in `extra` would be written over them.
+        json::delete(&mut extra, "type");
+        json::delete(&mut extra, "destination");
+        Self {
+            type_,
+            rules: known(&mut extra, "rules"),
+            behavior: known(&mut extra, "behavior"),
+            mode: known(&mut extra, "mode"),
+            directories: known(&mut extra, "directories"),
+            destination,
+            extra,
+        }
+    }
 }
 impl PermissionUpdate {
     /// `{ type: "addRules", rules: [{ toolName }], behavior: "allow", destination }`.

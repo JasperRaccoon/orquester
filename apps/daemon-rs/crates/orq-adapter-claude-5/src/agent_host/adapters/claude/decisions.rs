@@ -135,3 +135,7 @@ pub fn claude_approval_presentation(detail: &str, callback_options: &CanUseToolO
 #[cfg(test)]
 #[path = "launch_test.rs"]
 mod launch_test;
+
+#[cfg(test)]
+#[path = "decisions_test.rs"]
+mod decisions_test;
