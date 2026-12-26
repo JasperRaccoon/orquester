@@ -3459,6 +3459,7 @@ dependencies = [
 name = "orq-mcp-tools-3"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-agent-chat-2",
  "orq-api-5",
  "orq-api-agent-chat-13",
@@ -3474,6 +3475,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "zod",
 ]
 
 [[package]]

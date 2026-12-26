@@ -161,7 +161,14 @@ impl ErrorClass for AcpProtocolError {
 /// The §4.2 `runtime.error` class for a failure that reached the adapter: `ProviderError`, `TransportError`, `ValidationError`
 /// or `Unknown`.
 pub fn classify_acp_error(error: &Error) -> RuntimeErrorClass {
-    todo!()
+    if error.is::<AcpTransportClosedError>() || error.is::<AcpProtocolError>() {
+        return RuntimeErrorClass::TransportError;
+    }
+    match error.downcast_ref::<AcpRpcError>() {
+        Some(rpc) if rpc.code == ACP_ERROR_CODES.invalid_params || rpc.code == ACP_ERROR_CODES.invalid_request => RuntimeErrorClass::ValidationError,
+        Some(_) => RuntimeErrorClass::ProviderError,
+        None => RuntimeErrorClass::Unknown,
+    }
 }
 
 /// The account failure an RPC error names (workflows §5.4). By its CODE first (T3's typed rate-limit code is a usage limit, ACP's
@@ -170,7 +177,49 @@ pub fn classify_acp_error(error: &Error) -> RuntimeErrorClass {
 /// answer to OUR request, never stderr, where a failing MCP server prints its own `AuthRequired` / 401 lines (fixtures README
 /// observations 30, 46) that say nothing about the account. Anything else names none.
 pub fn acp_failure_reason(error: &Error) -> Option<AccountFailureReason> {
-    todo!()
+    let error = error.downcast_ref::<AcpRpcError>()?;
+    if error.code == ACP_ERROR_CODES.rate_limit {
+        return Some(AccountFailureReason::UsageLimit);
+    }
+    if error.code == ACP_ERROR_CODES.auth_required {
+        return Some(AccountFailureReason::Auth);
+    }
+    let text = format!("{} {}", error.wire_message, data_text(error.data.as_ref()));
+    if grok_auth_failure_text(&text) {
+        return Some(AccountFailureReason::Auth);
+    }
+    grok_usage_limit_text(&text).then_some(AccountFailureReason::UsageLimit)
+}
+
+/// The Grok CLI's words for a login it cannot use. Not captured (a refused login could not be recorded without logging the account
+/// out); what IS known is the CLI's own vocabulary: `grok models` prints "You are not authenticated." with no login (fixtures README
+/// observation 35), the probe's advice is `grok login`, the binary names the `authentication_failed` stop reason (observation 50),
+/// and the xAI OAuth server answers a revoked or expired refresh with `invalid_grant`.
+fn grok_auth_failure_text(text: &str) -> bool {
+    rt::re!(r"\bnot (?:authenticated|logged[ -]?in|signed[ -]?in)\b", "i").test(text)
+        || rt::re!(r"\bauthentication[ _-]?(?:failed|required|error)\b", "i").test(text)
+        || rt::re!(r"\bunauthori[sz]ed\b", "i").test(text)
+        || rt::re!(r"\binvalid_grant\b", "i").test(text)
+        || rt::re!(r"\b(?:access|refresh|oauth|auth) token (?:has )?(?:expired|been revoked|is (?:invalid|expired|revoked))\b", "i").test(text)
+        || rt::re!(r#"\brun [`'"]?grok login\b"#, "i").test(text)
+}
+
+/// The words of an exhausted quota on an RPC error: xAI's `…-usage-exhausted` 429 (the model proxy's accepted risk, AGENTS.md), a
+/// bare 429 / "too many requests", or a rate / usage limit.
+fn grok_usage_limit_text(text: &str) -> bool {
+    rt::re!(r"usage[-_ ]exhausted", "i").test(text)
+        || rt::re!(r"\b429\b", "").test(text)
+        || rt::re!(r"\btoo many requests\b", "i").test(text)
+        || rt::re!(r"\b(?:rate|usage)[-_ ]limit(?:ed| reached| exceeded)?\b", "i").test(text)
+        || rt::re!(r"\bquota (?:exceeded|exhausted)\b", "i").test(text)
+}
+
+fn data_text(data: Option<&Value>) -> String {
+    match data {
+        Some(Value::String(text)) => text.to_lowercase(),
+        Some(data @ (Value::Object(_) | Value::Array(_))) => rt::json::stringify(data).to_lowercase(),
+        _ => String::new(),
+    }
 }
 
 fn describe_data(data: Option<&Value>) -> String {
@@ -180,3 +229,7 @@ fn describe_data(data: Option<&Value>) -> String {
         Some(data) => format!(" ({})", rt::json::stringify(data)),
     }
 }
+
+#[cfg(test)]
+#[path = "errors_test.rs"]
+mod errors_test;
