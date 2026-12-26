@@ -32,6 +32,7 @@ export default [
       await d.delete("/api/todos/old-1");
       await d.delete("/api/todos/old-1", { step: "deleting it again" });
       await d.get(`/api/todos?scope=project&refKey=${q(dir)}`, { step: "todos at the end" });
+      await d.delete(`/api/todos/${list.id}`, { step: "delete a list" });
 
       const all = "/api/saved-prompts";
       await d.get(all, { step: "the starter prompts" });

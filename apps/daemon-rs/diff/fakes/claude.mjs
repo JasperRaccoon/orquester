@@ -51,6 +51,8 @@ function headless() {
     send({ type: "control_request", request_id, request });
   });
   const queue = [];
+  /** Commands that go on until somebody stops them, by task id. */
+  const jobs = new Map();
   let turn = null; // { interrupted, cancel }
   const recorded = (op) => fixture("claude", "13").find((line) => line.kind === "control" && line.data.op.startsWith(op) && line.data.result)?.data.result;
 
@@ -65,8 +67,8 @@ function headless() {
     get_usage: () => recorded("usage_EXPERIMENTAL"),
     get_context_usage: () => recorded("getContextUsage"),
     mcp_status: () => ({ mcpServers: [] }),
-    background_tasks: () => ({ backgrounded: [] }),
-    stop_task: () => ({})
+    background_tasks: () => { for (const job of jobs.values()) job.toBackground(); return {}; },
+    stop_task: ({ task_id }) => { jobs.get(task_id)?.stop(); return {}; }
   };
 
   onLines(process.stdin, (frame) => {
@@ -115,12 +117,14 @@ function headless() {
   };
   const think = (text) => message({ type: "thinking", thinking: text, signature: "c2ln" }, [{ type: "thinking_delta", thinking: text }, { type: "signature_delta", signature: "c2ln" }], "end_turn");
 
+  let lastTool;
   /** Tools the person allowed for the session. */
   const remembered = new Set();
 
   /** A tool call: asks when the mode wants it, runs, prints its result. Returns false when it was refused. */
   async function tool(name, input, run, { asks = mode !== "bypassPermissions", suggestions } = {}) {
     const block = { type: "tool_use", id: id("toolu_"), name, input };
+    lastTool = block.id;
     message(block, [{ type: "input_json_delta", partial_json: JSON.stringify(input) }], "tool_use");
     let answer = { behavior: "allow", updatedInput: input };
     if (asks && !remembered.has(name)) answer = await Promise.race([ask({ subtype: "can_use_tool", tool_name: name, display_name: name, input, tool_use_id: block.id, ...(suggestions ? { permission_suggestions: suggestions } : {}) }), turn.cancelled.then(() => ({ behavior: "deny", message: "[Request interrupted by user for tool use]" }))]);
@@ -176,6 +180,34 @@ function headless() {
     },
     plan: async (text) => {
       await tool("ExitPlanMode", { plan: `# Plan\n\n- ${text}\n`, planFilePath: join(homedir(), ".claude/plans/fake.md") }, () => ({ content: "User has approved your plan.", structured: { plan: text, isAgent: false } }), { asks: true });
+      return "";
+    },
+    job: async (description) => {
+      const task_id = id("b").slice(0, 9);
+      const task = (subtype, fields) => send({ type: "system", subtype, task_id, ...fields, ...base() });
+      await tool("Bash", { command: description, description }, () => new Promise((done) => {
+        const tool_use_id = lastTool;
+        const output_file = join(homedir(), `${task_id}.output`);
+        let background = false;
+        const finish = (content) => done({ content, structured: { stdout: "", stderr: "", interrupted: !background, isImage: false, noOutputExpected: false, ...(background ? { backgroundTaskId: task_id } : {}) } });
+        task("task_started", { tool_use_id, description, is_backgrounded: false, task_type: "local_bash" });
+        jobs.set(task_id, {
+          toBackground: () => {
+            if (background) return;
+            background = true;
+            writeFileSync(output_file, "");
+            task("task_updated", { patch: { is_backgrounded: true } });
+            finish(`Command was manually backgrounded by user with ID: ${task_id}. Output is being written to: ${output_file}`);
+          },
+          stop: () => {
+            jobs.delete(task_id);
+            task("task_updated", { patch: { status: "killed", end_time: Date.now() } });
+            task("task_notification", { tool_use_id, status: "stopped", output_file, summary: `${description} was stopped` });
+            if (!background) finish("The command was stopped");
+          }
+        });
+        turn.cancelled.then(() => { if (!background) finish("Interrupted"); });
+      }), { asks: false });
       return "";
     },
     todo: async () => {

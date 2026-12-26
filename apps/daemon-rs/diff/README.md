@@ -10,7 +10,7 @@ node run.mjs --only files,git --show                   # some, with each step's 
 node run.mjs --right ts                                # self-diff: must be empty
 node run.mjs --rs-cmd '/path/orquester-daemon --appdir <dir>'
 node run.mjs --list | --help
-node coverage.mjs [--all]                              # routes hit, and why the rest are not
+node coverage.mjs [--all]                              # what the scenarios hit, and why not the rest
 ```
 
 Exit code: 0 the same, 1 a difference, 2 it could not run. `--keep` leaves the worlds and a
@@ -38,11 +38,12 @@ The machine may run a live daemon. Every daemon the harness starts:
 
 - has its own appdir, `HOME`, `TMPDIR` and tmux folder below the run's directory and a free loopback port;
 - gets an environment built from nothing, and a `PATH` of one folder with links to the few tools it needs
-  and the fake CLIs. There is no `docker`, `tailscale`, `systemctl` or `sudo` in it;
+  and the fake CLIs. The real `docker`, `tailscale`, `systemctl`, `sudo` and `ssh` are never in it: a
+  scenario that needs `tailscale` or `sudo` gets a fake that only keeps a JSON file in the run;
 - runs with `lib/netguard.c` preloaded, and so does everything it starts. The guard refuses, and logs, any
   connection that is not loopback, any DNS question, the live daemon's port, any unix socket outside the
   run, and any signal to a process older than the run. `HTTP(S)_PROXY` point at a closed port as a second
-  layer. The update check of both daemons (`api.github.com`) ends there. Any other refused connection that
+  layer. An X display is reachable only when this very run started its server. The update check of both daemons (`api.github.com`) ends there. Any other refused connection that
   only one side tries is reported as a difference;
 - is stopped through its recorded pid and start time, or its own tmux socket, never by name: at the end of
   a scenario, on a failure and on Ctrl-C. A harness that was killed is cleaned up by the next one.
@@ -50,8 +51,8 @@ The machine may run a live daemon. Every daemon the harness starts:
 The guard works on dynamically linked programs that use libc; both daemons and their children do. Do not
 point `--rs-cmd` at a static binary.
 
-Run at most one harness at a time, with at most 4 jobs; it lowers its own priority. Several people or agents on
-one machine take turns with a lock: `flock /tmp/plan/harness.lock node run.mjs …` (`coverage.mjs` too).
+Run at most one harness at a time, with at most 4 jobs; it lowers its own priority. Take the lock for every run,
+also alone: `flock /tmp/plan/harness.lock node run.mjs …` (`coverage.mjs` too).
 
 ## What is compared
 
@@ -73,7 +74,7 @@ chats, `BACKGROUND_*` in `lib/side.mjs`.
 
 `scenarios/*.mjs` export `[{ name, about, world, run(d) }]`; `d` is a `Side` (`lib/side.mjs`). A step is
 recorded by every `d.get/post/…`, `d.record`, `d.recordTree`. `world.fakes` puts fake agent CLIs on the
-`PATH`, `world.without` takes tools away. `d.start({ spec: d.other })` opens the appdir with the other
+`PATH`, `world.tools` adds real tools of the host (the X server of `desktops`), `world.without` takes some away. `d.start({ spec: d.other })` opens the appdir with the other
 side's daemon.
 
 Wait for an event or a state (`d.event`, `until`), never for a time.
@@ -81,6 +82,18 @@ Wait for an event or a state (`d.event`, `until`), never for a time.
 The fake CLIs in `fakes/` speak each provider's real protocol, after the captures in
 `apps/daemon/test/fixtures`. A prompt whose last line is `do: bash echo hi; ask; say Done` tells them what
 to do; the verbs are listed in `fakes/lib.mjs`. `do: replay 04` plays a recorded capture.
+
+Other stand-ins: `fakes/chromium.mjs` speaks DevTools over a port and over a pipe (browser tabs, `html_preview`),
+`fakes/voxl.mjs` streams a desktop, `lib/bitbucket.mjs` is a git host on loopback, and `lib/box.mjs` is
+`orq-agent` on an owner's machine: it dials the daemon and runs its commands in a home inside the run.
+
+## Coverage
+
+`coverage.mjs` asks the TypeScript daemon for its registered routes, and its source for the WebSocket messages,
+bus events, MCP tools and workflow block types. It holds them against what the runs so far recorded in
+`last-*.json`: a route counts as hit with any answer and is listed when it never succeeded; a tool counts when it
+answered without an error. `untested.mjs` gives the reason for each of the rest. The exit code is 1 when a reason
+is missing. Run the scenarios first, or it judges old results.
 
 ## FINDINGS.md
 

@@ -108,6 +108,12 @@ async function terminals(d, { tmux }) {
   await until("sh is subscribed", () => frames().some((frame) => frame.id === two.id));
   send({ t: "input", id: two.id, data: "exit 3\r" });
   await until("the end frame arrives", () => frames().some((frame) => frame.t === "end" && frame.id === two.id));
+  const pongs = () => frames().filter((frame) => frame.t === "pong").length;
+  const heard = pongs();
+  send({ t: "unsub", id: one.id });
+  send({ t: "unsub", id: "nobody" });
+  send({ t: "ping" });
+  await until("the socket has left bash", () => pongs() > heard);
   await until("sh is gone or exited", async () => !(await d.get(list, { quiet: true })).json.some((session) => session.id === two.id && session.status === "running"));
   await until("the other shells are quiet", async () => (await d.get(list, { quiet: true })).json.every((session) => session.activity?.state !== "working"));
   await d.get(list, { step: "sessions after an exit" });

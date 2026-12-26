@@ -26,7 +26,7 @@ export const grokLogin = (n = 1) => JSON.stringify({
   "https://auth.x.ai::fake-client": { key: fakeJwt({ sub: `user-${n}`, email: `grok${n}@example.invalid` }), auth_mode: "oidc", refresh_token: `grok-rt-${n}`, expires_at: "2099-01-01T00:00:00Z", user_id: `user-${n}`, email: `grok${n}@example.invalid`, oidc_issuer: "https://auth.x.ai", oidc_client_id: "fake-client" }
 });
 
-const GLOBAL_CONFIG = {
+export const GLOBAL_CONFIG = {
   ".claude/CLAUDE.md": "# Mine\n\nBe brief.\n",
   ".claude/settings.json": `${JSON.stringify({ model: "opus", hooks: { Stop: [{ hooks: [{ type: "command", command: "echo done" }] }] }, unknown: { keep: true } }, null, 2)}\n`,
   ".claude/skills/review/SKILL.md": "---\nname: review\ndescription: Reviews a diff\nallowed-tools: [Read, Grep]\n---\n\nRead the diff.\n",

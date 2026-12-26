@@ -1,11 +1,12 @@
 // A fake Codex: `codex app-server`, NDJSON JSON-RPC without the `jsonrpc` field, shaped on
 // test/fixtures/codex. Its threads live in $CODEX_HOME/sessions as one JSON file each.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fixture, gate, id, onLines, parsePrompt, recorder, rewriter, send, splitFirst } from "./lib.mjs";
+import { TS_DAEMON_DIR } from "../lib/paths.mjs";
 
 const VERSION = "0.170.0";
 const argv = process.argv.slice(2);
@@ -40,6 +41,16 @@ function serve() {
   /** Kinds of request the person allowed for the session. */
   const remembered = new Set();
 
+  /** What a home with a config.toml is asked about its setup: answered by the repo's own stand-in for that part of Codex. */
+  let config = null;
+  const setup = (frame) => {
+    if (!config) {
+      config = spawn(process.execPath, [join(TS_DAEMON_DIR, "src/agent-profile/adapters/codex/testing/fake-app-server.mjs"), "app-server"], { env: { ...process.env, CODEX_HOME: HOME }, stdio: ["pipe", "pipe", "inherit"] });
+      onLines(config.stdout, (answer) => { if (answer.id !== "setup") send(answer); }, () => undefined);
+      config.stdin.write(`${JSON.stringify({ id: "setup", method: "initialize", params: {} })}\n`);
+    }
+    config.stdin.write(`${JSON.stringify(frame)}\n`);
+  };
   const probe = (method) => {
     const lines = fixture("codex", "10");
     const asked = lines.find((line) => line.dir === "send" && line.frame.method === method);
@@ -126,6 +137,7 @@ function serve() {
     }
     log({ call: frame.method, params: frame.params });
     if (frame.id === undefined) return;
+    if (/^(config|skills|hooks|plugin|marketplace)\//.test(frame.method) && existsSync(join(HOME, "config.toml"))) return setup(frame);
     try {
       const result = calls[frame.method] ? calls[frame.method](frame.params ?? {}) : probe(frame.method);
       if (result === undefined) send({ id: frame.id, error: { code: -32601, message: `method not found: ${frame.method}` } });
@@ -229,6 +241,7 @@ function serve() {
         if (Object.keys(answer.answers ?? {}).length === 0) await cancelled; // An interrupt answers first, then stops the turn.
         if (!turn.interrupted) say(`Answered ${JSON.stringify(answer.answers)}`);
       },
+      later: (question) => { const item = { type: "agentMessage", id: id("msg_"), text: question, phase: null, memoryCitation: null, delivery: "async", questions: [{ title: question, options: ["Red", "Blue"] }] }; begin({ ...item, text: "" }); finish(item); },
       plan: (words) => { const item = { type: "plan", id: `${current.id}-plan`, text: "" }; begin(item); notify("item/plan/delta", { ...at, itemId: item.id, delta: words }); finish({ ...item, text: `# Plan\n\n- ${words}\n` }); },
       todo: () => notify("turn/plan/updated", { ...at, explanation: null, plan: [{ step: "First", status: "completed" }, { step: "Second", status: "inProgress" }] }),
       gate: (name) => gate(name, cancelled),

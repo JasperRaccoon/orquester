@@ -56,6 +56,8 @@ export function forChats(d) {
     if (/threads\/[^/]+\/raw\.ndjson$/.test(path)) return { raw: "the provider's frames, for diagnosis" };
     if (/threads\/[^/]+\/events\.ndjson$/.test(path)) return { log: "compared by recordLog" };
     if (/agent\/index\.sqlite$/.test(path)) { const { rows, ...rest } = entry.sqlite; return { sqlite: { ...rest, filled: Object.fromEntries(Object.entries(rows).map(([name, count]) => [name, count > 0])) } }; }
+    // An account's limit is noted in the words of the turn's error or of its pause, whichever came last.
+    if (path === "daemon/workflow-state.json") for (const row of Object.values(entry.json?.cooldowns ?? {})) if (row.detail) row.detail = "<the limit>";
     return timeless(entry);
   };
 }
@@ -68,6 +70,9 @@ export const providerReady = (d, refId) => until(`the ${refId} probe is done`, a
 
 /** A new chat's tab without its live summary: that is in the answer only when the first read of the thread was quicker. */
 export const bare = ({ hasPendingApprovals, hasPendingUserInput, hasActionableProposedPlan, backgroundLiveness, latestTurn, chatSessionStatus, goal, activity, ...session }) => session;
+
+/** One `do:` directive that calls a tool of the daemon; a directive ends at "; ", which the arguments may hold. */
+const call = (name, args = {}) => `tool ${name} ${JSON.stringify(args).replaceAll("; ", ";\\u0020")}`;
 
 /** The tool a `tool.updated` line is about. */
 const updated = (line) => (line?.payload?.activity?.activityKind === "tool.updated" ? line.payload.activity.payload?.toolUseId : undefined);
@@ -144,9 +149,9 @@ export class Chat {
     await this.d.get(`${this.at}/thread`, { step: `${step}: the thread` });
   }
 
-  /** Runs one `do:` line in its own turn, accepting what it asks approval for, and records the chat after it. */
-  async act(what, body) {
-    await this.send(`do: ${what}`, body);
+  /** Runs one `do:` line in its own turn, accepting what it asks approval for, and records the chat after it, under `as` where `what` has ids. */
+  async act(what, body, as = what) {
+    await this.send(`do: ${what}`, body, as === what ? undefined : { step: `${this.refId}: ${as}` });
     const answered = new Set();
     for (;;) {
       const { payload, type } = await this.d.bus.wait((item) => item.payload?.id === this.id &&
@@ -156,7 +161,7 @@ export class Chat {
       answered.add(payload.requestId);
       await this.command("approval", { requestId: payload.requestId, decision: "accept" });
     }
-    await this.record(what);
+    await this.record(as);
   }
 
   /** Starts a turn that asks something, answers with `reply(pending)` and records the chat after it. */
@@ -168,6 +173,40 @@ export class Chat {
     await this.turnEnds(`the end of "${what}"`);
     await this.record(`${what}, answered`);
   }
+
+  /** A turn in which the chat's agent (grok) calls the daemon's own tools: `[name, arguments]` each. */
+  async tools(list, as) {
+    await this.act(list.map(([name, args]) => call(name, args)).join("; "), undefined, as);
+    this.d.record(`${as}: what the tools answered`, fakeTools(this.d).slice(-list.length));
+  }
+
+  /** A turn whose tool opens a card, and what its owner says to it (`answer`, or `answer(card)`). */
+  async asking(name, args, as, answers) {
+    const { d } = this;
+    await this.send(`do: ${call(name, args)}`, undefined, { step: as });
+    const path = `${this.at}/tool-approvals`;
+    const over = () => d.bus.items.slice(this.from).some((item) => item.type === "agentChat.turn" && item.payload.id === this.id && !["running", "pending"].includes(item.payload.state));
+    const open = await until("a card is open", async () => (await d.get(path, { quiet: true })).json?.approvals?.[0] ?? (over() && "none"));
+    if (open === "none") {
+      d.record(`${as}: no card`, fakeTools(d).at(-1) ?? null);
+      await this.record(as);
+      return null;
+    }
+    const { approvalId } = open;
+    const answer = typeof answers === "function" ? answers((await d.get(`${path}/${approvalId}`, { quiet: true })).json.approval) : answers;
+    await d.get(path, { step: `${as}: its card` });
+    await d.get(`${path}/${approvalId}`, { step: `${as}: the whole card` });
+    await d.post(`${path}/${approvalId}`, { decision: "maybe" }, { step: `${as}: an answer that is none` });
+    const { json } = await d.post(`${path}/${approvalId}`, answer, { step: `${as}: answered` });
+    await d.post(`${path}/${approvalId}`, answer, { step: `${as}: answered again` });
+    await this.turnEnds(`the end of "${as}"`);
+    await this.record(as);
+    d.record(`${as}: what the tool answered`, fakeTools(d).at(-1) ?? null);
+    return json;
+  }
+
+  /** The last answer of a tool, as the agent got it (ports and all). */
+  answered(tool) { return parsed(readFileSync(join(this.d.root, "fake", `${this.refId}.ndjson`), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).findLast((entry) => entry.tool === tool)?.answer); }
 
   /** The pieces of one streamed message are cut by the clock, and so are a tool's updates: joined, they are what was said. */
   joined(lines) {
@@ -212,6 +251,7 @@ export function fakeLog(d, name) {
     const { pid, launch, ...entry } = JSON.parse(line);
     if (launch) launches.set(pid, { launch, asked: [] });
     // OpenCode is asked whether it has a prompt only while its event stream has not said so.
+    else if (entry.tool && entry.tool !== "list") { d.uses.add(`tool ${entry.tool} ${entry.answer?.result && !entry.answer.result.isError ? "ok" : "refused"}`); launches.get(pid).asked.push(entry); }
     else if (!/get_context_usage/.test(line) && !/^GET \/session\/(status|[^/]+\/message\/[^/]+)$/.test(entry.call ?? "")) launches.get(pid).asked.push(entry);
   }
   // A probe asks several things at once and ends when it knows enough; a chat's own process is asked in turn.
@@ -236,3 +276,13 @@ function abreast(asked) {
   }
   return out;
 }
+
+/** Tool answers carry JSON as text: compared as JSON, so ids and times in it are seen as such. */
+export const parsed = (value) => {
+  if (Array.isArray(value)) return value.map(parsed);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => { if (key === "text") { try { return [key, parsed(JSON.parse(item))]; } catch { /* prose */ } } return [key, key === "duration_ms" ? "<ms>" : parsed(item)]; }));
+  return value;
+};
+
+/** What the daemon's tools answered the chats' agents, in turn. */
+export const fakeTools = (d) => fakeLog(d, "grok").$distinct.flatMap(({ asked = [] }) => asked.filter((entry) => entry.tool)).map(({ tool, answer }) => ({ tool, answer: parsed(answer) }));

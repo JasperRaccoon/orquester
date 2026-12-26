@@ -55,7 +55,9 @@ export function rawExchange(target, bytes, { timeoutMs = 10_000 } = {}) {
 /** A collector of messages with waits on them. */
 export class Inbox {
   constructor() { this.items = []; this.waiters = new Set(); this.closed = null; this.ended = new Promise((resolve) => { this.end = resolve; }); }
-  push(item) { this.items.push(item); for (const check of [...this.waiters]) check(); }
+  /** Calls `see` with every item, those already here too. */
+  each(see) { this.items.forEach(see); this.see = see; }
+  push(item) { this.items.push(item); this.see?.(item); for (const check of [...this.waiters]) check(); }
   close(reason) { this.closed ??= reason; this.end(this.closed); for (const check of [...this.waiters]) check(); }
   /** The first item (from `from` on) `match` accepts. */
   wait(match, { timeoutMs = 30_000, from = 0, what = "a message" } = {}) {

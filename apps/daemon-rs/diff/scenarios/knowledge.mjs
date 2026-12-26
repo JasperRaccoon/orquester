@@ -1,11 +1,17 @@
 // The knowledge base without a linking model: graphs, collections, entries, search, transfer, settings.
-import { until } from "../lib/side.mjs";
+import { byName, unordered, until } from "../lib/side.mjs";
 import { seedProject } from "../lib/seed.mjs";
 
 const K = "/api/knowledge";
 
 async function knowledge(d) {
   seedProject(d);
+  // An imported graph lists its entries by their random ids.
+  d.pickFile = (path, entry) => {
+    if (/graphs\/[^/]+\/origin\.json$/.test(path) && entry.json?.entries) return { ...entry, json: { ...entry.json, entries: byName(entry.json.entries) } };
+    if (/graphs\/[^/]+\/state\.json$/.test(path) && entry.json?.pendingEntryIds) return { ...entry, json: { ...entry.json, pendingEntryIds: unordered(entry.json.pendingEntryIds) } };
+    return entry;
+  };
   await d.start();
   await d.events();
   await d.all([["GET", `${K}/graphs`], ["GET", `${K}/collections`], ["GET", `${K}/status`], ["GET", `${K}/settings`]]);
@@ -55,12 +61,30 @@ async function knowledge(d) {
   await d.all([["POST", `${K}/graphs`, { name: "Second" }], ["POST", `${K}/graphs`, {}], ["PATCH", `${K}/graphs/${secondId}`, { name: "The second" }], ["PATCH", `${K}/graphs/none`, { name: "x" }], ["GET", `${K}/graphs`], ["GET", `${K}/graphs/none/export`]]);
   const file = await d.get(`${K}/graphs/${first?.id}/export`, { step: "export the first graph", quiet: true });
   d.record("the export", { status: file.status, type: file.headers["content-type"], disposition: file.headers["content-disposition"], zip: file.body.subarray(0, 2).toString() });
-  await d.call("POST", `${K}/graphs/import?name=Copy`, { body: file.body, contentType: "application/octet-stream", step: "import it as a copy", timeoutMs: 60_000 });
+  await d.call("POST", `${K}/graphs/import?name=Copy`, { body: file.body, contentType: "application/octet-stream", step: "import it beside itself", timeoutMs: 60_000 });
   await d.call("POST", `${K}/graphs/import`, { body: "not a zip", contentType: "application/octet-stream", step: "import rubbish" });
   await d.call("POST", `${K}/graphs/import`, { json: {}, step: "import JSON" });
-  const update = await d.call("POST", `${K}/graphs/${first?.id}/update`, { body: file.body, contentType: "application/octet-stream", step: "update the graph from its own export", timeoutMs: 60_000 });
-  const preview = update.json?.previewId ?? update.json?.preview?.id ?? "none";
+  const raw = (path, step) => d.call("POST", `${K}/graphs/${path}`, { body: file.body, contentType: "application/octet-stream", step, timeoutMs: 60_000 });
+  await d.call("POST", `${K}/graphs/${first?.id}/update`, { body: file.body, contentType: "application/octet-stream", step: "update a graph with a file where a preview's name belongs" });
+  // Gone and brought in again; changed since, it can be updated from the file it came from.
+  await d.delete(`${K}/graphs/${first?.id}`, { step: "delete the first graph" });
+  const back = (await raw("import", "import it again")).json?.graph?.id ?? first?.id;
+  await opened("the graph is back");
+  const copied = (await d.get(`${K}/entries?graph=${back}`, { quiet: true })).json?.entries ?? [];
+  await d.patch(`${K}/entries/${copied[0]?.id}?graph=${back}`, { title: "Changed since" }, { step: "change an entry of the copy" });
+  await d.post(`${K}/save?graph=${back}`, { entries: [{ title: "Only here", body: "Nothing of this is in the file.", collections: ["Gardens"] }], graph: back }, { step: "add an entry to the copy" });
+  const offer = async (step) => (await raw("import?offerUpdate=1", step)).json?.update?.previewId ?? "none";
+  const preview = await offer("offer an update from the file");
+  await d.post(`${K}/graphs/${back}/update`, { previewId: preview, mode: "nope" }, { step: "update in an unknown mode" });
+  await d.post(`${K}/graphs/${back}/update`, { previewId: preview, mode: "keep-own" }, { step: "update and keep what is its own" });
+  await d.post(`${K}/graphs/${back}/update`, { previewId: preview, mode: "keep-own" }, { step: "the same update again" });
+  const mirror = await offer("offer it once more");
+  await d.post(`${K}/graphs/${back}/update`, { previewId: mirror, mode: "mirror" }, { step: "make it what the file is" });
+  await d.get(`${K}/entries?graph=${back}`, { step: "the entries after the updates" });
   await d.all([["DELETE", `${K}/graphs/${first?.id}/update/${preview}`], ["DELETE", `${K}/graphs/${first?.id}/update/none`], ["GET", `${K}/graphs`], ["DELETE", `${K}/graphs/${secondId}`], ["DELETE", `${K}/graphs/none`], ["DELETE", `${K}/collections/${cooking}`], ["GET", `${K}/collections`], ["GET", `${K}/entries`]]);
+  const { json: lists } = await d.get(`${K}/collections`, { quiet: true });
+  await d.delete(`${K}/collections/${(lists?.collections ?? []).find((row) => row.name === "Cooking")?.id}`, { step: "delete a collection of the copy" });
+  await d.get(`${K}/entries`, { step: "the entries without their collection" });
   d.recordEvents("events", { collapse: ["knowledge.changed", "knowledge.updated", "knowledge.status"] });
   await d.restart();
   await opened("the graphs are open again");

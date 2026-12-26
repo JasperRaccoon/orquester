@@ -105,7 +105,7 @@ export class Run {
       const recording = side.recording();
       if (this.keep) writeFileSync(join(root, "recording.json"), JSON.stringify(recording, null, 1));
       else rmSync(root, { recursive: true, force: true });
-      return { recording, requests: side.requests, error, leftovers, refused, output, seconds: (Date.now() - started) / 1000 };
+      return { recording, requests: side.requests, uses: side.uses, error, leftovers, refused, output, seconds: (Date.now() - started) / 1000 };
     });
   }
 

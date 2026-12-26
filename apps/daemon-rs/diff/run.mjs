@@ -71,7 +71,8 @@ for (const { name, left: l, right: r, failed, reach, ok } of results) {
   last[name] = {
     at: new Date().toISOString(), ok, reach, seconds: [l.seconds, r.seconds], errors: [l.error?.message ?? null, r.error?.message ?? null], refused: [l.refused, r.refused],
     failed: failed.map(({ step, diffs }) => ({ step, diffs: diffs.slice(0, 200).map((diff) => ({ ...diff, left: cutText(diff.left), right: cutText(diff.right) })) })),
-    requests: [...new Set([...l.requests, ...r.requests].map(({ method, path, status, via }) => `${method} ${path} ${status} ${via}`))]
+    requests: [...new Set([...l.requests, ...r.requests].map(({ method, path, status, via }) => `${method} ${path} ${status} ${via}`))],
+    uses: [...new Set([...l.uses, ...r.uses])].sort()
   };
 }
 writeFileSync(file, JSON.stringify(last, null, 1));

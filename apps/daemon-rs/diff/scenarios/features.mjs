@@ -1,6 +1,9 @@
 // The features that need hardware, a cloud account or another machine, in the states they have
 // without them: switched off, not installed, not connected, not there.
-import { until } from "../lib/side.mjs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Chat, forChats, providerReady } from "../lib/chat.mjs";
+import { distinct, until } from "../lib/side.mjs";
 import { q, seedProject } from "../lib/seed.mjs";
 
 const ID = "nobody";
@@ -117,12 +120,19 @@ const boxRows = [
 
 const plugins = "/api/plugins";
 
+/** What the fake Chromium saw, and how often its picker was armed so far. */
+function fakeCalls(d) {
+  const file = join(d.root, "fake", "chromium.ndjson");
+  return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+}
+
 export default [
   {
     name: "devices",
     about: "device simulators: the plugin off, then on with no device host",
+    world: { fakes: ["grok"] },
     async run(d) {
-      seedProject(d);
+      const dir = seedProject(d);
       await d.start();
       await d.events();
       await d.all(deviceRows);
@@ -131,14 +141,23 @@ export default [
       await d.all(deviceRows.map(([method, path, json, options]) => [method, path, json, { ...options, step: `on: ${method} ${path} ${JSON.stringify(json) ?? ""}` }]));
       const settings = (await d.get("/api/devices/settings", { quiet: true })).json?.settings;
       d.record("the settings' fields", Object.keys(settings ?? {}));
-      for (const body of [{ android: { headless: "x" } }, { capacity: -1 }, { idleMinutes: 45 }]) await d.put("/api/devices/settings", body, { step: `settings ${JSON.stringify(body)}` });
+      for (const body of [{ android: { headless: "x" } }, { capacity: -1 }, { idleMinutes: 45 }, { android: { maxLocalDevices: 2 }, pool: { idleTeardownMinutes: 45, minWarmHosts: { android: 0 } } }]) await d.put("/api/devices/settings", body, { step: `settings ${JSON.stringify(body)}` });
+      for (const host of (await d.get("/api/devices/hosts", { quiet: true })).json?.hosts ?? []) {
+        await d.get(`/api/devices/hosts/${encodeURIComponent(host.id)}`, { step: `the host ${host.id}` });
+        for (const draining of [true, false]) await d.put(`/api/devices/hosts/${encodeURIComponent(host.id)}/drain`, { draining }, { step: `the host ${host.id} drains: ${draining}` });
+      }
+      forChats(d);
+      await providerReady(d, "grok");
+      const chat = await Chat.open(d, "grok", dir, { runtimeMode: "full-access" });
+      await chat.tools([["list_devices", {}], ["open_device", { platform: "android" }], ["device_action", { device: "none", action: "screenshot" }], ["close_device", { device: "none" }]], "an agent asks for a device");
+      await chat.close();
       const socket = await d.socket(`/ws-device/${ID}/stream?token=${d.token}`);
       d.record("a device stream of nobody", { refused: socket.refused, items: socket.items });
       await d.put(`${plugins}/devices`, { enabled: false });
       await d.get("/api/devices", { step: "devices switched off again" });
       d.recordEvents("events");
       await d.stop();
-      d.recordAppdir();
+      d.recordAppdir("appdir on disk", { skip: (path) => /agent\/threads/.test(path) });
       d.recordLogs();
     }
   },
@@ -244,6 +263,15 @@ export default [
       const speech = await d.socket(`/ws-speech?token=${d.token}`);
       await speech.ended;
       d.record("speech with no model", { refused: speech.refused, items: speech.items, end: speech.closed });
+      // Dictation as far as it goes with no model on this machine and none to be had.
+      const options = { model: "small", cpuOnly: true };
+      const start = { type: "start", ...options, language: "en", filterSilence: true };
+      for (const [what, ...messages] of [["prepare without a download", { type: "prepare", ...options, download: false }], ["prepare with one", { type: "prepare", ...options, download: true }], ["start with no model", start], ["finish first", { type: "finish" }], ["sound first", Buffer.alloc(320)], ["an unknown model", { ...start, model: "huge" }], ["no JSON", "x"]]) {
+        const socket = await d.socket(`/ws-speech?token=${d.token}`);
+        for (const message of messages) socket.ws.send(typeof message === "string" || Buffer.isBuffer(message) ? message : JSON.stringify(message));
+        await socket.ended;
+        d.record(`speech: ${what}`, { items: socket.items, end: socket.closed });
+      }
       d.record("the project is untouched", d.tree(dir, { skip: (path) => path.startsWith(".git/") }));
       d.recordEvents("events");
       await d.stop();
@@ -312,6 +340,95 @@ export default [
       d.recordEvents("events");
       await d.stop();
       d.recordAppdir();
+      d.recordLogs();
+    }
+  },
+  {
+    name: "browsers",
+    about: "browser tabs in a fake Chromium: the stream, input, navigation, the picker, DevTools, a crash, a restart",
+    world: { fakes: ["chromium"] },
+    async run(d) {
+      const dir = seedProject(d);
+      await d.start();
+      await d.events();
+      const tab = (await d.post("/api/browsers", { projectPath: dir, url: "http://one.example.invalid/a?b=1" })).json;
+      const { id } = tab;
+      await d.get("/api/browsers", { step: "a tab nobody looks at" });
+      const socket = await d.socket(`/ws-browser?token=${d.token}`);
+      const send = (message) => socket.ws.send(JSON.stringify(message));
+      const states = () => socket.items.filter((item) => item.text).map((item) => JSON.parse(item.text));
+      const last = () => states().findLast((message) => message.t === "state" && message.id === id);
+      const at = (url, title = `Title of ${url}`) => until(`the page is ${url}`, () => { const state = last(); return state?.url === url && state.title === title && !state.loading; });
+      const shown = (step) => d.record(step, last());
+      send({ t: "ping" });
+      send({ t: "sub", id: "nobody" });
+      send({ t: "sub", id });
+      await at("http://one.example.invalid/a?b=1");
+      await until("a picture came", () => socket.items.some((item) => item.binary));
+      shown("the first page");
+      d.record("a frame", (({ binary }) => ({ kind: binary[0], id: binary.subarray(1, 37).toString(), picture: binary.subarray(37).toString("hex") }))(socket.items.find((item) => item.binary)));
+      send({ t: "nav", id, action: "goto", url: "two.example.invalid/b" });
+      await at("http://two.example.invalid/b");
+      shown("the second page");
+      send({ t: "nav", id, action: "back" });
+      await at("http://one.example.invalid/a?b=1");
+      shown("back");
+      send({ t: "nav", id, action: "forward" });
+      await at("http://two.example.invalid/b");
+      send({ t: "nav", id, action: "reload" });
+      for (const mode of ["mobile", "desktop"]) { send({ t: "viewport", id, mode }); await until(`the view is ${mode}`, () => last().viewportMode === mode); }
+      for (const message of [
+        { t: "pointer", kind: "move", x: 5, y: 6, button: "none", modifiers: 0, clickCount: 0 }, { t: "pointer", kind: "down", x: 5, y: 6, button: "left", modifiers: 2, clickCount: 1 }, { t: "pointer", kind: "up", x: 5, y: 6, button: "left", modifiers: 2, clickCount: 1 },
+        { t: "wheel", x: 1, y: 2, dx: 0, dy: 120 }, { t: "key", kind: "down", key: "a", code: "KeyA", text: "a", modifiers: 0, keyCode: 65 }, { t: "key", kind: "char", key: "a", code: "KeyA", text: "a", modifiers: 0 }, { t: "key", kind: "up", key: "a", code: "KeyA", modifiers: 0, keyCode: 65 },
+        { t: "touch", kind: "start", points: [{ x: 1, y: 2 }] }, { t: "touch", kind: "end", points: [] }, { t: "insertText", text: "pasted ñ" }, { t: "insertText", text: "" }, { t: "nonsense" }
+      ]) send({ ...message, id });
+      send({ t: "key", id, kind: "down", key: "Tab", code: "Tab", modifiers: 0, keyCode: 9 });
+      await until("a field has the focus", () => states().some((message) => message.t === "focus" && message.editable));
+      send({ t: "key", id, kind: "down", key: "Escape", code: "Escape", modifiers: 0, keyCode: 27 });
+      await until("no field has it", () => states().some((message) => message.t === "focus" && !message.editable));
+      send({ t: "pick", id, on: true });
+      send({ t: "pick", id, on: false });
+      send({ t: "pick", id, on: true });
+      await until("the picker is armed", () => fakeCalls(d).some((entry) => entry.armed === 2));
+      send({ t: "pointer", id, kind: "down", x: 15, y: 25, button: "left", modifiers: 0, clickCount: 1 });
+      const picked = await until("an element is picked", () => states().find((message) => message.t === "picked"));
+      d.record("what was picked", picked);
+      // DevTools of the tab: Chromium's own files and its protocol, through the daemon.
+      for (const path of ["inspector.html?ws=x", "panel.js", "none.js", "..%2Fjson%2Fversion"]) await d.get(`/devtools-frontend/${id}/${path}`, { auth: null });
+      const tools = await d.socket(`/ws-devtools/${id}?token=${d.token}`);
+      tools.ws.send(JSON.stringify({ id: 1, method: "Page.getNavigationHistory" }));
+      d.record("DevTools speaks to the page", JSON.parse((await tools.wait((item) => item.text?.includes("\"id\":1"), { what: "its answer" })).text));
+      tools.stop();
+      await d.get("/api/browsers", { step: "a running tab" });
+      send({ t: "unsub", id });
+      send({ t: "ping" });
+      await until("the socket has left the tab", () => states().filter((message) => message.t === "pong").length === 2);
+      // The browser dies; whoever looks again gets a new one.
+      send({ t: "sub", id });
+      await until("the tab streams again", () => fakeCalls(d).filter((entry) => entry.call === "Page.startScreencast").length >= 4);
+      process.kill(fakeCalls(d).findLast((entry) => entry.launch).pid, "SIGKILL");
+      await until("the tab has crashed", () => last().status === "crashed");
+      await d.get("/api/browsers", { step: "after the crash" });
+      send({ t: "nav", id, action: "reload" });
+      await until("the tab runs again", () => last().status === "running");
+      await at("http://two.example.invalid/b");
+      const second = (await d.post("/api/browsers", { projectPath: dir }, { step: "a second, empty tab" })).json;
+      await d.delete(`/api/browsers/${second.id}`, { step: "close the second" });
+      await d.event("browser.closed");
+      d.recordEvents("events", { drop: ["browser.updated"] });
+      // The clock decides when a picture of a tab is taken.
+      const told = fakeCalls(d).filter((entry) => entry.call).map(({ pid, ...entry }) => entry);
+      d.record("what the browser was told", { calls: told.filter((entry) => entry.call !== "Page.captureScreenshot"), pictures: distinct(told.filter((entry) => entry.call === "Page.captureScreenshot")) });
+      await d.restart();
+      await d.events();
+      await d.get("/api/browsers", { step: "tabs after a restart" });
+      const again = await d.socket(`/ws-browser?token=${d.token}`);
+      again.ws.send(JSON.stringify({ t: "sub", id }));
+      await again.wait((item) => item.text && JSON.parse(item.text).status === "running", { what: "the tab runs after a restart" });
+      await d.delete(`/api/browsers/${id}`, { step: "close the last tab" });
+      d.record("its viewer was told", JSON.parse((await again.wait((item) => item.text?.includes("\"end\""), { what: "the end" })).text));
+      await d.stop();
+      d.recordAppdir("appdir on disk", { skip: (path) => /browser-profiles|profiles\/[0-9a-f]{16}/.test(path) });
       d.recordLogs();
     }
   }

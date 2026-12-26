@@ -1,7 +1,7 @@
 // Automated workflows: the editor's routes, runs of every block that needs no account, gates, agent
 // blocks with a fake CLI, and a daemon restart while runs wait.
 import { createServer } from "node:http";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { seedProject } from "../lib/seed.mjs";
 import { providerReady } from "../lib/chat.mjs";
@@ -195,7 +195,12 @@ async function gates(d) {
   await d.events();
   await providerReady(d, "claude");
   const flow = await create(d, dir, "Release", [node("Ok", "gate", GATE), node("Ship", "shell", { script: "echo shipped" }), node("Drop", "shell", { script: "echo dropped $COMMENT", env: [{ name: "COMMENT", value: "{{ nodes.Ok.output.comment }}" }] })], [edge("Start", "Ok"), edge("Ok", "Ship", "choice:yes"), edge("Ok", "Drop", "choice:no")]);
-  const open = async () => until("a gate is open", async () => (await d.get("/api/workflow-gates", { quiet: true })).json?.gates?.[0]);
+  const open = async () => {
+    const gate = await until("a gate is open", async () => (await d.get("/api/workflow-gates", { quiet: true })).json?.gates?.[0]);
+    // The note that its owner was told follows a moment later, or not at all when the gate is decided first.
+    await until("its owner was told", () => /"gateNotices"/.test(readFileSync(join(d.daemonDir, "workflow-runs", gate.runId, "run.json"), "utf8")));
+    return gate;
+  };
   const start = async (step) => run(d, flow, step, { input: { who: "it" } }, { wait: false });
   const one = await start("to be accepted");
   const gate = await open();

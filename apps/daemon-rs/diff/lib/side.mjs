@@ -8,7 +8,7 @@ import { Inbox, exchange, freePort, openSocket, openStream, rawExchange } from "
 import { byName, distinct, substitute, unordered } from "./compare.mjs";
 import { CHECKOUT, DIFF_DIR, daemonRequire } from "./paths.mjs";
 
-export { distinct, unordered };
+export { byName, distinct, unordered };
 export const PASSWORD = "correct-horse-battery";
 /** bcrypt, cost 12, of PASSWORD: the daemon's own hash of it would cost each boot half a second. */
 export const PASSWORD_HASH = "$2b$12$3dH0opHvjohH9FfsmGmaDuHj0/S1E3nSV2D7Uk4XRlPbxhKugzp9y";
@@ -38,7 +38,8 @@ export async function until(what, check, { timeoutMs = 30_000, everyMs = 60 } = 
 export const pathName = (path, root) =>
   path.replaceAll(encodeURIComponent(root), "<ROOT>").replaceAll(root, "<ROOT>")
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>")
-    .replace(/(?<=\/boxes\/(?:byo\/)?)[0-9a-f]{12}/g, "<id>")
+    .replace(/(?<=\/boxes\/(?:byo\/)?|\/machines\/box%3A|\/desktops\/)[0-9a-f]{12}/g, "<id>")
+    .replace(/(?<=\/desktops\/<id>\/apps\/)[0-9a-f]{8}/g, "<id>")
     .replace(/\borq_[\w-]{43}/g, "<token>")
     .replace(/\b[a-z]{2,4}_[A-Za-z0-9_-]{10,}/g, "<id>");
 
@@ -47,6 +48,8 @@ export class Side {
     Object.assign(this, { label, root, spec, scenario, guard });
     this.steps = [];
     this.requests = [];
+    /** What else was used, for coverage.mjs: `ws <path> > <type>`, `event <type>`, `tool <name> ok`, `block <type> <status>`. */
+    this.uses = new Set();
     this.pairs = [];
     this.streams = [];
     this.token = null;
@@ -60,7 +63,7 @@ export class Side {
 
   // ---- recording -------------------------------------------------------------------------------
 
-  record(step, value) { this.steps.push({ step, value: structuredClone(value) }); }
+  record(step, value) { this.steps.push({ step, value: structuredClone(this.pickRecord ? this.pickRecord(step, value) : value) }); }
 
   /** Everything recorded, with this side's own directories, ports and secrets named. */
   recording() {
@@ -173,8 +176,23 @@ export class Side {
     const result = { ...answer, json: undefined };
     if (/json/.test(answer.headers["content-type"] ?? "")) { try { result.json = JSON.parse(answer.body.toString("utf8")); } catch { /* recorded as text */ } }
     this.requests.push({ method, path: path.split("?")[0], status: answer.status, via });
+    this.noteUses(path.split("?")[0], json, result);
     if (!quiet) this.record(step ?? `${via === "unix" ? "unix " : ""}${method} ${pathName(path, this.root)}`, this.describe(result, pick));
     return result;
+  }
+
+  /** The tool an MCP answer is of, and the blocks a run went through. */
+  noteUses(path, sent, answer) {
+    if (path === "/mcp" && sent?.method === "tools/call") {
+      const text = answer.json ? "" : answer.body.toString("utf8").split("\n").find((line) => line.startsWith("data: "))?.slice(6);
+      let message = answer.json;
+      try { message ??= JSON.parse(text); } catch { return; }
+      this.uses.add(`tool ${sent.params?.name} ${message?.result && !message.result.isError ? "ok" : "refused"}`);
+    }
+    const run = /^\/api\/workflow-runs\/[^/]+$/.test(path) ? answer.json?.run : undefined;
+    if (!run) return;
+    this.uses.add(`block trigger.${run.trigger?.kind} fired`);
+    for (const block of Object.values(run.blocks ?? run.nodes ?? {})) this.uses.add(`block ${block.type} ${block.status}`);
   }
 
   get(path, options) { return this.call("GET", path, options); }
@@ -223,6 +241,7 @@ export class Side {
     const inbox = await openStream(via === "unix" ? this.unix : this.tcp, { ...options, path, headers });
     this.requests.push({ method: options.method ?? "GET", path: path.split("?")[0], status: inbox.response.status, via });
     this.streams.push(inbox);
+    if (path.split("?")[0] === "/events") inbox.each((item) => { if (item?.type) this.uses.add(`event ${item.type}`); });
     return inbox;
   }
 
@@ -252,6 +271,11 @@ export class Side {
   async socket(path, { via = "tcp", headers, protocols } = {}) {
     const inbox = await openSocket(via === "unix" ? this.unix : this.tcp, path, headers, protocols);
     this.requests.push({ method: "GET", path: path.split("?")[0], status: inbox.refused?.status ?? 101, via });
+    const at = path.split("?")[0].split("/").slice(0, 2).join("/");
+    const note = (way, data) => { try { const message = JSON.parse(data); this.uses.add(`ws ${at} ${way} ${message.t ?? message.type}`); } catch { /* not a message */ } };
+    inbox.each((item) => (item.binary ? this.uses.add(`ws ${at} < binary`) : note("<", item.text)));
+    const send = inbox.ws.send.bind(inbox.ws);
+    inbox.ws.send = (data, ...rest) => { if (typeof data === "string") note(">", data); else this.uses.add(`ws ${at} > binary`); return send(data, ...rest); };
     this.streams.push(inbox);
     return inbox;
   }
@@ -287,6 +311,7 @@ export class Side {
 
   /** The whole appdir, without logs (compared by `recordLogs`), sockets and caches of volatile content. */
   recordAppdir(step = "appdir on disk", { skip = () => false, content = true } = {}) {
+    this.namePrepared();
     this.recordTree(step, this.world.appdir, {
       content,
       skip: (path) => /^daemon\/logs\//.test(path) || /\.sock(\.lock)?$/.test(path) || /\.(sqlite|db)-(wal|shm)$/.test(path) || /\.lock$/.test(path) ||
@@ -296,6 +321,21 @@ export class Side {
         // The usage ledger is fed by that scan; the chat scenarios ask for it and then record the file.
         path === "daemon/usage-tokens.json" || path === "daemon/usage-history.json" || this.skipFile?.(path) || skip(path)
     });
+  }
+
+  /** The folders of prepared Agent Profiles by the revision they hold: their own names are a hash, a time and a random part. */
+  namePrepared() {
+    const at = join(this.daemonDir, "session-profiles/prepared");
+    const inside = (dir) => { try { return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => join(dir, entry.name)); } catch { return []; } };
+    for (const place of inside(at).flatMap(inside).flatMap(inside)) {
+      const seen = {};
+      for (const dir of inside(place).filter((path) => /\/v-[0-9a-f]{12}-\w{8}-[0-9a-f]{8}$/.test(path)).sort((a, b) => a.split("-").at(-2).localeCompare(b.split("-").at(-2)))) {
+        let revision = "?";
+        try { ({ revision } = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"))); } catch { /* half made */ }
+        seen[revision] = (seen[revision] ?? 0) + 1;
+        this.pairs.push([dir.slice(dir.lastIndexOf("/") + 1), `<revision ${revision}${seen[revision] > 1 ? `, again ${seen[revision]}` : ""}>`]);
+      }
+    }
   }
 
   /** The request log (pino, `daemon/logs`) and the journal lines, each as a set of distinct lines. */

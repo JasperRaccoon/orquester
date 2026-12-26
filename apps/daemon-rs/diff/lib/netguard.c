@@ -2,7 +2,8 @@
 //
 // It refuses, and logs to $DIFF_GUARD_LOG:
 //  - any INET connection or datagram that does not go to loopback, DNS, and the live daemon's port;
-//  - any unix socket outside $DIFF_GUARD_ROOT (docker, tailscaled, D-Bus, the live daemon's socket);
+//  - any unix socket outside $DIFF_GUARD_ROOT (docker, tailscaled, D-Bus, the live daemon's socket),
+//    but for the display of an X server this very world started;
 //  - a signal to a process older than the harness run ($DIFF_GUARD_TICKS, in clock ticks since boot).
 // It also appends every process's own pid and start tick to $DIFF_GUARD_PIDS, which is the record the
 // harness stops leftovers by: it never looks a process up by name.
@@ -14,6 +15,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +35,32 @@ static void note(const char *what, const char *target) {
   if (n > (int)sizeof line) n = sizeof line;
   if (write(fd, line, n) < 0) { /* nothing to do */ }
   close(fd);
+}
+
+static unsigned long long started(pid_t pid);
+
+// Whether who listens on the X socket `path` (/tmp/.X11-unix/X<n>) is a process this world recorded.
+static int own_display(const char *path) {
+  static const char dir[] = "/tmp/.X11-unix/X";
+  static int (*real)(int, const struct sockaddr *, socklen_t);
+  if (strncmp(path, dir, sizeof dir - 1) != 0) return 0;
+  if (!real) real = dlsym(RTLD_NEXT, "connect");
+  struct sockaddr_un at = { .sun_family = AF_UNIX };
+  struct ucred peer = { 0 };
+  socklen_t size = sizeof peer;
+  snprintf(at.sun_path, sizeof at.sun_path, "%s", path);
+  int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return 0;
+  int known = real(fd, (const struct sockaddr *)&at, sizeof at) == 0 && getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0;
+  close(fd);
+  const char *pids = getenv("DIFF_GUARD_PIDS");
+  FILE *file = known && peer.pid > 1 && pids ? fopen(pids, "re") : NULL;
+  if (!file) return 0;
+  int each;
+  unsigned long long tick, now = started(peer.pid);
+  for (known = 0; !known && fscanf(file, "%d %llu", &each, &tick) == 2;) known = each == peer.pid && tick == now;
+  fclose(file);
+  return known;
 }
 
 // 0 = allowed, else the errno to fail with.
@@ -59,6 +87,10 @@ static int refused(const struct sockaddr *addr, socklen_t len) {
     if (len <= sizeof(sa_family_t)) return 0;
     if (un->sun_path[0] == '/' && root && strncmp(un->sun_path, root, strlen(root)) == 0) return 0;
     if (un->sun_path[0] != '/' && un->sun_path[0] != 0) return 0; // relative: below the caller's own cwd
+    char name[sizeof un->sun_path + 1] = "";
+    size_t size = len - offsetof(struct sockaddr_un, sun_path), skip = un->sun_path[0] == 0;
+    if (size > skip && size - skip < sizeof name) memcpy(name, un->sun_path + skip, size - skip);
+    if (own_display(name)) return 0;
     note("unix", un->sun_path[0] ? un->sun_path : "(abstract)");
     return ENOENT;
   } else {

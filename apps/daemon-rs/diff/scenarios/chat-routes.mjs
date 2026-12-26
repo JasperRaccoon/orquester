@@ -1,4 +1,6 @@
 // The routes around an agent chat, with a fake Claude: history, rewind, forks, merges, schedules, limits.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Chat, atGate, bare, fakeLog, forChats, openGate, providerReady, timeless } from "../lib/chat.mjs";
 import { seedProject } from "../lib/seed.mjs";
 import { until } from "../lib/side.mjs";
@@ -125,6 +127,81 @@ async function family(d) {
   await close(d, { content: false });
 }
 
+/** What runs beside a turn: a command sent to the background and stopped, a subagent's rows, output, accounts. */
+async function work(d) {
+  const chat = await open(d);
+  const { at } = chat;
+  const running = () => until("the command runs", async () => (await d.get(`${at}/thread`, { quiet: true })).json.thread.items.find((item) => item.activityKind === "tool.started" && item.payload?.toolUseId));
+  await chat.send("do: job a long one; say I went on");
+  const tool = await running();
+  await chat.command("background", { toolUseId: tool.payload.toolUseId }, { step: "move the command to the background" });
+  await chat.turnEnds();
+  await chat.record("with a command in the background");
+  const roster = (await d.get(`${at}/thread`, { quiet: true })).json.thread;
+  const task = [...new Set([...JSON.stringify(roster).matchAll(/"(b[0-9a-f]{8})"/g)].map(([, name]) => name))][0] ?? "none";
+  await chat.command("task/stop", { taskId: "none" }, { step: "stop a task nobody has" });
+  await chat.command("task/stop", { taskId: task }, { step: "stop the command" });
+  await chat.shows("task.completed");
+  await chat.record("after the command was stopped");
+  await chat.command("task/stop", { taskId: task }, { step: "stop it again" });
+  // A subagent of a recorded capture: a reader that wants its rows on demand asks for them.
+  await chat.ask("do: replay 07");
+  await chat.record("after a subagent");
+  const { json } = await d.get(`${at}/thread?agentRows=on-demand`);
+  const live = await d.stream(`${at}/events?agentRows=on-demand`);
+  const { streamId } = await live.wait((frame) => (frame.kind ?? frame.type) === "synchronized", { what: "synchronized" });
+  const agentIds = json.omittedAgentIds ?? json.thread?.omittedAgentIds ?? [];
+  await d.post(`${at}/agent-rows`, { streamId, agentIds }, { step: "a subagent's rows" });
+  await d.post(`${at}/agent-rows`, { streamId: "none", agentIds: ["none"] }, { step: "rows for a stream nobody has" });
+  if (agentIds.length) d.record("the subagent's rows", timeless(await live.wait((frame) => (frame.kind ?? frame.type) === "agent-rows", { what: "the rows" })));
+  live.stop();
+  // Two accounts: the chat moves from one to the other, by hand and at a limit.
+  const login = async (n) => (await d.post("/api/agent-accounts", { content: claudeLogin(n), label: `Account ${n}` }, { step: `import account ${n}` })).json.id;
+  const accounts = [await login(1), await login(2)];
+  const move = (account, step) => chat.command("account", { accountId: account }, { step });
+  await move(accounts[0], "move to the first account");
+  await chat.act("say As the first");
+  await move(accounts[0], "move to the same account");
+  d.pick = (json) => timeless(JSON.parse(JSON.stringify(json), (key, value) => (key === "usageLimit" && value && /limit/.test(value.message) ? { ...value, message: "<the CLI's notice or the daemon's>" } : value)));
+  await chat.ask("do: limit");
+  await chat.record("at the first account's limit");
+  chat.from = d.bus.items.length;
+  await d.post(`${at}/usage-limit/switch`, { commandId: "s1", accountId: accounts[1] }, { step: "go on with the second account" });
+  await chat.turnEnds("the turn that goes on");
+  await chat.record("on the second account");
+  await d.post(`${at}/usage-limit/dismiss-failover`, {}, { step: "dismiss the notice" });
+  d.record("what the CLI was asked", fakeLog(d, "claude"));
+  chat.recordLog("the chat at the end");
+  await d.get("/api/usage?refresh=1", { quiet: true }); // The accounts' limits are asked for on a clock, too.
+  await close(d, { content: false });
+}
+
+/** Codex's question that does not hold its turn, and the output of a command. */
+async function later(d) {
+  const chat = await open(d, "codex");
+  const { at } = chat;
+  await chat.act("bash seq 1 50; say Counted");
+  const { items } = (await d.get(`${at}/thread`, { quiet: true })).json.thread;
+  const command = items.find((item) => /^tool\./.test(item.activityKind ?? ""))?.id ?? "none";
+  await d.get(`${at}/items/${command}/output`, { step: "the output of the command" });
+  await d.get(`${at}/items/${command}/output?offset=0&maxBytes=20`, { step: "a window of it" });
+  await d.get(`${at}/items/${command}/output?offset=20&maxBytes=20`, { step: "the next window" });
+  await d.get(`${at}/items/${command}/output?offset=x`, { step: "a window that is none" });
+  await d.get(`${at}/items/none/output`, { step: "the output of nothing" });
+  for (const [question, answer] of [["Which colour?", "dismiss"], ["Which shape?", "answer"]]) {
+    await chat.send(`do: later ${question}; say Asked`);
+    const { requestId } = await chat.pending("question");
+    await chat.turnEnds();
+    await chat.record(`${question}: open after its turn`);
+    chat.from = d.bus.items.length;
+    if (answer === "dismiss") await chat.command("dismiss", { requestId }, { step: "dismiss it" });
+    else { await chat.command("answer", { requestId, answers: { [question]: "Red" } }, { step: "answer it" }); await chat.turnEnds("the turn with the answer"); }
+    await chat.record(`${question}: ${answer}`);
+    await chat.command("dismiss", { requestId }, { step: `${question}: dismiss it again` });
+  }
+  await close(d, { content: false });
+}
+
 async function around(d) {
   d.seed(`${d.world.home}/.claude/.credentials.json`, claudeLogin("someone@example.com"));
   const chat = await open(d);
@@ -185,6 +262,28 @@ async function around(d) {
   await close(d);
 }
 
+/** A page of an MCP server in the chat: what it may ask of that server, through the chat's own session. */
+async function app(d) {
+  const chat = await open(d, "grok");
+  await chat.act("app The board");
+  const { json } = await d.get(`${chat.at}/thread`, { quiet: true });
+  const { id } = json.thread.items.find((item) => item.activityKind === "tool.completed") ?? {};
+  await d.get(`${chat.at}/items/${encodeURIComponent(id)}`, { step: "the row with the page" });
+  const ask = (operation, body, step = `${operation} ${JSON.stringify(body)}`) => d.post(`${chat.at}/mcp-apps/${encodeURIComponent(id)}/${operation}`, body, { step });
+  for (const name of ["show", "move", "secret", "break", "off", "none"]) await ask("tool-info", { name });
+  await ask("tool-info", {});
+  for (const body of [{ name: "move", arguments: { to: "done" } }, { name: "move" }, { name: "break", arguments: {} }, { name: "secret", arguments: {} }, { name: "none" }, { name: "move", arguments: [1] }, {}]) await ask("call-tool", body);
+  for (const body of [{ uri: "ui://board/page" }, { uri: "ui://board/none" }, {}]) await ask("read-resource", body);
+  for (const body of [{ content: [{ type: "text", text: "The card moved" }], structuredContent: { to: "done" } }, { content: [{ type: "image" }] }, { content: "x" }, {}]) await ask("model-context", body);
+  await d.post(`${chat.at}/mcp-apps/none/tool-info`, { name: "move" }, { step: "no such row" });
+  await d.stop({ step: "daemon stops for a restart" });
+  await d.start();
+  await d.events();
+  await ask("tool-info", { name: "move" }, "after a restart, while its agent is asleep");
+  d.record("what the CLI was asked", fakeLog(d, "grok"));
+  await close(d);
+}
+
 /** What the agent host asks of the daemon, and the daemon's tools as a chat's own agent uses them. */
 async function tools(d) {
   await d.start();
@@ -197,9 +296,16 @@ async function tools(d) {
   await chat.act("tool list");
   await chat.act('tool list_projects {}; tool get_session {"sessionId":"me"}; tool list_todos {"project":"acme/demo"}; tool update_todos {"project":"acme/demo","action":"create","name":"By an agent","body":"- [ ] x"}');
   await chat.act('tool create_session {"agent":"grok","prompt":"do: say A child","title":"Child"}; tool notify_user {"title":"Done"}; tool create_workflow {"name":"By an agent"}; tool nobody {}');
-  await until("the child has answered", async () => (await d.get("/api/sessions", { quiet: true })).json.find((row) => row.id !== chat.id)?.latestTurn?.state === "completed");
+  await until("the child has answered", async () => (await d.get("/api/sessions", { quiet: true })).json.find((row) => row.id !== chat.id && row.latestTurn?.state === "completed")?.activity?.attention === "finished");
   await chat.idle();
   await d.get("/api/sessions");
+  // The same requests as the agent host makes them, with its own token.
+  const host = { via: "unix", headers: { authorization: `Bearer ${readFileSync(join(d.daemonDir, "agent-host.token"), "utf8").trim()}` } };
+  await d.all([
+    ["POST", "/api/agent-host/session-tools/manifest", { threadId: chat.id }, { ...host, step: "the host asks for a chat's tools" }], ["POST", "/api/agent-host/session-tools/manifest", { threadId: NOBODY }, { ...host, step: "of no chat" }],
+    ["POST", "/api/agent-host/session-tools/call", { threadId: chat.id, callId: "c1", name: "list_projects", arguments: {} }, { ...host, step: "the host passes a call on" }], ["POST", "/api/agent-host/session-tools/call", { threadId: chat.id, callId: "c2", name: "nobody", arguments: {} }, { ...host, step: "of a tool there is not" }], ["POST", "/api/agent-host/session-tools/call", {}, { ...host, step: "a call of nothing" }],
+    ["POST", "/api/agent-host/threads/launch-profile", { threadId: chat.id, profileId: "none" }, { ...host, step: "the host asks for a profile" }], ["POST", "/api/agent-host/boxes/sync", { op: "turnStarted", boxId: "none", threadId: chat.id }, { ...host, step: "the host reports on a box" }], ["POST", "/api/boxes/internal/token", { boxId: "none", threadId: chat.id }, { ...host, step: "the host asks for a box's token" }]
+  ]);
   await d.get(`${chat.at}/lineage`);
   d.record("what the tools answered", fakeLog(d, "grok").$distinct.flatMap(({ asked = [] }) => asked.filter((entry) => entry.tool)).map(({ tool, answer }) => ({ tool, answer: parsed(answer) })));
   await close(d, { content: false });
@@ -214,7 +320,10 @@ const parsed = (value) => {
 
 export default [
   { name: "chat-tools", about: "the daemon's MCP tools as a chat's own agent uses them, and the agent host's requests", world: { fakes: ["grok"] }, run: tools },
+  { name: "chat-app", about: "an MCP server's page in a chat: its tools, its resources, what it tells the agent", world: { fakes: ["grok"] }, run: app },
   { name: "chat-history", about: "the thread's read routes, live stream, diffs, history, search, prompts, rewind and refused commands", world: { fakes: ["claude"] }, run: history },
   { name: "chat-family", about: "forks, lineage, merges into an idle and a busy parent, reply subscriptions", world: { fakes: ["claude"] }, run: family },
-  { name: "chat-around", about: "scheduled prompts, attachments, limits, errors, a dying CLI, accounts, profiles, tools", world: { fakes: ["claude"] }, run: around }
+  { name: "chat-around", about: "scheduled prompts, attachments, limits, errors, a dying CLI, accounts, profiles, tools", world: { fakes: ["claude"] }, run: around },
+  { name: "chat-work", about: "a command moved to the background and stopped, a subagent's rows on demand, two accounts and a limit", world: { fakes: ["claude"] }, run: work },
+  { name: "chat-later", about: "a question that does not hold its turn, and a command's output in windows", world: { fakes: ["codex"] }, run: later }
 ];

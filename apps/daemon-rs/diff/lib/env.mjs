@@ -37,9 +37,9 @@ export function currentTicks() {
 
 /**
  * One side's directories below `root` and its environment.
- * `tools` drops or adds commands: `{ without: ["tmux"], fakes: ["claude"] }`.
+ * What a scenario's world has: `{ without: ["tmux"], tools: ["Xvnc"], fakes: ["claude"] }`.
  */
-export function createWorld(root, { without = [], fakes = [], extraEnv = {} } = {}, guard) {
+export function createWorld(root, { without = [], tools = [], fakes = [], extraEnv = {} } = {}, guard) {
   const dirs = { root, bin: join(root, "bin"), home: join(root, "home"), tmp: join(root, "tmp"), appdir: join(root, "app") };
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   mkdirSync(TSX_CACHE, { recursive: true });
@@ -49,7 +49,7 @@ export function createWorld(root, { without = [], fakes = [], extraEnv = {} } = 
     if (!existsSync(join(dirs.bin, name))) symlinkSync(target, join(dirs.bin, name));
   };
   link("node", realpathSync(process.execPath));
-  for (const tool of [...TOOLS, "tmux"]) {
+  for (const tool of [...TOOLS, "tmux", ...tools]) {
     if (without.includes(tool)) continue;
     const path = find(tool);
     if (path) link(tool, path);

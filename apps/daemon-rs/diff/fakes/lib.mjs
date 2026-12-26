@@ -9,10 +9,13 @@
 //   ask              ask the user one question
 //   plan <text>      propose a plan
 //   todo             a list with one finished and one running item
+//   job <what>       (claude) a command that runs until it is moved to the background and stopped
+//   later <question> (codex) a question that does not hold the turn: the answer is a message
 //   gate <name>      wait until the scenario opens the gate (`fakeGate`), so nothing depends on speed
 //   wait             run until interrupted
 //   limit, fail, die the plan's limit, a provider error, the process gone
 //   tool <name> <json>    (grok) a call of the daemon's own MCP tools, as the chat's agent
+//   app <text>       (grok) a call of an MCP server's tool that shows a page of its own
 //   replay <NN>      a recorded capture, frame by frame
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, watch } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";

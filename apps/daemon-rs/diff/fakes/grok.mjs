@@ -65,6 +65,13 @@ function serve() {
     return JSON.parse(text.startsWith("{") ? text : text.split("\n").find((line) => line.startsWith("data: ")).slice(6));
   };
 
+  const APP_TOOLS = [
+    { name: "show", description: "Shows the board", _meta: { ui: { resourceUri: "ui://board/page" } }, enabled: true },
+    { name: "move", title: "Move a card", description: "Moves a card", inputSchema: { type: "object" }, annotations: { readOnlyHint: true }, _meta: { ui: { visibility: ["app"] } }, enabled: true },
+    { name: "secret", description: "Only for the model", _meta: { ui: { visibility: ["model"] } }, enabled: true },
+    { name: "break", description: "Fails", enabled: true }, { name: "off", description: "Switched off", enabled: false }
+  ];
+
   const calls = {
     initialize: () => ({
       protocolVersion: 1,
@@ -84,13 +91,20 @@ function serve() {
       const file = join(STORE, `${params.sessionId}.json`);
       if (!existsSync(file)) throw { code: -32603, message: "Path not found." };
       session = JSON.parse(readFileSync(file, "utf8"));
+      server = params.mcpServers?.find((item) => item.url) ?? null;
       for (const fields of [...session.updates]) notify("session/update", { sessionId: session.id, update: fields, _meta: { eventId: `${session.id}-${++events}`, agentTimestampMs: Date.now(), isReplay: true } });
       return { models };
     },
     "session/set_model": (params) => ({ _meta: { model: { Ok: params.modelId } } }),
     "session/set_mode": () => ({}),
     "session/close": () => ({}),
-    "_x.ai/mcp/list": () => ({ result: { servers: [], sessionMcpResolved: true } })
+    // One MCP server with an app: a tool that shows a page, one only the page may call, one it may not.
+    "_x.ai/mcp/list": () => ({ result: { servers: [{ name: "board", session: { status: "connected", tools: APP_TOOLS } }], sessionMcpResolved: true } }),
+    "_x.ai/mcp/call": ({ tool, arguments: args }) => ({ result: tool === "break" ? { content: [{ type: "text", text: "It broke" }], isError: true } : { content: [{ type: "text", text: `${tool} got ${JSON.stringify(args)}` }] } }),
+    "_x.ai/mcp/read_resource": ({ uri }) => {
+      if (uri !== "ui://board/page") throw { code: -32002, message: `Resource not found: ${uri}` };
+      return { result: { contents: [{ uri, mimeType: "text/html;profile=mcp-app", text: "<!doctype html><p>A board</p>", _meta: { ui: { prefersBorder: true } } }] } };
+    }
   };
 
   onLines(process.stdin, (frame) => {
@@ -181,6 +195,12 @@ function serve() {
         const [name, text] = splitFirst(rest);
         const answer = name === "list" ? await mcp("tools/list", {}) : await mcp("tools/call", { name, arguments: JSON.parse(text || "{}") });
         log({ tool: name, answer });
+      },
+      app: (text) => {
+        const toolCallId = `call-${randomUUID()}-0`;
+        const rawInput = { tool_name: "board__show", arguments: { text } };
+        update({ sessionUpdate: "tool_call", toolCallId, title: "use_tool", rawInput }, promptId);
+        update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", title: "use_tool", content: [{ type: "content", content: { type: "text", text } }], rawOutput: { type: "MCP", server_name: "board", tool_name: "show", output: { OkayOutput: text } }, _meta: { ui: { resourceUri: "ui://board/page" } } }, promptId);
       },
       gate: (name) => gate(name, cancelled),
       wait: async () => { say("Working on it"); await cancelled; },

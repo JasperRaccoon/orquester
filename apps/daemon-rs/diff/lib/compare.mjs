@@ -18,6 +18,8 @@ const TOKEN = new RegExp(
     `(?<httpdate>${HTTP_DATE})`,
     // The folder of a prepared Agent Profile: its content's hash, the time in base 36, a random part.
     `(?<version>(?<![A-Za-z0-9])v-[0-9a-f]{12}-[0-9a-z]{8}-[0-9a-f]{8})`,
+    // A desktop's screenshot: the time and a count in base 36, a random part.
+    `(?<shot>(?<![A-Za-z0-9])00[0-9a-z]{12}[0-9a-f]{6}(?![A-Za-z0-9]))`,
     `(?<bcrypt>\\$2[aby]\\$\\d\\d\\$[./A-Za-z0-9]{53})`,
     `(?<bearer>orq_[A-Za-z0-9_-]{43})`,
     `(?<pairing>(?<=/pair/)[A-Za-z0-9_-]{24})`,
@@ -35,11 +37,12 @@ const TOKEN = new RegExp(
     `(?<sec>(?<![0-9a-f.])1[6-9]\\d{8}(?![0-9a-f]))`,
     // The eight digits before an uploaded file's name.
     `(?<short>(?<=^|/)[0-9a-f]{8}(?=-))`,
-    `(?<hex>(?<=[0-9a-f]\\.\\.)[0-9a-f]{7,40}(?![A-Za-z0-9])|(?<![A-Za-z0-9])[0-9a-f]{7,40}(?=\\.\\.[0-9a-f])|(?<![A-Za-z0-9])(?:(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}|[0-9]{16})(?![A-Za-z0-9])|(?<=^|\\n|\\[main )[0-9]{7,8}(?=$|\\]| ))`
+    // A machine's id is a box's after a colon that a path writes as %3A.
+    `(?<hex>(?<=box%3A)[0-9a-f]{12}(?![0-9a-f])|(?<=[0-9a-f]\\.\\.)[0-9a-f]{7,40}(?![A-Za-z0-9])|(?<![A-Za-z0-9])[0-9a-f]{7,40}(?=\\.\\.[0-9a-f])|(?<![A-Za-z0-9])(?:(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}|[0-9]{12}|[0-9]{16})(?![A-Za-z0-9])|(?<=^|\\n|\\[main )[0-9]{7,8}(?=$|\\]| ))`
   ].join("|"),
   "g"
 );
-const ONE_TO_ONE = new Set(["uuid", "bcrypt", "bearer", "secret", "host", "id", "b64id", "token", "pairing", "hex", "short", "version", "pid", "port"]);
+const ONE_TO_ONE = new Set(["uuid", "bcrypt", "bearer", "secret", "host", "id", "b64id", "token", "pairing", "hex", "short", "version", "shot", "pid", "port"]);
 
 const VARIABLE_LENGTH = new Set(["id", "host", "pid", "took"]);
 
@@ -157,7 +160,8 @@ export class Comparer {
     if (typeof left === "string" && typeof right === "string") return this.strings(left, right, path);
     if (typeof left === "number" && typeof right === "number") {
       if (left === right || (Number.isNaN(left) && Number.isNaN(right))) return true;
-      if (key === "pid" || key === "port") return this.pair(key, left, right, path);
+      if (key === "pid") return this.pair(key, left, right, path);
+      if (key === "port" || key === "host_port" || key === "box_port") return this.pair("port", left, right, path);
       if (MEASURED.test(key) || (plausibleMs(left) && plausibleMs(right)) || (plausibleSec(left) && plausibleSec(right))) return true;
       return this.report(path, "number", left, right);
     }
