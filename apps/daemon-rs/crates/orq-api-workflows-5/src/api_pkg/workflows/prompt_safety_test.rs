@@ -362,3 +362,18 @@ fn cannot_be_closed_early_by_a_forged_tag() {
     assert_eq!(rendered.text.split(CLOSE).count(), 3, "one real close in the value, one in the note");
     assert!(rendered.text.contains(&format!("</workflow{WJ}-data-{FRAME}>")));
 }
+
+/// Not in the TS suite: case folding, word edges and spaces outside ASCII, as JavaScript's regexes have them.
+#[test]
+fn matches_outside_ascii_as_javascript_does() {
+    // `/iu` folds the Kelvin sign to `k`; `/i` alone does not.
+    assert_eq!(defuse_prompt_mentions("wor\u{212A}flow-data"), format!("wor\u{212A}flow{WJ}-data"));
+    assert_eq!(defuse_prompt_mentions("a\u{A0}/cmd\u{2028}/two"), format!("a\u{A0}/{WJ}cmd\u{2028}/{WJ}two"));
+    assert_eq!(redact_credential_text("BEARER\u{A0}abcdefghijklmnopqrstuv"), "BEARER\u{A0}[redacted]");
+    assert_eq!(redact_credential_text(&format!("éghp_{}", "a".repeat(36))), "é[redacted]");
+    assert_eq!(redact_credential_text("AKIAABCDEFGHIJKLMNOP_ AKIAABCDEFGHIJKLMNOP."), "AKIAABCDEFGHIJKLMNOP_ [redacted].");
+    assert_eq!(redact_credential_text("a+b.c://u:p:q@h x://:p@h"), "a+b.c://u:[redacted]@h x://:p@h");
+    for (name, credential) in [("APIKey", true), ("access  key", true), ("sshKEY", true), ("2apiKey", false), ("keyApi", false), ("ＴＯＫＥＮ", false)] {
+        assert_eq!(is_credential_name(name), credential, "{name}");
+    }
+}

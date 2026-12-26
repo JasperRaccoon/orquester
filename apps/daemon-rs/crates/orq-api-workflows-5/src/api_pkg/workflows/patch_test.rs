@@ -432,3 +432,178 @@ fn create_workflow_edges_carry_loop_settings() {
     let x = |name: &str| node(&workflow, name).position.x;
     assert!(x("Start") < x("Fix") && x("Fix") < x("Check"));
 }
+
+// Not in the TS suite: the texts a client reads, and what an odd field does.
+
+/// Each refusal says what is wrong; a value of another type is named as `String(value)` has it.
+#[test]
+fn refusals_say_what_is_wrong() {
+    let nodes = json!([{ "op": "add_node", "node": { "id": "memo", "type": "note", "name": "Memo" } }, { "op": "add_node", "node": { "id": "end", "type": "stop", "name": "End" } }]);
+    let workflow = patch(nodes);
+    let invalid = "is not a valid block name: a letter, then letters, digits or _ (at most 40)";
+    for (op, message) in [
+        (json!([]), "An op must be an object".to_owned()),
+        (json!({}), "Unknown op \"undefined\"".into()),
+        (json!({ "op": ["a", null, {}] }), "Unknown op \"a,,[object Object]\"".into()),
+        (json!({ "op": "add_node" }), "add_node needs a node".into()),
+        (
+            json!({ "op": "add_node", "node": { "type": 5 } }),
+            "Unknown block type \"5\" (types: trigger.manual, trigger.schedule, trigger.git, agent, code, shell, http, if, switch, merge, stop, wait, gate, workflow, note)".into(),
+        ),
+        (json!({ "op": "add_node", "node": { "type": "code", "config": null } }), "config must be an object".into()),
+        (json!({ "op": "add_node", "node": { "type": "code", "id": 7 } }), "A block id must be a non-empty text".into()),
+        (json!({ "op": "add_node", "node": { "type": "code", "id": "t" } }), "A block with the id \"t\" already exists".into()),
+        (json!({ "op": "add_node", "node": { "type": "code", "name": null } }), format!("\"null\" {invalid}")),
+        (json!({ "op": "add_node", "node": { "type": "code", "name": "é".repeat(70) } }), format!("\"{}\" {invalid}", "é".repeat(60))),
+        (json!({ "op": "add_node", "node": { "type": "code", "position": { "x": 1 } } }), "Code: position.y: Required".into()),
+        (
+            json!({ "op": "add_node", "node": { "type": "agent", "name": "A", "config": { "maxMinutes": 1.5 } } }),
+            "A: config.maxMinutes: Expected integer, received float".into(),
+        ),
+        (json!({ "op": "update_node", "node": "Fetch" }), "update_node needs `set`".into()),
+        (json!({ "op": "update_node", "node": "Fetch", "set": { "name": "Fix" } }), "A block named \"Fix\" already exists".into()),
+        (
+            json!({ "op": "update_node", "node": "Fetch", "set": { "type": "code" } }),
+            "A block's type cannot change (remove it and add a new one)".into(),
+        ),
+        (
+            json!({ "op": "update_node", "node": "Fetch", "set": { "zip": 1 } }),
+            "Unknown block field \"zip\" (settable: name, position, config, disabled, notes, retry, timeoutMinutes, projectOverride)".into(),
+        ),
+        (json!({ "op": "update_node", "node": "Fetch", "set": { "position": null } }), "Fetch: position: Expected object, received null".into()),
+        (json!({ "op": "remove_node" }), "Name the block (its id or name)".into()),
+        (json!({ "op": "rename_node", "node": "Fetch" }), format!("\"undefined\" {invalid}")),
+        (json!({ "op": "connect" }), "Name the source block (its id or name)".into()),
+        (json!({ "op": "connect", "source": "Fetch", "target": "Ghost" }), "There is no block \"Ghost\"".into()),
+        (json!({ "op": "connect", "source": "End", "target": "Fetch" }), "End has no outputs".into()),
+        (
+            json!({ "op": "connect", "source": "Fetch", "sourceHandle": 5, "target": "Fix" }),
+            "Fetch has no \"5\" output (it has success, error)".into(),
+        ),
+        (json!({ "op": "connect", "source": "Fetch", "target": "Memo" }), "Memo takes no input".into()),
+        (json!({ "op": "connect", "source": "Fetch", "target": "Fetch" }), "Fetch cannot connect to itself".into()),
+        (
+            json!({ "op": "connect", "source": "Fetch", "sourceHandle": null, "target": "Fix" }),
+            "Fetch → Fix (success) is already connected".into(),
+        ),
+        (
+            json!({ "op": "connect", "source": "Post", "target": "Fix", "loop": [] }),
+            "loop must be { maxLoops: 1–20, session?: \"continue\" | \"new\" }".into(),
+        ),
+        (
+            json!({ "op": "connect", "source": "Post", "target": "Fix", "loop": { "maxLoops": 2, "session": 5 } }),
+            "loop.session must be \"continue\" or \"new\"".into(),
+        ),
+        (json!({ "op": "disconnect", "edgeId": null }), "There is no connection \"null\"".into()),
+        (
+            json!({ "op": "disconnect", "source": "Fetch", "target": "Fix", "sourceHandle": "error" }),
+            "Fetch is not connected to Fix (error)".into(),
+        ),
+        (
+            json!({ "op": "disconnect", "source": "Fetch", "target": "Fix", "sourceHandle": null }),
+            "Fetch is not connected to Fix".into(),
+        ),
+        (json!({ "op": "set_settings", "settings": { "notify": 5 } }), "settings: notify: Expected object, received number".into()),
+        (json!({ "op": "set_project" }), "project: Required".into()),
+        (json!({ "op": "set_enabled" }), "set_enabled needs `enabled`: true or false".into()),
+        (json!({ "op": "set_name", "name": "x".repeat(121) }), "A workflow name is 1–120 characters".into()),
+        (json!({ "op": "set_loop" }), "set_loop needs `edgeId`".into()),
+        (
+            json!({ "op": "set_loop", "edgeId": "t-success-fetch" }),
+            "set_loop needs `loop` (settings, or null for an ordinary connection)".into(),
+        ),
+    ] {
+        assert_eq!(patch_error_of(json!([op]), &workflow).message, message, "{op}");
+    }
+    let project = json!({ "kind": "existing", "projectPath": "/p" });
+    for (request, index, message) in [
+        (json!([]), 0, "The request must be an object"),
+        (json!({ "name": "a" }), 0, "project: Required"),
+        (json!({ "name": "a", "project": project, "settings": { "maxConcurrent": 9 } }), 0, "settings.maxConcurrent: Number must be less than or equal to 8"),
+        (json!({ "name": "a", "project": project, "nodes": [{ "type": "note" }], "edges": [null] }), 1, "An edge must be an object"),
+        (
+            json!({
+                "name": "a",
+                "project": project,
+                "nodes": [{ "type": "trigger.manual" }, { "type": "code" }, { "type": "code" }],
+                "edges": [{ "source": "Manual", "target": "Code", "id": "e" }, { "source": "Code", "target": "Code2", "id": "e" }],
+            }),
+            4,
+            "Two connections share the id \"e\"",
+        ),
+    ] {
+        assert_eq!(create_error(request), WorkflowPatchError::new(index, message));
+    }
+}
+
+/// A patch keeps the fields this build does not know; a null setting goes back to its default, a null position is the origin.
+#[test]
+fn unknown_fields_survive_and_null_resets() {
+    let result = patch(json!([
+        { "op": "add_node", "node": { "type": "http", "name": "H", "position": null, "config": { "custom": { "b": 1 } }, "retry": { "maxTries": 2, "delaySeconds": 0.5, "k": 1 } } },
+        { "op": "update_node", "node": "H", "set": { "config": { "junk": [1] }, "position": { "x": 1.5, "y": -2, "z": 3 } } },
+        { "op": "set_settings", "settings": { "notify": { "hook": "u" }, "future": 1, "maxConcurrent": 4 } },
+        { "op": "set_settings", "settings": { "maxConcurrent": null, "notify": { "onSuccess": true } } },
+        { "op": "add_node", "node": { "type": "note", "position": null } },
+        { "op": "set_pinned", "node": "H", "output": 0 },
+        { "op": "set_loop", "edgeId": "fetch-success-fix", "loop": { "maxLoops": 2, "note": "k" } },
+    ]));
+    let h = to_value(node(&result, "H"));
+    assert_eq!(h["config"]["custom"], json!({ "b": 1 }));
+    assert_eq!(h["config"]["junk"], json!([1]));
+    assert_eq!(h["retry"], json!({ "maxTries": 2, "delaySeconds": 0.5, "k": 1 }));
+    assert_eq!(h["position"], json!({ "x": 1.5, "y": -2, "z": 3 }));
+    let settings = to_value(&result.settings);
+    assert_eq!(settings["notify"], json!({ "onFailure": true, "onSuccess": true, "hook": "u" }));
+    assert_eq!((&settings["future"], &settings["maxConcurrent"]), (&json!(1), &json!(2)));
+    assert_eq!(to_value(&node(&result, "Note").position), json!({ "x": 0, "y": 0 }));
+    assert_eq!(result.pinned.as_ref().and_then(|pinned| pinned.get(&node(&result, "H").id)), Some(&json!(0)));
+    assert_eq!(to_value(&result.edges[1].r#loop), json!({ "maxLoops": 2, "session": "continue", "note": "k" }));
+}
+
+/// `autoLayout` moves every block but a note, and stacks the notes without a position under them.
+#[test]
+fn create_with_auto_layout_moves_all_but_the_notes() {
+    let case = |label: &str| json!({ "label": label, "rules": [{ "left": "a", "op": "exists" }] });
+    let workflow = create_workflow_from_request(
+        &json!({
+            "name": " a ",
+            "enabled": null,
+            "settings": null,
+            "project": { "kind": "existing", "projectPath": "/p" },
+            "autoLayout": "yes",
+            "nodes": [
+                { "type": "note", "position": { "x": 7, "y": 9 } },
+                { "type": "trigger.manual", "position": { "x": 1, "y": 1 } },
+                { "type": "switch", "config": { "cases": [case("1"), case("2"), case("3")] } },
+                { "type": "code" },
+                { "type": "code" },
+                { "type": "agent" },
+                { "type": "note" },
+                { "type": "note" },
+            ],
+            "edges": [
+                { "source": "Manual", "target": "Switch" },
+                { "source": "Switch", "sourceHandle": "case:2", "target": "Code" },
+                { "source": "Switch", "sourceHandle": "case:0", "target": "Code2" },
+                { "source": "Code2", "sourceHandle": "error", "target": "Agent" },
+            ],
+        }),
+        &env(),
+    )
+    .unwrap();
+    let places: Vec<_> = workflow.nodes.iter().map(|node| (node.name.as_str(), node.position.x, node.position.y)).collect();
+    assert_eq!(
+        places,
+        [
+            ("Note", 7.0, 9.0),
+            ("Manual", 0.0, 80.0),
+            ("Switch", 352.0, 32.0),
+            ("Code", 704.0, 0.0),
+            ("Code2", 704.0, 144.0),
+            ("Agent", 1056.0, 320.0),
+            ("Note2", 0.0, 464.0),
+            ("Note3", 0.0, 608.0),
+        ]
+    );
+}

@@ -88,3 +88,40 @@ fn a_loop_edge_is_neither_a_child_nor_a_join() {
     assert!(items.iter().all(|item| item.kind == OutlineItemKind::Node));
     assert_eq!(ids(&items, |_| true), ["t", "fix", "check", "done"]);
 }
+
+/// Not in the TS suite: the rows as sent, a join after every branch that leads to it, at the level the branches split from.
+#[test]
+fn rows_carry_their_level_their_handle_and_their_join() {
+    let items = outline(&wf(
+        &[("t", T::TriggerManual), ("if", T::If), ("a", T::Code), ("b", T::Code), ("m", T::Merge), ("fail", T::Stop), ("fix", T::Agent)],
+        &[
+            ("t", "if", "success"),
+            ("if", "b", "false"),
+            ("if", "a", "true"),
+            ("a", "m", "success"),
+            ("b", "m", "success"),
+            ("a", "fail", "error"),
+            ("b", "fail", "error"),
+            ("m", "fix", "error"),
+        ],
+    ));
+    let join = |key: &str, node: &str, handle: &str, parent: &str| {
+        json!({ "key": key, "nodeId": node, "depth": 2, "kind": "join-ref", "viaHandle": handle, "parentId": parent, "joinsNodeId": node })
+    };
+    assert_eq!(
+        rt::json::stringify(&items),
+        rt::json::stringify(&json!([
+            { "key": "node:t", "nodeId": "t", "depth": 0, "kind": "node" },
+            { "key": "node:if", "nodeId": "if", "depth": 0, "kind": "node", "viaHandle": "success", "parentId": "t" },
+            { "key": "node:a", "nodeId": "a", "depth": 1, "kind": "node", "viaHandle": "true", "parentId": "if" },
+            join("join:a:success:m", "m", "success", "a"),
+            join("join:a:error:fail", "fail", "error", "a"),
+            { "key": "node:b", "nodeId": "b", "depth": 1, "kind": "node", "viaHandle": "false", "parentId": "if" },
+            join("join:b:success:m", "m", "success", "b"),
+            join("join:b:error:fail", "fail", "error", "b"),
+            { "key": "node:m", "nodeId": "m", "depth": 0, "kind": "node", "joinOf": ["a", "b"] },
+            { "key": "node:fix", "nodeId": "fix", "depth": 1, "kind": "node", "viaHandle": "error", "parentId": "m" },
+            { "key": "node:fail", "nodeId": "fail", "depth": 0, "kind": "node", "joinOf": ["a", "b"] },
+        ]))
+    );
+}

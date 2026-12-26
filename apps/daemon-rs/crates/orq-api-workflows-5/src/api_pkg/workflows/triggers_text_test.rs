@@ -1,5 +1,9 @@
 //! Port of packages/api/src/workflows/triggers-text.test.ts
-use super::repo_display_name;
+use orq_api_workflows_2::api_pkg::workflows::types::WorkflowNodeType as T;
+use orq_api_workflows_3::api_pkg::workflows::testing::test_node;
+use serde_json::{Value, json};
+
+use super::*;
 
 /// repoDisplayName: reads owner/repo from any clone URL
 #[test]
@@ -14,4 +18,63 @@ fn reads_owner_repo_from_any_clone_url() {
     ] {
         assert_eq!(repo_display_name(url), name);
     }
+}
+
+const NOW: &str = "2026-09-28T12:00:00.000Z";
+
+/// Not in the TS suite: the time today, the weekday within six days, the date otherwise; an unknown zone falls back to the runtime's.
+#[test]
+fn formats_the_next_run_in_the_workflows_zone() {
+    let now = Some(Date::parse(NOW));
+    for (at, zone, text) in [
+        ("2026-09-28T14:45:00Z", "Europe/Madrid", Some("16:45")),
+        ("2026-09-28T00:05:00Z", "UTC", Some("00:05")),
+        ("2026-09-28T23:30:00Z", "Europe/Madrid", Some("Tue 01:30")),
+        ("2026-10-04T11:59:59Z", "UTC", Some("Sun 11:59")),
+        ("2026-10-04T12:00:00Z", "UTC", Some("Oct 4 12:00")),
+        ("2026-09-20T12:00:00Z", "UTC", Some("Sep 20 12:00")),
+        ("2026-10-03", "America/New_York", Some("Fri 20:00")),
+        ("soon", "UTC", None),
+    ] {
+        assert_eq!(format_next_run(at, Some(zone), now).as_deref(), text, "{at} {zone}");
+    }
+    let at = "2026-09-29T02:00:00Z";
+    assert_eq!(format_next_run(at, Some("Mars/Olympus"), now), format_next_run(at, None, now));
+}
+
+/// Not in the TS suite: each trigger in words.
+#[test]
+fn a_trigger_in_words() {
+    let project = json!({ "kind": "project" });
+    let url = json!({ "kind": "url", "url": "https://github.com/o/r.git" });
+    for (event, repo, name, text) in [
+        (json!({ "kind": "push", "branches": [] }), &project, None, "Push to the default branch · this project"),
+        (json!({ "kind": "push", "branches": ["a", "b*"] }), &project, Some(" p "), "Push to a, b* · p"),
+        (json!({ "kind": "tag" }), &project, Some("  "), "New tag · this project"),
+        (json!({ "kind": "tag", "pattern": " v* " }), &url, Some("p"), "New tag v* · o/r"),
+        (json!({ "kind": "tag", "pattern": "  " }), &url, None, "New tag · o/r"),
+        (json!({ "kind": "release", "includePrereleases": true }), &url, None, "Release (incl. pre-releases) · o/r"),
+        (json!({ "kind": "release" , "includePrereleases": false }), &url, None, "Release · o/r"),
+        (
+            json!({ "kind": "pull_request", "actions": ["opened", "merged"], "baseBranches": ["main", "x"] }),
+            &url,
+            None,
+            "PR opened, merged → main, x · o/r",
+        ),
+        (json!({ "kind": "pull_request", "actions": ["closed"], "baseBranches": [] }), &url, None, "PR closed · o/r"),
+    ] {
+        let node = test_node("g", T::TriggerGit, json!({ "event": event, "repo": repo }), Value::Null);
+        let opts = TriggerSummaryOptions { project_name: name.map(str::to_owned), ..Default::default() };
+        assert_eq!(trigger_summary_text(&node, &opts), text);
+    }
+    let daily = json!({ "preset": { "kind": "daily", "time": "02:00" }, "cron": "0 2 * * *" });
+    let daily = test_node("s", T::TriggerSchedule, daily, Value::Null);
+    let next = |at: &str| {
+        let (next_run_at, time_zone) = (Some(at.to_owned()), Some("UTC".to_owned()));
+        TriggerSummaryOptions { next_run_at, time_zone, now: Some(Date::parse(NOW)), ..Default::default() }
+    };
+    assert_eq!(trigger_summary_text(&daily, &next("2026-09-29T02:00:00Z")), "Daily at 02:00 · next Tue 02:00");
+    assert_eq!(trigger_summary_text(&daily, &next("")), "Daily at 02:00");
+    assert_eq!(trigger_summary_text(&test_node("m", T::TriggerManual, Value::Null, Value::Null), &next("")), "Run manually");
+    assert_eq!(trigger_summary_text(&test_node("c", T::Code, Value::Null, Value::Null), &next("")), "");
 }
