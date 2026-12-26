@@ -27,3 +27,7 @@ pub fn resolve_agent_homes(env: &Env, home: Option<&str>) -> AgentHomes {
         home,
     }
 }
+
+#[cfg(test)]
+#[path = "homes_test.rs"]
+mod homes_test;

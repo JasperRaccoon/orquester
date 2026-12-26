@@ -1304,7 +1304,12 @@ pub enum ProfilePluginPreviewSource {
     /// The plugin's files as they will be installed.
     Local(ProfilePreviewTree),
     /// The marketplace names a source outside its checkout (fetched by the CLI at install).
-    Remote { description: String },
+    Remote {
+        description: String,
+        /// Not in TS's type, but on the wire: the daemon answers the adapter's own `PluginSourceLocation.source`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fetch: Option<Value>,
+    },
     /// This agent's marketplaces cannot be inspected before installing.
     Unavailable { reason: String },
 }

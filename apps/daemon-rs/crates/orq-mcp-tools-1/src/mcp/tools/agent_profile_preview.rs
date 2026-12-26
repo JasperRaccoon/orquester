@@ -1728,7 +1728,7 @@ fn plugin_sections(plugin: &ProfilePluginPreviewResponse, pointing: Option<&[Plu
     let mut sections = vec![fields(rows)];
     let tree = match &plugin.source {
         ProfilePluginPreviewSource::Local(tree) => tree,
-        ProfilePluginPreviewSource::Remote { description } => {
+        ProfilePluginPreviewSource::Remote { description, .. } => {
             sections.push(danger(format!(
                 "The plugin's files come from {}, fetched when it is installed: Orquester cannot show them here. Approve only if you trust that source.",
                 clip_text(description, 300)
