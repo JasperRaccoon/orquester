@@ -247,7 +247,7 @@ async fn run_list_sessions(args: ListArgs, ctx: CallContext) -> Result<Map<Strin
             };
             // Counted: the projects with chat tabs left out (a project with only terminals is no chat the caller misses).
             let left_out = sessions.iter().filter(|s| s.kind == RegistryKind::AgentChat && !in_workspace(s));
-            let excluded = left_out.filter_map(|s| project_of(s)).map(|project| project.canonical.as_str()).collect::<IndexSet<_>>().len();
+            let excluded = left_out.filter_map(&project_of).map(|project| project.canonical.as_str()).collect::<IndexSet<_>>().len();
             sessions.retain(in_workspace);
             set(&mut frame, "listed", "workspace");
             if excluded > 0 {
@@ -339,15 +339,16 @@ fn list_sessions_tool() -> AnyOrquesterTool {
 /// The most children get_session lists; `childrenOmitted` counts the rest.
 const MAX_LINEAGE_CHILDREN: usize = 50;
 
-/// `SessionLineageResponse`, its parts as the daemon sent them: the result passes them on.
+/// `SessionLineageResponse`, its parts as the daemon sent them: the result passes them on, and leaves out one that is missing.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LineageAnswer {
-    lineage: Option<Map<String, Value>>,
+    lineage: Option<Value>,
     #[serde(default, deserialize_with = "rt::serde_ext::present")]
     parent: Option<Value>,
     children: Vec<Value>,
-    pending_merges: Vec<Map<String, Value>>,
+    #[serde(default, deserialize_with = "rt::serde_ext::present")]
+    pending_merges: Option<Value>,
 }
 
 async fn read_lineage(api: &dyn DaemonApi, session_id: &str) -> Result<LineageAnswer> {
@@ -377,7 +378,7 @@ async fn run_get_session(args: SessionArgs, ctx: CallContext) -> Result<Map<Stri
     };
     let (snap, view, lineage) = futures::try_join!(read_thread(api, &args.session_id), build_view_context(api), read_lineage(api, &args.session_id))?;
     let LineageAnswer { lineage: link, parent, mut children, mut pending_merges } = lineage;
-    let mut lineage_view = link.unwrap_or_default();
+    let mut lineage_view = object_of(&link);
     json::delete(&mut lineage_view, "parentThreadId");
     if let Some(parent) = parent {
         set(&mut lineage_view, "parent", parent);
@@ -390,14 +391,16 @@ async fn run_get_session(args: SessionArgs, ctx: CallContext) -> Result<Map<Stri
     }
     // A queued delivery's preview is another chat's words: content.
     if !readable {
-        for merge in &mut pending_merges {
+        for merge in pending_merges.iter_mut().filter_map(Value::as_array_mut).flatten().filter_map(Value::as_object_mut) {
             json::delete(merge, "preview");
             json::delete(merge, "error");
         }
     }
     let mut beside = Map::new();
     set(&mut beside, "lineageView", &lineage_view);
-    set(&mut beside, "pendingDeliveries", &pending_merges);
+    if let Some(merges) = &pending_merges {
+        set(&mut beside, "pendingDeliveries", merges);
+    }
     // The detail gets what the result leaves beside the lineage (ok()'s cap less a margin for the frame).
     let mut detail = fit_detail(session_detail(summary, &snap, &view), MAX_RESULT_BYTES - 1_000 - result_bytes(&beside));
     // §8.5: a delegate's final reply IS its task's result, once the turn that produced it settled.
@@ -406,7 +409,9 @@ async fn run_get_session(args: SessionArgs, ctx: CallContext) -> Result<Map<Stri
     let mut result = if readable { chat_notice(&ctx.caller, &summary.id) } else { Map::new() };
     set(&mut result, "session", if readable { object_of(&detail) } else { detail_without_content(&detail) });
     set(&mut result, "lineage", lineage_view);
-    set(&mut result, "pendingDeliveries", pending_merges);
+    if let Some(merges) = pending_merges {
+        set(&mut result, "pendingDeliveries", merges);
+    }
     if let Some(reply) = reply.filter(|_| readable) {
         let mut task = Map::new();
         set(&mut task, "text", reply.text);
@@ -1364,3 +1369,7 @@ thread_local! {
 pub fn sessions_family() -> Rc<[AnyOrquesterTool]> {
     FAMILY.with(Rc::clone)
 }
+
+#[cfg(test)]
+#[path = "sessions_test.rs"]
+mod sessions_test;

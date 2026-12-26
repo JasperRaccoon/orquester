@@ -157,7 +157,7 @@ async fn chat_search_scope(api: &dyn DaemonApi, caller: &ThreadCaller, project: 
     };
     // Counted: the projects with chat tabs left out (search reads chats only).
     let left_out = sessions.iter().filter(|s| s.kind == RegistryKind::AgentChat && !allows(s));
-    let excluded: IndexSet<String> = left_out.filter_map(|s| project_of(s)).map(|project| project.canonical).collect();
+    let excluded: IndexSet<String> = left_out.filter_map(project_of).map(|project| project.canonical).collect();
     Ok(ChatSearchScope {
         searched: if workspace { Searched::Workspace } else { Searched::OwnProject },
         project_path: (!workspace).then_some(own_path),
