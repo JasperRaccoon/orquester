@@ -16,6 +16,7 @@ orq-mcp-4.workspace = true
 orq-mcp-catalog-1.workspace = true
 
 [dev-dependencies]
+orq-mcp-3.workspace = true
 
 [lints]
 workspace = true
