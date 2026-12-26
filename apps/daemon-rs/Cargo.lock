@@ -1874,6 +1874,7 @@ dependencies = [
  "orq-agent-host-server-1",
  "orq-api-5",
  "orq-api-agent-chat-13",
+ "orq-config-3",
  "orq-root-3",
  "orq-root-5",
  "rt",
