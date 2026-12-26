@@ -1906,6 +1906,7 @@ dependencies = [
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-boxes-1",
+ "orq-boxes-client-1",
  "orq-config-3",
  "orq-contracts-1",
  "orq-html-preview-1",
@@ -3495,8 +3496,10 @@ dependencies = [
  "async-trait",
  "indexmap",
  "orq-api-5",
+ "orq-api-agent-chat-13",
  "orq-chat-client-1",
  "orq-config-3",
+ "orq-contracts-1",
  "orq-knowledge-linking-1",
  "orq-knowledge-search-1",
  "orq-knowledge-search-3",
@@ -3725,6 +3728,7 @@ dependencies = [
  "orq-mcp-1",
  "orq-mcp-2",
  "orq-mcp-3",
+ "orq-mcp-tools-1",
  "orq-root-3",
  "orq-root-5",
  "orq-workflows-1",
@@ -3759,6 +3763,7 @@ dependencies = [
  "orq-providers-1",
  "orq-root-3",
  "orq-root-5",
+ "orq-session-profiles-1",
  "orq-session-profiles-3",
  "orq-session-tools-1",
  "orq-workflows-1",
@@ -4117,6 +4122,9 @@ dependencies = [
 name = "orq-root-7"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "fastify",
+ "indexmap",
  "orq-agent-chat-1",
  "orq-agent-chat-2",
  "orq-agent-chat-3",
@@ -4139,6 +4147,7 @@ dependencies = [
  "orq-boxes-service-2",
  "orq-chat-client-1",
  "orq-config-3",
+ "orq-contracts-1",
  "orq-desktops-1",
  "orq-desktops-automation-1",
  "orq-devices-hosts-2",
@@ -4151,6 +4160,7 @@ dependencies = [
  "orq-mcp-6",
  "orq-mcp-7",
  "orq-mcp-catalog-2",
+ "orq-providers-1",
  "orq-repo-identities-1",
  "orq-root-1",
  "orq-root-2",
@@ -4174,6 +4184,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "ws",
 ]
 
 [[package]]
@@ -4465,6 +4476,7 @@ dependencies = [
  "orq-api-agent-chat-13",
  "orq-chat-client-1",
  "orq-config-3",
+ "orq-contracts-1",
  "orq-mcp-7",
  "orq-root-3",
  "orq-workflows-1",
