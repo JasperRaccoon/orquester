@@ -3,6 +3,8 @@ pub mod devices {
     pub mod direct {
         /// `hub-paths.mjs` as the daemon's hub proxy reads it (the file itself is an asset the stream gate runs).
         pub mod hub_paths;
+        #[cfg(test)]
+        mod routes_test;
     }
     pub mod hosts {
         pub mod vphone {

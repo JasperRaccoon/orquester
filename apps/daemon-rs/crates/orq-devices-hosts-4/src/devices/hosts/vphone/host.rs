@@ -1007,3 +1007,7 @@ async fn wait_ms(ms: i64, signal: &AbortSignal) {
 pub fn vphone_host_id(box_id: &str) -> String {
     format!("{VPHONE_HOST_PREFIX}{box_id}")
 }
+
+#[cfg(test)]
+#[path = "host_test.rs"]
+mod host_test;

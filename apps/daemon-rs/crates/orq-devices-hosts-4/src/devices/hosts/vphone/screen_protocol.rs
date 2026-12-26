@@ -199,3 +199,7 @@ pub fn mjpeg_part(jpeg: &[u8]) -> Bytes {
     part.extend_from_slice(b"\r\n");
     part.into()
 }
+
+#[cfg(test)]
+#[path = "screen_protocol_test.rs"]
+mod screen_protocol_test;

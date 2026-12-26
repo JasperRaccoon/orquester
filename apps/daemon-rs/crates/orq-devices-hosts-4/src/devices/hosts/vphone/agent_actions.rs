@@ -330,3 +330,7 @@ fn log_text(result: &Map<String, Value>) -> String {
     let length = str16::len(&text);
     if length > LOG_TEXT_MAX { format!("{}\n(earlier lines cut)", str16::slice_from(&text, (length - LOG_TEXT_MAX) as i64)) } else { text }
 }
+
+#[cfg(test)]
+#[path = "agent_actions_test.rs"]
+mod agent_actions_test;

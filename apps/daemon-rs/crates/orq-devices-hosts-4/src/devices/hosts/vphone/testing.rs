@@ -157,6 +157,8 @@ pub struct FakeVphonedOptions {
     pub rpc: IndexMap<String, FakeRpc>,
     /// Answer health with 503 this many times first (a guest still booting).
     pub unhealthy_first: i64,
+    /// Told of each such 503 (TS wraps the real client's `health` to see its failures).
+    pub on_unhealthy: Option<Rc<dyn Fn()>>,
     /// Override the screen answers. Default: a key frame with its avcC first, then deltas, an `unchanged` every fourth.
     pub screen: Option<FakeScreen>,
 }
@@ -278,6 +280,9 @@ impl FakeGuest {
                 if self.unhealthy.get() > 0 {
                     self.unhealthy.set(self.unhealthy.get() - 1);
                     response.write_head(503, ())?.end();
+                    if let Some(on_unhealthy) = &self.options.on_unhealthy {
+                        on_unhealthy();
+                    }
                     return Ok(());
                 }
                 let health = json!({ "ok": true, "instance": "fake", "capabilities": ["screen_unlock"] });

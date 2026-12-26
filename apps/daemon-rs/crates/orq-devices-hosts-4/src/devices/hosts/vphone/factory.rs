@@ -232,3 +232,7 @@ impl DeviceHostFactory for VphoneHostFactory {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "factory_test.rs"]
+mod factory_test;

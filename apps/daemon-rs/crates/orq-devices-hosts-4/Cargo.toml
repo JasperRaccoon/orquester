@@ -32,6 +32,7 @@ orq-html-preview-1.workspace = true
 orq-root-3.workspace = true
 
 [dev-dependencies]
+orq-contracts-1.workspace = true
 
 [lints]
 workspace = true

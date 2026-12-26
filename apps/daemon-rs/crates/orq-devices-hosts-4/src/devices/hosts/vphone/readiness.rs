@@ -303,3 +303,7 @@ pub async fn probe_vphone_host(link: Rc<VphoneBoxLink>, signal: Option<&AbortSig
         machines,
     }
 }
+
+#[cfg(test)]
+#[path = "readiness_test.rs"]
+mod readiness_test;

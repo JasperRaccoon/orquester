@@ -761,3 +761,7 @@ fn record_of(bytes: &[u8]) -> Option<Map<String, Value>> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "bridge_test.rs"]
+mod bridge_test;
