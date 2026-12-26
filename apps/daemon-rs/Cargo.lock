@@ -2180,6 +2180,7 @@ name = "orq-api-1"
 version = "0.0.0"
 dependencies = [
  "indexmap",
+ "nix",
  "rt",
  "serde",
  "serde_json",
