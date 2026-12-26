@@ -77,3 +77,7 @@ fn parse_request(body: &Value) -> Option<ThreadLaunchProfileRequest> {
         },
     })
 }
+
+#[cfg(test)]
+#[path = "profile_launch_route_test.rs"]
+mod profile_launch_route_test;

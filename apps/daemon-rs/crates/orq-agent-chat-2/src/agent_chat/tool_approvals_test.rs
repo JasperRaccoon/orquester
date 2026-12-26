@@ -440,6 +440,21 @@ async fn a_daemon_that_died_with_cards_open_resolves_them_as_cancelled_at_the_ne
 }
 
 #[rt::test]
+async fn a_journal_entry_that_is_no_card_record_is_skipped_and_the_others_are_still_closed() {
+    let dir = temp_dir("orq-tool-approvals-");
+    let good = json!({ "approvalId": "a7", "threadId": "t1", "tool": "x", "kind": "admin", "family": "agent-profile", "requestedAt": "now", "later": 1 });
+    let mut long = good.clone();
+    long["tool"] = json!("x".repeat(513));
+    let mut missing = good.clone();
+    missing.as_object_mut().unwrap().remove("kind");
+    let open = json!([["a1", "t1", "x", "admin", "agent-profile", "now"], null, "a2", long, missing, good]);
+    let journal_file = dir.write("open.json", stringify(&json!({ "version": 1, "open": open })));
+    let h = harness_with(Some(&journal_file));
+    h.registry.recover().await;
+    assert_eq!(*h.events.borrow(), [closed("t1", "a7", ToolApprovalOutcome::Cancelled)]);
+}
+
+#[rt::test]
 async fn routes_list_detail_answer_only_a_person_answers_agent_and_external_principals_403_unknown_chat_404() {
     let h = harness();
     let app = Fastify::new(FastifyOptions::default());

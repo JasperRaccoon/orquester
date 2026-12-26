@@ -607,6 +607,28 @@ async fn health_supervision_respawns_a_dead_host_and_latches_error_after_the_cap
     assert_eq!(h.spawned(), at_latch);
 }
 
+/// A respawn that came up clears the attempt count, so a host that dies again right after waits half the base backoff.
+#[rt::test]
+async fn a_host_that_dies_right_after_a_good_respawn_is_respawned_from_1_s_on() {
+    for (waited, respawned) in [(999, 1), (1_000, 2)] {
+        let h = make_harness(vec![], deploy());
+        // The host started by the n-th spawn is dead once `dead` passed n.
+        let dead = Rc::new(Cell::new(0));
+        let gone = dead.clone();
+        h.hook(move |h| if h.spawned() < gone.get() { ProbeOutcome::Unreachable } else { plain() });
+        h.init().await;
+        dead.set(1);
+        h.check().await;
+        h.check().await;
+        assert_eq!((h.spawned(), h.state()), (1, AgentHostState::Healthy));
+        dead.set(2);
+        h.check().await; // miss 1 of 2
+        h.advance(waited);
+        h.check().await;
+        assert_eq!(h.spawned(), respawned, "{waited} ms after the respawn");
+    }
+}
+
 #[rt::test]
 async fn a_changed_host_instance_id_is_observable_a_restart_is_not_a_reconnect() {
     let h = make_harness(vec![plain()], deploy());

@@ -391,6 +391,7 @@ impl AgentHostSupervisor {
     }
 }
 
+/// Doubles per failed attempt. `attempt` is 0 after a respawn that came up (the adoption cleared the count), which waits half the base.
 fn backoff_ms(attempt: i64) -> i64 {
-    RESPAWN_BACKOFF_MAX_MS.min(RESPAWN_BACKOFF_BASE_MS * (1 << (attempt - 1).clamp(0, 30)))
+    RESPAWN_BACKOFF_MAX_MS.min((RESPAWN_BACKOFF_BASE_MS << attempt.clamp(0, 30)) / 2)
 }

@@ -136,3 +136,7 @@ pub fn register_box_host_routes(app: &Fastify, deps: BoxHostRoutesDeps) {
         }
     });
 }
+
+#[cfg(test)]
+#[path = "box_host_routes_test.rs"]
+mod box_host_routes_test;

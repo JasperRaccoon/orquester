@@ -244,7 +244,8 @@ impl HostClient for AgentHostClient {
                 }
                 // The headers are in; from here the body is the caller's problem and a header deadline must not fire against a
                 // long-lived stream.
-                if let Some(req) = slot.borrow().clone() {
+                let req = slot.borrow().clone();
+                if let Some(req) = req {
                     req.set_timeout(0);
                 }
                 let (body, slot) = (res.clone(), slot.clone());

@@ -647,7 +647,8 @@ impl JournalEntry {
     }
     /// An entry whose every field is a string of at most 512 characters.
     fn read(value: &Value) -> Option<Self> {
-        let entry: Self = json::from_value(value.clone()).ok()?;
+        // An array of six strings would deserialize too.
+        let entry: Self = json::from_value(value.as_object()?.clone().into()).ok()?;
         let all = [&entry.approval_id, &entry.thread_id, &entry.tool, &entry.kind, &entry.family, &entry.requested_at];
         all.iter().all(|text| str16::len(text) <= 512).then_some(entry)
     }
