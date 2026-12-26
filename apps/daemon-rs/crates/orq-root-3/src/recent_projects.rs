@@ -43,6 +43,17 @@ fn by_recency(a: &RecentProject, b: &RecentProject) -> Ordering {
     str16::compare(&b.last_interacted_at, &a.last_interacted_at).then_with(|| str16::compare(&a.path, &b.path))
 }
 
+fn summary_of(entry: &RecentProject, is_archived: Option<bool>) -> RecentProjectSummary {
+    RecentProjectSummary {
+        name: entry.name.clone(),
+        workspace: entry.workspace.clone(),
+        path: entry.path.clone(),
+        last_interacted_at: entry.last_interacted_at.clone(),
+        interaction_count: entry.interaction_count,
+        is_archived,
+    }
+}
+
 /// `recent-projects.json` as it is written.
 #[derive(Serialize)]
 struct RecentProjectsFile<'a> {
@@ -143,14 +154,7 @@ impl RecentProjectsService {
         let (archived, workspaces) = (self.archived.borrow(), self.archived_workspaces.borrow());
         let decorate = |entry: &RecentProject| {
             let hidden = workspaces.contains(&entry.workspace) || archived.contains(&format!("{}/{}", entry.workspace, entry.name));
-            RecentProjectSummary {
-                name: entry.name.clone(),
-                workspace: entry.workspace.clone(),
-                path: entry.path.clone(),
-                last_interacted_at: entry.last_interacted_at.clone(),
-                interaction_count: entry.interaction_count,
-                is_archived: hidden.then_some(true),
-            }
+            summary_of(entry, hidden.then_some(true))
         };
         self.entries.borrow().iter().map(decorate).collect()
     }
@@ -200,14 +204,17 @@ impl RecentProjectsService {
         if !fs::stat(&path).await.is_ok_and(|stat| stat.is_directory()) {
             return None;
         }
-        {
+        let recorded = {
             let mut entries = self.entries.borrow_mut();
             let count = entries.iter().find(|entry| entry.path == path).map_or(0, |entry| entry.interaction_count);
             entries.retain(|entry| entry.path != path);
             let DescribedProject { name, workspace } = described;
-            entries.insert(0, RecentProject { name, workspace, path, last_interacted_at: date::now_iso(), interaction_count: count + 1 });
+            let record = RecentProject { name, workspace, path, last_interacted_at: date::now_iso(), interaction_count: count + 1 };
+            let recorded = summary_of(&record, None);
+            entries.insert(0, record);
             entries.truncate(MAX_RECENT_PROJECTS);
-        }
+            recorded
+        };
         self.persist().await;
         // Re-read the curtain before decorating: this list is broadcast to every
         // client, and archiving a project does not itself touch recents; without
@@ -215,7 +222,8 @@ impl RecentProjectsService {
         self.refresh_archived().await;
         let decorated = self.decorate();
         self.lifecycle.changed.emit(&decorated);
-        decorated.into_iter().next()
+        // A `list()` meanwhile may have pruned the directory and left nothing: the interaction was recorded all the same.
+        Some(decorated.into_iter().next().unwrap_or(recorded))
     }
 }
 

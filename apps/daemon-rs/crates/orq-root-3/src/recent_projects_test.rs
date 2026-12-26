@@ -79,6 +79,32 @@ async fn records_only_existing_directories() {
     assert_eq!(changes.borrow().len(), 1);
 }
 
+/// (Rust only) a mark whose directory is pruned by a `list()` before it ends still answers its record
+#[rt::test]
+async fn a_mark_pruned_meanwhile_answers_its_record() {
+    let root = scratch();
+    let site = dir(root.join("acme/site")).await;
+    // The first look at the side-table is the mark's own, after it wrote the list: the directory goes and another client lists.
+    let marked: Rc<RefCell<std::rc::Weak<RecentProjectsService>>> = Rc::default();
+    let (service, gone) = (marked.clone(), site.clone());
+    let read: ReadWorkspacesMeta = Rc::new(move || {
+        let (service, gone) = (service.take().upgrade(), gone.clone());
+        Box::pin(async move {
+            if let Some(service) = service {
+                rt::fs::rm(&gone, RmOptions { recursive: true, ..RmOptions::FORCE }).await?;
+                assert_eq!(service.list().await, []);
+            }
+            Ok(meta(json!([])))
+        })
+    });
+    let service = Rc::new(RecentProjectsService::new(&root.join("recent-projects.json"), root.path(), None, Some(read)));
+    *marked.borrow_mut() = Rc::downgrade(&service);
+
+    let recorded = service.mark_interacted(&site).await.expect("the interaction was recorded");
+    assert_eq!((recorded.path, recorded.interaction_count, recorded.is_archived), (site, 1, None));
+    assert_eq!(service.snapshot().await, []);
+}
+
 /// markInteracted upserts newest-first, counts, caps, and persists
 #[rt::test]
 async fn upserts_newest_first() {

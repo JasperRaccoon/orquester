@@ -7,7 +7,7 @@ use orq_config_3::config_pkg::parse_workflows_file;
 use orq_workflows_1::workflows::reference_index::ReferenceIndexSource;
 use rt::fs::{MkdirOptions, RmOptions, chmod, mkdir, read_file_to_string, readdir, stat, symlink};
 use rt::json::to_value;
-use rt::promise::all;
+use rt::promise::{Deferred, all};
 use rt::testing::{TempDir, temp_dir};
 use rt::time::{advance, mock_now};
 use serde_json::json;
@@ -561,7 +561,20 @@ async fn overlapping_mutations() {
     let created = all(creates).await.unwrap();
     let ids = |range: std::ops::Range<usize>| created[range].iter().map(|prompt| (on(), prompt.id.clone())).collect::<Vec<_>>();
     all(ids(0..10).into_iter().map(|(service, id)| async move { service.mark_used(&id).await })).await.unwrap();
-    all(ids(20..25).into_iter().map(|(service, id)| async move { service.remove(&id).await })).await.unwrap();
+    // An earlier write is still pending while the deletions queue: none may pass it.
+    let earlier = Deferred::<()>::new();
+    *service.writes.borrow_mut() = earlier.promise();
+    let deletions = ids(20..25).into_iter().map(|(service, id)| async move { service.remove(&id).await });
+    let deleted: Vec<_> = deletions.map(rt::spawn).collect();
+    let before = s.text().await;
+    // File work of its own, in which a deletion that did not wait would land.
+    for _ in 0..50 {
+        s.root.write("daemon/other", "x");
+        assert_eq!(s.text().await, before, "a deletion was written ahead of the earlier write");
+    }
+    assert!(service.prompts.borrow().len() == 20 && !deleted.iter().any(Promise::is_settled), "the deletions wait for the earlier write");
+    earlier.resolve(());
+    all(deleted).await.unwrap();
 
     let reloaded = s.restarted().await;
     assert_eq!(reloaded.prompts(None).await.len(), 20);

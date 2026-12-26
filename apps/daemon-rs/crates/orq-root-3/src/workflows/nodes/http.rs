@@ -169,7 +169,10 @@ async fn request(ctx: &NodeExecutionContext, built: BuiltRequest, controller: &A
     let response = rt::fetch(built.url, RequestInit { signal: Some(controller.signal()), ..built.init }).await?;
     let mut headers = Map::new();
     for (name, value) in response.headers().iter() {
-        headers.insert(name.to_owned(), value.into());
+        // `headers["__proto__"] = …` sets no key in JS.
+        if name != "__proto__" {
+            headers.insert(name.to_owned(), value.into());
+        }
     }
     let mut body = Value::String(String::new());
     let mut warnings = Vec::new();

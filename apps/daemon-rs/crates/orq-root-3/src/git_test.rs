@@ -10,7 +10,11 @@ type Calls = Rc<RefCell<Vec<Vec<String>>>>;
 
 /// `git args…` in `dir`, without the user's own config; its trimmed stdout.
 pub(crate) async fn run(dir: &str, args: &[&str]) -> String {
+    run_with(dir, args, &[]).await
+}
+async fn run_with(dir: &str, args: &[&str], vars: &[(&str, &str)]) -> String {
     let mut env = rt::env::all();
+    env.extend(vars.iter().map(|(name, value)| ((*name).into(), (*value).into())));
     env.insert("HOME".into(), dir.into());
     env.insert("GIT_CONFIG_GLOBAL".into(), "/dev/null".into());
     let options = ExecFileOptions { cwd: Some(dir.into()), env: Some(env), ..Default::default() };
@@ -296,25 +300,23 @@ async fn commit_detail_files() {
 #[rt::test]
 async fn stash_list_newest_first() {
     let dir = temp_repo().await;
+    let date = "2026-08-16T17:13:07+02:00";
+    let dated = [("GIT_AUTHOR_DATE", date), ("GIT_COMMITTER_DATE", date)];
     let root = run(&dir, &["rev-parse", "--short", "HEAD"]).await;
     dir.write("kept.txt", "unnamed work\n");
-    run(&dir, &["stash", "push"]).await;
+    run_with(&dir, &["stash", "push"], &dated).await;
     let first = run(&dir, &["rev-parse", "refs/stash"]).await;
     run(&dir, &["checkout", "-qb", "feature"]).await;
     dir.write("kept.txt", "named work\n");
-    run(&dir, &["stash", "push", "-m", "work in progress"]).await;
+    run_with(&dir, &["stash", "push", "-m", "work in progress"], &dated).await;
     let second = run(&dir, &["rev-parse", "refs/stash"]).await;
-    let date = |sha: String| {
-        let dir = dir.path();
-        async move { run(dir, &["show", "-s", "--format=%cI", &sha]).await }
-    };
 
     let entries = GitService::new().stash_list(&dir).await.unwrap();
     assert_eq!(
         to_value(&entries),
         json!([
-            { "index": 0, "sha": second, "branch": "feature", "message": "work in progress", "date": date(second.clone()).await },
-            { "index": 1, "sha": first, "branch": "main", "message": format!("{root} root"), "date": date(first.clone()).await }
+            { "index": 0, "sha": second, "branch": "feature", "message": "work in progress", "date": date },
+            { "index": 1, "sha": first, "branch": "main", "message": format!("{root} root"), "date": date }
         ])
     );
 }

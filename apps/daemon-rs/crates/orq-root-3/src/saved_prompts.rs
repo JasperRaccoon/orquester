@@ -570,7 +570,7 @@ impl SavedPromptsService {
             if this.blocked_reason.borrow().is_some() {
                 return;
             }
-            let mut prompts: Vec<Value> = this.prompts.borrow().values().map(|prompt| json::to_value(prompt)).collect();
+            let mut prompts: Vec<Value> = this.prompts.borrow().values().map(json::to_value).collect();
             prompts.extend(this.rejected.borrow().iter().cloned());
             let mut data = Map::from_iter([("version".to_owned(), 1.into()), ("prompts".to_owned(), Value::Array(prompts))]);
             data.extend(this.extra.borrow().clone());
