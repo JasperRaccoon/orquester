@@ -166,3 +166,7 @@ impl MachinePolicyStore {
         self.read_only_reason.replace(Some(reason));
     }
 }
+
+#[cfg(test)]
+#[path = "store_test.rs"]
+mod store_test;

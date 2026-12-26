@@ -94,3 +94,48 @@ async fn no_socket_reads_the_cli_and_neither_is_a_problem() {
     assert_eq!(stopped.code, MachineProblemCode::TailscaleUnavailable);
     assert!(stopped.message.contains("NeedsLogin"));
 }
+
+// Not in the TypeScript suite: a source that goes wrong half-way must fail, or the registry's one read never ends.
+
+async fn local_api_failure(server: http::Server) -> Error {
+    let dir = temp_dir("orq-tailnet-");
+    let socket = dir.join("tailscaled.sock");
+    server.listen(socket.as_str()).await.unwrap();
+    let failure = local_api_status_source(Some(&socket))().await.unwrap_err();
+    server.close();
+    failure
+}
+
+#[rt::test]
+async fn a_refusing_oversized_or_cut_local_api_answer_fails() {
+    let refusing = http::create_server(|_, response| response.write_head(403, ()).unwrap().end_with("no"));
+    assert_eq!(local_api_failure(refusing).await.message(), "LocalAPI answered 403");
+
+    let oversized = http::create_server(|_, response| response.write_head(200, ()).unwrap().end_with(vec![b' '; MAX_STATUS_BYTES + 1]));
+    local_api_failure(oversized).await;
+
+    let cut = http::create_server(|_, response| {
+        let whole = response.clone();
+        response.write_head(200, [("content-length", "100")]).unwrap().write_cb("{", move |_| whole.destroy());
+    });
+    local_api_failure(cut).await;
+}
+
+#[rt::test(paused)]
+async fn a_silent_local_api_times_out() {
+    let silent = http::create_server(|_, _| {});
+    assert_eq!(local_api_failure(silent).await.message(), "LocalAPI timed out");
+}
+
+#[rt::test]
+async fn a_failing_cli_still_counts_when_it_printed_the_status() {
+    let dir = temp_dir("orq-tailnet-");
+    let cli = |name: &str, body: &str| {
+        dir.write(name, format!("#!/bin/sh\n{body}\n"));
+        rt::fs::sync::chmod(&dir.join(name), 0o755).unwrap();
+        cli_status_source(Some(&dir.join(name)))
+    };
+    assert_eq!(cli("stopped", "echo \"$*\"; exit 1")().await.unwrap(), "status --json\n");
+    assert!(cli("broken", "echo broken >&2; exit 1")().await.is_err());
+    assert_eq!(cli_status_source(Some(&dir.join("none")))().await.unwrap_err().code(), Some("ENOENT"));
+}

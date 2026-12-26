@@ -212,7 +212,7 @@ pub fn probe_result(facts: &IndexMap<String, String>, context: &ProbeContext, pr
 /// printed none. Anything token-like is masked.
 pub fn bootstrap_error_line(output: &str) -> Option<String> {
     const PREFIX: &str = "orq-bootstrap: error: ";
-    let last = re!(r"\r?\n").split(output).into_iter().filter_map(|line| line.strip_prefix(PREFIX)).last()?;
+    let last = re!(r"\r?\n").split(output).into_iter().rev().find_map(|line| line.strip_prefix(PREFIX))?;
     // Secrets that must never leave in a message, even from our own script's output.
     let masked = re!(r"tskey-[A-Za-z0-9-]+|obt_[A-Za-z0-9._~+/=-]+|Bearer\s+\S+", "g").replace(last, "[hidden]");
     let line = re!(r"[\u0000-\u001f\u007f]", "g").replace(&masked, "");

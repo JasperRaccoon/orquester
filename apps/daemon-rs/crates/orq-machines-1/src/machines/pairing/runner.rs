@@ -80,3 +80,7 @@ fn run(file: &str, args: &[String], options: SshRunOptions) -> Result<Promise<Re
     child.stdin().end_with(options.input.unwrap_or_default());
     Ok(settled.promise())
 }
+
+#[cfg(test)]
+#[path = "runner_test.rs"]
+mod runner_test;
