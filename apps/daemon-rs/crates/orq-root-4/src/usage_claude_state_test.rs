@@ -274,6 +274,16 @@ async fn a_stamp_from_the_future_does_not_block() {
     assert_eq!(percent(&restarted(&home, start(), &store).await.unwrap().session), Some(5.0));
 }
 
+/// A stored stamp off the end of the clock (the file holds any number) is one long passed.
+#[rt::test]
+async fn a_stamp_off_the_clock_does_not_block() {
+    let home = claude_home();
+    let store = Rc::new(Records::default());
+    store.set("claude:a", ClaudeUsageRecord { last_fetch_at: i64::MIN, live_at: i64::MIN, ..Default::default() });
+    let _api = endpoint([ok(usage_body(5, 6))]);
+    assert_eq!(percent(&restarted(&home, start(), &store).await.unwrap().session), Some(5.0));
+}
+
 /// UsageStateFile round-trips, drops what does not parse and moves a corrupt file aside
 #[rt::test]
 async fn the_state_file_round_trips() {

@@ -69,6 +69,13 @@ fn held_accounts_are_renewed_ahead_of_their_cli() {
     assert_eq!(sorted_ids(&select_held_accounts_to_refresh(&accounts, &held, &expiries, now)), ["codex", "grok"]);
 }
 
+/// An expiry off the end of the clock (the credential file holds any number) is a passed one.
+#[test]
+fn a_held_expiry_off_the_clock_is_not_due() {
+    let expiries = map(&[("odd", Some(i64::MIN))]);
+    assert_eq!(select_held_accounts_to_refresh(&[rec("odd", Claude)], &set(&["odd"]), &expiries, 1_000_000), []);
+}
+
 /// mergeClaudeRefreshedCreds preserves other fields
 #[test]
 fn a_claude_refresh_preserves_other_fields() {
@@ -98,6 +105,15 @@ async fn refresh_claude_token_maps_a_200() {
     let _fetch = answer(200, json!({ "access_token": "A", "refresh_token": "R", "expires_in": 3600 }));
     let tokens = refresh_claude_token("r").await.unwrap().unwrap();
     assert_eq!((tokens.access_token.as_str(), tokens.refresh_token.as_str(), tokens.expires_in), ("A", "R", Some(3600.0)));
+}
+
+/// An answer whose `expires_at` is null (and that has no `expires_in`) leaves the expiry unknown, not long passed.
+#[rt::test]
+async fn a_null_expires_at_is_an_unknown_expiry() {
+    let _fetch = answer(200, json!({ "access_token": "A", "refresh_token": "R", "expires_at": null }));
+    let tokens = refresh_claude_token("r").await.unwrap().unwrap();
+    let merged = merge_claude_refreshed_creds(&json!({ "claudeAiOauth": { "expiresAt": 1 } }), &tokens, 1_000);
+    assert_eq!(merged["claudeAiOauth"], json!({ "expiresAt": null, "accessToken": "A", "refreshToken": "R" }));
 }
 
 /// refreshClaudeToken flags invalid_grant

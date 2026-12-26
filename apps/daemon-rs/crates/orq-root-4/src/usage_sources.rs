@@ -209,7 +209,7 @@ impl ClaudeUsageSource {
         // A stamp in the future (the clock moved back) is not believed.
         let (since_fetch, since_live, retry_at, has_good) = {
             let record = self.record.borrow();
-            (now - record.last_fetch_at, now - record.live_at, record.retry_at, record.last_good.is_some())
+            (now.saturating_sub(record.last_fetch_at), now.saturating_sub(record.live_at), record.retry_at, record.last_good.is_some())
         };
         if (0..CLAUDE_USAGE_MIN_INTERVAL_MS).contains(&since_fetch) {
             return serve();

@@ -103,7 +103,7 @@ pub fn select_held_accounts_to_refresh(
         if !held.contains(&a.id) || !HOST_CLI_ADOPTS_DAEMON_REFRESH.get(a.agent) {
             return false;
         }
-        expiries.get(&a.id).copied().flatten().is_some_and(|exp| exp - now > HELD_REFRESH_FLOOR_MS && exp <= now + HELD_REFRESH_MARGIN_MS)
+        expiries.get(&a.id).copied().flatten().is_some_and(|exp| exp.saturating_sub(now) > HELD_REFRESH_FLOOR_MS && exp <= now + HELD_REFRESH_MARGIN_MS)
     };
     accounts.iter().filter(due).cloned().collect()
 }
@@ -123,7 +123,7 @@ pub type TokenRefreshResult<T> = std::result::Result<T, TokenRefreshRefusal>;
 pub struct ClaudeRefreshedTokens {
     pub access_token: String,
     pub refresh_token: String,
-    /// Epoch ms.
+    /// Epoch ms. An answer that is no number is NaN, which the credential holds as `null`: an unknown expiry, not a passed one.
     pub expires_at: Option<f64>,
     /// Seconds from now.
     pub expires_in: Option<f64>,
@@ -188,8 +188,10 @@ pub async fn refresh_claude_token(refresh_token: &str) -> Result<TokenRefreshRes
     let (Some(access_token), Some(refresh_token)) = (token(&body, "access_token"), token(&body, "refresh_token")) else {
         return Ok(Err(TokenRefreshRefusal::default()));
     };
-    let number = |key: &str| body.get(key).map(num::number_value);
-    Ok(Ok(ClaudeRefreshedTokens { access_token, refresh_token, expires_at: number("expires_at"), expires_in: number("expires_in") }))
+    let expires_at = body.get("expires_at").map(|at| at.as_f64().unwrap_or(f64::NAN));
+    // TS multiplies it, which makes a number of whatever it is.
+    let expires_in = body.get("expires_in").map(num::number_value);
+    Ok(Ok(ClaudeRefreshedTokens { access_token, refresh_token, expires_at, expires_in }))
 }
 
 /// The Codex token endpoint's answer.
