@@ -613,11 +613,8 @@ impl KnowledgeStore {
             return Ok(Step::Planned(earlier, collections));
         }
         let mut id = new_knowledge_entry_id();
-        while self.entries.borrow().contains_key(&id)
-            || self.unreadable.borrow().contains(&id)
-            || planned.iter().any(|plan| plan.meta.id == id)
-            || (self.id_taken)(&id)
-        {
+        let held = |id: &String| self.entries.borrow().contains_key(id) || self.unreadable.borrow().contains(id);
+        while held(&id) || planned.iter().any(|plan| plan.meta.id == id) || (self.id_taken)(&id) {
             id = new_knowledge_entry_id();
         }
         let meta = KnowledgeEntryMeta {

@@ -172,9 +172,10 @@ impl VectorCache {
                 return cache.compact().await;
             }
             if removed {
-                let rows = cache.rows.borrow();
-                cache.manifest.borrow_mut().entries.retain(|hash, _| rows.contains_key(hash));
-                drop(rows);
+                {
+                    let rows = cache.rows.borrow();
+                    cache.manifest.borrow_mut().entries.retain(|hash, _| rows.contains_key(hash));
+                }
                 cache.write_manifest().await?;
             }
             Ok(())

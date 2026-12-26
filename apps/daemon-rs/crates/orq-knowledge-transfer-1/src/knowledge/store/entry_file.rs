@@ -50,11 +50,12 @@ pub fn serialize_entry_file(meta: &KnowledgeEntryMeta, extra: &Object, body: &st
         ("linkState".to_owned(), Value::from(meta.link_state.as_str())),
     ]);
     for (key, value) in extra {
-        if !KNOWLEDGE_ENTRY_FRONTMATTER_KEYS.contains(&key.as_str()) {
+        // Assigned to a JS object, `__proto__` sets the prototype: no frontmatter is written for it.
+        if key != "__proto__" && !KNOWLEDGE_ENTRY_FRONTMATTER_KEYS.contains(&key.as_str()) {
             front.insert(key.clone(), value.clone());
         }
     }
-    let yaml = yaml_js::stringify(&Value::object(front), &Options { line_width: 0, ..Options::default() })?;
+    let yaml = yaml_js::stringify(Value::object(front), &Options { line_width: 0, ..Options::default() })?;
     Ok(format!("{OPEN}{yaml}---\n{body}"))
 }
 
@@ -158,3 +159,7 @@ pub fn render_mykg_input(meta: &KnowledgeEntryMeta, body: &str) -> String {
     let sections: Vec<&str> = [header.as_str(), &title, str16::trim_end(body)].into_iter().filter(|part| !part.is_empty()).collect();
     format!("{}\n", sections.join("\n\n"))
 }
+
+#[cfg(test)]
+#[path = "entry_file_test.rs"]
+mod entry_file_test;
