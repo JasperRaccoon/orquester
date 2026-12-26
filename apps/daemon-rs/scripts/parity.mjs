@@ -19,7 +19,7 @@ function exportsOf(file) {
 }
 function titles(file) {
   const sf = ts.createSourceFile(file, fs.readFileSync(path.join(REPO, file), "utf8"), ts.ScriptTarget.Latest, true); let n = 0;
-  const go = x => { if (ts.isCallExpression(x)) { const e = x.expression, id = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && ["skip", "only", "test"].includes(e.name.text) ? e.expression.text : null; if ((id === "test" || id === "it" || (ts.isPropertyAccessExpression(e) && e.name.text === "test")) && x.arguments.length) n++; } ts.forEachChild(x, go); };
+  const go = x => { if (ts.isCallExpression(x)) { const e = x.expression, id = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && ["skip", "only", "test"].includes(e.name.text) ? e.expression.text : null; if ((id === "test" || id === "it" || (ts.isPropertyAccessExpression(e) && e.name.text === "test" && ts.isIdentifier(e.expression) && /^(t|tt|ctx|context)$/.test(e.expression.text))) && x.arguments.length) n++; } ts.forEachChild(x, go); };
   go(sf); return n;
 }
 const quiet = process.argv.includes("--quiet"), want = process.argv[2]; let bad = 0;
