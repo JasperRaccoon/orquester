@@ -6,9 +6,8 @@
 //! The agents' config files stay the only source of truth for the servers themselves; `<appdir>/daemon/box-mcp.json` holds only
 //! Orquester's switch: `{ "version": 1, "agents": { "claude": { "<server>": { "runInBox": true } } } }`. Unknown fields, agents
 //! and servers survive a rewrite.
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexSet;
 use rt::json::{self, Value};
-use serde::{Deserialize, Serialize};
 use zod::z;
 
 type Map = json::Map<String, Value>;
@@ -25,19 +24,8 @@ zod::schema! {
     .passthrough();
 }
 
-/// `box-mcp.json`.
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BoxMcpSettings {
-    #[serde(default, with = "rt::serde_ext::int_opt", skip_serializing_if = "Option::is_none")]
-    pub version: Option<i64>,
-    /// Agent → server name → its setting, as found (`BOX_MCP_SERVER_SETTING_SCHEMA`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agents: Option<IndexMap<String, Map>>,
-    /// Keys this build does not know, kept on a rewrite.
-    #[serde(flatten)]
-    pub extra: Map,
-}
+/// `box-mcp.json`, as found: a rewrite keeps every key it does not know, in place.
+pub type BoxMcpSettings = Map;
 
 /// The server names `agent` runs in the box; an unreadable entry runs on the host.
 pub fn run_in_box_server_names(settings: &Value, agent: &str) -> IndexSet<String> {
@@ -51,19 +39,24 @@ pub fn run_in_box_server_names(settings: &Value, agent: &str) -> IndexSet<String
 
 /// `settings` with one server's switch set (others, and unknown fields, kept).
 pub fn with_run_in_box(settings: &Value, agent: &str, server: &str, run_in_box: bool) -> BoxMcpSettings {
-    let mut extra = match BOX_MCP_SETTINGS_SCHEMA.safe_parse(settings) {
+    let mut base = match BOX_MCP_SETTINGS_SCHEMA.safe_parse(settings) {
         Ok(Value::Object(base)) => base,
         _ => Map::new(),
     };
-    json::delete(&mut extra, "version");
-    let agents = json::delete(&mut extra, "agents");
-    let mut agents: IndexMap<String, Map> = agents.and_then(|agents| json::from_value(agents).ok()).unwrap_or_default();
-    let servers = agents.entry(agent.to_owned()).or_default();
+    let mut agents = base.get("agents").and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut servers = agents.get(agent).and_then(Value::as_object).cloned().unwrap_or_default();
     let mut setting = match BOX_MCP_SERVER_SETTING_SCHEMA.safe_parse(servers.get(server)) {
         Ok(Value::Object(current)) => current,
         _ => Map::new(),
     };
     setting.insert("runInBox".into(), run_in_box.into());
     servers.insert(server.to_owned(), setting.into());
-    BoxMcpSettings { version: Some(BOX_MCP_SETTINGS_VERSION), agents: Some(agents), extra }
+    agents.insert(agent.to_owned(), servers.into());
+    base.insert("version".into(), BOX_MCP_SETTINGS_VERSION.into());
+    base.insert("agents".into(), agents.into());
+    base
 }
+
+#[cfg(test)]
+#[path = "box_mcp_test.rs"]
+mod box_mcp_test;

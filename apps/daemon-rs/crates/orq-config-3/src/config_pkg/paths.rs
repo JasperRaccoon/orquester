@@ -377,7 +377,7 @@ pub struct BoxToolingArchiveKey {
     pub libc: Option<String>,
 }
 
-/// Box → host config-change sets waiting for approval (spec §8.3).
+/// Box → host config-change sets waiting for approval.
 pub fn box_config_changes_path(base_dir: &str) -> String {
     join_path(&[&boxes_dir(base_dir), "config-changes.json"])
 }
@@ -394,7 +394,7 @@ pub fn box_pending_terminal_kills_path(base_dir: &str) -> String {
     join_path(&[&boxes_dir(base_dir), "pending-terminal-kills.json"])
 }
 
-/// boxes: the Agent config servers that run inside a box chat's box (`box-mcp.ts`, spec §8.4).
+/// boxes: the Agent config servers that run inside a box chat's box (`box-mcp.ts`).
 pub fn box_mcp_settings_path(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "box-mcp.json"])
 }
@@ -473,7 +473,7 @@ pub fn machine_ssh_key_path(base_dir: &str, alias: &str) -> String {
 
 /// The Unix socket the ProxyCommand helper of every `orq-<name>` alias connects to (`@orquester/api` `agent-ssh.ts`:
 /// one JSON request line, one JSON answer line, then raw SSH bytes). Like the box relay sockets it is unauthenticated
-/// local control (spec §7.3).
+/// local control.
 pub fn ssh_proxy_socket_path(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "ssh-proxy.sock"])
 }
@@ -553,17 +553,17 @@ pub fn repo_icons_dir(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "repo-icons"])
 }
 
-/// Automated workflow definitions .
+/// Automated workflow definitions.
 pub fn workflows_path(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "workflows.json"])
 }
 
-/// Workflow runtime state: schedule/git cursors, account cooldowns (§3.1).
+/// Workflow runtime state: schedule/git cursors, account cooldowns.
 pub fn workflow_state_path(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "workflow-state.json"])
 }
 
-/// Workflow secret values; 0600 — values never leave the daemon (§5.7).
+/// Workflow secret values; 0600 — values never leave the daemon.
 pub fn workflow_secrets_path(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "workflow-secrets.json"])
 }
@@ -583,7 +583,7 @@ pub fn secret_blobs_dir(base_dir: &str) -> String {
     join_path(&[&secret_files_dir(base_dir), SECRET_BLOBS_DIR_NAME])
 }
 
-/// Parent of every `<runId>/` run directory (§5.8).
+/// Parent of every `<runId>/` run directory.
 pub fn workflow_runs_dir(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "workflow-runs"])
 }
@@ -593,17 +593,17 @@ pub fn agent_profile_dir(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "agent-profile"])
 }
 
-/// Items turned off where the agent has no native "off" (§4.4): `<agent>/<kind>/<id>/`.
+/// Items turned off where the agent has no native "off": `<agent>/<kind>/<id>/`.
 pub fn agent_profile_stash_dir(base_dir: &str) -> String {
     join_path(&[&agent_profile_dir(base_dir), "stash"])
 }
 
-/// The previous version of every file the agent profile rewrote (§4.1): `<agent>/…`, a ring per agent.
+/// The previous version of every file the agent profile rewrote: `<agent>/…`, a ring per agent.
 pub fn agent_profile_backups_dir(base_dir: &str) -> String {
     join_path(&[&agent_profile_dir(base_dir), "backups"])
 }
 
-/// Import scans in flight (§6): a git clone or an extracted upload per `<importId>/`.
+/// Import scans in flight: a git clone or an extracted upload per `<importId>/`.
 pub fn agent_profile_imports_dir(base_dir: &str) -> String {
     join_path(&[base_dir, "tmp", "agent-profile-imports"])
 }
@@ -648,13 +648,13 @@ pub fn session_profile_prepared_key_dir(base_dir: &str, profile_id: &str, agent:
 /// The key's pointer file inside `session_profile_prepared_key_dir`: `{"schema": 1, "version": "<version>"}`.
 pub const SESSION_PROFILE_PREPARED_CURRENT_FILE: &str = "current.json";
 
-/// One published preparation of the key — what a profile chat of that agent launches from (spec §6) and keeps using
+/// One published preparation of the key — what a profile chat of that agent launches from and keeps using
 /// until its agent restarts. Never modified after it is published; a version name is never reused.
 pub fn session_profile_prepared_dir(base_dir: &str, profile_id: &str, agent: &str, account_key: &str, version: &str) -> rt::Result<String> {
     Ok(join_path(&[&session_profile_prepared_key_dir(base_dir, profile_id, agent, account_key)?, &assert_session_profile_segment(version)?]))
 }
 
-/// The names of deleted profiles, by id (`deleted.json`): what a chat's fallback notice names (spec §5.6).
+/// The names of deleted profiles, by id (`deleted.json`): what a chat's fallback notice names.
 pub fn session_profile_deleted_file(base_dir: &str) -> String {
     join_path(&[&session_profiles_dir(base_dir), "deleted.json"])
 }
@@ -664,7 +664,7 @@ pub fn session_profile_staging_dir(base_dir: &str) -> String {
     join_path(&[&session_profiles_dir(base_dir), "staging"])
 }
 
-/// The account key of the daemon user's own login (no managed account; spec §6.2 "System account").
+/// The account key of the daemon user's own login (no managed account).
 pub const SESSION_PROFILE_SYSTEM_ACCOUNT_KEY: &str = "system";
 
 /// The account key of a prepared directory that is the same for every account of its agent.
@@ -698,14 +698,14 @@ pub fn agent_chat_merge_outbox_file(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "agent-merge-outbox.json"])
 }
 
-/// Reply subscriptions and their deliveries.3): a `send_message`/`create_session` with `reply: "wait" | "notify"` is
+/// Reply subscriptions and their deliveries: a `send_message`/`create_session` with `reply: "wait" | "notify"` is
 /// written here BEFORE its turn is posted or queued. 0600, the daemon's own file, read tolerantly
 /// (`parse_reply_outbox`).
 pub fn agent_chat_reply_outbox_file(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "agent-reply-outbox.json"])
 }
 
-/// The in-chat Orquester tools' settings, chat toolset overrides, toolset declines and approval grants.6). 0600, read
+/// The in-chat Orquester tools' settings, chat toolset overrides, toolset declines and approval grants. 0600, read
 /// tolerantly (`parse_agent_tools_file`).
 pub fn agent_tools_file(base_dir: &str) -> String {
     join_path(&[&daemon_config_dir(base_dir), "agent-tools.json"])
@@ -769,12 +769,12 @@ pub fn agent_chat_thread_meta_path(base_dir: &str, thread_id: &str) -> String {
     join_path(&[&agent_chat_thread_dir(base_dir, thread_id), "meta.json"])
 }
 
-/// The durable domain-event log. Not rotated — it is the record (§3.1).
+/// The durable domain-event log. Not rotated — it is the record.
 pub fn agent_chat_thread_events_path(base_dir: &str, thread_id: &str) -> String {
     join_path(&[&agent_chat_thread_dir(base_dir, thread_id), "events.ndjson"])
 }
 
-/// Agent SSH.3): the chat's SSH keys, one per box or machine it may reach (`ssh/<alias>`, private key 0600,
+/// Agent SSH: the chat's SSH keys, one per box or machine it may reach (`ssh/<alias>`, private key 0600,
 /// `<alias>.pub` beside it; the directory 0700). Deleted when the chat closes.
 pub fn agent_chat_thread_ssh_dir(base_dir: &str, thread_id: &str) -> String {
     join_path(&[&agent_chat_thread_dir(base_dir, thread_id), "ssh"])
@@ -785,7 +785,7 @@ pub fn agent_chat_thread_ssh_key_path(base_dir: &str, thread_id: &str, alias: &s
     join_path(&[&agent_chat_thread_ssh_dir(base_dir, thread_id), alias])
 }
 
-/// Attachment bytes. Never in an event and never inline on the wire (§5.1).
+/// Attachment bytes. Never in an event and never inline on the wire.
 pub fn agent_chat_thread_attachments_dir(base_dir: &str, thread_id: &str) -> String {
     join_path(&[&agent_chat_thread_dir(base_dir, thread_id), "attachments"])
 }
@@ -832,8 +832,8 @@ pub fn agent_host_socket_path(base_dir: &str, platform: &str, generation: i64) -
 }
 
 /// The 0600 token file the daemon and the host authenticate with. Regenerated only when no host of that generation is
-/// alive (§3.1) — a live host's token must keep working across a daemon restart, which is the whole point of
-/// adoption. One file per generation.2).
+/// alive — a live host's token must keep working across a daemon restart, which is the whole point of
+/// adoption. One file per generation.
 pub fn agent_host_token_path(base_dir: &str, generation: i64) -> String {
     let name = if generation == 0 { "agent-host.token".to_owned() } else { format!("agent-host-{generation}.token") };
     join_path(&[&daemon_config_dir(base_dir), &name])

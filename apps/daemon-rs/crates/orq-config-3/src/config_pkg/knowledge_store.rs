@@ -15,7 +15,7 @@ use serde_json::json;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::LazyLock;
-use zod::{DatetimeOptions, Schema, Val, z};
+use zod::{DatetimeOptions, Schema, z};
 
 type Map = json::Map<String, Value>;
 

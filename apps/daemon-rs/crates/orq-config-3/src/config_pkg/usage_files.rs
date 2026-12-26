@@ -84,10 +84,10 @@ pub fn parse_usage_pricing_file(raw: &Value) -> UsagePricingFile {
         }
     }
     for (model, target) in &out.raw.aliases {
-        if let (Some(from), Some(to)) = (normalize_usage_model_id(model), target.as_str().and_then(normalize_usage_model_id)) {
-            if from != to {
-                out.aliases.insert(from, to);
-            }
+        if let (Some(from), Some(to)) = (normalize_usage_model_id(model), target.as_str().and_then(normalize_usage_model_id))
+            && from != to
+        {
+            out.aliases.insert(from, to);
         }
     }
     out

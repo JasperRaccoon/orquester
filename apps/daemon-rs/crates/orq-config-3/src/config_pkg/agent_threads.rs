@@ -12,7 +12,7 @@ use rt::json::{self, Value};
 use rt::string_enum;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use zod::{Schema, UNDEFINED, z};
+use zod::{Schema, z};
 
 type Map = json::Map<String, Value>;
 

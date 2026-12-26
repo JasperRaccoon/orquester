@@ -1,12 +1,14 @@
 //! Port of packages/config/src/index.ts: `daemon.json`, `app.json`, `remotes.json` and the connections.
-use super::paths::{ConfigVars, DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT, LOCAL_CONNECTION_ID, daemon_config_dir, daemon_config_path, default_socket_path, expand_vars, resolve_base_dir};
+use super::paths::{
+    ConfigVars, DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT, LOCAL_CONNECTION_ID, daemon_config_dir, daemon_config_path, default_socket_path, resolve_base_dir,
+};
 use indexmap::IndexMap;
 use rt::env::Env;
 use rt::json::{self, Value};
 use rt::{num, str16, string_enum};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use zod::{UNDEFINED, Val, z};
+use zod::{Val, z};
 
 type Map = json::Map<String, Value>;
 
