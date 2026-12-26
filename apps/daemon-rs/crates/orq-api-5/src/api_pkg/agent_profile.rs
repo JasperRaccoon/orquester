@@ -295,9 +295,10 @@ pub struct AgentProfileSnapshot {
 pub struct AgentProfileAgentSummary {
     pub agent: AgentProfileAgentId,
     pub installed: bool,
+    pub counts: IndexMap<ProfileItemKind, i64>,
+    /// Last, as the daemon answers it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    pub counts: IndexMap<ProfileItemKind, i64>,
 }
 
 /// `GET /api/agent-profile`
@@ -1100,10 +1101,11 @@ pub struct ProfilePreviewTree {
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProfileItemFilesResponse {
-    #[serde(flatten)]
-    pub tree: ProfilePreviewTree,
     pub item_id: String,
     pub revision: String,
+    /// After what the item is: the key order the daemon answers in.
+    #[serde(flatten)]
+    pub tree: ProfilePreviewTree,
     /// An installed plugin: what it ships (as [`ProfilePluginPreviewResponse::provides`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provides: Option<ProfilePluginProvides>,
@@ -1224,11 +1226,12 @@ pub struct ProfileCopyPreviewResponse {
     pub kind: ProfileCopyableKind,
     /// The name it is written under on the target (converted; keep-both suffix applied).
     pub name: String,
-    /// A skill's or command's files as written there (a skill's `SKILL.md` carries `name`); absent for an MCP server.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tree: Option<ProfilePreviewTree>,
     /// What the conversion changed or dropped.
     pub notes: Vec<String>,
+    /// A skill's or command's files as written there (a skill's `SKILL.md` carries `name`); absent for an MCP server. Last, as the daemon
+    /// answers it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tree: Option<ProfilePreviewTree>,
 }
 
 /// TS `agentProfilePreviewRoutes`.

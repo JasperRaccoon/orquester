@@ -165,6 +165,48 @@ async fn overview_counts() {
     assert!(h.warnings.has("codex config broke"));
 }
 
+/// Not in the TS suite: the reads answer their keys in the order TS builds the objects in.
+#[rt::test]
+async fn reads_answer_their_keys_in_order() {
+    let h = Harness::new();
+    let root = temp_dir("orq-profile-files-");
+    root.write("review/notes.md", "hi");
+    let skill = ProfileItem { path: Some(root.join("review")), ..fake_item(Skill, "review") };
+    h.claude.items.replace(vec![skill, fake_item(Mcp, "jira")]);
+    h.uninstall(&[Codex, Grok, Opencode]);
+
+    let overview = rt::json::stringify(&h.service.overview().await);
+    let claude = r#"{"agents":[{"agent":"claude","installed":true,"counts":{"skill":1,"mcp":1},"version":"claude 1.0"},"#;
+    assert!(overview.starts_with(claude), "{overview}");
+
+    let files = rt::json::stringify(&h.service.item_files(Claude, "skill:review").await.unwrap());
+    let sha = rt::crypto::sha256_hex("hi");
+    let expected = format!(
+        r#"{{"itemId":"skill:review","revision":"rev-review","files":[{{"path":"notes.md","size":2,"sha256":"{sha}","text":"hi"}}],"complete":true}}"#
+    );
+    assert_eq!(files, expected);
+
+    h.installed.borrow_mut().insert(Grok);
+    let copy = h.service.copy_preview(Claude, "skill:review", Grok, Fail, None).await.unwrap();
+    let copy = rt::json::stringify(&copy);
+    let head = r#"{"itemId":"skill:review","revision":"rev-review","kind":"skill","name":"review","notes":[],"tree":{"files":["#;
+    assert!(copy.starts_with(head), "{copy}");
+}
+
+/// Not in the TS suite: only an item with files can be read, and a directory that is gone is a 4xx naming it.
+#[rt::test]
+async fn item_files_refusals() {
+    let h = Harness::new();
+    let gone = ProfileItem { path: Some("/nonexistent/orq-skill".into()), ..fake_item(Skill, "gone") };
+    h.claude.items.replace(vec![gone, fake_item(Mcp, "jira")]);
+    rejects_with(h.service.item_files(Claude, "skill:other"), 404, Code::ItemNotFound).await;
+    let error = h.service.item_files(Claude, "mcp:jira").await.unwrap_err();
+    assert_eq!(error.message(), "Only a skill's, a command's or an installed plugin's files can be read.");
+    let error = h.service.item_files(Claude, "skill:gone").await.unwrap_err();
+    let why = "ENOENT: no such file or directory, realpath '/nonexistent/orq-skill'";
+    assert_eq!(error.message(), profile_errors::unreadable("/nonexistent/orq-skill", why).message);
+}
+
 /// mutations to one agent run one at a time, in order; a failure does not break the chain
 #[rt::test]
 async fn mutations_run_one_at_a_time() {

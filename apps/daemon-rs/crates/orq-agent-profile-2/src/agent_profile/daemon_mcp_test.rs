@@ -464,3 +464,30 @@ async fn a_project_reached_through_a_symlink() {
     assert!(listed.contains(&link));
     assert!(!listed.iter().any(|path| path.starts_with(&workspace_link)));
 }
+
+/// Not in the TS suite: a Codex project server names the homes that trust its directory (by the key as written or its real path), and an
+/// unparsable config is logged by path only.
+#[rt::test]
+async fn a_codex_project_server_names_the_homes_that_load_it() {
+    let fx = Fixture::new();
+    let real = sync::realpath(fx.root.path()).unwrap();
+    let account = join(&[&real, "accounts/codex/acc/home"]);
+    let link = join(&[&real, "linked"]);
+    sync::symlink(&fx.project, &link).unwrap();
+    // The system home trusts the project through a symlink; the account does not trust it.
+    write(&join(&[&fx.homes.codex_home, "config.toml"]), format!("[projects.\"{link}\"]\ntrust_level = \"trusted\"\n"));
+    write(&join(&[&account, "config.toml"]), format!("[projects.\"{}\"]\ntrust_level = \"untrusted\"\n", fx.project));
+    mkdir(&join(&[&fx.project, ".git"]));
+    write(&join(&[&fx.project, ".codex/config.toml"]), format!("[mcp_servers.pc]\nurl = \"{LOOPBACK}\"\n[mcp_servers.orquester]\ncommand = \"x\"\n"));
+    write(&join(&[&fx.project, ".mcp.json"]), format!("{{ {BEARER}"));
+    let logs = Rc::new(Lines::default());
+    let accounts = vec![(AgentProfileAgentId::Codex, DaemonMcpAccountHome { id: "acc".into(), home: account })];
+    let servers = fx.detector(false, accounts, Some(logs.clone())).detect(within(&fx.project, None)).await.unwrap();
+    let expected = format!(
+        r#"[{{"agent":"codex","home":"system","scope":"project","projectPath":"{}","name":"pc","reason":"url","loadedByHomes":["system"]}}]"#,
+        fx.project
+    );
+    assert_eq!(rt::json::stringify(&servers), expected, "a Codex server only named `orquester` is left alone");
+    let skipped = format!("daemon-pointing MCP scan: {}/.mcp.json could not be parsed (SyntaxError); skipped.", fx.project);
+    assert_eq!(*logs.0.borrow(), [skipped]);
+}
