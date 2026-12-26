@@ -2056,6 +2056,8 @@ dependencies = [
 name = "orq-agent-host-session-tools-2"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
+ "mcp-sdk",
  "orq-agent-host-session-tools-1",
  "orq-agent-host-support-1",
  "orq-api-agent-chat-13",
