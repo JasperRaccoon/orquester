@@ -563,3 +563,25 @@ fn a_usage_limit_is_persisted_and_cleared() {
     chat.set_limit_failover("t1", None);
     assert_eq!(chat.get("t1").unwrap().limit_failover, Some(None));
 }
+
+/// Not in the TS suite: a setter answers the tab as its listeners left it, and what it announced when one of them closed it.
+#[test]
+fn a_setter_answers_what_its_listeners_changed() {
+    let chat = chat_manager();
+    let (created, updated) = (chat.clone(), chat.clone());
+    let activity: SessionActivity = from_value(json!({"state": "working"})).unwrap();
+    let seen = activity.clone();
+    chat.lifecycle.created.on(move |summary| _ = created.set_activity(&summary.id, Some(seen.clone())));
+    chat.lifecycle.updated.on(move |summary| match summary.title.as_str() {
+        "gone" => _ = updated.close(&summary.id),
+        _ => _ = updated.set_activity(&summary.id, None),
+    });
+    assert_eq!(seed(&chat, "t1", 0).activity, Some(activity));
+    assert_eq!(chat.rename("t1", "kept", "").unwrap().activity, None);
+    assert_eq!(chat.rename("t1", "gone", "").unwrap().title, "gone");
+    assert!(!chat.has("t1"));
+
+    let pending = ChatSessionCreateInput { pending: true, ..chat_input("t2", 0) };
+    assert!(chat.create(pending).unwrap().activity.is_some());
+    assert_eq!(chat.confirm_created("t2").unwrap().activity, None);
+}

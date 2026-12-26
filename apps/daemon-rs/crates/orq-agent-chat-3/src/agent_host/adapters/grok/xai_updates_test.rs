@@ -558,7 +558,8 @@ fn a_spawn_without_an_id_is_one_warning() {
     // A known kind of frame missing the id every row keys on is a protocol change worth seeing (§10: never a silent drop); a finish without an id
     // names no agent to end.
     let r = rig();
-    assert_eq!(only(&r.live(json!({ "sessionUpdate": "subagent_spawned", "description": "x" })), "runtime.warning").len(), 1);
+    let warned: Vec<Value> = r.live(json!({ "sessionUpdate": "subagent_spawned", "description": "x" })).iter().map(json::to_value).collect();
+    assert_eq!(table(&warned, &["type"]), json!([["runtime.warning"]]));
     assert_eq!(r.live(json!({ "sessionUpdate": "subagent_finished", "status": "completed" })), []);
 }
 

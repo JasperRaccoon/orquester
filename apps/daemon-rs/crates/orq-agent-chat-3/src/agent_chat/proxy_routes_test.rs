@@ -497,6 +497,18 @@ async fn an_events_shaped_read_records_its_sequence_too() {
     h.close().await;
 }
 
+/// Not in the TS suite: TS drops a sequence that is no integer in `noteSeq`, which takes integers alone here.
+#[rt::test]
+async fn a_read_notes_no_sequence_that_is_no_integer() {
+    let h = Harness::new().await;
+    for seq in [json!(9.5), json!("9"), Value::Null] {
+        h.host.answers(200, json!({ "kind": "events", "seq": seq, "events": [] }));
+        h.get(agent_chat_routes::thread("t1")).await;
+    }
+    assert!(h.seqs().is_empty());
+    h.close().await;
+}
+
 /// a refresh broadcasts agent.providers.changed ONLY when it changed something
 #[rt::test]
 async fn a_refresh_broadcasts_only_when_it_changed_something() {

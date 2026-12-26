@@ -934,10 +934,10 @@ fn is_host_route_miss(response: &HostJsonResponse) -> bool {
         && error.get("message").and_then(Value::as_str).is_some_and(|message| message.starts_with("No route for"))
 }
 
-/// A head names the thread's sequence as a snapshot does: noted alike ([`note_seq_from`]).
+/// A head names the thread's sequence as a snapshot does: noted alike ([`note_seq_from`]). A number that is no integer is no sequence.
 fn note_head_seq(deps: &AgentChatRouteDeps, id: &str, value: &Value) {
-    if let Some(seq) = value.get("seq").and_then(Value::as_f64) {
-        (deps.note_seq)(id, seq as i64);
+    if let Some(seq) = value.get("seq").and_then(Value::as_f64).and_then(rt::num::safe_int) {
+        (deps.note_seq)(id, seq);
     }
 }
 

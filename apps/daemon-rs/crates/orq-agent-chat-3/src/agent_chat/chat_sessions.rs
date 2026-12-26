@@ -156,7 +156,13 @@ impl ChatSessionManager {
         if persist {
             (self.options.request_persist)();
         }
-        Some(summary)
+        Some(self.latest(summary))
+    }
+
+    /// A tab's summary as it is now, once its event went out: what a listener changed on the spot is in the setter's answer. `emitted` when a
+    /// listener closed the tab.
+    fn latest(&self, emitted: SessionSummary) -> SessionSummary {
+        self.get(&emitted.id).unwrap_or(emitted)
     }
 
     pub fn has(&self, id: &str) -> bool {
@@ -253,7 +259,7 @@ impl ChatSessionManager {
         self.sessions.borrow_mut().insert(input.id, ChatSession { summary: summary.clone(), chat });
         self.lifecycle.created.emit(&summary);
         (self.options.request_persist)();
-        Ok(summary)
+        Ok(self.latest(summary))
     }
 
     /// Rename a tab; a blank title becomes `fallback`.
@@ -487,7 +493,7 @@ impl ChatSessionManager {
             (self.options.request_persist)();
         }
         self.lifecycle.updated.emit(&summary);
-        Some(summary)
+        Some(self.latest(summary))
     }
 
     /// The merges a tab sent or is owed that the parent has not taken (spec 2026-10-14 §6), published by the lineage service. Derived, never
