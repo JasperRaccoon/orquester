@@ -93,7 +93,7 @@ fn refuse(reply: &Reply, error: &rt::Error, fallback: &str) -> rt::Result<Payloa
     let code = code_of(error);
     // A thrown non-refusal can name a host path: only a refusal's own words leave.
     if lineage.is_some() || error.name() == "ChatSessionError" {
-        return answer(reply, code, &error.message());
+        return answer(reply, code, error.message());
     }
     rt::console::error(&format!("[lineage] route failed {error:?}"));
     answer(reply, code, fallback)

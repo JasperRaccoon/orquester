@@ -975,7 +975,7 @@ impl ReplyRouter {
             }
             // A re-sent call (same idempotency key) is handed the reply again: one more holder.
             if let Some(result) = result.filter(|_| sub.state == ReplySubscriptionState::Done) {
-                set(&mut shared.borrow_mut().extra, "handOuts", count(&sub.extra, "handOuts").unwrap_or(1) + 1);
+                set(&mut shared.borrow_mut().extra, "handOuts", count(&sub.extra, "handOuts").unwrap_or(1).saturating_add(1));
                 self.remember_handed_out(&sub.id, &result);
                 self.persist().await;
                 return Ok(wait_response_of(&result));
@@ -1045,7 +1045,7 @@ impl ReplyRouter {
     async fn release_handed_out(self: &Rc<Self>, shared: &Sub) -> rt::Result<ReplySubscriptionReleaseResponse> {
         let held = {
             let mut sub = shared.borrow_mut();
-            let lost = count(&sub.extra, "lostHandOuts").unwrap_or(0) + 1;
+            let lost = count(&sub.extra, "lostHandOuts").unwrap_or(0).saturating_add(1);
             set(&mut sub.extra, "lostHandOuts", lost);
             lost < count(&sub.extra, "handOuts").unwrap_or(1) || flag(&sub.extra, "released")
         };
@@ -1099,7 +1099,7 @@ impl ReplyRouter {
             // A look that read nothing (the history lookup is backing off) is not a failed read, but the release's tombstone and holder count
             // are saved now, so a restart still re-delivers it.
             if read {
-                let rereads = count(&sub.borrow().extra, "rereads").unwrap_or(0) + 1;
+                let rereads = count(&sub.borrow().extra, "rereads").unwrap_or(0).saturating_add(1);
                 set(&mut sub.borrow_mut().extra, "rereads", rereads);
                 if rereads >= MAX_REDELIVERY_READS {
                     set(&mut sub.borrow_mut().extra, "unreadable", true);
@@ -1253,7 +1253,7 @@ impl ReplyRouter {
         request: &OpenRequest,
         running: Option<&CausedBy>,
     ) -> ReplyAttentionNoticeRecord {
-        let hop = running.filter(|running| running.exchange_id == sub.exchange.id).map_or(sub.exchange.hop, |running| running.hop) + 1;
+        let hop = running.filter(|running| running.exchange_id == sub.exchange.id).map_or(sub.exchange.hop, |running| running.hop).saturating_add(1);
         let mut text = delegate_attention_notice_text(DelegateAttentionNoticeInput {
             title: &child.title,
             session_id: &child.id,
@@ -2038,7 +2038,7 @@ impl ReplyRouter {
         let title = self.title_of(sub);
         let project = self.opts.sessions.get(&sub.to_thread_id).map(|target| target.project_path).unwrap_or_default();
         // The running turn may belong to a different exchange. Advance the requester's own hop.
-        let hop = sub.exchange.hop + 1;
+        let hop = sub.exchange.hop.saturating_add(1);
         let notice = |kind, error: Option<&str>| reply_notice_text(kind, &title, &sub.to_thread_id, error);
         let (mut outcome, mut text) = match result {
             ReplyResult::Closed { after_reply } => {

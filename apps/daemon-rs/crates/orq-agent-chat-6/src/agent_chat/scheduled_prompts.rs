@@ -430,8 +430,8 @@ impl ChatScheduledPrompts {
                 }
                 self.update(session_id, &prompt.id, |prompt| {
                     prompt.state = ScheduledPromptState::Failed;
-                    prompt.error = Some(message);
-                    prompt.attempts += 1;
+                    prompt.error = Some(message.clone());
+                    prompt.attempts = prompt.attempts.saturating_add(1);
                 });
                 // The others still go out: this one waits for the user.
                 true
@@ -481,11 +481,10 @@ impl ChatScheduledPrompts {
         PostOutcome::Refused(message.unwrap_or_else(|| format!("The chat refused the message ({}).", res.status)))
     }
 
-    fn update(&self, session_id: &str, prompt_id: &str, change: impl FnOnce(&mut ScheduledPrompt)) {
+    /// Every prompt of that id: a hand-edited record may repeat one, and a repeat left behind would be sent again and again.
+    fn update(&self, session_id: &str, prompt_id: &str, change: impl Fn(&mut ScheduledPrompt)) {
         let mut prompts = self.opts.chat.scheduled_prompts_of(session_id);
-        if let Some(prompt) = prompts.iter_mut().find(|prompt| prompt.id == prompt_id) {
-            change(prompt);
-        }
+        prompts.iter_mut().filter(|prompt| prompt.id == prompt_id).for_each(change);
         self.opts.chat.set_scheduled_prompts(session_id, &prompts);
     }
 
@@ -654,3 +653,7 @@ fn has_strings(value: &Value, keys: &[&str]) -> bool {
 fn is_attachment_ref(value: &Value) -> bool {
     has_strings(value, &["type", "id", "name"])
 }
+
+#[cfg(test)]
+#[path = "scheduled_prompts_test.rs"]
+mod scheduled_prompts_test;
