@@ -410,6 +410,12 @@ async fn uploads_land_in_their_own_dir() {
 async fn agent_device_is_the_pinned_cli() {
     let h = harness(HarnessOptions::default()).await;
     assert!(LocalAndroidHost::agent_device_command(&h.host).unwrap_err().message().contains("not installed"));
+    // What the agent-device client asks: no command, and the refusal.
+    let host: &dyn DeviceHost = &*h.host;
+    assert_eq!(host.agent_device_command(), None);
+    let refusal = host.agent_device_command_error().unwrap();
+    assert_eq!(refusal.code(), Some("UNAVAILABLE"));
+    assert!(refusal.message().contains("not installed"));
     let toolchain = h.toolchain();
     let name = format!("agent-device@{}", DEVICE_TOOL_VERSIONS[&DeviceToolName::AgentDevice]);
     let dir = join(&[&toolchain.layout().tools, &name]);
@@ -417,9 +423,114 @@ async fn agent_device_is_the_pinned_cli() {
     touch(&entry, "").await;
     touch(&join(&[&dir, ".install-complete"]), "").await;
     let command = LocalAndroidHost::agent_device_command(&h.host).unwrap();
+    assert!(host.agent_device_command_error().is_none());
     assert_eq!(command.command, node_path());
     assert_eq!(command.args, [entry]);
     assert_eq!(command.env["ANDROID_ADB_SERVER_PORT"], toolchain.env()["ANDROID_ADB_SERVER_PORT"]);
     assert_eq!(command.env["AGENT_DEVICE_STATE_DIR"], toolchain.layout().agent_device_state);
     h.close().await;
+}
+
+/// Not in the TS suite: a caller that leaves while its lease is released does not keep the emulator running, or recorded.
+#[rt::test]
+async fn a_release_ends_even_when_its_caller_leaves() {
+    let h = harness(HarnessOptions::default()).await;
+    let host = &h.host;
+    let layout = h.toolchain().layout().clone();
+    let kept = fake_emulator(h.app_dir.path(), &layout.avd).await;
+    h.emulators.add("emulator-5586", &kept);
+    let state = HostStateFile { emulators: vec![record("emulator-5586", kept.pid.unwrap(), "live")], ..empty_host_state() };
+    fs::mkdir(&dirname(&layout.state_file), MkdirOptions::RECURSIVE).await.unwrap();
+    write_host_state(&layout.state_file, &state).await.unwrap();
+    h.leases.borrow_mut().push(lease("live", "emulator-5586"));
+    host.reattach().await.unwrap();
+    let gone: Deferred<()> = Deferred::new();
+    let (watched, told) = (Rc::downgrade(host), gone.clone());
+    host.on_change(Rc::new(move || {
+        if watched.upgrade().is_some_and(|host| host.capacity().used == 0) {
+            told.resolve(());
+        }
+    }));
+    let live = lease("live", "emulator-5586");
+    assert!(futures::poll!(host.release(&live, DeviceReleaseOptions { shutdown: true })).is_pending());
+    gone.promise().await;
+    assert!(exits(kept.pid.unwrap(), 5_000).await);
+    assert_eq!(read_host_state(&layout.state_file).await.emulators, []);
+    h.close().await;
+}
+
+/// Not in the TS suite: a file name keeps only safe characters (one `_` per UTF-16 unit), no leading dots, 120 units.
+#[test]
+fn upload_names_are_safe() {
+    assert_eq!(safe_file_name("/a/..b \u{1F600}é.apk"), "b____.apk");
+    assert_eq!(safe_file_name("..."), "upload");
+    assert_eq!(safe_file_name(&"a".repeat(200)).len(), 120);
+}
+
+/// Not in the TS suite: settings that change while the factory stops may make a host, which is neither added nor started then.
+#[rt::test]
+async fn settings_changed_while_stopping_add_no_host() {
+    struct Ctx {
+        settings: DevicesSettings,
+        /// Told when a host reattaches.
+        reattaching: RefCell<Option<Deferred<()>>>,
+        seen: RefCell<Vec<&'static str>>,
+    }
+    impl DeviceHostFactoryContext for Ctx {
+        fn settings(&self) -> DevicesSettings {
+            self.settings.clone()
+        }
+        fn active_leases(&self, _host_id: &str) -> Vec<StoredDeviceLease> {
+            if let Some(waiting) = self.reattaching.take() {
+                waiting.resolve(());
+            }
+            Vec::new()
+        }
+        fn add_host(&self, _host: Rc<dyn DeviceHost>) {
+            self.seen.borrow_mut().push("add");
+        }
+        fn remove_host(&self, _host_id: &str) {
+            self.seen.borrow_mut().push("remove");
+        }
+        fn logger(&self) -> Rc<dyn Logger> {
+            silent()
+        }
+    }
+    let app_dir = temp_dir("orq-devices-local-");
+    // `adb kill-server`, the last step of the stop, waits for the second host's reattach.
+    let (stopping, reattaching): (Deferred<()>, Deferred<()>) = (Deferred::new(), Deferred::new());
+    let (killing, go) = (stopping.clone(), reattaching.promise());
+    let exec: ExecFn = Rc::new(move |_, args, _| {
+        let wait = args.first().is_some_and(|arg| arg == "kill-server").then(|| (killing.clone(), go.clone()));
+        Box::pin(async move {
+            if let Some((killing, go)) = wait {
+                killing.resolve(());
+                go.await;
+            }
+            Ok(ExecResult::default())
+        })
+    });
+    let toolchain = create_device_toolchain(DeviceToolchainDeps {
+        exec: Some(exec.clone()),
+        npm_cli: Some(None),
+        ..DeviceToolchainDeps::new(app_dir.path(), Env::new(), silent())
+    });
+    let factory = create_local_android_host_factory(LocalAndroidHostDeps {
+        exec: Some(exec),
+        probe_kvm: Some(Rc::new(|| Box::pin(async { Ok(KvmProbe::Direct) }))),
+        ..LocalAndroidHostDeps::new(toolchain, silent())
+    });
+    let mut settings = DEFAULT_DEVICES_SETTINGS.clone();
+    settings.android.enabled = true;
+    let ctx = Rc::new(Ctx { settings: settings.clone(), reattaching: RefCell::default(), seen: RefCell::default() });
+    factory.start(ctx.clone()).await.unwrap();
+    ctx.reattaching.replace(Some(reattaching));
+    let first = factory.clone();
+    let stopped = rt::spawn(async move { first.stop(DeviceHostFactoryStopOptions::default()).await });
+    stopping.promise().await;
+    factory.settings_changed(&settings);
+    stopped.await.unwrap();
+    // Waits for the settings to be followed.
+    factory.stop(DeviceHostFactoryStopOptions::default()).await.unwrap();
+    assert_eq!(*ctx.seen.borrow(), ["add", "remove"]);
 }

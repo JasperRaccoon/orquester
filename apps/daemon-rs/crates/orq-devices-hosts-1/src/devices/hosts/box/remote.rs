@@ -160,7 +160,7 @@ pub fn parse_probe(stdout: &str) -> RemoteProbe {
 
 /// `v22.11.0` → 22; `None` when it is no version.
 pub fn version_major(version: &str) -> Option<i64> {
-    Some(num::number(rt::re!(r"^v?(\d+)\.").exec(version)?.str(1)) as i64)
+    Some(num::number(rt::re!(r"^v?(\d+)\.").exec(version)?.str(1))).filter(|major| major.is_finite()).map(|major| major as i64)
 }
 
 fn positive(value: Option<&str>) -> Option<f64> {

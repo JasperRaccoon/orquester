@@ -9,7 +9,7 @@ use super::rental::DeviceHostRentalSpec;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     ANDROID_SYSTEM_IMAGE, AndroidAbi, BoxSizeOffer, DeviceCapacityBasis, DeviceHostAccel, DeviceHostKind, DeviceProfile, DeviceScreen, DevicesSettings,
-    MachineProblem, MachineProblemCode,    android_image_abi,
+    MachineProblem, MachineProblemCode, android_image_abi,
 };
 pub use orq_boxes_github_1::boxes::github::device_cache::BOX_GOLDEN_MARKER;
 use orq_boxes_github_1::boxes::github::device_cache::{ANDROID_CACHE_SOURCE, ANDROID_GOLDEN_SNAPSHOT, ANDROID_RENTED_GPU_MODES, BOX_DEVICES_DIR};

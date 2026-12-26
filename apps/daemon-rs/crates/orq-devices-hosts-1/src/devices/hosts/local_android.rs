@@ -511,8 +511,8 @@ impl LocalAndroidHost {
     }
 
     /// The pinned agent-device CLI under the daemon's node, with this host's private environment (no secrets: the token is in
-    /// `--config`); refused until it is installed. The [`DeviceHost`] method answers `None` for that refusal: the agent-device client
-    /// then looks in the same toolchain and refuses with the same words.
+    /// `--config`); refused until it is installed. The [`DeviceHost`] methods split the answer: `agent_device_command`, and the
+    /// refusal in `agent_device_command_error`.
     pub fn agent_device_command(&self) -> rt::Result<AgentDeviceCommand> {
         let Some(entry) = self.deps.toolchain.tool_entry(DeviceToolName::AgentDevice) else {
             return refuse(Code::Unavailable, "agent-device is not installed on this machine yet. Ask the owner to set devices up in Settings → Devices.");
@@ -1087,6 +1087,12 @@ impl LocalAndroidHost {
         Ok(())
     }
 
+    /// [`Self::stop_record`] that a caller who leaves does not cut short: the emulator would live on, or stay recorded.
+    async fn stop_to_the_end(&self, record: EmulatorRecord) -> rt::Result<()> {
+        let host = self.rc();
+        rt::spawn(async move { host.stop_record(&record).await }).await
+    }
+
     // Internals
 
     fn changed(&self) {
@@ -1248,7 +1254,8 @@ impl DeviceHost for LocalAndroidHost {
         DeviceHostReadiness { ready: checks.iter().all(|check| check.state == DeviceReadinessState::Ok), checks, checked_at: self.checked_at.borrow().clone() }
     }
     async fn refresh_readiness(&self, _signal: Option<&AbortSignal>) -> rt::Result<DeviceHostReadiness> {
-        self.probe_readiness().await
+        let host = self.rc();
+        rt::spawn(async move { host.probe_readiness().await }).await
     }
     fn capacity(&self) -> DeviceCapacity {
         let basis = self.sampled_at.borrow().clone().map(|probed_at| DeviceCapacityBasis {
@@ -1301,6 +1308,9 @@ impl DeviceHost for LocalAndroidHost {
     }
     fn agent_device_command(&self) -> Option<AgentDeviceCommand> {
         LocalAndroidHost::agent_device_command(self).ok()
+    }
+    fn agent_device_command_error(&self) -> Option<Error> {
+        LocalAndroidHost::agent_device_command(self).err()
     }
     /// The proxy's open streams of one device; the hub recycles its capture sessions once no device is watched.
     fn viewers_changed(&self, device_id: &str, count: i64) {
@@ -1370,7 +1380,7 @@ impl DeviceHost for LocalAndroidHost {
     async fn shutdown(&self, device_id: &str, _signal: Option<&AbortSignal>) -> rt::Result<()> {
         let record = self.emulators.borrow().get(device_id).cloned();
         match record {
-            Some(record) => self.stop_record(&record).await,
+            Some(record) => self.stop_to_the_end(record).await,
             None => Ok(()),
         }
     }
@@ -1381,7 +1391,7 @@ impl DeviceHost for LocalAndroidHost {
         // ports are reused).
         let record = self.emulators.borrow().get(device_id).cloned();
         match record.filter(|record| !record.golden && record.lease_id.as_ref() == Some(&lease.id)) {
-            Some(record) => self.stop_record(&record).await,
+            Some(record) => self.stop_to_the_end(record).await,
             None => Ok(()),
         }
     }
@@ -1398,15 +1408,19 @@ impl DeviceHost for LocalAndroidHost {
         Ok(DeviceCommandResult { exit_code: result.exit_code, stdout: result.stdout, stderr: result.stderr })
     }
     async fn upload_file(&self, stream: Readable, name: &str, signal: Option<&AbortSignal>) -> rt::Result<DeviceUploadedFile> {
-        let dir = join(&[&self.layout().uploads, &random_uuid()]);
-        fs::mkdir(&dir, MkdirOptions::RECURSIVE.mode(0o700)).await?;
-        let path = join(&[&dir, &safe_file_name(name)]);
-        let file = create_write_stream(&path, WriteStreamOptions { mode: Some(0o600), ..Default::default() });
-        if let Err(error) = pipeline_with(&[&stream, &file], PipelineOptions { signal: signal.cloned(), ..Default::default() }).await {
-            fs::rm(&dir, RmOptions::RECURSIVE_FORCE).await?;
-            return Err(error);
-        }
-        Ok(DeviceUploadedFile { path })
+        let (host, name, signal) = (self.rc(), name.to_owned(), signal.cloned());
+        rt::spawn(async move {
+            let dir = join(&[&host.layout().uploads, &random_uuid()]);
+            fs::mkdir(&dir, MkdirOptions::RECURSIVE.mode(0o700)).await?;
+            let path = join(&[&dir, &safe_file_name(&name)]);
+            let file = create_write_stream(&path, WriteStreamOptions { mode: Some(0o600), ..Default::default() });
+            if let Err(error) = pipeline_with(&[&stream, &file], PipelineOptions { signal, ..Default::default() }).await {
+                fs::rm(&dir, RmOptions::RECURSIVE_FORCE).await?;
+                return Err(error);
+            }
+            Ok(DeviceUploadedFile { path })
+        })
+        .await
     }
     fn on_change(&self, listener: Rc<dyn Fn()>) -> Subscription {
         self.events.on(move |()| listener())
@@ -1447,6 +1461,9 @@ impl LocalAndroidHostFactory {
                 if let Err(error) = next.reattach().await {
                     logger.warn(&format!("[devices] reattaching to running emulators failed {}", error.message()));
                 }
+                // Stopped meanwhile (settings that changed while the factory was stopping): it is neither added nor started.
+                let ctx = self.ctx.borrow().clone();
+                let Some(ctx) = ctx else { return };
                 ctx.add_host(next.clone());
                 let logger = logger.clone();
                 rt::spawn(async move {
