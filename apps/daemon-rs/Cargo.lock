@@ -1971,6 +1971,7 @@ dependencies = [
 name = "orq-agent-host-orchestration-2"
 version = "0.0.0"
 dependencies = [
+ "indexmap",
  "orq-agent-host-1",
  "orq-agent-host-boxes-1",
  "orq-agent-host-support-2",
@@ -2223,6 +2224,7 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "toml-patch",
 ]
 
 [[package]]
