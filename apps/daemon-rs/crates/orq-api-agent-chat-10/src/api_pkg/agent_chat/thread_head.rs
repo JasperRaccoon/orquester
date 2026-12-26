@@ -12,9 +12,23 @@
 use indexmap::{IndexMap, IndexSet};
 use orq_api_agent_chat_1::api_pkg::agent_chat::goal::ThreadGoal;
 use orq_api_agent_chat_3::api_pkg::agent_chat::adapter_types::InteractionMode;
-use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{PendingRequests, ThreadHead, ThreadItem, ThreadSnapshotPayload, Turn};
+use orq_api_agent_chat_4::api_pkg::agent_chat::interaction_mode::{current_interaction_mode, running_turn_of};
+use orq_api_agent_chat_4::api_pkg::agent_chat::re_emitted::{re_emitted_assistant_copies, repairs_re_emitted_assistant_copies};
+use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
+    PendingRequests, ThreadHead, ThreadItem, ThreadMessageItem, ThreadMessageKind, ThreadMessageRole, ThreadSnapshotPayload, Turn,
+};
+use orq_api_agent_chat_9::api_pkg::agent_chat::turns::started_turns;
+use rt::{json, num, uri};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+/// The newest turns a head carries ([`ThreadHeadResponse::recent_turns`]).
+const THREAD_HEAD_RECENT_TURNS: usize = 16;
+
+/// The most code points of the last reply a head carries, whatever `replyChars` asks.
+const THREAD_HEAD_REPLY_MAX_CHARS: usize = 64_000;
 
 /// The most ids a head looks turns up by, per list ([`ThreadHeadQuery::turn_ids`]): a head request naming more is refused
 /// (400 `INVALID_COMMAND`, [`thread_head_query_problem`]), never cut short.
@@ -138,8 +152,22 @@ impl<'a> From<&'a ThreadSnapshotPayload> for ThreadHeadSource<'a> {
 }
 
 /// A head query as URL parameters (what [`thread_head_query_of`] reads back).
-pub fn thread_head_query_params(_query: &ThreadHeadQuery) -> IndexMap<String, String> {
-    todo!()
+pub fn thread_head_query_params(query: &ThreadHeadQuery) -> IndexMap<String, String> {
+    let mut params = IndexMap::new();
+    if let Some(reply_chars) = query.reply_chars {
+        params.insert("replyChars".to_owned(), reply_chars.to_string());
+    }
+    for (name, ids) in [("turnIds", asked(&query.turn_ids)), ("messageIds", asked(&query.message_ids))] {
+        if !ids.is_empty() {
+            params.insert(name.to_owned(), ids.iter().map(|id| uri::encode_uri_component(id)).collect::<Vec<_>>().join(","));
+        }
+    }
+    params
+}
+
+/// An id list of a query, empty when it is absent.
+fn asked(ids: &Option<Vec<String>>) -> &[String] {
+    ids.as_deref().unwrap_or_default()
 }
 
 /// A head query from its URL parameters (absent, malformed or empty entries dropped). Lists are read whole: a route checks
@@ -147,38 +175,100 @@ pub fn thread_head_query_params(_query: &ThreadHeadQuery) -> IndexMap<String, St
 ///
 /// `param` gives a parameter by its wire name (`replyChars`, `turnIds`, `messageIds`), `None` when it is absent or not one
 /// string: `|name| request.query_str(name)`, `|name| params.get(name).cloned()`.
-pub fn thread_head_query_of(_param: impl Fn(&str) -> Option<String>) -> ThreadHeadQuery {
-    todo!()
+pub fn thread_head_query_of(param: impl Fn(&str) -> Option<String>) -> ThreadHeadQuery {
+    let ids = |name: &str| Some(id_list(param(name).as_deref())).filter(|ids| !ids.is_empty());
+    ThreadHeadQuery {
+        reply_chars: param("replyChars").and_then(|raw| thread_head_reply_chars(&Value::String(raw))),
+        turn_ids: ids("turnIds"),
+        message_ids: ids("messageIds"),
+    }
+}
+
+/// The ids of a wire list; an empty one and a malformed escape name no id.
+fn id_list(raw: Option<&str>) -> Vec<String> {
+    raw.unwrap_or_default().split(',').filter_map(|part| uri::decode_uri_component(part).ok()).filter(|id| !id.is_empty()).collect()
 }
 
 /// Why a head query cannot be served (an id list past [`THREAD_HEAD_LOOKUP_MAX`]), or `None`.
-pub fn thread_head_query_problem(_query: &ThreadHeadQuery) -> Option<String> {
-    todo!()
+pub fn thread_head_query_problem(query: &ThreadHeadQuery) -> Option<String> {
+    [("turnIds", asked(&query.turn_ids)), ("messageIds", asked(&query.message_ids))]
+        .into_iter()
+        .find(|(_, ids)| ids.len() > THREAD_HEAD_LOOKUP_MAX)
+        .map(|(name, ids)| format!("{name} names {} ids; a head looks up at most {THREAD_HEAD_LOOKUP_MAX}.", ids.len()))
 }
 
 /// `?replyChars=` as a head serves it (a string of digits or a number): a positive integer clamped to the cap, else `None`
 /// (no reply).
-pub fn thread_head_reply_chars(_raw: &Value) -> Option<usize> {
-    todo!()
+pub fn thread_head_reply_chars(raw: &Value) -> Option<usize> {
+    let value = match raw {
+        Value::String(raw) if rt::re!(r"^\d+$").test(raw) => num::number(raw),
+        Value::Number(raw) => raw.as_f64()?,
+        _ => return None,
+    };
+    clamped_reply_chars(usize::try_from(num::safe_int(value)?).ok()?)
+}
+
+/// [`thread_head_reply_chars`] of a whole number.
+fn clamped_reply_chars(value: usize) -> Option<usize> {
+    (value >= 1).then(|| value.min(THREAD_HEAD_REPLY_MAX_CHARS))
 }
 
 /// The head of a thread (see the module comment). Reads messages only of `items`, never an activity. `query`'s TS default is
 /// `&ThreadHeadQuery::default()`.
-pub fn thread_head_of<'a>(_source: impl Into<ThreadHeadSource<'a>>, _query: &ThreadHeadQuery) -> ThreadHeadResponse {
-    todo!()
+pub fn thread_head_of<'a>(source: impl Into<ThreadHeadSource<'a>>, query: &ThreadHeadQuery) -> ThreadHeadResponse {
+    let source: ThreadHeadSource<'a> = source.into();
+    let turns = source.turns;
+    let active_turn_id = source.head.session.active_turn_id.as_deref();
+    let started = started_turns(turns);
+    // Any turn id, an empty one too, as `work_report` and the reply router pick it (`latest_settled_turn` is the timeline's
+    // reply rule, which also passes over an empty id).
+    let settled = turns.iter().rev().find(|turn| turn.turn_id.is_some() && turn.state.is_settled());
+    let recent_turns = &turns[turns.len().saturating_sub(THREAD_HEAD_RECENT_TURNS)..];
+    ThreadHeadResponse {
+        head: source.head.clone(),
+        seq: source.seq,
+        pending: source.pending.clone(),
+        goal: source.goal.cloned(),
+        interaction_mode: current_interaction_mode(active_turn_id, turns, source.items),
+        started_turn_count: started.len() as i64,
+        recent_turns: recent_turns.to_vec(),
+        older_turn_count: (turns.len() - recent_turns.len()) as i64,
+        running_turn: running_turn_of(active_turn_id, turns).cloned(),
+        last_settled_turn: settled.map(|settled| ThreadHeadSettledTurn {
+            turn: settled.clone(),
+            ordinal: started.iter().position(|turn| Some(turn.turn_id) == settled.turn_id.as_deref()).map(|index| index as i64 + 1),
+        }),
+        last_reply: query.reply_chars.and_then(clamped_reply_chars).map(|reply_chars| last_reply_of(source, reply_chars)),
+        matched_turns: (!asked(&query.turn_ids).is_empty() || !asked(&query.message_ids).is_empty()).then(|| matched_turns(turns, query)),
+        compacting: false,
+        goal_continues_across_turns: false,
+    }
+}
+
+/// [`ThreadHeadResponse::matched_turns`]: each id's first turn of the window, in window order.
+fn matched_turns(turns: &[Turn], query: &ThreadHeadQuery) -> Vec<Turn> {
+    let by_turn = asked(&query.turn_ids).iter().filter_map(|id| turns.iter().position(|turn| turn.turn_id.as_ref() == Some(id)));
+    let by_message = asked(&query.message_ids).iter().filter_map(|id| turns.iter().position(|turn| turn.user_message_id.as_ref() == Some(id)));
+    let picked: BTreeSet<usize> = by_turn.chain(by_message).collect();
+    picked.into_iter().map(|index| turns[index].clone()).collect()
 }
 
 /// The latest turn with a (non-empty) id in a settled state, or `None`: the turn whose answer is the last reply.
-pub fn latest_settled_turn(_turns: &[Turn]) -> Option<&Turn> {
-    todo!()
+pub fn latest_settled_turn(turns: &[Turn]) -> Option<&Turn> {
+    turns.iter().rev().find(|turn| json::non_empty(turn.turn_id.as_deref()).is_some() && turn.state.is_settled())
 }
 
 /// The latest settled turn's answer, as the parent's timeline shows it, cut at `max_chars` code points. On a Claude thread that
 /// leaves out the opening paragraph a host before the pre-turn-stream fix wrote a second time at `result`, which an old log
 /// keeps: the GUI's rule, from the one implementation (`re_emitted_assistant_copies`), counted over the window. Reads only the
 /// source's `head.adapter`, `turns` and `items`.
-pub fn last_reply_of<'a>(_source: impl Into<ThreadHeadSource<'a>>, _max_chars: usize) -> Option<ThreadHeadReply> {
-    todo!()
+pub fn last_reply_of<'a>(source: impl Into<ThreadHeadSource<'a>>, max_chars: usize) -> Option<ThreadHeadReply> {
+    let source: ThreadHeadSource<'a> = source.into();
+    let turn = latest_settled_turn(source.turns)?;
+    let turn_id = turn.turn_id.as_deref()?;
+    let copies = repairs_re_emitted_assistant_copies(Some(source.head.adapter.as_str())).then(|| re_emitted_assistant_copies(source.items, None));
+    let (text, truncated) = cap_code_points(assistant_text_for_turn(source.items, turn_id, copies.as_ref()), max_chars);
+    Some(ThreadHeadReply { turn_id: turn_id.to_owned(), text, truncated, completed_at: turn.completed_at.clone() })
 }
 
 /// The main agent's answer in a turn: its assistant messages, joined. A message the provider marked as commentary (Codex's
@@ -186,6 +276,35 @@ pub fn last_reply_of<'a>(_source: impl Into<ThreadHeadSource<'a>>, _max_chars: u
 /// turn with none (interrupted, ended on a tool, a Codex goal turn the Stop paused then interrupted) ends on its last
 /// commentary, as the GUI's timeline does. A message `skip` names is no part of the turn at all, neither answer nor
 /// commentary: a re-emitted copy.
-pub fn assistant_text_for_turn(_items: &[ThreadItem], _turn_id: &str, _skip: Option<&IndexSet<String>>) -> String {
-    todo!()
+pub fn assistant_text_for_turn(items: &[ThreadItem], turn_id: &str, skip: Option<&IndexSet<String>>) -> String {
+    let own: Vec<&ThreadMessageItem> = items
+        .iter()
+        .filter_map(|item| ThreadItem::as_message(item).map(Rc::as_ref))
+        .filter(|item| {
+            item.role == ThreadMessageRole::Assistant
+                && item.turn_id.as_deref() == Some(turn_id)
+                && json::non_empty(item.agent_id.as_deref()).is_none()
+                && !skip.is_some_and(|skip| skip.contains(&item.id))
+        })
+        .collect();
+    let commentary = |item: &ThreadMessageItem| item.message_kind == Some(ThreadMessageKind::Commentary);
+    let answer: Vec<&str> = own.iter().filter(|item| !commentary(item)).map(|item| item.text.as_str()).filter(|text| !text.is_empty()).collect();
+    if !answer.is_empty() {
+        return answer.join("\n\n");
+    }
+    own.iter().rev().find(|item| commentary(item)).map(|item| item.text.clone()).unwrap_or_default()
 }
+
+/// `text` in at most `max_chars` code points, and whether it was cut: the MCP's `cap_text` rule, so a reply cut here and cut
+/// again there by a smaller cap reads as one cut by the smaller cap alone.
+fn cap_code_points(mut text: String, max_chars: usize) -> (String, bool) {
+    let Some((end, _)) = text.char_indices().nth(max_chars) else {
+        return (text, false);
+    };
+    text.truncate(end);
+    (text, true)
+}
+
+#[cfg(test)]
+#[path = "thread_head_test.rs"]
+mod thread_head_test;

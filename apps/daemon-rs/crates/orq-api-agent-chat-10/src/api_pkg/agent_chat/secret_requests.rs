@@ -18,8 +18,9 @@
 //! What stays: the request's name, purpose and outcome (the card's persisted record, the tool row's `secretRequest`
 //! reference).
 
+use rt::{json, str16};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::borrow::Cow;
 
 /// The session tool's bare name.
@@ -160,20 +161,106 @@ pub struct SecretRequestRecord {
     pub outcome: SecretRequestOutcome,
 }
 
+/// True for a result object of `request_secret` (with or without its value).
+fn is_secret_request_result(value: &Map<String, Value>) -> bool {
+    value.get(SECRET_REQUEST_RESULT_KEY).is_some_and(Value::is_object)
+}
+
+/// Whether a string structurally looks like it holds a result: the `"secretRequest"` KEY with an object value, in any
+/// escaping: quoted, or `\"`-escaped any number of times (JSON inside a JSON string). Prose or source code that merely
+/// mentions the words (`{ secretRequest: record, value }`) does not match and is left alone.
+fn may_hold_result(text: &str) -> bool {
+    text.contains(SECRET_REQUEST_RESULT_KEY) && rt::re!(r#"\\*"secretRequest\\*"\s*:\s*\{"#).test(text)
+}
+
+/// The stripped text; `None` when it stays as it is.
+fn strip_string(text: &str, depth: usize) -> Option<String> {
+    if !may_hold_result(text) {
+        return None;
+    }
+    let trimmed = str16::trim(text);
+    if trimmed.starts_with(['[', '{', '"'])
+        && let Ok(parsed) = json::parse(trimmed)
+    {
+        // A JSON string holding JSON (a content array serialised twice) is unwrapped and stripped in turn; an object or
+        // array is walked.
+        return strip(&parsed, depth + 1).map(|stripped| json::stringify(&stripped));
+    }
+    // A result's shape in text that does not parse (a provider's cut, a prefix, a different serialisation): nothing in it
+    // can be trusted to be value-free, so none of it is kept.
+    Some(SECRET_REDACTED_TEXT.to_owned())
+}
+
 /// `value` with every `request_secret` result's value removed, wherever it sits: an object carrying
 /// [`SECRET_REQUEST_RESULT_KEY`] loses [`SECRET_REQUEST_VALUE_KEY`], a string holding such a result as JSON (once or twice
 /// serialised) is rewritten without it, and a string that names both keys but does not parse is replaced whole. Fails closed:
 /// past the depth bound a value is replaced, never passed through. `Cow::Borrowed` is TS's "same reference": nothing changed.
-pub fn strip_secret_request_values(_value: &Value) -> Cow<'_, Value> {
-    todo!()
+pub fn strip_secret_request_values(value: &Value) -> Cow<'_, Value> {
+    strip(value, 0).map_or(Cow::Borrowed(value), Cow::Owned)
+}
+
+const MAX_DEPTH: usize = 64;
+
+/// The stripped value; `None` when it stays as it is.
+fn strip(value: &Value, depth: usize) -> Option<Value> {
+    if depth > MAX_DEPTH {
+        // Unwalked means unchecked: replace it rather than keep it.
+        return match value {
+            Value::String(text) if text == SECRET_REDACTED_TEXT => None,
+            Value::String(_) | Value::Array(_) | Value::Object(_) => Some(SECRET_REDACTED_TEXT.into()),
+            _ => None,
+        };
+    }
+    match value {
+        Value::String(text) => strip_string(text, depth).map(Value::String),
+        Value::Array(entries) => {
+            let mut out: Option<Vec<Value>> = None;
+            for (index, entry) in entries.iter().enumerate() {
+                if let Some(next) = strip(entry, depth + 1) {
+                    out.get_or_insert_with(|| entries.clone())[index] = next;
+                }
+            }
+            out.map(Value::Array)
+        }
+        Value::Object(record) => {
+            let mut out: Option<Map<String, Value>> = None;
+            let holds_value = is_secret_request_result(record) && record.contains_key(SECRET_REQUEST_VALUE_KEY);
+            if holds_value {
+                json::delete(out.insert(record.clone()), SECRET_REQUEST_VALUE_KEY);
+            }
+            for (key, entry) in record {
+                if holds_value && key == SECRET_REQUEST_VALUE_KEY {
+                    continue;
+                }
+                if let Some(next) = strip(entry, depth + 1) {
+                    out.get_or_insert_with(|| record.clone()).insert(key.clone(), next);
+                }
+            }
+            out.map(Value::Object)
+        }
+        _ => None,
+    }
 }
 
 /// The `secretRequest` record of a (redacted) result, or `None` when it is not one.
-pub fn secret_request_record_of(_value: &Value) -> Option<SecretRequestRecord> {
-    todo!()
+pub fn secret_request_record_of(value: &Value) -> Option<SecretRequestRecord> {
+    let text = |key: &str| value.as_object()?.get(key)?.as_str();
+    Some(SecretRequestRecord {
+        name: text("name")?.to_owned(),
+        purpose: json::non_empty(text("purpose")).map(str::to_owned),
+        outcome: SecretRequestOutcome::from_name(text("outcome")?)?,
+    })
 }
 
 /// A [`SecretRequestSummary`] from untrusted JSON (a bus payload, a list answer), or `None`.
-pub fn parse_secret_request_summary(_value: &Value) -> Option<SecretRequestSummary> {
-    todo!()
+pub fn parse_secret_request_summary(value: &Value) -> Option<SecretRequestSummary> {
+    let text = |key: &str| value.as_object()?.get(key)?.as_str();
+    Some(SecretRequestSummary {
+        request_id: json::non_empty(text("requestId"))?.to_owned(),
+        session_id: json::non_empty(text("sessionId"))?.to_owned(),
+        name: text("name")?.to_owned(),
+        prompt: text("prompt")?.to_owned(),
+        purpose: json::non_empty(text("purpose")).map(str::to_owned),
+        created_at: text("createdAt")?.to_owned(),
+    })
 }
