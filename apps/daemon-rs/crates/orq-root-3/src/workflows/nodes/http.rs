@@ -198,7 +198,7 @@ async fn request(ctx: &NodeExecutionContext, built: BuiltRequest, controller: &A
         let message = if text.is_empty() { format!("HTTP {status}") } else { format!("HTTP {status} {text}") };
         return Ok(NodeResult::Failed { error: WorkflowBlockError::new(WorkflowBlockErrorKind::HttpStatus, message), output: Some(output) });
     }
-    Ok(NodeResult::Succeeded { output, handle: None, warnings: (!warnings.is_empty()).then_some(warnings) })
+    Ok(NodeResult::Succeeded { output: Some(output), handle: None, warnings: (!warnings.is_empty()).then_some(warnings) })
 }
 
 /// The `catch` block of `execute`.

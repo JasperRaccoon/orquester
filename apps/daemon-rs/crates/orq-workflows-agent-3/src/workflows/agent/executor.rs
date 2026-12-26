@@ -1137,7 +1137,7 @@ impl AgentBlockRun {
         self.ctx.update(NodeRunPatch { hops: Some(output.hops.clone()), ..Default::default() });
         self.ctx.set_waiting_on(None).await?;
         Ok(Some(NodeResult::Succeeded {
-            output: json::to_value(&output),
+            output: Some(json::to_value(&output)),
             handle: report.as_ref().map(report_handle),
             warnings: (!self.st.warnings.is_empty()).then(|| self.st.warnings.clone()),
         }))

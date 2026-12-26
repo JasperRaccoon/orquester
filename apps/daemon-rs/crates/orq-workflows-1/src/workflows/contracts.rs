@@ -709,7 +709,8 @@ pub struct ProjectContext {
 #[derive(Clone, Debug, PartialEq)]
 pub enum NodeResult {
     Succeeded {
-        output: Value,
+        /// `None` is TS's `undefined`: the block records no output (an IF or Switch whose own input is missing).
+        output: Option<Value>,
         handle: Option<String>,
         warnings: Option<Vec<String>>,
     },
@@ -728,7 +729,7 @@ pub enum NodeResult {
 impl NodeResult {
     /// `{ status: "succeeded", output }`.
     pub fn succeeded(output: impl Into<Value>) -> Self {
-        Self::Succeeded { output: output.into(), handle: None, warnings: None }
+        Self::Succeeded { output: Some(output.into()), handle: None, warnings: None }
     }
     /// `{ status: "failed", error }`.
     pub fn failed(error: WorkflowBlockError) -> Self {

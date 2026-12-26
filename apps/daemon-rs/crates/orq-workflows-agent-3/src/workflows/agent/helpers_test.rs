@@ -91,7 +91,7 @@ fn the_baseline_takes_the_threads_latest_turn() {
 
 fn output_of(result: &NodeResult) -> AgentBlockOutput {
     match result {
-        NodeResult::Succeeded { output, .. } => json::from_ref(output).unwrap(),
+        NodeResult::Succeeded { output: Some(output), .. } => json::from_ref(output).unwrap(),
         other => panic!("{other:?}"),
     }
 }

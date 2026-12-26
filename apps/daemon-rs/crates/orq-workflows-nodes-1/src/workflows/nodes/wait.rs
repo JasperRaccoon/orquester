@@ -3,9 +3,13 @@
 //! The Wait block (spec §4): a duration, or the next HH:MM in a time zone; at most 7 days. Resumable through the `timer` `WaitingOn`:
 //! a restart re-arms at the same wall-clock instant. The output is the input, passed through.
 use async_trait::async_trait;
-use orq_api_5::api_pkg::WorkflowNodeType;
-use orq_workflows_1::workflows::contracts::{NodeExecutionContext, NodeExecutor, NodeResult};
-use rt::Result;
+use orq_api_5::api_pkg::{WORKFLOW_LIMITS, WorkflowBlockError, WorkflowBlockErrorKind, WorkflowNodeType, next_schedule_run};
+use orq_config_3::config_pkg::WaitConfig;
+use orq_workflows_1::workflows::contracts::{NodeExecutionContext, NodeExecutor, NodeResult, NodeRunPatch, TimerPurpose, TimerWait, WaitingOn};
+use orq_workflows_2::workflows::run_context::sleep_until;
+use rt::date::Date;
+use rt::json::{Map, Value};
+use rt::{Result, num};
 use std::rc::Rc;
 
 /// `createWaitExecutor`'s object.
@@ -17,7 +21,38 @@ impl NodeExecutor for WaitExecutor {
         WorkflowNodeType::Wait
     }
     async fn execute(&self, ctx: Rc<NodeExecutionContext>) -> Result<NodeResult> {
-        todo!()
+        let clock = &ctx.services.clock;
+        let now = clock.now();
+        let until = if let Some(WaitingOn::Timer(wait)) = &ctx.resume_from {
+            Date::parse(&wait.until)
+        } else {
+            let until = match ctx.config::<WaitConfig>()? {
+                WaitConfig::Duration { minutes, .. } => {
+                    let max_ms = WORKFLOW_LIMITS.wait_max_minutes as f64 * 60_000.0;
+                    Date::new(now.get_time() + (minutes.max(0.0) * 60_000.0).min(max_ms))
+                }
+                WaitConfig::Until { time, timezone, .. } => {
+                    let mut parts = time.split(':').map(|part| num::to_string(num::number(part)));
+                    let mut part = || parts.next().unwrap_or_else(|| "undefined".to_owned());
+                    let (hh, mm) = (part(), part());
+                    let time_zone = timezone.as_deref().unwrap_or(&ctx.workflow.settings.timezone);
+                    let Some(next) = next_schedule_run(&format!("{mm} {hh} * * *"), time_zone, Some(now)) else {
+                        let message = format!("Cannot compute the next {time} in {time_zone}.");
+                        return Ok(NodeResult::failed(WorkflowBlockError::new(WorkflowBlockErrorKind::Validation, message)));
+                    };
+                    Date::parse(&next)
+                }
+            };
+            let wait = TimerWait { until: until.to_iso_string()?, purpose: TimerPurpose::Wait, extra: Map::new() };
+            ctx.set_waiting_on(Some(wait.into())).await?;
+            until
+        };
+        ctx.update(NodeRunPatch { waiting_until: Some(Some(until.to_iso_string()?)), ..NodeRunPatch::default() });
+        if !sleep_until(clock, until, &ctx.signal).await {
+            return Ok(NodeResult::Cancelled);
+        }
+        ctx.set_waiting_on(None).await?;
+        Ok(NodeResult::succeeded(ctx.expression_context().input.unwrap_or(Value::Null)))
     }
 }
 

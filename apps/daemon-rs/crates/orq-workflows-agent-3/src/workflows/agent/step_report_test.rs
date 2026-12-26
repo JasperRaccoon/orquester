@@ -51,7 +51,7 @@ async fn run_one(sc: &Scenario, config: Value, name: &str, report: ReportHolder)
 /// The block's output and the handle it finished on.
 fn succeeded(result: &NodeResult) -> (Value, Option<&str>) {
     match result {
-        NodeResult::Succeeded { output, handle, .. } => (json::to_value(output), handle.as_deref()),
+        NodeResult::Succeeded { output: Some(output), handle, .. } => (json::to_value(output), handle.as_deref()),
         other => panic!("{other:?}"),
     }
 }

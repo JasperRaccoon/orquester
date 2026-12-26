@@ -65,7 +65,7 @@ async fn output(sc: &Scenario, config: Value) -> AgentBlockOutput {
 }
 fn output_of(result: &NodeResult) -> AgentBlockOutput {
     match result {
-        NodeResult::Succeeded { output, .. } => json::from_ref(output).unwrap(),
+        NodeResult::Succeeded { output: Some(output), .. } => json::from_ref(output).unwrap(),
         other => panic!("{other:?}"),
     }
 }
