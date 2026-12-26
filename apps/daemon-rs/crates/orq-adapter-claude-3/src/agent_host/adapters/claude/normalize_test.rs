@@ -435,6 +435,33 @@ mod unknown_frame_contract {
         // Only the thread-identity row.
         assert_eq!(event_types(&events), ["thread.started"]);
     }
+
+    /// Not in the TS suite: an event with no index is a block of its own, and does not touch block 0.
+    #[test]
+    fn a_stream_event_without_an_index_leaves_block_0_alone() {
+        let normalizer = new_normalizer();
+        begin(&normalizer, "turn-1");
+        feed(&normalizer, stream(json!({ "type": "message_start", "message": { "id": "msg_1" } })));
+        let opened = json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } });
+        let opened = feed(&normalizer, stream(opened));
+        assert_eq!(feed(&normalizer, stream(json!({ "type": "content_block_stop" }))), []);
+        let delta = json!({ "type": "content_block_delta", "delta": { "type": "text_delta", "text": "x" } });
+        let events = feed(&normalizer, stream(delta));
+        assert_eq!(event_types(&events), ["item.started", "content.delta"]);
+        assert_ne!(events[1].item_id, opened[opened.len() - 1].item_id);
+        assert_eq!(events[1].as_content_delta().unwrap().payload.content_index, None);
+    }
+
+    /// Not in the TS suite: a parent id of another type still marks a nested frame, which waits for its owner instead of reading as the parent's.
+    #[test]
+    fn a_frame_whose_parent_id_is_no_string_is_never_the_parents() {
+        let normalizer = new_normalizer();
+        begin(&normalizer, "turn-1");
+        let message = json!({ "id": "msg_1", "role": "assistant", "content": [{ "type": "text", "text": "sub" }] });
+        let events = feed(&normalizer, json!({ "type": "assistant", "message": message, "parent_tool_use_id": 7, "uuid": "u" }));
+        assert_eq!(events, []);
+        assert_eq!(count(&normalizer.complete_turn(RuntimeTurnState::Completed, None, None), "content.delta"), 0);
+    }
 }
 
 /// compaction bookkeeping: records the uuids a compaction preserved

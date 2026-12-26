@@ -1,5 +1,6 @@
 //! `normalize.ts` 1978–2497 and 4728–4733: the complete `user`, `assistant` and `result` messages.
 use super::events::{ClaudeProposedPlan, EventExtra, sdk_raw, tool_item_payload};
+use super::nested::nested_parent;
 use super::outcome::{claude_error_class, result_failure, result_outcome};
 use super::state::ToolInFlight;
 use super::stream::text_block_key;
@@ -45,12 +46,12 @@ impl ClaudeNormalizer {
             return goal_frame;
         }
         let mut nested_owner = None;
-        if let Some(nested_parent) = message.parent_tool_use_id() {
+        if let Some(nested_parent) = nested_parent(message) {
             // A subagent's tool_result. Its owner must be known before the result can complete the (attributed) item; otherwise it waits with
             // the rest.
-            nested_owner = self.resolve_nested_owner(nested_parent, message);
+            nested_owner = self.resolve_nested_owner(&nested_parent, message);
             if nested_owner.is_none() {
-                self.buffer_nested(nested_parent, message);
+                self.buffer_nested(&nested_parent, message);
                 return Vec::new();
             }
         }
@@ -191,8 +192,8 @@ impl ClaudeNormalizer {
 
     /// A complete `assistant` frame: a subagent's (attributed to its task), or the parent's, which opens a synthetic turn when none is open.
     pub(super) fn handle_assistant_message(&self, message: &SDKMessage) -> Vec<RuntimeEvent> {
-        if let Some(parent_tool_use_id) = message.parent_tool_use_id() {
-            return self.handle_nested_assistant_message(message, parent_tool_use_id);
+        if let Some(parent_tool_use_id) = nested_parent(message) {
+            return self.handle_nested_assistant_message(message, &parent_tool_use_id);
         }
 
         let mut events = Vec::new();

@@ -1,6 +1,7 @@
 //! `normalize.ts` 1308–1543, 2499–2827, 4735–4790 and 4919–4947: the demux, thread identity, compaction and the `system` frames.
 use super::ClaudeNormalizer;
 use super::events::{EventExtra, sdk_raw};
+use super::nested::nested_parent;
 use super::state::PendingCompaction;
 use claude_sdk::SDKMessage;
 use orq_adapter_claude_1::agent_host::adapters::claude::classify::{safe_json, trimmed_string};
@@ -145,7 +146,7 @@ impl ClaudeNormalizer {
         let (turn_id, owner) = match &tool {
             Some(tool) => (tool.turn_id.clone(), tool.agent_id.clone()),
             None => {
-                let named = message.parent_tool_use_id().and_then(|parent| self.resolve_nested_owner(parent, message));
+                let named = nested_parent(message).and_then(|parent| self.resolve_nested_owner(&parent, message));
                 let task = || message.str("task_id").filter(|task_id| self.is_surfaced_subagent(task_id)).map(str::to_owned);
                 (self.active_turn_id(), named.or_else(task))
             }

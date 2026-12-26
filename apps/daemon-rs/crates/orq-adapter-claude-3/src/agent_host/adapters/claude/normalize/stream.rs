@@ -21,14 +21,19 @@ pub(super) fn text_block_key(message_id: Option<&str>, index: i64) -> String {
     format!("{}:{index}", message_id.unwrap_or("?"))
 }
 
+/// The content index of an event that names none: a block of its own, as `undefined` is in TS, never block 0. The synthetic keys of nested calls
+/// count down from -1 and never reach it.
+const NO_INDEX: i64 = i64::MIN;
+
 /// A stream event's content index.
 fn event_index(event: &Value) -> i64 {
-    event.get("index").and_then(json::int).unwrap_or(0)
+    event.get("index").and_then(json::int).unwrap_or(NO_INDEX)
 }
 
 /// `payload` of a `content.delta`.
 fn content_delta(stream_kind: RuntimeContentStreamKind, delta: &str, index: i64) -> RuntimeEventBody {
-    RuntimeEventBody::ContentDelta(ContentDeltaPayload { content_index: Some(index), ..ContentDeltaPayload::new(stream_kind, delta) })
+    let content_index = Some(index).filter(|index| *index != NO_INDEX);
+    RuntimeEventBody::ContentDelta(ContentDeltaPayload { content_index, ..ContentDeltaPayload::new(stream_kind, delta) })
 }
 
 /// What `ensure_assistant_text_block` found or made, and the events that announce a new one.
