@@ -9,6 +9,7 @@ serde.workspace = true
 serde_json.workspace = true
 fastify.workspace = true
 indexmap.workspace = true
+futures.workspace = true
 orq-api-5.workspace = true
 orq-config-3.workspace = true
 orq-root-1.workspace = true
@@ -16,6 +17,8 @@ orq-root-3.workspace = true
 orq-root-5.workspace = true
 
 [dev-dependencies]
+bytes.workspace = true
+nix.workspace = true
 
 [lints]
 workspace = true
