@@ -441,7 +441,7 @@ pub async fn create_golden_snapshot(profile: &DeviceProfile, deps: &GoldenDeps, 
         }
         let how = stop(qemu, 180_000).await?;
         // A named snapshot is already saved: how the emulator stopped does not matter.
-        if (snapshot_name.is_none() && how != EmulatorStop::EmuKill) || !x.exists(&golden_snapshot_file(&deps.avd_home, id, snapshot_name)).await? {
+        if (snapshot_name.is_none() && how != EmulatorStop::EmuKill) || !x.exists(&golden_snapshot_file(&deps.avd_home, id, deps.snapshot_name.as_deref())).await? {
             return Err(Error::new(format!("the snapshot was not saved (the emulator stopped by {how}; see {log_path})")));
         }
         deps.logger.info(&format!("[devices] golden {id}: saved after {} s in total", seconds_since(started)));
