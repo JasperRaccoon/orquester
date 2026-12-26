@@ -7,6 +7,7 @@ edition.workspace = true
 rt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+indexmap.workspace = true
 orq-agent-host-1.workspace = true
 orq-agent-host-boxes-1.workspace = true
 orq-agent-host-ingestion-1.workspace = true
