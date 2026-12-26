@@ -29,6 +29,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
+use orq_boxes_providers_1::boxes::providers::gpu_common::object;
 use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, provider_request};
 use orq_boxes_providers_1::boxes::providers::price_tables::{eur_to_usd, round_usd};
 use orq_boxes_providers_1::boxes::providers::vm_common::{
@@ -447,15 +448,13 @@ impl BoxProviderAdapter for UpcloudAdapter {
         };
 
         let template_size = present(template.get("size")).map_or(0.0, |size| number(Some(size)));
-        let mut storage = json!({
-            "action": "clone",
-            "storage": template.get("uuid"),
-            "title": format!("{}-disk", request.name),
-            "size": rt::json::number(rt::num::max(disk_gb(plan), template_size))
-        });
-        if is_cloud_native(plan) {
-            storage["tier"] = CLOUD_NATIVE_TIER.into();
-        }
+        let storage = object([
+            ("action", Some("clone".into())),
+            ("storage", template.get("uuid").cloned()),
+            ("title", Some(format!("{}-disk", request.name).into())),
+            ("size", Some(rt::json::number(rt::num::max(disk_gb(plan), template_size)))),
+            ("tier", is_cloud_native(plan).then(|| CLOUD_NATIVE_TIER.into())),
+        ]);
         let labels: Vec<Value> = request.tags.iter().map(|(key, value)| json!({ "key": key, "value": value })).collect();
         let create = ProviderRequest {
             method: Some(ProviderMethod::Post),

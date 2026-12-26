@@ -23,7 +23,7 @@ use orq_boxes_1::boxes::contracts::{
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
 use orq_boxes_providers_1::boxes::providers::gpu_common::{
-    GpuSizeLabelExtras, gone, gpu_size_label, hourly, is_not_found, iso_time, list, no_offers, num, object, poll_until, present, require_credential,
+    GpuSizeLabelExtras, checked_iso_time, gone, gpu_size_label, hourly, is_not_found, list, no_offers, num, object, poll_until, present, require_credential,
     sort_by_price, str, text, text_or_null, throw_if_aborted, validate_with,
 };
 use orq_boxes_providers_1::boxes::providers::gpu_price_tables::table_hourly_usd;
@@ -500,7 +500,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
                     ]),
                     name,
                     box_id,
-                    created_at: iso_time(vm.get("created_at")),
+                    created_at: checked_iso_time(vm.get("created_at"))?,
                     state: instance_state(vm.get("status")),
                 });
             }

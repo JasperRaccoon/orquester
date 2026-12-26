@@ -197,6 +197,19 @@ async fn create_posts_once_signed() {
     assert_eq!(result.windows_password, None);
 }
 
+/// Not in the TS suite: a template the catalogue lists without an id sends no id, not a null one.
+#[rt::test(paused)]
+async fn create_leaves_out_an_id_the_catalogue_lacks() {
+    let key = set_up();
+    let mut routes = create_routes(FRA, vec![post(format!("{FRA}/instance"), recorded("create-operation"))]);
+    for entry in routes[1].body.as_mut().unwrap()["templates"].as_array_mut().unwrap() {
+        entry.as_object_mut().unwrap().shift_remove("id");
+    }
+    let replay = replay_fetch(routes);
+    exoscale_adapter().create(&key, &test_create_request("standard.medium", "de-fra-1"), &replay_options(&replay)).await.unwrap();
+    assert_same(&replay.posted()["template"], json!({}));
+}
+
 /// create: Windows gets cloudbase-init user data, the template's disk floor and the generated password
 #[rt::test(paused)]
 async fn create_windows_reads_the_password() {

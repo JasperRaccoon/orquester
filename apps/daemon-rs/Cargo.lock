@@ -1964,11 +1964,13 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "claude-sdk",
+ "futures",
  "indexmap",
  "mcp-sdk",
  "orq-adapter-claude-2",
  "orq-adapter-claude-3",
  "orq-adapter-claude-4",
+ "orq-adapter-claude-5",
  "orq-adapter-claude-6",
  "orq-adapter-grok-1",
  "orq-adapter-grok-2",

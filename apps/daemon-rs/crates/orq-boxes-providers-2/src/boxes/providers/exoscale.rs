@@ -27,6 +27,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
+use orq_boxes_providers_1::boxes::providers::gpu_common::object;
 use orq_boxes_providers_1::boxes::providers::http::{ProviderMethod, ProviderRequest, provider_request};
 use orq_boxes_providers_1::boxes::providers::price_tables::round_usd;
 use orq_boxes_providers_1::boxes::providers::vm_common::{
@@ -490,8 +491,8 @@ impl BoxProviderAdapter for ExoscaleAdapter {
             attempts: Some(1),
             body: Some(json!({
                 "name": request.name,
-                "instance-type": { "id": instance_type.get("id") },
-                "template": { "id": template.get("id") },
+                "instance-type": object([("id", instance_type.get("id").cloned())]),
+                "template": object([("id", template.get("id").cloned())]),
                 "disk-size": rt::json::number(disk_gb),
                 "user-data": user_data,
                 "labels": request.tags,

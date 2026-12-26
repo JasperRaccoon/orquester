@@ -161,6 +161,20 @@ async fn create_posts_once() {
     assert_eq!(result.windows_password, None);
 }
 
+/// Not in the TS suite: a template listed without a uuid sends no `storage`, not a null one.
+#[rt::test]
+async fn create_leaves_out_a_uuid_the_listing_lacks() {
+    let mut routes = create_routes();
+    for entry in routes[1].body.as_mut().unwrap()["storages"]["storage"].as_array_mut().unwrap() {
+        entry.as_object_mut().unwrap().shift_remove("uuid");
+    }
+    routes.push(post(format!("{API}/server"), recorded("create-server")).status(202));
+    let replay = replay_fetch(routes);
+    upcloud_adapter().create(&token(), &test_create_request("1xCPU-1GB", "de-fra1"), &replay_options(&replay)).await.unwrap();
+    let disk = json!({ "action": "clone", "title": format!("orq-{TEST_BOX_ID}-disk"), "size": 25 });
+    assert_same(&replay.posted()["server"]["storage_devices"]["storage_device"], json!([disk]));
+}
+
 /// create: a regional Cloud Native size gets its own MaxIOPS disk and the chosen template
 #[rt::test]
 async fn create_cloud_native_with_its_own_disk() {

@@ -244,6 +244,16 @@ async fn list_managed_keeps_labelled_or_named_vms() {
     );
 }
 
+/// Not in the TS suite: a creation time no date can hold fails the listing, as `toISOString` does.
+#[rt::test]
+async fn list_managed_fails_on_an_impossible_creation_time() {
+    let mut listing: Value = serde_json::from_str(&f("vms-list.json")).unwrap();
+    listing["instances"][0]["created_at"] = json!(1e300);
+    let stub = routed_fetch(vec![route("GET", "/v1/core/virtual-machines?page=1&pageSize=100", [ok(listing.to_string())])]);
+    let error = hyperstack_adapter().list_managed(&creds(), &call_options(&stub.fetch)).await.unwrap_err();
+    assert_eq!(error.message(), "Invalid time value");
+}
+
 /// hyperstack: helpers pick the newest CUDA image and name environments; 429 is retried
 #[rt::test]
 async fn helpers_pick_the_newest_image_and_429_is_retried() {

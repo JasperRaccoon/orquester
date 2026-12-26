@@ -38,6 +38,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
+use orq_boxes_providers_1::boxes::providers::gpu_common::object;
 use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, provider_request};
 use orq_boxes_providers_1::boxes::providers::price_tables::{ORACLE_PART_PRICES_USD, monthly_to_hourly, round_usd};
 use orq_boxes_providers_1::boxes::providers::vm_common::{
@@ -526,7 +527,7 @@ fn first_live(resources: Value) -> Result<Option<Value>> {
 
 /// The public subnet boxes launch into: the shared `orquester-boxes` VCN's subnet, created with its gateway, route and security list
 /// when missing. A partly set up network (a failed earlier attempt) is completed.
-async fn ensure_subnet(ctx: &OciContext, options: &ProviderCallOptions) -> Result<Value> {
+async fn ensure_subnet(ctx: &OciContext, options: &ProviderCallOptions) -> Result<Option<Value>> {
     let core = core_url(&ctx.region);
     let compartment_id = ctx.compartment_id.as_str();
     let vcns = query(&[("compartmentId", compartment_id), ("displayName", NETWORK_NAME), ("limit", PAGE_SIZE)]);
@@ -545,20 +546,29 @@ async fn ensure_subnet(ctx: &OciContext, options: &ProviderCallOptions) -> Resul
     if lifecycle(&vcn)? != Some("AVAILABLE") {
         vcn = wait_available(ctx, &format!("/vcns/{}", path_id(&vcn, "id")), "VCN", options).await?;
     }
-    let vcn_id = shown(vcn.get("id"));
+    // An id Oracle left out is left out of the queries and bodies too.
+    let vcn_id = vcn.get("id").cloned();
+    let vcn_param = vcn_id.as_ref().map(|id| shown(Some(id)));
+    let in_vcn = vcn_param.as_deref().map(|id| ("vcnId", id));
 
-    let subnets =
-        query(&[("compartmentId", compartment_id), ("vcnId", &vcn_id), ("displayName", NETWORK_NAME), ("limit", PAGE_SIZE)]);
+    let compartment = ("compartmentId", compartment_id);
+    let subnets = [Some(compartment), in_vcn, Some(("displayName", NETWORK_NAME)), Some(("limit", PAGE_SIZE))];
+    let subnets = query(&subnets.into_iter().flatten().collect::<Vec<_>>());
     if let Some(existing) = first_live(oci_get(ctx, format!("{core}/subnets{subnets}"), options).await?)? {
         return available_subnet(ctx, existing, options).await;
     }
 
-    let gateways = query(&[("compartmentId", compartment_id), ("vcnId", &vcn_id)]);
+    let gateways = query(&[Some(compartment), in_vcn].into_iter().flatten().collect::<Vec<_>>());
     let mut gateway = match first_live(oci_get(ctx, format!("{core}/internetGateways{gateways}"), options).await?)? {
         Some(gateway) => gateway,
         None => {
-            let body = json!({ "compartmentId": compartment_id, "vcnId": vcn_id, "isEnabled": true, "displayName": NETWORK_NAME });
-            oci_post(ctx, format!("{core}/internetGateways"), body, options).await?
+            let body = object([
+                ("compartmentId", Some(compartment_id.into())),
+                ("vcnId", vcn_id.clone()),
+                ("isEnabled", Some(true.into())),
+                ("displayName", Some(NETWORK_NAME.into())),
+            ]);
+            oci_post(ctx, format!("{core}/internetGateways"), Value::Object(body), options).await?
         }
     };
     if lifecycle(&gateway)? != Some("AVAILABLE") {
@@ -570,7 +580,11 @@ async fn ensure_subnet(ctx: &OciContext, options: &ProviderCallOptions) -> Resul
         method: Some(ProviderMethod::Put),
         url: format!("{core}/routeTables/{}", path_id(&vcn, "defaultRouteTableId")),
         body: Some(json!({
-            "routeRules": [{ "destination": "0.0.0.0/0", "destinationType": "CIDR_BLOCK", "networkEntityId": gateway["id"] }],
+            "routeRules": [object([
+                ("destination", Some("0.0.0.0/0".into())),
+                ("destinationType", Some("CIDR_BLOCK".into())),
+                ("networkEntityId", gateway.get("id").cloned()),
+            ])],
         })),
         ..Default::default()
     };
@@ -595,25 +609,25 @@ async fn ensure_subnet(ctx: &OciContext, options: &ProviderCallOptions) -> Resul
         ..Default::default()
     };
     oci_request(ctx, security_list, options).await?;
-    let body = json!({
-        "compartmentId": compartment_id,
-        "vcnId": vcn_id,
-        "cidrBlock": SUBNET_CIDR,
-        "displayName": NETWORK_NAME,
-        "routeTableId": vcn["defaultRouteTableId"],
-        "securityListIds": [vcn["defaultSecurityListId"]],
-        "prohibitPublicIpOnVnic": false,
-    });
-    let subnet = oci_post(ctx, format!("{core}/subnets"), body, options).await?;
+    let body = object([
+        ("compartmentId", Some(compartment_id.into())),
+        ("vcnId", vcn_id),
+        ("cidrBlock", Some(SUBNET_CIDR.into())),
+        ("displayName", Some(NETWORK_NAME.into())),
+        ("routeTableId", vcn.get("defaultRouteTableId").cloned()),
+        ("securityListIds", Some(json!([vcn["defaultSecurityListId"]]))),
+        ("prohibitPublicIpOnVnic", Some(false.into())),
+    ]);
+    let subnet = oci_post(ctx, format!("{core}/subnets"), Value::Object(body), options).await?;
     available_subnet(ctx, subnet, options).await
 }
 
 /// The subnet's id, once it is AVAILABLE.
-async fn available_subnet(ctx: &OciContext, mut subnet: Value, options: &ProviderCallOptions) -> Result<Value> {
+async fn available_subnet(ctx: &OciContext, mut subnet: Value, options: &ProviderCallOptions) -> Result<Option<Value>> {
     if lifecycle(&subnet)? != Some("AVAILABLE") {
         subnet = wait_available(ctx, &format!("/subnets/{}", path_id(&subnet, "id")), "subnet", options).await?;
     }
-    Ok(subnet["id"].clone())
+    Ok(subnet.get("id").cloned())
 }
 
 // Instances
@@ -912,8 +926,16 @@ impl BoxProviderAdapter for OracleAdapter {
             "displayName": request.name,
             "shape": shape,
             "shapeConfig": { "ocpus": rt::json::number(ocpus), "memoryInGBs": rt::json::number(memory_gb) },
-            "sourceDetails": { "sourceType": "image", "imageId": image["id"], "bootVolumeSizeInGBs": boot_gb(windows) },
-            "createVnicDetails": { "subnetId": subnet_id, "assignPublicIp": true, "displayName": request.name },
+            "sourceDetails": object([
+                ("sourceType", Some("image".into())),
+                ("imageId", image.get("id").cloned()),
+                ("bootVolumeSizeInGBs", Some(json!(boot_gb(windows)))),
+            ]),
+            "createVnicDetails": object([
+                ("subnetId", subnet_id),
+                ("assignPublicIp", Some(true.into())),
+                ("displayName", Some(json!(request.name))),
+            ]),
             "metadata": metadata,
             "freeformTags": request.tags,
         });

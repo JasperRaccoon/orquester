@@ -461,6 +461,48 @@ async fn create_sets_up_the_shared_network_on_first_use() {
     assert_same(&launch["shapeConfig"], json!({ "ocpus": 1, "memoryInGBs": 8 }));
 }
 
+/// Not in the TS suite: ids Oracle leaves out are left out of the queries and bodies, never sent as null or "undefined".
+#[rt::test]
+async fn create_leaves_out_ids_oracle_lacks() {
+    let without = |name: &str, key: &str| {
+        let mut value = recorded(name);
+        value.as_object_mut().unwrap().shift_remove(key);
+        value
+    };
+    let mut images = recorded("images-ubuntu-e5");
+    for image in images.as_array_mut().unwrap() {
+        image.as_object_mut().unwrap().shift_remove("id");
+    }
+    let mut vcn = without("vcn-available", "id");
+    vcn.as_object_mut().unwrap().shift_remove("defaultRouteTableId");
+    let security_list = core(&format!("securityLists/{}", vcn["defaultSecurityListId"].as_str().unwrap()));
+    let subnet = with(&without("create-subnet", "id"), &["lifecycleState"], "AVAILABLE");
+    let gateway = with(&without("create-internet-gateway", "id"), &["lifecycleState"], "AVAILABLE");
+    let replay = replay_fetch(vec![
+        get(ubuntu_e5_url(), images),
+        price_list(),
+        get(vcns_url(), json!([vcn])),
+        get(core(&format!("subnets?compartmentId={TENANCY}&displayName=orquester-boxes&limit=100")), json!([])),
+        get(core(&format!("internetGateways?compartmentId={TENANCY}")), json!([])),
+        post(core("internetGateways"), gateway),
+        route("PUT", core("routeTables/undefined"), recorded("route-table")),
+        route("PUT", security_list, recorded("security-list")),
+        post(core("subnets"), subnet),
+        launched(),
+    ]);
+    let request = test_create_request("VM.Standard.E5.Flex:2:16", AD1);
+    oracle_adapter().create(&creds(), &request, &replay_options(&replay)).await.unwrap();
+    assert_eq!(replay.pending().len(), 0);
+    let requests = replay.requests.borrow();
+    let bodies: Vec<&Value> = requests.iter().filter(|entry| entry.method != "GET").map(|entry| &entry.body).collect();
+    let [gateway, route_table, _, subnet, launch] = bodies[..] else { panic!("five writes, not {}", bodies.len()) };
+    assert_eq!(gateway.get("vcnId"), None);
+    assert_same(&route_table["routeRules"], json!([{ "destination": "0.0.0.0/0", "destinationType": "CIDR_BLOCK" }]));
+    assert_eq!((subnet.get("vcnId"), subnet.get("routeTableId")), (None, None));
+    assert_same(&launch["sourceDetails"], json!({ "sourceType": "image", "bootVolumeSizeInGBs": 50 }));
+    assert_same(&launch["createVnicDetails"], json!({ "assignPublicIp": true, "displayName": format!("orq-{TEST_BOX_ID}") }));
+}
+
 /// create: Windows gets cloudbase-init PowerShell user data, a 256 GB boot volume and no SSH key
 #[rt::test]
 async fn create_windows_gets_powershell_user_data() {

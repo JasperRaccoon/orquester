@@ -30,7 +30,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
-use orq_boxes_providers_1::boxes::providers::gpu_common::list;
+use orq_boxes_providers_1::boxes::providers::gpu_common::{list, object};
 use orq_boxes_providers_1::boxes::providers::http::{ProviderMethod, ProviderRequest, provider_request};
 use orq_boxes_providers_1::boxes::providers::price_tables::{OVH_CAD_TO_USD, eur_to_usd, round_usd};
 use orq_boxes_providers_1::boxes::providers::vm_common::{
@@ -43,7 +43,7 @@ use rt::intl::{CollatorOptions, locale_compare_with};
 use rt::json::{get, get_str, truthy_opt};
 use rt::uri::encode_uri_component;
 use rt::{Error, Promise, Result};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::cmp::Ordering;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -627,17 +627,15 @@ impl BoxProviderAdapter for OvhAdapter {
         }
 
         let user_data = if windows { cloudbase_init_user_data(&request.bootstrap) } else { request.bootstrap.cloud_init.clone() };
-        let mut body = Map::from_iter([
-            ("name".to_owned(), json!(request.name)),
-            ("flavorId".to_owned(), flavor["id"].clone()),
-            ("imageId".to_owned(), image["id"].clone()),
-            ("region".to_owned(), json!(request.region)),
-            ("monthlyBilling".to_owned(), json!(false)),
-            ("userData".to_owned(), json!(user_data)),
+        let body = object([
+            ("name", Some(json!(request.name))),
+            ("flavorId", flavor.get("id").cloned()),
+            ("imageId", image.get("id").cloned()),
+            ("region", Some(json!(request.region))),
+            ("monthlyBilling", Some(json!(false))),
+            ("userData", Some(json!(user_data))),
+            ("sshKeyId", ssh_key_id.clone()),
         ]);
-        if let Some(id) = &ssh_key_id {
-            body.insert("sshKeyId".to_owned(), id.clone());
-        }
 
         let created = client.call(OvhCall {
             method: Some(ProviderMethod::Post),
@@ -658,7 +656,7 @@ impl BoxProviderAdapter for OvhAdapter {
             }
         };
 
-        let region = instance.get("region").filter(|region| rt::json::truthy(region)).cloned().unwrap_or_else(|| json!(request.region));
+        let region = read(&instance, &["region"])?.filter(|region| rt::json::truthy(region)).cloned().unwrap_or_else(|| json!(request.region));
         Ok(ProviderCreateResult {
             ref_: ref_of(&project_id, &instance, Some(region), ssh_key_id.as_ref()),
             hourly_usd: flavor_hourly(flavor, prices.as_ref(), windows),

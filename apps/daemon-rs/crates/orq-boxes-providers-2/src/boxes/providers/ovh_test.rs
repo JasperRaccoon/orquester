@@ -303,6 +303,25 @@ async fn create_linux_registers_the_key_then_posts_once() {
     assert_eq!(result.windows_password, None);
 }
 
+/// Not in the TS suite: ids the listings lack are left out of the create, and a `null` answer to it is an error, not an instance.
+#[rt::test]
+async fn create_with_odd_answers() {
+    let mut routes = create_reads("linux", "GRA11");
+    for listing in &mut routes[1..=2] {
+        for entry in listing.body.as_mut().unwrap().as_array_mut().unwrap() {
+            entry.as_object_mut().unwrap().shift_remove("id");
+        }
+    }
+    routes.extend([create_key(), post(p("/instance"), Value::Null)]);
+    let replay = replay_fetch(routes);
+    let request = test_create_request("b3-8", "GRA11");
+    let error = ovh_adapter().create(&creds(), &request, &replay_options(&replay)).await.unwrap_err();
+    assert_eq!(error.message(), "Cannot read properties of null (reading 'region')");
+    let sent = of_method(&replay, "POST").pop().unwrap().body;
+    let keys: Vec<&str> = sent.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys, ["name", "region", "monthlyBilling", "userData", "sshKeyId"]);
+}
+
 /// create (windows): no SSH key, cloudbase-init user data, licence in the price
 #[rt::test]
 async fn create_windows_has_no_ssh_key_and_the_licence_in_the_price() {
