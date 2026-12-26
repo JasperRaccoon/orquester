@@ -221,7 +221,8 @@ fn workflow_summary_view(workflow: &Value, workspaces_dir: &str) -> Map<String, 
     set(&mut view, "triggers", triggers.iter().map(line).collect::<Vec<_>>());
     // What run_workflow's input must hold (the manual trigger's declared inputs, §4).
     let typed = triggers.iter().find(|trigger| text(trigger, "type") == WorkflowNodeType::TriggerManual.as_str() && !list(trigger, "inputs").is_empty());
-    if let Some(inputs) = typed.and_then(|trigger| json::from_ref::<Vec<WorkflowInputDecl>>(trigger.get("inputs")?).ok()) {
+    if let Some(typed) = typed {
+        let inputs: Vec<WorkflowInputDecl> = list(typed, "inputs").iter().filter_map(|input| json::from_ref(input).ok()).collect();
         set(&mut view, "inputs", inputs_view(&inputs));
     }
     copy(&mut view, workflow, &["nodeCount", "errorCount"]);

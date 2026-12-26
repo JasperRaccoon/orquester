@@ -24,7 +24,8 @@ use orq_mcp_2::mcp::addressing::{ProjectRef, resolve_project};
 use orq_mcp_catalog_1::mcp::catalog::contract::{ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, ThreadCaller, ToolCaller};
 use rt::json::{self, Map, Value};
 use rt::path::basename;
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::json;
 
 // Objects
 
@@ -51,6 +52,20 @@ fn object(value: Value) -> Map<String, Value> {
 /// `{ ...value }` of something that serialises to an object.
 fn object_of(value: &impl Serialize) -> Map<String, Value> {
     object(json::to_value(value))
+}
+
+/// Makes a body's list readable as `Vec<T>`, `T` a struct whose every field has a default. TS only casts the daemon's rows, so an odd
+/// field costs itself and never the row, nor the list; an entry that is no object at all is dropped.
+fn tolerate_rows<T: DeserializeOwned>(rows: Option<&mut Value>) {
+    let Some(Value::Array(rows)) = rows else { return };
+    rows.retain_mut(|row| {
+        if json::from_ref::<T>(row).is_ok() {
+            return true;
+        }
+        let Value::Object(fields) = row else { return false };
+        fields.retain(|key, value| json::from_value::<T>(json!({ (key.as_str()): value })).is_ok());
+        true
+    });
 }
 
 // Errors and daemon calls
@@ -118,3 +133,7 @@ fn titled_text(title: impl Into<String>, text: impl Into<String>) -> ApprovalPre
 fn caution(text: impl Into<String>) -> ApprovalPreviewSection {
     ApprovalPreviewSection::Warning { level: ApprovalPreviewWarningLevel::Caution, text: text.into() }
 }
+
+#[cfg(test)]
+#[path = "odd_rows_test.rs"]
+mod odd_rows_test;

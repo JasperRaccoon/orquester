@@ -2,10 +2,10 @@
 //!
 //! Catalog family module `usage` (get_usage) (unified MCP design 2026-10-15 §4 row 18, §4.1, ruling S9): quota
 //! windows, cost by day or ISO week, and one chat session's tokens and cost.
-use super::{object_of, set, spread, tool_error, with_query};
+use super::{object_of, set, spread, tolerate_rows, tool_error, with_query};
 use futures::future::join_all;
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{AgentAccount, ToolsetId, UsageResponse, UsageTokensResponse};
+use orq_api_5::api_pkg::{AgentAccount, AgentUsage, ChatThreadUsageRow, ToolsetId, UsageResponse, UsageTokenRow, UsageTokensResponse};
 use orq_api_agent_chat_13::api_pkg::agent_chat::agent_chat_routes;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
 use orq_mcp_1::mcp::errors::expect_ok;
@@ -75,7 +75,10 @@ async fn resolved_models(api: &dyn DaemonApi, adapter: &str) -> Result<IndexMap<
 /// An agent's cost in Orquester's own chats; no usage when it could not be read.
 async fn chat_cost(api: &dyn DaemonApi, agent: &str) -> CostChats {
     let usage = match api.request(DaemonMethod::Get, "/api/usage/chat-threads", with_query([("agent", agent)])).await {
-        Ok(res) if res.status < 400 => json::from_value(res.body).ok(),
+        Ok(mut res) if res.status < 400 => {
+            tolerate_rows::<ChatThreadUsageRow>(res.body.get_mut("rows"));
+            json::from_value(res.body).ok()
+        }
         _ => None,
     };
     CostChats { agent: agent.to_owned(), usage }
@@ -87,8 +90,11 @@ async fn run_usage(args: UsageArgs, ctx: CallContext) -> Result<Map<String, Valu
     let mut result = Map::new();
     if args.wants(Include::Quota) {
         let opts = if args.refresh { with_query([("refresh", "1")]) } else { DaemonRequestOptions::default() };
-        let usage: UsageResponse = expect_ok(api.request(DaemonMethod::Get, "/api/usage", opts).await?)?;
+        let mut usage = api.request(DaemonMethod::Get, "/api/usage", opts).await?;
+        tolerate_rows::<AgentUsage>(usage.body.get_mut("agents"));
+        let usage: UsageResponse = expect_ok(usage)?;
         let mut res = api.request(DaemonMethod::Get, "/api/agent-accounts", DaemonRequestOptions::default()).await?;
+        tolerate_rows::<AgentAccount>(res.body.get_mut("accounts"));
         let accounts: Vec<AgentAccount> = match res.body.get_mut("accounts").map(Value::take) {
             Some(accounts) if res.status < 400 && !accounts.is_null() => json::from_value(accounts)?,
             _ => vec![],
@@ -98,7 +104,9 @@ async fn run_usage(args: UsageArgs, ctx: CallContext) -> Result<Map<String, Valu
         spread(&mut result, object_of(&view));
     }
     if args.wants(Include::Cost) {
-        let tokens: UsageTokensResponse = expect_ok(api.request(DaemonMethod::Get, "/api/usage/tokens", DaemonRequestOptions::default()).await?)?;
+        let mut tokens = api.request(DaemonMethod::Get, "/api/usage/tokens", DaemonRequestOptions::default()).await?;
+        tolerate_rows::<UsageTokenRow>(tokens.body.get_mut("rows"));
+        let tokens: UsageTokensResponse = expect_ok(tokens)?;
         // Grok and OpenCode have no transcript the Cost tab scans: their reported cost from Orquester's own chats (labelled so).
         let chats = join_all(CHAT_AGENTS.iter().map(|agent| chat_cost(api, agent))).await;
         set(&mut result, "cost", cost_view(&tokens, CostViewOptions { days: args.days, bucket: args.bucket, now: ctx.now() }, &chats));

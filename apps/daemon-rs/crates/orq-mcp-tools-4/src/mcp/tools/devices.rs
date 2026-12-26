@@ -179,7 +179,7 @@ fn host_view(host: &DeviceHostSummary) -> Map<String, Value> {
     }
     set(&mut view, "owner", host_owner(host));
     set(&mut view, "platforms", &host.platforms);
-    set(&mut view, "status", &host.status);
+    set(&mut view, "status", host.status);
     if let Some(detail) = json::non_empty(host.status_detail.as_deref()) {
         set(&mut view, "detail", detail);
     }

@@ -227,7 +227,7 @@ fn bullets(items: &[WorkflowGuideItem]) -> String {
 }
 
 fn recipes() -> String {
-    WORKFLOW_RECIPES.iter().map(|recipe| render_workflow_recipe(recipe, recipe_mcp_notes(&recipe.id))).collect::<Vec<_>>().join("\n")
+    WORKFLOW_RECIPES.iter().map(|recipe| render_workflow_recipe(recipe, recipe_mcp_notes(recipe.id))).collect::<Vec<_>>().join("\n")
 }
 
 /// The authoring guide, whole.

@@ -2,7 +2,7 @@
 //!
 //! Catalog family module `catalog` (Discovery: list_projects, list_agents, list_conversations) (unified MCP design
 //! 2026-10-15 §4 rows 1–3, §4.1, §5.5).
-use super::{named_or_own_project, object, object_of, set, spread, tool_error, with_query};
+use super::{named_or_own_project, object, object_of, set, spread, tolerate_rows, tool_error, with_query};
 use futures::future::join_all;
 use futures::try_join;
 use orq_api_5::api_pkg::{
@@ -38,7 +38,10 @@ use zod::z;
 /// failing the whole list (fail-soft, as `/api/agents/conversations` is by design).
 async fn read_workspace(api: &dyn DaemonApi, workspace: &str) -> std::result::Result<Vec<ProjectSummary>, String> {
     let path = format!("/api/workspaces/{}/projects", encode_uri_component(workspace));
-    let read = api.request(DaemonMethod::Get, &path, DaemonRequestOptions::default()).await.and_then(expect_ok);
+    let read = api.request(DaemonMethod::Get, &path, DaemonRequestOptions::default()).await.and_then(|mut res| {
+        tolerate_rows::<ProjectSummary>(Some(&mut res.body));
+        expect_ok(res)
+    });
     read.map_err(|error| {
         let cause = match error.downcast_ref::<ToolError>() {
             Some(error) => format!("{}: {}", error.code, error.message),
@@ -133,8 +136,11 @@ fn compare_rows(a: &ProjectRow, b: &ProjectRow) -> Ordering {
 async fn run_projects(args: ProjectsArgs, ctx: CallContext) -> Result<Map<String, Value>> {
     let (api, caller) = (&*ctx.api, &ctx.caller);
     let get = |path: &'static str| api.request(DaemonMethod::Get, path, DaemonRequestOptions::default());
-    let (workspaces, recent, sessions, accounts) =
+    let (mut workspaces, mut recent, sessions, mut accounts) =
         try_join!(get("/api/workspaces"), get("/api/projects/recent"), list_sessions(api, None), get("/api/accounts"))?;
+    tolerate_rows::<WorkspaceSummary>(Some(&mut workspaces.body));
+    tolerate_rows::<RecentProjectSummary>(Some(&mut recent.body));
+    tolerate_rows::<AccountSummary>(Some(&mut accounts.body));
     let workspaces: Vec<WorkspaceSummary> = expect_ok(workspaces)?;
     // Recency only orders the list: without it the list is alphabetical, not a failure.
     let recent: Vec<RecentProjectSummary> = if recent.status < 400 { json::from_value(recent.body)? } else { vec![] };
@@ -471,7 +477,7 @@ struct ConversationsArgs {
 
 async fn run_conversations(args: ConversationsArgs, ctx: CallContext) -> Result<Map<String, Value>> {
     let project = named_or_own_project(args.project.as_deref(), &ctx).await?;
-    let (registry, conversations) = try_join!(
+    let (registry, mut conversations) = try_join!(
         ctx.api.request(DaemonMethod::Get, "/api/registry", DaemonRequestOptions::default()),
         ctx.api.request(DaemonMethod::Get, "/api/agents/conversations", with_query([("path", &project.path)])),
     )?;
@@ -486,6 +492,7 @@ async fn run_conversations(args: ConversationsArgs, ctx: CallContext) -> Result<
         json::non_empty(json::get_str(entry, &["chat", "adapter"])).is_some() && json::get(entry, &["enabled"]) == Some(&Value::Bool(true))
     };
     let launchable: HashSet<&str> = entries.iter().filter(launchable).filter_map(|entry| json::get_str(entry, &["id"])).collect();
+    tolerate_rows::<AgentConversationSummary>(conversations.body.get_mut("conversations"));
     let res: AgentConversationsResponse = expect_ok(conversations)?;
     let row = |conversation: &AgentConversationSummary| {
         let agent = &conversation.agent_ref_id;
