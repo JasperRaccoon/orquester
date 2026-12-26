@@ -37,10 +37,10 @@ const MIN_REQUESTS: i64 = 500;
 /// 1h must beat (or lose to) 5m by more than this to change the choice.
 const MARGIN_PCT: f64 = 5.0;
 
-// Cache prices in hundredths of the base input price, so the sums stay integers.
-const WRITE_5M: i64 = 125;
-const WRITE_1H: i64 = 200;
-const READ: i64 = 10;
+// Cache prices in hundredths of the base input price, so the sums stay whole numbers.
+const WRITE_5M: f64 = 125.0;
+const WRITE_1H: f64 = 200.0;
+const READ: f64 = 10.0;
 
 /// What [`estimate_subagent_cache_costs`] answers, in base-input-token units.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -58,28 +58,30 @@ pub fn estimate_subagent_cache_costs(requests: &[SubagentRequest]) -> SubagentCa
     for request in requests {
         by_sub.entry(&request.sub).or_default().push(request);
     }
-    let (mut cost5m, mut cost1h) = (0, 0);
+    // JS numbers: the counts come from transcripts, and a corrupt one must not overflow.
+    let (mut cost5m, mut cost1h) = (0.0, 0.0);
     for list in by_sub.values_mut() {
         list.sort_by_key(|request| request.ts);
         // A subagent's lifetime is fixed when its session launches.
-        let (mut written, mut written1h) = (0, 0);
+        let (mut written, mut written1h) = (0.0, 0.0);
         for r in &*list {
-            written += r.cache_write;
-            written1h += r.cache_write.min(r.cache_write1h);
+            written += r.cache_write as f64;
+            written1h += r.cache_write.min(r.cache_write1h) as f64;
         }
-        let ran1h = written1h * 2 > written;
+        let ran1h = written1h * 2.0 > written;
         // What other sessions keep warm for it (system prompt, tools): all a subagent on 5m still reads after its own prefix
         // expired.
-        let shared = list.first().map_or(0, |first| first.cache_read);
+        let shared = list.first().map_or(0.0, |first| first.cache_read as f64);
         let mut prev: Option<&SubagentRequest> = None;
         for r in &*list {
-            let total = r.cache_write + r.cache_read;
-            let (mut read5m, mut read1h) = (r.cache_read, r.cache_read);
+            let read = r.cache_read as f64;
+            let total = r.cache_write as f64 + read;
+            let (mut read5m, mut read1h) = (read, read);
             if let Some(prev) = prev.filter(|prev| (5 * MINUTE_MS..60 * MINUTE_MS).contains(&(r.ts - prev.ts))) {
                 if ran1h {
-                    read5m = r.cache_read.min(shared);
+                    read5m = read.min(shared);
                 } else {
-                    read1h = r.cache_read.max((prev.cache_write + prev.cache_read).min(total));
+                    read1h = read.max((prev.cache_write as f64 + prev.cache_read as f64).min(total));
                 }
             }
             cost5m += WRITE_5M * (total - read5m) + READ * read5m;
@@ -87,7 +89,7 @@ pub fn estimate_subagent_cache_costs(requests: &[SubagentRequest]) -> SubagentCa
             prev = Some(r);
         }
     }
-    SubagentCacheCosts { requests: requests.len() as i64, cost5m: cost5m as f64 / 100.0, cost1h: cost1h as f64 / 100.0 }
+    SubagentCacheCosts { requests: requests.len() as i64, cost5m: cost5m / 100.0, cost1h: cost1h / 100.0 }
 }
 
 /// What [`decide_subagent_cache_ttl`] picked.

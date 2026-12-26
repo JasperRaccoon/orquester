@@ -214,6 +214,8 @@ impl UsagePricingStore {
         let file = self.file.borrow().clone();
         let mut overrides: IndexMap<String, Option<UsageModelRatesConfig>> = IndexMap::new();
         let mut aliases: IndexMap<String, Option<String>> = IndexMap::new();
+        // The rates each edit left out and its entry keeps.
+        let mut kept: IndexMap<String, Vec<&str>> = IndexMap::new();
         if let Some(edits) = patch.get("overrides") {
             let Some(edits) = edits.as_object() else {
                 return Err(invalid("overrides must be an object."));
@@ -225,7 +227,9 @@ impl UsagePricingStore {
                 } else {
                     // Another spelling of the same id earlier in this patch counts as saved.
                     let saved = overrides.get(&model).map_or_else(|| file.overrides.get(&model), Option::as_ref);
-                    Some(override_rates(&model, value, saved)?)
+                    let rates = override_rates(&model, value, saved)?;
+                    kept.insert(model.clone(), ["input", "output"].into_iter().filter(|field| value.get(field).is_none()).collect());
+                    Some(rates)
                 };
                 overrides.insert(model, next);
             }
@@ -250,9 +254,19 @@ impl UsagePricingStore {
                 aliases.insert(model, Some(target));
             }
         }
-        let next = patch_usage_pricing_file(&file, &UsagePricingPatch { overrides: Some(overrides), aliases: Some(aliases) });
+        let mut next = patch_usage_pricing_file(&file, &UsagePricingPatch { overrides: Some(overrides), aliases: Some(aliases) });
         if aliases_have_cycle(&next.aliases) {
             return Err(invalid("Mappings can't form a cycle."));
+        }
+        // As TS writes an entry: the rates the edit gave, then the kept ones.
+        for (model, fields) in &kept {
+            if let Some(Value::Object(entry)) = next.raw.overrides.get_mut(model) {
+                for field in fields {
+                    if let Some(rate) = json::delete(entry, field) {
+                        entry.insert((*field).to_owned(), rate);
+                    }
+                }
+            }
         }
         write_file_atomic(&self.opts.path, &format!("{}\n", json::stringify_pretty(&serialize_usage_pricing_file(&next), 2)), 0o600, false, Default::default()).await?;
         self.file.replace(next);

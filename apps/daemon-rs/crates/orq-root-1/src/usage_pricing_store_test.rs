@@ -101,3 +101,15 @@ async fn an_invalid_patch_changes_nothing() {
     assert_eq!(sync::read_file_to_string(&path).unwrap(), before);
     assert_installed(json!({}), json!({ "a": "b" }));
 }
+
+/// Not in TS: the bytes TS writes. An edit's own rates come first, then the `input` and `output` it kept.
+#[rt::test]
+async fn an_edit_is_written_as_ts_writes_it() {
+    let Fixture { dir: _dir, path, prices } = store(Some(r#"{"overrides":{"m":{"input":2,"output":8},"z":{"tier":1}},"later":1}"#)).await;
+    prices.update(json!({ "overrides": { "m": { "output": 9, "cacheRead": 0.5 } } })).await.unwrap();
+    let written = |path: &str| json::stringify(&json::parse(&sync::read_file_to_string(path).unwrap()).unwrap());
+    assert_eq!(written(&path), r#"{"later":1,"version":1,"overrides":{"z":{"tier":1},"m":{"output":9,"cacheRead":0.5,"input":2}},"aliases":{}}"#);
+    // Two spellings of one id: the later one stands on the earlier one.
+    prices.update(json!({ "overrides": { " m ": { "input": 1, "output": 1 }, "m": { "cacheWrite5m": 3 } } })).await.unwrap();
+    assert_eq!(written(&path), r#"{"later":1,"version":1,"overrides":{"z":{"tier":1},"m":{"cacheWrite5m":3,"input":1,"output":1}},"aliases":{}}"#);
+}

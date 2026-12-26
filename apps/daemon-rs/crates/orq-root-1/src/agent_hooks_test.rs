@@ -292,3 +292,33 @@ async fn prepared_grok_hooks_are_the_installed_ones() {
     assert!(deep_equal(&json::parse(&prepared).unwrap(), &read_json(&s.join("h/.grok/hooks/orquester.json"))));
     assert_eq!(prepared, text(&s.join("h/.grok/hooks/orquester.json")));
 }
+
+/// Not in TS: launches of the same target share one install, a failed one is logged and not fatal, and the next launch retries.
+#[rt::test]
+async fn concurrent_launches_share_one_install() {
+    #[derive(Default)]
+    struct Lines(RefCell<Vec<String>>);
+    impl Logger for Lines {
+        fn error(&self, line: &str) {
+            self.0.borrow_mut().push(line.to_owned());
+        }
+    }
+    let s = scratch();
+    let settings_path = s.write("h/.claude/settings.json", "{bad");
+    let lines = Rc::new(Lines::default());
+    let hooks = AgentHooks::new(s.join("d"), s.join("h"), Some(lines.clone()));
+
+    let launches = [hooks.ensure_for_entry("claude", &Env::new()), hooks.ensure_for_entry("claude", &Env::new())];
+    for launch in launches {
+        launch.await;
+    }
+
+    assert_eq!(text(&settings_path), "{bad");
+    assert_eq!(lines.0.borrow().len(), 1);
+    let expected = format!("agent-hooks: install failed for claude ({}) SyntaxError: Expected property name or '}}' in JSON at position 1", s.join("h/.claude"));
+    assert!(lines.0.borrow()[0].starts_with(&expected), "{}", lines.0.borrow()[0]);
+
+    s.write("h/.claude/settings.json", "{}");
+    hooks.ensure_for_entry("claude", &Env::new()).await;
+    assert!(has_groups(&read_json(&settings_path), "Stop"));
+}

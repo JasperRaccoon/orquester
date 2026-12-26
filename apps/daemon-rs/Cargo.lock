@@ -2788,6 +2788,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "fastify",
+ "futures",
  "indexmap",
  "mcp-sdk",
  "orq-adapters-2",

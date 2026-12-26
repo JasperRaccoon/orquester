@@ -64,6 +64,13 @@ fn a_1h_subagent_would_have_rewritten_its_prefix_at_5m() {
     assert_eq!(costs, SubagentCacheCosts { requests: 2, cost5m: 125_500.0 + 126_750.0, cost1h: 213_000.0 });
 }
 
+/// Not in TS: counts no transcript should hold are summed as JS sums them, not overflowed.
+#[test]
+fn huge_counts_do_not_overflow() {
+    let costs = estimate_subagent_cache_costs(&[req("a", NOW, i64::MAX, i64::MAX, 0), req("a", NOW + 10 * MIN, i64::MAX, 0, 0)]);
+    assert_eq!(costs, SubagentCacheCosts { requests: 2, cost5m: 23_980_767_295_822_418_000.0, cost1h: 20_291_418_481_080_510_000.0 });
+}
+
 /// auto picks 1h when it would have been more than 5% cheaper
 #[test]
 fn auto_picks_1h_when_cheaper() {

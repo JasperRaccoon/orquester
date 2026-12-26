@@ -305,19 +305,19 @@ pub struct PricedSlice {
 /// Price token sums of one model (after aliasing) at one speed tier; `None` when it has no price.
 pub fn price_slice(model: &str, speed: UsageSpeed, tokens: &SliceTokens) -> Option<PricedSlice> {
     let ModelRates { rates: r, source } = rates_for(model, speed)?;
-    let per = |n: i64, rate: f64| (n as f64 / 1_000_000.0) * rate;
-    let write1h = tokens.cache_write.min(tokens.cache_write1h);
-    let write5m = tokens.cache_write - write1h;
+    let per = |n: f64, rate: f64| (n / 1_000_000.0) * rate;
+    let write1h = tokens.cache_write.min(tokens.cache_write1h) as f64;
+    let write5m = tokens.cache_write as f64 - write1h;
     let parts = UsageCostParts {
-        input: per(tokens.input, r.input),
-        cache_read: per(tokens.cache_read, r.cache_read),
+        input: per(tokens.input as f64, r.input),
+        cache_read: per(tokens.cache_read as f64, r.cache_read),
         cache_write: per(write5m, r.cache_write5m) + per(write1h, r.cache_write1h),
-        output: per(tokens.output, r.output),
+        output: per(tokens.output as f64, r.output),
     };
     Some(PricedSlice {
         cost_usd: parts.input + parts.cache_read + parts.cache_write + parts.output,
         parts,
-        cache_savings_usd: per(tokens.cache_read, num::max(0.0, r.input - r.cache_read)),
+        cache_savings_usd: per(tokens.cache_read as f64, num::max(0.0, r.input - r.cache_read)),
         rate_source: source,
     })
 }
