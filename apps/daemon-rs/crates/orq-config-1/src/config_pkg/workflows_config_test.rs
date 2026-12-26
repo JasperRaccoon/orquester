@@ -206,3 +206,108 @@ fn a_file_mixing_old_and_new_records() {
     assert_eq!(loaded.edges[1].r#loop.as_ref().unwrap().session, WorkflowLoopSessionMode::Continue);
     assert_eq!(loaded.nodes[2].node_type(), WorkflowNodeType::Gate);
 }
+
+// Not in the TS suite.
+
+/// Every block type with every field, unknown keys at each level: a rewrite has the same text, key order included (the text
+/// is the TS build's own output for this record).
+const FULL_RECORD: &str = r##"{"id":"wf","name":"Full","description":"d","enabled":true,"revision":7,"project":{"kind":"temp","workspace":"acme","source":{"kind":"clone","url":"u","ref":"main","x":1},"x":null},"settings":{"overlap":"queue","maxConcurrent":3,"timezone":"Europe/Madrid","runTimeoutMinutes":0.5,"notify":{"onFailure":false,"onSuccess":true,"x":1},"keepFailedTempDays":0,"x":null},"nodes":[{"id":"n1","name":"A","position":{"x":-1.5,"y":2,"z":3},"disabled":false,"notes":"n","retry":{"maxTries":2,"delaySeconds":0.5,"x":1},"timeoutMinutes":1.5,"projectOverride":"/p","type":"trigger.manual","config":{"inputExample":"{}","inputs":[{"name":"a","type":"number","values":[],"required":false,"default":1.5,"description":"","multiline":false,"x":1}],"x":1},"x":null},{"id":"n2","name":"A","position":{"x":0,"y":0},"type":"trigger.schedule","config":{"preset":{"kind":"hours","every":2,"atMinute":5,"x":1},"cron":"5 */2 * * *","x":1}},{"id":"n3","name":"A","position":{"x":0,"y":0},"type":"trigger.schedule","config":{"preset":{"kind":"weekly","days":[1,0],"time":"09:30","x":1},"cron":"c"}},{"id":"n4","name":"A","position":{"x":0,"y":0},"type":"trigger.git","config":{"repo":{"kind":"url","url":"u","accountId":"a","x":1},"event":{"kind":"pull_request","actions":["merged","opened"],"baseBranches":["main"],"x":1},"x":1}},{"id":"n5","name":"A","position":{"x":0,"y":0},"type":"agent","config":{"prompt":{"kind":"saved","promptId":"p","append":"a","x":1},"session":{"kind":"continue","fromNode":"B","x":1},"profileId":"p","chain":[{"agent":"claude","model":"m","options":[{"id":"effort","value":"high","x":1},{"id":"fast","value":true}],"accounts":{"strategy":"fixed","accounts":["a"],"includeSystem":true,"maxSessionPct":80,"maxWeeklyPct":90.5,"scoped":[{"label":"Fable","maxPct":50,"onlyForModels":["m"],"x":1}],"soonestResetWindow":"session","leastUsedMetric":"weekly","unknownUsage":"exclude","x":1},"x":1}],"autonomyNote":false,"whenOnlyWatchLoopsRemain":"wait","whenAllBurnt":{"kind":"wait-for-reset","maxWaitHours":1.5,"x":1},"maxMinutes":10,"outcomes":[{"id":"ok","label":"OK","description":"d","x":1}],"outputs":[{"name":"o","type":"json","values":["v"],"required":false,"description":"d","x":1}],"x":1}},{"id":"n6","name":"A","position":{"x":0,"y":0},"type":"code","config":{"source":"s","timeoutMinutes":2,"memoryMb":64,"x":1}},{"id":"n7","name":"A","position":{"x":0,"y":0},"type":"shell","config":{"script":"s","shell":"sh","env":[{"name":"n","value":"v","x":1}],"timeoutMinutes":2,"x":1}},{"id":"n8","name":"A","position":{"x":0,"y":0},"type":"http","config":{"method":"PATCH","url":"u","headers":[{"name":"n","value":"v"}],"query":[],"body":{"kind":"text","value":"v","contentType":"c","x":1},"timeoutSeconds":2,"successStatuses":[200,404],"followRedirects":false,"x":1}},{"id":"n9","name":"A","position":{"x":0,"y":0},"type":"if","config":{"combine":"any","rules":[{"left":"l","op":"isNotEmpty","right":"r","x":1}],"x":1}},{"id":"n10","name":"A","position":{"x":0,"y":0},"type":"switch","config":{"cases":[{"label":"l","combine":"any","rules":[{"left":"l","op":"gte"}],"x":1}],"fallback":false,"x":1}},{"id":"n11","name":"A","position":{"x":0,"y":0},"type":"merge","config":{"mode":"first","x":1}},{"id":"n12","name":"A","position":{"x":0,"y":0},"type":"stop","config":{"as":"failure","message":"m","value":"v","x":1}},{"id":"n13","name":"A","position":{"x":0,"y":0},"type":"wait","config":{"kind":"until","time":"23:59","timezone":"UTC","x":1}},{"id":"n14","name":"A","position":{"x":0,"y":0},"type":"gate","config":{"question":"q","details":"d","choices":[{"id":"a","label":"A","color":"primary","comment":"required","x":1}],"decider":{"kind":"agent","prompt":{"kind":"text","text":"t","x":1},"chain":[{"agent":"codex","model":"m","accounts":{"strategy":"least-used","includeSystem":false,"soonestResetWindow":"weekly","leastUsedMetric":"max","unknownUsage":"last"}}],"profileId":"p","maxMinutes":5,"x":1},"timeout":{"minutes":0.5,"then":{"kind":"fail","x":1},"x":1},"x":1}},{"id":"n15","name":"A","position":{"x":0,"y":0},"type":"workflow","config":{"workflowId":"w","input":"i","x":1}},{"id":"n16","name":"A","position":{"x":0,"y":0},"type":"note","config":{"text":"","color":"neutral","x":1}}],"edges":[{"id":"e","source":"n1","sourceHandle":"case:3","target":"n2","loop":{"maxLoops":20,"session":"new","x":1},"x":null}],"pinned":{"3":null,"n1":{"b":1,"a":2}},"createdAt":"2026-10-18T00:00:00.000Z","updatedAt":"2026-10-18T00:00:00+02:00","9":"index keys come last here","zNew":null}"##;
+
+#[test]
+fn a_full_record_is_written_back_word_for_word() {
+    // JS puts an index-like key first, whatever its place in the text.
+    let text = FULL_RECORD.replacen(r#","9":"index keys come last here""#, "", 1);
+    let expected = format!(r#"{{"9":"index keys come last here",{}"#, &text[1..]);
+    let raw = json::parse(&format!(r#"{{"zzz":{{"b":1,"a":2}},"workflows":[{FULL_RECORD}],"version":1}}"#)).unwrap();
+    let file = parse_workflows_file(&raw).unwrap();
+    assert_eq!((file.workflows.len(), file.rejected.len()), (1, 0));
+    assert_eq!(json::stringify(&file.workflows[0]), expected);
+    assert_eq!(json::stringify(&file.extra), r#"{"zzz":{"b":1,"a":2}}"#);
+}
+
+/// A definition frozen in a run by an older build is only cast in TS: a field the schema has a default for may be missing.
+#[test]
+fn a_cast_record_reads_without_the_fields_that_have_defaults() {
+    let gate_config = json!({ "question": "q", "choices": [{ "id": "a", "label": "A" }], "decider": { "kind": "launcher" } });
+    let node = |r#type: &str, config: Value| with(agent_node(config), json!({ "type": r#type }));
+    let bare = record(json!([
+        node("agent", base()),
+        node("trigger.schedule", json!({ "preset": { "kind": "hours", "every": 1 }, "cron": "c" })),
+        node("trigger.git", json!({ "repo": { "kind": "project" }, "event": { "kind": "push" } })),
+        node("trigger.git", json!({ "repo": { "kind": "project" }, "event": { "kind": "release" } })),
+        node("shell", json!({ "script": "s" })),
+        node("http", json!({ "url": "u" })),
+        node("if", json!({ "rules": [{ "left": "l", "op": "exists" }] })),
+        node("switch", json!({ "cases": [{ "label": "l", "rules": [{ "left": "l", "op": "exists" }] }] })),
+        node("merge", json!({})),
+        node("stop", json!({})),
+        node("gate", gate_config),
+        node("note", json!({})),
+    ]));
+    let edge = json!({ "id": "e", "source": "a", "sourceHandle": "success", "target": "b", "loop": { "maxLoops": 2 } });
+    let bare = with(bare, json!({ "edges": [edge] }));
+    let parsed: WorkflowRecord = WORKFLOW_RECORD_SCHEMA.parse_as(&bare).unwrap();
+    assert_eq!(json::from_value::<WorkflowRecord>(bare).unwrap(), parsed);
+    let mut head = record(json!([]));
+    head.as_object_mut().unwrap().remove("nodes");
+    assert_eq!(json::from_ref::<WorkflowRecord>(&head).unwrap(), WORKFLOW_RECORD_SCHEMA.parse_as(&head).unwrap());
+}
+
+/// readAccountPolicy: what does not parse reads as absent, item by item; unknown keys are kept.
+#[test]
+fn an_account_policy_is_read_field_by_field() {
+    let read = |value: Value| read_account_policy(Some(&value)).map(|policy| json::stringify(&policy));
+    let defaults = r#""soonestResetWindow":"weekly","leastUsedMetric":"max","unknownUsage":"last""#;
+    assert_eq!(
+        read(json!({
+            "later": [1], "strategy": "cheapest", "accounts": ["a", "", 3, "b"], "includeSystem": true, "maxSessionPct": 101, "maxWeeklyPct": 0,
+            "scoped": [{ "label": "", "maxPct": 1 }, { "label": "Fable", "maxPct": 50, "x": 1 }, null]
+        })),
+        Some(format!(
+            r#"{{"strategy":"least-used","accounts":["a","b"],"includeSystem":true,"maxWeeklyPct":0,"scoped":[{{"label":"Fable","maxPct":50,"x":1}}],{defaults},"later":[1]}}"#
+        ))
+    );
+    assert_eq!(read(json!({ "accounts": "a", "scoped": null })), Some(format!(r#"{{"strategy":"least-used","includeSystem":false,{defaults}}}"#)));
+    assert_eq!(read(json!([])), None);
+    assert_eq!(read_account_policy(None), None);
+}
+
+/// workflow-state.json: entries that do not parse are dropped, the rest keep their nulls and unknown keys.
+#[test]
+fn the_state_file_drops_only_bad_entries() {
+    let cursor = r#"{"cron":"c","timezone":"UTC","nextRunAt":null,"lastFiredAt":null,"x":1}"#;
+    let git = r#"{"repoKey":"r","eventKey":"e","baselined":false,"seen":{},"fired":[],"lastPollAt":null,"lastError":null,"failures":0,"x":1}"#;
+    let raw = json::parse(&format!(
+        r#"{{"version":9,"x":1,"schedules":{{"a:b":{cursor},"bad":{{"cron":"c","timezone":"UTC"}}}},"git":{{"g":{{"x":1,"eventKey":"e","repoKey":"r"}}}},"cooldowns":[1],"etags":{{"u":{{"etag":"e","x":1}},"v":{{"body":null,"etag":"f"}},"w":{{}}}}}}"#
+    ));
+    assert_eq!(
+        json::stringify(&parse_workflow_state_file(&raw.unwrap())),
+        format!(r#"{{"version":1,"schedules":{{"a:b":{cursor}}},"git":{{"g":{git}}},"cooldowns":{{}},"etags":{{"u":{{"etag":"e"}},"v":{{"etag":"f","body":null}}}}}}"#)
+    );
+    assert_eq!(parse_workflow_state_file(&json!([])), create_default_workflow_state_file());
+}
+
+/// workflow-secrets.json: what this build cannot read is written back verbatim, under the accepted entries.
+#[test]
+fn the_secrets_file_keeps_what_it_cannot_read() {
+    let entry = json!({ "value": "v", "updatedAt": STAMP, "x": 1 });
+    let raw = json!({
+        "newer": [1],
+        "workflows": { "w": { "lower": 1, "OK": entry }, "empty": {}, "odd": 5, "": { "A": entry }, "aside": { "A": null } },
+        "global": { "bad name": entry, "GOOD": entry, "NO_DATE": { "value": "v" } }
+    });
+    let file = parse_workflow_secrets_file(&raw).unwrap();
+    assert_eq!(file.global.keys().collect::<Vec<_>>(), ["GOOD"]);
+    assert_eq!(file.workflows.keys().collect::<Vec<_>>(), ["w"]);
+    let e = json::stringify(&entry);
+    assert_eq!(
+        json::stringify(&serialize_workflow_secrets_file(&file)),
+        format!(
+            r#"{{"newer":[1],"version":1,"global":{{"bad name":{e},"NO_DATE":{{"value":"v"}},"GOOD":{e}}},"workflows":{{"w":{{"lower":1,"OK":{e}}},"odd":5,"":{{"A":{e}}},"aside":{{"A":null}}}}}}"#
+        )
+    );
+    for bad in [json!(null), json!([]), json!({ "version": 2 }), json!({ "global": null }), json!({ "workflows": [] })] {
+        assert_eq!(parse_workflow_secrets_file(&bad).unwrap_err().message(), "Not a version-1 workflow secrets file", "{bad}");
+    }
+    assert!(parse_workflow_secrets_file(&json!({})).is_ok());
+}

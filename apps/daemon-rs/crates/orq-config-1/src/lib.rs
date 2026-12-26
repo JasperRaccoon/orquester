@@ -7,4 +7,7 @@ pub mod config_pkg {
     pub mod secret_files;
     pub mod session_profiles;
     pub mod workflows;
+
+    #[cfg(test)]
+    mod rewrite_test;
 }

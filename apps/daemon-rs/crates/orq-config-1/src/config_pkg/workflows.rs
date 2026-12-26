@@ -129,7 +129,9 @@ pub const GIT_PR_ACTIONS: &[GitPullRequestAction] = GitPullRequestAction::ALL;
 
 rt::string_enum! {
     /// An HTTP block's method.
+    #[derive(Default)]
     pub enum HttpMethod {
+        #[default]
         Get = "GET",
         Post = "POST",
         Put = "PUT",
@@ -177,7 +179,9 @@ pub const WORKFLOW_GATE_CHOICE_COLORS: &[WorkflowGateChoiceColor] = WorkflowGate
 
 rt::string_enum! {
     /// Whether a gate's choice asks for a comment.
+    #[derive(Default)]
     pub enum WorkflowGateCommentMode {
+        #[default]
         None = "none",
         Optional = "optional",
         Required = "required",
@@ -187,7 +191,9 @@ pub const WORKFLOW_GATE_COMMENT_MODES: &[WorkflowGateCommentMode] = WorkflowGate
 
 rt::string_enum! {
     /// A note's color.
+    #[derive(Default)]
     pub enum NoteColor {
+        #[default]
         Yellow = "yellow",
         Blue = "blue",
         Green = "green",
@@ -200,7 +206,9 @@ pub const NOTE_COLORS: &[NoteColor] = NoteColor::ALL;
 
 rt::string_enum! {
     /// What a loop edge does with the chats of the agent blocks it runs again.
+    #[derive(Default)]
     pub enum WorkflowLoopSessionMode {
+        #[default]
         Continue = "continue",
         New = "new",
     }
@@ -243,35 +251,45 @@ rt::string_enum! {
 }
 rt::string_enum! {
     /// What an agent block does when only watch loops of its chat remain.
+    #[derive(Default)]
     pub enum AgentWatchLoopsPolicy {
+        #[default]
         Finish = "finish",
         Wait = "wait",
     }
 }
 rt::string_enum! {
     /// A shell block's shell.
+    #[derive(Default)]
     pub enum ShellKind {
+        #[default]
         Bash = "bash",
         Sh = "sh",
     }
 }
 rt::string_enum! {
     /// How a list of rules is combined.
+    #[derive(Default)]
     pub enum WorkflowCombine {
+        #[default]
         All = "all",
         Any = "any",
     }
 }
 rt::string_enum! {
     /// When a merge block goes on.
+    #[derive(Default)]
     pub enum MergeMode {
+        #[default]
         All = "all",
         First = "first",
     }
 }
 rt::string_enum! {
     /// How a stop block ends the run.
+    #[derive(Default)]
     pub enum StopAs {
+        #[default]
         Success = "success",
         Failure = "failure",
     }
@@ -707,6 +725,19 @@ zod::schema! {
     ]);
 }
 
+// The types. A field the schema has a default for also has it here: TS casts a definition frozen in `run.json` or answered by
+// a route unparsed, so one written before such a field existed must still read.
+
+fn yes() -> bool {
+    true
+}
+fn agent_max_minutes() -> i64 {
+    240
+}
+fn gate_agent_phase_minutes() -> i64 {
+    WORKFLOW_GATE_AGENT_PHASE_DEFAULT_MINUTES
+}
+
 // Triggers
 
 /// A name and its value (HTTP headers and query, a shell block's env).
@@ -744,7 +775,7 @@ pub enum SchedulePreset {
     Hours {
         #[serde(with = "rt::serde_ext::int")]
         every: i64,
-        #[serde(with = "rt::serde_ext::int")]
+        #[serde(default, with = "rt::serde_ext::int")]
         at_minute: i64,
         #[serde(flatten)]
         extra: Map,
@@ -852,6 +883,7 @@ pub enum GitRepoRef {
 pub enum GitTriggerEvent {
     /// Globs over branch names; [] = the repository's default branch.
     Push {
+        #[serde(default)]
         branches: Vec<String>,
         #[serde(flatten)]
         extra: Map,
@@ -864,6 +896,7 @@ pub enum GitTriggerEvent {
     },
     /// GitHub only (Bitbucket has no releases).
     Release {
+        #[serde(default)]
         include_prereleases: bool,
         #[serde(flatten)]
         extra: Map,
@@ -1113,16 +1146,20 @@ pub struct WorkflowOutputDecl {
 #[serde(rename_all = "camelCase")]
 pub struct AgentBlockConfig {
     pub prompt: AgentPrompt,
+    #[serde(default)]
     pub session: AgentSessionMode,
     /// The Agent Profile a NEW chat of this block launches with, by id; absent = Global. A run is unattended: a missing,
     /// deleted or failed profile fails the block, never Global. Ignored by `session.kind: "continue"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
     pub chain: Vec<AgentChainEntry>,
+    #[serde(default = "yes")]
     pub autonomy_note: bool,
+    #[serde(default)]
     pub when_only_watch_loops_remain: AgentWatchLoopsPolicy,
+    #[serde(default)]
     pub when_all_burnt: AgentWhenAllBurnt,
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default = "agent_max_minutes", with = "rt::serde_ext::int")]
     pub max_minutes: i64,
     /// Named outcomes: when declared the block's handles are `outcome:<id>` (declared order) plus `error`, no `success`, and
     /// the agent must report one with `report_step_result`.
@@ -1158,7 +1195,9 @@ pub struct CodeBlockConfig {
 pub struct ShellBlockConfig {
     /// `{{…}}` is refused here by validation: values reach the script only through `env`.
     pub script: String,
+    #[serde(default)]
     pub shell: ShellKind,
+    #[serde(default)]
     pub env: Vec<WorkflowKeyValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_minutes: Option<f64>,
@@ -1226,15 +1265,20 @@ impl<'de> Deserialize<'de> for HttpSuccessStatuses {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpBlockConfig {
+    #[serde(default)]
     pub method: HttpMethod,
     pub url: String,
+    #[serde(default)]
     pub headers: Vec<WorkflowKeyValue>,
+    #[serde(default)]
     pub query: Vec<WorkflowKeyValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<HttpBody>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_seconds: Option<f64>,
+    #[serde(default)]
     pub success_statuses: HttpSuccessStatuses,
+    #[serde(default = "yes")]
     pub follow_redirects: bool,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
@@ -1261,6 +1305,7 @@ pub struct WorkflowRule {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IfConfig {
+    #[serde(default)]
     pub combine: WorkflowCombine,
     pub rules: Vec<WorkflowRule>,
     /// Keys this build does not know, kept on a rewrite.
@@ -1273,6 +1318,7 @@ pub struct IfConfig {
 #[serde(rename_all = "camelCase")]
 pub struct SwitchCase {
     pub label: String,
+    #[serde(default)]
     pub combine: WorkflowCombine,
     pub rules: Vec<WorkflowRule>,
     /// Keys this build does not know, kept on a rewrite.
@@ -1286,6 +1332,7 @@ pub struct SwitchCase {
 pub struct SwitchConfig {
     pub cases: Vec<SwitchCase>,
     /// Adds the "default" output for no match.
+    #[serde(default = "yes")]
     pub fallback: bool,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
@@ -1296,6 +1343,7 @@ pub struct SwitchConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeConfig {
+    #[serde(default)]
     pub mode: MergeMode,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
@@ -1306,6 +1354,7 @@ pub struct MergeConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StopConfig {
+    #[serde(default)]
     pub r#as: StopAs,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -1345,6 +1394,7 @@ pub struct WorkflowGateChoice {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<WorkflowGateChoiceColor>,
+    #[serde(default)]
     pub comment: WorkflowGateCommentMode,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
@@ -1364,13 +1414,13 @@ pub enum WorkflowGateDecider {
         chain: Vec<AgentChainEntry>,
         #[serde(skip_serializing_if = "Option::is_none")]
         profile_id: Option<String>,
-        #[serde(with = "rt::serde_ext::int")]
+        #[serde(default = "gate_agent_phase_minutes", with = "rt::serde_ext::int")]
         max_minutes: i64,
         #[serde(flatten)]
         extra: Map,
     },
     Launcher {
-        #[serde(with = "rt::serde_ext::int")]
+        #[serde(default = "gate_agent_phase_minutes", with = "rt::serde_ext::int")]
         max_minutes: i64,
         #[serde(flatten)]
         extra: Map,
@@ -1445,7 +1495,9 @@ pub struct SubWorkflowConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteConfig {
+    #[serde(default)]
     pub text: String,
+    #[serde(default)]
     pub color: NoteColor,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
@@ -1629,6 +1681,7 @@ pub struct WorkflowEdgeLoop {
     #[serde(with = "rt::serde_ext::int")]
     pub max_loops: i64,
     /// Applies to every agent block the loop runs again.
+    #[serde(default)]
     pub session: WorkflowLoopSessionMode,
     /// Keys this build does not know, kept on a rewrite.
     #[serde(flatten)]
@@ -1742,12 +1795,16 @@ pub struct WorkflowRecord {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default)]
     pub enabled: bool,
-    #[serde(with = "rt::serde_ext::int")]
+    #[serde(default, with = "rt::serde_ext::int")]
     pub revision: i64,
     pub project: WorkflowProject,
+    #[serde(default)]
     pub settings: WorkflowSettings,
+    #[serde(default)]
     pub nodes: Vec<WorkflowNode>,
+    #[serde(default)]
     pub edges: Vec<WorkflowEdge>,
     /// Pinned outputs for test runs, by node id.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1854,8 +1911,9 @@ pub struct AccountCooldown {
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowEtag {
     pub etag: String,
-    #[serde(default)]
-    pub body: Value,
+    /// `unknown`: a present `null` is `Some(Value::Null)`.
+    #[serde(default, deserialize_with = "rt::serde_ext::present", skip_serializing_if = "Option::is_none")]
+    pub body: Option<Value>,
 }
 
 /// `workflow-state.json`, as read and as written.
