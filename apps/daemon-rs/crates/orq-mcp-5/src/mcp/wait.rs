@@ -87,7 +87,7 @@ fn needs_attention_at(activity: &SessionActivity) -> Option<&str> {
 }
 
 /// Ends the subscription with the wait, however it ends (`finally { off(); }`).
-struct Off(Subscription);
+pub struct Off(pub Subscription);
 impl Drop for Off {
     fn drop(&mut self) {
         self.0.off();
@@ -96,7 +96,7 @@ impl Drop for Off {
 
 /// Until `wake` settles, `ms` (cut to whole milliseconds, as Node's timers do) passes, or `signal` aborts from now on. Its timer and
 /// its abort listener end with it.
-async fn pause(ms: f64, signal: &AbortSignal, wake: Deferred<()>) {
+pub async fn pause(ms: f64, signal: &AbortSignal, wake: Deferred<()>) {
     struct End<'a>(&'a AbortSignal, u64, Timer);
     impl Drop for End<'_> {
         fn drop(&mut self) {
@@ -117,7 +117,7 @@ async fn pause(ms: f64, signal: &AbortSignal, wake: Deferred<()>) {
 
 /// `opts.timeoutMs` less the elapsed time, which is the larger of the caller's clock and the monotonic one: the timers are real, and
 /// a frozen `now` (the tools' test contexts) must never stop a timeout.
-fn remaining_from(timeout_ms: f64, now: &NowFn) -> impl Fn() -> f64 + use<> {
+pub fn remaining_from(timeout_ms: f64, now: &NowFn) -> impl Fn() -> f64 + use<> {
     let now = now.clone();
     let started_at = now();
     let started_mono = monotonic_ms();
