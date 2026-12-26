@@ -201,6 +201,8 @@ dependencies = [
  "rt",
  "serde",
  "serde_json",
+ "tokio",
+ "ws",
 ]
 
 [[package]]
@@ -4954,10 +4956,13 @@ dependencies = [
 name = "web-push-js"
 version = "0.0.0"
 dependencies = [
- "indexmap",
+ "idna",
  "rt",
+ "rustls",
  "serde",
  "serde_json",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
