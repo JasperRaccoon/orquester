@@ -2,7 +2,7 @@
 use orq_api_5::api_pkg::{RegistryKind, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentChatCommandName, CommandReceiptResponse, ThreadHeadQuery, ThreadHeadResponse, ThreadSnapshotPayload, agent_chat_command_path,
-    agent_chat_routes, parse_thread_goal, thread_head_query_params,
+    agent_chat_routes, thread_head_query_params,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
 use orq_mcp_1::mcp::errors::{ToolError, daemon_error, expect_ok};
@@ -12,8 +12,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::rc::Rc;
 
-/// A summary off the wire. TS only casts it, so a field that does not read is left out rather than losing the row, and a goal's
-/// `continuing` counts only when it is really `true`.
+/// A summary off the wire. TS only casts it, so a field that does not read is left out rather than losing the row.
 pub fn read_session(row: Value) -> Result<SessionSummary> {
     let error = match json::from_ref(&row) {
         Ok(session) => return Ok(session),
@@ -21,10 +20,7 @@ pub fn read_session(row: Value) -> Result<SessionSummary> {
     };
     let Value::Object(fields) = row else { return Err(error) };
     let mut readable = Map::new();
-    for (key, mut value) in fields {
-        if let Some(continuing) = value.as_object_mut().filter(|_| key == "goal").and_then(|goal| goal.get_mut("continuing")) {
-            *continuing = (*continuing == true).into();
-        }
+    for (key, value) in fields {
         let alone = Value::Object(Map::from_iter([(key.clone(), value.clone())]));
         if json::from_value::<SessionSummary>(alone).is_ok() {
             readable.insert(key, value);
@@ -64,12 +60,7 @@ pub async fn read_thread(api: &dyn DaemonApi, session_id: &str) -> Result<Thread
     if json::get_str(&body, &["kind"]) != Some("snapshot") {
         return Err(ToolError::new("INTERNAL", "Expected a thread snapshot.").into());
     }
-    let mut thread = body.get_mut("thread").map(Value::take).unwrap_or_default();
-    // Every reader takes the goal through `parse_thread_goal`: one that does not read is none, never an unreadable snapshot.
-    if let Some(goal) = thread.get_mut("goal") {
-        *goal = json::to_value(&parse_thread_goal(goal));
-    }
-    json::from_value(thread)
+    json::from_value(body.get_mut("thread").map(Value::take).unwrap_or_default())
 }
 
 /// The thread's head, for a reader that needs its status, its running or latest turns, its open requests, its goal, its modes or
