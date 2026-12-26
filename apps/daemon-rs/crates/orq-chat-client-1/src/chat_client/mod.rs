@@ -102,3 +102,7 @@ pub fn create_internal_daemon_api(opts: InternalDaemonApiOptions) -> Rc<InjectDa
         secret_runs: opts.secret_runs,
     })
 }
+
+#[cfg(test)]
+#[path = "mod_test.rs"]
+mod mod_test;

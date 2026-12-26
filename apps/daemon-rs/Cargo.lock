@@ -2221,6 +2221,7 @@ dependencies = [
 name = "orq-agent-host-orchestration-4"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "indexmap",
  "orq-adapters-1",
  "orq-agent-host-1",
