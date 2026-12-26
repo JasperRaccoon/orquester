@@ -3,7 +3,8 @@
 //! Claude names (as observed on Claude Code 2.1.285).
 use super::{
     Doc, claude_command_names_in, claude_installed_plugin_ids, claude_plugin_entry_ids, claude_plugin_name_of, claude_plugin_skill_name,
-    claude_project_entry_names, claude_project_mcp_servers, claude_skill_names_in, is_valid_claude_plugin_name,
+    claude_project_entry_names, claude_project_mcp_servers, claude_skill_names_in, is_valid_claude_plugin_name, mcp_servers_of,
+    read_json_object,
 };
 use rt::fs::sync;
 use rt::json::{Value, stringify};
@@ -142,4 +143,89 @@ async fn installed_plugin_ids_and_none_when_the_file_is_missing() {
     let installed = json!({ "version": 2, "plugins": { "a@mkt": [{ "scope": "user" }], "b@other": [] } });
     dir.write("plugins/installed_plugins.json", stringify(&installed));
     assert_eq!(claude_installed_plugin_ids(&dir).await, ["a@mkt", "b@other"]);
+}
+
+// Not in the TS suite: edge cases whose expected values are what `claude-names.ts` answers for the same input.
+
+/// a character outside the allowed set is one `-` per UTF-16 unit, and names are trimmed and checked by JS's idea of whitespace
+#[rt::test]
+async fn plugin_names_follow_js_strings() {
+    assert_eq!(claude_plugin_skill_name("p", "a😀é b", None), "p:a----b");
+    assert_eq!(claude_plugin_skill_name("p", "d", Some("\u{feff}p:\u{a0}")), "p:d");
+    assert_eq!(claude_plugin_skill_name("p", "d", Some("pq:x")), "p:pq-x");
+    for bad in ["a\u{a0}b", "a\u{feff}b", "a\u{7}b", "a\u{e0001}b"] {
+        assert!(!is_valid_claude_plugin_name(bad), "{bad:?}");
+    }
+    assert!(is_valid_claude_plugin_name("é😀"));
+}
+
+/// a manifest's null, object-valued, odd and escaping `commands` / `skills`
+#[rt::test]
+async fn plugin_ids_of_odd_manifests() {
+    let parent = root();
+    let dir = parent.join("pl");
+    parent.write("pl/SKILL.md", skill(Some("root-skill")));
+    parent.write("pl/commands/x.md", "x");
+    parent.write("pl/.md", "x");
+    parent.write("pl/B.md", "x");
+    parent.write("pl/a.md", "x");
+    parent.write("pl2/other.md", "x");
+    let ids = async |manifest: Value| claude_plugin_entry_ids(&dir, "p", Some(&doc(manifest))).await;
+    assert_eq!(ids(json!({ "commands": null, "skills": null })).await, [""; 0], "null is declared: no default directory");
+    assert_eq!(ids(json!({ "commands": { "z": 1, "2": 1, "1": {} } })).await, ["p:1", "p:2", "p:z", "p:root-skill"]);
+    assert_eq!(
+        ids(json!({ "commands": ["./.md", "", 3, "./a.md", "../pl2"], "skills": "." })).await,
+        ["p:", "p:a", "p:B", "p:commands:x", "p:SKILL", "p:root-skill"]
+    );
+    let trailing = format!("{dir}/");
+    let manifest = doc(json!({ "commands": "a.md" }));
+    assert_eq!(claude_plugin_entry_ids(&trailing, "p", Some(&manifest)).await, ["p:root-skill"], "no path is inside `<root>/` + `/`");
+}
+
+/// commands: ICU order, the depth limit, dot entries, dangling links
+#[rt::test]
+async fn command_names_order_depth_and_what_is_skipped() {
+    let dir = root();
+    for file in ["b", "B", "a", "_z", "10", "9", "é", "1/2/3/4/5/6/7/8/in", "1/2/3/4/5/6/7/8/9/out", ".hid/x", "", "dir.md/k"] {
+        dir.write(&format!("c/{file}.md"), "x");
+    }
+    dir.write("c/X.MD", "x");
+    sync::symlink(&dir.join("c/a.md"), &dir.join("c/lnk.md")).unwrap();
+    sync::symlink(&dir.join("nope"), &dir.join("c/dangling.md")).unwrap();
+    let c = dir.join("c");
+    assert_eq!(
+        claude_command_names_in(&c, None, None).await,
+        ["_z", "1:2:3:4:5:6:7:8:in", "10", "9", "a", "b", "B", "dir.md:k", "é", "lnk"]
+    );
+    assert_eq!(claude_command_names_in(&c, Some(0), None).await, ["_z", "10", "9", "a", "b", "B", "é", "lnk"]);
+}
+
+/// MCP servers: only object values, in JS key order; names every object inherits are never taken from a project's file
+#[rt::test]
+async fn mcp_servers_of_odd_documents() {
+    let names = |text: &str| mcp_servers_of(rt::json::parse(text).unwrap().as_object()).into_keys().collect::<Vec<_>>();
+    let bare = r#"{"b":{"x":1},"toString":{"c":1},"__proto__":{"y":1},"7":{},"n":null,"a":[],"s":"x","mcpServers":[]}"#;
+    assert_eq!(names(bare), ["7", "b", "toString"]);
+    assert_eq!(names(r#"{"b":{"x":1},"mcpServers":{}}"#), [""; 0]);
+    assert!(mcp_servers_of(None).is_empty());
+
+    let dir = root();
+    dir.write("q/.mcp.json", r#"{"toString":{"c":1},"__proto__":{"y":1},"z":{"n":1},"5":{}}"#);
+    dir.write(".mcp.json", r#"{"mcpServers":{"z":{"n":2},"3":{},"constructor":{}}}"#);
+    let servers = claude_project_mcp_servers(&dir.join("q"), None).await;
+    assert_eq!(servers.keys().collect::<Vec<_>>(), ["3", "5", "z"]);
+    assert_eq!(servers.get("z"), Some(&doc(json!({ "n": 1 }))));
+}
+
+/// an array, a file with a BOM and a directory are no JSON object; a bare `installed_plugins.json` map is read
+#[rt::test]
+async fn json_files_that_are_no_object() {
+    let dir = root();
+    dir.write("arr.json", "[1]");
+    dir.write("bom.json", "\u{feff}{}");
+    for file in ["arr.json", "bom.json", ".", "missing.json"] {
+        assert_eq!(read_json_object(&dir.join(file), None).await, None, "{file}");
+    }
+    dir.write("plugins/installed_plugins.json", r#"{"version":2,"a@m":[],"3":[],"plugins":[]}"#);
+    assert_eq!(claude_installed_plugin_ids(&dir).await, ["a@m"]);
 }
