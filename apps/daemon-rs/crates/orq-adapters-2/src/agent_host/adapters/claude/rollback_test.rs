@@ -67,11 +67,11 @@ fn placed(turn_id: &str, uuid: &str, index: usize) -> PlacedClaudeTurnBoundary {
     PlacedClaudeTurnBoundary { turn_id: turn_id.to_owned(), uuid: uuid.to_owned(), index }
 }
 
-/// `assert.throws(…, /needle/i)`.
+/// `assert.throws(…, /needle/)`.
 #[track_caller]
 fn refused<T: std::fmt::Debug>(result: Result<T>, needle: &str) {
     let error = result.expect_err(needle).to_string();
-    assert!(error.to_lowercase().contains(needle), "{error}");
+    assert!(error.contains(needle), "{error}");
 }
 
 const BOUNDARY: &str = "turn boundary is unavailable";
