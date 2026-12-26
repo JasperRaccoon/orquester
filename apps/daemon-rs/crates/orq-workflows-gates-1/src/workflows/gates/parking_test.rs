@@ -122,6 +122,28 @@ async fn parked_time_is_excluded_from_the_run_timeout() {
     assert!(parking.timers.borrow().is_empty());
 }
 
+/// A run resumed after its timeout passed is timed out after the caller's own work (it re-arms its blocks first), never within `start`.
+#[rt::test]
+async fn a_past_deadline_times_out_after_start_returns() {
+    let (engine, parking) = setup();
+    let r = engine.add("r", &["work"], json!({ "startedAt": "2026-11-10T09:00:00.000Z" }));
+    let open = json!({ "startedAt": "2026-11-10T09:00:00.000Z", "parked": true, "parkedSince": "2026-11-10T09:01:00.000Z", "parkedMs": 1 });
+    let parked = engine.add("parked", &["g"], open);
+    parking.start(&r);
+    parking.start(&parked);
+    assert!(engine.log.borrow().is_empty());
+    flush_async().await;
+    assert_eq!(*engine.log.borrow(), ["timeout r 10"]);
+    // The stretch open at the restart carries on: 59 minutes and 1 ms parked, so 9 minutes are left.
+    parked.in_flight.borrow_mut().push("work".into());
+    parking.refresh(&parked);
+    assert_eq!(parked.run.borrow().parked_ms, Some(59 * MINUTE + 1));
+    engine.clock.advance(9 * MINUTE).await;
+    assert_eq!(engine.log.borrow().last().unwrap(), "wake");
+    engine.clock.advance(1).await;
+    assert_eq!(engine.log.borrow().last().unwrap(), "timeout parked 10");
+}
+
 /// A run whose child is parked is parked too; ending closes the open stretch and stops the timer.
 #[rt::test]
 async fn parking_propagates_to_the_parent_run() {

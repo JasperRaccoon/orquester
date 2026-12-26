@@ -173,6 +173,10 @@ impl<R: ParkingRun + 'static> Parking<R> {
         let reached = sleep_until(&self.deps.clock(), deadline, &timer.signal());
         let (parking, r) = (self.clone(), r.clone());
         rt::spawn(async move {
+            // A deadline already past (the run resumes after a restart) times out after the caller's own work, never within it.
+            if reached.is_settled() {
+                rt::promise::after_microtasks(1).await;
+            }
             let reached = reached.await;
             lifetime.off(on_end);
             {
@@ -321,12 +325,13 @@ impl<R: ParkingRun + 'static> Parking<R> {
 
     /// The walk starts (also after a restart): arm the run timeout.
     pub fn start(self: &Rc<Self>, r: &Rc<R>) {
+        let now = self.deps.clock().now();
         {
             let mut run = r.run().borrow_mut();
             if run.parked != Some(true) {
                 run.parked_since = None;
             } else if run.parked_since.is_none() {
-                run.parked_since = self.deps.clock().now().to_iso_string().ok();
+                run.parked_since = now.to_iso_string().ok();
             }
         }
         self.arm_timeout(r);
@@ -337,9 +342,10 @@ impl<R: ParkingRun + 'static> Parking<R> {
         self.cancel_timer(r);
         self.unhold(r);
         self.settle(r, false);
+        let now = self.deps.clock().now();
         let mut run = r.run().borrow_mut();
         if run.parked == Some(true) || run.parked_since.is_some() {
-            close_stretch(&mut run, self.deps.clock().now());
+            close_stretch(&mut run, now);
         }
     }
 }

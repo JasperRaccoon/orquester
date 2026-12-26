@@ -225,7 +225,7 @@ fn timeout_of(a: &dyn GateRunAccess, gate: &WorkflowGateState) -> Option<Workflo
 fn sync_waiting_on(a: &dyn GateRunAccess, gate: &WorkflowGateState) {
     let mut run = a.run().borrow_mut();
     let Some(block) = run.blocks.get_mut(&gate.node_id) else { return };
-    if !block.waiting_on.as_ref().and_then(WaitingOn::as_gate).is_some_and(|wait| wait.gate_id == gate.gate_id) {
+    if block.waiting_on.as_ref().and_then(WaitingOn::as_gate).is_none_or(|wait| wait.gate_id != gate.gate_id) {
         return;
     }
     block.waiting_on = Some(waiting_on_for(gate, &extras_of(block.waiting_on.as_ref())).into());
@@ -546,7 +546,12 @@ impl GateHost {
                 changed_next.await;
                 false
             });
-            let reached = rt::promise::race([changed_first, sleep_until(&clock, deadline, &round.controller.signal())]).await;
+            let at_deadline = sleep_until(&clock, deadline, &round.controller.signal());
+            // A deadline already past (the wait resumes after a restart) expires after the caller's own work, never within it.
+            if at_deadline.is_settled() {
+                rt::promise::after_microtasks(1).await;
+            }
+            let reached = rt::promise::race([changed_first, at_deadline]).await;
             let phase = record(&*a, gate_id).unwrap_or(gate).phase;
             if reached && phase == WorkflowGatePhase::Person {
                 self.expire(run_id, gate_id, WorkflowGateTimeoutThen::Fail { extra: Map::new() }).await?;

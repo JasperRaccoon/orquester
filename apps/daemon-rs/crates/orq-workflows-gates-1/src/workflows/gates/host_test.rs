@@ -289,6 +289,58 @@ async fn decide_refusals() {
     assert!(stopped.downcast_ref::<EngineStoppedError>().is_some());
 }
 
+/// A wait resumed after its deadline passed expires after the caller's own work, never within the call that started it.
+#[rt::test]
+async fn a_past_deadline_expires_after_the_caller() {
+    let (engine, host) = setup();
+    let access = engine.add(run("r", json!({})));
+    let past = Some("2026-11-10T09:00:00.000Z".to_owned());
+    host.put("r", WorkflowGateState { phase: WorkflowGatePhase::Person, phase_deadline_at: past, test: Some(true), ..reviewed("r", "a") });
+    let waiter = host.clone();
+    let ended = rt::spawn(async move { waiter.await_gate("r", "a", &AbortSignal::never()).await });
+    assert_eq!(host.get("r", "a").unwrap().expired, None);
+    assert!(matches!(ended.await.unwrap(), PersonGateResult::Expired { .. }));
+    assert!(engine.pushed.borrow().is_empty(), "a test run's gate pushes nothing");
+    assert_eq!(access.run.borrow().pending_gates, None);
+}
+
+/// `timeout.then: choice` decides as "timeout"; a choice the gate does not have expires it. Neither touches a decided gate.
+#[rt::test]
+async fn expire_takes_the_timeouts_choice() {
+    let (engine, host) = setup();
+    engine.add(run("r", json!({})));
+    let then = |choice: &str| WorkflowGateTimeoutThen::Choice { choice: choice.into(), extra: Map::new() };
+    host.put("r", reviewed("r", "a"));
+    host.put("r", reviewed("r", "b"));
+    let next = host.next_change("r", "a", &AbortSignal::never());
+    let gate = host.expire("r", "a", then("no")).await.unwrap().unwrap();
+    let decided_by = WorkflowGateDecidedBy { kind: WorkflowGateDecidedByKind::Timeout, label: "timeout".into(), session_id: None };
+    assert_eq!(gate.decision, Some(WorkflowGateDecision { choice: "no".into(), comment: None, decided_by, decided_at: START.into() }));
+    assert_eq!(gate.expired, None);
+    assert_eq!(next.await, Some(GateChange { kind: GateChangeKind::Decided, by_decider: false }));
+    assert_eq!(host.expire("r", "a", then("yes")).await.unwrap(), Some(gate));
+    let gone = host.expire("r", "b", then("maybe")).await.unwrap().unwrap();
+    assert_eq!((gone.decision, gone.expired), (None, Some(true)));
+    assert_eq!(host.expire("r", "c", then("no")).await.unwrap(), None);
+}
+
+/// A run this engine no longer holds: its decision stands; an undecided gate is over; another chat may read neither.
+#[rt::test]
+async fn decide_on_a_finished_run() {
+    let (engine, host) = setup();
+    let agent = |thread: &str| -> CallerPrincipal { rt::json::from_value(json!({ "kind": "agent", "threadId": thread, "projectPath": "/w/p" })).unwrap() };
+    let decision = WorkflowGateDecision { choice: "no".into(), ..Default::default() };
+    let decided = WorkflowGateState { decision: Some(decision.clone()), ..reviewed("old", "a") };
+    engine.finished.borrow_mut().push(run("old", json!({ "gates": { "a": decided, "b": reviewed("old", "b") } })));
+    for principal in [CallerPrincipal::User, agent("chat")] {
+        let answer = host.decide_request("old", "a", choose("yes"), &principal).await.unwrap();
+        assert_eq!((answer.already_decided, answer.decision), (true, Some(decision.clone())));
+    }
+    assert_eq!(refused(host.decide_request("old", "a", choose("yes"), &agent("other")).await), (403, WorkflowErrorCode::GateNotDecider));
+    assert_eq!(refused(host.decide_request("old", "b", choose("yes"), &CallerPrincipal::User).await), (409, WorkflowErrorCode::RunNotActive));
+    assert_eq!(refused(host.decide_request("old", "c", choose("yes"), &CallerPrincipal::User).await), (404, WorkflowErrorCode::GateNotFound));
+}
+
 /// The list: waiting gates of active runs, or every gate of retained ones too; oldest first, in one project.
 #[rt::test]
 async fn lists_gates_oldest_first() {
